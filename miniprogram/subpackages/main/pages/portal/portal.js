@@ -106,6 +106,7 @@ Page({
     notificationError: false,
     copy: copy.view,
     portalCards: [],
+    portalServicesReady: false,
     heroName: '',
     heroWorkContext: '',
     heroInitial: '',
@@ -273,6 +274,7 @@ Page({
   continuePortalShow(activeSession) {
     const organizationState = orgSession.consume(this);
     if (organizationState.changed) {
+      this._portalServicesReady = false;
       this._authorizationEntryAllowed = false;
       this._copyEntryAllowed = false;
       this._modernAccess = null;
@@ -421,8 +423,9 @@ Page({
       heroInitial: user && user.name ? user.name.charAt(0) : 'R',
       userDepartment: user ? (user.department || '') : '',
       userWorkGroup: user ? (user.workGroup || '') : '',
-      portalCards,
-      filteredPortalCards: this.filterAppCards(portalCards, this.data.appSearchKeyword)
+      portalServicesReady: !!this._portalServicesReady,
+      portalCards: this._portalServicesReady ? portalCards : [],
+      filteredPortalCards: this._portalServicesReady ? this.filterAppCards(portalCards, this.data.appSearchKeyword) : []
     });
     return { user, activeRole, isAdminRole, hasUser: !!user, portalCards };
   },
@@ -468,14 +471,17 @@ Page({
       this._copyEntryAllowed = canOpenConfigurationCopy(access);
       this._modernAccess = access;
       this._authorizationEntryAllowed = canOpenAuthorization(access);
-      this.refreshCurrentUser();
     } catch (error) {
       if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)
         || !['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) return;
       this._authorizationEntryAllowed = false;
       this._copyEntryAllowed = false;
       this._modernAccess = null;
-      this.refreshCurrentUser();
+    } finally {
+      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) {
+        this._portalServicesReady = true;
+        this.refreshCurrentUser();
+      }
     }
   },
 

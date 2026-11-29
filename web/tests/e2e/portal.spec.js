@@ -8,6 +8,51 @@ const ROLE_LABEL = '综合事务 · 办公室';
 // 测试会话里的当前组织名，用来证明底部不会显示它。
 const ORG_NAME = '测试组织';
 
+test('application services wait for access and appear together without staggered animations', async ({ page }) => {
+  await mockApi(page);
+  let release;
+  let arrived;
+  const requested = new Promise(resolve => { arrived = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/getCurrentAuthorizationAccess', async route => {
+    arrived();
+    await held;
+    await route.fulfill({ json: { status: 'success', mode: 'enforced', revision: 1,
+      organizationId: 'org-1', contextId: 'ctx-assignment', role: 'user',
+      canInspectOwnAuthorization: true, capabilities: ['venue.purposes.share'], grantedCapabilities: ['venue.purposes.share'] } });
+  });
+  await page.goto(`${WEB_BASE}/portal`, { waitUntil: 'domcontentloaded' });
+  await requested;
+  const services = page.locator('section.card').filter({ has: page.locator('.app-search-bar') });
+  await expect(services.getByRole('status')).toBeVisible();
+  await expect(services.locator('.app-grid-item')).toHaveCount(0);
+  await services.evaluate(element => {
+    window.portalCardCounts = [0];
+    window.portalCardObserver = new MutationObserver(() => window.portalCardCounts.push(element.querySelectorAll('.app-grid-item').length));
+    window.portalCardObserver.observe(element, { childList: true, subtree: true });
+  });
+  release();
+  await expect(services.locator('.app-grid-item')).toHaveCount(11);
+  expect(await page.evaluate(() => {
+    window.portalCardObserver.disconnect();
+    return [...new Set(window.portalCardCounts)];
+  })).toEqual([0, 11]);
+  await expect(services.getByRole('status')).toHaveCount(0);
+  const checkAnimation = async selector => {
+    const states = await services.locator(selector).evaluateAll(elements => elements.map(element => {
+      const style = getComputedStyle(element);
+      return { animation: style.animationName, delay: style.animationDelay, opacity: style.opacity };
+    }));
+    expect(states).toHaveLength(11);
+    for (const state of states) expect(state).toEqual({ animation: 'none', delay: '0s', opacity: '1' });
+  };
+  await checkAnimation('.app-grid-item');
+  await services.getByRole('button', { name: copy.portal.view.list, exact: true }).click();
+  await checkAnimation('.nav-row');
+  await page.getByPlaceholder(copy.portal.view.searchPlaceholder).fill(copy.portal.cards.messages);
+  await expect(services.locator('.nav-row')).toHaveCount(1);
+});
+
 test('门户搜索与宫格、列表和空结果保持清晰间距', async ({ page }, testInfo) => {
   await mockApi(page);
   await page.goto(`${WEB_BASE}/portal`);

@@ -145,7 +145,8 @@
     </view>
 
     <!-- 无搜索结果 -->
-    <view class="notification-empty" wx:if="{{!filteredPortalCards.length}}">
+    <view class="notification-empty" wx:if="{{!portalServicesReady}}"><app-loading /></view>
+    <view class="notification-empty" wx:elif="{{!filteredPortalCards.length}}">
       <text class="notification-empty-text">{{appSearchKeyword ? copy.noMatchingApps : copy.noApps}}</text>
     </view>
 
@@ -154,7 +155,6 @@
       <view class="app-grid-item {{item.disabled ? 'app-grid-item-disabled' : ''}} ui-motion-card"
             wx:for="{{filteredPortalCards}}" wx:key="key"
             wx:for-item="item" wx:for-index="i"
-            style="animation: serviceCardIn 0.28s {{0.04 * i}}s ease-out both;"
             data-key="{{item.key}}"
             bindtap="onCardTap"
             hover-class="ui-press-card"
@@ -174,7 +174,6 @@
         wx:key="key"
         wx:for-item="item"
         wx:for-index="i"
-        style="animation: serviceCardIn 0.28s {{0.04 * i}}s ease-out both;"
         data-key="{{item.key}}"
         bindtap="onCardTap"
         hover-class="ui-press-card"

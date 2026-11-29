@@ -106,6 +106,67 @@ test('门户同岗位返回时保留入口，丢弃迟到权限结果，明确�
   assert.equal(page._authorizationEntryAllowed, false);
 });
 
+test('门户首次权限未返回时不显示半份应用，完成后一次显示，返回刷新保留列表', async () => {
+  let sequence = 0;
+  let finish;
+  const page = loadPage('main/pages/portal/portal.js', {
+    orgSession: {
+      getSnapshot: () => ({ role: 'user' }),
+      beginRequest: () => ++sequence,
+      isRequestCurrent: (_page, request) => sequence === request
+    },
+    authContext: { getRuntimeProfile: () => ({ name: 'Member', identityModel: 'unified', accountType: 'user' }) },
+    authorizationAccess: { readCurrentAuthorizationAccess: () => new Promise(resolve => { finish = resolve; }) }
+  });
+  const displayed = [];
+  page.setData = patch => {
+    Object.assign(page.data, patch);
+    if (patch.portalCards) displayed.push(Array.from(patch.portalCards, card => card.key));
+  };
+  page.refreshCurrentUser();
+  const pending = page.refreshAuthorizationEntry();
+  assert.equal(page.data.portalServicesReady, false);
+  assert.equal(page.data.portalCards.length, 0);
+  const access = { mode: 'enforced', canInspectOwnAuthorization: true,
+    capabilities: ['calendar.events.read', 'identity.cards.read'], grantedCapabilities: ['venue.purposes.share'] };
+  finish(access);
+  await pending;
+  assert.equal(page.data.portalServicesReady, true);
+  assert.deepEqual(displayed, [[], ['calendar', 'identityCard', 'scan', 'identitySwitch', 'hr', 'permissions', 'organizationCopy']]);
+  const previous = page.data.portalCards;
+  const refresh = page.refreshAuthorizationEntry();
+  assert.equal(page.data.portalCards, previous);
+  assert.equal(page.data.portalServicesReady, true);
+  finish(access);
+  await refresh;
+  assert.equal(displayed.filter(cards => cards.length === 0).length, 1);
+});
+
+test('门户首屏迟到权限不提前结束加载，失败后保留原有安全入口', async () => {
+  let sequence = 0;
+  let finish;
+  let fail = false;
+  const page = loadPage('main/pages/portal/portal.js', {
+    orgSession: {
+      getSnapshot: () => ({ role: 'user' }),
+      beginRequest: () => ++sequence,
+      isRequestCurrent: (_page, request) => sequence === request
+    },
+    authContext: { getRuntimeProfile: () => ({ name: 'Member', identityModel: 'unified', accountType: 'user' }) },
+    authorizationAccess: { readCurrentAuthorizationAccess: () => fail ? Promise.reject(new Error('network')) : new Promise(resolve => { finish = resolve; }) }
+  });
+  const stale = page.refreshAuthorizationEntry();
+  sequence++;
+  finish({ mode: 'enforced', canManageAuthorization: true });
+  await stale;
+  assert.equal(page.data.portalServicesReady, false);
+  assert.equal(page.data.portalCards.length, 0);
+  fail = true;
+  await page.refreshAuthorizationEntry();
+  assert.equal(page.data.portalServicesReady, true);
+  assert.deepEqual(Array.from(page.data.portalCards, card => card.key), ['scan', 'identitySwitch']);
+});
+
 test('门户每次搜索只提交一次视图更新，时区变化只重排已显示的消息', () => {
   let offset = 8;
   const page = loadPage('main/pages/portal/portal.js', {

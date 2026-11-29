@@ -128,7 +128,8 @@
         </button>
       </div>
 
-      <div v-if="!filteredCards.length" class="notification-empty">
+      <div v-if="!portalServicesReady" class="notification-empty"><AppLoading :text="copy.common.loading" /></div>
+      <div v-else-if="!filteredCards.length" class="notification-empty">
         <span class="notification-empty-text">
           {{ appSearchKeyword ? copy.portal.view.noMatchingApps : copy.portal.view.noApps }}
         </span>
@@ -136,12 +137,11 @@
 
       <div v-else-if="appViewMode === 'grid'" class="app-grid">
         <button
-          v-for="(card, index) in filteredCards"
+          v-for="card in filteredCards"
           :key="card.key"
           type="button"
           class="app-grid-item"
           :class="{ 'app-grid-item-disabled': card.status === 'building' }"
-          :style="{ animation: 'serviceCardIn 0.28s ' + (0.04 * index) + 's ease-out both' }"
           @click="openCard(card)"
         >
           <span class="app-grid-icon" aria-hidden="true">
@@ -156,12 +156,11 @@
 
       <div v-else class="nav-list">
         <button
-          v-for="(card, index) in filteredCards"
+          v-for="card in filteredCards"
           :key="card.key"
           type="button"
           class="nav-row"
           :class="{ 'tile-disabled': card.status === 'building' }"
-          :style="{ animation: 'serviceCardIn 0.28s ' + (0.04 * index) + 's ease-out both' }"
           @click="openCard(card)"
         >
           <span class="app-grid-icon" aria-hidden="true">
@@ -242,9 +241,11 @@ const appViewMode = ref('grid');
 const appSearchKeyword = ref('');
 
 const portalAccess = ref(null);
+const portalServicesReady = ref(false);
 const shadowPermissionEntry = ref(false);
 let accessGeneration = 0;
 const cards = computed(() => {
+  if (!portalServicesReady.value) return [];
   if (session.identityModel === 'unified') return cardsForContext(session.activeRole, session.identityModel, portalAccess.value);
   const result = cardsForRole(session.activeRole).filter(card => card.key !== 'permissions');
   if (shadowPermissionEntry.value || canOpenAuthorization(portalAccess.value)) {
@@ -270,6 +271,8 @@ async function loadPortalAccess() {
       || !['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) return;
     portalAccess.value = null;
     shadowPermissionEntry.value = false;
+  } finally {
+    if (!disposed && !document.hidden && request === accessGeneration) portalServicesReady.value = true;
   }
 }
 
@@ -392,6 +395,7 @@ async function onLogout() {
 onMounted(() => { loadPreview(); loadPortalAccess(); });
 useMessageRefresh(() => { loadPortalAccess(); return notificationBusy.value ? undefined : loadPreview(); }, () => { generation++; accessGeneration++; });
 watch(() => [session.user?.id, session.context?.organizationId, session.context?.contextId], () => {
+  portalServicesReady.value = false;
   portalAccess.value = null;
   shadowPermissionEntry.value = false;
   todos.value = []; notifications.value = []; todoTotal.value = 0; unreadCount.value = 0;
