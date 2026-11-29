@@ -56,4 +56,14 @@ function configurationCopyOptions(access, preferredKind, preferredTab) {
   return { kinds, kind, tabs, tab: tabs.includes(preferredTab) ? preferredTab : tabs[0] || '' };
 }
 
-module.exports = { canOpenAuthorization, canOpenConfigurationCopy, configurationCopyOptions, domainAccess, cardMatches };
+function configurationCopyBatchOptions(access, preferredTab) {
+  const kinds = configurationCopyOptions(access).kinds;
+  const granted = access && access.grantedCapabilities || [];
+  const share = kinds.some(kind => granted.includes(kind + '.share'));
+  const receive = kinds.some(kind => granted.includes(kind + '.receive'));
+  const tabs = ['source', 'incoming', 'drafts', 'outgoing'].filter(tab =>
+    tab === 'source' || tab === 'outgoing' ? share : receive);
+  return { kinds, tabs, tab: tabs.includes(preferredTab) ? preferredTab : tabs[0] || '' };
+}
+
+module.exports = { canOpenAuthorization, canOpenConfigurationCopy, configurationCopyOptions, configurationCopyBatchOptions, domainAccess, cardMatches };

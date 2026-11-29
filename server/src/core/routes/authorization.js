@@ -38,7 +38,15 @@ const ERRORS = Object.freeze({
   config_copy_unsupported: [400, 'copyUnsupported'],
   config_copy_duplicate: [409, 'copyDuplicate'],
   config_copy_reference: [409, 'copyReference'],
-  config_copy_approval_conflict: [409, 'copyApprovalConflict']
+  config_copy_approval_conflict: [409, 'copyApprovalConflict'],
+  identity_change_preview_required: [409, 'copyConflict'],
+  identity_change_conflict: [409, 'copyConflict'],
+  identity_description_choice_required: [409, 'copyReference'],
+  identity_nature_invalid: [409, 'copyReference'],
+  identity_natures_required: [409, 'copyReference'],
+  identity_unavailable: [404, 'copyMissing'],
+  identity_configuration_not_enabled: [409, 'copyUnavailable'],
+  identity_nature_in_use: [409, 'copyReference']
 });
 
 const MODERN_WRITES = new Set([
@@ -112,5 +120,14 @@ router.post('/applyOrganizationConfigurationDraft', handler((body, reference) =>
 router.post('/enableOrganizationConfiguration', handler((body, reference) => configCopy.enable(body, reference)));
 router.post('/getOrganizationConfigurationWorkspace', handler((body, reference) => configCopy.workspace(body, reference)));
 router.post('/getOrganizationConfigurationCandidates', handler((body, reference) => configCopy.candidates(body, reference)));
+router.post('/getOrganizationConfigurationBatchWorkspace', handler((body, reference) => configCopy.batchWorkspace(body, reference)));
+router.post('/shareOrganizationConfigurationBatch', handler((body, reference) => configCopy.shareBatch(body, reference)));
+router.post('/receiveOrganizationConfigurationBatch', handler((body, reference) => configCopy.receiveBatch(body, reference)));
+router.post('/revokeOrganizationConfigurationBatch', handler((body, reference) => configCopy.revokeBatch(body, reference)));
+router.post('/getOrganizationConfigurationBatch', handler((body, reference) => configCopy.batchDetail(body, reference)));
+router.post('/getOrganizationConfigurationBatchCandidates', handler((body, reference) => configCopy.batchCandidates(body, reference)));
+router.post('/previewOrganizationConfigurationBatch', handler((body, reference) => configCopy.previewBatch(body, reference)));
+router.post('/applyOrganizationConfigurationBatch', handler((body, reference) => configCopy.applyBatch(body, reference)));
+router.post('/enableOrganizationConfigurationBatchItem', handler((body, reference) => configCopy.enableBatchItem(body, reference)));
 
 module.exports = router;

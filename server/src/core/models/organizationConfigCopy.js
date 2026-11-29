@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const pool = require('../../config/db');
+const { transaction } = require('./organizationConfigCopyLock');
 const dictionaryCopy = require('./organizationDictionaryCopy');
 const audienceRuleCopy = require('./organizationAudienceRuleCopy');
 const directory = require('./contactDirectory');
@@ -103,7 +103,7 @@ async function share(input, reference, guard) {
   const targetOrgId = identifier(input.targetOrganizationId);
   const sourceId = identifier(input.sourceRecordId);
   if (targetOrgId === reference.organizationId) fail('config_copy_invalid');
-  return pool.withTransaction(async connection => {
+  return transaction(reference, { targetOrganizationIds: [targetOrgId] }, async connection => {
     await guard(connection, reference, kind, 'share', sourceId);
     await guard(connection, reference, kind, 'read', sourceId);
     const [orgs] = await connection.query('SELECT id FROM organizations WHERE id = ? FOR SHARE', [targetOrgId]);
@@ -124,7 +124,7 @@ async function revoke(input, reference, guard) {
   checkReference(reference, guard);
   const id = identifier(input.id);
   const expectedVersion = version(input.version);
-  return pool.withTransaction(async connection => {
+  return transaction(reference, { shareId: id }, async connection => {
     const [rows] = await connection.query(`SELECT kind, source_record_id, version FROM organization_config_shares
       WHERE source_org_id = ? AND id = ? FOR UPDATE`, [reference.organizationId, id]);
     if (!rows.length) fail('config_copy_missing');
@@ -142,7 +142,7 @@ async function receive(input, reference, guard) {
   const shareId = identifier(input.shareId);
   const shareVersion = version(input.shareVersion);
   const requestId = identifier(input.requestId);
-  return pool.withTransaction(async connection => {
+  return transaction(reference, { shareId }, async connection => {
     const [rows] = await connection.query(`SELECT * FROM organization_config_shares
       WHERE target_org_id = ? AND id = ? FOR SHARE`, [reference.organizationId, shareId]);
     const source = rows[0];
@@ -170,7 +170,7 @@ async function apply(input, reference, guard) {
   checkReference(reference, guard);
   const id = identifier(input.id);
   const expectedVersion = version(input.version);
-  return pool.withTransaction(async connection => {
+  return transaction(reference, { draftId: id }, async connection => {
     const [drafts] = await connection.query(`SELECT * FROM organization_config_copy_drafts
       WHERE org_id = ? AND id = ? FOR UPDATE`, [reference.organizationId, id]);
     const draft = drafts[0];
@@ -203,7 +203,7 @@ async function available(input, reference, guard) {
   checkReference(reference, guard);
   adapter(input.kind);
   const after = input.after == null || input.after === '' ? '' : identifier(input.after);
-  return pool.withTransaction(async connection => {
+  return transaction(reference, {}, async connection => {
     await guard(connection, reference, input.kind, 'receive', '');
     const [rows] = await connection.query(`SELECT s.id, s.kind, s.version, s.payload_json, s.payload_hash, o.name AS source_name
       FROM organization_config_shares s JOIN organizations o ON o.id = s.source_org_id
@@ -221,8 +221,8 @@ async function available(input, reference, guard) {
 async function detail(input, reference, guard) {
   checkReference(reference, guard);
   const id = identifier(input.id);
-  return pool.withTransaction(async connection => {
-    const [rows] = await connection.query(`SELECT d.*, s.enabled AS share_enabled, s.version AS current_share_version,
+  return transaction(reference, { draftId: id }, async connection => {
+    const [rows] = await connection.query(`SELECT d.*, s.enabled AS share_enabled, s.version AS current_share_version,s.created_at AS shared_at,
       o.name AS source_name FROM organization_config_copy_drafts d
       JOIN organization_config_shares s ON s.id = d.share_id AND s.target_org_id = d.org_id
       JOIN organizations o ON o.id = s.source_org_id WHERE d.org_id = ? AND d.id = ?`, [reference.organizationId, id]);
@@ -242,6 +242,7 @@ async function detail(input, reference, guard) {
       }
     }
     return { id, kind: draft.kind, state: draft.state, version: Number(draft.version), payload,
+      createdAt: draft.shared_at, receivedAt: draft.created_at,
       sourceOrganizationName: draft.source_name, resultId: draft.result_id || null, activation,
       shareAvailable: draft.share_enabled === 1 && Number(draft.current_share_version) === Number(draft.share_version) };
   });
@@ -251,7 +252,7 @@ async function enable(input, reference, guard) {
   checkReference(reference, guard);
   const id = identifier(input.id);
   if (typeof input.revision !== 'string' || !/^[a-f0-9]{64}$/.test(input.revision)) fail('config_copy_conflict');
-  return pool.withTransaction(async connection => {
+  return transaction(reference, { draftId: id }, async connection => {
     const [rows] = await connection.query(`SELECT kind,result_id,state FROM organization_config_copy_drafts
       WHERE org_id=? AND id=? FOR UPDATE`, [reference.organizationId, id]);
     if (!rows.length || rows[0].state !== 'applied' || !venueCopied.supported(rows[0].kind)) fail('config_copy_missing');
@@ -277,7 +278,7 @@ async function workspace(input, reference, guard) {
   adapter(input.kind);
   if (!['source', 'outgoing', 'drafts'].includes(input.tab)) fail('config_copy_invalid');
   const after = input.after == null || input.after === '' ? '' : identifier(input.after);
-  return pool.withTransaction(async connection => {
+  return transaction(reference, {}, async connection => {
     if (input.kind === 'venue.purposes') await requireOrganizationStorage(connection);
     const canReceive = await permitted(guard, connection, reference, input.kind, 'receive', '');
     const canCreate = canReceive && await permitted(guard, connection, reference, input.kind, 'create', '');
@@ -338,14 +339,19 @@ async function workspace(input, reference, guard) {
 async function candidates(input, reference, guard) {
   checkReference(reference, guard);
   const id = identifier(input.id);
-  return pool.withTransaction(async connection => {
+  return transaction(reference, { draftId: id }, async connection => {
     const [rows] = await connection.query('SELECT kind,payload_json,state FROM organization_config_copy_drafts WHERE org_id=? AND id=?', [reference.organizationId, id]);
     if (!rows.length) fail('config_copy_missing');
     const draft = rows[0];
     await guard(connection, reference, draft.kind, 'receive', '');
     await guard(connection, reference, draft.kind, 'create', '');
     if (draft.state !== 'draft') fail('config_copy_conflict');
-    const payload = adapter(draft.kind).normalize(parse(draft.payload_json));
+    return candidateData(connection, reference, guard, draft.kind, adapter(draft.kind).normalize(parse(draft.payload_json)));
+  });
+}
+
+async function candidateData(connection, reference, guard, kind, payload) {
+    const draft = { kind };
     if (draft.kind === 'hr.identities') {
       const [natures] = await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=? ORDER BY name,id', [reference.organizationId]);
       return { references: (payload.natureReferences || []).map(item => ({ token: item.id, kind: 'nature', label: item.name })),
@@ -388,7 +394,7 @@ async function candidates(input, reference, guard) {
       }
     }
     return result;
-  });
 }
 
-module.exports = { share, revoke, receive, apply, available, detail, workspace, candidates, enable };
+module.exports = { share, revoke, receive, apply, available, detail, workspace, candidates, enable,
+  batchSupport: { adapter, SOURCE_TABLES, checkReference, identifier, version, parse, digest, fail, audit, permitted, candidateData } };

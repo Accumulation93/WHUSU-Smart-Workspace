@@ -1,5 +1,13 @@
 # 提交入口故障排查与验收记录
 
+## 2026-11-29 组织间复制按完整批次提交
+
+新版两端通过以下 9 个接口完成跨类型选择、多组织分享、整批接收和应用：`getOrganizationConfigurationBatchWorkspace`、`shareOrganizationConfigurationBatch`、`receiveOrganizationConfigurationBatch`、`revokeOrganizationConfigurationBatch`、`getOrganizationConfigurationBatch`、`getOrganizationConfigurationBatchCandidates`、`previewOrganizationConfigurationBatch`、`applyOrganizationConfigurationBatch`、`enableOrganizationConfigurationBatchItem`。最后一项仅用于已经整批复制成功后的业务启用，不提供拆批复制。旧单项接口只处理历史表，不能取得新批次的单项。
+
+分享固定配置清单、来源修订和全部目标组织；接收按目标组织保存完整批次；应用先以真实适配器试算并回滚，再用绑定完整影响的预览凭证提交。新建批次表的迁移为 `20261129160000_organization_config_batches.sql`，重复执行不修改既有分享。
+
+`organizationCopyMiniPage.test.js` 覆盖真实页面方法生成的参数、映射、取消、请求号复用、候选失败及未知结果只读查询；`organizationConfigBatchIntegration.test.js` 覆盖真实数据库的多类型、多组织、非法后项零写入、跨组织拒绝、权限撤销、历史兼容、依赖引用、同名身份合并及双向并发。Chrome 的组织复制、身份性质和权限入口专项同时验证页面操作。微信模拟器使用页面加载后的非持久夹具查看布局，没有向生产写入测试业务数据。数据库、前端模拟调用、微信官方预览和实体设备分开记录，完整 CI 与正式发布须另行获得本轮授权。
+
 ## 2026-10-09 多岗位导入
 
 新版 `hrImport` 页面的动态接口已逐项展开：`getHrImportMetadata`、`previewHrTableImport`、`getHrImportPreview`、`importHrTable`、`getHrImportResult`、`exportHrAssignmentTable`、`exportHrImportIssues`。参数、状态及 12 个问题类别见 `docs/hr-import.md`。执行只提交服务端计划编号和固定请求编号，不接受客户端临时拼出的写入计划。

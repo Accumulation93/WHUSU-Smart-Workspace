@@ -41,7 +41,7 @@ test('delegated ordinary role sees allocation entry without governance capabilit
 test('receive-only ordinary role enters authorized kind incoming directly', async ({ page }) => {
   await access(page, false, ['hr.departments.receive']);
   const reads = [];
-  await page.route('**/api/listSharedOrganizationConfigurations', route => {
+  await page.route('**/api/getOrganizationConfigurationBatchWorkspace', route => {
     reads.push(route.request().postDataJSON());
     return route.fulfill({ json: { status: 'success', items: [] } });
   });
@@ -50,8 +50,9 @@ test('receive-only ordinary role enters authorized kind incoming directly', asyn
   await page.getByRole('button', { name: ui.configurationCopy.title, exact: true }).click();
   await expect(page).toHaveURL(/admin\/organization-copy$/);
   await expect.poll(() => reads.length).toBe(1);
-  expect(reads[0].kind).toBe('hr.departments');
-  await expect(page.getByLabel(ui.configurationCopy.kind, { exact: true })).toHaveValue('hr.departments');
+  expect(reads[0].tab).toBe('incoming');
+  expect(reads[0].kind).toBeUndefined();
+  await expect(page.getByLabel(ui.configurationCopy.kind, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: ui.configurationCopy.source, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: ui.configurationCopy.incoming, exact: true })).toHaveAttribute('aria-current', 'page');
 });

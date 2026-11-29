@@ -56,7 +56,17 @@ function configurationCopyOptions(access, preferredKind, preferredTab) {
   return { kinds, kind, tabs, tab: tabs.includes(preferredTab) ? preferredTab : tabs[0] || '' };
 }
 
-const sharedModule = Object.freeze({ canOpenAuthorization, canOpenConfigurationCopy, configurationCopyOptions, domainAccess, cardMatches });
+function configurationCopyBatchOptions(access, preferredTab) {
+  const kinds = configurationCopyOptions(access).kinds;
+  const granted = access && access.grantedCapabilities || [];
+  const share = kinds.some(kind => granted.includes(kind + '.share'));
+  const receive = kinds.some(kind => granted.includes(kind + '.receive'));
+  const tabs = ['source', 'incoming', 'drafts', 'outgoing'].filter(tab =>
+    tab === 'source' || tab === 'outgoing' ? share : receive);
+  return { kinds, tabs, tab: tabs.includes(preferredTab) ? preferredTab : tabs[0] || '' };
+}
 
-export { canOpenAuthorization, canOpenConfigurationCopy, configurationCopyOptions, domainAccess, cardMatches };
+const sharedModule = Object.freeze({ canOpenAuthorization, canOpenConfigurationCopy, configurationCopyOptions, configurationCopyBatchOptions, domainAccess, cardMatches });
+
+export { canOpenAuthorization, canOpenConfigurationCopy, configurationCopyOptions, configurationCopyBatchOptions, domainAccess, cardMatches };
 export default sharedModule;

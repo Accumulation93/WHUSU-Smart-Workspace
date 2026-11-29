@@ -158,6 +158,18 @@ function checkWxss(file) {
     match = importPattern.exec(source);
   }
 
+  // 微信正式预览编译器拒绝页面 WXSS 的通配选择器，不能只检查组件选择器。
+  const styleSource = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  const universalSelectors = /([^{}]+)\{/g;
+  let universalMatch = universalSelectors.exec(styleSource);
+  while (universalMatch) {
+    const selector = universalMatch[1].trim();
+    if (!selector.startsWith('@') && /(^|[\s>+~,(])\*(?=[:.#\[\s>+~),]|$)/.test(selector)) {
+      report(file, 'WXSS 不支持通配选择器，请使用明确的语义类或页面元素: ' + selector);
+    }
+    universalMatch = universalSelectors.exec(styleSource);
+  }
+
   const componentConfig = file.replace(/\.wxss$/, '.json');
   if (!fs.existsSync(componentConfig)) return;
   let config;
@@ -168,7 +180,6 @@ function checkWxss(file) {
   }
   if (!config || config.component !== true) return;
 
-  const styleSource = source.replace(/\/\*[\s\S]*?\*\//g, '');
   const selectorPattern = /([^{}]+)\{/g;
   const nativeTagPattern = /(^|[\s>+~])(?:button|view|text|input|textarea|picker|scroll-view|image|canvas)(?=[:.#\[\s>+~]|$)/;
   let selectorMatch = selectorPattern.exec(styleSource);

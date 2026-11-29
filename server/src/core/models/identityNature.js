@@ -107,7 +107,13 @@ async function prepare(connection, input) {
   const secret = process.env.AUTH_IDENTITY_SECRET;
   if (!secret) fail('identity_change_conflict');
   result.impactToken = crypto.createHmac('sha256', secret).update(JSON.stringify(digest)).digest('hex');
-  return { result, existing, name, explicit };
+  return { result, existing, name, explicit, evidence: digest };
+}
+
+// 仅供同事务的整批复制生成确认摘要；不把内部影响依据放进公共身份接口响应。
+async function previewForCopy(connection, input) {
+  const { result, evidence } = await prepare(connection, input);
+  return { preview: result, evidence };
 }
 
 async function saveInTransaction(connection, input) {
@@ -132,4 +138,4 @@ async function saveInTransaction(connection, input) {
 }
 async function save(input) { return pool.withTransaction(connection => saveInTransaction(connection, input)); }
 
-module.exports = { save, saveInTransaction, decorate, natureOptions, enabled, finalize, assertAssignment, isAssignmentConfigured, readLinks, normalizeIds, nameKey };
+module.exports = { save, saveInTransaction, previewForCopy, decorate, natureOptions, enabled, finalize, assertAssignment, isAssignmentConfigured, readLinks, normalizeIds, nameKey };

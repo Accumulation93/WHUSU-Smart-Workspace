@@ -12,4 +12,24 @@
 .copy-actions > button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .copy-multiline { white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy-summary-title { font-weight: 600; }
+.copy-toolbar, .copy-meta, .copy-summary-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-inline-gap); min-width: 0; }
+.copy-toolbar > button, .copy-page .permission-section-head > button { flex: 0 1 auto; width: auto; min-width: 0; margin: 0; }
+.copy-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.copy-meta { color: #64748b; font-size: var(--ui-type-meta); line-height: 1.6; }
+.copy-summary-row { justify-content: space-between; align-items: flex-start; }
+.copy-summary-row > view, .copy-summary-row > text { min-width: 0; overflow-wrap: anywhere; }
+.copy-selection-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-field-gap); }
+.copy-page .selection-option-card.selection-option-card-selected, .copy-page .copy-filter-selected { border-color: #2563eb; background: linear-gradient(135deg, rgba(219,234,254,.92), rgba(239,246,255,.94)); }
+.copy-page .selection-option-card { color: #0f172a; font-size: var(--ui-type-body); line-height: 1.6; }
+.copy-batch-heading { display: flex; align-items: center; gap: var(--ui-inline-gap); min-width: 0; }
+.copy-batch-content { padding-top: var(--ui-field-gap); border-top: 1px solid rgba(191,219,254,.7); }
+.copy-batch-item + .copy-batch-item { padding-top: var(--ui-field-gap); border-top: 1px solid rgba(191,219,254,.7); }
+.copy-reference { padding-bottom: var(--ui-field-gap); }
+.copy-preview-section { font-size: var(--ui-type-body); line-height: 1.6; }
+@media (min-width: 520px) {
+  .copy-selection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) {
+  .copy-selection-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .copy-page .selection-option-card { box-sizing: border-box; min-height: var(--ui-field-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: 1rpx solid rgba(191,219,254,.8); border-radius: var(--ui-field-radius); background: linear-gradient(135deg,rgba(255,255,255,.98),rgba(239,246,255,.86)); overflow-wrap: break-word; }

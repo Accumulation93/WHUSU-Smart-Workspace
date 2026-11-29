@@ -6,7 +6,7 @@ const { CATALOG } = require('./authorizationCatalog');
 
 function createGuard() {
   const sessions = new WeakMap();
-  return async function authorize(connection, reference, kind, action, id) {
+  const authorize = async function authorize(connection, reference, kind, action, id) {
     if (!sessions.has(connection)) sessions.set(connection, await createAuthorizationSession(connection, reference, { lock: true }));
     const session = sessions.get(connection);
     const decision = session.check({ capability: kind + '.' + action,
@@ -18,9 +18,21 @@ function createGuard() {
       throw Object.assign(new Error('authorization_forbidden'), { code: 'authorization_forbidden' });
     }
   };
+  authorize.fresh = createGuard;
+  return authorize;
 }
 
+const batch = require('../models/organizationConfigBatch');
 module.exports = {
+  batchWorkspace: (input, reference) => batch.workspace(input, reference, createGuard()),
+  shareBatch: (input, reference) => batch.share(input, reference, createGuard()),
+  receiveBatch: (input, reference) => batch.receive(input, reference, createGuard()),
+  revokeBatch: (input, reference) => batch.revoke(input, reference, createGuard()),
+  batchDetail: (input, reference) => batch.detail(input, reference, createGuard()),
+  batchCandidates: (input, reference) => batch.candidates(input, reference, createGuard()),
+  previewBatch: (input, reference) => batch.preview(input, reference, createGuard()),
+  applyBatch: (input, reference) => batch.apply(input, reference, createGuard()),
+  enableBatchItem: (input, reference) => batch.enable(input, reference, createGuard()),
   share: (input, reference) => model.share(input, reference, createGuard()),
   revoke: (input, reference) => model.revoke(input, reference, createGuard()),
   receive: (input, reference) => model.receive(input, reference, createGuard()),
