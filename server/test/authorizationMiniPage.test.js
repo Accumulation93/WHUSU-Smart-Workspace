@@ -136,9 +136,10 @@ test('迁移生成的角色正常进入原生编辑、发布、分配和复制�
       Object.assign(role, { version: 3, publishedVersion: 2 });
       return { status: 'success', publishedVersion: 2 };
     }
-    if (name === 'getOrganizationConfigurationWorkspace') return { status: 'success', items: [{ id: role.id, name: role.name }],
+    if (name === 'getOrganizationConfigurationBatchWorkspace') return { status: 'success', items: data.tab === 'source' ? [{ id: role.id, sourceRecordId: role.id,
+      kind: 'authorization.schemes', name: role.name, sourceRevision: 'a'.repeat(64), payload: { name: role.name, capabilities: role.publishedCapabilities } }] : [],
       organizations: [{ id: 'org-b', name: '目标组织' }] };
-    if (name === 'shareOrganizationConfiguration') return { status: 'success', id: 'share-generated' };
+    if (name === 'shareOrganizationConfigurationBatch') return { status: 'success', id: 'batch-generated' };
     if (name === 'previewAuthorizationRule') return { ...await source.api(input), previewToken: 'generated-role-preview' };
     return source.api(input);
   };
@@ -178,11 +179,16 @@ test('迁移生成的角色正常进入原生编辑、发布、分配和复制�
 
   const workspace = pageHarness(api, { kind: 'authorization.schemes' }, 'organizationCopy', access);
   await workspace.load();
-  workspace.chooseTarget({ currentTarget: { dataset: { index: 0 } }, detail: { value: 0 } });
-  workspace.share({ currentTarget: { dataset: { index: 0 } } });
+  workspace.startShare({ currentTarget: { dataset: { key: 'authorization.schemes:' + role.id } } });
+  workspace.toggleOrganization({ currentTarget: { dataset: { id: 'org-b' } } });
+  workspace.share();
+  assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
   await workspace.confirm();
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(call => call.name === 'shareOrganizationConfiguration').data)),
-    { kind: 'authorization.schemes', sourceRecordId: role.id, targetOrganizationId: 'org-b' });
+  const shared = JSON.parse(JSON.stringify(calls.find(call => call.name === 'shareOrganizationConfigurationBatch').data));
+  assert.ok(shared.requestId);
+  assert.deepEqual(shared.items, [{ kind: 'authorization.schemes', sourceRecordId: role.id, sourceRevision: 'a'.repeat(64) }]);
+  assert.deepEqual(shared.targetOrganizationIds, ['org-b']);
+  assert.equal(workspace.data.tab, 'outgoing');
 });
 
 test('受限资格继承记录、字段和期限，实际原生方法保存回读且不混合第二资格', async () => {
