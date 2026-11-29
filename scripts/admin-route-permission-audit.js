@@ -34,7 +34,16 @@ const UNIFIED_RULE_ROUTES = new Map([
   ['/listSharedOrganizationConfigurations', 'configCopy.available'], ['/receiveOrganizationConfiguration', 'configCopy.receive'],
   ['/getOrganizationConfigurationDraft', 'configCopy.detail'], ['/applyOrganizationConfigurationDraft', 'configCopy.apply'],
   ['/enableOrganizationConfiguration', 'configCopy.enable'],
-  ['/getOrganizationConfigurationWorkspace', 'configCopy.workspace'], ['/getOrganizationConfigurationCandidates', 'configCopy.candidates']
+  ['/getOrganizationConfigurationWorkspace', 'configCopy.workspace'], ['/getOrganizationConfigurationCandidates', 'configCopy.candidates'],
+  ['/getOrganizationConfigurationBatchWorkspace', 'configCopy.batchWorkspace'],
+  ['/shareOrganizationConfigurationBatch', 'configCopy.shareBatch'],
+  ['/receiveOrganizationConfigurationBatch', 'configCopy.receiveBatch'],
+  ['/revokeOrganizationConfigurationBatch', 'configCopy.revokeBatch'],
+  ['/getOrganizationConfigurationBatch', 'configCopy.batchDetail'],
+  ['/getOrganizationConfigurationBatchCandidates', 'configCopy.batchCandidates'],
+  ['/previewOrganizationConfigurationBatch', 'configCopy.previewBatch'],
+  ['/applyOrganizationConfigurationBatch', 'configCopy.applyBatch'],
+  ['/enableOrganizationConfigurationBatchItem', 'configCopy.enableBatchItem']
 ]);
 function unifiedRouteValid(row, file) {
   const target = UNIFIED_RULE_ROUTES.get(row.route);
@@ -119,6 +128,10 @@ if (process.argv.includes('--self-test')) {
   assert.equal(unifiedRouteValid({ ...unified, body: unified.body.replace('createGuard(req)', 'null') }, 'server/src/core/routes/authorization.js'), false);
   assert.equal(unifiedRouteValid({ ...unified, route: '/newUnregisteredGrant' }, 'server/src/core/routes/authorization.js'), false);
   assert.equal(unifiedRouteValid(unified, 'server/src/core/routes/other.js'), false);
+  const batch = inventory("function handler(work){return req=>work(req.body,referenceFromRequest(req),createGuard(req));} router.post('/applyOrganizationConfigurationBatch',handler((body,ref)=>configCopy.applyBatch(body,ref)));").routes[0];
+  assert.equal(unifiedRouteValid(batch, 'server/src/core/routes/authorization.js'), true);
+  assert.equal(unifiedRouteValid({ ...batch, body: batch.body.replace('configCopy.applyBatch', 'configCopy.apply') }, 'server/src/core/routes/authorization.js'), false);
+  assert.equal(unifiedRouteValid({ ...batch, body: batch.body.replace('referenceFromRequest(req)', 'req.body.actor') }, 'server/src/core/routes/authorization.js'), false);
   console.log('路由数组、多种 HTTP 方法、注册函数及注释排除测试通过');
 }
 const missing = [], unresolved = [];
