@@ -56,7 +56,7 @@
       <view class="authorization-label">{{item.title}}</view><view class="permission-admin-meta">{{item.publishedAtText}}</view>
       <view class="authorization-chips"><text wx:for="{{item.labels}}" wx:for-item="label" wx:key="*this" class="authorization-chip">{{label}}</text></view>
       <view wx:if="{{item.blocked}}" class="permission-admin-meta">{{ui.unified.schemeRestoreBlocked}}</view>
-      <button wx:else class="secondary-btn ui-motion-button authorization-compact" data-version="{{item.version}}" disabled="{{busy || restoreVersion === item.version}}" bindtap="previewVersion" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.previewRestore}}</button>
+      <view wx:else class="inline-actions list-actions-below card-actions"><button class="secondary-btn link ui-motion-chip authorization-compact" data-version="{{item.version}}" disabled="{{busy || restoreVersion === item.version}}" bindtap="previewVersion" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ui.previewRestore}}</button></view>
     </view>
   </view>
   <view wx:if="{{ready}}" class="authorization-footer"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="{{deleting ? 'danger-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{deletingDelegation ? ui.revokeDelegation : deleting ? ui.remove : restoreVersion ? ui.confirmRestore : ui.confirmPublish}}</button></view>

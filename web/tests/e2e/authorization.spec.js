@@ -975,7 +975,13 @@ test('scheme publication and restoration require an impact preview and append a 
   await page.getByRole('button', { name: ui.publish, exact: true }).click();
   await expect(page.getByText(ui.publishSchemeNotice)).toBeVisible();
   expect(publications).toBe(0);
-  await page.getByRole('button', { name: ui.previewRestore, exact: true }).click();
+  const restorePreview = page.getByRole('button', { name: ui.previewRestore, exact: true });
+  expect(await restorePreview.evaluate(node => {
+    const box = node.getBoundingClientRect(), row = node.parentElement.getBoundingClientRect();
+    return box.height >= 26 && box.height < 40 && box.width < row.width / 2 && Math.abs(box.right - row.right) < 2;
+  })).toBe(true);
+  await restorePreview.locator('..').screenshot({ path: test.info().outputPath('history-compact-action.png'), animations: 'disabled' });
+  await restorePreview.click();
   await expect.poll(() => previews).toBe(2);
   await page.getByRole('button', { name: ui.confirmRestore, exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/authorization$/);

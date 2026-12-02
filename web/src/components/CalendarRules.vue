@@ -6,7 +6,7 @@
       <button v-if="notice" class="btn btn-secondary" :disabled="busy" @click="load">{{ copy.retry }}</button>
       <article v-for="rule in metadata.rules" :key="rule.id" class="list-row stack">
         <label class="row"><input v-if="rule.canDelete !== false" v-model="selected" type="checkbox" :value="rule.id" :disabled="busy" /><strong>{{ rule.name }}</strong><span class="chip chip-sky">{{ rule.enabled ? copy.enabled : copy.disabled }}</span></label>
-        <div v-if="canCreate || rule.canUpdate !== false" class="card-actions"><button v-if="rule.canUpdate !== false" class="btn btn-secondary" :disabled="busy" @click="edit(rule)">{{ copy.edit }}</button><button v-if="canCreate" class="btn btn-secondary" :disabled="busy" @click="edit(rule,true)">{{ copy.duplicate }}</button><button v-if="rule.canUpdate !== false" class="btn btn-secondary" :disabled="busy" @click="batch(rule.enabled ? 'disable' : 'enable',[rule])">{{ rule.enabled ? copy.disabled : copy.enabled }}</button></div>
+        <div v-if="canCreate || rule.canUpdate !== false" class="card-actions"><button v-if="rule.canUpdate !== false" class="btn-quiet" :disabled="busy" @click="edit(rule)">{{ copy.edit }}</button><button v-if="canCreate" class="btn-quiet" :disabled="busy" @click="edit(rule,true)">{{ copy.duplicate }}</button><button v-if="rule.canUpdate !== false" class="btn-quiet" :disabled="busy" @click="batch(rule.enabled ? 'disable' : 'enable',[rule])">{{ rule.enabled ? copy.disabled : copy.enabled }}</button></div>
       </article>
       <p v-if="!loading && !notice && !metadata.rules?.length" class="empty-state">{{ copy.rulesEmpty }}</p>
       <div v-if="selected.length" class="row row-wrap">

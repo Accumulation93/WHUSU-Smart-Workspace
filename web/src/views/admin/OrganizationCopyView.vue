@@ -49,11 +49,11 @@
           <div class="panel-head"><h2 class="section-title">{{ ui.resources[group.kind] }}</h2><div class="copy-toolbar"><span class="muted">{{ batch.itemCount(group.items.length) }}</span><button type="button" class="btn copy-compact-button" :class="group.items.every(item => selectedKeys.includes(sourceKey(item))) ? 'btn-secondary' : 'btn-primary'" :disabled="!ready || busy" @click="toggleSources(group.items)">{{ group.items.every(item => selectedKeys.includes(sourceKey(item))) ? batch.clearGroup : batch.selectGroup }}</button></div></div>
           <article v-for="item in group.items" :key="sourceKey(item)" class="list-row copy-source-item" :class="{ 'copy-selection-selected': selectedKeys.includes(sourceKey(item)) }">
             <button type="button" class="copy-source-choice" :aria-pressed="selectedKeys.includes(sourceKey(item))" :disabled="!ready || busy" @click="toggleSource(item)"><strong>{{ item.name }}</strong><span v-if="item.payload?.sourceVenueName" class="muted">{{ item.payload.sourceVenueName }}</span></button>
-            <div class="card-actions">
-              <button type="button" class="btn btn-secondary copy-compact-button copy-source-toggle" :aria-label="sourceExpanded[sourceKey(item)] ? batch.collapseConfiguration(item.name) : batch.expandConfiguration(item.name)" :aria-expanded="!!sourceExpanded[sourceKey(item)]" :disabled="!ready || busy || !!composer" @click.stop="toggleSourceDetails(item)">{{ sourceExpanded[sourceKey(item)] ? batch.collapse : text.open }}<UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': sourceExpanded[sourceKey(item)] }" /></button>
-              <button type="button" class="btn btn-secondary copy-compact-button" :disabled="!ready || busy" @click.stop="startShare(item)">{{ batch.shareSingle }}</button>
-            </div>
             <div v-if="sourceExpanded[sourceKey(item)]" class="copy-source-detail"><ConfigurationDetail :sections="item.preview.sections" /></div>
+            <div class="card-actions">
+              <button type="button" class="btn-quiet copy-source-toggle" :aria-label="sourceExpanded[sourceKey(item)] ? batch.collapseConfiguration(item.name) : batch.expandConfiguration(item.name)" :aria-expanded="!!sourceExpanded[sourceKey(item)]" :disabled="!ready || busy || !!composer" @click.stop="toggleSourceDetails(item)">{{ sourceExpanded[sourceKey(item)] ? batch.collapse : text.open }}<UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': sourceExpanded[sourceKey(item)] }" /></button>
+              <button type="button" class="btn-quiet" :disabled="!ready || busy" @click.stop="startShare(item)">{{ batch.shareSingle }}</button>
+            </div>
           </article>
         </section>
         <p v-if="ready && !sourceGroups.length" class="empty-state">{{ search ? batch.emptySourceSearch : text.emptyByTab.source }}</p>
@@ -62,7 +62,6 @@
         <article v-for="item in visibleBatches" :key="batchKey(item)" class="card stack copy-batch">
           <div class="panel-head"><h2 class="section-title">{{ item.sourceOrganizationName || batch.title }}</h2><span class="chip chip-blue">{{ tab === 'outgoing' && item.enabled ? batch.sharing : batch[item.state === 'draft' ? 'available' : item.state] }}</span></div>
           <p class="muted">{{ batch.itemCount(item.items.length) }} · {{ item.createdAtText }}</p>
-          <div class="card-actions"><button type="button" class="btn btn-secondary copy-compact-button" :aria-expanded="!!expanded[batchKey(item)]" :disabled="busy" @click="expanded[batchKey(item)] = !expanded[batchKey(item)]">{{ expanded[batchKey(item)] ? batch.collapse : batch.expand }}</button><button v-if="tab === 'incoming' && ['available','draft'].includes(item.state) && item.enabled" type="button" class="btn btn-primary copy-compact-button" :disabled="busy || !ready" @click="receive(item)">{{ batch.receive }}</button><button v-if="tab === 'outgoing' && item.enabled" type="button" class="btn btn-danger copy-compact-button" :disabled="busy || !ready" @click="revoke(item)">{{ text.revoke }}</button></div>
           <div v-if="expanded[batchKey(item)]" class="stack copy-batch-contents">
             <section class="stack copy-configurations">
               <h3 class="copy-area-title">{{ batch.configurations }}</h3>
@@ -75,7 +74,7 @@
                     <button type="button" class="copy-disclosure copy-configuration-toggle" :aria-expanded="!!expandedConfigurations[configurationKey(item, entry)]" :disabled="busy" @click="expandedConfigurations[configurationKey(item, entry)] = !expandedConfigurations[configurationKey(item, entry)]"><strong>{{ entry.name }}</strong><UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': expandedConfigurations[configurationKey(item, entry)] }" /></button>
                     <div v-if="expandedConfigurations[configurationKey(item, entry)]" class="stack copy-configuration-detail">
                       <ConfigurationDetail :sections="entry.preview.sections" />
-                      <div v-if="entry.destination" class="card-actions"><button type="button" class="btn btn-secondary copy-compact-button" :disabled="busy" @click="editCopy(entry)">{{ text.editCopied }}</button></div>
+                      <div v-if="entry.destination" class="card-actions"><button type="button" class="btn-quiet" :disabled="busy" @click="editCopy(entry)">{{ text.editCopied }}</button></div>
                     </div>
                   </section>
                 </div>
@@ -83,6 +82,7 @@
             </section>
             <section v-if="tab === 'outgoing'" class="stack copy-recipient-status"><div class="panel-head"><h3 class="copy-area-title">{{ batch.recipients }}</h3><span class="chip chip-blue">{{ batch.organizationCount(item.targetOrganizations.length) }}</span></div><div v-for="org in item.targetOrganizations" :key="org.id" class="list-row copy-content-row"><span>{{ org.name }}</span><span class="chip chip-blue">{{ batch[org.state === 'draft' ? 'available' : org.state] }}</span></div></section>
           </div>
+          <div class="card-actions"><button type="button" class="btn-quiet" :aria-expanded="!!expanded[batchKey(item)]" :disabled="busy" @click="expanded[batchKey(item)] = !expanded[batchKey(item)]">{{ expanded[batchKey(item)] ? batch.collapse : batch.expand }}</button><button v-if="tab === 'incoming' && ['available','draft'].includes(item.state) && item.enabled" type="button" class="btn-quiet btn-quiet-primary" :disabled="busy || !ready" @click="receive(item)">{{ batch.receive }}</button><button v-if="tab === 'outgoing' && item.enabled" type="button" class="btn-quiet btn-quiet-danger" :disabled="busy || !ready" @click="revoke(item)">{{ text.revoke }}</button></div>
         </article>
         <p v-if="ready && !visibleBatches.length" class="empty-state">{{ search || statusFilter ? batch.emptySearch : text.emptyByTab[tab] }}</p>
       </template>
@@ -450,14 +450,14 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-selection { width: 100%; font: inherit; color: var(--ui-text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .copy-selection-selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
 .copy-source-item { display: block; padding: 0; }
-.copy-source-item > .card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-page-action-gap); padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
-.copy-source-item > .card-actions > button { min-width: 0; width: 100%; }
+.copy-source-item > .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-inline-gap); padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
+.copy-source-item > .card-actions > button { flex: none; min-width: 0; width: auto; }
 .copy-source-toggle { gap: var(--ui-label-gap); }
 .copy-source-detail { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-top: var(--ui-list-border); }
 .copy-source-choice { display: flex; flex-direction: column; gap: var(--ui-label-gap); width: 100%; min-width: 0; padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border: 0; background: transparent; color: var(--ui-text); font: inherit; line-height: var(--ui-leading-body); text-align: left; cursor: pointer; align-items: flex-start; overflow-wrap: anywhere; }
 .copy-detail-item, .copy-batch { min-width: 0; }
-.copy-batch > .card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-page-action-gap); }
-.copy-batch > .card-actions > button { min-width: 0; width: 100%; }
+.copy-batch > .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-inline-gap); }
+.copy-batch > .card-actions > button { flex: none; min-width: 0; width: auto; }
 .copy-compact-button { min-height: var(--ui-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border-radius: var(--ui-control-radius); font-size: var(--ui-type-control); }
 .copy-area-title { margin: 0; color: var(--ui-text); font-size: var(--ui-type-emphasis); line-height: var(--ui-leading-body); }
 .copy-batch-contents, .copy-recipient-status, .copy-confirmation-section + .copy-confirmation-section { padding-top: var(--ui-field-gap); border-top: var(--ui-list-border); }

@@ -2892,8 +2892,8 @@
             </view>
             <view class="audit-submission-admin-arrow">›</view>
           </view>
-          <view class="card-actions" wx:if="{{canDeleteAuditSubmissions}}">
-            <button class="danger-btn ui-motion-button" data-id="{{item.id}}" bindtap="deleteAuditSubmission" disabled="{{!!deletingAuditSubmission}}"  hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{deletingAuditSubmission === item.id}}" />{{governanceCopy.deleteConfirm}}</button>
+          <view class="inline-actions list-actions-below card-actions" wx:if="{{canDeleteAuditSubmissions}}">
+            <view class="link danger-link audit-record-action ui-text-action ui-motion-chip" role="button" data-id="{{item.id}}" bindtap="deleteAuditSubmission" aria-disabled="{{!!deletingAuditSubmission}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{deletingAuditSubmission === item.id}}" />{{governanceCopy.deleteConfirm}}</view>
           </view>
           </view>
           <view class="audit-empty-state" wx:if="{{!auditSubmissions.length}}">

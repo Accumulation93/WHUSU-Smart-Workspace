@@ -30,7 +30,7 @@
           <div class="panel-head"><strong>{{ ui.schemeVersion(version.version) }}</strong><span class="muted">{{ formatListTime(version.publishedAt) }}</span></div>
           <div class="row row-wrap"><span v-for="key in version.capabilities" :key="key" class="chip chip-sky">{{ capabilityText(key) }}</span></div>
           <p v-if="version.blockedCapabilityKeys?.length" class="muted">{{ ui.unified.schemeRestoreBlocked }}</p>
-          <button v-else type="button" class="btn btn-secondary" :disabled="busy || restoreVersion === version.version" @click="previewVersion(version.version)">{{ ui.previewRestore }}</button>
+          <div v-else class="card-actions"><button type="button" class="btn-quiet" :disabled="busy || restoreVersion === version.version" @click="previewVersion(version.version)">{{ ui.previewRestore }}</button></div>
         </article>
       </section>
       <div v-if="result" class="button-row">

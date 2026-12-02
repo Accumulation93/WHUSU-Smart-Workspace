@@ -115,3 +115,20 @@
 独立语言 Agent 随后实际查看 `C:/Users/18667/AppData/Local/Temp/whusu-source-detail-browser/` 下的 6 张新截图：`organization-copy-source-t-941aa-tion-details-before-sharing-{phone,tablet,computer}/source-configuration-expanded.png` 与 `organization-copy-source-t-3dff7-anding-other-configurations-{phone,tablet,computer}/source-configuration-tables.png`。三档均已在源配置卡片内看到“收起配置”和“分享此项”两个独立可见动作，详情字段直接位于原卡片下方；整页图明确处于“分享配置”页签，没有分享弹窗。周期规则的周期、日期、日内时间、生效限制和说明各自成行，部门名称及说明也进入字段表，文案语义复核通过。
 
 这 6 张均为展开态，未把它们当作收起态“查看详情”或无障碍名称的截图证据，也未自行点击验证事件隔离。手机整页图的“重复日期与范围”末字另起一行，已反馈根 Agent 作为局部排版检查；不影响该字段含义，但本次不据此宣称所有断行都理想。以上均为网页截图，不是微信原生或实体手机、Pad 的验收记录。
+
+## 卡片右下角紧凑操作（两批用户确认范围）
+
+独立语言 Agent 放行下列原词复用。操作对象、权限、确认流程和实际结果保持原样，改为卡片右下角紧凑动作不改变这些词的含义，不新增语料。
+
+| 已确认范围 | 原引用及语义 |
+| --- | --- |
+| 源配置卡片 | `configurationCopy.open` 查看详情、`batch.collapse` 收起配置、`batch.shareSingle` 分享此项；查看/分享与整卡选择分别操作，动态无障碍名称仍取本卡配置名 |
+| 组织复制批次及配置详情 | `batch.expand/collapse` 展开配置/收起配置、`batch.receive` 整批复制、`configurationCopy.revoke` 撤销分享、`editCopied` 前往管理；整批操作不得改成单项动作，也不因视觉紧凑省略“整批” |
+| 日程规则卡 | 保留现有 `calendar.edit/duplicate/enabled/disabled` 引用及原值，仍分别编辑、复制和启停本规则；不得混淆当前状态与点击后动作 |
+| 审批记录卡 | 原删除语料和对应确认保持不变，卡片入口紧凑化不表示无需确认或删除范围变化 |
+| 历史版本卡 | `authorization.previewRestore` 恢复此版本；仍进入原预览步骤，最终 `confirmRestore` 确认恢复按钮不缩成卡片动作 |
+| 场地借用记录卡 | 原 `directApproveAction` 直接通过及原删除语料；直接通过、删除的条件与确认继续保留，不把“直接通过”缩成“通过” |
+
+源卡三个可见标签均为 4 个汉字，可使用已有紧凑动作尺寸；“恢复此版本”等 5 字标签须完整显示，不能硬缩、裁切或通过变更文案适配。表单保存/提交、迁移执行及最终确认属于主操作，虽可能位于卡片容器，也不在本次紧凑化范围；例如“直接执行迁移”“提交迁移申请”“选择迁移资料的成员”须保留自身表单与选择器的空间。不能只凭存在 card-actions 类或文字长短批量改动。
+
+本节确认原词及使用情境，不代表新的紧凑布局截图已独立复核。根 Agent 报告本轮 279 项网页与 67 项小程序逻辑测试通过；本语言 Agent 未重跑，也不以这些数字代替微信原生或实体设备检查。

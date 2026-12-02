@@ -305,6 +305,14 @@ page {
 }
 
 /* ═══ Buttons — compact blue-glass rounded rectangles ═══ */
+.booking-secondary-actions > button.link {
+  flex: none;
+  width: auto;
+  min-width: var(--ui-card-action-min-width);
+  min-height: var(--ui-compact-height);
+  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
+  line-height: var(--ui-leading-control);
+}
 .primary-btn,
 .secondary-btn,
 .danger-btn,

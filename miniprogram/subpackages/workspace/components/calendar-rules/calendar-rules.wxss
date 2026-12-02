@@ -13,3 +13,4 @@
 
 .calendar-rule-selection .calendar-name { min-width: 0; }
 .calendar-rule-selection .chip { flex: none; }
+.calendar-panel .calendar-actions-disabled > .link { opacity: .55; }

@@ -164,6 +164,13 @@ test('rule create and edit reveal the form below a long rule directory', async (
   await page.route('**/api/getCalendarRules', route => route.fulfill({ json: { status: 'success', people: [], departments: [], identities: [], workGroups: [], rules } }));
   await page.goto('/web/calendar');
   await page.getByRole('button', { name: copy.ruleManage, exact: true }).click();
+  const ruleActions = page.locator('article .card-actions').first();
+  await expect(ruleActions).toBeVisible();
+  expect(await ruleActions.locator('button').evaluateAll(nodes => nodes.every(node => {
+    const bounds = node.getBoundingClientRect();
+    return bounds.height >= 26 && bounds.height < 40 && bounds.width < node.parentElement.clientWidth / 2;
+  }))).toBe(true);
+  await ruleActions.screenshot({ path: test.info().outputPath('calendar-rule-compact-actions.png'), animations: 'disabled' });
   await page.getByRole('button', { name: copy.createRule, exact: true }).click();
   await expect(page.getByLabel(copy.ruleName, { exact: true })).toBeInViewport();
   await page.getByRole('button', { name: copy.cancel, exact: true }).click();

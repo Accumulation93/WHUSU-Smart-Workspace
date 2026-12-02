@@ -14,10 +14,10 @@
         <text class="chip">{{item.enabled ? copy.enabled : copy.disabled}}</text>
       </view>
       <view wx:else class="calendar-between"><view class="calendar-name">{{item.name}}</view><text class="chip">{{item.enabled ? copy.enabled : copy.disabled}}</text></view>
-      <view wx:if="{{item.canUpdate || canCreate}}" class="card-actions">
-        <button wx:if="{{item.canUpdate}}" class="ui-motion-button secondary-btn" disabled="{{busy || loading || failed}}" data-id="{{item.id}}" catchtap="edit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.edit}}</button>
-        <button wx:if="{{canCreate}}" class="ui-motion-button secondary-btn" disabled="{{busy || loading || failed}}" data-id="{{item.id}}" catchtap="duplicate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.duplicate}}</button>
-        <button wx:if="{{item.canUpdate}}" class="ui-motion-button secondary-btn" disabled="{{busy || loading || failed}}" data-id="{{item.id}}" catchtap="toggle" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.enabled ? copy.disabled : copy.enabled}}</button>
+      <view wx:if="{{item.canUpdate || canCreate}}" class="inline-actions list-actions-below card-actions {{busy || loading || failed ? 'calendar-actions-disabled' : ''}}">
+        <view role="button" wx:if="{{item.canUpdate}}" class="link ui-text-action ui-motion-chip" aria-disabled="{{busy || loading || failed}}" data-id="{{item.id}}" catchtap="edit" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.edit}}</view>
+        <view role="button" wx:if="{{canCreate}}" class="link ui-text-action ui-motion-chip" aria-disabled="{{busy || loading || failed}}" data-id="{{item.id}}" catchtap="duplicate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.duplicate}}</view>
+        <view role="button" wx:if="{{item.canUpdate}}" class="link ui-text-action ui-motion-chip" aria-disabled="{{busy || loading || failed}}" data-id="{{item.id}}" catchtap="toggle" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.enabled ? copy.disabled : copy.enabled}}</view>
       </view>
     </view>
     <view wx:if="{{!rules.length && !loading && !failed}}" class="card calendar-note">{{copy.rulesEmpty}}</view>

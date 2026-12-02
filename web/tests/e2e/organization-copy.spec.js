@@ -76,6 +76,8 @@ test('source tab exposes independent configuration details before sharing', asyn
   await expect(choice).toHaveAttribute('aria-pressed', 'false');
   await choice.click();
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toHaveCSS('border-top-color', 'rgb(37, 99, 235)');
+  await expect(first).toHaveClass(/copy-selection-selected/);
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await page.getByLabel(batch.searchSource).fill('Training');
   await expect(cards).toHaveCount(1);
@@ -84,14 +86,20 @@ test('source tab exposes independent configuration details before sharing', asyn
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
   const metrics = await first.locator('.card-actions > button').evaluateAll(nodes => nodes.map(node => {
     const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
-    return { top: rect.top, height: rect.height, width: rect.width, align: css.alignItems, justify: css.justifyContent };
+    return { top: rect.top, height: rect.height, width: rect.width, compact: parseFloat(css.getPropertyValue('--ui-compact-height')), align: css.alignItems, justify: css.justifyContent };
   }));
   expect(Math.abs(metrics[0].top - metrics[1].top)).toBeLessThan(1);
   expect(Math.abs(metrics[0].height - metrics[1].height)).toBeLessThan(1);
   for (const metric of metrics) {
-    expect(metric.height).toBeGreaterThanOrEqual(40); expect(metric.height).toBeLessThan(70);
-    expect(metric.width).toBeGreaterThan(80); expect(metric.align).toBe('center'); expect(metric.justify).toBe('center');
+    expect(metric.height).toBeGreaterThanOrEqual(metric.compact); expect(metric.height).toBeLessThan(40);
+    expect(metric.width).toBeGreaterThan(45); expect(metric.align).toBe('center'); expect(metric.justify).toBe('center');
   }
+  const actionBounds = await first.locator('.card-actions').boundingBox();
+  expect(metrics[0].width + metrics[1].width).toBeLessThan(actionBounds.width * .8);
+  expect(await first.locator('.card-actions').evaluate(node => {
+    const box = node.getBoundingClientRect(), last = node.lastElementChild.getBoundingClientRect();
+    return Math.abs(box.right - parseFloat(getComputedStyle(node).paddingRight) - last.right);
+  })).toBeLessThan(1);
   await settleAnimations(page); await noOverflow(page);
   await first.screenshot({ path: test.info().outputPath('source-configuration-expanded.png'), animations: 'disabled' });
   await first.getByRole('button', { name: batch.shareSingle, exact: true }).click();
@@ -126,6 +134,11 @@ test('source tab renders long rule fields without expanding other configurations
 test('receiving keeps all contents and asks only for missing choices before one copy', async ({ page }) => {
   const { calls } = await setup(page); const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/web/admin/organization-copy'); await tab(page, 'incoming');
+  const batchActions = page.locator('.copy-batch > .card-actions');
+  expect(await batchActions.locator('button').evaluateAll(nodes => nodes.every(node => {
+    const bounds = node.getBoundingClientRect();
+    return bounds.height >= 26 && bounds.height < 40 && bounds.width < node.parentElement.clientWidth / 2;
+  }))).toBe(true);
   await expect(page.getByRole('navigation').getByRole('button')).toHaveCount(3); await expect(page.getByLabel(text.kind, { exact: true })).toHaveCount(0);
   await page.getByLabel(batch.searchBatches).fill('Meeting'); await expect(page.locator('.copy-batch')).toHaveCount(1);
   await page.getByRole('button', { name: batch.expand, exact: true }).click();
@@ -458,22 +471,32 @@ function copyNativeCss(file, width) {
 test('native source cards keep disclosure and share controls complete at every width', async ({ page }, testInfo) => {
   const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/pages/organizationCopy/organizationCopy';
   const css = copyNativeCss('miniprogram/app.wxss', width) + copyNativeCss(base + '.wxss', width);
-  const card = expanded => `<view class="copy-source-item"><view class="selection-option-card copy-source-choice ${expanded ? 'selection-option-card-selected' : ''}"><view class="copy-summary-title">Configuration with a long name</view></view><view class="copy-source-actions"><button class="secondary-btn"><text>${expanded ? batch.collapse : text.open}</text><view class="copy-share-chevron">›</view></button><button class="secondary-btn">${batch.shareSingle}</button></view></view>`;
+  const card = selected => `<view class="copy-source-item ${selected ? 'copy-source-item-selected' : ''}"><view class="selection-option-card copy-source-choice ${selected ? 'selection-option-card-selected' : ''}"><view class="copy-summary-title">Configuration with a long name</view></view><view class="inline-actions list-actions-below card-actions copy-source-actions"><view class="link" role="button"><text>${selected ? batch.collapse : text.open}</text><view class="copy-share-chevron">›</view></view><view class="link" role="button">${batch.shareSingle}</view></view></view>`;
   await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}button{font:inherit}${css}</style><page><view class="page permission-page copy-page"><view class="permission-card copy-stack"><view class="copy-selection-grid copy-source-grid">${card(false)}${card(true)}${card(false)}</view></view></view></page>`);
   expect(await page.evaluate(() => innerWidth)).toBe(width);
   for (const row of await page.locator('.copy-source-actions').all()) {
-    const metrics = await row.locator('button').evaluateAll(nodes => nodes.map(node => {
+    const metrics = await row.getByRole('button').evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
       return { top: rect.top, height: rect.height, width: rect.width, complete: node.scrollWidth <= node.clientWidth + 1, align: css.alignItems, justify: css.justifyContent };
     }));
     expect(Math.abs(metrics[0].top - metrics[1].top)).toBeLessThan(1);
     expect(Math.abs(metrics[0].height - metrics[1].height)).toBeLessThan(1);
     for (const metric of metrics) {
-      expect(metric.height).toBeGreaterThanOrEqual(40); expect(metric.height).toBeLessThan(70);
-      expect(metric.width).toBeGreaterThan(80); expect(metric.complete).toBe(true);
+      expect(metric.height).toBeGreaterThanOrEqual(26); expect(metric.height).toBeLessThan(40);
+      expect(metric.width).toBeGreaterThan(45); expect(metric.complete).toBe(true);
       expect(metric.align).toBe('center'); expect(metric.justify).toBe('center');
     }
+    expect(await row.evaluate(node => {
+      const box = node.getBoundingClientRect(), last = node.lastElementChild.getBoundingClientRect();
+      return Math.abs(box.right - parseFloat(getComputedStyle(node).paddingRight) - last.right);
+    })).toBeLessThan(1);
+    expect(metrics[0].width + metrics[1].width).toBeLessThan((await row.boundingBox()).width * .85);
   }
+  const selected = page.locator('.copy-source-item-selected');
+  await expect(selected).toHaveCSS('border-top-color', 'rgb(37, 99, 235)');
+  expect(await selected.evaluate(node => getComputedStyle(node).backgroundImage)).toContain('219, 234, 254');
+  await expect(selected.locator('.copy-source-choice')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(selected.locator('.copy-source-choice')).toHaveCSS('border-top-width', '0px');
   await noOverflow(page);
   await page.screenshot({ path: testInfo.outputPath('native-source-disclosures.png'), fullPage: true, animations: 'disabled' });
 });

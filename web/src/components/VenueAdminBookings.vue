@@ -33,8 +33,8 @@
         <button type="button" class="btn btn-danger" :disabled="blocked" @click="open(row, 'reject')">{{ ui.copy_0c90eb0204 }}</button>
       </div>
       <div v-if="row.canDirectApprove || (canDelete && row.adminCanDelete)" class="card-actions" @click.stop @keydown.stop>
-        <button v-if="row.canDirectApprove" type="button" class="btn btn-secondary" :disabled="blocked" @click="directApprove(row)">{{ directCopy.directApproveAction }}</button>
-        <button v-if="canDelete && row.adminCanDelete" type="button" class="btn btn-danger" :disabled="blocked" @click="remove(row)">{{ governance.deleteConfirm }}</button>
+        <button v-if="row.canDirectApprove" type="button" class="btn-quiet" :disabled="blocked" @click="directApprove(row)">{{ directCopy.directApproveAction }}</button>
+        <button v-if="canDelete && row.adminCanDelete" type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="remove(row)">{{ governance.deleteConfirm }}</button>
       </div>
     </article>
   </section>

@@ -438,7 +438,15 @@ test('来源详情与选择区域为兄弟节点，按钮独立隔离事件和�
   assert.ok(sourceArea.includes('catchtap="toggleSourceConfiguration"')); assert.ok(sourceArea.includes('aria-label="{{item.sourceActionLabel}}"')); assert.ok(sourceArea.includes('aria-expanded="{{item.expanded}}"'));
   assert.ok(sourceArea.includes('class="copy-source-detail"><configuration-detail sections="{{item.preview.sections}}"'));
   assert.ok(sourceArea.includes('{{item.expanded ? batchText.collapse : text.open}}'));
+  assert.ok(sourceArea.includes('class="link ui-motion-chip"'));
+  const css = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxss'), 'utf8');
+  assert.ok(css.includes('.copy-page .copy-source-item.copy-source-item-selected'));
+  assert.ok(css.includes('border: 0; background: transparent; box-shadow: none;'));
+  assert.ok(css.includes('flex: none; gap: var(--ui-label-gap)'));
+  assert.ok(css.includes('width: auto; min-width: 0;'));
   const shell = sourceArea.slice(sourceArea.indexOf('wx:for="{{group.items}}"'), sourceArea.indexOf('<view class="selection-option-card copy-source-choice'));
-  assert.ok(!shell.includes('selection-option-card')); assert.ok(!shell.includes('catchtap')); assert.ok(!shell.includes('hover-class')); assert.ok(!shell.includes('ui-motion-card'));
-  assert.ok(sourceArea.indexOf('</view></view>') < sourceArea.indexOf('class="copy-source-actions"'));
+  assert.ok(shell.includes('copy-source-item-selected')); assert.ok(!shell.includes('selection-option-card')); assert.ok(!shell.includes('catchtap')); assert.ok(!shell.includes('hover-class')); assert.ok(!shell.includes('ui-motion-card'));
+  assert.ok(sourceArea.indexOf('</view></view>') < sourceArea.indexOf('class="inline-actions list-actions-below card-actions copy-source-actions"'));
+  assert.ok(sourceArea.indexOf('class="copy-source-detail"') < sourceArea.indexOf('class="inline-actions list-actions-below card-actions copy-source-actions"'));
+  assert.ok(sourceArea.includes('hover-stop-propagation="{{true}}"'));
 });

@@ -40,6 +40,12 @@ for (const kind of ['audit', 'venue']) {
     });
     await page.goto(audit ? '/web/admin?subApp=audit&tab=auditSubmissions' : '/web/venue/manage?tab=bookings');
     const button = page.getByRole('button', { name: text.deleteConfirm, exact: true });
+    await expect(button).toBeVisible();
+    expect(await button.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.height >= 26 && box.height < 40 && box.width < node.parentElement.clientWidth / 2;
+    })).toBe(true);
+    await button.locator('..').screenshot({ path: test.info().outputPath(kind + '-record-compact-actions.png'), animations: 'disabled' });
     await button.click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText(row.title);
