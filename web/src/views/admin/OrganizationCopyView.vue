@@ -7,33 +7,12 @@
       <button v-for="value in tabs" :key="value" type="button" class="tab" :class="{ 'tab-active': tab === value }"
         :disabled="busy || !!composer" :aria-current="tab === value ? 'page' : undefined" @click="changeTab(value)">{{ text[value] }}</button>
     </nav>
-    <AppLoading v-if="loading || (busy && !confirmation)" :text="busy ? text.processing : text.loading" />
-    <section v-if="notice" class="card stack" role="alert">
+    <AppLoading v-if="loading || (busy && !confirmation && !composer)" :text="busy ? text.processing : text.loading" />
+    <section v-if="notice && !composer" class="card stack" role="alert">
       <strong v-if="failedCopyItem">{{ failedCopyItem.name }} · {{ ui.resources[failedCopyItem.kind] }}</strong>
       <p>{{ notice }}</p><button type="button" class="btn btn-secondary" :disabled="busy || loading" @click="retry">{{ ui.retry }}</button>
     </section>
-    <div v-if="composer" class="stack copy-composer">
-      <section class="card stack copy-configurations">
-      <div class="panel-head"><h2 class="section-title">{{ batch.configurations }}</h2><span class="chip chip-blue">{{ batch.itemCount(composer.length) }}</span></div>
-      <div class="stack-tight"><div v-for="item in composer" :key="sourceKey(item)" class="list-row copy-content-row"><strong>{{ item.name }}</strong><span class="muted">{{ ui.resources[item.kind] }}</span></div></div>
-      </section>
-      <section class="card stack copy-recipients">
-      <div class="panel-head"><h2 class="section-title">{{ batch.recipients }}</h2><span class="chip chip-blue">{{ batch.selectedOrganizations(selectedOrganizations.length) }}</span></div>
-      <input v-model="organizationSearch" class="field-input" :placeholder="batch.searchOrganizations" :aria-label="batch.searchOrganizations" :disabled="busy" />
-      <div class="copy-toolbar">
-        <button type="button" class="btn copy-compact-button" :class="allOrganizationsSelected ? 'btn-secondary' : 'btn-primary'" :disabled="busy || !visibleOrganizations.length" @click="toggleOrganizations">{{ allOrganizationsSelected ? batch.clearVisible : batch.selectVisible }}</button>
-        <button type="button" class="btn btn-secondary copy-compact-button" :disabled="busy || !selectedOrganizations.length" @click="selectedOrganizations = []">{{ batch.clearSelection }}</button>
-      </div>
-      <p v-if="organizationSearch.trim()" class="muted">{{ batch.visibleSelectionHelp }}</p>
-      <div class="copy-selection-grid">
-        <button v-for="org in visibleOrganizations" :key="org.id" type="button" class="list-row copy-selection" :class="{ 'copy-selection-selected': selectedOrganizations.includes(org.id) }"
-          :disabled="busy" :aria-pressed="selectedOrganizations.includes(org.id)" @click="toggleOrganization(org.id)">{{ org.name }}</button>
-      </div>
-      <p v-if="!visibleOrganizations.length" class="empty-state">{{ batch.emptyOrganizationSearch }}</p>
-      <div class="copy-actions"><button type="button" class="btn btn-secondary" :disabled="busy" @click="composer = null">{{ ui.cancel }}</button><button type="button" class="btn btn-primary" :disabled="busy || !selectedOrganizations.length" @click="share">{{ batch.confirmShare }}</button></div>
-      </section>
-    </div>
-    <template v-else-if="detail">
+    <template v-if="detail">
       <section class="card stack">
         <div class="panel-head"><h2 class="section-title">{{ text.references }}</h2><span class="chip chip-blue">{{ batch.itemCount(detail.items.length) }}</span></div>
         <p v-if="!detail.shareAvailable" class="notice-line">{{ batch.unavailable }}</p>
@@ -104,6 +83,38 @@
         <p v-if="ready && !visibleBatches.length" class="empty-state">{{ search || statusFilter ? batch.emptySearch : text.emptyByTab[tab] }}</p>
       </template>
     </template>
+    <GlassDialog v-if="composer" :title="organizationPicker ? batch.recipients : text.share" :busy="busy" @close="closeShareDialog">
+      <div v-if="organizationPicker" ref="organizationBody" class="stack copy-organizations">
+        <input ref="organizationInput" v-model="organizationSearch" class="field-input" :placeholder="batch.searchOrganizations" :aria-label="batch.searchOrganizations" />
+        <div class="copy-toolbar">
+          <button type="button" class="btn copy-compact-button" :class="allOrganizationsSelected ? 'btn-secondary' : 'btn-primary'" :disabled="!visibleOrganizations.length" @click="toggleOrganizations">{{ allOrganizationsSelected ? batch.clearVisible : batch.selectVisible }}</button>
+          <button type="button" class="btn btn-secondary copy-compact-button" :disabled="!organizationDraft.length" @click="organizationDraft = []">{{ batch.clearSelection }}</button>
+        </div>
+        <p class="muted">{{ batch.selectedOrganizations(organizationDraft.length) }}</p>
+        <p v-if="organizationSearch.trim()" class="muted">{{ batch.visibleSelectionHelp }}</p>
+        <div class="copy-selection-grid">
+          <button v-for="org in visibleOrganizations" :key="org.id" type="button" class="list-row copy-selection" :class="{ 'copy-selection-selected': organizationDraft.includes(org.id) }" :aria-pressed="organizationDraft.includes(org.id)" @click="toggleOrganization(org.id)">{{ org.name }}</button>
+        </div>
+        <p v-if="!visibleOrganizations.length" class="empty-state">{{ batch.emptyOrganizationSearch }}</p>
+      </div>
+      <div v-else ref="composerBody" class="stack copy-composer">
+        <section class="stack copy-configurations copy-confirmation-section">
+          <div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue">{{ batch.itemCount(composer.length) }}</span></div>
+          <div class="stack-tight"><div v-for="item in composer" :key="sourceKey(item)" class="list-row copy-content-row"><strong>{{ item.name }}</strong><span class="chip chip-blue">{{ ui.resources[item.kind] }}</span></div></div>
+        </section>
+        <section class="stack copy-recipients copy-confirmation-section">
+          <h3 class="copy-area-title">{{ batch.recipients }}</h3>
+          <button ref="organizationField" type="button" class="field-input copy-organization-field" :aria-label="batch.recipients" aria-haspopup="dialog" :disabled="busy || shareUnknown" @click="openOrganizations"><span :class="{ muted: !selectedOrganizations.length }">{{ selectedOrganizations.length ? batch.selectedOrganizations(selectedOrganizations.length) : text.choose }}</span><UiIcon name="chevron-right" /></button>
+          <div v-if="chosenOrganizations.length" class="stack-tight copy-selected-organizations"><div v-for="org in chosenOrganizations" :key="org.id" class="list-row copy-content-row"><strong>{{ org.name }}</strong></div></div>
+        </section>
+        <div v-if="notice" class="stack-tight copy-share-notice" role="alert"><p>{{ notice }}</p><button v-if="shareUnknown" type="button" class="btn btn-secondary" :disabled="busy || loading" @click="retry">{{ ui.retry }}</button></div>
+      </div>
+      <template #footer><div class="copy-actions">
+        <button type="button" class="btn btn-secondary" :disabled="busy" @click="closeShareDialog">{{ ui.cancel }}</button>
+        <button v-if="organizationPicker" type="button" class="btn btn-primary" @click="confirmOrganizations">{{ personnelText.confirm }}</button>
+        <button v-else type="button" class="btn btn-primary" :disabled="busy || shareUnknown || !selectedOrganizations.length" :aria-busy="busy" @click="share">{{ batch.confirmShare }}</button>
+      </div></template>
+    </GlassDialog>
     <GlassDialog v-if="confirmation" :title="confirmation.danger ? text.revoke : batch.confirmShare" @close="settleConfirmation(false)">
       <div class="stack copy-confirmation">
         <p v-if="confirmation.danger" class="notice-line">{{ batch.revokeNotice }}</p>
@@ -116,7 +127,7 @@
   </div>
 </template>
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import AppLoading from '@/components/AppLoading.vue';
@@ -124,6 +135,7 @@ import PersonnelPicker from '@/components/PersonnelPicker.vue';
 import GlassDialog from '@/components/GlassDialog.vue';
 import UiIcon from '@/components/UiIcon.vue';
 import ui from '@/locales/zh-CN/shared/authorization.js';
+import personnelText from '@/locales/zh-CN/shared/personnelPicker.js';
 import { callApi, requireSuccess, errorText, createRequestId, createLocalError } from '@/runtime/api.js';
 import { showToast } from '@/runtime/notify.js';
 import { session, roleLabelOf } from '@/runtime/session.js';
@@ -139,6 +151,9 @@ const loading = ref(false), busy = ref(false), ready = ref(false), notice = ref(
 const search = ref(''), statusFilter = ref(''), selectedKeys = ref([]), expanded = ref({});
 const expandedCategories = ref({}), expandedConfigurations = ref({}), confirmation = ref(null);
 const composer = ref(null), organizationSearch = ref(''), selectedOrganizations = ref([]);
+const organizationPicker = ref(false), organizationDraft = ref([]), shareUnknown = ref(false);
+const composerBody = ref(null), organizationBody = ref(null), organizationField = ref(null), organizationInput = ref(null);
+let composerScroll = 0;
 const shareRecovery = ref(null);
 const detail = ref(null), detailReady = ref(false), editors = ref({}), picker = ref(null);
 const copyRecovery = new Map();
@@ -158,7 +173,8 @@ const sourceGroups = computed(() => {
 });
 const allSourcesSelected = computed(() => visibleSources.value.length > 0 && visibleSources.value.every(item => selectedKeys.value.includes(sourceKey(item))));
 const visibleOrganizations = computed(() => organizations.value.filter(org => matches([org.name], organizationSearch.value)));
-const allOrganizationsSelected = computed(() => visibleOrganizations.value.length > 0 && visibleOrganizations.value.every(org => selectedOrganizations.value.includes(org.id)));
+const allOrganizationsSelected = computed(() => visibleOrganizations.value.length > 0 && visibleOrganizations.value.every(org => organizationDraft.value.includes(org.id)));
+const chosenOrganizations = computed(() => organizations.value.filter(org => selectedOrganizations.value.includes(org.id)));
 const visibleBatches = computed(() => items.value.filter(item => matchesStatus(item) && matches([item.sourceOrganizationName, ...(item.targetOrganizations || []).map(org => org.name), ...(item.items || []).map(entry => entry.name)], search.value)));
 function matchesStatus(item) {
   if (!statusFilter.value) return true;
@@ -172,25 +188,50 @@ const complete = computed(() => detailReady.value && !!detail.value?.items.lengt
 }));
 const unresolvedItems = computed(() => (detail.value?.items || []).filter(item => editors.value[item.id]?.references.some(reference => !reference.automatic) || editors.value[item.id]?.requiresNatureSelection));
 function toggleSources(rows) {
-  if (busy.value || !ready.value) return;
+  if (busy.value || !ready.value || composer.value) return;
   const keys = rows.map(sourceKey), selected = new Set(selectedKeys.value), remove = keys.every(key => selected.has(key));
   for (const key of keys) { if (remove) selected.delete(key); else selected.add(key); }
   selectedKeys.value = [...selected];
 }
 function toggleSource(item) { toggleSources([item]); }
-function toggleOrganization(id) { if (!busy.value) selectedOrganizations.value = selectedOrganizations.value.includes(id) ? selectedOrganizations.value.filter(value => value !== id) : [...selectedOrganizations.value, id]; }
+function toggleOrganization(id) { if (!busy.value && organizationPicker.value && organizations.value.some(org => org.id === id)) organizationDraft.value = organizationDraft.value.includes(id) ? organizationDraft.value.filter(value => value !== id) : [...organizationDraft.value, id]; }
 function toggleOrganizations() {
-  if (busy.value) return;
-  const selected = new Set(selectedOrganizations.value), remove = allOrganizationsSelected.value;
+  if (busy.value || !organizationPicker.value) return;
+  const selected = new Set(organizationDraft.value), remove = allOrganizationsSelected.value;
   for (const org of visibleOrganizations.value) { if (remove) selected.delete(org.id); else selected.add(org.id); }
-  selectedOrganizations.value = [...selected];
+  organizationDraft.value = [...selected];
+}
+async function openOrganizations() {
+  if (busy.value || !composer.value || shareUnknown.value) return;
+  composerScroll = composerBody.value?.closest('.dialog-body')?.scrollTop || 0;
+  organizationDraft.value = [...selectedOrganizations.value]; organizationSearch.value = ''; organizationPicker.value = true;
+  await nextTick();
+  const body = organizationBody.value?.closest('.dialog-body'); if (body) body.scrollTop = 0;
+  organizationInput.value?.focus({ preventScroll: true });
+}
+async function closeOrganizations() {
+  if (busy.value) return;
+  organizationPicker.value = false; organizationDraft.value = []; organizationSearch.value = '';
+  await nextTick();
+  const body = composerBody.value?.closest('.dialog-body'); if (body) body.scrollTop = composerScroll;
+  organizationField.value?.focus({ preventScroll: true });
+}
+function confirmOrganizations() {
+  if (busy.value || !organizationPicker.value) return;
+  selectedOrganizations.value = organizations.value.filter(org => organizationDraft.value.includes(org.id)).map(org => org.id);
+  closeOrganizations();
+}
+function closeShareDialog() {
+  if (busy.value) return;
+  if (organizationPicker.value) { closeOrganizations(); return; }
+  composer.value = null; selectedOrganizations.value = []; organizationDraft.value = []; organizationSearch.value = ''; shareUnknown.value = false; shareRecovery.value = null; notice.value = ''; uncertainMutation = '';
 }
 function startShare(item) {
-  if (busy.value || !ready.value) return;
+  if (busy.value || !ready.value || composer.value) return;
   const rows = item ? [item] : items.value.filter(row => selectedKeys.value.includes(sourceKey(row)));
   if (!rows.length) { notice.value = batch.chooseItems; return; }
   if (rows.length > maxItems.value) { notice.value = batch.itemLimit(maxItems.value); return; }
-  composer.value = rows.map(row => ({ ...row })); organizationSearch.value = ''; selectedOrganizations.value = []; notice.value = ''; failedCopyItem.value = null;
+  composer.value = JSON.parse(JSON.stringify(rows)); organizationSearch.value = ''; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
 }
 function current(id) { return !disposed && !document.hidden && id === generation && session.status === 'authenticated'; }
 function clear(keepShare = false) {
@@ -198,7 +239,7 @@ function clear(keepShare = false) {
   settleConfirmation(false);
   items.value = []; organizations.value = []; expanded.value = {}; expandedCategories.value = {}; expandedConfigurations.value = {}; composer.value = null;
   if (!keepShare) { selectedKeys.value = []; selectedOrganizations.value = []; shareRecovery.value = null; requestIds.clear(); copyRecovery.clear(); }
-  detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null;
+  detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null; organizationPicker.value = false; organizationDraft.value = []; shareUnknown.value = false;
   notice.value = ''; failedCopyItem.value = null; loading.value = false; busy.value = false; ready.value = false; uncertainMutation = '';
 }
 async function read(name, data) { const result = await callApi(name, data); requireSuccess(result); return result; }
@@ -308,8 +349,11 @@ async function mutation(name, data, body, confirmText, success, after, danger = 
     showToast(success); await after(result);
   } catch (error) {
     if (current(request)) {
-      const uncertain = !error?.silent && (!error?.status || error.status === 'network_failed' || error.statusCode >= 500);
+      const uncertain = !error?.silent && (name === 'shareOrganizationConfigurationBatch'
+        ? !/^config_copy_/.test(error?.code || error?.status || '')
+        : !error?.status || ['network_failed', 'error', 'internal_error'].includes(error.status) || error.statusCode >= 500);
       uncertainMutation = uncertain ? name : '';
+      if (name === 'shareOrganizationConfigurationBatch') shareUnknown.value = uncertain;
       if (name === 'copyOrganizationConfigurationBatch' && error.copyItem) failedCopyItem.value = detail.value?.items.find(item => item.kind === error.copyItem.kind && item.name === error.copyItem.name) || null;
       notice.value = uncertain ? batch.resultUnknown : errorText(error, batch.resultUnknown);
     }
@@ -325,14 +369,14 @@ function settleConfirmation(accepted) {
 }
 function requestId(key) { if (!requestIds.has(key)) requestIds.set(key, createRequestId()); return requestIds.get(key); }
 function share() {
-  if (!composer.value?.length || !selectedOrganizations.value.length) return;
+  if (busy.value || loading.value || organizationPicker.value || shareUnknown.value || !composer.value?.length || !selectedOrganizations.value.length) return;
   if (composer.value.length > maxItems.value) { notice.value = batch.itemLimit(maxItems.value); return; }
   if (selectedOrganizations.value.length > maxTargets.value) { notice.value = batch.organizationLimit(maxTargets.value); return; }
   const rows = composer.value.map(item => ({ kind: item.kind, sourceRecordId: item.sourceRecordId || item.id, sourceRevision: item.sourceRevision }));
   const targets = organizations.value.filter(org => selectedOrganizations.value.includes(org.id));
   if (targets.length !== selectedOrganizations.value.length) { notice.value = ui.operationFailed; return; }
   const input = { items: rows, targetOrganizationIds: targets.map(org => org.id) };
-  mutation('shareOrganizationConfigurationBatch', { ...input, requestId: requestId(JSON.stringify(input)) }, { items: composer.value.map(item => ({ ...item })), organizations: targets.map(org => ({ ...org })) }, batch.confirmShare, text.shared, () => { composer.value = null; selectedKeys.value = []; tab.value = 'outgoing'; search.value = ''; return load(); });
+  return mutation('shareOrganizationConfigurationBatch', { ...input, requestId: requestId(JSON.stringify(input)) }, null, batch.confirmShare, text.shared, () => { composer.value = null; selectedKeys.value = []; tab.value = 'outgoing'; search.value = ''; return load(); });
 }
 async function receive(item) {
   if (busy.value || loading.value || uncertainMutation) return;
@@ -399,5 +443,10 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-preview-section { border-left: var(--ui-list-border); padding-left: var(--ui-list-padding-x); }
 .copy-preview-section > strong { color: var(--ui-text-muted); font-size: var(--ui-type-caption); }
 .copy-confirmation-section { min-width: 0; }
+.copy-organization-field { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); width: 100%; min-height: var(--ui-field-control-height); text-align: left; cursor: pointer; }
+.copy-organization-field > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.copy-organization-field > :last-child { flex: none; }
+.copy-organizations .copy-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.copy-organizations .copy-toolbar > button { width: 100%; }
 @media (min-width: 520px) { .copy-selection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .copy-controls > .copy-toolbar { display: flex; } }
 </style>

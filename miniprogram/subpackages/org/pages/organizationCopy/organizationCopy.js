@@ -1,5 +1,6 @@
 'use strict';
 const ui = require('../../../../locales/zh-CN/authorization');
+const personnelPickerText = require('../../package-resources/locales/zh-CN/personnelPicker');
 const { callFunction, getErrorText, showShortToast, createResultError, createLocalError } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
@@ -8,6 +9,7 @@ const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetr
 const { formatDetailTime } = require('../../../../utils/dateTime');
 const { describeConfiguration, copiedConfigurationDestination } = require('../../utils/organizationCopyPresentation');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
+const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
 const text = ui.configurationCopy, batchText = text.batch;
 function keyOf(item) { return item.kind + ':' + (item.sourceRecordId || item.id); }
 function requestId() { return 'mini-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2); }
@@ -23,30 +25,34 @@ function displayBatch(item) {
     targetOrganizations: (item.targetOrganizations || []).map(org => Object.assign({}, org, { stateText: batchText[org.state] || '' })) });
 }
 Page({
-  data: { ui, text, batchText, navTopPx: 0, tone: 'blue', tabs: [], tab: 'source', items: [], groups: [], organizations: [],
+  behaviors: [dialogKeyboardBehavior],
+  data: { ui, text, batchText, personnelPickerText, navTopPx: 0, tone: 'blue', tabs: [], tab: 'source', items: [], groups: [], organizations: [],
+    dialogLockKeys: ['sharing', 'organizationPicker', 'picker', 'confirmation'], organizationPicker: false, shareScrollTarget: '', organizationDraftCount: 0, organizationDraftText: '', selectedOrganizations: [], shareUnknown: false,
     visibleOrganizations: [], query: '', organizationQuery: '', selectedOnly: false, allVisibleSelected: false, allOrganizationsSelected: false, next: '', selectedCount: 0, selectedText: '', targetCount: 0, targetText: '', maxItems: 100, maxTargets: 100,
     sharing: false, shareItems: [], shareCountText: '', ready: false, loading: false, busy: false, notice: '', copyErrorItem: null, batchDraft: null, detailItems: [], detailReady: false, complete: false,
     picker: null, pickerOptions: [], pickerValue: [], confirmation: null, confirmationDanger: false, confirmationText: '', status: '', statuses: [], statusIndex: 0 },
-  onLoad: function() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); this.resetPrivate(); },
+  onLoad: function() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); this.resetPrivate(); this.bindDialogKeyboard(); },
   onResize: function() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); },
   onShow: function() {
+    this.bindDialogKeyboard();
     const state = orgSession.consume(this);
     if (state.changed) { this.clear(); this._resumeDraft = null; }
     this._active = true; this.setData({ tone: state.snapshot.role === 'admin' ? 'admin' : 'blue' });
     const resume = this._resumeDraft; this._resumeDraft = null;
     if (resume) this.openDraft(resume); else this.load();
   },
-  onHide: function() { this._resumeDraft = this._batch ? { id: this._batch.id, legacy: !!this._batch.legacy } : null; this.clear(); },
-  onUnload: function() { this.clear(); },
-  resetPrivate: function() { this._allItems = []; this._selected = {}; this._targets = {}; this._requestIds = {}; this._editors = []; this._batch = null; this._pending = null; this._writeRecovery = null; this._shareRequest = null; },
+  onHide: function() { this._resumeDraft = this._batch ? { id: this._batch.id, legacy: !!this._batch.legacy } : null; this.clear(); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
+  onUnload: function() { this.clear(); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
+  resetPrivate: function() { this._allItems = []; this._selected = {}; this._targets = {}; this._organizationDraft = {}; this._shareSnapshot = null; this._shareRecovery = null; this._requestIds = {}; this._shareRequestIds = {}; this._shareRequestKey = ''; this._editors = []; this._batch = null; this._pending = null; this._writeRecovery = null; this._shareRequest = null; },
   clear: function() {
     this._active = false; orgSession.invalidateRequests(this); this.resetPrivate();
     this.setData({ items: [], groups: [], organizations: [], visibleOrganizations: [], next: '', query: '', organizationQuery: '', selectedOnly: false, allVisibleSelected: false, allOrganizationsSelected: false,
       selectedCount: 0, selectedText: batchText.selectedItems(0), targetCount: 0, targetText: batchText.selectedOrganizations(0), sharing: false, shareItems: [], shareCountText: '',
       ready: false, loading: false, busy: false, notice: '', copyErrorItem: null, batchDraft: null, detailItems: [], detailReady: false, complete: false,
-      picker: null, pickerOptions: [], pickerValue: [], confirmation: null, status: '', statusIndex: 0 });
+      picker: null, pickerOptions: [], pickerValue: [], confirmation: null, organizationPicker: false, shareScrollTarget: '', organizationDraftCount: 0, organizationDraftText: '', selectedOrganizations: [], shareUnknown: false, dialogKeyboardHeight: 0, status: '', statusIndex: 0 });
   },
-  locked: function() { return this.data.busy || this.data.loading || !!this.data.confirmation; },
+  mutationLocked: function() { return this.data.busy || this.data.loading || !!this.data.confirmation; },
+  locked: function() { return this.mutationLocked() || this.data.sharing || this.data.organizationPicker; },
   current: function(request) { return this._active && orgSession.isRequestCurrent(this, request); },
   call: async function(name, data) { const result = await callFunction({ name, data }); if (result.status !== 'success') throw createResultError(result, ui.operationFailed); return result; },
   load: async function(more) {
@@ -73,6 +79,10 @@ Page({
         maxItems: result.maxItems || this.data.maxItems, maxTargets: result.maxTargets || this.data.maxTargets,
         statuses: [{ id: '', name: batchText.allStatuses }].concat(['available', 'applied', 'revoked'].map(id => ({ id, name: batchText[id] }))) });
       this.renderList();
+      if (options.tab === 'source' && this._shareRecovery) {
+        this.setData({ sharing: true, shareItems: this._shareRecovery.items, shareCountText: batchText.itemCount(this._shareRecovery.items.length) });
+        this._shareRecovery = null; this.renderTargets();
+      }
     } catch (error) { if (this.current(request)) this.setData({ notice: getErrorText(error, ui.operationFailed) }); }
     finally { if (this.current(request)) this.setData({ loading: false }); }
   },
@@ -108,32 +118,48 @@ Page({
   },
   clearSelection: function() { if (this.locked()) return; this._selected = {}; this.renderList(); },
   more: function() { if (!this.locked() && this.data.ready && this.data.next) this.load(true); },
-  changeTab: function(event) { const tab = event.currentTarget.dataset.tab; if (this.locked() || !this.data.tabs.includes(tab)) return; this.clear(); this._active = true; this.setData({ tab }); this.load(); },
+  changeTab: function(event) { const tab = event.currentTarget.dataset.tab; if (this.locked() || !this.data.tabs.includes(tab)) return;
+    if (this._shareRecovery) { this.setData({ tab, query: '', status: '', statusIndex: 0 }); return this.load(); }
+    this.clear(); this._active = true; this.setData({ tab }); this.load(); },
   startShare: function(event) {
     if (this.locked() || !this.data.ready) return; const key = event && event.currentTarget && event.currentTarget.dataset.key;
     const selected = this._allItems.filter(item => key ? keyOf(item) === key : this._selected[keyOf(item)]);
     if (!selected.length) { this.setData({ notice: batchText.chooseItems }); return; }
     if (selected.length > this.data.maxItems) { this.setData({ notice: batchText.itemLimit(this.data.maxItems) }); return; }
-    this._targets = {}; this._shareRequest = null; this.setData({ sharing: true, shareItems: selected, shareCountText: batchText.itemCount(selected.length), organizationQuery: '', targetCount: 0, targetText: batchText.selectedOrganizations(0), notice: '' });
-    this.renderOrganizations(); wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+    this._targets = {}; this._shareRequest = null; this._shareSnapshot = orgSession.getSnapshot();
+    this.setData({ sharing: true, shareScrollTarget: '', shareItems: JSON.parse(JSON.stringify(selected)), shareCountText: batchText.itemCount(selected.length), organizationQuery: '', targetCount: 0, targetText: batchText.selectedOrganizations(0), selectedOrganizations: [], shareUnknown: false, notice: '' });
   },
-  renderOrganizations: function() { const query = this.data.organizationQuery.trim().toLowerCase(), count = Object.keys(this._targets).length;
-    const visibleOrganizations = this.data.organizations.filter(org => matches([org.name], query)).map(org => Object.assign({}, org, { selected: !!this._targets[org.id] }));
-    this.setData({ visibleOrganizations, allOrganizationsSelected: visibleOrganizations.length > 0 && visibleOrganizations.every(org => org.selected), targetCount: count, targetText: batchText.selectedOrganizations(count) }); },
-  searchOrganizations: function(event) { if (this.locked()) return; this.setData({ organizationQuery: event.detail.value }); this.renderOrganizations(); },
-  toggleOrganization: function(event) { if (this.locked()) return; const id = event.currentTarget.dataset.id; if (!this.data.organizations.some(org => org.id === id)) return;
-    if (this._targets[id]) delete this._targets[id]; else this._targets[id] = true; this._shareRequest = null; this.renderOrganizations(); },
-  selectOrganizations: function(event) { if (this.locked()) return; const clear = event.currentTarget.dataset.clear;
-    this.data.visibleOrganizations.forEach(org => { if (clear) delete this._targets[org.id]; else this._targets[org.id] = true; }); this._shareRequest = null; this.renderOrganizations(); },
-  clearOrganizations: function() { if (this.locked()) return; this._targets = {}; this._shareRequest = null; this.renderOrganizations(); },
-  cancelShare: function() { if (this.locked()) return; this._targets = {}; this._shareRequest = null; this.setData({ sharing: false, shareItems: [], targetCount: 0 }); },
-  share: function() {
+  renderTargets: function() { const selectedOrganizations = this.data.organizations.filter(org => this._targets[org.id]);
+    this.setData({ selectedOrganizations, targetCount: selectedOrganizations.length, targetText: batchText.selectedOrganizations(selectedOrganizations.length) }); },
+  openOrganizations: function() { if (this.mutationLocked() || !this.data.sharing || this.data.shareUnknown) return;
+    this._organizationDraft = Object.assign({}, this._targets); this.setData({ organizationPicker: true, organizationQuery: '', shareScrollTarget: 'copy-organization-search' }); this.renderOrganizations(); },
+  cancelOrganizations: function() { if (this.data.busy) return; this._organizationDraft = {}; this.setData({ organizationPicker: false, organizationQuery: '', visibleOrganizations: [], shareScrollTarget: 'copy-recipient-field' }); },
+  confirmOrganizations: function() { if (this.mutationLocked() || !this.data.organizationPicker) return;
+    const next = {}; this.data.organizations.forEach(org => { if (this._organizationDraft[org.id]) next[org.id] = true; });
+    if (JSON.stringify(Object.keys(next).sort()) !== JSON.stringify(Object.keys(this._targets).sort())) this._shareRequest = null;
+    this._targets = next; this.renderTargets(); this.cancelOrganizations(); },
+  renderOrganizations: function() { const query = this.data.organizationQuery.trim().toLowerCase(), count = Object.keys(this._organizationDraft).length;
+    const visibleOrganizations = this.data.organizations.filter(org => matches([org.name], query)).map(org => Object.assign({}, org, { selected: !!this._organizationDraft[org.id] }));
+    this.setData({ visibleOrganizations, allOrganizationsSelected: visibleOrganizations.length > 0 && visibleOrganizations.every(org => org.selected), organizationDraftCount: count, organizationDraftText: batchText.selectedOrganizations(count) }); },
+  searchOrganizations: function(event) { if (this.mutationLocked() || !this.data.organizationPicker) return; this.setData({ organizationQuery: event.detail.value }); this.renderOrganizations(); },
+  toggleOrganization: function(event) { if (this.mutationLocked() || !this.data.organizationPicker) return; const id = event.currentTarget.dataset.id; if (!this.data.organizations.some(org => org.id === id)) return;
+    if (this._organizationDraft[id]) delete this._organizationDraft[id]; else this._organizationDraft[id] = true; this.renderOrganizations(); },
+  selectOrganizations: function(event) { if (this.mutationLocked() || !this.data.organizationPicker) return; const clear = event.currentTarget.dataset.clear;
+    this.data.visibleOrganizations.forEach(org => { if (clear) delete this._organizationDraft[org.id]; else this._organizationDraft[org.id] = true; }); this.renderOrganizations(); },
+  clearOrganizations: function() { if (this.mutationLocked() || !this.data.organizationPicker) return; this._organizationDraft = {}; this.renderOrganizations(); },
+  cancelShare: function() { if (this.mutationLocked()) return; this._targets = {}; this._shareRequest = null; this._shareSnapshot = null; this._shareRecovery = null; this._writeRecovery = null;
+    this.setData({ sharing: false, organizationPicker: false, shareScrollTarget: '', shareItems: [], selectedOrganizations: [], targetCount: 0, notice: '', shareUnknown: false }); },
+  share: async function() {
+    if (this.mutationLocked() || !this.data.sharing || this.data.organizationPicker || this._writeRecovery || !orgSession.isCurrent(this._shareSnapshot)) return;
     const organizations = this.data.organizations.filter(org => this._targets[org.id]); if (!organizations.length) { this.setData({ notice: batchText.chooseOrganizations }); return; }
     if (organizations.length > this.data.maxTargets) { this.setData({ notice: batchText.organizationLimit(this.data.maxTargets) }); return; }
-    if (!this._shareRequest) this._shareRequest = requestId();
-    this.prepare('share', 'shareOrganizationConfigurationBatch', { requestId: this._shareRequest,
-      items: this.data.shareItems.map(item => ({ kind: item.kind, sourceRecordId: item.sourceRecordId || item.id, sourceRevision: item.sourceRevision })), targetOrganizationIds: organizations.map(org => org.id) },
-    { items: this.data.shareItems, organizations });
+    const input = { items: this.data.shareItems.map(item => ({ kind: item.kind, sourceRecordId: item.sourceRecordId || item.id, sourceRevision: item.sourceRevision })), targetOrganizationIds: organizations.map(org => org.id) };
+    this._shareRequestKey = JSON.stringify(input);
+    if (!this._shareRequestIds[this._shareRequestKey]) this._shareRequestIds[this._shareRequestKey] = requestId();
+    this._shareRequest = this._shareRequestIds[this._shareRequestKey];
+    this._pending = { action: 'share', name: 'shareOrganizationConfigurationBatch', snapshot: this._shareSnapshot,
+      data: JSON.parse(JSON.stringify(Object.assign({ requestId: this._shareRequest }, input))) };
+    return this.confirm();
   },
   toggleBatch: function(event) { if (this.locked()) return; const data = event.currentTarget.dataset;
     const item = this._allItems.find(value => value.id === data.id && !!value.legacy === !!data.legacy); if (item) { item.expanded = !item.expanded; this.renderList(); } },
@@ -239,14 +265,16 @@ Page({
   },
   back: function() { if (this.locked()) return; this.clear(); this._active = true; this.load(); },
   retry: async function() {
-    if (this.locked()) return;
+    if (this.mutationLocked() || this.data.organizationPicker) return;
     const recovery = this._writeRecovery;
     if (recovery && ['share', 'copy', 'revoke'].includes(recovery.action)) {
-      this.setData({ tab: recovery.action === 'copy' ? 'incoming' : 'outgoing', batchDraft: null, sharing: false, query: '', status: '', statusIndex: 0 });
+      if (recovery.action === 'share') this._shareRecovery = { items: this.data.shareItems };
+      this.setData({ tab: recovery.action === 'copy' ? 'incoming' : 'outgoing', batchDraft: null, sharing: false, organizationPicker: false, query: '', status: '', statusIndex: 0 });
       await this.load();
-      if (this.data.ready) { this._writeRecovery = null; this._batch = null; }
+      if (this.data.ready) { this._writeRecovery = null; this._batch = null; this.setData({ shareUnknown: false }); }
       return;
     }
+    if (this.data.sharing) return;
     if (this._batch) {
       await this.openDraft(this._batch, true);
       if (this.data.detailReady) this._writeRecovery = null;
@@ -271,15 +299,17 @@ Page({
         this._batch = null; this._editors = [];
         this.setData({ tab: 'incoming', batchDraft: null, detailItems: [], detailReady: false, query: '', status: '', statusIndex: 0 });
       } else if (pending.action === 'share') {
-        this._selected = {}; this._shareRequest = null; this.setData({ tab: 'outgoing', sharing: false, shareItems: [] });
+        delete this._shareRequestIds[this._shareRequestKey];
+        this._selected = {}; this._shareRequest = null; this._shareRecovery = null; this.setData({ tab: 'outgoing', sharing: false, organizationPicker: false, shareItems: [], shareUnknown: false });
       }
       await this.load();
     } catch (error) {
       if (this.current(request)) {
-        this._writeRecovery = pending.action === 'copy' && /^config_copy_/.test(error.code || '') ? null : pending; this._pending = null;
+        const unknownShare = pending.action === 'share' && !/^config_copy_/.test(error.code || '');
+        this._writeRecovery = pending.action === 'share' ? unknownShare ? pending : null : pending.action === 'copy' && /^config_copy_/.test(error.code || '') ? null : pending; this._pending = null;
         const conflict = error.data && error.data.copyItem;
         const item = pending.action === 'copy' && conflict && this._batch && this._batch.items.find(value => value.kind === conflict.kind && displayItem(value).name === conflict.name);
-        this.setData({ confirmation: null, notice: getErrorText(error, batchText.resultUnknown), copyErrorItem: item ? { name: conflict.name, kindName: ui.resources[conflict.kind] } : null });
+        this.setData({ confirmation: null, shareUnknown: unknownShare, notice: getErrorText(error, batchText.resultUnknown), copyErrorItem: item ? { name: conflict.name, kindName: ui.resources[conflict.kind] } : null });
       }
     }
     finally { if (this.current(request)) this.setData({ busy: false }); }

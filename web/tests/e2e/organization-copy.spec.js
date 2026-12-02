@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import ui from '../../src/locales/zh-CN/shared/authorization.js';
+import personnelText from '../../src/locales/zh-CN/shared/personnelPicker.js';
 const text = ui.configurationCopy, batch = text.batch;
 const sources = [
   { id: 'source-a', kind: 'venue.purposes', name: 'Meeting', payload: { text: 'Meeting' }, sourceRevision: 'a'.repeat(64) },
@@ -22,7 +26,7 @@ async function setup(page, options = {}) {
     items: rows.map(item => ({ ...item, resultId: state.value === 'applied' ? 'result-' + item.id : undefined, activation: options.activation || item.activation })) });
   await page.route('**/api/getOrganizationConfigurationBatchWorkspace', route => {
     const data = route.request().postDataJSON(); calls.push({ name: 'workspace', data });
-    return route.fulfill({ json: { status: 'success', items: data.tab === 'source' ? (options.sources || sources) : [record()], organizations: [{ id: 'target-a', name: 'Target organization A' }, { id: 'target-b', name: 'Target organization B' }], next: '', maxItems: options.maxItems || 100, maxTargets: options.maxTargets || 100 } });
+    return route.fulfill({ json: { status: 'success', items: data.tab === 'source' ? (options.sources || sources) : [record()], organizations: options.organizations || [{ id: 'target-a', name: 'Target organization A' }, { id: 'target-b', name: 'Target organization B' }], next: '', maxItems: options.maxItems || 100, maxTargets: options.maxTargets || 100 } });
   });
   const prepared = () => ({ status: 'success', batch: record(), editors: rows.map(item => ({ itemId: item.id,
     candidates: options.candidates?.[item.id] || (['venue.activityRules','venue.bookingWindows'].includes(item.kind) ? { references: [{ token: 'venueId', kind: 'venue', label: 'Original venue' }], choices: { venue: [{ id: 'target-venue', name: 'Target venue' }] } } : { references: [], choices: {} }),
@@ -39,6 +43,8 @@ async function setup(page, options = {}) {
 async function tab(page, value) { await page.getByRole('navigation').getByRole('button', { name: text[value], exact: true }).click(); }
 async function receive(page) { await tab(page, 'incoming'); await page.locator('.copy-batch').getByRole('button', { name: batch.receive, exact: true }).click(); }
 async function confirm(page, label = text.confirmCopy) { await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click(); }
+async function openOrganizations(page) { await page.getByRole('dialog').getByRole('button', { name: batch.recipients, exact: true }).click(); await expect(page.getByRole('dialog', { name: batch.recipients, exact: true })).toBeVisible(); }
+async function chooseOrganizations(page, names = ['Target organization A']) { await openOrganizations(page); for (const name of names) await page.getByRole('dialog').getByRole('button', { name, exact: true }).click(); await confirm(page, personnelText.confirm); }
 async function apply(page) { await page.getByRole('button', { name: batch.apply, exact: true }).click(); }
 async function settleAnimations(page) { await page.evaluate(() => Promise.all(document.getAnimations().filter(animation => Number.isFinite(animation.effect?.getTiming().iterations)).map(animation => animation.finished.catch(() => {})))); }
 async function noOverflow(page) { expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true); }
@@ -123,12 +129,12 @@ test('preparation failures retain mappings from every group and never replay the
 
 for(const action of ['share','copy','revoke']) test('unknown '+action+' result refreshes without replaying',async({page})=>{
   const {state}=await setup(page),writes=[];const api={share:'shareOrganizationConfigurationBatch',copy:'copyOrganizationConfigurationBatch',revoke:'revokeOrganizationConfigurationBatch'}[action];await page.route('**/api/'+api,route=>{writes.push(route.request().postDataJSON());if(action==='copy')state.value='applied';if(action==='revoke'){state.value='revoked';state.enabled=false;}return route.abort('connectionreset');});await page.goto('/web/admin/organization-copy');
-  if(action==='share'){await page.locator('.copy-source-choice').first().click();await page.getByRole('button',{name:batch.shareSelected,exact:true}).click();await page.getByRole('button',{name:'Target organization A',exact:true}).click();await page.getByRole('button',{name:batch.confirmShare,exact:true}).click();await confirm(page,batch.confirmShare);}
+  if(action==='share'){await page.locator('.copy-source-choice').first().click();await page.getByRole('button',{name:batch.shareSelected,exact:true}).click();await chooseOrganizations(page);await confirm(page,batch.confirmShare);}
   if(action==='copy'){await receive(page);await page.getByLabel('Original venue',{exact:true}).selectOption('target-venue');await apply(page);}
   if(action==='revoke'){await tab(page,'outgoing');await page.getByRole('button',{name:text.revoke,exact:true}).click();await confirm(page,text.revoke);}
-  await expect(page.getByRole('alert')).toContainText(batch.resultUnknown);await expect(page.getByRole('dialog')).toHaveCount(0);await page.getByRole('alert').getByRole('button',{name:ui.retry,exact:true}).click();await expect(page.getByRole('alert')).toHaveCount(0);expect(writes).toHaveLength(1);
+  await expect(page.getByRole('alert')).toContainText(batch.resultUnknown);await expect(page.getByRole('dialog')).toHaveCount(action === 'share' ? 1 : 0);await page.getByRole('alert').getByRole('button',{name:ui.retry,exact:true}).click();await expect(page.getByRole('alert')).toHaveCount(0);expect(writes).toHaveLength(1);
   if(action==='copy'){await expect(page.locator('.copy-batch .panel-head')).toContainText(batch.applied);await expect(page.getByRole('navigation').getByRole('button',{name:text.incoming,exact:true})).toHaveAttribute('aria-current','page');}
-  if(action==='share'){await tab(page,'source');await expect(page.locator('.copy-composer')).toBeVisible();await expect(page.getByRole('button',{name:'Target organization A',exact:true})).toHaveAttribute('aria-pressed','true');}
+  if(action==='share'){await tab(page,'source');await expect(page.locator('.copy-composer')).toBeVisible();await expect(page.locator('.copy-selected-organizations')).toContainText('Target organization A');await openOrganizations(page);await expect(page.getByRole('button',{name:'Target organization A',exact:true})).toHaveAttribute('aria-pressed','true');}
   if(action==='revoke'){await expect(page.locator('.copy-batch .panel-head')).toContainText(batch.revoked);await expect(page.getByRole('button',{name:text.revoke,exact:true})).toHaveCount(0);}
 });
 
@@ -137,12 +143,11 @@ test('group selection preserves hidden selections and shares once to multiple re
   await page.locator('.copy-source-group').first().getByRole('button', { name: batch.selectGroup, exact: true }).click();
   await page.getByLabel(batch.searchSource).fill('Department'); await page.locator('.copy-controls').getByRole('button', { name: batch.selectVisible, exact: true }).click();
   await expect(page.getByText(batch.selectedItems(3), { exact: true })).toBeVisible(); await page.getByRole('button', { name: batch.shareSelected, exact: true }).click();
-  await page.getByLabel(batch.searchOrganizations).fill('A'); await page.getByRole('button', { name: 'Target organization A', exact: true }).click();
-  await page.getByLabel(batch.searchOrganizations).fill('B'); await page.locator('.copy-composer').getByRole('button', { name: batch.selectVisible, exact: true }).click();
-  await expect(page.getByText(batch.selectedOrganizations(2), { exact: true })).toBeVisible(); await page.getByRole('button', { name: batch.confirmShare, exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText(batch.itemCount(3)); await expect(page.getByRole('dialog')).toContainText(batch.organizationCount(2)); await expect(page.getByRole('dialog')).toContainText('Target organization A'); await expect(page.getByRole('dialog')).toContainText('Target organization B'); await expect(page.getByLabel(batch.searchOrganizations)).toBeDisabled();
-  await confirm(page,ui.cancel); expect(calls.filter(call => call.name === 'share')).toHaveLength(0);
-  await page.getByRole('button', { name: batch.confirmShare, exact: true }).click(); await confirm(page,batch.confirmShare);
+  await openOrganizations(page); await page.getByLabel(batch.searchOrganizations).fill('A'); await page.getByRole('button', { name: 'Target organization A', exact: true }).click();
+  await page.getByLabel(batch.searchOrganizations).fill('B'); await page.locator('.copy-organizations').getByRole('button', { name: batch.selectVisible, exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText(batch.selectedOrganizations(2)); await confirm(page, personnelText.confirm);
+  await expect(page.getByRole('dialog')).toContainText(batch.itemCount(3)); await expect(page.locator('.copy-selected-organizations .copy-content-row')).toHaveCount(2);
+  expect(calls.filter(call => call.name === 'share')).toHaveLength(0); await confirm(page, batch.confirmShare);
   await expect.poll(() => calls.filter(call => call.name === 'share').length).toBe(1);
   const data = calls.find(call => call.name === 'share').data; expect(data.items).toEqual(sources.map(item => ({ kind:item.kind,sourceRecordId:item.id,sourceRevision:item.sourceRevision }))); expect(data.targetOrganizationIds).toEqual(['target-a','target-b']); expect(data.requestId).toBeTruthy(); await noOverflow(page);
 });
@@ -151,13 +156,13 @@ test('single shortcut leaves the existing multiselection intact when cancelled',
   const { calls } = await setup(page); await page.goto('/web/admin/organization-copy'); await page.locator('.copy-source-choice').first().click();
   await page.locator('.copy-source-item').nth(2).getByRole('button', { name:batch.shareSingle,exact:true }).click(); await expect(page.locator('.copy-composer')).toContainText(batch.itemCount(1));
   await page.getByRole('button', { name:ui.cancel,exact:true }).click(); await expect(page.getByText(batch.selectedItems(1),{exact:true})).toBeVisible(); await expect(page.locator('.copy-source-choice').first()).toHaveAttribute('aria-pressed','true');
-  await page.locator('.copy-source-item').nth(2).getByRole('button',{name:batch.shareSingle,exact:true}).click(); await page.getByRole('button',{name:'Target organization A',exact:true}).click(); await page.getByRole('button',{name:batch.confirmShare,exact:true}).click(); await confirm(page,batch.confirmShare);
+  await page.locator('.copy-source-item').nth(2).getByRole('button',{name:batch.shareSingle,exact:true}).click(); await chooseOrganizations(page); await confirm(page,batch.confirmShare);
   await expect.poll(()=>calls.filter(call=>call.name==='share').length).toBe(1); expect(calls.find(call=>call.name==='share').data.items).toHaveLength(1); expect(calls.find(call=>call.name==='share').data.items[0].sourceRecordId).toBe('source-c');
 });
 
 test('migrated formal roles share through the same single batch shortcut',async({page})=>{
   const role={id:'compat-rule-generated',kind:'authorization.schemes',name:'Migrated venue role',payload:{name:'Migrated venue role'},sourceRevision:'d'.repeat(64),compatibilityOnly:true};
-  const {calls}=await setup(page,{sources:[role]}); await page.goto('/web/admin/organization-copy'); await page.getByRole('button',{name:batch.shareSingle,exact:true}).click();await page.getByRole('button',{name:'Target organization A',exact:true}).click();await page.getByRole('button',{name:batch.confirmShare,exact:true}).click();await confirm(page,batch.confirmShare);
+  const {calls}=await setup(page,{sources:[role]}); await page.goto('/web/admin/organization-copy'); await page.getByRole('button',{name:batch.shareSingle,exact:true}).click();await chooseOrganizations(page);await confirm(page,batch.confirmShare);
   await expect.poll(()=>calls.filter(call=>call.name==='share').length).toBe(1);expect(calls.find(call=>call.name==='share').data.items[0]).toEqual({kind:role.kind,sourceRecordId:role.id,sourceRevision:role.sourceRevision});
 });
 
@@ -176,8 +181,8 @@ test('source limits refuse excess selections without truncating or writing',asyn
   const {calls}=await setup(page,{maxItems:2,maxTargets:1});await page.goto('/web/admin/organization-copy');
   await page.locator('.copy-controls').getByRole('button',{name:batch.selectVisible,exact:true}).click();await page.getByRole('button',{name:batch.shareSelected,exact:true}).click();
   await expect(page.getByRole('alert')).toContainText(batch.itemLimit(2));await expect(page.locator('.copy-composer')).toHaveCount(0);await expect(page.getByText(batch.selectedItems(3),{exact:true})).toBeVisible();
-  await page.locator('.copy-source-item').first().getByRole('button',{name:batch.shareSingle,exact:true}).click();await page.locator('.copy-composer').getByRole('button',{name:batch.selectVisible,exact:true}).click();await page.getByRole('button',{name:batch.confirmShare,exact:true}).click();
-  await expect(page.getByRole('alert')).toContainText(batch.organizationLimit(1));await expect(page.getByText(batch.selectedOrganizations(2),{exact:true})).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(0);expect(calls.filter(call=>call.name==='share')).toHaveLength(0);
+  await page.locator('.copy-source-item').first().getByRole('button',{name:batch.shareSingle,exact:true}).click();await openOrganizations(page);await page.locator('.copy-organizations').getByRole('button',{name:batch.selectVisible,exact:true}).click();await confirm(page,personnelText.confirm);await confirm(page,batch.confirmShare);
+  await expect(page.getByRole('alert')).toContainText(batch.organizationLimit(1));await expect(page.getByText(batch.selectedOrganizations(2),{exact:true})).toBeVisible();await expect(page.getByRole('dialog')).toHaveCount(1);expect(calls.filter(call=>call.name==='share')).toHaveLength(0);
 });
 
 test('source selection and recipient controls remain usable at every viewport',async({page})=>{
@@ -189,7 +194,7 @@ test('source selection and recipient controls remain usable at every viewport',a
     for(const box of sizes){expect(box.height).toBeGreaterThanOrEqual(40);expect(box.height).toBeLessThan(70);expect(box.width).toBeGreaterThanOrEqual(44);expect(box.textWidth).toBeLessThan(box.width);expect(box.align).toBe('center');expect(box.justify).toBe('center');expect(box.x).toBeGreaterThanOrEqual(0);expect(box.right).toBeLessThanOrEqual(page.viewportSize().width+1);}await noOverflow(page);
   };
   await checkButtons();await settleAnimations(page); await page.screenshot({path:test.info().outputPath('copy-batch-source.png'),fullPage:true,animations:'disabled'});
-  await page.locator('.copy-controls').getByRole('button',{name:batch.selectVisible,exact:true}).click();await page.getByRole('button',{name:batch.shareSelected,exact:true}).click();await page.locator('.copy-composer').getByRole('button',{name:batch.selectVisible,exact:true}).click();await checkButtons();await page.evaluate(()=>window.scrollTo(0,0));await settleAnimations(page); await page.screenshot({path:test.info().outputPath('copy-batch-recipients.png'),fullPage:true,animations:'disabled'});
+  await page.locator('.copy-controls').getByRole('button',{name:batch.selectVisible,exact:true}).click();await page.getByRole('button',{name:batch.shareSelected,exact:true}).click();await openOrganizations(page);await page.locator('.copy-organizations').getByRole('button',{name:batch.selectVisible,exact:true}).click();await checkButtons();await settleAnimations(page); await page.screenshot({path:test.info().outputPath('copy-batch-recipients.png'),fullPage:true,animations:'disabled'});
 });
 
 
@@ -240,37 +245,37 @@ test('batch categories and individual contents expand separately', async ({ page
   await expect(page.locator('.copy-batch-contents')).toHaveCount(0);
 });
 
-test('sharing uses separate cards and a structured modal that preserves selection on cancel', async ({ page }) => {
-  const { calls } = await setup(page); await page.goto('/web/admin/organization-copy');
-  await page.locator('.copy-controls').getByRole('button', { name: batch.selectVisible, exact: true }).click();
-  await page.getByRole('button', { name: batch.shareSelected, exact: true }).click();
-  await expect(page.locator('.copy-composer > section.card')).toHaveCount(2);
-  const areas = await page.locator('.copy-composer > section.card').evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return { top: rect.top, bottom: rect.bottom }; }));
-  expect(areas[1].top - areas[0].bottom).toBeGreaterThanOrEqual(8);
-  await page.locator('.copy-recipients').getByRole('button', { name: batch.selectVisible, exact: true }).click();
-  await page.getByRole('button', { name: batch.confirmShare, exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: batch.confirmShare, exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(page.locator('.copy-composer')).toBeVisible();
-  await expect(dialog.locator('.copy-confirmation-section')).toHaveCount(2);
-  await expect(dialog.locator('.copy-confirmation-section').first().locator('.copy-content-row')).toHaveCount(3);
-  await expect(dialog.locator('.copy-confirmation-section').last().locator('.copy-content-row')).toHaveCount(2);
-  const footer = await dialog.locator('.dialog-footer').evaluate(node => {
-    const rect = node.getBoundingClientRect(), style = getComputedStyle(node), actions = node.querySelector('.copy-actions').getBoundingClientRect();
-    return { available: rect.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), actions: actions.width };
-  });
-  expect(Math.abs(footer.available - footer.actions)).toBeLessThan(2);
-  await expect(dialog).not.toContainText(batch.shareConfirm(3, 2));
-  const position = await page.evaluate(() => window.scrollY);
-  await settleAnimations(page); await noOverflow(page);
-  await page.screenshot({ path: test.info().outputPath('copy-share-confirmation.png'), animations: 'disabled' });
-  await confirm(page, ui.cancel); await expect(dialog).toHaveCount(0);
-  expect(calls.filter(call => call.name === 'share')).toHaveLength(0);
-  await expect(page.locator('.copy-recipients .copy-selection-selected')).toHaveCount(2);
+test('share entry and recipient drafts preserve the source list and its scroll through cancellation', async ({ page }) => {
+  const longSources = Array.from({ length: 16 }, (_, index) => ({ ...sources[index % 3], id: 'source-' + index, name: 'Configuration ' + index }));
+  const organizations = Array.from({ length: 24 }, (_, index) => ({ id: 'target-' + index, name: 'Recipient organization with a long descriptive name ' + index }));
+  const { calls } = await setup(page, { sources: longSources, organizations }); await page.goto('/web/admin/organization-copy');
+  await page.locator('.copy-source-choice').first().click(); await page.getByLabel(batch.searchSource).fill('Configuration');
+  const entry = page.locator('.copy-source-item').last().getByRole('button', { name: batch.shareSingle, exact: true });
+  await entry.scrollIntoViewIfNeeded(); await settleAnimations(page); const position = await page.evaluate(() => window.scrollY);
+  await entry.click(); const dialog = page.getByRole('dialog'); await expect(dialog).toHaveCount(1); await expect(dialog).toHaveAccessibleName(text.share);
+  await expect(page.locator('.copy-source-item')).toHaveCount(16); await expect(dialog.locator('.copy-confirmation-section')).toHaveCount(2);
+  await expect(dialog.locator('.copy-configurations .copy-content-row')).toHaveCount(1); await expect(dialog.getByRole('button', { name: batch.confirmShare, exact: true })).toBeDisabled();
+  expect(await page.evaluate(() => window.scrollY)).toBe(position);
+  await settleAnimations(page); await page.screenshot({ path: test.info().outputPath('copy-share-editor.png'), animations: 'disabled' });
+  await openOrganizations(page); await page.getByLabel(batch.searchOrganizations).fill('not-present'); await expect(dialog).toContainText(batch.emptyOrganizationSearch);
+  await page.getByLabel(batch.searchOrganizations).fill(''); await dialog.getByRole('button', { name: organizations[0].name, exact: true }).click(); await page.keyboard.press('Escape');
+  await expect(dialog).toHaveAccessibleName(text.share); await expect(dialog.locator('.copy-selected-organizations')).toHaveCount(0);
+  await openOrganizations(page); await dialog.getByRole('button', { name: batch.selectVisible, exact: true }).click();
+  const body = dialog.locator('.dialog-body'); await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const last = await dialog.locator('.copy-selection').last().boundingBox(), boundary = await body.boundingBox();
+  expect(last.y + last.height).toBeLessThanOrEqual(boundary.y + boundary.height + 1);
+  expect(await page.evaluate(() => window.scrollY)).toBe(position);
+  await settleAnimations(page); await page.screenshot({ path: test.info().outputPath('copy-organizations-bottom.png'), animations: 'disabled' });
+  await confirm(page, personnelText.confirm); await expect(dialog.locator('.copy-selected-organizations .copy-content-row')).toHaveCount(24);
+  await openOrganizations(page); await dialog.getByRole('button', { name: batch.clearSelection, exact: true }).click(); await confirm(page, ui.cancel);
+  await expect(dialog.locator('.copy-selected-organizations .copy-content-row')).toHaveCount(24);
+  await openOrganizations(page); await dialog.getByRole('button', { name: batch.clearSelection, exact: true }).click(); await confirm(page, personnelText.confirm);
+  await expect(dialog.locator('.copy-selected-organizations')).toHaveCount(0); await expect(dialog.getByRole('button', { name: batch.confirmShare, exact: true })).toBeDisabled();
+  await chooseOrganizations(page, [organizations[23].name]); await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await settleAnimations(page); await noOverflow(page); await page.screenshot({ path: test.info().outputPath('copy-share-selected-bottom.png'), animations: 'disabled' });
+  await confirm(page, ui.cancel); await expect(dialog).toHaveCount(0); expect(calls.filter(call => call.name === 'share')).toHaveLength(0);
   expect(Math.abs(await page.evaluate(() => window.scrollY) - position)).toBeLessThan(2);
-  await page.getByRole('button', { name: batch.confirmShare, exact: true }).click();
-  await confirm(page, batch.confirmShare);
-  await expect.poll(() => calls.filter(call => call.name === 'share').length).toBe(1);
+  await expect(page.getByLabel(batch.searchSource)).toHaveValue('Configuration'); await expect(page.locator('.copy-source-choice').first()).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('revoke modal separates configurations and recipients and keeps the list in place', async ({ page }) => {
@@ -304,4 +309,69 @@ test('long confirmation scrolls its own body while footer remains reachable', as
   expect(geometry.footerTop).toBeGreaterThanOrEqual(0); expect(geometry.footerBottom).toBeLessThanOrEqual(page.viewportSize().height);
   expect(await page.evaluate(() => window.scrollY)).toBe(backgroundScroll);
   await confirm(page, ui.cancel); expect(calls.filter(call => call.name === 'revoke')).toHaveLength(0);
+});
+
+for (const result of ['internal_error', 'config_copy_conflict']) test('share handles explicit business rejection and unknown HTTP200 result: ' + result, async ({ page }) => {
+  const { calls } = await setup(page); const writes = []; let succeed = false;
+  await page.route('**/api/shareOrganizationConfigurationBatch', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: succeed ? 'success' : result } });
+  });
+  await page.goto('/web/admin/organization-copy'); await page.locator('.copy-source-item').first().getByRole('button', { name: batch.shareSingle, exact: true }).click();
+  await chooseOrganizations(page); await confirm(page, batch.confirmShare); await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible(); expect(writes).toHaveLength(1);
+  if (result === 'internal_error') {
+    await expect(page.getByRole('dialog').getByRole('button', { name: batch.confirmShare, exact: true })).toBeDisabled();
+    await expect(page.locator('.copy-organization-field')).toBeDisabled();
+    await page.getByRole('dialog').getByRole('alert').getByRole('button', { name: ui.retry, exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0); expect(writes).toHaveLength(1);
+    await expect.poll(() => calls.some(call => call.name === 'workspace' && call.data.tab === 'outgoing')).toBe(true);
+    await expect(page.locator('.copy-batch')).toHaveCount(1);
+    await tab(page, 'source'); await expect(page.locator('.copy-selected-organizations')).toContainText('Target organization A');
+  } else {
+    await expect(page.getByRole('dialog').getByRole('button', { name: batch.confirmShare, exact: true })).toBeEnabled();
+    await expect(page.locator('.copy-organization-field')).toBeEnabled();
+    await expect(page.getByRole('dialog').getByRole('alert').getByRole('button', { name: ui.retry, exact: true })).toHaveCount(0);
+  }
+  succeed = true; await confirm(page, batch.confirmShare); await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(writes).toHaveLength(2); expect(writes[0]).toEqual(writes[1]);
+  await expect(page.getByRole('navigation').getByRole('button', { name: text.outgoing, exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+const nativeRoot = fileURLToPath(new URL('../../../', import.meta.url));
+function copyNativeCss(file, width) {
+  return fs.readFileSync(path.join(nativeRoot, file), 'utf8').replace(/@import\s+['"]([^'"]+)['"];?/g, (_, target) => copyNativeCss(path.join(path.dirname(file), target), width))
+    .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
+}
+test('native copy dialogs project complete fields, selected cards and reachable bottom controls', async ({ page }, testInfo) => {
+  const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/pages/organizationCopy/organizationCopy';
+  const template = fs.readFileSync(path.join(nativeRoot, base + '.wxml'), 'utf8');
+  expect(template).toContain('copy-confirmation copy-share-dialog'); expect(template).toContain('personnelPickerText.confirm');
+  const css = copyNativeCss('miniprogram/app.wxss', width) + copyNativeCss(base + '.wxss', width);
+  for (const state of ['empty', 'selected', 'organizations']) {
+    const organizations = state === 'organizations';
+    const records = Array.from({ length: organizations ? 24 : 3 }, (_, index) => `<view class="${organizations ? 'selection-option-card selection-option-card-selected' : 'copy-record'}">${organizations ? 'Recipient organization with a long descriptive name ' + index : '<view class="copy-summary-title">Configuration ' + index + '</view><view class="authorization-chip">' + ui.resources['venue.purposes'] + '</view>'}</view>`).join('');
+    const content = organizations
+      ? `<view class="copy-stack"><view class="ui-list-filter-search"><input class="ui-list-filter-input" placeholder="${batch.searchOrganizations}"></view><view class="copy-toolbar"><button class="secondary-btn">${batch.clearVisible}</button><button class="secondary-btn">${batch.clearSelection}</button></view><view class="copy-muted">${batch.selectedOrganizations(24)}</view><view class="copy-selection-grid">${records}</view></view>`
+      : `<view class="ui-dialog-section copy-stack copy-share-configurations"><view class="copy-summary-title">${batch.configurations}</view><view class="copy-record-list">${records}</view></view><view class="ui-dialog-section copy-stack copy-share-recipients"><view class="copy-summary-title">${batch.recipients}</view><view class="picker-display ui-field-control"><text>${state === 'empty' ? text.choose : batch.selectedOrganizations(2)}</text><span>›</span></view>${state === 'selected' ? '<view class="copy-record-list"><view class="copy-record"><view class="copy-summary-title">Recipient organization with a long descriptive name A</view></view><view class="copy-record"><view class="copy-summary-title">Recipient organization B</view></view></view>' : ''}</view>`;
+    await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view,scroll-view{display:block}scroll-view{overflow-y:auto}button,input{font:inherit}${css}*{animation:none!important;transition:none!important}</style><page><view class="ui-overlay copy-confirmation copy-share-dialog ${organizations ? 'copy-organizations' : ''}"><view class="ui-overlay-blocker"></view><view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid"><view class="ui-dialog-header"><view class="ui-dialog-title">${organizations ? batch.recipients : text.share}</view></view><scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural"><view class="ui-dialog-scroll-content">${content}</view></scroll-view><view class="ui-dialog-footer"><button class="secondary-btn">${ui.cancel}</button><button class="primary-btn">${organizations ? personnelText.confirm : batch.confirmShare}</button></view></view></view></page>`);
+    expect(await page.evaluate(() => innerWidth)).toBe(width);
+    const body = page.locator('.ui-dialog-body'); await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    const last = organizations ? page.locator('.selection-option-card').last() : page.locator('.copy-share-recipients');
+    const bounds = await last.boundingBox(), viewport = await body.boundingBox();
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
+    const footer = await page.locator('.ui-dialog-footer').boundingBox(); expect(footer.y + footer.height).toBeLessThanOrEqual(page.viewportSize().height);
+    const actions = await page.locator('.ui-dialog-footer > button').evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; }));
+    expect(actions).toHaveLength(2); expect(Math.abs(actions[0].y - actions[1].y)).toBeLessThan(1); expect(actions[1].x).toBeGreaterThan(actions[0].x + actions[0].width); expect(Math.abs(actions[0].width - actions[1].width)).toBeLessThan(1);
+    for (const button of await page.locator('.ui-dialog-footer button').all()) {
+      const metrics = await button.evaluate(node => { const css = getComputedStyle(node), rect = node.getBoundingClientRect(); return { align: css.alignItems, justify: css.justifyContent, height: rect.height, complete: node.scrollWidth <= node.clientWidth + 1 }; });
+      expect(metrics.align).toBe('center'); expect(metrics.justify).toBe('center'); expect(metrics.height).toBeGreaterThanOrEqual(40); expect(metrics.height).toBeLessThan(80); expect(metrics.complete).toBe(true);
+    }
+    if (organizations) {
+      await expect(page.locator('.selection-option-card').first()).toHaveCSS('border-top-color', 'rgb(37, 99, 235)');
+      const columns = await page.locator('.copy-selection-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length); expect(columns).toBe(width < 520 ? 1 : 2);
+    } else {
+      const field = page.locator('.picker-display'); await expect(field).toBeVisible(); expect(await field.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().height >= 40)).toBe(true);
+    }
+    await noOverflow(page); await page.screenshot({ path: testInfo.outputPath('native-copy-' + state + '.png'), animations: 'disabled' });
+  }
 });

@@ -15,6 +15,7 @@ function pageHarness(api, options = {}, pageName = 'authorizationEditor', access
   const navigation = [];
   const context = { Page(value) { definition = value; }, wx: { navigateBack() {}, pageScrollTo() {} },
     require(request) {
+      if (request.endsWith('/utils/dialogKeyboard')) { let behavior; vm.runInNewContext(fs.readFileSync(localRequire.resolve(request), 'utf8'), { module: { exports: {} }, Behavior(value) { behavior = value; return value; }, wx: {} }); return { dialogKeyboardBehavior: behavior }; }
       if (request.endsWith('/utils/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => access };
       if (request.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, createLocalError: message => new Error(message),
         createResultError: (result, fallback) => Object.assign(new Error(fallback), { code: result.code || result.status }), showShortToast() {} };
@@ -25,7 +26,7 @@ function pageHarness(api, options = {}, pageName = 'authorizationEditor', access
       return localRequire(request);
     } };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
-  const page = Object.assign({}, definition, { navigation, data: JSON.parse(JSON.stringify(definition.data)),
+  const page = Object.assign({}, ...(definition.behaviors || []).map(behavior => behavior.methods), definition, { navigation, data: JSON.parse(JSON.stringify(definition.data)),
     setData(patch) {
       for (const [key, value] of Object.entries(patch)) {
         const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.'); let target = this.data;
@@ -180,10 +181,11 @@ test('迁移生成的角色正常进入原生编辑、发布、分配和复制�
   const workspace = pageHarness(api, { kind: 'authorization.schemes' }, 'organizationCopy', access);
   await workspace.load();
   workspace.startShare({ currentTarget: { dataset: { key: 'authorization.schemes:' + role.id } } });
+  workspace.openOrganizations();
   workspace.toggleOrganization({ currentTarget: { dataset: { id: 'org-b' } } });
-  workspace.share();
+  workspace.confirmOrganizations();
   assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
-  await workspace.confirm();
+  await workspace.share();
   const shared = JSON.parse(JSON.stringify(calls.find(call => call.name === 'shareOrganizationConfigurationBatch').data));
   assert.ok(shared.requestId);
   assert.deepEqual(shared.items, [{ kind: 'authorization.schemes', sourceRecordId: role.id, sourceRevision: 'a'.repeat(64) }]);
