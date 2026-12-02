@@ -227,3 +227,11 @@ Pad 横屏主按钮与页签 `12px`、紧凑控件 `11px`。页面级 WXSS 不�
 - 阻断操作继续用既有 `app-toast`，`loading` 与 `loading-text` 属性绑定完整任务生命周期。命令式 wx.hideLoading 不得提前结束声明式任务；页面隐藏注销实例，返回后按当前状态渲染。
 - 人事导入检查先等待 busy 的 setData 渲染回调，再构造请求；检查与列表回读共用一次 busy 周期。处理所选问题、导入及导出分别使用共享文案。
 - `scripts/loading-interface-audit.js` 检查模板旧写法，`--self-test` 核对引号、Mustache 与 WXS。`app-toast-fallback-test.js` 检查挂载前排队、取消与组件生命周期；`hrImportPage.test.js` 检查慢响应期间提示连续显示及失败、离页清理。
+
+
+## 组织配置详情表（2026-12-02）
+
+- 数据源为 shared/organizationCopyPresentation.js 的 sections.rows/groups；只读白名单字段，不解析旧 lines，不枚举任意 payload。第四参数显式传入已审 nature/scoring 语言资源。
+- 小程序使用 org/components/configuration-detail，网页使用 ConfigurationDetail.vue；分享弹窗、接收配置和分享记录必须共用。sections 为语义分区，groups 为独立条件组；每行保留 label 和 values，status 用属性标签，list 各项独立排列。
+- 两列字段表使用受控字号、自然增高和安全换行；compact 取弹窗字号，不创建内部纵向滚动或固定高度。弹窗正文唯一负责滚动，外部配置名独立控制展开，默认收起；同批配置不拆分。
+- organizationCopyPresentation.test.js 检查 15 类适配器事实；organization-copy.spec.js 检查三档展开状态、字段与值对应、长值、末项及保留原提交参数。

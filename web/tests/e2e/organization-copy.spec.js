@@ -5,6 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ui from '../../src/locales/zh-CN/shared/authorization.js';
 import personnelText from '../../src/locales/zh-CN/shared/personnelPicker.js';
+import natureText from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
+import scoringText from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/templateBehavior.js';
+import { describeConfiguration } from '../../src/shared/organizationCopyPresentation.js';
 const text = ui.configurationCopy, batch = text.batch;
 const sources = [
   { id: 'source-a', kind: 'venue.purposes', name: 'Meeting', payload: { text: 'Meeting' }, sourceRevision: 'a'.repeat(64) },
@@ -227,11 +230,11 @@ test('batch categories and individual contents expand separately', async ({ page
   const actions = await page.locator('.copy-batch > .card-actions > button').evaluateAll(nodes => nodes.map(node => { const rect = node.getBoundingClientRect(); return { top: rect.top, width: rect.width }; }));
   expect(actions).toHaveLength(2); expect(Math.abs(actions[0].top - actions[1].top)).toBeLessThan(1); expect(Math.abs(actions[0].width - actions[1].width)).toBeLessThan(1);
   await expect(page.locator('.copy-configuration-toggle')).toHaveCount(0);
-  await expect(page.locator('.copy-preview-section')).toHaveCount(0);
+  await expect(page.locator('.configuration-detail')).toHaveCount(0);
   const category = page.locator('.copy-category').first();
   await category.locator('.copy-category-toggle').click();
   await expect(category.locator('.copy-configuration-toggle')).toHaveCount(1);
-  await expect(page.locator('.copy-preview-section')).toHaveCount(0);
+  await expect(page.locator('.configuration-detail')).toHaveCount(0);
   await category.locator('.copy-configuration-toggle').click();
   await expect(category.locator('.copy-configuration-detail')).toContainText('16:30');
   await expect(page.locator('.copy-category').nth(1).locator('.copy-configuration-toggle')).toHaveCount(0);
@@ -254,7 +257,7 @@ test('share entry and recipient drafts preserve the source list and its scroll t
   await entry.scrollIntoViewIfNeeded(); await settleAnimations(page); const position = await page.evaluate(() => window.scrollY);
   await entry.click(); const dialog = page.getByRole('dialog'); await expect(dialog).toHaveCount(1); await expect(dialog).toHaveAccessibleName(text.share);
   await expect(page.locator('.copy-source-item')).toHaveCount(16); await expect(dialog.locator('.copy-confirmation-section')).toHaveCount(2);
-  await expect(dialog.locator('.copy-configurations .copy-content-row')).toHaveCount(1); await expect(dialog.getByRole('button', { name: batch.confirmShare, exact: true })).toBeDisabled();
+  await expect(dialog.locator('.copy-configurations .copy-share-toggle')).toHaveCount(1); await expect(dialog.getByRole('button', { name: batch.confirmShare, exact: true })).toBeDisabled();
   expect(await page.evaluate(() => window.scrollY)).toBe(position);
   await settleAnimations(page); await page.screenshot({ path: test.info().outputPath('copy-share-editor.png'), animations: 'disabled' });
   await openOrganizations(page); await page.getByLabel(batch.searchOrganizations).fill('not-present'); await expect(dialog).toContainText(batch.emptyOrganizationSearch);
@@ -276,6 +279,48 @@ test('share entry and recipient drafts preserve the source list and its scroll t
   await confirm(page, ui.cancel); await expect(dialog).toHaveCount(0); expect(calls.filter(call => call.name === 'share')).toHaveLength(0);
   expect(Math.abs(await page.evaluate(() => window.scrollY) - position)).toBeLessThan(2);
   await expect(page.getByLabel(batch.searchSource)).toHaveValue('Configuration'); await expect(page.locator('.copy-source-choice').first()).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('sharing and batch details use the same field tables with independent disclosure', async ({ page }) => {
+  const payloads = [
+    ['audit.templates', { name: 'Approval template', description: 'Instructions with a colon: stay in one value', references: [{ token: 'department-token', label: 'Operations Department' }], starterConditions: [{ conditionType: 'identity_scope', departmentScope: 'specific', specificDepartmentId: 'department-token', identityScope: 'all', workGroupScope: 'all' }], steps: [{ name: 'Review', actionType: 'either', allowApproverDesignation: false, conditions: [{ conditionType: 'submitter' }] }] }],
+    ['scoring.templates', { name: 'Rating template', questions: [{ question: 'A detailed rating question with a long descriptive sentence for narrow screens', scoreLabel: 'Evaluation guidance', minValue: 0, startValue: 5, maxValue: 10, stepValue: 0.5 }] }],
+    ['venue.activityRules', entries[0].payload],
+    ['authorization.schemes', { name: 'Permission role', capabilities: ['venue.bookings.read', 'venue.bookings.create'] }],
+    ['hr.identities', { name: 'Identity', natureReferences: [{ id: 'private-nature-id', name: 'Working role nature' }] }]
+  ];
+  const rows = payloads.map(([kind, payload], index) => ({ id: 'detail-' + index, kind, name: payload.name, payload, sourceRevision: 'a'.repeat(64) }));
+  const { calls } = await setup(page, { sources: rows, entries: rows });
+  await page.goto('/web/admin/organization-copy'); await page.locator('.copy-controls').getByRole('button', { name: batch.selectVisible, exact: true }).click();
+  await page.getByRole('button', { name: batch.shareSelected, exact: true }).click();
+  const dialog = page.getByRole('dialog'); await expect(dialog.locator('.copy-share-toggle')).toHaveCount(5);
+  await expect(dialog.locator('.configuration-fields')).toHaveCount(0);
+  const first = dialog.locator('.copy-share-item').first(); await first.locator('.copy-share-toggle').click();
+  await expect(first.locator('table').first()).toBeVisible(); await expect(first).toContainText('Operations Department');
+  await expect(dialog.locator('.copy-share-item').nth(1).locator('table')).toHaveCount(0);
+  await expect(first).not.toContainText('department-token');
+  await settleAnimations(page); await page.screenshot({ path: test.info().outputPath('configuration-approval-table.png'), animations: 'disabled' });
+  for (const item of await dialog.locator('.copy-share-item').all()) {
+    const toggle = item.locator('.copy-share-toggle');
+    if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+  }
+  await expect(dialog.locator('.copy-share-item').nth(1)).toContainText('0.5');
+  await expect(dialog.locator('.copy-share-item').nth(4)).toContainText('Working role nature');
+  await expect(dialog).not.toContainText('private-nature-id');
+  expect(await dialog.locator('table tr').evaluateAll(nodes => nodes.every(row => row.querySelector('th') && row.querySelector('td')))).toBe(true);
+  expect(await dialog.locator('table').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+  await dialog.locator('.copy-share-item').nth(1).scrollIntoViewIfNeeded(); await settleAnimations(page);
+  await page.screenshot({ path: test.info().outputPath('configuration-scoring-table.png'), animations: 'disabled' });
+  await chooseOrganizations(page); await expect(dialog.locator('.copy-share-toggle').first()).toHaveAttribute('aria-expanded', 'true');
+  const body = dialog.locator('.dialog-body'); await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const last = await dialog.locator('.copy-recipients').boundingBox(), boundary = await body.boundingBox();
+  expect(last.y + last.height).toBeLessThanOrEqual(boundary.y + boundary.height + 1);
+  await noOverflow(page); await page.screenshot({ path: test.info().outputPath('configuration-expanded-bottom.png'), animations: 'disabled' });
+  await confirm(page, ui.cancel); expect(calls.filter(call => call.name === 'share')).toHaveLength(0);
+  await tab(page, 'outgoing'); await page.getByRole('button', { name: batch.expand, exact: true }).click(); await expandConfigurations(page);
+  await expect(page.locator('.copy-batch .configuration-fields').first()).toBeVisible();
+  await expect(page.locator('.copy-batch')).toContainText('Working role nature'); await noOverflow(page);
+  await page.screenshot({ path: test.info().outputPath('configuration-batch-tables.png'), fullPage: true, animations: 'disabled' });
 });
 
 test('revoke modal separates configurations and recipients and keeps the list in place', async ({ page }) => {
@@ -342,6 +387,23 @@ function copyNativeCss(file, width) {
   return fs.readFileSync(path.join(nativeRoot, file), 'utf8').replace(/@import\s+['"]([^'"]+)['"];?/g, (_, target) => copyNativeCss(path.join(path.dirname(file), target), width))
     .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
 }
+
+test('native configuration field tables keep labels, long values and tags complete', async ({ page }, testInfo) => {
+  const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/components/configuration-detail/configuration-detail';
+  const template = fs.readFileSync(path.join(nativeRoot, base + '.wxml'), 'utf8');
+  expect(template).toContain('role="table"'); expect(template).toContain('row.values'); expect(template).not.toContain('section.lines');
+  const css = copyNativeCss('miniprogram/app.wxss', width) + copyNativeCss(base + '.wxss', width);
+  const preview = describeConfiguration('audit.templates', { name: 'Approval', references: [{ token: 'private-id', label: 'Operations Department With LongUnbrokenReferenceNameForOverflowTesting' }], starterConditions: [{ conditionType: 'identity_scope', departmentScope: 'specific', specificDepartmentId: 'private-id', identityScope: 'all', workGroupScope: 'all' }], steps: [{ name: 'Review', actionType: 'either', allowApproverDesignation: false, conditions: [{ conditionType: 'submitter' }] }] }, ui, { nature: natureText, scoring: scoringText });
+  const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const table = (rows, label) => `<view role="table" aria-label="${escape(label)}" class="configuration-fields">${rows.map(row => `<view role="row" class="configuration-field-row"><view role="rowheader" class="configuration-field-label">${escape(row.label)}</view><view role="cell" class="configuration-field-value"><view class="${row.kind === 'status' ? 'configuration-tags' : 'configuration-values'}">${row.values.map(value => `<text class="${row.kind === 'status' ? 'configuration-tag' : 'configuration-value'}">${escape(value)}</text>`).join('')}</view></view></view>`).join('')}</view>`;
+  const content = preview.sections.map(section => `<view class="configuration-detail-block"><view class="configuration-detail-heading">${escape(section.title)}</view>${section.rows.length ? table(section.rows, section.title) : ''}${section.groups.map(group => `<view class="configuration-detail-caption">${escape(group.title)}</view>${table(group.rows, group.title)}`).join('')}</view>`).join('');
+  await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}${css}</style><page><view class="configuration-detail configuration-detail-compact">${content}</view></page>`);
+  await expect(page.getByRole('table').first()).toBeVisible(); await expect(page.locator('.configuration-tag').first()).toBeVisible();
+  expect(await page.locator('.configuration-field-row').evaluateAll(nodes => nodes.every(node => { const label = node.children[0].getBoundingClientRect(), value = node.children[1].getBoundingClientRect(); return Math.abs(label.top - value.top) < 1 && value.left >= label.right - 1 && node.scrollWidth <= node.clientWidth + 1; }))).toBe(true);
+  expect(await page.locator('.configuration-field-label,.configuration-field-value,.configuration-tag').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+  await expect(page.locator('body')).not.toContainText('private-id'); await noOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('native-configuration-table.png'), fullPage: true, animations: 'disabled' });
+});
 test('native copy dialogs project complete fields, selected cards and reachable bottom controls', async ({ page }, testInfo) => {
   const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/pages/organizationCopy/organizationCopy';
   const template = fs.readFileSync(path.join(nativeRoot, base + '.wxml'), 'utf8');

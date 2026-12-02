@@ -51,6 +51,13 @@
 .copy-page .selection-option-card { box-sizing: border-box; min-height: var(--ui-field-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: 1rpx solid rgba(191,219,254,.8); border-radius: var(--ui-field-radius); background: linear-gradient(135deg,rgba(255,255,255,.98),rgba(239,246,255,.86)); overflow-wrap: break-word; }
 .copy-share-dialog .picker-display { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); width: 100%; min-height: var(--ui-field-control-height); box-sizing: border-box; padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: 1px solid rgba(191,219,254,.8); border-radius: var(--ui-field-radius); background: linear-gradient(135deg,rgba(255,255,255,.98),rgba(239,246,255,.86)); color: #0f172a; white-space: normal; overflow-wrap: break-word; }
 .copy-share-dialog .picker-display > text { flex: 1; min-width: 0; }
+.copy-share-item { min-width: 0; border: 1px solid rgba(191,219,254,.7); border-radius: var(--ui-field-radius); background: linear-gradient(135deg,rgba(255,255,255,.96),rgba(246,249,255,.88)); box-shadow: inset 0 1px 0 rgba(255,255,255,.84); }
+.copy-share-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); min-height: var(--ui-field-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); }
+.copy-share-name { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: var(--ui-label-gap); min-width: 0; }
+.copy-share-action { display: flex; align-items: center; gap: var(--ui-label-gap); flex: none; color: #64748b; font-size: var(--ui-dialog-meta-size); }
+.copy-share-chevron { display: flex; align-items: center; }
+.copy-share-chevron-open { transform: rotate(90deg); }
+.copy-share-detail { padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border-top: 1px solid rgba(191,219,254,.7); }
 .copy-share-dialog .picker-display[aria-disabled="true"] { opacity: .55; }
 .copy-organizations .selection-option-card { box-sizing: border-box; min-width: 0; min-height: var(--ui-field-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: 1px solid rgba(191,219,254,.8); border-radius: var(--ui-field-radius); background: linear-gradient(135deg,rgba(255,255,255,.98),rgba(239,246,255,.86)); color: #0f172a; font-size: var(--ui-dialog-body-size); line-height: var(--ui-leading-body); overflow-wrap: break-word; }
 .copy-organizations .selection-option-card.selection-option-card-selected { border-color: #2563eb; background: linear-gradient(135deg,rgba(219,234,254,.92),rgba(239,246,255,.94)); }

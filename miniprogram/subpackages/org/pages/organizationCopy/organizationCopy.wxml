@@ -82,7 +82,15 @@
           <block wx:else>
             <view class="ui-dialog-section copy-stack copy-share-configurations">
               <view class="copy-summary-row"><view class="copy-summary-title">{{batchText.configurations}}</view><text class="copy-muted">{{shareCountText}}</text></view>
-              <view class="copy-record-list"><view wx:for="{{shareItems}}" wx:key="key" class="copy-record"><view class="copy-summary-title">{{item.name}}</view><view class="authorization-chip">{{item.kindName}}</view></view></view>
+              <view class="copy-record-list">
+                <view wx:for="{{shareItems}}" wx:key="key" class="copy-share-item">
+                  <view class="copy-share-heading ui-motion-card" role="button" aria-label="{{item.actionLabel}}" aria-expanded="{{item.expanded}}" aria-disabled="{{busy || loading}}" data-index="{{index}}" bindtap="toggleShareConfiguration" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                    <view class="copy-share-name"><view class="copy-summary-title">{{item.name}}</view><view class="authorization-chip">{{item.kindName}}</view></view>
+                    <view class="copy-share-action"><text>{{item.expanded ? batchText.collapse : text.open}}</text><view class="copy-share-chevron {{item.expanded ? 'copy-share-chevron-open' : ''}}"><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view></view>
+                  </view>
+                  <view wx:if="{{item.expanded}}" class="copy-share-detail"><configuration-detail sections="{{item.preview.sections}}" compact="{{true}}" /></view>
+                </view>
+              </view>
             </view>
             <view class="ui-dialog-section copy-stack copy-share-recipients">
               <view class="copy-summary-title">{{batchText.recipients}}</view>

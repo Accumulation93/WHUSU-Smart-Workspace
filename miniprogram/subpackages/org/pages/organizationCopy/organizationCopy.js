@@ -1,6 +1,8 @@
 'use strict';
 const ui = require('../../../../locales/zh-CN/authorization');
 const personnelPickerText = require('../../package-resources/locales/zh-CN/personnelPicker');
+const natureText = require('../../../../locales/zh-CN/identityNatureRelations');
+const scoringText = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
 const { callFunction, getErrorText, showShortToast, createResultError, createLocalError } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
@@ -10,12 +12,12 @@ const { formatDetailTime } = require('../../../../utils/dateTime');
 const { describeConfiguration, copiedConfigurationDestination } = require('../../utils/organizationCopyPresentation');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
-const text = ui.configurationCopy, batchText = text.batch;
+const text = ui.configurationCopy, batchText = text.batch, detailText = { nature: natureText, scoring: scoringText };
 function keyOf(item) { return item.kind + ':' + (item.sourceRecordId || item.id); }
 function requestId() { return 'mini-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2); }
 function matches(values, query) { return values.some(value => String(value || '').toLowerCase().includes(query)); }
 function displayItem(item) {
-  const preview = describeConfiguration(item.kind, item.activation ? item.activation.payload : item.payload, ui);
+  const preview = describeConfiguration(item.kind, item.activation ? item.activation.payload : item.payload, ui, detailText);
   return Object.assign({}, item, { name: item.name || preview.name, key: keyOf(item), kindName: ui.resources[item.kind],
     venueName: item.venueName || item.payload && item.payload.sourceVenueName || '', preview });
 }
@@ -127,7 +129,14 @@ Page({
     if (!selected.length) { this.setData({ notice: batchText.chooseItems }); return; }
     if (selected.length > this.data.maxItems) { this.setData({ notice: batchText.itemLimit(this.data.maxItems) }); return; }
     this._targets = {}; this._shareRequest = null; this._shareSnapshot = orgSession.getSnapshot();
-    this.setData({ sharing: true, shareScrollTarget: '', shareItems: JSON.parse(JSON.stringify(selected)), shareCountText: batchText.itemCount(selected.length), organizationQuery: '', targetCount: 0, targetText: batchText.selectedOrganizations(0), selectedOrganizations: [], shareUnknown: false, notice: '' });
+    this.setData({ sharing: true, shareScrollTarget: '', shareItems: JSON.parse(JSON.stringify(selected)).map(item => Object.assign(item, { expanded: false, actionLabel: batchText.expandConfiguration(item.name) })), shareCountText: batchText.itemCount(selected.length), organizationQuery: '', targetCount: 0, targetText: batchText.selectedOrganizations(0), selectedOrganizations: [], shareUnknown: false, notice: '' });
+  },
+  toggleShareConfiguration: function(event) {
+    if (this.mutationLocked() || !this.data.sharing || this.data.organizationPicker) return;
+    const index = Number(event.currentTarget.dataset.index), item = this.data.shareItems[index];
+    if (!item) return;
+    const expanded = !item.expanded, prefix = 'shareItems[' + index + ']';
+    this.setData({ [prefix + '.expanded']: expanded, [prefix + '.actionLabel']: expanded ? batchText.collapseConfiguration(item.name) : batchText.expandConfiguration(item.name) });
   },
   renderTargets: function() { const selectedOrganizations = this.data.organizations.filter(org => this._targets[org.id]);
     this.setData({ selectedOrganizations, targetCount: selectedOrganizations.length, targetText: batchText.selectedOrganizations(selectedOrganizations.length) }); },

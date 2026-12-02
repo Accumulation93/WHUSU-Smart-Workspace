@@ -64,3 +64,42 @@
 随后逐张补看 `C:/Users/18667/AppData/Local/Temp/whusu-copy-dialog-final-20261202/` 中 `native-copy-empty.png`、`native-copy-selected.png`、`native-copy-organizations.png` 各三档，共 9 张小程序 WXSS 浏览器投影。标题、选择摘要、两个分区及“确认／确认分享”用词符合定稿，组织名称保持独立列表。但这组投影的三个状态、三档底栏均把两个按钮纵向堆在左侧，已交设计和实施 Agent 核实投影夹具与实际样式；不能据此认定布局通过。此处只放行文字及语义，不放行该底栏显示，也不将 WXSS 投影称为微信原生或实体设备验收。
 
 底栏问题随后核实为页面缺少双列定义，根 Agent 在本页增加局部双列及等宽按钮规则，没有修改全局样式。独立语言 Agent 再逐张查看 `C:/Users/18667/AppData/Local/Temp/whusu-copy-dialog-correction-20261202/` 中同名三种状态、三档共 9 张修正投影，确认先前的左侧纵向堆叠已消失；两按钮同行、文字完整居中，“确认”和“确认分享”仍准确区分动作，配置与组织分区、已选数量及名单未因修正混淆。先前记录保留，当前截图显示问题已修正，语言复核通过。根 Agent 报告对应 9 项专项通过，本 Agent 未独立重跑；这些仍是浏览器投影，微信原生与实体设备未在本次审阅中验证。
+
+## 配置详情统一字段表（后续追加，实施前放行）
+
+用户要求分享来源提供明确详情入口，各配置的展开内容用字段表、条件组及值列表展示，不把完整配置压成文字段落。语言 Agent 已读取 `shared/organizationCopyPresentation.js`、共享语料及评分、身份字典适配器，放行以下显式复用；本次不新增运行语料，也不修改服务端副本。
+
+以下 `text` 指 `authorization.configurationCopy`，`ui` 指 `authorization`。字段名、名称及用户填写说明是业务数据，保持原文；新结构直接读取原始 payload 和 references，禁止拆分已拼接的 `lines`、`summaryRow`、`conditionGroup` 或 `scoreRange`。
+
+| 场景 | 已放行引用与定稿 | 使用限制 |
+| --- | --- | --- |
+| 明确详情动作 | `text.open` 查看详情；`text.batch.collapse` 收起配置 | 固定可见短按钮；无障碍名沿用 `expandConfiguration(name)` / `collapseConfiguration(name)`，与选择/分享事件分开 |
+| 名称、说明与所属信息 | `ui.fieldLabels.name` 名称；`text.description` 说明；`text.sourceDepartment` 来源部门 | 字典本身即使只有名称也有字段表；说明在独立单元格，不能杜撰未提供的信息 |
+| 身份类别适用性质 | `identityNatureRelations.applicableNatures` 适用的工作角色性质 | 有 `natureReferences` 时逐项显示 name；明确空数组用 `pending` 待配置；历史缺字段用 `natureMissing` 未记录工作角色性质，不能当成全部 |
+| 条件组 | `ui.alternativeGroup(index)` 条件组 N | 独立组标题，组内按维度逐行；不能调用 `conditionGroup(index, '')` 制造孤立冒号 |
+| 条件维度 | `text.referenceKinds.department/identity/workGroup/nature/person/assignments` | 部门、身份类别、职能组、工作角色性质、人员、审批工作角色各对应真实字段，不将自然人假称工作角色 |
+| 相同及不限性质 | `identityNatureRelations.directorySameNature` / `calendarSameNature`；`legacyScope` 不限工作角色性质 | 仅对应真实 sameNature 或明确不限语义；其他维度继续使用原 `sameAsApplicant/Viewer/Organizer`、`all` |
+| 本人或指定对象 | `text.self` 本人；`text.submitter` 申请人本人；引用名称列表 | 本人值在人员字段内，指定对象逐项展示，不从姓名推断不存在的岗位资料 |
+| 评分每题 | `text.question(index)` 第 N 题 | 作为每题表格标题，真实顺序不变 |
+| 评分六行 | `generated/subpackages/scoring/pages/admin/modules/templateBehavior` 的 `copy_1af596e2ba` 题目内容、`copy_fd0da10351` 分值说明、`copy_e24b33ba5f` 最低分、`copy_4366ed3bb6` 起始分、`copy_8ca6566932` 最高分、`copy_4b62966880` 分值间隔 | 显式复用同一评分题目模型的标签；`scoreLabel` 不是评分标准，不能改名；数字直接取六个对应字段 |
+| 重复方式及日期 | `text.cycle` 重复方式；`text.cycles` 周期名；`ui.fieldLabels.cycleValues` 重复日期与范围 | 周期名独立为值；星期、月日或年日期逐项使用 `weekdays/monthDay/yearDays`，不再拼成“每月、4 日” |
+| 日内时段 | `text.dailyTime` 每日时间；`text.timeRange(start,end)` | 使用真实规则时刻，保持分钟精度 |
+| 生效时间 | `ui.conditions` 生效时间；`text.periodRange/periodCount/unlimitedPeriod` | 完整句允许保留在对应表格单元格，禁止按中文冒号反拆标签；不限与次数、日期范围须匹配真实模式 |
+| 细分生效字段 | `generated/subpackages/venue/pages/venueManage/venueManage` 的 `copy_31b34bfc08` 开始日期、`copy_9bec99c980` 结束日期、`copy_2b4cce7bb9` 开始时间、`copy_2bd6adcbb9` 结束时间、`copy_eb5f7de0a2` 重复次数 | 如采用细分行，必须从相应原始字段取得值；不把日期/时刻字段与借用实际发生时间混淆 |
+| 历史间隔重复 | `text.legacyRepeat` 完整句 | 只对应旧 repeat 模式，放在规则值单元格，不反拆句子 |
+
+流程设置、操作、是否允许指定、审批方式、可见资料项、角色能力等继续逐行使用现有 `text` 对应标签和状态值。组间条件关系可用 `ui.betweenGroups`，但没有核对同一岗位匹配的规则不得滥用 `ui.withinGroup`。空字段按实际可选性省略或使用该领域已审空态，不新增泛化“无”或用“全部”掩盖缺失。
+
+旧 `draftNotice`、`windowNotice`、`activationNotice` 及要求核对副本的说明与目前直接复制流程不符，不能借统一详情重新显示。此表是实施前语言放行；实际新详情、折叠状态、手机及 Pad 文案完整性仍待实施后复核。
+
+### 统一详情实施后代表性截图复核
+
+独立语言 Agent 在 `C:/Users/18667/AppData/Local/Temp/whusu-copy-detail-browser-20261202/` 查看以下 5 张代表性截图，未操作桌面：
+
+- `organization-copy-sharing--f3190-with-independent-disclosure-phone/configuration-approval-table.png`：审核说明、发起条件组、部门及性质、步骤操作和是否允许重新指定分别进入字段表，语义正确。
+- `organization-copy-sharing--f3190-with-independent-disclosure-tablet/configuration-scoring-table.png`：评分题目、分值说明和 4 个数值分别有准确标签；同图周期规则的每月、4 日、每日时间和生效次数分别呈现，没有恢复旧的顿号串。
+- `organization-copy-sharing--f3190-with-independent-disclosure-computer/configuration-batch-tables.png`：批次、类别、配置名称与字段详情层次分开，审核、评分、周期规则、权限角色及身份类别均使用同一字段结构；接收组织独立显示。
+- `organization-copy-sharing--f3190-with-independent-disclosure-phone/configuration-expanded-bottom.png`：权限列表、身份名称与适用性质和接收组织无语义混淆，收起配置及确认分享均沿用批准文案。
+- `organization-copy-native-c-bb65d-ng-values-and-tags-complete-tablet/native-configuration-table.png`：小程序 WXSS 浏览器投影中的审批条件组、本人、全部、不限性质及操作标签符合定稿。
+
+上述范围的最终语言复核通过，没有新增文案缺口。根 Agent 正收紧手机字段单元格横向留白，解决截图中“工作角色性质”等标签的孤字换行；本次语言结论不替代这项后续布局复验，也不宣称已检查所有配置及状态。108 项浏览器通过由根 Agent 报告，本 Agent 未重跑；WXSS 投影不是微信原生，实体手机与 Pad 未在本次审阅中验证。

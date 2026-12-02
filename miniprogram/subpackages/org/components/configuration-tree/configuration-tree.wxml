@@ -11,10 +11,7 @@
           <view class="configuration-chevron {{config.expanded ? 'configuration-chevron-open' : ''}}"><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view>
         </view>
         <view wx:if="{{config.expanded}}" class="configuration-details">
-          <view wx:for="{{config.preview.sections}}" wx:for-item="section" wx:key="key" class="configuration-detail-section">
-            <view class="configuration-detail-label">{{section.title}}</view>
-            <view wx:for="{{section.lines}}" wx:for-item="line" wx:for-index="lineIndex" class="configuration-detail-value">{{line}}</view>
-          </view>
+          <configuration-detail sections="{{config.preview.sections}}" />
           <view wx:if="{{config.canEdit}}" class="configuration-actions"><button class="secondary-btn configuration-edit ui-motion-button" disabled="{{disabled}}" data-item-index="{{config.itemIndex}}" bindtap="edit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.editCopied}}</button></view>
         </view>
       </view>

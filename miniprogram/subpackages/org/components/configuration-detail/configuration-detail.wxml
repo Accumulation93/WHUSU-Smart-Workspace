@@ -1,0 +1,14 @@
+<view class="configuration-detail {{compact ? 'configuration-detail-compact' : ''}}">
+  <view wx:for="{{blocks}}" wx:for-item="block" wx:key="key" class="configuration-detail-block">
+    <view wx:if="{{block.heading}}" class="configuration-detail-heading">{{block.heading}}</view>
+    <view wx:if="{{block.title}}" class="configuration-detail-caption">{{block.title}}</view>
+    <view class="configuration-fields" role="table" aria-label="{{block.title || block.heading}}">
+      <view wx:for="{{block.rows}}" wx:for-item="row" wx:key="key" class="configuration-field-row" role="row">
+        <view class="configuration-field-label" role="rowheader">{{row.label}}</view>
+        <view class="configuration-field-value" role="cell"><view class="{{row.kind === 'status' ? 'configuration-tags' : 'configuration-values'}}">
+          <text wx:for="{{row.values}}" wx:for-item="value" wx:for-index="valueIndex" class="{{row.kind === 'status' ? 'configuration-tag' : 'configuration-value'}}">{{value}}</text>
+        </view></view>
+      </view>
+    </view>
+  </view>
+</view>

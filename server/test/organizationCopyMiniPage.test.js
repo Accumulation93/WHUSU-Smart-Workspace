@@ -78,6 +78,31 @@ test('单项快捷分享不覆盖多选草稿，取消后选择仍然保留', as
   page.cancelShare(); assert.equal(page.data.selectedCount, 2); assert.equal(page.data.sharing, false);
 });
 
+test('分享配置逐项展开结构详情，选择组织返回保留展开且不改变分享参数', async () => {
+  const calls = [];
+  const first = Object.assign(source('one', 'venue.purposes', 'Meeting'), { payload: { text: 'Meeting', sortOrder: 0 } });
+  const second = source('two', 'hr.departments', 'Office');
+  const page = harness(async ({ name, data }) => {
+    calls.push({ name, data: clone(data) });
+    if (name === 'shareOrganizationConfigurationBatch') return { status: 'success', id: 'batch-a' };
+    return { status: 'success', items: data.tab === 'outgoing' ? [] : [first, second], organizations: [{ id: 'target', name: 'Target' }] };
+  });
+  await page.load(); page.selectVisible(tap({})); page.startShare(tap({}));
+  assert.equal(page.data.shareItems.every(item => !item.expanded), true);
+  page.toggleShareConfiguration(event(0));
+  assert.equal(page.data.shareItems[0].expanded, true); assert.equal(page.data.shareItems[1].expanded, false);
+  assert.ok(page.data.shareItems[0].preview.sections.some(section => section.rows.some(row => row.values.includes('0'))));
+  page.openOrganizations(); page.toggleOrganization(tap({ id: 'target' })); page.confirmOrganizations();
+  assert.equal(page.data.shareItems[0].expanded, true); assert.equal(page.data.targetCount, 1);
+  page.data.busy = true; page.toggleShareConfiguration(event(0)); assert.equal(page.data.shareItems[0].expanded, true); page.data.busy = false;
+  assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
+  await page.share();
+  const write = calls.find(call => call.name === 'shareOrganizationConfigurationBatch');
+  assert.deepEqual(write.data.items, [first, second].map(item => ({ kind: item.kind, sourceRecordId: item.id, sourceRevision: item.sourceRevision })));
+  assert.deepEqual(write.data.targetOrganizationIds, ['target']);
+  assert.equal(page.scrolls.length, 0);
+});
+
 test('分享入口与组织弹窗全程保持背景，取消草稿不写回，确认零项清空', async () => {
   const calls = [];
   const page = harness(async ({ name, data }) => { calls.push({ name, data: clone(data) }); return { status: 'success', items: [source('one', 'venue.purposes', 'Meeting')], organizations: [{ id: 'target', name: 'Target' }] }; });

@@ -1,24 +1,42 @@
 'use strict';
 
-// 只展示各适配器的明确字段；不把原始对象、内部编号或未知字段输出给用户。
-function describeConfiguration(kind, payload, ui) {
-  const text = ui.configurationCopy;
-  const p = payload || {};
+// 只展示适配器白名单字段；结构直接来自配置，不解析旧摘要，也不暴露内部编号。
+function describeConfiguration(kind, payload, ui, detailText) {
+  const text = ui.configurationCopy, p = payload || {}, details = detailText || {};
+  const nature = details.nature || {}, scoring = details.scoring || {};
   const sections = [];
   const refs = new Map((p.references || []).map(item => [item.token, item.label]));
-  const names = value => (Array.isArray(value) ? value : String(value || '').split(',')).filter(Boolean)
-    .map(id => refs.get(id) || text.missingReference).join(text.listSeparator);
-  const add = (title, lines) => sections.push({ key: 'section-' + sections.length, title,
-    lines: lines.filter(value => value !== '' && value != null).map(String) });
+  const namedValues = value => (Array.isArray(value) ? value : String(value || '').split(',')).filter(Boolean)
+    .map(id => refs.get(id) || text.missingReference);
+  const names = value => namedValues(value).join(text.listSeparator);
   const row = (label, value) => text.summaryRow(label, value);
   const flag = value => value ? text.yes : text.no;
+  const field = (key, label, value, type) => {
+    const values = (Array.isArray(value) ? value : [value]).filter(item => item !== '' && item != null && ['string', 'number', 'boolean'].includes(typeof item)).map(String);
+    return label && values.length ? { key, label, values, kind: type || 'text' } : null;
+  };
+  const add = (title, lines, rows, groups) => sections.push({ key: 'section-' + sections.length, title,
+    lines: lines.filter(value => value !== '' && value != null).map(String), rows: (rows || []).filter(Boolean), groups: groups || [] });
   const dimensions = [['department', 'Department'], ['identity', 'Identity'], ['workGroup', 'WorkGroup']];
+  const conditionGroup = (condition, index, describe) => ({ key: 'condition-' + index, title: ui.alternativeGroup(index + 1), rows: describe(condition).filter(Boolean) });
   function flowCondition(c) {
     if (c.conditionType === 'submitter') return text.submitter;
     if (c.conditionType === 'person') return row(text.referenceKinds.assignments, names(c.assignmentIds));
     return dimensions.map(([lower, upper]) => row(text.referenceKinds[lower],
       c[lower + 'Scope'] === 'specific' ? names(c['specific' + upper + 'Id'])
         : c[lower + 'Scope'] === 'all' ? text.all : text.sameAsApplicant)).join(text.conditionAnd);
+  }
+  function flowRows(c) {
+    let rows;
+    if (c.conditionType === 'submitter') rows = [field('person', text.referenceKinds.person, text.submitter, 'status')];
+    else if (c.conditionType === 'person') rows = [field('assignments', text.referenceKinds.assignments, namedValues(c.assignmentIds), 'list')];
+    else rows = dimensions.map(([lower, upper]) => {
+      const scope = c[lower + 'Scope'];
+      return field(lower, text.referenceKinds[lower], scope === 'specific' ? namedValues(c['specific' + upper + 'Id'])
+        : scope === 'all' ? text.all : ['own', 'same'].includes(scope) ? text.sameAsApplicant : text.missingReference, scope === 'specific' ? 'list' : 'status');
+    });
+    rows.push(field('nature', text.referenceKinds.nature, c.natureIds == null ? nature.legacyScope || text.all : namedValues(c.natureIds), c.natureIds == null ? 'status' : 'list'));
+    return rows;
   }
   function audience(c) {
     if (c.type === 'self') return text.self;
@@ -28,59 +46,97 @@ function describeConfiguration(kind, payload, ui) {
       .map(([key, same, label]) => row(text.referenceKinds[label], c[same]
         ? (kind === 'calendar.rules' ? text.sameAsOrganizer : text.sameAsViewer) : names(c[key]))).join(text.conditionAnd);
   }
-  if (p.description) add(text.description, [p.description]);
-  if (kind === 'venue.purposes') add(text.content, [p.text, row(text.sortOrder, p.sortOrder)]);
-  if (kind === 'hr.workGroups') add(text.sourceDepartment, [p.sourceDepartmentName]);
+  function audienceRows(c) {
+    if (c.type === 'self') return [field('person', text.referenceKinds.person, text.self, 'status')];
+    if (c.type === 'people') return [field('person', text.referenceKinds.person, namedValues(c.personIds), 'list')];
+    return [['natureIds', 'sameNature', 'nature'], ['departmentIds', 'sameDepartment', 'department'], ['identityCategoryIds', 'sameIdentity', 'identity'],
+      ['workGroupIds', 'sameWorkGroup', 'workGroup']].filter(([key, same]) => c[same] || (c[key] || []).length).map(([key, same, label]) => {
+      const sameValue = label === 'nature' ? (kind === 'calendar.rules' ? nature.calendarSameNature : nature.directorySameNature) : '';
+      return field(label, text.referenceKinds[label], c[same] ? sameValue || (kind === 'calendar.rules' ? text.sameAsOrganizer : text.sameAsViewer) : namedValues(c[key]), c[same] ? 'status' : 'list');
+    });
+  }
+  const dictionary = ['hr.departments', 'hr.identities', 'hr.workGroups', 'hr.assignmentNatures'].includes(kind);
+  if (dictionary) {
+    const rows = [field('name', ui.fieldLabels.name, p.name), field('description', text.description, p.description)];
+    if (kind === 'hr.identities') rows.push(field('natures', nature.applicableNatures || text.referenceKinds.nature,
+      !Array.isArray(p.natureReferences) ? nature.natureMissing || text.missingReference : p.natureReferences.length
+        ? p.natureReferences.map(item => item.name || text.missingReference) : nature.pending || text.missingReference,
+      Array.isArray(p.natureReferences) && p.natureReferences.length ? 'list' : 'status'));
+    add(text.content, [p.name, p.description], rows);
+  } else if (p.description) add(text.description, [p.description], [field('description', text.description, p.description)]);
+  if (kind === 'venue.purposes') add(text.content, [p.text, row(text.sortOrder, p.sortOrder)], [field('text', ui.fieldLabels.text, p.text), field('sortOrder', text.sortOrder, p.sortOrder)]);
+  if (kind === 'hr.workGroups') add(text.sourceDepartment, [p.sourceDepartmentName], [field('department', text.sourceDepartment, p.sourceDepartmentName)]);
   if (kind === 'audit.templates') {
-    add(text.starters, (p.starterConditions || []).map((c, index) => text.conditionGroup(index + 1, flowCondition(c))));
+    add(text.starters, (p.starterConditions || []).map((c, index) => text.conditionGroup(index + 1, flowCondition(c))), [],
+      (p.starterConditions || []).map((c, index) => conditionGroup(c, index, flowRows)));
     (p.steps || []).forEach((step, index) => add(text.step(index + 1, step.name), [
       row(text.action, text.auditActions[step.actionType]), row(text.designation, flag(step.allowApproverDesignation)),
       ...(step.conditions || []).map((c, position) => text.conditionGroup(position + 1, flowCondition(c)))
-    ]));
+    ], [field('action', text.action, text.auditActions[step.actionType], 'status'), field('designation', text.designation, flag(step.allowApproverDesignation), 'status')],
+    (step.conditions || []).map((c, position) => conditionGroup(c, position, flowRows))));
   }
   if (kind === 'venue.approvals') {
     add(text.flowOptions, [row(text.referenceKinds.venue, names(p.venueReference)), row(text.userSelect, flag(p.allowUserSelect)),
-      row(text.designateFirst, flag(p.allowDesignateFirst)), row(text.designateNext, flag(p.allowDesignateNext))]);
+      row(text.designateFirst, flag(p.allowDesignateFirst)), row(text.designateNext, flag(p.allowDesignateNext))],
+    [field('venue', text.referenceKinds.venue, namedValues(p.venueReference), 'list'), field('userSelect', text.userSelect, flag(p.allowUserSelect), 'status'),
+      field('designateFirst', text.designateFirst, flag(p.allowDesignateFirst), 'status'), field('designateNext', text.designateNext, flag(p.allowDesignateNext), 'status')]);
     (p.steps || []).forEach((step, index) => add(text.step(index + 1, step.name), step.approvalMode === 'admin_any'
-      ? [text.anyAdmin] : (step.rules || []).map((c, position) => text.conditionGroup(position + 1, flowCondition(c)))));
+      ? [text.anyAdmin] : (step.rules || []).map((c, position) => text.conditionGroup(position + 1, flowCondition(c))),
+    step.approvalMode === 'admin_any' ? [field('approvers', text.referenceKinds.assignments, text.anyAdmin, 'status')] : [],
+    step.approvalMode === 'admin_any' ? [] : (step.rules || []).map((c, position) => conditionGroup(c, position, flowRows))));
   }
-  if (kind === 'venue.bookingRules') add(text.content, [row(text.bookingRuleType, text.bookingRuleTypes[p.ruleType]),
-    row(text.referenceKinds.venue, names(p.venueReference)),
-    ...[['identityReference', 'identity'], ['assignmentReference', 'assignments'], ['departmentReference', 'department'],
-      ['workGroupReference', 'workGroup']].filter(([key]) => p[key]).map(([key, label]) => row(text.referenceKinds[label], names(p[key])))]);
+  if (kind === 'venue.bookingRules') {
+    const links = [['identityReference', 'identity'], ['assignmentReference', 'assignments'], ['departmentReference', 'department'], ['workGroupReference', 'workGroup']].filter(([key]) => p[key]);
+    add(text.content, [row(text.bookingRuleType, text.bookingRuleTypes[p.ruleType]), row(text.referenceKinds.venue, names(p.venueReference)),
+      ...links.map(([key, label]) => row(text.referenceKinds[label], names(p[key])))],
+    [field('ruleType', text.bookingRuleType, text.bookingRuleTypes[p.ruleType], 'status'), field('venue', text.referenceKinds.venue, namedValues(p.venueReference), 'list'),
+      ...links.map(([key, label]) => field(label, text.referenceKinds[label], namedValues(p[key]), 'list')), field('sortOrder', text.sortOrder, p.sortOrder)]);
+  }
   if (kind === 'venue.bookingWindows') {
     const advance = (value, fallback) => !value || value.mode === 'none' ? fallback
       : value.mode === 'days' ? text.advanceDays(value.days) : text.advanceDuration(value.hours, value.minutes);
-    add(text.content, [row(text.sourceVenue, p.name), row(text.bookingOpen, advance(p.open, text.noOpenLimit)),
-      row(text.bookingDeadline, advance(p.deadline, text.atBookingStart))]);
+    const open = advance(p.open, text.noOpenLimit), deadline = advance(p.deadline, text.atBookingStart);
+    add(text.content, [row(text.sourceVenue, p.name), row(text.bookingOpen, open), row(text.bookingDeadline, deadline)],
+      [field('venue', text.sourceVenue, p.name), field('open', text.bookingOpen, open), field('deadline', text.bookingDeadline, deadline)]);
   }
-  if (kind === 'scoring.templates') (p.questions || []).forEach((q, index) => add(text.question(index + 1), [
-    q.question, q.scoreLabel, text.scoreRange(q.minValue, q.startValue, q.maxValue, q.stepValue)
-  ]));
-  if (kind === 'authorization.schemes') add(text.capabilities, (p.capabilities || []).map(key => {
-    const position = key.lastIndexOf('.');
-    return ui.capabilityLabel(ui.resources[key.slice(0, position)] || text.unknownCapability, ui.actions[key.slice(position + 1)] || text.unknownCapability);
-  }));
+  if (kind === 'scoring.templates') (p.questions || []).forEach((q, index) => add(text.question(index + 1), [q.question, q.scoreLabel, text.scoreRange(q.minValue, q.startValue, q.maxValue, q.stepValue)],
+    [field('question', scoring.copy_1af596e2ba, q.question), field('scoreLabel', scoring.copy_fd0da10351, q.scoreLabel),
+      field('minValue', scoring.copy_e24b33ba5f, q.minValue), field('startValue', scoring.copy_4366ed3bb6, q.startValue),
+      field('maxValue', scoring.copy_8ca6566932, q.maxValue), field('stepValue', scoring.copy_4b62966880, q.stepValue)]));
+  if (kind === 'authorization.schemes') {
+    const capabilities = (p.capabilities || []).map(key => { const position = key.lastIndexOf('.');
+      return ui.capabilityLabel(ui.resources[key.slice(0, position)] || text.unknownCapability, ui.actions[key.slice(position + 1)] || text.unknownCapability); });
+    add(text.capabilities, capabilities, [field('capabilities', text.capabilities, capabilities, 'list')]);
+  }
   if (kind === 'hr.directoryRules' || kind === 'calendar.rules') {
     const rule = p.rule || {};
-    add(text.audience, (rule.audience || []).map((c, index) => text.conditionGroup(index + 1, audience(c))));
-    add(kind === 'hr.directoryRules' ? text.directoryTargets : text.calendarTargets, (rule.targets || []).map((c, index) => text.conditionGroup(index + 1, audience(c))));
-    if (kind === 'calendar.rules') add(text.action, (rule.actions || []).map(action => text.calendarActions[action] || text.unknownCapability));
-    else add(text.fields, [(rule.fieldIds || []).length ? names(rule.fieldIds) : text.basicFieldsOnly]);
+    add(text.audience, (rule.audience || []).map((c, index) => text.conditionGroup(index + 1, audience(c))), [], (rule.audience || []).map((c, index) => conditionGroup(c, index, audienceRows)));
+    add(kind === 'hr.directoryRules' ? text.directoryTargets : text.calendarTargets, (rule.targets || []).map((c, index) => text.conditionGroup(index + 1, audience(c))), [], (rule.targets || []).map((c, index) => conditionGroup(c, index, audienceRows)));
+    if (kind === 'calendar.rules') {
+      const actions = (rule.actions || []).map(action => text.calendarActions[action] || text.unknownCapability);
+      add(text.action, actions, [field('actions', text.action, actions, 'list')]);
+    } else {
+      const values = (rule.fieldIds || []).length ? namedValues(rule.fieldIds) : [text.basicFieldsOnly];
+      add(text.fields, [(rule.fieldIds || []).length ? names(rule.fieldIds) : text.basicFieldsOnly], [field('fields', text.fields, values, 'list')]);
+    }
   }
   if (kind === 'venue.openRules' || kind === 'venue.activityRules') {
     const meta = Array.isArray(p.cycleValues) ? { values: p.cycleValues, periodMode: 'none' } : p.cycleValues || {};
-    let days = '';
-    if (p.cycleType === 'weekly') days = (meta.values || []).map(day => text.weekdays[day - 1]).join(text.listSeparator);
-    if (p.cycleType === 'monthly') days = (meta.values || []).map(text.monthDay).join(text.listSeparator);
-    if (p.cycleType === 'yearly') days = (meta.values || []).map(value => text.yearDays(value.m, value.dStart || value.d, value.dEnd || value.d)).join(text.listSeparator);
+    let days = [];
+    if (p.cycleType === 'weekly') days = (meta.values || []).map(day => text.weekdays[day - 1]);
+    if (p.cycleType === 'monthly') days = (meta.values || []).map(text.monthDay);
+    if (p.cycleType === 'yearly') days = (meta.values || []).map(value => text.yearDays(value.m, value.dStart || value.d, value.dEnd || value.d));
     const legacyPeriod = ['range', 'datetime_range', 'repeat'].includes(p.cycleType);
     const period = legacyPeriod ? text.periodRange(meta.startDate, meta.startTime || p.timeStart, meta.endDate, meta.endTime || p.timeEnd)
       : meta.periodMode === 'range' ? text.periodRange(meta.periodStartDate, meta.periodStartTime || '00:00', meta.periodEndDate, meta.periodEndTime || '23:59')
       : meta.periodMode === 'count' ? text.periodCount(meta.periodStartDate, meta.periodStartTime || '00:00', meta.repeatCount) : text.unlimitedPeriod;
-    add(text.sharedTime, [row(text.sourceVenue, p.sourceVenueName), row(text.cycle, [text.cycles[p.cycleType], days].filter(Boolean).join(text.listSeparator)),
-      ['datetime_range', 'repeat'].includes(p.cycleType) ? '' : row(text.dailyTime, text.timeRange(p.timeStart, p.timeEnd)),
-      period, p.cycleType === 'repeat' ? text.legacyRepeat(meta.intervalValue, text.intervalUnits[meta.intervalUnit], meta.repeatCount) : '', text.directSharedNotice]);
+    const daily = ['datetime_range', 'repeat'].includes(p.cycleType) ? '' : text.timeRange(p.timeStart, p.timeEnd);
+    const interval = p.cycleType === 'repeat' ? text.legacyRepeat(meta.intervalValue, text.intervalUnits[meta.intervalUnit], meta.repeatCount) : '';
+    add(text.sharedTime, [row(text.sourceVenue, p.sourceVenueName), row(text.cycle, [text.cycles[p.cycleType], days.join(text.listSeparator)].filter(Boolean).join(text.listSeparator)),
+      daily ? row(text.dailyTime, daily) : '', period, interval, text.directSharedNotice],
+    [field('venue', text.sourceVenue, p.sourceVenueName), field('cycle', text.cycle, text.cycles[p.cycleType], 'status'),
+      field('cycleValues', ui.fieldLabels.cycleValues, days, 'list'), field('dailyTime', text.dailyTime, daily),
+      field('period', ui.conditions, period), field('interval', text.cycle, interval), field('description', text.description, text.directSharedNotice)]);
   }
   return { name: p.name || p.text || (p.rule && p.rule.name) || text.unnamed,
     notice: kind === 'venue.bookingWindows' ? text.windowNotice : kind === 'authorization.schemes' ? text.schemeNotice

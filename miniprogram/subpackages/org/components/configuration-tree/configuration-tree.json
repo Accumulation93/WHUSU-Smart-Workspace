@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
+    "configuration-detail": "/subpackages/org/components/configuration-detail/configuration-detail",
     "ui-icon": "/components/ui-icon/ui-icon"
   }
 }

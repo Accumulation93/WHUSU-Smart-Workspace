@@ -70,7 +70,7 @@
                   <section v-for="entry in group.items" :key="entry.id" class="copy-configuration">
                     <button type="button" class="copy-disclosure copy-configuration-toggle" :aria-expanded="!!expandedConfigurations[configurationKey(item, entry)]" :disabled="busy" @click="expandedConfigurations[configurationKey(item, entry)] = !expandedConfigurations[configurationKey(item, entry)]"><strong>{{ entry.name }}</strong><UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': expandedConfigurations[configurationKey(item, entry)] }" /></button>
                     <div v-if="expandedConfigurations[configurationKey(item, entry)]" class="stack copy-configuration-detail">
-                      <div v-for="section in entry.preview.sections" :key="section.key" class="stack-tight copy-preview-section"><strong>{{ section.title }}</strong><p v-for="(line,index) in section.lines" :key="index" class="copy-multiline">{{ line }}</p></div>
+                      <ConfigurationDetail :sections="entry.preview.sections" />
                       <div v-if="entry.destination" class="card-actions"><button type="button" class="btn btn-secondary copy-compact-button" :disabled="busy" @click="editCopy(entry)">{{ text.editCopied }}</button></div>
                     </div>
                   </section>
@@ -100,7 +100,13 @@
       <div v-else ref="composerBody" class="stack copy-composer">
         <section class="stack copy-configurations copy-confirmation-section">
           <div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue">{{ batch.itemCount(composer.length) }}</span></div>
-          <div class="stack-tight"><div v-for="item in composer" :key="sourceKey(item)" class="list-row copy-content-row"><strong>{{ item.name }}</strong><span class="chip chip-blue">{{ ui.resources[item.kind] }}</span></div></div>
+          <div class="stack-tight"><section v-for="item in composer" :key="sourceKey(item)" class="list-row copy-share-item">
+            <button type="button" class="copy-disclosure copy-share-toggle" :aria-label="shareExpanded[sourceKey(item)] ? batch.collapseConfiguration(item.name) : batch.expandConfiguration(item.name)" :aria-expanded="!!shareExpanded[sourceKey(item)]" :disabled="busy" @click="shareExpanded[sourceKey(item)] = !shareExpanded[sourceKey(item)]">
+              <span class="copy-share-name"><strong>{{ item.name }}</strong><span class="chip chip-blue">{{ ui.resources[item.kind] }}</span></span>
+              <span class="copy-share-action">{{ shareExpanded[sourceKey(item)] ? batch.collapse : text.open }}<UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': shareExpanded[sourceKey(item)] }" /></span>
+            </button>
+            <div v-if="shareExpanded[sourceKey(item)]" class="copy-share-detail"><ConfigurationDetail :sections="item.preview.sections" compact /></div>
+          </section></div>
         </section>
         <section class="stack copy-recipients copy-confirmation-section">
           <h3 class="copy-area-title">{{ batch.recipients }}</h3>
@@ -133,9 +139,12 @@ import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import AppLoading from '@/components/AppLoading.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
 import GlassDialog from '@/components/GlassDialog.vue';
+import ConfigurationDetail from '@/components/ConfigurationDetail.vue';
 import UiIcon from '@/components/UiIcon.vue';
 import ui from '@/locales/zh-CN/shared/authorization.js';
 import personnelText from '@/locales/zh-CN/shared/personnelPicker.js';
+import natureText from '@/locales/zh-CN/shared/identityNatureRelations.js';
+import scoringText from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/templateBehavior.js';
 import { callApi, requireSuccess, errorText, createRequestId, createLocalError } from '@/runtime/api.js';
 import { showToast } from '@/runtime/notify.js';
 import { session, roleLabelOf } from '@/runtime/session.js';
@@ -152,6 +161,7 @@ const search = ref(''), statusFilter = ref(''), selectedKeys = ref([]), expanded
 const expandedCategories = ref({}), expandedConfigurations = ref({}), confirmation = ref(null);
 const composer = ref(null), organizationSearch = ref(''), selectedOrganizations = ref([]);
 const organizationPicker = ref(false), organizationDraft = ref([]), shareUnknown = ref(false);
+const shareExpanded = ref({});
 const composerBody = ref(null), organizationBody = ref(null), organizationField = ref(null), organizationInput = ref(null);
 let composerScroll = 0;
 const shareRecovery = ref(null);
@@ -224,14 +234,14 @@ function confirmOrganizations() {
 function closeShareDialog() {
   if (busy.value) return;
   if (organizationPicker.value) { closeOrganizations(); return; }
-  composer.value = null; selectedOrganizations.value = []; organizationDraft.value = []; organizationSearch.value = ''; shareUnknown.value = false; shareRecovery.value = null; notice.value = ''; uncertainMutation = '';
+  composer.value = null; shareExpanded.value = {}; selectedOrganizations.value = []; organizationDraft.value = []; organizationSearch.value = ''; shareUnknown.value = false; shareRecovery.value = null; notice.value = ''; uncertainMutation = '';
 }
 function startShare(item) {
   if (busy.value || !ready.value || composer.value) return;
   const rows = item ? [item] : items.value.filter(row => selectedKeys.value.includes(sourceKey(row)));
   if (!rows.length) { notice.value = batch.chooseItems; return; }
   if (rows.length > maxItems.value) { notice.value = batch.itemLimit(maxItems.value); return; }
-  composer.value = JSON.parse(JSON.stringify(rows)); organizationSearch.value = ''; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
+  composer.value = JSON.parse(JSON.stringify(rows)).map(row => ({ ...row, preview: describeConfiguration(row.kind, row.payload, ui, { nature: natureText, scoring: scoringText }) })); shareExpanded.value = {}; organizationSearch.value = ''; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
 }
 function current(id) { return !disposed && !document.hidden && id === generation && session.status === 'authenticated'; }
 function clear(keepShare = false) {
@@ -239,13 +249,13 @@ function clear(keepShare = false) {
   settleConfirmation(false);
   items.value = []; organizations.value = []; expanded.value = {}; expandedCategories.value = {}; expandedConfigurations.value = {}; composer.value = null;
   if (!keepShare) { selectedKeys.value = []; selectedOrganizations.value = []; shareRecovery.value = null; requestIds.clear(); copyRecovery.clear(); }
-  detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null; organizationPicker.value = false; organizationDraft.value = []; shareUnknown.value = false;
+  detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null; organizationPicker.value = false; organizationDraft.value = []; shareUnknown.value = false; if (!keepShare) shareExpanded.value = {};
   notice.value = ''; failedCopyItem.value = null; loading.value = false; busy.value = false; ready.value = false; uncertainMutation = '';
 }
 async function read(name, data) { const result = await callApi(name, data); requireSuccess(result); return result; }
 function decorateBatch(value) {
   const entries = (value.items || []).map(item => {
-    const preview = describeConfiguration(item.kind, item.activation?.payload || item.payload, ui);
+    const preview = describeConfiguration(item.kind, item.activation?.payload || item.payload, ui, { nature: natureText, scoring: scoringText });
     return { ...item, name: item.name || preview.name, preview, destination: copiedConfigurationDestination({ ...item, state: value.state }) };
   });
   const groups = new Map();
@@ -273,7 +283,7 @@ async function load() {
       cursors.add(after);
     } while (after);
     if (tab.value !== 'source') received.sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')) || String(right.id).localeCompare(String(left.id)));
-    items.value = received.map(item => tab.value === 'source' ? { ...item, name: item.name || describeConfiguration(item.kind, item.payload, ui).name } : decorateBatch(item));
+    items.value = received.map(item => tab.value === 'source' ? { ...item, name: item.name || describeConfiguration(item.kind, item.payload, ui, { nature: natureText, scoring: scoringText }).name } : decorateBatch(item));
     organizations.value = sourceOrganizations; ready.value = true;
     if (tab.value === 'source') selectedKeys.value = selectedKeys.value.filter(key => items.value.some(item => sourceKey(item) === key));
     if (tab.value === 'source' && shareRecovery.value) {
@@ -443,6 +453,11 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-preview-section { border-left: var(--ui-list-border); padding-left: var(--ui-list-padding-x); }
 .copy-preview-section > strong { color: var(--ui-text-muted); font-size: var(--ui-type-caption); }
 .copy-confirmation-section { min-width: 0; }
+.copy-share-item { min-width: 0; display: block; padding: 0; }
+.copy-share-name { display: flex; flex: 1; flex-direction: column; align-items: flex-start; min-width: 0; gap: var(--ui-label-gap); }
+.copy-share-name > strong { overflow-wrap: anywhere; }
+.copy-share-action { display: flex; align-items: center; gap: var(--ui-label-gap); flex: none; color: var(--ui-text-muted); font-size: var(--ui-dialog-meta-size); }
+.copy-share-detail { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-top: var(--ui-list-border); }
 .copy-organization-field { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); width: 100%; min-height: var(--ui-field-control-height); text-align: left; cursor: pointer; }
 .copy-organization-field > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .copy-organization-field > :last-child { flex: none; }
