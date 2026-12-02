@@ -413,9 +413,8 @@ module.exports = { hour: hour, min: min };
           <view wx:if="{{approvalAction}}" class="approval-action-area">
             <view class="field" wx:if="{{approvalAction === 'approve' && canDesignateNext}}">
               <view class="field-label">{{localeCopy.copy_3fc6899daa}}</view>
-              <view class="pick-row ui-field-control-host" catchtap="openNextApproverPicker">
-                <view class="picker-display ui-field-control {{nextApproverAssignmentIds.length ? 'picker-has-value' : ''}}">{{nextApproverName || localeCopy.copy_6986f4a5fd}}</view>
-              </view>
+              <readonly-person-table wx:if="{{nextApproverRows.length}}" people="{{nextApproverRows}}" />
+              <button class="secondary-btn booking-approver-action ui-motion-button" disabled="{{approvalSubmitting}}" catchtap="openNextApproverPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6986f4a5fd}}</button>
             </view>
             <view class="field field--approval-comment">
               <view class="field-label">{{localeCopy.copy_bddb855314}}</view>

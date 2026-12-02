@@ -151,3 +151,39 @@ test('native finish-use controls have standard secondary geometry and colors', a
     await page.screenshot({ path: testInfo.outputPath(folder + '-finish-use.png') });
   }
 });
+
+test('native next approver table and stable action fit before the final comment', async ({ page }, testInfo) => {
+  const width = page.viewportSize().width;
+  const base = 'miniprogram/subpackages/venue/pages/venueBooking/venueBooking';
+  const source = read(base + '.wxml');
+  expect(source).toContain('people="{{nextApproverRows}}"');
+  expect(source).toContain('wx:if="{{approvalAction === \'approve\' && canDesignateNext}}"');
+  expect(source).not.toContain('nextApproverName');
+  const css = nativeCss('miniprogram/app.wxss', width) + nativeCss(base + '.wxss', width)
+    + nativeCss('miniprogram/components/readonly-person-table/readonly-person-table.wxss', width);
+  const people = [{ name: '同一位长姓名成员', role: '负责人 · 青年发展与校园文化活动联络部门 · 跨部门协调工作组' }, { name: '同一位长姓名成员', role: '成员 · 办公室 · 会议服务组' }];
+  const table = `<view class="readonly-person-table"><view class="readonly-person-table-head"><view>${home.text.name}</view><view>${home.text.regularPosition}</view></view>${people.map(person => `<view class="readonly-person-table-row"><view class="readonly-person-table-name">${person.name}</view><view class="readonly-person-table-roles"><view class="readonly-person-table-role">${person.role}</view></view></view>`).join('')}</view>`;
+  for (const selected of [false, true]) {
+    await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>page,view,scroll-view{display:block}scroll-view{overflow-y:auto}${css}</style><page><view class="popup-mask ui-overlay"><view class="ui-overlay-blocker"></view><view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid"><view class="popup-header ui-dialog-header"><view class="popup-title">Booking A</view><text class="popup-close">${venue.copy_09614cef6c}</text></view><scroll-view class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural"><view class="detail-body ui-dialog-stack ui-dialog-scroll-content"><view class="detail-row"><text class="detail-key">${venue.copy_c5d9511809}</text><text class="detail-val">${'Long booking description '.repeat(30)}</text></view><view class="approval-action-area"><view class="field"><view class="field-label">${venue.copy_3fc6899daa}</view>${selected ? table : ''}<button class="secondary-btn booking-approver-action">${venue.copy_6986f4a5fd}</button></view><view class="field field--approval-comment"><view class="field-label">${venue.copy_bddb855314}</view><textarea class="field-textarea" placeholder="${venue.copy_bef4bbef62}"></textarea></view></view></view></scroll-view><view class="button-row ui-dialog-footer"><button class="secondary-btn">${venue.copy_06dbb49961}</button><button class="primary-btn">${venue.copy_49ef170f0b}</button></view></view></view></page>`);
+    expect(await page.evaluate(() => innerWidth)).toBe(width);
+    const action = page.locator('.booking-approver-action');
+    await action.scrollIntoViewIfNeeded();
+    await expect(action).toHaveText(venue.copy_6986f4a5fd);
+    await expect(action).toHaveCSS('color', 'rgb(30, 41, 59)');
+    const geometry = await action.evaluate(element => {
+      const rect = element.getBoundingClientRect(), body = element.closest('.ui-dialog-body').getBoundingClientRect(), css = getComputedStyle(element);
+      return { height: rect.height, visible: rect.top >= body.top - 1 && rect.bottom <= body.bottom + 1, align: css.alignItems, justify: css.justifyContent, overflow: document.documentElement.scrollWidth > innerWidth };
+    });
+    expect(geometry.height).toBeGreaterThanOrEqual(40);
+    expect(geometry.height).toBeLessThanOrEqual(52);
+    expect(geometry).toMatchObject({ visible: true, align: 'center', justify: 'center', overflow: false });
+    await page.screenshot({ path: testInfo.outputPath(`native-next-approver-${selected ? 'selected' : 'empty'}.png`) });
+    await page.locator('.ui-dialog-body').evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await expect.poll(() => page.locator('textarea').evaluate(element => {
+      const rect = element.getBoundingClientRect(), body = element.closest('.ui-dialog-body').getBoundingClientRect();
+      return rect.top >= body.top - 1 && rect.bottom <= body.bottom + 1;
+    })).toBe(true);
+    expect(await page.locator('.ui-dialog-footer').evaluate(element => element.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`native-next-approver-${selected ? 'selected' : 'empty'}-bottom.png`) });
+  }
+});

@@ -14,7 +14,7 @@ const pending = { id: 'booking-1', title: 'Booking A', venueName: 'Room A', user
   flowSummary: [{ flowId: 'flow-1', allowDesignateNext: true, stepIndex: 0, totalSteps: 2 }], snapshots: [] };
 
 for (const admin of [false, true]) {
-test(`pending venue approval saves and rereads in ${admin ? 'management tab' : 'member page'}`, async ({ page }) => {
+test(`pending venue approval saves and rereads in ${admin ? 'management tab' : 'member page'}`, async ({ page }, testInfo) => {
   await mockApi(page, admin ? { activeContextId: 'ctx-admin' } : {});
   if (admin) {
     await page.route('**/api/getMyAdminPermissions', route => route.fulfill({ json: { status: 'success', adminLevel: 'admin', permissions: { 'venue.approvals': true } } }));
@@ -44,9 +44,37 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   const selection = page.getByRole('dialog', { name: ui.copy_1f13a570b9 });
   await selection.getByRole('button', { name: 'Person A ' + relations.natureMissing + ' · Role B', exact: true }).click();
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Person A · Role B' })).toBeVisible();
+  const choice = dialog.getByRole('button', { name: ui.copy_6986f4a5fd, exact: true });
+  const table = dialog.locator('.readonly-person-table');
+  await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(table).toContainText('Role B');
+  await expect(choice).toHaveText(ui.copy_6986f4a5fd);
+  await choice.click();
+  await selection.getByRole('button', { name: 'Person A ' + relations.natureMissing + ' · Role A', exact: true }).click();
+  await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await choice.scrollIntoViewIfNeeded();
+  await dialog.screenshot({ path: testInfo.outputPath('next-approvers.png'), animations: 'disabled' });
+  await choice.click();
+  await selection.locator('.personnel-option').first().click();
+  await selection.getByRole('button', { name: picker.cancelSelection, exact: true }).click();
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  await choice.click();
+  await selection.locator('.personnel-option').nth(0).click();
+  await selection.locator('.personnel-option').nth(1).click();
+  await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
+  await expect(table).toHaveCount(0);
+  await choice.click();
+  await selection.getByRole('button', { name: 'Person A ' + relations.natureMissing + ' · Role B', exact: true }).click();
+  await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   await dialog.getByLabel(ui.copy_bddb855314).fill('Approved by current role');
   await expect(dialog.getByLabel(ui.copy_bddb855314)).not.toHaveCSS('border-radius', '0px');
+  await dialog.locator('.dialog-body').evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect.poll(() => dialog.getByLabel(ui.copy_bddb855314).evaluate(element => {
+    const bounds = element.getBoundingClientRect(), body = element.closest('.dialog-body').getBoundingClientRect();
+    return bounds.top >= body.top - 1 && bounds.bottom <= body.bottom + 1;
+  })).toBe(true);
+  await dialog.screenshot({ path: testInfo.outputPath('next-approvers-comment-bottom.png'), animations: 'disabled' });
   const geometry = await dialog.evaluate(element => {
     const footer = element.querySelector('.dialog-footer').getBoundingClientRect();
     const body = element.querySelector('.dialog-body').getBoundingClientRect();
@@ -73,12 +101,27 @@ test('venue rejection preserves the dialog on failure and permits retry', async 
   await page.goto('/web/venue/pending');
   await page.getByRole('button', { name: ui.copy_0c90eb0204, exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Booking A' });
+  await expect(dialog.getByRole('button', { name: ui.copy_6986f4a5fd, exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: ui.copy_cd42af3f87 }).click();
   await expect(dialog.getByRole('alert')).toHaveText(feedback.forbidden);
   await expect(page.getByText('Rejected request', { exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: ui.copy_cd42af3f87 }).click();
   await expect(dialog).toHaveCount(0);
   expect(count).toBe(2);
+});
+
+test('last venue approval step cannot designate another approver', async ({ page }) => {
+  await mockApi(page);
+  await page.route('**/api/listPendingVenueApprovals', route => route.fulfill({ json: { status: 'success', pending: [{ ...pending,
+    approvalCurrentStep: 1, flowSummary: [{ flowId: 'flow-1', allowDesignateNext: true, stepIndex: 1, totalSteps: 2 }]
+  }] } }));
+  await page.goto('/web/venue/pending');
+  await page.getByRole('button', { name: ui.copy_1bb7eb3e1a, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Booking A' });
+  await expect(dialog.getByRole('button', { name: ui.copy_6986f4a5fd, exact: true })).toHaveCount(0);
+  await expect(dialog.locator('.readonly-person-table')).toHaveCount(0);
+  await dialog.getByRole('button', { name: ui.copy_06dbb49961, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('venue detail is readonly when a different work role is required', async ({ page }) => {

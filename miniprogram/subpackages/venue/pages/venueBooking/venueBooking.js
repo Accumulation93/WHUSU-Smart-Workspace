@@ -13,8 +13,6 @@ const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizat
 const { managementTabAllowed } = require('../../../../utils/authorizationAccessView');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
-const personnelPickerCopy = require('../../package-resources/locales/zh-CN/personnelPicker');
-const personnelPickerModel = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const {
@@ -33,6 +31,15 @@ const {
 } = require('../../utils/workContextPresentation');
 
 const HOURS = ['00:00','01:00','02:00','03:00','04:00','05:00','06:00','07:00','08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00','22:00','23:00','24:00'];
+function approvalPersonRows(items) {
+  return items.map(function(person) {
+    return {
+      name: person.name, assignmentId: person.assignmentId, personId: person.personId, hrId: person.hrId,
+      positions: [{ label: person.assignmentLabel || '', identityCategory: person.identityCategoryName || person.identity || '',
+        department: person.departmentName || person.department || '', workGroup: person.workGroupName || person.workGroup || '' }]
+    };
+  });
+}
 const HOUR_HEIGHT = 64;
 const BASE_MIN = 0;
 const HEADER_H = 58;
@@ -364,7 +371,7 @@ Page({
     firstApproverPickerVisible: false, approverCandidates: [],
     firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: [],
     nextApproverPickerVisible: false, nextApproverCandidates: [],
-    nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverName: '', canDesignateNext: false,
+    nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: [], canDesignateNext: false,
     heroName: localeCopy.copy_592351d93c, heroIdentity: localeCopy.copy_5c8d830c46, heroSubtitle: '',
     venuePageName: localeCopy.copy_9ba3b8c8a9, venueManagementName: '',
 
@@ -839,13 +846,7 @@ Page({
     this.setData({
       firstApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       firstApproverSelections: items,
-      firstApproverRows: items.map(function(person) {
-        return {
-          name: person.name, assignmentId: person.assignmentId, personId: person.personId, hrId: person.hrId,
-          positions: [{ label: person.assignmentLabel || '', identityCategory: person.identityCategoryName || person.identity || '',
-            department: person.departmentName || person.department || '', workGroup: person.workGroupName || person.workGroup || '' }]
-        };
-      }),
+      firstApproverRows: approvalPersonRows(items),
       firstApproverPickerVisible: false
     });
   },
@@ -2047,7 +2048,7 @@ Page({
     this.setData({
       approvalVisible: true, approvalTarget: item, approvalAction: 'approve', approvalComment: '',
       canDesignateNext: Boolean(canDesignateNext),
-      nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverName: ''
+      nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
     });
   },
 
@@ -2095,7 +2096,7 @@ Page({
     this.setData({
       nextApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       nextApproverSelections: items,
-      nextApproverName: personnelPickerModel.selectionSummary(items, personnelPickerCopy.selectedCount(items.length)),
+      nextApproverRows: approvalPersonRows(items),
       nextApproverPickerVisible: false
     });
   },

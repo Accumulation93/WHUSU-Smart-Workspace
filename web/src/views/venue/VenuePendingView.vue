@@ -60,7 +60,8 @@
       <template v-if="action">
         <div v-if="canDesignate" class="field">
           <span class="field-label">{{ native.copy_3fc6899daa }}</span>
-          <button type="button" class="btn btn-secondary" :disabled="submitting || candidatesLoading" @click="openPicker">{{ selected.length ? selected.map(item => item.name + ' · ' + item.assignmentLabel).join(' / ') : native.copy_6986f4a5fd }}</button>
+          <ReadonlyPersonTable v-if="selected.length" :people="selectedRows" />
+          <button type="button" class="btn btn-secondary" :disabled="submitting || candidatesLoading" @click="openPicker">{{ native.copy_6986f4a5fd }}</button>
         </div>
         <label class="field"><span class="field-label">{{ native.copy_bddb855314 }}</span>
           <textarea v-model="comment" class="field-input" rows="3" :disabled="submitting" :placeholder="action === 'approve' ? native.copy_bef4bbef62 : native.copy_a93266a8d4" />
@@ -81,6 +82,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import GlassDialog from '@/components/GlassDialog.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
+import ReadonlyPersonTable from '@/components/ReadonlyPersonTable.vue';
 import VenueFlowTimeline from '@/components/VenueFlowTimeline.vue';
 import VenueNav from '@/components/VenueNav.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
@@ -110,6 +112,9 @@ const candidatesLoading = ref(false);
 const pickerVisible = ref(false);
 const candidates = ref([]);
 const selected = ref([]);
+const selectedRows = computed(() => selected.value.map(person => ({ ...person, positions: [{
+  label: person.assignmentLabel || '', identityCategory: person.identity || '', department: person.department || '', workGroup: person.workGroup || ''
+}] })));
 let generation = 0;
 let polling;
 let disposed = false;
