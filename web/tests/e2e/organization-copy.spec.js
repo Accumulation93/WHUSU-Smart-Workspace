@@ -56,6 +56,73 @@ async function expandConfigurations(page) {
   for (const button of await page.locator('.copy-configuration-toggle').all()) await button.click();
 }
 
+test('source tab exposes independent configuration details before sharing', async ({ page }) => {
+  const { calls } = await setup(page);
+  await page.goto('/web/admin/organization-copy');
+  const cards = page.locator('.copy-source-item'), first = cards.first();
+  await expect(cards).toHaveCount(3);
+  await expect(page.locator('.copy-source-toggle')).toHaveCount(3);
+  await expect(page.locator('.copy-source-detail')).toHaveCount(0);
+  const toggle = first.locator('.copy-source-toggle'), choice = first.locator('.copy-source-choice');
+  await expect(toggle).toHaveAttribute('aria-label', batch.expandConfiguration(sources[0].name));
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toContainText(batch.collapse);
+  await expect(first.locator('.copy-source-detail table')).toHaveCount(1);
+  await expect(first.locator('.copy-source-detail')).toContainText(sources[0].name);
+  await expect(choice).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await first.locator('.copy-source-detail td').first().click();
+  await expect(choice).toHaveAttribute('aria-pressed', 'false');
+  await choice.click();
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.getByLabel(batch.searchSource).fill('Training');
+  await expect(cards).toHaveCount(1);
+  await page.getByLabel(batch.searchSource).fill('');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  const metrics = await first.locator('.card-actions > button').evaluateAll(nodes => nodes.map(node => {
+    const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
+    return { top: rect.top, height: rect.height, width: rect.width, align: css.alignItems, justify: css.justifyContent };
+  }));
+  expect(Math.abs(metrics[0].top - metrics[1].top)).toBeLessThan(1);
+  expect(Math.abs(metrics[0].height - metrics[1].height)).toBeLessThan(1);
+  for (const metric of metrics) {
+    expect(metric.height).toBeGreaterThanOrEqual(40); expect(metric.height).toBeLessThan(70);
+    expect(metric.width).toBeGreaterThan(80); expect(metric.align).toBe('center'); expect(metric.justify).toBe('center');
+  }
+  await settleAnimations(page); await noOverflow(page);
+  await first.screenshot({ path: test.info().outputPath('source-configuration-expanded.png'), animations: 'disabled' });
+  await first.getByRole('button', { name: batch.shareSingle, exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: ui.cancel, exact: true }).click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(choice).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.copy-source-detail')).toHaveCount(0);
+  expect(calls.filter(call => call.name !== 'workspace')).toEqual([]);
+});
+
+test('source tab renders long rule fields without expanding other configurations', async ({ page }) => {
+  const rows = entries.map(item => ({ ...item, sourceRevision: 'a'.repeat(64) }));
+  await setup(page, { sources: rows });
+  await page.goto('/web/admin/organization-copy');
+  const cards = page.locator('.copy-source-item');
+  await cards.first().locator('.copy-source-toggle').click();
+  await expect(cards.first().locator('table')).not.toHaveCount(0);
+  await expect(cards.last().locator('table')).toHaveCount(0);
+  await expect(cards.first().locator('.copy-source-detail')).toContainText('16:30');
+  await cards.last().locator('.copy-source-toggle').click();
+  await expect(cards.last().locator('.copy-source-detail')).toContainText('All items stay together');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await settleAnimations(page); await noOverflow(page);
+  await page.screenshot({ path: test.info().outputPath('source-configuration-tables.png'), fullPage: true, animations: 'disabled' });
+  await tab(page, 'incoming'); await tab(page, 'source');
+  await expect(page.locator('.copy-source-detail')).toHaveCount(0);
+});
+
 test('receiving keeps all contents and asks only for missing choices before one copy', async ({ page }) => {
   const { calls } = await setup(page); const errors = []; page.on('pageerror', error => errors.push(error.message));
   await page.goto('/web/admin/organization-copy'); await tab(page, 'incoming');
@@ -387,6 +454,29 @@ function copyNativeCss(file, width) {
   return fs.readFileSync(path.join(nativeRoot, file), 'utf8').replace(/@import\s+['"]([^'"]+)['"];?/g, (_, target) => copyNativeCss(path.join(path.dirname(file), target), width))
     .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
 }
+
+test('native source cards keep disclosure and share controls complete at every width', async ({ page }, testInfo) => {
+  const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/pages/organizationCopy/organizationCopy';
+  const css = copyNativeCss('miniprogram/app.wxss', width) + copyNativeCss(base + '.wxss', width);
+  const card = expanded => `<view class="copy-source-item"><view class="selection-option-card copy-source-choice ${expanded ? 'selection-option-card-selected' : ''}"><view class="copy-summary-title">Configuration with a long name</view></view><view class="copy-source-actions"><button class="secondary-btn"><text>${expanded ? batch.collapse : text.open}</text><view class="copy-share-chevron">›</view></button><button class="secondary-btn">${batch.shareSingle}</button></view></view>`;
+  await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}button{font:inherit}${css}</style><page><view class="page permission-page copy-page"><view class="permission-card copy-stack"><view class="copy-selection-grid copy-source-grid">${card(false)}${card(true)}${card(false)}</view></view></view></page>`);
+  expect(await page.evaluate(() => innerWidth)).toBe(width);
+  for (const row of await page.locator('.copy-source-actions').all()) {
+    const metrics = await row.locator('button').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect(), css = getComputedStyle(node);
+      return { top: rect.top, height: rect.height, width: rect.width, complete: node.scrollWidth <= node.clientWidth + 1, align: css.alignItems, justify: css.justifyContent };
+    }));
+    expect(Math.abs(metrics[0].top - metrics[1].top)).toBeLessThan(1);
+    expect(Math.abs(metrics[0].height - metrics[1].height)).toBeLessThan(1);
+    for (const metric of metrics) {
+      expect(metric.height).toBeGreaterThanOrEqual(40); expect(metric.height).toBeLessThan(70);
+      expect(metric.width).toBeGreaterThan(80); expect(metric.complete).toBe(true);
+      expect(metric.align).toBe('center'); expect(metric.justify).toBe('center');
+    }
+  }
+  await noOverflow(page);
+  await page.screenshot({ path: testInfo.outputPath('native-source-disclosures.png'), fullPage: true, animations: 'disabled' });
+});
 
 test('native configuration field tables keep labels, long values and tags complete', async ({ page }, testInfo) => {
   const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/components/configuration-detail/configuration-detail';

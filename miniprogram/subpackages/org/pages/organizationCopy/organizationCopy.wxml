@@ -47,7 +47,16 @@
       <view wx:if="{{ready && !loading && !groups.length}}" class="permission-empty">{{query || selectedOnly ? batchText.emptySourceSearch : text.emptyByTab.source}}</view>
       <view wx:for="{{groups}}" wx:for-item="group" wx:key="id" class="permission-card copy-stack">
         <view class="permission-section-head"><view class="copy-grow"><view class="permission-section-title">{{group.name}}</view><view class="copy-muted">{{group.countText}}</view></view><button class="{{group.allSelected ? 'secondary-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy || loading || next}}" data-kind="{{group.id}}" data-clear="{{group.allSelected}}" bindtap="selectVisible" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{group.allSelected ? batchText.clearGroup : batchText.selectGroup}}</button></view>
-        <view class="copy-selection-grid"><view wx:for="{{group.items}}" wx:key="key" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" role="checkbox" aria-checked="{{item.selected}}" data-key="{{item.key}}" catchtap="toggleItem" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="copy-summary-title">{{item.name}}</view><view wx:if="{{item.venueName}}" class="copy-muted">{{item.venueName}}</view><view class="card-actions"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" data-key="{{item.key}}" catchtap="startShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{batchText.shareSingle}}</button></view></view></view>
+        <view class="copy-selection-grid copy-source-grid">
+          <view wx:for="{{group.items}}" wx:key="key" class="copy-source-item">
+            <view class="selection-option-card copy-source-choice {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" role="checkbox" aria-checked="{{item.selected}}" data-key="{{item.key}}" catchtap="toggleItem" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="copy-summary-title">{{item.name}}</view><view wx:if="{{item.venueName}}" class="copy-muted">{{item.venueName}}</view></view>
+            <view class="copy-source-actions">
+              <button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" aria-label="{{item.sourceActionLabel}}" aria-expanded="{{item.expanded}}" data-key="{{item.key}}" catchtap="toggleSourceConfiguration" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><text>{{item.expanded ? batchText.collapse : text.open}}</text><view class="copy-share-chevron {{item.expanded ? 'copy-share-chevron-open' : ''}}"><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view></button>
+              <button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" data-key="{{item.key}}" catchtap="startShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{batchText.shareSingle}}</button>
+            </view>
+            <view wx:if="{{item.expanded}}" class="copy-source-detail"><configuration-detail sections="{{item.preview.sections}}" /></view>
+          </view>
+        </view>
       </view>
     </block>
     <block wx:else>

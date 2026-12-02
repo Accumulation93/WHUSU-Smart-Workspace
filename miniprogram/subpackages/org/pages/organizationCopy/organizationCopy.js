@@ -45,7 +45,7 @@ Page({
   },
   onHide: function() { this._resumeDraft = this._batch ? { id: this._batch.id, legacy: !!this._batch.legacy } : null; this.clear(); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
   onUnload: function() { this.clear(); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
-  resetPrivate: function() { this._allItems = []; this._selected = {}; this._targets = {}; this._organizationDraft = {}; this._shareSnapshot = null; this._shareRecovery = null; this._requestIds = {}; this._shareRequestIds = {}; this._shareRequestKey = ''; this._editors = []; this._batch = null; this._pending = null; this._writeRecovery = null; this._shareRequest = null; },
+  resetPrivate: function() { this._allItems = []; this._selected = {}; this._sourceExpanded = {}; this._targets = {}; this._organizationDraft = {}; this._shareSnapshot = null; this._shareRecovery = null; this._requestIds = {}; this._shareRequestIds = {}; this._shareRequestKey = ''; this._editors = []; this._batch = null; this._pending = null; this._writeRecovery = null; this._shareRequest = null; },
   clear: function() {
     this._active = false; orgSession.invalidateRequests(this); this.resetPrivate();
     this.setData({ items: [], groups: [], organizations: [], visibleOrganizations: [], next: '', query: '', organizationQuery: '', selectedOnly: false, allVisibleSelected: false, allOrganizationsSelected: false,
@@ -76,7 +76,7 @@ Page({
       const items = received.map(item => options.tab === 'source' ? displayItem(item) : displayBatch(item));
       if (options.tab !== 'source') items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')) || a.id.localeCompare(b.id));
       this._allItems = more ? this._allItems.concat(items) : items;
-      if (options.tab === 'source') { const valid = new Set(this._allItems.map(keyOf)); Object.keys(this._selected).forEach(key => { if (!valid.has(key)) delete this._selected[key]; }); }
+      if (options.tab === 'source') { const valid = new Set(this._allItems.map(keyOf)); Object.keys(this._selected).forEach(key => { if (!valid.has(key)) delete this._selected[key]; }); Object.keys(this._sourceExpanded).forEach(key => { if (!valid.has(key)) delete this._sourceExpanded[key]; }); }
       this.setData({ organizations: result.organizations || [], next: result.next || '', ready: true,
         maxItems: result.maxItems || this.data.maxItems, maxTargets: result.maxTargets || this.data.maxTargets,
         statuses: [{ id: '', name: batchText.allStatuses }].concat(['available', 'applied', 'revoked'].map(id => ({ id, name: batchText[id] }))) });
@@ -95,7 +95,8 @@ Page({
       this._allItems.forEach(item => {
         if (!matches([item.name, item.kindName, item.venueName, item.payload && item.payload.sourceVenueName], query) || (this.data.selectedOnly && !this._selected[keyOf(item)])) return;
         if (!byKind[item.kind]) { byKind[item.kind] = { id: item.kind, name: item.kindName, items: [] }; groups.push(byKind[item.kind]); }
-        byKind[item.kind].items.push(Object.assign({}, item, { selected: !!this._selected[keyOf(item)] }));
+        const expanded = !!this._sourceExpanded[keyOf(item)];
+        byKind[item.kind].items.push(Object.assign({}, item, { selected: !!this._selected[keyOf(item)], expanded, sourceActionLabel: expanded ? batchText.collapseConfiguration(item.name) : batchText.expandConfiguration(item.name) }));
       });
       groups.forEach(group => { group.allSelected = group.items.every(item => item.selected); group.countText = batchText.itemCount(group.items.length); });
       const count = Object.keys(this._selected).length; this.setData({ groups, allVisibleSelected: groups.length > 0 && groups.every(group => group.allSelected), selectedCount: count, selectedText: batchText.selectedItems(count) });
@@ -113,6 +114,13 @@ Page({
     if (this.locked() || !this.data.ready) return; const key = event.currentTarget.dataset.key;
     if (!this._allItems.some(item => keyOf(item) === key)) return;
     if (this._selected[key]) delete this._selected[key]; else this._selected[key] = true; this.renderList();
+  },
+  toggleSourceConfiguration: function(event) {
+    if (this.locked() || !this.data.ready || this.data.tab !== 'source') return;
+    const key = event.currentTarget.dataset.key;
+    if (!this._allItems.some(item => keyOf(item) === key)) return;
+    if (this._sourceExpanded[key]) delete this._sourceExpanded[key]; else this._sourceExpanded[key] = true;
+    this.renderList();
   },
   selectVisible: function(event) {
     if (this.locked() || !this.data.ready || this.data.next) return; const kind = event.currentTarget.dataset.kind, clear = event.currentTarget.dataset.clear;

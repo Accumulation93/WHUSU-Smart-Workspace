@@ -103,3 +103,15 @@
 - `organization-copy-native-c-bb65d-ng-values-and-tags-complete-tablet/native-configuration-table.png`：小程序 WXSS 浏览器投影中的审批条件组、本人、全部、不限性质及操作标签符合定稿。
 
 上述范围的最终语言复核通过，没有新增文案缺口。根 Agent 正收紧手机字段单元格横向留白，解决截图中“工作角色性质”等标签的孤字换行；本次语言结论不替代这项后续布局复验，也不宣称已检查所有配置及状态。108 项浏览器通过由根 Agent 报告，本 Agent 未重跑；WXSS 投影不是微信原生，实体手机与 Pad 未在本次审阅中验证。
+
+### 分享配置页签的源卡片详情入口（遗漏纠正）
+
+此前代表性截图主要覆盖分享弹窗与批次详情，不能证明“分享配置”页签下的源配置卡片已有详情入口。本次明确将入口直接放在每张源配置卡片上，打开本卡片的统一字段详情，无需先进入分享弹窗。
+
+独立语言审核放行原样复用：收起态可见按钮用 `configurationCopy.open`“查看详情”，展开态用 `configurationCopy.batch.collapse`“收起配置”；无障碍名称分别用 `batch.expandConfiguration(name)`“查看 + 配置名称”和 `batch.collapseConfiguration(name)`“收起 + 配置名称”，名称取当前卡片的真实业务名称。这里仍是查看或收起同一份配置，语义与已审详情一致，不新增语料。
+
+详情入口必须与选择卡片、分享此项分别操作，不能将查看详情解释成选中或开始分享；展开状态和已选状态分开表达。此结论仅放行本次源卡片入口的文案及语义，尚未查看该入口实施后的截图，先前弹窗截图不替代此次入口验收。
+
+独立语言 Agent 随后实际查看 `C:/Users/18667/AppData/Local/Temp/whusu-source-detail-browser/` 下的 6 张新截图：`organization-copy-source-t-941aa-tion-details-before-sharing-{phone,tablet,computer}/source-configuration-expanded.png` 与 `organization-copy-source-t-3dff7-anding-other-configurations-{phone,tablet,computer}/source-configuration-tables.png`。三档均已在源配置卡片内看到“收起配置”和“分享此项”两个独立可见动作，详情字段直接位于原卡片下方；整页图明确处于“分享配置”页签，没有分享弹窗。周期规则的周期、日期、日内时间、生效限制和说明各自成行，部门名称及说明也进入字段表，文案语义复核通过。
+
+这 6 张均为展开态，未把它们当作收起态“查看详情”或无障碍名称的截图证据，也未自行点击验证事件隔离。手机整页图的“重复日期与范围”末字另起一行，已反馈根 Agent 作为局部排版检查；不影响该字段含义，但本次不据此宣称所有断行都理想。以上均为网页截图，不是微信原生或实体手机、Pad 的验收记录。

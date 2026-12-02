@@ -411,3 +411,34 @@ test('分享和组织切换只定位弹窗正文，入口与退出清空定位�
   assert.ok(template.includes('scroll-into-view="{{shareScrollTarget}}"'));
   assert.ok(template.includes('id="copy-organization-search"')); assert.ok(template.includes('id="copy-recipient-field"'));
 });
+
+test('来源卡片详情独立展开，筛选勾选和取消分享保留，失效来源及上下文清除', async () => {
+  let rows = [source('same', 'hr.departments', 'Department'), source('same', 'venue.purposes', 'Meeting')]; const calls = [];
+  const page = harness(async ({ name }) => { calls.push(name); return { status: 'success', items: rows, organizations: [] }; });
+  await page.load(); const key = 'hr.departments:same', find = () => page.data.groups.flatMap(group => group.items).find(item => item.key === key);
+  assert.equal(find().expanded, false); page.toggleSourceConfiguration(tap({ key }));
+  assert.equal(find().expanded, true); assert.equal(page.data.groups[1].items[0].expanded, false); assert.equal(page.data.selectedCount, 0);
+  assert.equal(page.data.sharing, false); assert.equal(page.data.confirmation, null);
+  assert.equal(find().preview.sections[0].rows.find(row => row.key === 'name').values[0], 'Department');
+  page.search({ detail: { value: 'Meeting' } }); assert.equal(find(), undefined); page.search({ detail: { value: '' } }); assert.equal(find().expanded, true);
+  page.toggleItem(tap({ key })); assert.equal(page.data.selectedCount, 1); assert.equal(find().expanded, true);
+  page.startShare(tap({ key })); page.cancelShare(); assert.equal(find().expanded, true); assert.equal(find().selected, true);
+  page.noop(); assert.equal(find().selected, true); page.toggleSourceConfiguration(tap({ key })); assert.equal(find().expanded, false); assert.equal(find().selected, true);
+  page.toggleSourceConfiguration(tap({ key })); page.toggleSourceConfiguration(tap({ key: 'unknown' })); assert.equal(Object.keys(page._sourceExpanded).length, 1);
+  page.setData({ busy: true }); page.toggleSourceConfiguration(tap({ key })); assert.equal(find().expanded, true); page.setData({ busy: false });
+  rows = [rows[1]]; await page.load(); assert.equal(page._sourceExpanded[key], undefined);
+  page.toggleSourceConfiguration(tap({ key: 'venue.purposes:same' })); page.onHide(); assert.equal(Object.keys(page._sourceExpanded).length, 0);
+  assert.equal(page.scrolls.length, 0); assert.ok(calls.every(name => name === 'getOrganizationConfigurationBatchWorkspace'));
+});
+
+test('来源详情与选择区域为兄弟节点，按钮独立隔离事件和按压反馈', () => {
+  const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
+  const start = template.indexOf('<view class="copy-selection-grid copy-source-grid">'), end = template.indexOf('<block wx:else>', start), sourceArea = template.slice(start, end);
+  assert.ok(start >= 0); assert.ok(sourceArea.includes('selection-option-card copy-source-choice'));
+  assert.ok(sourceArea.includes('catchtap="toggleSourceConfiguration"')); assert.ok(sourceArea.includes('aria-label="{{item.sourceActionLabel}}"')); assert.ok(sourceArea.includes('aria-expanded="{{item.expanded}}"'));
+  assert.ok(sourceArea.includes('class="copy-source-detail"><configuration-detail sections="{{item.preview.sections}}"'));
+  assert.ok(sourceArea.includes('{{item.expanded ? batchText.collapse : text.open}}'));
+  const shell = sourceArea.slice(sourceArea.indexOf('wx:for="{{group.items}}"'), sourceArea.indexOf('<view class="selection-option-card copy-source-choice'));
+  assert.ok(!shell.includes('selection-option-card')); assert.ok(!shell.includes('catchtap')); assert.ok(!shell.includes('hover-class')); assert.ok(!shell.includes('ui-motion-card'));
+  assert.ok(sourceArea.indexOf('</view></view>') < sourceArea.indexOf('class="copy-source-actions"'));
+});

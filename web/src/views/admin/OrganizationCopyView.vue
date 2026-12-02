@@ -49,7 +49,11 @@
           <div class="panel-head"><h2 class="section-title">{{ ui.resources[group.kind] }}</h2><div class="copy-toolbar"><span class="muted">{{ batch.itemCount(group.items.length) }}</span><button type="button" class="btn copy-compact-button" :class="group.items.every(item => selectedKeys.includes(sourceKey(item))) ? 'btn-secondary' : 'btn-primary'" :disabled="!ready || busy" @click="toggleSources(group.items)">{{ group.items.every(item => selectedKeys.includes(sourceKey(item))) ? batch.clearGroup : batch.selectGroup }}</button></div></div>
           <article v-for="item in group.items" :key="sourceKey(item)" class="list-row copy-source-item" :class="{ 'copy-selection-selected': selectedKeys.includes(sourceKey(item)) }">
             <button type="button" class="copy-source-choice" :aria-pressed="selectedKeys.includes(sourceKey(item))" :disabled="!ready || busy" @click="toggleSource(item)"><strong>{{ item.name }}</strong><span v-if="item.payload?.sourceVenueName" class="muted">{{ item.payload.sourceVenueName }}</span></button>
-            <div class="card-actions"><button type="button" class="btn-quiet" :disabled="!ready || busy" @click.stop="startShare(item)">{{ batch.shareSingle }}</button></div>
+            <div class="card-actions">
+              <button type="button" class="btn btn-secondary copy-compact-button copy-source-toggle" :aria-label="sourceExpanded[sourceKey(item)] ? batch.collapseConfiguration(item.name) : batch.expandConfiguration(item.name)" :aria-expanded="!!sourceExpanded[sourceKey(item)]" :disabled="!ready || busy || !!composer" @click.stop="toggleSourceDetails(item)">{{ sourceExpanded[sourceKey(item)] ? batch.collapse : text.open }}<UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': sourceExpanded[sourceKey(item)] }" /></button>
+              <button type="button" class="btn btn-secondary copy-compact-button" :disabled="!ready || busy" @click.stop="startShare(item)">{{ batch.shareSingle }}</button>
+            </div>
+            <div v-if="sourceExpanded[sourceKey(item)]" class="copy-source-detail"><ConfigurationDetail :sections="item.preview.sections" /></div>
           </article>
         </section>
         <p v-if="ready && !sourceGroups.length" class="empty-state">{{ search ? batch.emptySourceSearch : text.emptyByTab.source }}</p>
@@ -161,7 +165,7 @@ const search = ref(''), statusFilter = ref(''), selectedKeys = ref([]), expanded
 const expandedCategories = ref({}), expandedConfigurations = ref({}), confirmation = ref(null);
 const composer = ref(null), organizationSearch = ref(''), selectedOrganizations = ref([]);
 const organizationPicker = ref(false), organizationDraft = ref([]), shareUnknown = ref(false);
-const shareExpanded = ref({});
+const shareExpanded = ref({}), sourceExpanded = ref({});
 const composerBody = ref(null), organizationBody = ref(null), organizationField = ref(null), organizationInput = ref(null);
 let composerScroll = 0;
 const shareRecovery = ref(null);
@@ -204,6 +208,11 @@ function toggleSources(rows) {
   selectedKeys.value = [...selected];
 }
 function toggleSource(item) { toggleSources([item]); }
+function toggleSourceDetails(item) {
+  if (busy.value || loading.value || !ready.value || composer.value || confirmation.value || !items.value.includes(item)) return;
+  const key = sourceKey(item);
+  sourceExpanded.value[key] = !sourceExpanded.value[key];
+}
 function toggleOrganization(id) { if (!busy.value && organizationPicker.value && organizations.value.some(org => org.id === id)) organizationDraft.value = organizationDraft.value.includes(id) ? organizationDraft.value.filter(value => value !== id) : [...organizationDraft.value, id]; }
 function toggleOrganizations() {
   if (busy.value || !organizationPicker.value) return;
@@ -247,7 +256,7 @@ function current(id) { return !disposed && !document.hidden && id === generation
 function clear(keepShare = false) {
   generation++; operation++;
   settleConfirmation(false);
-  items.value = []; organizations.value = []; expanded.value = {}; expandedCategories.value = {}; expandedConfigurations.value = {}; composer.value = null;
+  items.value = []; organizations.value = []; expanded.value = {}; expandedCategories.value = {}; expandedConfigurations.value = {}; sourceExpanded.value = {}; composer.value = null;
   if (!keepShare) { selectedKeys.value = []; selectedOrganizations.value = []; shareRecovery.value = null; requestIds.clear(); copyRecovery.clear(); }
   detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null; organizationPicker.value = false; organizationDraft.value = []; shareUnknown.value = false; if (!keepShare) shareExpanded.value = {};
   notice.value = ''; failedCopyItem.value = null; loading.value = false; busy.value = false; ready.value = false; uncertainMutation = '';
@@ -283,9 +292,17 @@ async function load() {
       cursors.add(after);
     } while (after);
     if (tab.value !== 'source') received.sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')) || String(right.id).localeCompare(String(left.id)));
-    items.value = received.map(item => tab.value === 'source' ? { ...item, name: item.name || describeConfiguration(item.kind, item.payload, ui, { nature: natureText, scoring: scoringText }).name } : decorateBatch(item));
+    items.value = received.map(item => {
+      if (tab.value !== 'source') return decorateBatch(item);
+      const preview = describeConfiguration(item.kind, item.payload, ui, { nature: natureText, scoring: scoringText });
+      return { ...item, name: item.name || preview.name, preview };
+    });
     organizations.value = sourceOrganizations; ready.value = true;
-    if (tab.value === 'source') selectedKeys.value = selectedKeys.value.filter(key => items.value.some(item => sourceKey(item) === key));
+    if (tab.value === 'source') {
+      const validKeys = new Set(items.value.map(sourceKey));
+      selectedKeys.value = selectedKeys.value.filter(key => validKeys.has(key));
+      sourceExpanded.value = Object.fromEntries(Object.entries(sourceExpanded.value).filter(([key]) => validKeys.has(key)));
+    }
     if (tab.value === 'source' && shareRecovery.value) {
       composer.value = shareRecovery.value.items; organizationSearch.value = shareRecovery.value.search; shareRecovery.value = null;
     }
@@ -433,7 +450,10 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-selection { width: 100%; font: inherit; color: var(--ui-text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .copy-selection-selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
 .copy-source-item { display: block; padding: 0; }
-.copy-source-item > .card-actions { padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
+.copy-source-item > .card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-page-action-gap); padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
+.copy-source-item > .card-actions > button { min-width: 0; width: 100%; }
+.copy-source-toggle { gap: var(--ui-label-gap); }
+.copy-source-detail { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-top: var(--ui-list-border); }
 .copy-source-choice { display: flex; flex-direction: column; gap: var(--ui-label-gap); width: 100%; min-width: 0; padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border: 0; background: transparent; color: var(--ui-text); font: inherit; line-height: var(--ui-leading-body); text-align: left; cursor: pointer; align-items: flex-start; overflow-wrap: anywhere; }
 .copy-detail-item, .copy-batch { min-width: 0; }
 .copy-batch > .card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-page-action-gap); }
