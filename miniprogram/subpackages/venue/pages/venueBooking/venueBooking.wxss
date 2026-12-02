@@ -97,6 +97,20 @@
 .booking-item-title { flex:1; min-width:0; font-size: var(--ui-type-value); font-weight:700; color:#0f172a; overflow-wrap:anywhere; }
 .booking-item-meta { font-size: var(--ui-type-control); color:#64748b; line-height:1.7; }
 .booking-item-foot { margin-top:12rpx; display:flex; justify-content:flex-end; }
+.booking-item-foot .booking-end-action,
+.field .booking-approver-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: none;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+}
+.field .booking-approver-action { margin-top: var(--ui-field-gap, 16rpx); align-self: flex-start; }
 
 /* Status tag — 状态色统一由 ../styles/blue-polish.wxss 的玻璃渐变体系接管 */
 .status-tag {

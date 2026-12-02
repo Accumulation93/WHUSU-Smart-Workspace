@@ -7,7 +7,8 @@
     "personnel-picker": "/subpackages/venue/package-resources/components/personnel-picker/personnel-picker",
     "venue-booking-detail": "/subpackages/venue/components/venueBookingDetail/venueBookingDetail",
     "ui-navbar": "/components/ui-navbar/ui-navbar",
-    "person-link": "/subpackages/venue/package-resources/components/person-link/person-link"
+    "person-link": "/subpackages/venue/package-resources/components/person-link/person-link",
+    "readonly-person-table": "/subpackages/venue/package-resources/components/readonly-person-table/readonly-person-table"
   },
   "navigationStyle": "custom"
 }

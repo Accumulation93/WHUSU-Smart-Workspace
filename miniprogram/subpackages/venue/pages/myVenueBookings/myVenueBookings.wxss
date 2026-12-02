@@ -47,6 +47,18 @@
 .booking-meta { font-size: var(--ui-type-meta); color:#64748b; line-height:1.7; }
 
 .booking-actions { display: flex; justify-content: flex-end; gap: var(--ui-inline-gap, 10rpx); margin-top: var(--ui-inline-gap, 10rpx); }
+.booking-actions .booking-end-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: none;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+}
 
 /* WHUSU Smart Workspace style polish for my venue bookings */
 page {

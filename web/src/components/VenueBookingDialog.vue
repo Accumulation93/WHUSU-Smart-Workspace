@@ -54,7 +54,8 @@
       <select v-model="flowId" class="field-input" :disabled="submitting"><option value="">{{ native.copy_29ea17e75c }}</option><option v-for="flow in flows" :key="flow.id" :value="flow.id">{{ flow.name }}</option></select>
     </label>
     <div v-if="allowDesignate" class="field"><span class="field-label">{{ native.copy_66a92fc57e }}</span>
-      <button type="button" class="btn btn-secondary" :disabled="submitting || candidatesLoading" @click="chooseApprovers">{{ selected.length ? selected.map(item => item.name + ' · ' + item.assignmentLabel).join(' / ') : native.copy_6986f4a5fd }}</button>
+      <ReadonlyPersonTable v-if="selected.length" :people="selectedRows" />
+      <button type="button" class="btn btn-secondary booking-approver-action" :disabled="submitting || candidatesLoading" @click="chooseApprovers">{{ native.copy_6986f4a5fd }}</button>
     </div>
     <p v-if="notice" role="alert" class="notice-line">{{ notice }}</p>
     <div v-if="dayError || referenceError" class="stack-tight">
@@ -74,6 +75,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import GlassDialog from './GlassDialog.vue';
 import PersonnelPicker from './PersonnelPicker.vue';
+import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import VenueTimeKeyboard from './VenueTimeKeyboard.vue';
 import native from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import copy from '@/locales/zh-CN/index.js';
@@ -92,6 +94,9 @@ const loading = ref(false); const submitting = ref(false); const ready = ref(fal
 const dayError = ref(''); const referenceError = ref(''); const referencesLoading = ref(false);
 const purposes = ref([]); const flows = ref([]); const flowId = ref(''); const allowSelect = ref(false);
 const selected = ref([]); const candidates = ref([]); const pickerVisible = ref(false); const candidatesLoading = ref(false);
+const selectedRows = computed(() => selected.value.map(person => ({ ...person, positions: [{
+  label: person.assignmentLabel || '', identityCategory: person.identity || '', department: person.department || '', workGroup: person.workGroup || ''
+}] })));
 const track = ref(null); const requestId = createRequestId();
 const keyboard = ref(null);
 const canSubmitBooking = computed(() => canSubmitVenueBooking(session.context));
@@ -221,4 +226,5 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(animationFrame); }
 .booking-ticks { display: flex; justify-content: space-between; font-size: var(--ui-type-caption); }
 .time-display { display: flex; align-items: center; gap: var(--ui-inline-gap); }
 .time-check { color: var(--ui-chip-green-text); }
+.booking-approver-action { align-self: flex-start; flex: none; max-width: 100%; }
 </style>

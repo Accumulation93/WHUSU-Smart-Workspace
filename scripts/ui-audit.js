@@ -1736,13 +1736,16 @@ if (!/--ui-field-control-height:\s*82rpx/.test(GLOBAL_STYLE) ||
 if (!/<viewport-portal\s+wx:if="\{\{_kbVisible\}\}">[\s\S]*?<view\s+class="time-keyboard ui-portal-surface"/s.test(venueBookingMarkup) ||
     /<view\s+class="time-keyboard[^\"]*ui-motion-chip/.test(venueBookingMarkup) ||
     !/<picker\s+class="ui-field-control-host"[^>]*range="\{\{approvalFlowOptions\}\}"/.test(venueBookingMarkup) ||
-    !/class="pick-row ui-field-control-host"\s+catchtap="openFirstApproverPicker"/.test(venueBookingMarkup) ||
+    !venueBookingMarkup.includes('class="secondary-btn booking-approver-action ui-motion-button"') ||
+    !venueBookingMarkup.includes('catchtap="openFirstApproverPicker"') ||
+    !venueBookingMarkup.includes('people="{{firstApproverRows}}"') ||
+    venueBookingMarkup.includes('{{firstApproverName') ||
     !/\.booking-form-popup \.field-input\s*\{[^}]*min-height:\s*var\(--ui-field-control-height/s.test(venueBookingStyle) ||
     !/\.booking-form-popup \.picker-display\s*\{[^}]*min-height:\s*var\(--ui-field-control-height/s.test(venueBookingStyle) ||
     !/\.time-kb-display-row\s*\{[^}]*min-height:\s*var\(--ui-field-control-height[^}]*background:\s*linear-gradient/s.test(venueBookingStyle)) {
   controlSurfaceIssues.push({
     file: 'miniprogram/subpackages/venue/pages/venueBooking/',
-    message: '借用时间键盘必须处于 RootPortal 顶层且外壳不联动；日期、时间、流程和人员入口必须使用统一完整字段高度'
+    message: '借用时间键盘必须处于 RootPortal 顶层且外壳不联动；日期、时间和流程保留完整字段，首审批人使用独立名单与标准操作按钮'
   });
 }
 if (!/\.ui-compact-segmented\s*\{[\s\S]*?width:\s*auto\s*!important/s.test(GLOBAL_STYLE) ||

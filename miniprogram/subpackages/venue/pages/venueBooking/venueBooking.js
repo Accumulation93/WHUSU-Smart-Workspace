@@ -362,7 +362,7 @@ Page({
     approvalFlowOptions: [], allowUserSelectFlow: false, selectedFlowId: '', selectedFlowName: '',
     selectedFlowAllowDesignateFirst: false,
     firstApproverPickerVisible: false, approverCandidates: [],
-    firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverName: '',
+    firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: [],
     nextApproverPickerVisible: false, nextApproverCandidates: [],
     nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverName: '', canDesignateNext: false,
     heroName: localeCopy.copy_592351d93c, heroIdentity: localeCopy.copy_5c8d830c46, heroSubtitle: '',
@@ -752,7 +752,7 @@ Page({
       startHours: [], endHours: [], startMinIdx: -1, endMinIdx: -1,
       _dayData: null,
       selectedFlowId: '', selectedFlowName: '', selectedFlowAllowDesignateFirst: false,
-      firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverName: ''
+      firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: []
     });
     this.loadApprovalFlowOptions(this.data.scheduleVenueId);
     this._loadScheduleForDate(date, presetTime);
@@ -772,7 +772,7 @@ Page({
       startHours: [], endHours: [], startMinIdx: -1, endMinIdx: -1,
       _dayData: null,
       selectedFlowId: '', selectedFlowName: '', selectedFlowAllowDesignateFirst: false,
-      firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverName: ''
+      firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: []
     });
     this.loadApprovalFlowOptions(id);
     this._loadScheduleForDate(today);
@@ -794,7 +794,7 @@ Page({
           selectedFlowAllowDesignateFirst: Boolean(fixedSingleFlow && fixedSingleFlow.allowDesignateFirst),
           firstApproverAssignmentIds: [],
           firstApproverSelections: [],
-          firstApproverName: ''
+          firstApproverRows: []
         });
       }
     } catch (_) {}
@@ -810,7 +810,7 @@ Page({
       selectedFlowAllowDesignateFirst: Boolean(option.allowDesignateFirst),
       firstApproverAssignmentIds: [],
       firstApproverSelections: [],
-      firstApproverName: ''
+      firstApproverRows: []
     });
   },
 
@@ -839,7 +839,13 @@ Page({
     this.setData({
       firstApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       firstApproverSelections: items,
-      firstApproverName: personnelPickerModel.selectionSummary(items, personnelPickerCopy.selectedCount(items.length)),
+      firstApproverRows: items.map(function(person) {
+        return {
+          name: person.name, assignmentId: person.assignmentId, personId: person.personId, hrId: person.hrId,
+          positions: [{ label: person.assignmentLabel || '', identityCategory: person.identityCategoryName || person.identity || '',
+            department: person.departmentName || person.department || '', workGroup: person.workGroupName || person.workGroup || '' }]
+        };
+      }),
       firstApproverPickerVisible: false
     });
   },
