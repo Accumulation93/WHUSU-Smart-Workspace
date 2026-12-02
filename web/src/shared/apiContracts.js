@@ -115,6 +115,7 @@ const READ_ONLY_APIS = Object.freeze({
   getOrganizationConfigurationBatchWorkspace: true,
   getOrganizationConfigurationBatch: true,
   getOrganizationConfigurationBatchCandidates: true,
+  prepareOrganizationConfigurationBatch: true,
   getContactDirectory: true,
   getContactDirectoryConfiguration: true,
   resolvePersonLinks: true,

@@ -41,6 +41,8 @@ const UNIFIED_RULE_ROUTES = new Map([
   ['/revokeOrganizationConfigurationBatch', 'configCopy.revokeBatch'],
   ['/getOrganizationConfigurationBatch', 'configCopy.batchDetail'],
   ['/getOrganizationConfigurationBatchCandidates', 'configCopy.batchCandidates'],
+  ['/prepareOrganizationConfigurationBatch', 'configCopy.prepareBatch'],
+  ['/copyOrganizationConfigurationBatch', 'configCopy.copyBatch'],
   ['/previewOrganizationConfigurationBatch', 'configCopy.previewBatch'],
   ['/applyOrganizationConfigurationBatch', 'configCopy.applyBatch'],
   ['/enableOrganizationConfigurationBatchItem', 'configCopy.enableBatchItem']

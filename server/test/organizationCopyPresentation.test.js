@@ -31,7 +31,7 @@ test('共享周期预览保留每天时间、日期边界和次数，明确影�
   assert.ok(lines(monthly).includes('4 日、20 日'));
   assert.ok(lines(monthly).includes(text.periodCount('2026-11-01', '08:00', 12)));
   assert.ok(lines(monthly).includes('16:30—18:30'));
-  assert.ok(lines(monthly).includes(text.sharedNotice));
+  assert.ok(lines(monthly).includes(text.directSharedNotice));
   const yearly = render('venue.openRules', { ...base, cycleType: 'yearly', cycleValues: { values: [{ m: 2, dStart: 28, dEnd: 29 }],
     periodMode: 'range', periodStartDate: '2026-01-01', periodEndDate: '2028-12-31' } });
   assert.ok(lines(yearly).includes('2 月 28—29 日'));

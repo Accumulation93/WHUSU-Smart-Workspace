@@ -1,1 +1,1 @@
-{"component":true,"usingComponents":{"personnel-picker":"../personnel-picker/personnel-picker","app-loading":"../app-loading/app-loading","ui-icon":"../ui-icon/ui-icon"}}
+{"component":true,"usingComponents":{"personnel-picker":"../personnel-picker/personnel-picker","readonly-person-table":"../readonly-person-table/readonly-person-table","app-loading":"../app-loading/app-loading","ui-icon":"../ui-icon/ui-icon"}}

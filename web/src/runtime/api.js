@@ -138,6 +138,10 @@ export async function callApi(name, data, options) {
     message: failureMessage(name, response.status, result, payload),
     requestId: (result && result.requestId) || requestId
   });
+  if (name === 'copyOrganizationConfigurationBatch' && failure.code === 'config_copy_duplicate'
+    && typeof result.copyItem?.kind === 'string' && typeof result.copyItem?.name === 'string') {
+    failure.copyItem = { kind: result.copyItem.kind, name: result.copyItem.name };
+  }
   if (failure.status === 'origin_not_allowed') {
     // 来源核对失败说明页面已经过期，本地状态不再可信。
     window.location.reload();

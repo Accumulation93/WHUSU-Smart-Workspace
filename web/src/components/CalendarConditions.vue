@@ -10,7 +10,7 @@
       </select>
       <button v-if="!participants" type="button" class="btn btn-secondary calendar-condition-action" :disabled="disabled || (!allowEmpty && modelValue.length===1)" @click="remove(index)">{{ copy.delete }}</button>
       </div>
-      <template v-if="clause.type==='people'"><p v-if="names(clause.personIds)" class="muted break-all">{{ names(clause.personIds) }}</p><button type="button" class="btn btn-secondary calendar-condition-action" :disabled="disabled" @click="picker=index">{{ copy.choosePeople }}</button></template>
+      <template v-if="clause.type==='people'"><p class="muted">{{ copy.participantPeopleCount.replace('{count}', String((clause.personIds || []).length)) }}</p><ReadonlyPersonTable v-if="selectedPeople(clause.personIds).length" :people="selectedPeople(clause.personIds)" :position-empty-text="copy.noPosition" /><p v-if="missingPeople(clause.personIds)" class="muted">{{ copy.staleReferences }}</p><button type="button" class="btn btn-secondary calendar-condition-action" :disabled="disabled" @click="picker=index">{{ copy.choosePeople }}</button></template>
       <template v-if="clause.type==='scope'">
         <p v-if="clause.natureIds == null && !clause.sameNature" class="notice-line">{{ relations.legacyScopeHelp }}</p>
         <label v-if="!audience" class="row"><input type="checkbox" :checked="clause.sameNature" :disabled="disabled" @change="setSame(index,{same:'sameNature',key:'natureIds'},$event.target.checked)" />{{ relations.calendarSameNatureSummary }}</label>
@@ -35,6 +35,7 @@
 <script setup>
 import {computed,nextTick,ref} from 'vue';
 import PersonnelPicker from './PersonnelPicker.vue';
+import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import copy from '@/locales/zh-CN/shared/calendar.js';
 import relations from '@/locales/zh-CN/shared/identityNatureRelations.js';
 import calendarView from '@/shared/calendarView.js';
@@ -62,7 +63,8 @@ function setSame(index,dimension,value) { patch(index,clause=>{clause[dimension.
 async function add(type) { if(props.disabled)return;activeIndex.value=props.modelValue.length;emit('update:modelValue',props.modelValue.concat(directory.blankClause(type)));await nextTick();document.getElementById('calendar-source-'+activeIndex.value)?.scrollIntoView({block:'nearest'}); }
 function remove(index) { if(props.disabled||(!props.allowEmpty&&props.modelValue.length===1))return;activeIndex.value=-1;emit('update:modelValue',props.modelValue.filter((_,i)=>i!==index)); }
 function confirm(items) { patch(picker.value,clause=>{clause.personIds=items.map(item=>item.id);});picker.value=null;activeIndex.value=-1; }
-function names(ids) { return people.value.filter(person=>ids.includes(person.id)).map(person=>person.name).join(' / '); }
+function selectedPeople(ids) { return directory.selectedPeopleRows(ids,props.metadata.people,copy.staleReferences); }
+function missingPeople(ids) { return (ids || []).length > selectedPeople(ids).length; }
 function department(option) { return option.departmentId ? ' · '+(props.metadata.departments.find(item=>item.id===option.departmentId)?.name || '') : ''; }
 </script>
 <style scoped>

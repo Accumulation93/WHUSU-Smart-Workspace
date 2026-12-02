@@ -1,5 +1,13 @@
 # 提交入口故障排查与验收记录
 
+## 2026-11-29 组织间复制直接进入业务素材
+
+用户要求取消复制专用的接收草稿、核对、预览与启用流程。新版页面使用 `prepareOrganizationConfigurationBatch` 只读准备必要关联，随后通过 `copyOrganizationConfigurationBatch` 单次事务整批创建；不再调用旧接收、预览、应用或启用接口。旧接口继续用于旧客户端兼容，下面原批次记录描述的是前一版流程。
+
+没有缺项时点击整批复制立即提交；只有目标场地、人员等未确定引用时才显示一次选择。已有草稿并回接收列表，成功后的配置直接进入对应子应用，状态遵循普通新建；权限角色仍走正常发布，不自动创建权限分配。同批可靠来源编号关联由后台处理，不按姓名猜测；同名身份不隐式合并。任何后续项失败均回滚全批，未知写入结果只读刷新，保留有效选择与请求号。
+
+验证入口为 `organizationCopyMiniPage.test.js`、`organizationConfigBatchIntegration.test.js`、真实页面 HTTP helper 及网页 `organization-copy.spec.js` / `organization-copy-edit.spec.js`。生产只读验证，不在生产创建分享与复制夹具；实体设备与完整 CI 另列实际结果。
+
 ## 2026-11-29 组织间复制按完整批次提交
 
 新版两端通过以下 9 个接口完成跨类型选择、多组织分享、整批接收和应用：`getOrganizationConfigurationBatchWorkspace`、`shareOrganizationConfigurationBatch`、`receiveOrganizationConfigurationBatch`、`revokeOrganizationConfigurationBatch`、`getOrganizationConfigurationBatch`、`getOrganizationConfigurationBatchCandidates`、`previewOrganizationConfigurationBatch`、`applyOrganizationConfigurationBatch`、`enableOrganizationConfigurationBatchItem`。最后一项仅用于已经整批复制成功后的业务启用，不提供拆批复制。旧单项接口只处理历史表，不能取得新批次的单项。

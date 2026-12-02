@@ -279,45 +279,181 @@ function stablePreview(value, resultIds) {
     .map(([key, item]) => [key, stablePreview(item, resultIds)]));
   return value;
 }
-async function executePlan(connection, reference, guard, ordered) {
+async function executePlan(connection, reference, guard, ordered, direct = false) {
   const resultIds = {}, createdIds = {}, reviews = [], evidence = [];
   let canApply = true;
   for (const item of ordered) {
-    let created = true;
-    const selected = adapter(item.kind);
-    if (item.dependencies.size) {
-      const candidates = await candidateData(connection, reference, guard, item.kind, item.payload);
-      const kindsByToken = new Map(candidates.references.map(entry => [entry.token, entry.kind]));
-      for (const [key, value] of Object.entries(item.references)) {
-        const expectedKind = ['natureIds', 'natureMapping'].includes(key) && item.kind === 'hr.identities'
-          ? 'hr.assignmentNatures' : REFERENCE_KINDS[kindsByToken.get(key)];
-        for (const dep of dependencies(value)) {
-          if (!expectedKind || ordered.find(row => row.id === dep).kind !== expectedKind) fail('config_copy_reference');
+    try {
+      let created = true;
+      const selected = adapter(item.kind);
+      if (item.dependencies.size) {
+        const candidates = await candidateData(connection, reference, guard, item.kind, item.payload);
+        const kindsByToken = new Map(candidates.references.map(entry => [entry.token, entry.kind]));
+        for (const [key, value] of Object.entries(item.references)) {
+          const expectedKind = ['natureIds', 'natureMapping'].includes(key) && item.kind === 'hr.identities'
+            ? 'hr.assignmentNatures' : REFERENCE_KINDS[kindsByToken.get(key)];
+          for (const dep of dependencies(value)) {
+            if (!expectedKind || ordered.find(row => row.id === dep).kind !== expectedKind) fail('config_copy_reference');
+          }
         }
       }
+      const mapping = selected.references(replaceReferences(item.references, resultIds));
+      if (selected.globalVenue) await guard(connection, reference, 'venue.sharedConfiguration', 'configure', mapping.venueId);
+      if (item.kind === 'hr.identities') {
+        if (direct) {
+          const [existing] = await connection.query('SELECT id FROM identities WHERE org_id=? AND name=? FOR UPDATE', [reference.organizationId, item.payload.name]);
+          // 直接复制只新建普通素材，不能把同名身份合并成一次未经确认的授权变更。
+          if (existing.length) fail('config_copy_duplicate');
+        }
+        const identity = require('./identityNature');
+        const prepared = await identity.previewForCopy(connection, { newId: crypto.randomUUID(),
+          organizationId: reference.organizationId, authorizationReference: reference, name: item.payload.name,
+          description: item.payload.description, natureIds: mapping.natureIds });
+        const review = prepared.preview;
+        created = review.mode === 'create';
+        const natures = review.natureIds.length ? (await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=? AND id IN (?) ORDER BY name,id', [reference.organizationId, review.natureIds]))[0] : [];
+        const { impactToken: _impactToken, ...visibleReview } = review;
+        // 既有合并对象的主键及完整授权/业务影响不能丢；只归一本事务新建的随机主键。
+        reviews.push({ itemId: item.id, ...stablePreview({ ...visibleReview, id: created ? '' : review.id }, createdIds), natureNames: natures.map(row => row.name) });
+        evidence.push({ itemId: item.id, facts: stablePreview(prepared.evidence, createdIds) });
+        if (review.descriptionConflict && !mapping.descriptionChoice) canApply = false;
+        mapping.impactToken = review.impactToken;
+        if (!mapping.descriptionChoice) mapping.descriptionChoice = 'existing';
+      }
+      resultIds[item.id] = await selected.create(connection, reference.organizationId, item.payload, mapping, reference);
+      if (direct) await useNormalCreationState(connection, reference, item, resultIds[item.id], selected);
+      if (created) createdIds[item.id] = resultIds[item.id];
+    } catch (error) {
+      if (direct && error.code === 'config_copy_duplicate') error.copyItem = { kind: item.kind, name: item.name || nameOf(item.payload) };
+      throw error;
     }
-    const mapping = selected.references(replaceReferences(item.references, resultIds));
-    if (selected.globalVenue) await guard(connection, reference, 'venue.sharedConfiguration', 'configure', mapping.venueId);
-    if (item.kind === 'hr.identities') {
-      const identity = require('./identityNature');
-      const prepared = await identity.previewForCopy(connection, { newId: crypto.randomUUID(),
-        organizationId: reference.organizationId, authorizationReference: reference, name: item.payload.name,
-        description: item.payload.description, natureIds: mapping.natureIds });
-      const review = prepared.preview;
-      created = review.mode === 'create';
-      const natures = review.natureIds.length ? (await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=? AND id IN (?) ORDER BY name,id', [reference.organizationId, review.natureIds]))[0] : [];
-      const { impactToken: _impactToken, ...visibleReview } = review;
-      // 既有合并对象的主键及完整授权/业务影响不能丢；只归一本事务新建的随机主键。
-      reviews.push({ itemId: item.id, ...stablePreview({ ...visibleReview, id: created ? '' : review.id }, createdIds), natureNames: natures.map(row => row.name) });
-      evidence.push({ itemId: item.id, facts: stablePreview(prepared.evidence, createdIds) });
-      if (review.descriptionConflict && !mapping.descriptionChoice) canApply = false;
-      mapping.impactToken = review.impactToken;
-      if (!mapping.descriptionChoice) mapping.descriptionChoice = 'existing';
-    }
-    resultIds[item.id] = await selected.create(connection, reference.organizationId, item.payload, mapping, reference);
-    if (created) createdIds[item.id] = resultIds[item.id];
   }
   return { resultIds, identityPreviews: reviews, evidence, canApply };
+}
+
+async function useNormalCreationState(connection, reference, item, id, selected) {
+  // 旧适配器保持旧客户端行为；直接复制与目标子应用普通新建一致，不增加复制专用启用步骤。
+  if (venueCopied.supported(item.kind)) {
+    const state = await venueCopied.read(connection, reference.organizationId, item.kind, id, selected, true);
+    await venueCopied.enable(connection, reference.organizationId, item.kind, id, state);
+  } else if (item.kind === 'audit.templates') {
+    await connection.query('UPDATE audit_flow_templates SET is_active=1 WHERE org_id=? AND id=?', [reference.organizationId, id]);
+  } else if (item.kind === 'hr.directoryRules') {
+    await connection.query('UPDATE hr_contact_directory_rules SET enabled=1 WHERE org_id=? AND id=?', [reference.organizationId, id]);
+  } else if (item.kind === 'calendar.rules') {
+    await connection.query('UPDATE calendar_rules SET enabled=1 WHERE org_id=? AND id=?', [reference.organizationId, id]);
+  }
+  // 权限角色沿用正常新建的草稿状态；复制不创建分配，也不自动发布权限。
+}
+
+async function directEditors(connection, reference, guard, items) {
+  const editors = [];
+  for (const item of items) {
+    const choices = await candidateData(connection, reference, guard, item.kind, item.payload);
+    for (const [kind, sourceKind] of Object.entries(REFERENCE_KINDS)) {
+      if (!Object.hasOwn(choices.choices, kind)) continue;
+      choices.choices[kind].push(...items.filter(row => row.kind === sourceKind && row.id !== item.id)
+        .map(row => ({ id: 'batch:' + row.id, batchItemId: row.id, name: row.name })));
+    }
+    const references = {};
+    if (item.kind === 'hr.workGroups') {
+      const department = items.find(row => row.kind === 'hr.departments' && row.sourceRecordId === item.payload.sourceDepartmentId);
+      if (department) references.departmentId = 'batch:' + department.id;
+    } else if (item.kind === 'hr.identities' && Object.hasOwn(item.payload, 'natureReferences')) {
+      references.natureMapping = {};
+      for (const source of item.payload.natureReferences) {
+        const nature = items.find(row => row.kind === 'hr.assignmentNatures' && row.sourceRecordId === source.id);
+        if (nature) references.natureMapping[source.id] = 'batch:' + nature.id;
+      }
+      references.natureIds = [...new Set(Object.values(references.natureMapping))].sort();
+      choices.requiresNatureSelection = item.payload.natureReferences.length === 0;
+    }
+    editors.push({ itemId: item.id, candidates: choices, references });
+  }
+  return editors;
+}
+
+async function directLegacy(connection, input, reference, guard, create) {
+  const id = identifier(input.id);
+  const [rows] = await connection.query(`SELECT s.*,o.name AS source_name FROM organization_config_shares s
+    JOIN organizations o ON o.id=s.source_org_id WHERE s.id=? AND s.target_org_id=? FOR UPDATE`, [id, reference.organizationId]);
+  if (!rows.length) fail('config_copy_missing');
+  const share = rows[0], payload = adapter(share.kind).normalize(parse(share.payload_json));
+  if (digest(payload) !== share.payload_hash) fail('config_copy_invalid');
+  const items = [{ id, kind: share.kind, sourceRecordId: share.source_record_id, payload, name: nameOf(payload) }];
+  await authorizeItems(connection, reference, guard, items, false, create);
+  const [drafts] = await connection.query('SELECT * FROM organization_config_copy_drafts WHERE org_id=? AND share_id=? ORDER BY created_at,id FOR UPDATE', [reference.organizationId, id]);
+  if (drafts.length > 1) fail('config_copy_conflict');
+  const draft = drafts[0];
+  const batch = { ...share, source_name: share.source_name, state: draft ? draft.state : 'available',
+    draft_version: draft ? draft.version : 1, share_version: draft ? draft.share_version : share.version,
+    received_at: draft ? draft.created_at : null, result_json: draft && draft.result_id ? { [id]: draft.result_id } : {},
+    application_hash: draft ? draft.application_hash : null, receive_request_id: draft ? draft.request_id : null };
+  return { batch, items, draft };
+}
+
+async function prepare(input, reference, guard) {
+  checkReference(reference, guard);
+  const id = identifier(input.id), legacyInput = input.legacy === true;
+  return transaction(reference, legacyInput ? { shareId: id } : { batchId: id }, async connection => {
+    const data = legacyInput ? await directLegacy(connection, input, reference, guard, true)
+      : await readBatch(connection, id, reference, guard, false, true);
+    const batch = await present(connection, reference, guard, data.batch, data.items, false, false);
+    batch.legacy = legacyInput;
+    if (batch.state !== 'applied' && !batch.shareAvailable) fail('config_copy_unavailable');
+    return { batch, editors: batch.state === 'applied' ? [] : await directEditors(connection, reference, guard, data.items) };
+  });
+}
+
+async function copyDirect(input, reference, guard) {
+  checkReference(reference, guard);
+  const id = identifier(input.id), expected = version(input.version), requestId = identifier(input.requestId), legacyInput = input.legacy === true;
+  return transaction(reference, legacyInput ? { shareId: id } : { batchId: id }, async connection => {
+    const data = legacyInput ? await directLegacy(connection, input, reference, guard, true)
+      : await readBatch(connection, id, reference, guard, false, true);
+    const { batch, items } = data;
+    const ordered = plans(input, items);
+    const applicationHash = hash({ direct: true, items: ordered.map(item => ({ id: item.id, references: item.references })) });
+    if (batch.state === 'applied') {
+      if (batch.receive_request_id === requestId && batch.application_hash !== applicationHash) fail('config_copy_conflict');
+      return { id, state: 'applied', resultIds: parse(batch.result_json), legacy: legacyInput };
+    }
+    if (!['available', 'draft'].includes(batch.state) || Number(batch.version) !== expected) fail('config_copy_conflict');
+    if (batch.enabled !== 1 || (batch.share_version && Number(batch.share_version) !== expected)) fail('config_copy_unavailable');
+    const [requests] = legacyInput
+      ? await connection.query('SELECT share_id AS id FROM organization_config_copy_drafts WHERE org_id=? AND request_id=? FOR UPDATE', [reference.organizationId, requestId])
+      : await connection.query('SELECT batch_id AS id FROM organization_config_batch_recipients WHERE org_id=? AND request_id=? FOR UPDATE', [reference.organizationId, requestId]);
+    if (requests.some(row => row.id !== id)) fail('config_copy_conflict');
+    const editors = await directEditors(connection, reference, guard, items);
+    for (const editor of editors) {
+      const submitted = ordered.find(item => item.id === editor.itemId).references;
+      // 可证明的批内依赖不能被客户端偷偷改指向别的对象。
+      for (const [key, value] of Object.entries(editor.references)) {
+        if (key === 'natureIds') continue;
+        if (key === 'natureMapping') {
+          for (const [source, target] of Object.entries(value)) if (!submitted.natureMapping || submitted.natureMapping[source] !== target) fail('config_copy_reference');
+        } else if (submitted[key] !== value) fail('config_copy_reference');
+      }
+    }
+    const execution = await executePlan(connection, reference, guard, ordered, true);
+    if (!execution.canApply) fail('config_copy_reference');
+    if (legacyInput) {
+      if (data.draft) {
+        await connection.query(`UPDATE organization_config_copy_drafts SET state='applied',result_id=?,application_hash=?,request_id=?,version=version+1,updated_at=UTC_TIMESTAMP(3)
+          WHERE org_id=? AND id=?`, [execution.resultIds[id], applicationHash, requestId, reference.organizationId, data.draft.id]);
+      } else {
+        await connection.query(`INSERT INTO organization_config_copy_drafts(id,org_id,share_id,share_version,kind,payload_json,payload_hash,request_id,created_by_context_id,state,result_id,application_hash)
+          VALUES (?,?,?,?,?,?,?,?,?,'applied',?,?)`, [crypto.randomUUID(), reference.organizationId, id, expected, items[0].kind,
+          JSON.stringify(items[0].payload), batch.payload_hash, requestId, reference.contextId, execution.resultIds[id], applicationHash]);
+      }
+    } else {
+      await connection.query(`UPDATE organization_config_batch_recipients SET state='applied',version=version+1,share_version=?,request_id=?,
+        result_json=?,application_hash=?,received_at=COALESCE(received_at,UTC_TIMESTAMP(3)),applied_at=UTC_TIMESTAMP(3) WHERE batch_id=? AND org_id=?`,
+      [expected, requestId, JSON.stringify(execution.resultIds), applicationHash, id, reference.organizationId]);
+    }
+    await audit(connection, reference, 'copy_batch', id);
+    return { id, state: 'applied', resultIds: execution.resultIds, legacy: legacyInput };
+  });
 }
 async function runApplication(input, reference, guard, preview) {
   checkReference(reference, guard);
@@ -369,6 +505,13 @@ async function enable(input, reference, guard) {
 // 历史单项只投影为单项批次，不回写历史载荷，也不为新批次生成可被旧接口拆开的记录。
 async function legacyDetail(input, reference, guard) {
   const id = identifier(input.id);
+  if (input.tab === 'incoming') {
+    return transaction(reference, { shareId: id }, async connection => {
+      const data = await directLegacy(connection, input, reference, guard, false);
+      const result = await present(connection, reference, guard, data.batch, data.items, false, data.batch.state === 'applied');
+      return { ...result, legacy: true };
+    });
+  }
   if (input.tab === 'drafts') {
     const data = await legacy.detail({ id }, reference, guard);
     return { id, legacy: true, version: data.version, draftVersion: data.version, state: data.state, enabled: data.shareAvailable,
@@ -434,11 +577,11 @@ async function workspace(input, reference, guard) {
     const modern = outgoing
       ? 'SELECT id,0 AS legacy FROM organization_config_batches WHERE source_org_id=? AND id>?'
       : `SELECT batch_id AS id,0 AS legacy FROM organization_config_batch_recipients WHERE org_id=? AND batch_id>?
-        AND ${input.tab === 'drafts' ? "state IN ('draft','applied')" : "state='available'"}`;
+        ${input.tab === 'drafts' ? "AND state IN ('draft','applied')" : ''}`;
     const old = input.tab === 'drafts'
       ? 'SELECT id,1 AS legacy FROM organization_config_copy_drafts WHERE org_id=? AND id>?'
       : `SELECT s.id,1 AS legacy FROM organization_config_shares s WHERE ${outgoing ? 's.source_org_id' : 's.target_org_id'}=?
-        AND s.id>? ${outgoing ? '' : 'AND s.enabled=1 AND NOT EXISTS (SELECT 1 FROM organization_config_copy_drafts d WHERE d.share_id=s.id AND d.org_id=s.target_org_id)'}`;
+        AND s.id>?`;
     // 合并排序与游标比较使用同一个数据库排序规则，不混用 JavaScript 的区域排序。
     return (await connection.query(`SELECT id,legacy FROM (${modern} UNION ALL ${old}) entries ORDER BY id LIMIT 31`,
       [reference.organizationId, after, reference.organizationId, after]))[0];
@@ -450,6 +593,6 @@ async function workspace(input, reference, guard) {
   }
   return { items, next: rows.length > 30 ? rows[29].id : '', kinds: Object.keys(SOURCE_TABLES) };
 }
-module.exports = { workspace, share, receive, revoke, detail, candidates, enable,
+module.exports = { workspace, share, receive, revoke, detail, candidates, enable, prepare, copyDirect,
   preview: (input, reference, guard) => runApplication(input, reference, guard, true),
   apply: (input, reference, guard) => runApplication(input, reference, guard, false) };

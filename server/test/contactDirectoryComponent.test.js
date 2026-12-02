@@ -36,6 +36,14 @@ async function main() {
   c.edit({currentTarget:{dataset:{}}}); c.nameInput({detail:{value:'测试规则'}});
   c.openPeople({currentTarget:{dataset:{section:'audience',index:0}}}); c.confirmPeople({detail:{keys:['p']}});
   assert.equal(c.data.activeClause,'');
+  assert.equal(c.data.sections[0].clauses[0].selectedPeople[0].personId, 'p');
+  assert.equal(c.data.sections[0].clauses[0].missingPeople, false);
+  c.data.draft.audience[0].personIds.push('missing-person');
+  c.refreshEditor();
+  assert.equal(c.data.sections[0].clauses[0].selectedPeople.length, 1);
+  assert.equal(c.data.sections[0].clauses[0].missingPeople, true);
+  c.data.draft.audience[0].personIds.pop();
+  c.refreshEditor();
   c.editSection({currentTarget:{dataset:{section:'targets'}}});
   c.addClause({currentTarget:{dataset:{section:'targets',type:'people'}}});
   assert.equal(c.data.activeClause,'targets-1');

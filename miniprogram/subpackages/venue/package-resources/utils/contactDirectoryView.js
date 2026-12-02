@@ -64,6 +64,24 @@ function peopleOptions(people) {
     })) }));
 }
 
+function selectedPeopleRows(personIds, people, unavailableText) {
+  const directory = new Map((people || []).map(person => [person.personId, person]));
+  return (personIds || []).filter(id => directory.has(id)).map(id => {
+    const person = directory.get(id);
+    return {
+      personId: id,
+      name: person.name,
+      positionNotice: Array.isArray(person.assignments) ? '' : unavailableText,
+      positions: (person.assignments || []).map(assignment => ({
+        identityCategory: assignment.identityCategoryName || '',
+        department: assignment.departmentName || '',
+        workGroup: assignment.workGroupName || '',
+        label: assignment.identityCategoryName || assignment.departmentName || assignment.workGroupName ? '' : assignment.assignmentLabel || ''
+      }))
+    };
+  });
+}
+
 const TAG_CATEGORIES = Object.freeze([
   { key: 'nature', idKey: 'assignmentNature', labelKey: 'nature', displayKey: 'assignmentNatureName' },
   { key: 'department', idKey: 'departmentId', labelKey: 'department', displayKey: 'departmentName' },
@@ -165,5 +183,5 @@ function ruleSections(rule, metadata, copy, relations) {
 function ruleSummary(rule, metadata, copy, relations) {
   return ruleSections(rule, metadata, copy, relations).map(section => copy.summarySection(section.title, section.groups.map(group => group.lines)));
 }
-module.exports = { blankClause, blankRule, payload, editableRule, legacyNatureSelections, ruleIssue, peopleOptions, contactTags, tagGroups, availableTagKeys, filterGroups,
+module.exports = { blankClause, blankRule, payload, editableRule, legacyNatureSelections, ruleIssue, peopleOptions, selectedPeopleRows, contactTags, tagGroups, availableTagKeys, filterGroups,
   decorateGroups, decorateContact, ruleSummary, ruleSections };

@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
-    "personnel-picker": "/components/personnel-picker/personnel-picker"
+    "personnel-picker": "/components/personnel-picker/personnel-picker",
+    "readonly-person-table": "/components/readonly-person-table/readonly-person-table"
   }
 }

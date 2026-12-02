@@ -42,7 +42,8 @@
           </select>
           <template v-if="clause.type === 'people'">
             <span>{{ format(copy.selected, clause.personIds.length) }}</span>
-            <p class="break-all">{{ names(clause.personIds) }}</p>
+            <ReadonlyPersonTable v-if="selectedPeople(clause.personIds).length" :people="selectedPeople(clause.personIds)" :position-empty-text="copy.noPosition" />
+            <p v-if="missingPeople(clause.personIds)" class="muted">{{ copy.staleReferences }}</p>
             <button type="button" class="btn btn-secondary directory-small-action" :disabled="blocked" @click="picker = { section, index }">{{ section === 'audience' ? copy.chooseAudience : copy.chooseTargets }}</button>
           </template>
           <template v-if="clause.type === 'scope'">
@@ -89,6 +90,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import PersonnelPicker from './PersonnelPicker.vue';
+import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import GlassDialog from './GlassDialog.vue';
 import copy from '@/locales/zh-CN/shared/contactDirectory.js';
 import relations from '@/locales/zh-CN/shared/identityNatureRelations.js';
@@ -111,7 +113,8 @@ const people = computed(() => view.peopleOptions(metadata.value.people));
 const sections = ['audience', 'targets'];
 const dimensions = [{ key: 'departmentIds', same: 'sameDepartment', label: 'department', options: 'departments' }, { key: 'identityCategoryIds', same: 'sameIdentity', label: 'identity', options: 'identities' }, { key: 'workGroupIds', same: 'sameWorkGroup', label: 'workGroup', options: 'workGroups' }];
 const format = (text, count) => text.replace('{count}', count);
-const names = ids => people.value.filter(person => ids.includes(person.id)).map(person => person.name).join('、');
+const selectedPeople = ids => view.selectedPeopleRows(ids, metadata.value.people, copy.staleReferences);
+const missingPeople = ids => (ids || []).length > selectedPeople(ids).length;
 const departmentName = id => metadata.value.departments.find(item => item.id === id)?.name || '';
 const sectionSummary = key => view.ruleSections(draft.value, metadata.value, copy, relations).find(section => section.key === key);
 function toggleRuleDetails(id) { expandedRules.value = expandedRules.value.includes(id) ? expandedRules.value.filter(value => value !== id) : expandedRules.value.concat(id); }

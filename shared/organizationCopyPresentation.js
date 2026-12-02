@@ -80,7 +80,7 @@ function describeConfiguration(kind, payload, ui) {
       : meta.periodMode === 'count' ? text.periodCount(meta.periodStartDate, meta.periodStartTime || '00:00', meta.repeatCount) : text.unlimitedPeriod;
     add(text.sharedTime, [row(text.sourceVenue, p.sourceVenueName), row(text.cycle, [text.cycles[p.cycleType], days].filter(Boolean).join(text.listSeparator)),
       ['datetime_range', 'repeat'].includes(p.cycleType) ? '' : row(text.dailyTime, text.timeRange(p.timeStart, p.timeEnd)),
-      period, p.cycleType === 'repeat' ? text.legacyRepeat(meta.intervalValue, text.intervalUnits[meta.intervalUnit], meta.repeatCount) : '', text.sharedNotice]);
+      period, p.cycleType === 'repeat' ? text.legacyRepeat(meta.intervalValue, text.intervalUnits[meta.intervalUnit], meta.repeatCount) : '', text.directSharedNotice]);
   }
   return { name: p.name || p.text || (p.rule && p.rule.name) || text.unnamed,
     notice: kind === 'venue.bookingWindows' ? text.windowNotice : kind === 'authorization.schemes' ? text.schemeNotice

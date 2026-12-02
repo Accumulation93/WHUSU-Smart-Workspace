@@ -16,11 +16,14 @@ Component({
       const types=this.properties.audience ? ['people','scope'] : ['self','people','scope'];
       const people=directory.peopleOptions(this.properties.metadata.people);
       const value=this.properties.value, metadata=this.properties.metadata;
+      const peopleIds=new Set((metadata.people||[]).map(person=>person.personId));
       if (!this._initialized && value.length) { this._initialized=true; const empty=value.findIndex(clause=>clause.type==='people'&&!(clause.personIds||[]).length||clause.type==='scope'&&Array.isArray(clause.natureIds)&&!clause.natureIds.length&&!clause.sameNature); if(empty>=0)this.setData({activeIndex:empty}); }
       const rows=this.properties.value.map((clause,index)=>({index,type:clause.type,typeIndex:types.indexOf(clause.type),
         expanded:this.data.activeIndex===index,summary:calendarView.participantSourceSummary(clause,metadata,copy,relations),
         sameNature:Boolean(clause.sameNature),legacyNature:clause.natureIds==null&&!clause.sameNature,natures:(this.properties.metadata.natures||[]).map(item=>({id:item.id,name:item.name,selected:(clause.natureIds||[]).includes(item.id)})),
-        names:people.filter(person=>(clause.personIds||[]).includes(person.id)).map(person=>person.name).join(' / '),
+        selectedPeople:directory.selectedPeopleRows(clause.personIds,metadata.people,copy.staleReferences),
+        missingPeople:(clause.personIds||[]).some(id=>!peopleIds.has(id)),
+        selectedText:copy.participantPeopleCount.replace('{count}',String((clause.personIds||[]).length)),
         count:(clause.personIds||[]).length,dimensions:dimensions.map(dimension=>({key:dimension.key,same:dimension.same,label:copy[dimension.label],sameLabel:copy[dimension.same],
           summary:clause[dimension.same]?copy[dimension.same]:!(clause[dimension.key]||[]).length?copy.unlimited:(clause[dimension.key]||[]).map(id=>{const option=(metadata[dimension.options]||[]).find(item=>item.id===id);return option?option.name:copy.staleReferences;}).join('、'),
           checked:Boolean(clause[dimension.same]),expanded:Boolean(this._expanded && this._expanded[index+dimension.key]),

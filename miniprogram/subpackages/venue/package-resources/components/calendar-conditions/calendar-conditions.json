@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
-    "personnel-picker": "/subpackages/venue/package-resources/components/personnel-picker/personnel-picker"
+    "personnel-picker": "/subpackages/venue/package-resources/components/personnel-picker/personnel-picker",
+    "readonly-person-table": "/subpackages/venue/package-resources/components/readonly-person-table/readonly-person-table"
   }
 }

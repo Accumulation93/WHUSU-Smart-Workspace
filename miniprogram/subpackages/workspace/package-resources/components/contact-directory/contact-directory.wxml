@@ -67,7 +67,7 @@
         <block wx:if="{{clause.expanded}}"><view class="directory-note">{{section.typeLabel}}</view>
         <picker range="{{clause.labels}}" value="{{clause.typeIndex}}" data-section="{{section.key}}" data-index="{{clause.index}}" disabled="{{busy}}" bindchange="typeChange"><view class="field-input">{{clause.labels[clause.typeIndex]}}</view></picker>
         <block wx:if="{{clause.type === 'people'}}">
-          <view class="directory-note">{{clause.selectedText}}</view><view>{{clause.names}}</view>
+          <view class="directory-note">{{clause.selectedText}}</view><readonly-person-table wx:if="{{clause.selectedPeople.length}}" people="{{clause.selectedPeople}}" /><view wx:if="{{clause.missingPeople}}" class="directory-note">{{copy.staleReferences}}</view>
           <button class="secondary-btn directory-small-action ui-motion-button" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" disabled="{{busy}}" data-section="{{section.key}}" data-index="{{clause.index}}" bindtap="openPeople">{{section.chooseLabel}}</button>
         </block>
         <block wx:if="{{clause.type === 'scope'}}">

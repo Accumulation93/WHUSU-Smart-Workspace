@@ -1,0 +1,23 @@
+<view class="configuration-tree">
+  <view wx:for="{{groups}}" wx:for-item="group" wx:for-index="groupIndex" wx:key="id" class="configuration-category">
+    <view class="configuration-disclosure configuration-category-heading ui-motion-card" role="button" aria-label="{{group.actionLabel}}" aria-expanded="{{group.expanded}}" aria-disabled="{{disabled}}" data-group-index="{{groupIndex}}" bindtap="toggleCategory" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+      <view class="configuration-heading-text"><view class="configuration-category-title">{{group.name}}</view><view class="configuration-meta">{{group.countText}}</view></view>
+      <view class="configuration-chevron {{group.expanded ? 'configuration-chevron-open' : ''}}"><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view>
+    </view>
+    <view wx:if="{{group.expanded}}" class="configuration-list">
+      <view wx:for="{{group.items}}" wx:for-item="config" wx:for-index="configIndex" wx:key="id" class="configuration-item">
+        <view class="configuration-disclosure ui-motion-card" role="button" aria-label="{{config.actionLabel}}" aria-expanded="{{config.expanded}}" aria-disabled="{{disabled}}" data-group-index="{{groupIndex}}" data-index="{{configIndex}}" bindtap="toggleConfiguration" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+          <view class="configuration-heading-text configuration-name">{{config.name}}</view>
+          <view class="configuration-chevron {{config.expanded ? 'configuration-chevron-open' : ''}}"><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view>
+        </view>
+        <view wx:if="{{config.expanded}}" class="configuration-details">
+          <view wx:for="{{config.preview.sections}}" wx:for-item="section" wx:key="key" class="configuration-detail-section">
+            <view class="configuration-detail-label">{{section.title}}</view>
+            <view wx:for="{{section.lines}}" wx:for-item="line" wx:for-index="lineIndex" class="configuration-detail-value">{{line}}</view>
+          </view>
+          <view wx:if="{{config.canEdit}}" class="configuration-actions"><button class="secondary-btn configuration-edit ui-motion-button" disabled="{{disabled}}" data-item-index="{{config.itemIndex}}" bindtap="edit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.editCopied}}</button></view>
+        </view>
+      </view>
+    </view>
+  </view>
+</view>

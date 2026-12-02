@@ -1,11 +1,5 @@
-<page-meta page-style="{{(picker ? 'overflow:hidden;' : '') + '--ui-navbar-height:' + navTopPx + 'px;'}}"></page-meta>
+<page-meta page-style="{{(picker || confirmation ? 'overflow:hidden;' : '') + '--ui-navbar-height:' + navTopPx + 'px;'}}"></page-meta>
 <ui-navbar title="{{text.title}}" />
-<template name="configurationPreview">
-  <view wx:for="{{preview.sections}}" wx:key="key" class="copy-field copy-preview-section">
-    <view class="copy-summary-title">{{item.title}}</view>
-    <view wx:for="{{item.lines}}" wx:for-item="line" wx:for-index="lineIndex" class="copy-multiline">{{line}}</view>
-  </view>
-</template>
 <view class="page permission-page copy-page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{ui.appName}}" page-name="{{text.title}}" tone="{{tone}}" />
   <view class="tabs-card workspace-primary-tabs">
@@ -13,68 +7,61 @@
   </view>
   <app-loading wx:if="{{loading || busy}}" text="{{busy ? text.processing : text.loading}}" />
   <view wx:if="{{notice}}" class="permission-card copy-stack" role="alert">
-    <view>{{notice}}</view><button class="secondary-btn ui-motion-button" disabled="{{busy || loading || confirmation}}" bindtap="retry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.retry}}</button>
+    <view>{{notice}}</view><view wx:if="{{copyErrorItem}}" class="copy-summary-row"><text>{{copyErrorItem.name}}</text><text class="copy-muted">{{copyErrorItem.kindName}}</text></view><button class="secondary-btn ui-motion-button" disabled="{{busy || loading || confirmation}}" bindtap="retry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.retry}}</button>
   </view>
-  <view wx:if="{{confirmation}}" class="permission-card copy-stack">
-    <view class="copy-multiline">{{confirmation}}</view>
-    <view class="copy-actions"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancelConfirmation" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="{{confirmationDanger ? 'danger-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{confirmationText}}</button></view>
-  </view>
-  <block wx:elif="{{batchDraft}}">
+  <block wx:if="{{batchDraft}}">
     <view class="permission-card copy-stack">
-      <view class="permission-section-head"><view class="permission-section-title">{{batchDraft.sourceOrganizationName}}</view><view class="authorization-chip">{{batchDraft.stateText}}</view></view>
-      <view class="copy-meta"><text>{{batchDraft.countText}}</text><text>{{batchDraft.createdAtText}}</text></view>
-      <view class="copy-muted">{{batchText.wholeBatchNotice}}</view><view wx:if="{{batchDraft.legacy}}" class="copy-muted">{{batchText.legacyNotice}}</view>
-      <view wx:if="{{!batchDraft.shareAvailable && batchDraft.state !== 'applied'}}" class="copy-muted">{{batchText.unavailable}}</view>
-      <view wx:elif="{{batchDraft.state === 'draft'}}" class="copy-muted">{{batchText.referenceHelp}}</view>
-      <view wx:else class="copy-muted">{{needsActivation ? batchText.activationNotice : text.independent}}</view>
-      <view wx:if="{{previewReady}}" class="copy-muted">{{batchText.previewReady}}</view>
+      <view class="permission-section-head"><view class="permission-section-title">{{text.references}}</view><view class="authorization-chip">{{batchDraft.countText}}</view></view>
+      <view wx:if="{{!batchDraft.shareAvailable}}" class="copy-muted">{{batchText.unavailable}}</view>
     </view>
-    <view wx:for="{{detailItems}}" wx:for-item="config" wx:for-index="itemIndex" wx:key="id" class="permission-card copy-stack">
+    <block wx:for="{{detailItems}}" wx:for-item="config" wx:for-index="itemIndex" wx:key="id">
+    <view wx:if="{{config.hasMissingReferences}}" class="permission-card copy-stack">
       <view class="permission-section-head"><view class="permission-section-title">{{config.name}}</view><view class="authorization-chip">{{config.kindName}}</view></view>
-      <template is="configurationPreview" data="{{preview: config.preview}}" />
-      <view wx:if="{{config.activation}}" class="copy-field"><view>{{text.targetVenue}} · {{config.activation.venueName}}</view><view class="copy-muted">{{config.activation.enabled ? text.enabled : text.disabled}}</view></view>
-      <block wx:if="{{batchDraft.state === 'draft'}}">
-        <view wx:if="{{config.references.length}}" class="copy-summary-title">{{text.references}}</view>
-        <view wx:for="{{config.references}}" wx:for-item="reference" wx:for-index="referenceIndex" wx:key="token" class="copy-reference copy-field">
-          <view class="copy-muted">{{text.sourceOption}}</view><view>{{reference.kindLabel}} · {{reference.label}}</view><view class="copy-muted">{{text.targetOption}}</view>
-          <button wx:if="{{reference.kind === 'person' || reference.kind === 'assignments'}}" class="secondary-btn ui-motion-button" disabled="{{busy || !detailReady}}" data-item-index="{{itemIndex}}" data-index="{{referenceIndex}}" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{reference.selectedLabel}}</button>
-          <picker wx:else class="ui-field-control-host" range="{{reference.choices}}" range-key="name" value="{{reference.selectedIndex < 0 ? 0 : reference.selectedIndex}}" disabled="{{busy || !detailReady}}" data-item-index="{{itemIndex}}" data-index="{{referenceIndex}}" bindchange="chooseReference"><view class="picker-display ui-field-control"><text>{{reference.selectedLabel}}</text><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view></picker>
-        </view>
-        <view wx:if="{{config.kind === 'hr.identities' && !config.payload.natureReferences.length}}" class="copy-field"><view class="copy-muted">{{relations.legacyCopyHelp}}</view><view wx:for="{{config.legacyNatureOptions}}" wx:for-item="nature" wx:key="id" class="selection-option-card {{config.legacyNatureSelected[nature.id] ? 'selection-option-card-selected' : ''}}" data-item-index="{{itemIndex}}" data-id="{{nature.id}}" aria-checked="{{!!config.legacyNatureSelected[nature.id]}}" catchtap="toggleLegacyNature">{{nature.name}}</view></view>
+      <block wx:for="{{config.references}}" wx:for-item="reference" wx:for-index="referenceIndex" wx:key="token">
+      <view wx:if="{{!reference.automatic}}" class="copy-reference copy-field">
+        <view>{{reference.kindLabel}} · {{reference.label}}</view>
+        <button wx:if="{{reference.kind === 'person' || reference.kind === 'assignments'}}" class="secondary-btn ui-motion-button" disabled="{{busy || !detailReady}}" data-item-index="{{itemIndex}}" data-index="{{referenceIndex}}" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{reference.selectedLabel}}</button>
+        <picker wx:else class="ui-field-control-host" range="{{reference.choices}}" range-key="name" value="{{reference.selectedIndex < 0 ? 0 : reference.selectedIndex}}" disabled="{{busy || !detailReady}}" data-item-index="{{itemIndex}}" data-index="{{referenceIndex}}" bindchange="chooseReference"><view class="picker-display ui-field-control"><text>{{reference.selectedLabel}}</text><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view></picker>
+      </view>
       </block>
-      <view wx:else class="copy-actions"><button wx:if="{{config.activation && !config.activation.enabled}}" class="primary-btn ui-motion-button" disabled="{{busy || !detailReady}}" data-item-index="{{itemIndex}}" bindtap="enableCopy" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.enable}}</button><button wx:if="{{config.canEdit}}" class="secondary-btn ui-motion-button" disabled="{{busy || !detailReady}}" data-item-index="{{itemIndex}}" bindtap="editCopy" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.editCopied}}</button></view>
+      <view wx:if="{{config.requiresNatureSelection}}" class="copy-field"><view>{{ui.resources['hr.assignmentNatures']}}</view><view wx:for="{{config.legacyNatureOptions}}" wx:for-item="nature" wx:key="id" class="selection-option-card {{config.legacyNatureSelected[nature.id] ? 'selection-option-card-selected' : ''}}" data-item-index="{{itemIndex}}" data-id="{{nature.id}}" aria-checked="{{!!config.legacyNatureSelected[nature.id]}}" catchtap="toggleLegacyNature">{{nature.name}}</view></view>
     </view>
-    <view wx:for="{{identityPreviews}}" wx:key="itemId" class="permission-card copy-stack">
-      <view class="permission-section-title">{{item.name}} · {{item.mode === 'merge' ? relations.mergeTitle : relations.affectedTitle}}</view>
-      <view class="copy-muted">{{relations.addedNatureHelp}}</view><view>{{item.natureText}}</view>
-      <block wx:if="{{item.descriptionConflict}}"><view class="copy-summary-title">{{relations.descriptionConflictTitle}}</view>
-        <view class="selection-option-card {{item.descriptionChoice === 'existing' ? 'selection-option-card-selected' : ''}}" data-id="{{item.itemId}}" data-choice="existing" aria-checked="{{item.descriptionChoice === 'existing'}}" catchtap="chooseIdentityDescription"><view>{{relations.keepExisting}}</view><view class="copy-multiline">{{item.existingDescription || relations.emptyDescription}}</view></view>
-        <view class="selection-option-card {{item.descriptionChoice === 'incoming' ? 'selection-option-card-selected' : ''}}" data-id="{{item.itemId}}" data-choice="incoming" aria-checked="{{item.descriptionChoice === 'incoming'}}" catchtap="chooseIdentityDescription"><view>{{relations.useIncoming}}</view><view class="copy-multiline">{{item.incomingDescription || relations.emptyDescription}}</view></view>
-      </block>
-    </view>
-    <view class="permission-card copy-stack"><view wx:if="{{batchDraft.state === 'draft' && !complete}}" class="copy-muted">{{batchText.chooseAll}}</view><view class="copy-actions"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="back" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.back}}</button><button wx:if="{{batchDraft.state === 'draft'}}" class="primary-btn ui-motion-button" disabled="{{busy || loading || !detailReady || !complete || !batchDraft.shareAvailable}}" bindtap="applyDraft" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{previewReady ? batchText.apply : batchText.preview}}</button></view></view>
+    </block>
+    <view class="permission-card copy-stack"><view wx:if="{{!complete}}" class="copy-muted">{{batchText.chooseAll}}</view><view class="copy-actions"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="back" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="primary-btn ui-motion-button" disabled="{{busy || loading || !detailReady || !complete || !batchDraft.shareAvailable}}" bindtap="applyDraft" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.apply}}</button></view></view>
   </block>
-  <view wx:elif="{{sharing}}" class="permission-card copy-stack">
-    <view class="permission-section-title">{{batchText.configurations}}</view>
-    <view wx:for="{{shareItems}}" wx:key="key" class="copy-summary-row"><text>{{item.name}}</text><text class="copy-muted">{{item.kindName}}</text></view>
-    <view class="permission-section-title">{{batchText.recipients}}</view>
+  <block wx:elif="{{sharing}}">
+    <view class="permission-card copy-stack copy-share-configurations">
+      <view class="permission-section-head"><view class="permission-section-title">{{batchText.configurations}}</view><text class="copy-muted">{{shareCountText}}</text></view>
+      <view class="copy-record-list"><view wx:for="{{shareItems}}" wx:key="key" class="copy-record"><view class="copy-summary-title">{{item.name}}</view><view class="authorization-chip">{{item.kindName}}</view></view></view>
+    </view>
+    <view class="permission-card copy-stack copy-share-recipients">
+    <view class="permission-section-head"><view class="permission-section-title">{{batchText.recipients}}</view><text class="copy-muted">{{targetText}}</text></view>
     <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" size-role="row-leading" /><input class="ui-list-filter-input" value="{{organizationQuery}}" disabled="{{busy}}" bindinput="searchOrganizations" placeholder="{{batchText.searchOrganizations}}" /></view>
-    <view class="copy-toolbar"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="selectOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.selectVisible}}</button><button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-clear="{{true}}" bindtap="selectOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.clearVisible}}</button><text class="copy-muted">{{targetText}}</text></view>
+    <view class="copy-toolbar"><button class="{{allOrganizationsSelected ? 'secondary-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy || !visibleOrganizations.length}}" data-clear="{{allOrganizationsSelected}}" bindtap="selectOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{allOrganizationsSelected ? batchText.clearVisible : batchText.selectVisible}}</button><button class="secondary-btn ui-motion-button" disabled="{{busy || !targetCount}}" bindtap="clearOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.clearSelection}}</button></view>
+    <view wx:if="{{organizationQuery}}" class="copy-muted">{{batchText.visibleSelectionHelp}}</view>
     <view class="copy-selection-grid"><view wx:for="{{visibleOrganizations}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" role="checkbox" aria-checked="{{item.selected}}" data-id="{{item.id}}" catchtap="toggleOrganization" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}</view></view>
     <view wx:if="{{!visibleOrganizations.length}}" class="copy-muted">{{batchText.emptyOrganizationSearch}}</view>
     <view class="copy-actions"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancelShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="primary-btn ui-motion-button" disabled="{{busy || !targetCount}}" bindtap="share" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.confirmShare}}</button></view>
-  </view>
+    </view>
+  </block>
   <block wx:elif="{{tabs.length}}">
     <view class="permission-card copy-stack">
-      <view class="copy-muted">{{text.tabHelp[tab]}}</view>
       <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" size-role="row-leading" /><input class="ui-list-filter-input" value="{{query}}" disabled="{{busy || loading}}" bindinput="search" placeholder="{{tab === 'source' ? batchText.searchSource : batchText.searchBatches}}" /></view>
-      <block wx:if="{{tab === 'source'}}"><view class="copy-toolbar"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading || !ready || next}}" bindtap="selectVisible" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.selectVisible}}</button><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="clearSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.clearSelection}}</button><button class="secondary-btn ui-motion-button {{selectedOnly ? 'copy-filter-selected' : ''}}" disabled="{{busy || loading}}" aria-pressed="{{selectedOnly}}" bindtap="toggleSelectedOnly" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.selectedOnly}}</button></view><view class="copy-toolbar"><text class="copy-muted copy-grow">{{selectedText}}</text><button class="primary-btn ui-motion-button" disabled="{{busy || loading || !selectedCount}}" bindtap="startShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.shareSelected}}</button></view><view class="copy-muted">{{batchText.selectionHelp}}</view></block>
+      <block wx:if="{{tab === 'source'}}">
+        <view class="copy-toolbar copy-selection-toolbar">
+          <button class="{{allVisibleSelected ? 'secondary-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy || loading || !ready || next || !groups.length}}" data-clear="{{allVisibleSelected}}" bindtap="selectVisible" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{allVisibleSelected ? batchText.clearVisible : batchText.selectVisible}}</button>
+          <button class="secondary-btn ui-motion-button" disabled="{{busy || loading || !selectedCount}}" bindtap="clearSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.clearSelection}}</button>
+          <button class="secondary-btn ui-motion-button {{selectedOnly ? 'copy-filter-selected' : ''}}" disabled="{{busy || loading}}" aria-pressed="{{selectedOnly}}" bindtap="toggleSelectedOnly" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.selectedOnly}}</button>
+        </view>
+        <view wx:if="{{query || selectedOnly}}" class="copy-muted">{{batchText.visibleSelectionHelp}}</view>
+        <view class="copy-toolbar"><text class="copy-muted copy-grow">{{selectedText}}</text><button class="primary-btn ui-motion-button" disabled="{{busy || loading || !selectedCount}}" bindtap="startShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.shareSelected}}</button></view>
+      </block>
       <picker wx:else class="ui-field-control-host" range="{{statuses}}" range-key="name" value="{{statusIndex}}" disabled="{{busy || loading}}" bindchange="changeStatus"><view class="picker-display ui-field-control"><text>{{statuses[statusIndex].name}}</text><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view></picker>
     </view>
     <block wx:if="{{tab === 'source'}}">
       <view wx:if="{{ready && !loading && !groups.length}}" class="permission-empty">{{query || selectedOnly ? batchText.emptySourceSearch : text.emptyByTab.source}}</view>
       <view wx:for="{{groups}}" wx:for-item="group" wx:key="id" class="permission-card copy-stack">
-        <view class="permission-section-head"><view class="copy-grow"><view class="permission-section-title">{{group.name}}</view><view class="copy-muted">{{group.countText}}</view></view><button class="secondary-btn ui-motion-button" disabled="{{busy || loading || next}}" data-kind="{{group.id}}" data-clear="{{group.allSelected}}" bindtap="selectVisible" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{group.allSelected ? batchText.clearGroup : batchText.selectGroup}}</button></view>
+        <view class="permission-section-head"><view class="copy-grow"><view class="permission-section-title">{{group.name}}</view><view class="copy-muted">{{group.countText}}</view></view><button class="{{group.allSelected ? 'secondary-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy || loading || next}}" data-kind="{{group.id}}" data-clear="{{group.allSelected}}" bindtap="selectVisible" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{group.allSelected ? batchText.clearGroup : batchText.selectGroup}}</button></view>
         <view class="copy-selection-grid"><view wx:for="{{group.items}}" wx:key="key" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" role="checkbox" aria-checked="{{item.selected}}" data-key="{{item.key}}" catchtap="toggleItem" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="copy-summary-title">{{item.name}}</view><view wx:if="{{item.venueName}}" class="copy-muted">{{item.venueName}}</view><view class="card-actions"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" data-key="{{item.key}}" catchtap="startShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{batchText.shareSingle}}</button></view></view></view>
       </view>
     </block>
@@ -82,13 +69,37 @@
       <view wx:if="{{ready && !loading && !items.length}}" class="permission-empty">{{query || status ? batchText.emptySearch : text.emptyByTab[tab]}}</view>
       <view wx:for="{{items}}" wx:for-index="batchIndex" wx:key="id" class="permission-card copy-stack">
         <view class="copy-batch-heading ui-motion-card" role="button" aria-expanded="{{item.expanded}}" data-id="{{item.id}}" data-legacy="{{item.legacy}}" bindtap="toggleBatch" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="copy-grow"><view class="permission-section-title">{{item.sourceOrganizationName || batchText.title}}</view><view class="copy-meta"><text>{{item.countText}}</text><text>{{item.createdAtText}}</text></view></view><view class="authorization-chip">{{item.stateText}}</view><ui-icon name="chevron-right" tone="muted" size-role="row-leading" /></view>
-        <view wx:if="{{item.legacy}}" class="copy-muted">{{batchText.legacyNotice}}</view>
-        <view class="copy-toolbar"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" data-id="{{item.id}}" data-legacy="{{item.legacy}}" bindtap="toggleBatch" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{item.expanded ? batchText.collapse : batchText.expand}}</button><button wx:if="{{tab === 'incoming' && item.state === 'available'}}" class="primary-btn ui-motion-button" disabled="{{busy || !ready}}" data-index="{{batchIndex}}" bindtap="receive" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.receive}}</button><button wx:if="{{tab === 'drafts'}}" class="primary-btn ui-motion-button" disabled="{{busy || !ready}}" data-index="{{batchIndex}}" bindtap="openDraft" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.open}}</button><button wx:if="{{tab === 'outgoing' && item.enabled}}" class="danger-btn ui-motion-button" disabled="{{busy || !ready}}" data-index="{{batchIndex}}" bindtap="revoke" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.revoke}}</button></view>
-        <view wx:if="{{item.expanded}}" class="copy-stack copy-batch-content"><view wx:for="{{item.items}}" wx:for-item="config" wx:key="id" class="copy-stack copy-batch-item"><view class="copy-summary-row"><view class="copy-summary-title">{{config.name}}</view><text class="copy-muted">{{config.kindName}}</text></view><template is="configurationPreview" data="{{preview: config.preview}}" /></view><block wx:if="{{tab === 'outgoing'}}"><view class="copy-summary-title">{{batchText.recipients}}</view><view wx:for="{{item.targetOrganizations}}" wx:for-item="org" wx:key="id" class="copy-summary-row"><text>{{org.name}}</text><text class="copy-muted">{{org.stateText}}</text></view></block></view>
+        <view class="copy-toolbar"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" data-id="{{item.id}}" data-legacy="{{item.legacy}}" bindtap="toggleBatch" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{item.expanded ? batchText.collapse : batchText.expand}}</button><button wx:if="{{tab === 'incoming' && (item.state === 'available' || item.state === 'draft') && item.enabled}}" class="primary-btn ui-motion-button" disabled="{{busy || !ready}}" data-index="{{batchIndex}}" bindtap="receive" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.receive}}</button><button wx:if="{{tab === 'outgoing' && item.enabled}}" class="danger-btn ui-motion-button" disabled="{{busy || !ready}}" data-index="{{batchIndex}}" bindtap="revoke" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.revoke}}</button></view>
+        <view wx:if="{{item.expanded}}" class="copy-stack copy-batch-content">
+          <view class="copy-stack"><view class="copy-summary-title">{{batchText.configurations}}</view><configuration-tree items="{{item.items}}" disabled="{{busy || loading}}" data-batch-index="{{batchIndex}}" bind:edit="editCopy" /></view>
+          <view wx:if="{{tab === 'outgoing'}}" class="copy-stack copy-recipient-section"><view class="copy-summary-title">{{batchText.recipients}}</view><view class="copy-record-list"><view wx:for="{{item.targetOrganizations}}" wx:for-item="org" wx:key="id" class="copy-record"><view class="copy-summary-title">{{org.name}}</view><view class="authorization-chip">{{org.stateText}}</view></view></view></view>
+        </view>
       </view>
     </block>
     <view wx:if="{{next}}" class="permission-card"><button class="secondary-btn ui-motion-button" disabled="{{loading || busy || !ready}}" bindtap="more" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.more}}</button></view>
   </block>
 </view>
+<viewport-portal wx:if="{{confirmation}}">
+  <view class="ui-overlay copy-confirmation">
+    <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
+    <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid">
+      <view class="ui-dialog-header"><view class="ui-dialog-title">{{confirmationText}}</view></view>
+      <scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{true}}">
+        <view class="ui-dialog-scroll-content">
+          <view class="ui-dialog-section copy-stack">
+            <view class="copy-summary-row"><view class="copy-summary-title">{{batchText.configurations}}</view><text class="copy-muted">{{confirmation.countText}}</text></view>
+            <view class="copy-record-list"><view wx:for="{{confirmation.items}}" wx:key="key" class="copy-record"><view class="copy-summary-title">{{item.name}}</view><view class="authorization-chip">{{item.kindName}}</view></view></view>
+          </view>
+          <view class="ui-dialog-section copy-stack">
+            <view class="copy-summary-row"><view class="copy-summary-title">{{batchText.recipients}}</view><text class="copy-muted">{{confirmation.organizationCountText}}</text></view>
+            <view class="copy-record-list"><view wx:for="{{confirmation.organizations}}" wx:key="id" class="copy-record"><view class="copy-summary-title">{{item.name}}</view><view wx:if="{{item.stateText}}" class="authorization-chip">{{item.stateText}}</view></view></view>
+          </view>
+          <view wx:if="{{confirmationDanger}}" class="ui-dialog-summary">{{batchText.revokeNotice}}</view>
+        </view>
+      </scroll-view>
+      <view class="ui-dialog-footer"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancelConfirmation" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="{{confirmationDanger ? 'danger-btn' : 'primary-btn'}} ui-motion-button" loading="{{busy}}" disabled="{{busy}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{confirmationText}}</button></view>
+    </view>
+  </view>
+</viewport-portal>
 <personnel-picker visible="{{!!picker}}" title="{{picker.title}}" options="{{pickerOptions}}" value="{{pickerValue}}" selection-level="{{picker.level}}" multiple="{{false}}" bind:confirm="confirmPicker" bind:cancel="closePicker" />
 <app-toast />

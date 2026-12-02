@@ -78,6 +78,9 @@ function handler(work) {
       if (error.code === 'authorization_special_capabilities') {
         return res.status(409).json({ status: error.code, blockedCapabilityKeys: error.blockedCapabilityKeys });
       }
+      if (error.code === 'config_copy_duplicate' && error.copyItem) {
+        return res.status(409).json({ status: error.code, message: copy.copyDuplicate, copyItem: error.copyItem });
+      }
       const expected = ERRORS[error.code];
       if (expected) return res.status(expected[0]).json({ status: error.code, message: copy[expected[1]] });
       if (req.logger) req.logger.error('Authorization operation failed', { code: error.code || 'unexpected_error' });
@@ -126,6 +129,8 @@ router.post('/receiveOrganizationConfigurationBatch', handler((body, reference) 
 router.post('/revokeOrganizationConfigurationBatch', handler((body, reference) => configCopy.revokeBatch(body, reference)));
 router.post('/getOrganizationConfigurationBatch', handler((body, reference) => configCopy.batchDetail(body, reference)));
 router.post('/getOrganizationConfigurationBatchCandidates', handler((body, reference) => configCopy.batchCandidates(body, reference)));
+router.post('/prepareOrganizationConfigurationBatch', handler((body, reference) => configCopy.prepareBatch(body, reference)));
+router.post('/copyOrganizationConfigurationBatch', handler((body, reference) => configCopy.copyBatch(body, reference)));
 router.post('/previewOrganizationConfigurationBatch', handler((body, reference) => configCopy.previewBatch(body, reference)));
 router.post('/applyOrganizationConfigurationBatch', handler((body, reference) => configCopy.applyBatch(body, reference)));
 router.post('/enableOrganizationConfigurationBatchItem', handler((body, reference) => configCopy.enableBatchItem(body, reference)));

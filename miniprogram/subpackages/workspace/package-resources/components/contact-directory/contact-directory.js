@@ -176,7 +176,7 @@ Component({
     refreshEditor: function() {
       const draft = this.data.draft, metadata = this._metadata;
       if (!draft || !metadata) return;
-      const peopleById = new Map(this.data.people.map(person => [person.personId, person.name]));
+      const peopleIds = new Set((metadata.people || []).map(person => person.personId));
       const departments = new Map(metadata.departments.map(item => [item.id, item.name]));
       const summaries = view.ruleSections(draft, metadata, copy, relations);
       const sections = ['audience', 'targets'].map(key => ({ key, title: copy[key], help: copy[key + 'Help'], typeLabel: copy[key + 'Type'], addLabel: key === 'audience' ? copy.addAudience : copy.addTargets, removeLabel: key === 'audience' ? copy.removeAudience : copy.removeTargets, chooseLabel: key === 'audience' ? copy.chooseAudience : copy.chooseTargets, clauses: draft[key].map((clause, index) => ({
@@ -188,7 +188,8 @@ Component({
         index, type: clause.type, typeIndex: ['people', 'scope', 'self'].indexOf(clause.type),
         labels: key === 'targets' ? [copy.targetsPeople, copy.targetsScope, copy.self] : [copy.audiencePeople, copy.audienceScope],
         selectedText: copy.selected.replace('{count}', String((clause.personIds || []).length)),
-        names: (clause.personIds || []).map(id => peopleById.get(id) || copy.unnamed).join('、'),
+        selectedPeople: view.selectedPeopleRows(clause.personIds, metadata.people, copy.staleReferences),
+        missingPeople: (clause.personIds || []).some(id => !peopleIds.has(id)),
         dimensions: dimensions.map(dimension => Object.assign({}, dimension, {
           filterKey: key + '-' + index + '-' + dimension.key,
           expanded: Boolean(this.data.expandedFilters[key + '-' + index + '-' + dimension.key]),

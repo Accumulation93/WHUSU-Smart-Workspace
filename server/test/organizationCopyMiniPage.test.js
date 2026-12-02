@@ -10,13 +10,14 @@ function harness(api) {
   const file = path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.js');
   const localRequire = createRequire(file);
   let definition, epoch = 0;
+  const scrolls = [];
   const versions = new Map();
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
-    Page(value) { definition = value; }, wx: { pageScrollTo() {} },
+    Page(value) { definition = value; }, wx: { pageScrollTo(value) { scrolls.push(value); } },
     require(name) {
       if (name.endsWith('/utils/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => ({ mode: 'enforced',
         grantedCapabilities: ['venue.purposes.share', 'venue.purposes.receive', 'venue.activityRules.share', 'venue.activityRules.receive'] }) };
-      if (name.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, showShortToast() {} };
+      if (name.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, showShortToast() {}, createLocalError: message => new Error(message), createResultError: result => Object.assign(new Error(result.status), { code: result.status }) };
       if (name.endsWith('/utils/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 88 }) };
       if (name.endsWith('/utils/orgSession')) return {
         consume: () => ({ snapshot: { role: 'admin' } }), getSnapshot: () => epoch, isCurrent: value => value === epoch,
@@ -27,7 +28,7 @@ function harness(api) {
       return localRequire(name);
     }
   }, { filename: file });
-  const page = Object.assign({}, definition, { data: JSON.parse(JSON.stringify(definition.data)), setData(values) {
+  const page = Object.assign({}, definition, { scrolls, data: JSON.parse(JSON.stringify(definition.data)), setData(values) {
     for (const [key, value] of Object.entries(values)) {
       const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.'); let target = this.data;
       for (const part of parts.slice(0, -1)) target = target[part];
@@ -61,7 +62,7 @@ test('来源分页完整读尽，跨组全选和搜索保留选择，多组织�
   page.search({ detail: { value: 'Meeting' } }); assert.equal(page.data.groups.length, 1); assert.equal(page.data.selectedCount, 2);
   page.startShare(tap({})); assert.equal(page.data.shareItems.length, 2);
   page.selectOrganizations(tap({})); assert.equal(page.data.targetCount, 2);
-  page.share(); assert.ok(page.data.confirmation.includes('Target A')); assert.ok(page.data.confirmation.includes('Office'));
+  page.share(); assert.equal(page.data.confirmation.organizations[0].name, 'Target A'); assert.equal(page.data.confirmation.items[1].name, 'Office');
   assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
   await page.confirm();
   const writes = calls.filter(call => call.name === 'shareOrganizationConfigurationBatch');
@@ -76,6 +77,50 @@ test('单项快捷分享不覆盖多选草稿，取消后选择仍然保留', as
   page.cancelShare(); assert.equal(page.data.selectedCount, 2); assert.equal(page.data.sharing, false);
 });
 
+test('分享确认保留背景和滚动，取消不写入且提交对象与展示内容均被冻结', async () => {
+  const calls = [];
+  const page = harness(async ({ name, data }) => {
+    calls.push({ name, data: clone(data) });
+    return { status: 'success', items: [source('one', 'venue.purposes', 'Meeting')], organizations: [{ id: 'target', name: 'Target' }] };
+  });
+  await page.load(); page.selectVisible(tap({})); page.startShare(tap({})); page.selectOrganizations(tap({}));
+  const scrollCount = page.scrolls.length;
+  page.share();
+  assert.equal(page.scrolls.length, scrollCount); assert.equal(page.data.sharing, true);
+  assert.equal(page.data.selectedCount, 1); assert.equal(page.data.targetCount, 1);
+  page.data.shareItems[0].name = 'Changed'; page.data.organizations[0].name = 'Changed';
+  assert.equal(page.data.confirmation.items[0].name, 'Meeting'); assert.equal(page.data.confirmation.organizations[0].name, 'Target');
+  page.cancelConfirmation();
+  assert.equal(page.data.confirmation, null); assert.equal(page.data.sharing, true); assert.equal(page.data.targetCount, 1);
+  assert.equal(calls.filter(call => call.name !== 'getOrganizationConfigurationBatchWorkspace').length, 0);
+});
+
+test('撤销确认展示该批配置与接收组织，取消不跳页且不发送请求', async () => {
+  const calls = [];
+  const page = harness(async ({ name }) => {
+    calls.push(name); return { status: 'success', items: [{ ...incoming(), targetOrganizations: [{ id: 'target', name: 'Target', state: 'applied' }] }] };
+  });
+  page.setData({ tab: 'outgoing' }); await page.load(); page.revoke(event(0));
+  assert.equal(page.data.confirmationDanger, true); assert.equal(page.data.confirmation.items.length, 2);
+  assert.equal(page.data.confirmation.organizations[0].name, 'Target'); assert.equal(page.data.items.length, 1);
+  assert.equal(page.scrolls.length, 0); page.cancelConfirmation();
+  assert.equal(page.data.tab, 'outgoing'); assert.equal(page.data.items.length, 1);
+  assert.deepEqual(calls, ['getOrganizationConfigurationBatchWorkspace']);
+});
+
+test('全选切换只影响当前结果，清空已选移除筛选外配置和组织', async () => {
+  const page = harness(async () => ({ status: 'success', items: [source('one', 'venue.purposes', 'One'), source('two', 'venue.purposes', 'Two')], organizations: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }] }));
+  await page.load(); page.selectVisible(tap({})); assert.equal(page.data.allVisibleSelected, true);
+  page.search({ detail: { value: 'One' } }); page.selectVisible(tap({ clear: page.data.allVisibleSelected }));
+  assert.equal(page.data.selectedCount, 1); assert.equal(page.data.allVisibleSelected, false);
+  page.clearSelection(); assert.equal(page.data.selectedCount, 0);
+  page.search({ detail: { value: '' } }); page.startShare(tap({ key: 'venue.purposes:one' }));
+  page.selectOrganizations(tap({})); assert.equal(page.data.allOrganizationsSelected, true);
+  page.searchOrganizations({ detail: { value: 'Alpha' } }); page.selectOrganizations(tap({ clear: page.data.allOrganizationsSelected }));
+  assert.equal(page.data.targetCount, 1); assert.equal(page.data.allOrganizationsSelected, false);
+  page.clearOrganizations(); assert.equal(page.data.targetCount, 0);
+});
+
 test('接收搜索命中单项仍保留全批，展开不按配置类型拆分', async () => {
   const page = harness(async () => ({ status: 'success', items: [incoming()] }));
   page.setData({ tab: 'incoming' }); await page.load(); page.search({ detail: { value: 'Office' } });
@@ -84,36 +129,95 @@ test('接收搜索命中单项仍保留全批，展开不按配置类型拆分',
   assert.equal(page.data.items[0].items[0].name, 'Meeting');
 });
 
-test('接收重试复用请求号，全批预览与确认后一次复制并回读全部状态', async () => {
-  const calls = []; let failReceive = true, state = 'draft';
+test('批次内容先展示类别，再逐项展开详情，管理入口保留原始配置索引', () => {
+  const file = path.resolve(__dirname, '../../miniprogram/subpackages/org/components/configuration-tree/configuration-tree.js');
+  const localRequire = createRequire(file);
+  let definition;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Component(value) { definition = value; }, require: localRequire }, { filename: file });
+  const events = [];
+  const component = Object.assign({}, definition.methods, {
+    data: { groups: [], disabled: false },
+    setData(values) {
+      for (const [key, value] of Object.entries(values)) {
+        const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.'); let target = this.data;
+        for (const part of parts.slice(0, -1)) target = target[part];
+        target[parts.at(-1)] = value;
+      }
+    },
+    triggerEvent(name, detail) { events.push({ name, detail }); }
+  });
+  const items = [source('one', 'venue.purposes', 'One'), source('two', 'hr.departments', 'Two'), source('three', 'venue.purposes', 'Three')].map(item => ({ ...item, kindName: item.kind }));
+  definition.observers.items.call(component, items);
+  assert.equal(component.data.groups.length, 2);
+  assert.equal(component.data.groups.every(group => !group.expanded && group.items.every(item => !item.expanded)), true);
+  component.toggleCategory(tap({ groupIndex: 0 }));
+  assert.equal(component.data.groups[0].expanded, true); assert.equal(component.data.groups[1].expanded, false);
+  assert.equal(component.data.groups[0].items.every(item => !item.expanded), true);
+  component.toggleConfiguration(tap({ groupIndex: 0, index: 1 }));
+  assert.equal(component.data.groups[0].items[1].expanded, true); assert.equal(component.data.groups[0].items[0].expanded, false);
+  component.edit(tap({ itemIndex: component.data.groups[0].items[1].itemIndex }));
+  assert.equal(events[0].name, 'edit'); assert.equal(events[0].detail.itemIndex, 2);
+  component.data.disabled = true; component.toggleConfiguration(tap({ groupIndex: 0, index: 1 })); component.edit(tap({ itemIndex: 2 }));
+  assert.equal(component.data.groups[0].items[1].expanded, true); assert.equal(events.length, 1);
+});
+
+test('分享与撤销使用同一标准弹窗，背景页面不被确认条件替换', () => {
+  const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
+  assert.ok(template.includes('<viewport-portal wx:if="{{confirmation}}">'));
+  assert.ok(template.includes('picker || confirmation'));
+  assert.ok(template.includes('ui-dialog-shell--grid'));
+  assert.ok(template.includes('ui-dialog-scroll--natural'));
+  assert.ok(template.includes('confirmation.items')); assert.ok(template.includes('confirmation.organizations'));
+  assert.ok(!template.includes('<view wx:if="{{confirmation}}" class="permission-card'));
+  assert.ok(template.includes('<configuration-tree items="{{item.items}}"'));
+});
+
+function prepared(batch = incoming(), candidates = () => ({ references: [], choices: {} }), mappings = () => ({})) {
+  return { status: 'success', batch: { ...batch, shareAvailable: batch.enabled },
+    editors: batch.items.map(item => ({ itemId: item.id, candidates: candidates(item), references: mappings(item) })) };
+}
+
+test('没有缺项时一次点击整批复制，只发一个写请求并返回接收列表', async () => {
+  const calls = []; let applied = false;
+  const page = harness(async ({ name, data }) => {
+    calls.push({ name, data: clone(data) });
+    if (name === 'getOrganizationConfigurationBatchWorkspace') return { status: 'success', items: [{ ...incoming(), state: applied ? 'applied' : 'available' }] };
+    if (name === 'prepareOrganizationConfigurationBatch') return prepared();
+    if (name === 'copyOrganizationConfigurationBatch') { applied = true; return { status: 'success', id: 'batch-a' }; }
+    throw new Error(name);
+  });
+  page.setData({ tab: 'incoming' }); await page.load(); await page.receive(event(0));
+  const writes = calls.filter(call => call.name === 'copyOrganizationConfigurationBatch');
+  assert.equal(writes.length, 1); assert.equal(writes[0].data.items.length, 2);
+  assert.equal(page.data.tab, 'incoming'); assert.equal(page.data.items[0].state, 'applied');
+  assert.equal(page.data.batchDraft, null); assert.equal(page.data.confirmation, null);
+  assert.deepEqual(Array.from(page.data.tabs), ['source', 'incoming', 'outgoing']);
+});
+
+test('同批自动关联不显示核对，只有目标场地缺项需要一次选择', async () => {
+  const calls = [];
   const page = harness(async ({ name, data }) => {
     calls.push({ name, data: clone(data) });
     if (name === 'getOrganizationConfigurationBatchWorkspace') return { status: 'success', items: [incoming()] };
-    if (name === 'receiveOrganizationConfigurationBatch') { if (failReceive) { failReceive = false; throw new Error('network'); } return { status: 'success', id: 'batch-a' }; }
-    if (name === 'getOrganizationConfigurationBatch') return { ...incoming(), status: 'success', state, shareAvailable: true };
-    if (name === 'getOrganizationConfigurationBatchCandidates') return { status: 'success', references: data.itemId === 'one' ? [{ token: 'venueId', kind: 'venue', label: 'Source venue' }] : [], choices: { venue: [{ id: 'target', name: 'Target venue' }] } };
-    if (name === 'previewOrganizationConfigurationBatch') return { status: 'success', previewToken: 'preview-a', canApply: true, identityPreviews: [] };
-    if (name === 'applyOrganizationConfigurationBatch') { state = 'applied'; return { status: 'success', id: 'batch-a' }; }
+    if (name === 'prepareOrganizationConfigurationBatch') return prepared(incoming(), item => item.id === 'one'
+      ? { references: [{ token: 'venueId', kind: 'venue', label: 'Venue' }], choices: { venue: [{ id: 'target', name: 'Target' }] } }
+      : { references: [{ token: 'departmentId', kind: 'department', label: 'Department' }], choices: { department: [{ id: 'batch:one', name: 'Department' }] } }, item => item.id === 'two' ? { departmentId: 'batch:one' } : {});
+    if (name === 'copyOrganizationConfigurationBatch') return { status: 'success', id: 'batch-a' };
     throw new Error(name);
   });
-  page.setData({ tab: 'incoming' }); await page.load(); page.receive(event(0)); await tick();
-  assert.equal(page.data.busy, false); assert.equal(page.data.notice, 'network');
-  page.receive(event(0)); await tick();
-  const receives = calls.filter(call => call.name === 'receiveOrganizationConfigurationBatch'); assert.equal(receives[0].data.requestId, receives[1].data.requestId);
-  assert.equal(page.data.complete, false);
+  page.setData({ tab: 'incoming' }); await page.load(); await page.receive(event(0));
+  assert.equal(calls.filter(call => call.name === 'copyOrganizationConfigurationBatch').length, 0);
+  assert.equal(page.data.detailItems[0].hasMissingReferences, true); assert.equal(page.data.detailItems[1].hasMissingReferences, false);
   page.chooseReference({ ...tap({ itemIndex: 0, index: 0 }), detail: { value: 0 } });
-  assert.equal(page.data.complete, true); await page.applyDraft(); assert.equal(page.data.previewReady, true);
-  await page.applyDraft(); assert.ok(page.data.confirmation.includes('Source venue → Target venue'));
-  assert.equal(calls.filter(call => call.name === 'applyOrganizationConfigurationBatch').length, 0);
-  page.cancelConfirmation(); await page.applyDraft(); await page.confirm();
-  const applied = calls.find(call => call.name === 'applyOrganizationConfigurationBatch');
-  assert.deepEqual(applied.data.items, [{ itemId: 'one', references: { venueId: 'target' } }, { itemId: 'two', references: {} }]);
-  assert.equal(applied.data.previewToken, 'preview-a'); assert.equal(page.data.batchDraft.state, 'applied'); assert.equal(page.data.busy, false);
+  assert.equal(page.data.complete, true); await page.applyDraft();
+  const writes = calls.filter(call => call.name === 'copyOrganizationConfigurationBatch');
+  assert.equal(writes.length, 1); assert.deepEqual(writes[0].data.items, [{ itemId: 'one', references: { venueId: 'target' } }, { itemId: 'two', references: { departmentId: 'batch:one' } }]);
+  assert.equal(page.data.confirmation, null);
 });
 
 test('隐藏页面使旧写入回调失效，不能恢复资料或解除新操作锁', async () => {
   let release; const waiting = new Promise(resolve => { release = resolve; }); const page = harness(async () => waiting);
-  page.prepare('share', 'shareOrganizationConfigurationBatch', { items: [] }, 'Confirm'); const pending = page.confirm();
+  page.prepare('share', 'shareOrganizationConfigurationBatch', { items: [] }, { items: [], organizations: [] }); const pending = page.confirm();
   page.onHide(); page._active = true; page.setData({ busy: true }); release({ status: 'success' }); await pending;
   assert.equal(page.data.busy, true); assert.equal(page.data.batchDraft, null); assert.equal(page.data.items.length, 0);
 });
@@ -134,87 +238,59 @@ test('分享结果未知时解除确认，重试只读取分享记录并保留�
   assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 1);
 });
 
-test('接收结果未知时刷新已接收列表，不重发整批接收', async () => {
+test('复制结果未知时只读刷新接收列表，不重发写入', async () => {
   const calls = [];
   const page = harness(async ({ name, data }) => {
     calls.push({ name, data: clone(data) });
-    if (name === 'receiveOrganizationConfigurationBatch') throw new Error('network');
-    return { status: 'success', items: [{ ...incoming(), state: data.tab === 'drafts' ? 'draft' : 'available' }] };
+    if (name === 'prepareOrganizationConfigurationBatch') return prepared();
+    if (name === 'copyOrganizationConfigurationBatch') throw new Error('network');
+    return { status: 'success', items: [incoming()] };
   });
-  page.setData({ tab: 'incoming' }); await page.load(); page.receive(event(0)); await tick(); await page.retry();
-  assert.equal(page.data.tab, 'drafts'); assert.equal(page.data.items[0].state, 'draft');
-  assert.equal(calls.filter(call => call.name === 'receiveOrganizationConfigurationBatch').length, 1);
-});
-
-test('旧身份性质候选区分同批来源，撤销详情不能提示已经独立复制', async () => {
-  const batch = { ...incoming(), state: 'draft', shareAvailable: true, items: [{ id: 'identity', kind: 'hr.identities', payload: { name: 'Member', natureReferences: [] } }] };
-  const page = harness(async ({ name }) => name === 'getOrganizationConfigurationBatch' ? { ...batch, status: 'success' } : {
-    status: 'success', choices: { nature: [{ id: 'local', name: 'Nature' }, { id: 'batch:nature', name: 'Nature' }] }
-  });
-  await page.openDraft({ id: batch.id });
-  const options = page.data.detailItems[0].legacyNatureOptions;
-  assert.equal(options[0].name, 'Nature'); assert.equal(options[1].name, page.data.batchText.batchReference + ' · Nature');
-  batch.state = 'revoked'; batch.shareAvailable = false; await page.openDraft({ id: batch.id });
-  assert.equal(page.data.batchDraft.state, 'revoked'); assert.equal(page.data.detailItems[0].legacyNatureOptions.length, 0);
-  const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
-  assert.ok(template.includes('wx:if="{{!batchDraft.shareAvailable && batchDraft.state !== \'applied\'}}"'));
+  page.setData({ tab: 'incoming' }); await page.load(); await page.receive(event(0));
+  assert.equal(page.data.notice, 'network'); await page.applyDraft(); await page.retry();
+  assert.equal(page.data.tab, 'incoming'); assert.equal(page.data.batchDraft, null);
+  assert.equal(calls.filter(call => call.name === 'copyOrganizationConfigurationBatch').length, 1);
 });
 
 test('人员与岗位沿用共享选择器，确认清空立即使整批不可提交', async () => {
-  const page = harness(async ({ name }) => name === 'getOrganizationConfigurationBatch' ? { ...incoming(), status: 'success', state: 'draft', shareAvailable: true } : {
-    status: 'success', references: [{ token: 'person', kind: 'person', label: 'Member' }], people: [{ id: 'person-a', personId: 'person-a', name: 'Member' }], choices: {} });
+  const page = harness(async () => prepared(incoming(), () => ({ references: [{ token: 'person', kind: 'person', label: 'Member' }], people: [{ id: 'person-a', personId: 'person-a', name: 'Member' }], choices: {} })));
   await page.openDraft({ id: 'batch-a' });
   page.openPicker(tap({ itemIndex: 0, index: 0 })); assert.equal(page.data.picker.level, 'person'); page.confirmPicker({ detail: { keys: ['person-a'] } });
   page.openPicker(tap({ itemIndex: 1, index: 0 })); page.confirmPicker({ detail: { keys: ['person-a'] } }); assert.equal(page.data.complete, true);
-  page.openPicker(tap({ itemIndex: 0, index: 0 })); assert.equal(page.data.pickerValue.length, 1); page.confirmPicker({ detail: { keys: [] } }); assert.equal(page.data.complete, false);
-  const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
-  assert.ok(template.includes('selection-level="{{picker.level}}"'));
+  page.openPicker(tap({ itemIndex: 0, index: 0 })); page.confirmPicker({ detail: { keys: [] } }); assert.equal(page.data.complete, false);
 });
 
-test('整批复制后启用单项须确认目标，取消不写入并回读启用状态', async () => {
-  const writes = []; let enabled = false;
-  const page = harness(async ({ name, data }) => {
-    if (name === 'getOrganizationConfigurationBatch') return { ...incoming(), status: 'success', state: 'applied', items: [{ id: 'rule-a', kind: 'venue.openRules', payload: { name: 'Source' }, activation: { enabled, revision: 'a'.repeat(64), shared: true, venueName: 'Target venue', payload: { name: 'Current copy', cycleType: 'daily', cycleValues: [], timeStart: '08:00', timeEnd: '22:00' } } }] };
-    if (name === 'enableOrganizationConfigurationBatchItem') { writes.push(clone(data)); enabled = true; return { status: 'success', id: 'batch-a' }; } throw new Error(name);
-  });
-  await page.openDraft({ id: 'batch-a' }); page.enableCopy(tap({ itemIndex: 0 })); assert.match(page.data.confirmation, /Target venue/); assert.match(page.data.confirmation, /Current copy/);
-  page.cancelConfirmation(); assert.equal(writes.length, 0); page.enableCopy(tap({ itemIndex: 0 })); await page.confirm();
-  assert.deepEqual(writes, [{ id: 'batch-a', itemId: 'rule-a', legacy: false, revision: 'a'.repeat(64) }]); assert.equal(page.data.detailItems[0].activation.enabled, true);
-  page.enableCopy(tap({ itemIndex: 0 })); assert.equal(page.data.confirmation, null);
+test('性质是否必填遵循后端准备结果，前端不猜测空集合含义', async () => {
+  let missing = false;
+  const page = harness(async () => prepared({ ...incoming(), items: [{ id: 'identity', kind: 'hr.identities', payload: { name: 'Member', natureReferences: [] } }] },
+    () => ({ requiresNatureSelection: missing, choices: { nature: [{ id: 'nature', name: 'Nature' }] } }), () => ({ natureIds: [], natureMapping: {} })));
+  await page.openDraft({ id: 'batch-a' }); assert.equal(page.data.complete, true); assert.equal(page.data.detailItems[0].hasMissingReferences, false);
+  missing = true; await page.openDraft({ id: 'batch-a' }); assert.equal(page.data.complete, false);
+  page.toggleLegacyNature(tap({ itemIndex: 0, id: 'nature' })); assert.equal(page.data.complete, true);
 });
 
-test('批次缺少任一候选加载结果时不能把部分内容当作准备完成', async () => {
-  const page = harness(async ({ name, data }) => {
-    if (name === 'getOrganizationConfigurationBatch') return { ...incoming(), status: 'success', state: 'draft', shareAvailable: true };
-    if (data.itemId === 'two') throw new Error('candidates unavailable'); return { status: 'success', references: [], choices: {} };
-  });
-  await page.openDraft({ id: 'batch-a' }); assert.equal(page.data.detailReady, false); assert.equal(page.data.complete, false); assert.match(page.data.notice, /candidates unavailable/);
+test('候选准备不完整时阻止整批复制', async () => {
+  const page = harness(async () => ({ status: 'success', batch: { ...incoming(), shareAvailable: true }, editors: [] }));
+  await page.openDraft({ id: 'batch-a' }); assert.equal(page.data.detailReady, false); assert.equal(page.data.complete, false);
   await page.applyDraft(); assert.equal(page.data.confirmation, null);
 });
-test('预览失败后刷新保留仍有效映射，失效候选清空并阻止整批提交', async () => {
-  let candidateValid = true;
-  const page = harness(async ({ name }) => {
-    if (name === 'getOrganizationConfigurationBatch') return { ...incoming(), status: 'success', state: 'draft', shareAvailable: true };
-    if (name === 'getOrganizationConfigurationBatchCandidates') return { status: 'success', references: [{ token: 'departmentId', kind: 'department', label: 'Source' }], choices: { department: candidateValid ? [{ id: 'dep-a', name: 'Target' }] : [] } };
-    if (name === 'previewOrganizationConfigurationBatch') throw new Error('preview rejected');
-    throw new Error(name);
-  });
+
+test('只读刷新保留有效人工选择，失效候选清空并阻止整批提交', async () => {
+  let valid = true;
+  const page = harness(async () => prepared(incoming(), () => ({ references: [{ token: 'departmentId', kind: 'department', label: 'Department' }], choices: { department: valid ? [{ id: 'dep', name: 'Department' }] : [] } })));
   await page.openDraft({ id: 'batch-a' });
   page.chooseReference({ ...tap({ itemIndex: 0, index: 0 }), detail: { value: 0 } });
   page.chooseReference({ ...tap({ itemIndex: 1, index: 0 }), detail: { value: 0 } });
-  await page.applyDraft(); assert.match(page.data.notice, /preview rejected/);
-  await page.retry(); assert.equal(page.data.complete, true); assert.equal(page.applicationItems()[1].references.departmentId, 'dep-a');
-  assert.equal(page.data.previewReady, false);
-  candidateValid = false; await page.retry(); assert.equal(page.data.complete, false); assert.equal(page.applicationItems()[0].references.departmentId, undefined);
+  await page.retry(); assert.equal(page.data.complete, true);
+  valid = false; await page.retry(); assert.equal(page.data.complete, false); assert.equal(page.applicationItems()[0].references.departmentId, undefined);
 });
 
-test('分享记录区分有效分享与接收组织状态，字典副本不提示启用', async () => {
-  const sent = { ...incoming(), targetOrganizations: [{ id: 'org-a', name: 'Target', state: 'applied' }] };
-  const page = harness(async ({ name }) => name === 'getOrganizationConfigurationBatchWorkspace' ? { status: 'success', items: [sent] } : { ...sent, status: 'success', state: 'applied' });
-  page.setData({ tab: 'outgoing' }); await page.load(); assert.equal(page.data.items[0].stateText, '分享中');
-  page.changeStatus({ detail: { value: 1 } }); assert.equal(page.data.items.length, 0);
-  page.changeStatus({ detail: { value: 3 } }); assert.equal(page.data.items.length, 1);
-  await page.openDraft({ id: 'batch-a' }); assert.equal(page.data.needsActivation, false);
+test('接收待复制筛选合并旧草稿且没有独立副本、预览或启用操作', async () => {
+  const page = harness(async () => ({ status: 'success', items: [incoming(), { ...incoming(), id: 'old', state: 'draft' }, { ...incoming(), id: 'done', state: 'applied' }] }));
+  page.setData({ tab: 'incoming' }); await page.load(); page.changeStatus({ detail: { value: 1 } });
+  assert.equal(page.data.items.length, 2); assert.equal(page.data.statuses.length, 4);
+  const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
+  assert.ok(!template.includes('batchText.preview')); assert.ok(!template.includes('bindtap="enableCopy"')); assert.ok(!template.includes("tab === 'drafts'"));
 });
 
 test('超额全选保持完整选择，提前说明上限且不发送任何分享写入', async () => {
@@ -225,4 +301,16 @@ test('超额全选保持完整选择，提前说明上限且不发送任何分�
   });
   await page.load(); page.selectVisible(tap({})); page.startShare(tap({})); assert.equal(page.data.selectedCount, 2); assert.equal(page.data.sharing, false); assert.match(page.data.notice, /1 项/);
   page.startShare(tap({ key: 'venue.purposes:one' })); page.selectOrganizations(tap({})); page.share(); assert.equal(page.data.targetCount, 2); assert.equal(page.data.confirmation, null); assert.match(page.data.notice, /1 个/); assert.equal(writes, 0);
+});
+
+
+test('同名拒绝显示具体配置且保留必要选择，不冒充未知写入', async () => {
+  const page = harness(async ({ name }) => {
+    if (name === 'prepareOrganizationConfigurationBatch') return prepared();
+    if (name === 'copyOrganizationConfigurationBatch') throw Object.assign(new Error('duplicate'), { code: 'config_copy_duplicate', data: { copyItem: { kind: 'venue.purposes', name: 'Meeting' } } });
+    return { status: 'success', items: [incoming()] };
+  });
+  page.setData({ tab: 'incoming' }); await page.load(); await page.receive(event(0));
+  assert.equal(page.data.copyErrorItem.name, 'Meeting'); assert.equal(page._writeRecovery, null);
+  assert.equal(page._batch.items.length, 2); assert.equal(page.data.complete, true);
 });

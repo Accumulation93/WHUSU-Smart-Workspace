@@ -28,6 +28,7 @@ async function run() {
     for (const file of ['20261031160000_unified_authorization.sql', '20261101023000_organization_config_copy.sql',
       '20261110190000_assignment_nature_description.sql', '20261111010000_assignment_nature_initialization.sql',
       '20261111100000_identity_nature_links.sql', '20261111104000_identity_name_exact_key.sql',
+      '20261111101000_business_rule_natures.sql',
       '20261018230000_hr_contact_directory.sql', '20261019210000_unified_calendar.sql',
       '20261101013000_organization_venue_purposes.sql', '20261101100000_venue_purpose_storage_transition.sql',
       '20261124130000_merge_duplicate_authorization_roles.sql',
@@ -213,6 +214,9 @@ async function run() {
     await Promise.all([copy.receiveBatch({id:concurrentId,version:1,requestId:'concurrent-receive'},ref('outside')),
       copy.receiveBatch({id:concurrentId,version:1,requestId:'concurrent-receive-again'},ref('outside'))]);
     assert.equal((await admin.query('SELECT COUNT(*) n FROM organization_config_batch_recipients WHERE batch_id=? AND state=?',[concurrentId,'draft']))[0][0].n,1);
+    // 两个并发请求谁先持久化并不固定；后续冲突用例必须复用实际保存的请求号。
+    const concurrentReceiveRequestId = (await admin.query('SELECT request_id FROM organization_config_batch_recipients WHERE batch_id=? AND org_id=?', [concurrentId, 'outside']))[0][0].request_id;
+    assert(['concurrent-receive', 'concurrent-receive-again'].includes(concurrentReceiveRequestId));
     checked('并发重复分享与接收只产生同一个批次和草稿');
     for (const org of ['a','b']) {
       await admin.query('INSERT INTO hr_info(id,name,student_id,org_id) VALUES (?,?,?,?)',['hr-'+org,'复制操作人','test-actor',org]);
@@ -239,13 +243,15 @@ async function run() {
     await copy.receiveBatch({id:partialShare.id,version:1,requestId:'partial-received'},ordinary('b'));
     const partialDetail=await copy.batchDetail({id:partialShare.id,tab:'drafts'},ordinary('b'));
     await assert.rejects(copy.previewBatch({id:partialShare.id,version:1,items:partialDetail.items.map(item=>({itemId:item.id,references:{}}))},ordinary('b')),{code:'authorization_forbidden'});
+    await assert.rejects(copy.prepareBatch({id:partialShare.id},ordinary('b')),{code:'authorization_forbidden'});
+    await assert.rejects(copy.copyBatch({id:partialShare.id,version:1,requestId:'direct-partial-deny',items:partialDetail.items.map(item=>({itemId:item.id,references:{}}))},ordinary('b')),{code:'authorization_forbidden'});
     await admin.query("UPDATE authorization_rules SET policy_json=JSON_SET(policy_json,'$.enabled',false) WHERE id='copy-policy-b'");
     await assert.rejects(copy.batchDetail({id:partialShare.id,tab:'drafts'},ordinary('b')),{code:'authorization_forbidden'});
     checked('普通用户逐项分享与创建资格独立复核；部分授权不能整批写入，撤权即拒绝');
     await admin.query("INSERT INTO departments(id,org_id,name,description) VALUES ('dep-3','a','第三部门',''),('dep-4','a','第四部门','')");
     const applyRollbackShare=await copy.shareBatch({requestId:'apply-rollback',items:[await source('hr.departments','dep-3'),await source('hr.departments','dep-4')],targetOrganizationIds:['outside']},ref('a'));
     await copy.receiveBatch({id:applyRollbackShare.id,version:1,requestId:'apply-rollback-receive'},ref('outside'));
-    await assert.rejects(copy.receiveBatch({id:applyRollbackShare.id,version:1,requestId:'concurrent-receive'},ref('outside')),{code:'config_copy_conflict'});
+    await assert.rejects(copy.receiveBatch({id:applyRollbackShare.id,version:1,requestId:concurrentReceiveRequestId},ref('outside')),{code:'config_copy_conflict'});
     const applyRollbackDetail=await copy.batchDetail({id:applyRollbackShare.id,tab:'drafts'},ref('outside'));
     const applyRollbackInput={id:applyRollbackShare.id,version:1,items:applyRollbackDetail.items.map(item=>({itemId:item.id,references:{}}))};
     const applyRollbackPreview=await copy.previewBatch(applyRollbackInput,ref('outside'));
@@ -271,8 +277,8 @@ async function run() {
     }
     const allPageIds=[]; let cursor=''; let pageCount=0;
     do { const page=await copy.batchWorkspace({tab:'incoming',after:cursor},ref('outside')); allPageIds.push(...page.items.map(item=>item.id)); cursor=page.next; pageCount++; } while(cursor);
-    const newPageCount=(await admin.query("SELECT COUNT(*) n FROM organization_config_batch_recipients WHERE org_id='outside' AND state='available'"))[0][0].n;
-    const oldPageCount=(await admin.query("SELECT COUNT(*) n FROM organization_config_shares WHERE target_org_id='outside' AND enabled=1"))[0][0].n;
+    const newPageCount=(await admin.query("SELECT COUNT(*) n FROM organization_config_batch_recipients WHERE org_id='outside'"))[0][0].n;
+    const oldPageCount=(await admin.query("SELECT COUNT(*) n FROM organization_config_shares WHERE target_org_id='outside'"))[0][0].n;
     assert.equal(allPageIds.length,newPageCount+oldPageCount); assert.equal(new Set(allPageIds).size,allPageIds.length); assert(pageCount>=3);
     checked('超过两页的历史与新批次混合目录无遗漏、无重复');
     for(const org of ['a','b']) {
@@ -334,8 +340,9 @@ async function run() {
     const legacyMutualReceive=await concurrentAtOrganizationLocks(['b','a'].map((org,index)=>()=>copy.receive({shareId:legacyMutual[index].value.id,shareVersion:1,requestId:'legacy-mutual-'+org},parallelRef(org))));
     assert(legacyMutualReceive.every(result=>result.status==='fulfilled'),JSON.stringify(legacyMutualReceive));
     checked('旧客户端的双向分享与接收同样使用统一锁顺序');
+    await require('./helpers/organizationCopyDirect')({ admin, copy, source, ref, post, checked });
     await require('./helpers/organizationCopyPageHttp')(post, admin);
-    checked('生产小程序页面生成两配置两组织参数，经真实HTTP/权限服务/事务完成分享接收预览应用并回读');
+    checked('生产小程序页面生成两配置两组织参数，经真实HTTP/权限服务/单次复制事务成功并回读');
     await admin.query("UPDATE accounts SET status='frozen' WHERE id='account'");
     await assert.rejects(copy.batchDetail({ id: identityShare.id, tab:'drafts' }, ref('c')), { code:'authorization_forbidden' });
     checked('账户冻结后真实权限检查立即拒绝读取');
