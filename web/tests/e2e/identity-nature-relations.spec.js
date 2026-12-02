@@ -29,29 +29,66 @@ test('identity merge previews and binds the chosen description before saving and
   await expect(page.locator('article')).toContainText('Staff · Liaison');
 });
 
-test('identity copy requires each source nature mapping and previews the target merge', async ({page})=>{
+test('identity copy requires every nature mapping and rejects duplicates without merging', async ({page})=>{
   await mockApi(page,{activeContextId:'ctx-admin'});
-  const text=authorization.configurationCopy,calls=[];let state='available';
-  const capabilities=['hr.identities.receive','hr.identities.create','hr.identities.update'];
+  const text=authorization.configurationCopy,calls=[],preparations=[],retiredCalls=[];let state='available',reads=0;
+  const capabilities=['hr.identities.receive','hr.identities.create','hr.departments.receive','hr.departments.create'];
   await page.route('**/api/getCurrentAuthorizationAccess',r=>r.fulfill({json:{status:'success',mode:'enforced',organizationId:'org-1',contextId:'ctx-admin',role:'admin',capabilities,grantedCapabilities:capabilities}}));
-  const record=()=>({id:'batch',version:1,draftVersion:1,state,enabled:true,shareAvailable:true,sourceOrganizationName:'Source',items:[{id:'identity',kind:'hr.identities',payload:{name:'Leader',description:'Description',natureReferences:[{id:'source-staff',name:'Source staff'}]}}]});
-  await page.route('**/api/getOrganizationConfigurationBatchWorkspace',r=>r.fulfill({json:{status:'success',items:[record()]}}));
-  await page.route('**/api/receiveOrganizationConfigurationBatch',r=>{state='draft';return r.fulfill({json:{status:'success',id:'batch'}});});
-  await page.route('**/api/getOrganizationConfigurationBatch',r=>r.fulfill({json:{status:'success',...record()}}));
-  await page.route('**/api/getOrganizationConfigurationBatchCandidates',r=>r.fulfill({json:{status:'success',requiresNatureSelection:true,choices:{nature:[{id:'target-staff',name:'Target staff'}]}}}));
-  await page.route('**/api/previewOrganizationConfigurationBatch',r=>{calls.push(r.request().postDataJSON());return r.fulfill({json:{status:'success',canApply:true,previewToken:'copy-preview',identityPreviews:[{itemId:'identity',mode:'merge',natureNames:['Target staff'],descriptionConflict:false}]}});});
-  await page.route('**/api/applyOrganizationConfigurationBatch',r=>{calls.push(r.request().postDataJSON());state='applied';return r.fulfill({json:{status:'success',id:'batch'}});});
+  const items=[{id:'identity',kind:'hr.identities',name:'Leader',payload:{name:'Leader',description:'Description',natureReferences:[{id:'source-staff',name:'Source staff'},{id:'source-liaison',name:'Source liaison'}]}},
+    {id:'department',kind:'hr.departments',name:'Office',payload:{name:'Office'}}];
+  const record=()=>({id:'batch',version:1,state,enabled:true,shareAvailable:true,sourceOrganizationName:'Source',items:items.map(item=>({...item,resultId:state==='applied'?'result-'+item.id:undefined}))});
+  await page.route('**/api/getOrganizationConfigurationBatchWorkspace',r=>{reads++;return r.fulfill({json:{status:'success',items:[record()]}});});
+  await page.route('**/api/prepareOrganizationConfigurationBatch',r=>{preparations.push(r.request().postDataJSON());return r.fulfill({json:{status:'success',batch:record(),editors:[
+    {itemId:'identity',candidates:{references:[],choices:{nature:[{id:'target-staff',name:'Target staff'},{id:'target-liaison',name:'Target liaison'}]}},references:{}},
+    {itemId:'department',candidates:{references:[],choices:{}},references:{}}
+  ]}});});
+  await page.route('**/api/copyOrganizationConfigurationBatch',r=>{
+    calls.push(r.request().postDataJSON());
+    if(calls.length===1)return r.fulfill({status:409,json:{status:'config_copy_duplicate',code:'config_copy_duplicate',copyItem:{kind:'hr.identities',name:'Leader'}}});
+    state='applied';return r.fulfill({json:{status:'success',id:'batch'}});
+  });
+  for(const endpoint of ['receiveOrganizationConfigurationBatch','previewOrganizationConfigurationBatch','applyOrganizationConfigurationBatch','saveIdentity']) {
+    await page.route('**/api/'+endpoint,r=>{retiredCalls.push(endpoint);return r.fulfill({status:400,json:{status:'invalid_request'}});});
+  }
   await page.goto('/web/admin/organization-copy?kind=hr.identities');
   await page.getByRole('navigation').getByRole('button',{name:text.incoming,exact:true}).click();
-  await page.locator('article').getByRole('button',{name:text.batch.receive,exact:true}).click();
-  await expect(page.getByRole('button',{name:text.batch.preview,exact:true})).toBeDisabled();
+  await page.locator('.copy-batch').getByRole('button',{name:text.batch.receive,exact:true}).click();
+  const apply=page.getByRole('button',{name:text.batch.apply,exact:true});
+  await expect(apply).toBeDisabled();
+  await expect(page.getByRole('button',{name:text.batch.preview,exact:true})).toHaveCount(0);
+  expect(calls).toHaveLength(0);
   await page.getByLabel('Source staff',{exact:true}).selectOption('target-staff');
-  await page.getByRole('button',{name:text.batch.preview,exact:true}).click();
-  await expect(page.getByText(relations.copyMergeHelp('Leader'),{exact:true})).toBeVisible();
+  await expect(apply).toBeDisabled();
+  expect(calls).toHaveLength(0);
+  await page.getByLabel('Source liaison',{exact:true}).selectOption('target-liaison');
+  await expect(apply).toBeEnabled();
+  await page.getByLabel('Source staff',{exact:true}).selectOption('');
+  await expect(apply).toBeDisabled();
+  await page.getByLabel('Source staff',{exact:true}).selectOption('target-staff');
+  await apply.click();
+  await expect(page.getByRole('alert')).toContainText('Leader');
+  await expect(page.getByRole('alert')).toContainText(authorization.resources['hr.identities']);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText(relations.copyMergeHelp('Leader'),{exact:true})).toHaveCount(0);
+  await expect(page.getByLabel('Source staff',{exact:true})).toHaveValue('target-staff');
+  await expect(page.getByLabel('Source liaison',{exact:true})).toHaveValue('target-liaison');
   expect(calls).toHaveLength(1);
-  await page.getByRole('button',{name:text.batch.apply,exact:true}).click();
-  await page.getByRole('dialog').getByRole('button',{name:text.confirmCopy,exact:true}).click();
-  await expect(page.getByText(text.batch.applied,{exact:true})).toBeVisible();
-  expect(calls[1].items[0].references).toEqual({natureIds:['target-staff'],natureMapping:{'source-staff':'target-staff'},descriptionChoice:''});
-  expect(calls[1].previewToken).toBe('copy-preview');
+  expect(state).toBe('available');
+  const expectedItems=[{itemId:'identity',references:{natureIds:['target-staff','target-liaison'],natureMapping:{'source-staff':'target-staff','source-liaison':'target-liaison'}}},{itemId:'department',references:{}}];
+  expect(calls[0]).toMatchObject({id:'batch',version:1,legacy:false,items:expectedItems});
+  expect(calls[0].requestId).toBeTruthy();
+  expect(calls[0].previewToken).toBeUndefined();
+  expect(calls[0].items[0].references.descriptionChoice).toBeUndefined();
+  const readsBefore=reads;
+  await apply.click();
+  await expect.poll(()=>reads).toBeGreaterThan(readsBefore);
+  await expect(page.locator('.copy-batch .panel-head')).toContainText(text.batch.applied);
+  expect(calls).toHaveLength(2);
+  expect(calls[1]).toEqual(calls[0]);
+  expect(preparations).toEqual([{id:'batch',legacy:false,tab:'incoming'}]);
+  expect(retiredCalls).toEqual([]);
+  await page.getByRole('button',{name:text.batch.expand,exact:true}).click();
+  for(const button of await page.locator('.copy-category-toggle').all())await button.click();
+  await expect(page.locator('.copy-batch-contents')).toContainText('Leader');
+  await expect(page.locator('.copy-batch-contents')).toContainText('Office');
 });
