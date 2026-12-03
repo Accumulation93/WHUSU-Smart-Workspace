@@ -16,12 +16,13 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
   const app = express();
   app.use(express.json());
   app.use((req, res, next) => {
-    req.authAccount = { id: reference.accountId, personId: reference.personId };
-    req.authSession = { id: reference.sessionId };
-    req.authContext = { role: 'user', personId: reference.personId, organizationId: reference.organizationId,
-      contextId: reference.contextId, assignmentId: 'audit-assignment', membershipId: 'audit-member', legacyHrId: 'audit-hr' };
+    const actor = req.headers['x-test-actor'] ? JSON.parse(req.headers['x-test-actor']) : { ...reference, assignmentId: 'audit-assignment', membershipId: 'audit-member', legacyHrId: 'audit-hr' };
+    req.authAccount = { id: actor.accountId, personId: actor.personId };
+    req.authSession = { id: actor.sessionId };
+    req.authContext = { role: 'user', personId: actor.personId, organizationId: actor.organizationId,
+      contextId: actor.contextId, assignmentId: actor.assignmentId, membershipId: actor.membershipId, legacyHrId: actor.legacyHrId };
     req.logger = { error() {} };
-    orgStorage.run(reference.organizationId, next);
+    orgStorage.run(actor.organizationId, next);
   });
   app.use(require('../../src/middleware/adminPermission').adminPermissionMiddleware);
   // 使用独立的未适配测试入口，避免业务完成接入后把正确放行误判为回归。
@@ -35,9 +36,9 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
   app.use(require('../../src/modules/scoring/routes/results'));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
-  async function post(name, body = {}) {
+  async function post(name, body = {}, actor) {
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/' + name,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      { method: 'POST', headers: { 'Content-Type': 'application/json', ...(actor ? { 'X-Test-Actor': JSON.stringify(actor) } : {}) }, body: JSON.stringify(body) });
     return response.json();
   }
   async function grant(name, capabilities, scopes = [{ kind: 'organization' }], effect = 'allow') {
@@ -54,6 +55,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
     allowSelfAssessment: true, clauses: [{ scopeType: 'all_people', requireAllComplete: false,
       templateConfigs: [{ templateId: 'rule-template', weight: 1, sortOrder: 1, calculationMethod: 'weighted_average' }] }] };
   try {
+    await require('./scoringObjectSubmissionCases')({ pool, post, grant, revoke, reference });
     assert.deepEqual((await post('listRateRules', {})).configurationCandidates, { departments: [], identities: [], templates: [] });
     assert.equal((await post('unadaptedAuthorizationFixture')).status, 'forbidden', '新授权启用后，尚未接入的旧入口不得回退放行');
     await pool.query("UPDATE score_activities SET is_current=1,description='当前活动说明' WHERE id='rule-activity'");
@@ -87,7 +89,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
     assert.equal((await post('saveResultPublication', { activityId: 'rule-activity', isPublished: false })).status, 'forbidden');
     const createPublication = await grant('创建公示配置', ['scoring.publications.create']);
     assert.deepEqual((await post('listScorePublicationActivities')).list, [
-      { id: 'rule-activity', name: '规则授权活动', canOpen: false, canCreate: true, canExport: false }
+      { id: 'rule-activity', name: '规则授权活动', targetKind: 'person', canOpen: false, canCreate: true, canExport: false }
     ]);
     assert.deepEqual((await post('listScoreActivities')).list, []);
     assert.equal((await post('getMeritListSummary', { activityId: 'rule-activity' })).status, 'forbidden');
@@ -319,7 +321,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
     await revoke(readPublication);
     const exportOnly = await grant('只导出该活动公示', ['scoring.publications.export'], [{ kind: 'records', ids: [publicationId] }]);
     assert.deepEqual((await post('listScorePublicationActivities')).list, [
-      { id: 'rule-activity', name: '规则授权活动', canOpen: false, canCreate: false, canExport: true }
+      { id: 'rule-activity', name: '规则授权活动', targetKind: 'person', canOpen: false, canCreate: false, canExport: true }
     ]);
     assert.deepEqual((await post('listScoreActivities')).list, []);
     assert.equal((await post('exportMeritListSummary', { activityId: 'rule-activity' })).status, 'success');

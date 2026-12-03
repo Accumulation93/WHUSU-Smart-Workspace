@@ -1,3 +1,4 @@
+const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/publicationBehavior');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: publication tab — auto-extracted from admin.js
@@ -10,11 +11,19 @@ const designationCandidateView = require('./designationCandidateView');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const homeCopy = require('../../../../../locales/zh-CN/home').text;
 const natureCopy = require('../../../../../locales/zh-CN/identityNatureRelations');
+const objectScopes = [{ value: 'all_objects', label: extension.allObjects }, { value: 'object_groups', label: extension.objectGroups }, { value: 'specific_objects', label: extension.specifiedObjects }];
+function isObject(page) { return page.data.publicationTargetKind === 'object'; }
+function objectMatches(clause, row) { return clause.scopeType === 'all_objects' || clause.scopeType === 'specific_objects' && (clause.objectIds || []).indexOf(row.id) >= 0 || clause.scopeType === 'object_groups' && (clause.groupNames || []).indexOf(row.groupName) >= 0; }
+function objectClause(form) { return { objectIds: form.clauseObjectIds || [], groupNames: form.clauseGroupNames || [] }; }
+function draftSignature(page) { return JSON.stringify([page.data.publicationForm, page.data.pubViewRuleForm, page.data.pubMeritRuleForm]); }
 function natureFields(page, form) {
   const value = form || {}, natures = page.data.publicationNatures || [], identities = page.data.identityList || [];
   const selected = value.natureIds || [], clauseSelected = value.clauseNatureIds || [];
   return Object.assign({}, value, {
-    natureIds: selected, clauseNatureIds: clauseSelected,
+    natureIds: selected, clauseNatureIds: clauseSelected, clauseObjectQuotaText: extension.exactObjectQuota.replace('{count}', value.clauseQuotaLimit || 0),
+    clauseObjectIds: value.clauseObjectIds || [], clauseGroupNames: value.clauseGroupNames || [],
+    clauseSelectedObjects: (page.data.publicationObjectCandidates || []).filter(item => (value.clauseObjectIds || []).indexOf(item.id) >= 0),
+    clauseGroupOptions: (page.data.publicationObjectGroups || []).map(name => ({ name, selected: (value.clauseGroupNames || []).indexOf(name) >= 0 })),
     natureOptions: natures.map(item => Object.assign({}, item, { selected: selected.indexOf(item.id) >= 0 })),
     clauseNatureOptions: natures.map(item => Object.assign({}, item, { selected: clauseSelected.indexOf(item.id) >= 0 })),
     applicableIdentities: identities.filter(item => (item.natureIds || []).some(id => selected.indexOf(id) >= 0)),
@@ -32,6 +41,7 @@ const meritScopes = [
 ];
 function meritScopeOptions(current) { return meritScopes.map(item => ({ value: item.aliases.indexOf(current) >= 0 ? current : item.value, label: item.label })); }
 function scopeLabel(value, merit) {
+  const object = objectScopes.find(item => item.value === value); if (object) return object.label;
   const option = merit ? meritScopes.find(item => item.aliases.indexOf(value) >= 0) : utils.VIEW_SCOPE_OPTIONS.find(item => item.value === value);
   return option ? option.label : (merit ? adminCopy.meritScopeUnknown : homeCopy.publicationGroupUnknown);
 }
@@ -82,7 +92,7 @@ function emptyMeritSummaryState() {
 }
 
 module.exports = Behavior({
-  data: { publicationCopy: localeCopy, publicationNatureCopy: natureCopy, publicationNatures: [], publicationLoadFailed: false, meritScopeOptions: meritScopeOptions('all_people') },
+  data: { publicationTargetKind: 'person', publicationObjectCandidates: [], publicationObjectGroups: [], publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [], publicationCopy: localeCopy, publicationNatureCopy: natureCopy, publicationNatures: [], publicationLoadFailed: false, meritScopeOptions: meritScopeOptions('all_people') },
   methods: {
     async togglePublicationNature(e) {
       const name = e.currentTarget.dataset.form, clause = e.currentTarget.dataset.clause === 'true';
@@ -103,7 +113,8 @@ module.exports = Behavior({
       this.setData({ [name]: natureFields(this, next) });
     },
     async confirmPublicationNatures(form) {
-      const entries = [form].concat(form.clauses || []);
+      const entries = isObject(this) ? [form] : [form].concat(form.clauses || []);
+      if (isObject(this) && (form.clauses || []).some(clause => clause.scopeType === 'specific_objects' && !(clause.objectIds || []).length || clause.scopeType === 'object_groups' && !(clause.groupNames || []).length)) { wx.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
       if (entries.some(item => !Array.isArray(item.natureIds) || !item.natureIds.length)) {
         wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return false;
       }
@@ -165,8 +176,8 @@ module.exports = Behavior({
       const request = orgSession.beginRequest(this, 'publicationData');
       const selectedActivityId = String(activityId || '');
       this.setData({ publicationAccess: {}, publicationCanCreate: false, publicationExportOnly: false, expandedPublicationRuleId: '' });
-      const candidate = this.data.authorizationEnforced
-        ? (this.data.publicationActivityOptions || []).find(activity => activity.id === selectedActivityId) : null;
+      const candidate = (this.data.publicationActivityOptions || []).find(activity => activity.id === selectedActivityId);
+      this.setData({ publicationTargetKind: candidate && candidate.targetKind || 'person' });
       if (!activityId || this.data.authorizationEnforced && (!candidate || !candidate.canOpen)) {
         const canCreate = !!candidate && candidate.canCreate === true;
         const canExport = !!candidate && candidate.canExport === true;
@@ -183,7 +194,7 @@ module.exports = Behavior({
           pubMeritRuleList: [],
           pubMeritRuleListView: [],
           designationList: [],
-          publicationAssignmentCandidates: [],
+          publicationAssignmentCandidates: [], publicationObjectCandidates: [], publicationObjectGroups: [],
           ...emptyMeritSummaryState()
         });
         return;
@@ -198,6 +209,9 @@ module.exports = Behavior({
           this._publicationLoadedActivity = selectedActivityId;
           this._publicationLoadedSession = orgSession.getSnapshot();
           const pub = result.publication;
+          const targetKind = result.targetKind || candidate && candidate.targetKind || 'person';
+          const objectCandidates = result.objectCandidates || result.configurationCandidates && result.configurationCandidates.objects || [];
+          this.setData({ publicationTargetKind: targetKind, publicationObjectCandidates: objectCandidates, publicationObjectGroups: [...new Set(objectCandidates.map(item => item.groupName).filter(Boolean))], viewScopeOptions: targetKind === 'object' ? objectScopes : utils.VIEW_SCOPE_OPTIONS, meritScopeOptions: targetKind === 'object' ? objectScopes : meritScopeOptions('all_people') });
           if (result.configurationCandidates) this.setData({ departmentList: result.configurationCandidates.departments || [], identityList: result.configurationCandidates.identities || [], publicationNatures: result.configurationCandidates.natures || [] });
           const natures = this.data.publicationNatures || [];
           const viewRules = presentRules(result.viewRules, false, natures);
@@ -233,6 +247,7 @@ module.exports = Behavior({
         const publicationId = this.data.publicationForm.id;
         if (publicationId && this.data.pubViewRuleForm.publicationId !== publicationId) this.startNewPubViewRule();
         if (publicationId && this.data.pubMeritRuleForm.publicationId !== publicationId) this.startNewPubMeritRule();
+        this._publicationDraftSignature = draftSignature(this);
       }
     },
 
@@ -251,7 +266,7 @@ module.exports = Behavior({
         const result = await this.callCloud('getMeritListSummary', { activityId });
         if (!orgSession.isRequestCurrent(this, request) || this.data.publicationForm.activityId !== activityId) return;
         if (result.status === 'success') {
-          const groups = result.groups || [];
+          const groups = (result.groups || []).map(group => ({ ...group, objectCountText: extension.objectCountValue.replace('{count}', (group.members || []).length), members: (group.members || []).map(item => ({ ...item, sourceTypeLabel: extension.sourceTypes[item.sourceType] || extension.customObjects })) }));
           // Build filter options
           const deptSet = new Set(), identSet = new Set(), wgSet = new Set();
           groups.forEach(g => {
@@ -370,17 +385,24 @@ module.exports = Behavior({
     async onPublicationActivityChange(e) {
       const idx = parseInt(e.detail.value, 10);
       const activity = this.data.publicationActivityOptions[idx];
-      if (activity) {
+      if (activity && activity.id !== this.data.publicationForm.activityId) {
+        const expected = orgSession.getSnapshot();
+        if (this._publicationDraftSignature && draftSignature(this) !== this._publicationDraftSignature) {
+          const confirmed = await new Promise(resolve => wx.showModal({ title: extension.switchActivityTitle, content: extension.switchActivityConfirm, confirmText: extension.confirmSwitch, cancelText: extension.cancelSwitch, success: result => resolve(!!result.confirm), fail: () => resolve(false) }));
+          if (!confirmed || !orgSession.isCurrent(expected)) return;
+        }
         const activityId = activity.id || '';
         // 重置整个 publicationForm（含 id），避免残留上一个活动的旧数据
         this.setData({
+          showDesignationPicker: false, publicationObjectPickerMode: '',
+          pubViewRuleForm: { clauses: [] }, pubMeritRuleForm: { clauses: [] },
           publicationForm: { id: '', activityId, activityName: activity.name || '', isPublished: false },
           pubViewRuleList: [],
           pubViewRuleListView: [],
           pubMeritRuleList: [],
           pubMeritRuleListView: [],
           designationList: [],
-          publicationAssignmentCandidates: [],
+          publicationAssignmentCandidates: [], publicationObjectCandidates: [], publicationObjectGroups: [],
           ...emptyMeritSummaryState()
         });
         // 切换活动只读取现有配置；新配置必须由管理员明确保存。
@@ -459,7 +481,7 @@ module.exports = Behavior({
 
     startNewPubViewRule() {
       if (!canPublish(this, 'update') || !this.data.publicationForm.id) return;
-      this.setData({ pubViewRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: 'own_results', clauseScopeLabel: localeCopy.copy_9a4a6e8793, clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: [] }) });
+      this.setData({ pubViewRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: [] }) });
     },
 
     editPubViewRule(e) {
@@ -467,7 +489,7 @@ module.exports = Behavior({
       const id = e.currentTarget.dataset.id;
       const rule = this.data.pubViewRuleList.find(r => r.id === id);
       if (!rule) return;
-      this.setData({ pubViewRuleForm: natureFields(this, { id: rule.id, natureIds: rule.natureIds || [], legacyNatureScope: !rule.natureIds, publicationId: rule.publicationId, granteeDepartmentId: rule.granteeDepartmentId, granteeDepartment: rule.granteeDepartment, granteeIdentityId: rule.granteeIdentityId, granteeIdentity: rule.granteeIdentity, isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: 'own_results', clauseScopeLabel: localeCopy.copy_9a4a6e8793, clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: (rule.clauses || []).map(c => ({ ...c, natureIds: c.natureIds || [], legacyNatureScope: !c.natureIds, scopeLabel: c.scopeLabel || '', targetIdentityId: c.targetIdentityId || '', targetIdentity: c.targetIdentity || '', displayMode: c.displayMode || 'score', gradeBands: (c.gradeBands || []).map(gb => ({ minScore: gb.minScore, maxScore: gb.maxScore, gradeName: gb.gradeName })) })) }) });
+      this.setData({ pubViewRuleForm: natureFields(this, { id: rule.id, natureIds: rule.natureIds || [], legacyNatureScope: !rule.natureIds, publicationId: rule.publicationId, granteeDepartmentId: rule.granteeDepartmentId, granteeDepartment: rule.granteeDepartment, granteeIdentityId: rule.granteeIdentityId, granteeIdentity: rule.granteeIdentity, isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: (rule.clauses || []).map(c => ({ ...c, natureIds: c.natureIds || [], legacyNatureScope: !c.natureIds, scopeLabel: c.scopeLabel || '', targetIdentityId: c.targetIdentityId || '', targetIdentity: c.targetIdentity || '', displayMode: c.displayMode || 'score', gradeBands: (c.gradeBands || []).map(gb => ({ minScore: gb.minScore, maxScore: gb.maxScore, gradeName: gb.gradeName })) })) }) });
     },
 
     async savePubViewRule() {
@@ -478,7 +500,7 @@ module.exports = Behavior({
       if (!f.publicationId || f.publicationId !== this.data.publicationForm.id) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       this.setLoading('savePubViewRule', true);
       try {
-        const result = await this.callCloud('savePubViewRule', { id: f.id, natureIds: f.natureIds, publicationId: f.publicationId, granteeDepartmentId: f.granteeDepartmentId, granteeIdentityId: f.granteeIdentityId, clauses: f.clauses.map(c => ({ natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, displayMode: c.displayMode || 'score', gradeBands: c.displayMode === 'grade' ? (c.gradeBands || []) : [] })) });
+        const result = await this.callCloud('savePubViewRule', { id: f.id, natureIds: f.natureIds, publicationId: f.publicationId, granteeDepartmentId: f.granteeDepartmentId, granteeIdentityId: f.granteeIdentityId, clauses: f.clauses.map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, displayMode: c.displayMode || 'score', gradeBands: c.displayMode === 'grade' ? (c.gradeBands || []) : [] })) });
         if (result.status === 'success') { wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.startNewPubViewRule(); this.loadPublicationData(this.data.publicationForm.activityId); }
         else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
       } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
@@ -495,7 +517,7 @@ module.exports = Behavior({
 
     // ─── View Rule Clause Editor ───,
 
-    openPubViewClauseEditor() { this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: 'own_results', clauseScopeLabel: localeCopy.copy_9a4a6e8793, clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [] })) }); },
+    openPubViewClauseEditor() { this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [] })) }); },
 
     cancelPubViewClauseEdit() { this.setData({ 'pubViewRuleForm.isClauseEditorVisible': false, 'pubViewRuleForm.clauseEditingIndex': -1 }); },
 
@@ -547,8 +569,9 @@ module.exports = Behavior({
 
     addPubViewClause() {
       const f = this.data.pubViewRuleForm;
-      if (!(f.clauseNatureIds || []).length) { wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
-      const clause = { natureIds: f.clauseNatureIds.slice(), legacyNatureScope: f.clauseLegacyNatureScope, scopeType: f.clauseScopeType, scopeLabel: f.clauseScopeLabel, targetIdentityId: f.clauseTargetIdentityId, targetIdentity: f.clauseTargetIdentity, displayMode: f.clauseDisplayMode || 'score', gradeBands: f.clauseDisplayMode === 'grade' ? (f.clauseGradeBands || []).map(gb => ({ ...gb })) : [] };
+      if (!isObject(this) && !(f.clauseNatureIds || []).length) { wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
+      if (isObject(this) && !this.validatePublicationObjectClause(f)) return;
+      const clause = { ...objectClause(f), natureIds: isObject(this) ? null : f.clauseNatureIds.slice(), legacyNatureScope: f.clauseLegacyNatureScope, scopeType: f.clauseScopeType, scopeLabel: f.clauseScopeLabel, targetIdentityId: f.clauseTargetIdentityId, targetIdentity: f.clauseTargetIdentity, displayMode: f.clauseDisplayMode || 'score', gradeBands: f.clauseDisplayMode === 'grade' ? (f.clauseGradeBands || []).map(gb => ({ ...gb })) : [] };
       const clauses = [...f.clauses];
       if (f.clauseEditingIndex >= 0) { clauses[f.clauseEditingIndex] = clause; } else { clauses.push(clause); }
       this.setData({ 'pubViewRuleForm.clauses': clauses, 'pubViewRuleForm.isClauseEditorVisible': false, 'pubViewRuleForm.clauseEditingIndex': -1 });
@@ -558,7 +581,7 @@ module.exports = Behavior({
       const idx = parseInt(e.currentTarget.dataset.index, 10);
       const c = this.data.pubViewRuleForm.clauses[idx];
       if (!c) return;
-      this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseScopeType: c.scopeType, clauseScopeLabel: c.scopeLabel || '', clauseTargetIdentityId: c.targetIdentityId || '', clauseTargetIdentity: c.targetIdentity || '', clauseDisplayMode: c.displayMode || 'score', clauseGradeBands: (c.gradeBands || []).map(gb => ({ minScore: gb.minScore, maxScore: gb.maxScore, gradeName: gb.gradeName })) })) });
+      this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseObjectIds: c.objectIds || [], clauseGroupNames: c.groupNames || [], clauseScopeType: c.scopeType, clauseScopeLabel: c.scopeLabel || '', clauseTargetIdentityId: c.targetIdentityId || '', clauseTargetIdentity: c.targetIdentity || '', clauseDisplayMode: c.displayMode || 'score', clauseGradeBands: (c.gradeBands || []).map(gb => ({ minScore: gb.minScore, maxScore: gb.maxScore, gradeName: gb.gradeName })) })) });
     },
 
     removePubViewClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const clauses = [...this.data.pubViewRuleForm.clauses]; clauses.splice(idx, 1); this.setData({ 'pubViewRuleForm.clauses': clauses }); },
@@ -597,7 +620,7 @@ module.exports = Behavior({
 
     startNewPubMeritRule() {
       if (!canPublish(this, 'update') || !this.data.publicationForm.id) return;
-      this.setData({ pubMeritRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: 'all_people', clauseScopeLabel: localeCopy.copy_9a2854d17d, clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: [] }) });
+      this.setData({ pubMeritRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a2854d17d, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: [] }) });
     },
 
     editPubMeritRule(e) {
@@ -605,7 +628,7 @@ module.exports = Behavior({
       const id = e.currentTarget.dataset.id;
       const rule = this.data.pubMeritRuleList.find(r => r.id === id);
       if (!rule) return;
-      this.setData({ pubMeritRuleForm: natureFields(this, { id: rule.id, natureIds: rule.natureIds || [], legacyNatureScope: !rule.natureIds, publicationId: rule.publicationId, granteeDepartmentId: rule.granteeDepartmentId, granteeDepartment: rule.granteeDepartment, granteeIdentityId: rule.granteeIdentityId, granteeIdentity: rule.granteeIdentity, isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: 'all_people', clauseScopeLabel: localeCopy.copy_9a2854d17d, clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: (rule.clauses || []).map(c => ({ ...c, natureIds: c.natureIds || [], legacyNatureScope: !c.natureIds })) }) });
+      this.setData({ pubMeritRuleForm: natureFields(this, { id: rule.id, natureIds: rule.natureIds || [], legacyNatureScope: !rule.natureIds, publicationId: rule.publicationId, granteeDepartmentId: rule.granteeDepartmentId, granteeDepartment: rule.granteeDepartment, granteeIdentityId: rule.granteeIdentityId, granteeIdentity: rule.granteeIdentity, isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a2854d17d, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: (rule.clauses || []).map(c => ({ ...c, natureIds: c.natureIds || [], legacyNatureScope: !c.natureIds })) }) });
     },
 
     async savePubMeritRule() {
@@ -616,7 +639,7 @@ module.exports = Behavior({
       if (!f.publicationId || f.publicationId !== this.data.publicationForm.id) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       this.setLoading('savePubMeritRule', true);
       try {
-        const result = await this.callCloud('savePubMeritRule', { id: f.id, natureIds: f.natureIds, publicationId: f.publicationId, granteeDepartmentId: f.granteeDepartmentId, granteeIdentityId: f.granteeIdentityId, clauses: f.clauses.map(c => ({ natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, quotaLimit: c.quotaLimit, requireExactQuota: c.requireExactQuota })) });
+        const result = await this.callCloud('savePubMeritRule', { id: f.id, natureIds: f.natureIds, publicationId: f.publicationId, granteeDepartmentId: f.granteeDepartmentId, granteeIdentityId: f.granteeIdentityId, clauses: f.clauses.map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, quotaLimit: c.quotaLimit, requireExactQuota: c.requireExactQuota })) });
         if (result.status === 'success') { wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.startNewPubMeritRule(); this.loadPublicationData(this.data.publicationForm.activityId); }
         else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
       } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
@@ -633,29 +656,30 @@ module.exports = Behavior({
 
     // ─── Merit Rule Clause Editor ───,
 
-    openPubMeritClauseEditor() { this.setData({ meritScopeOptions: meritScopeOptions('all_people'), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: 'all_people', clauseScopeLabel: adminCopy.meritScopeOrganization, clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false })) }); },
+    openPubMeritClauseEditor() { this.setData({ meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions('all_people'), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : adminCopy.meritScopeOrganization, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false })) }); },
 
     cancelPubMeritClauseEdit() { this.setData({ 'pubMeritRuleForm.isClauseEditorVisible': false, 'pubMeritRuleForm.clauseEditingIndex': -1 }); },
 
-    onPubMeritClauseScopeChange(e) { const scope = this.data.meritScopeOptions[parseInt(e.detail.value, 10)]; if (scope) this.setData({ 'pubMeritRuleForm.clauseScopeType': scope.value, 'pubMeritRuleForm.clauseScopeLabel': scope.label, meritScopeOptions: meritScopeOptions(scope.value) }); },
+    onPubMeritClauseScopeChange(e) { const scope = this.data.meritScopeOptions[parseInt(e.detail.value, 10)]; if (scope) this.setData({ 'pubMeritRuleForm.clauseScopeType': scope.value, 'pubMeritRuleForm.clauseScopeLabel': scope.label, meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions(scope.value) }); },
 
     onPubMeritClauseTargetIdentChange(e) { const ident = this.data.pubMeritRuleForm.clauseApplicableIdentities[parseInt(e.detail.value, 10)]; if (ident) this.setData({ 'pubMeritRuleForm.clauseTargetIdentityId': ident.id, 'pubMeritRuleForm.clauseTargetIdentity': ident.name }); },
 
-    onPubMeritClauseQuotaInput(e) { this.setData({ 'pubMeritRuleForm.clauseQuotaLimit': Math.max(0, parseInt(e.detail.value, 10) || 0) }); },
+    onPubMeritClauseQuotaInput(e) { const count = Math.max(0, parseInt(e.detail.value, 10) || 0); this.setData({ 'pubMeritRuleForm.clauseQuotaLimit': count, 'pubMeritRuleForm.clauseObjectQuotaText': extension.exactObjectQuota.replace('{count}', count) }); },
 
     onPubMeritClauseExactToggle(e) { this.setData({ 'pubMeritRuleForm.clauseRequireExactQuota': !!e.detail.value }); },
 
     addPubMeritClause() {
       const f = this.data.pubMeritRuleForm;
-      if (!(f.clauseNatureIds || []).length) { wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
-      if (!f.clauseTargetIdentityId) { wx.showToast({ title: localeCopy.copy_5ece2c09c8, icon: 'none' }); return; }
-      const clause = { natureIds: f.clauseNatureIds.slice(), legacyNatureScope: f.clauseLegacyNatureScope, scopeType: f.clauseScopeType, scopeLabel: f.clauseScopeLabel, targetIdentityId: f.clauseTargetIdentityId, targetIdentity: f.clauseTargetIdentity, quotaLimit: f.clauseQuotaLimit, requireExactQuota: f.clauseRequireExactQuota };
+      if (!isObject(this) && !(f.clauseNatureIds || []).length) { wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
+      if (!isObject(this) && !f.clauseTargetIdentityId) { wx.showToast({ title: localeCopy.copy_5ece2c09c8, icon: 'none' }); return; }
+      if (isObject(this) && !this.validatePublicationObjectClause(f)) return;
+      const clause = { ...objectClause(f), natureIds: isObject(this) ? null : f.clauseNatureIds.slice(), legacyNatureScope: f.clauseLegacyNatureScope, scopeType: f.clauseScopeType, scopeLabel: f.clauseScopeLabel, targetIdentityId: f.clauseTargetIdentityId, targetIdentity: f.clauseTargetIdentity, quotaLimit: f.clauseQuotaLimit, requireExactQuota: f.clauseRequireExactQuota };
       const clauses = [...f.clauses];
       if (f.clauseEditingIndex >= 0) { clauses[f.clauseEditingIndex] = clause; } else { clauses.push(clause); }
       this.setData({ 'pubMeritRuleForm.clauses': clauses, 'pubMeritRuleForm.isClauseEditorVisible': false, 'pubMeritRuleForm.clauseEditingIndex': -1 });
     },
 
-    editPubMeritClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const c = this.data.pubMeritRuleForm.clauses[idx]; if (!c) return; this.setData({ meritScopeOptions: meritScopeOptions(c.scopeType), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseScopeType: c.scopeType, clauseScopeLabel: scopeLabel(c.scopeType, true), clauseTargetIdentityId: c.targetIdentityId, clauseTargetIdentity: c.targetIdentity, clauseQuotaLimit: c.quotaLimit || 0, clauseRequireExactQuota: c.requireExactQuota || false })) }); },
+    editPubMeritClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const c = this.data.pubMeritRuleForm.clauses[idx]; if (!c) return; this.setData({ meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions(c.scopeType), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseObjectIds: c.objectIds || [], clauseGroupNames: c.groupNames || [], clauseScopeType: c.scopeType, clauseScopeLabel: scopeLabel(c.scopeType, true), clauseTargetIdentityId: c.targetIdentityId, clauseTargetIdentity: c.targetIdentity, clauseQuotaLimit: c.quotaLimit || 0, clauseRequireExactQuota: c.requireExactQuota || false })) }); },
 
     removePubMeritClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const clauses = [...this.data.pubMeritRuleForm.clauses]; clauses.splice(idx, 1); this.setData({ 'pubMeritRuleForm.clauses': clauses }); },
 
@@ -741,6 +765,7 @@ module.exports = Behavior({
       const clauseId = ds.clauseId; const pubId = ds.pubId;
       if (!clauseId || !pubId) { wx.showToast({ title: localeCopy.copy_157f5cd8f8, icon: 'none' }); return; }
 
+      this.setData({ publicationObjectPickerMode: 'designation', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
       // Show popup immediately with loading state
       this.setData({ showDesignationPicker: true, designationPickerClauseId: clauseId, designationPickerPubId: pubId, designationPickerHrList: [], designationPickerFilteredList: [], designationPickerSelectedIds: [], designationPickerSelectedList: [], desigSearchKeyword: '', desigFilterDept: localeCopy.copy_31d4595959, desigFilterIdent: localeCopy.copy_31d4595959, desigFilterDeptOptions: [localeCopy.copy_31d4595959], desigFilterIdentOptions: [localeCopy.copy_31d4595959] });
 
@@ -761,6 +786,10 @@ module.exports = Behavior({
         const clause = allClauses.find(c => c.id === clauseId);
         if (!clause) { wx.showToast({ title: localeCopy.copy_02e1583d4a, icon: 'none' }); this.setData({ showDesignationPicker: false }); return; }
 
+        if (isObject(this)) {
+          this.setData({ publicationObjectPickerOptions: (this.data.publicationObjectCandidates || []).filter(item => item.isAvailable !== false && objectMatches(clause, item)), publicationObjectPickerValue: (this.data.designationList || []).filter(item => item.clauseId === clauseId).map(item => item.targetObjectId || item.objectId) });
+          return;
+        }
         const granteeDeptId = clause.granteeDepartmentId || '';
         const granteeIdentityId = clause.granteeIdentityId || '';
         const scopeType = clause.scopeType || 'all_people';
@@ -809,7 +838,30 @@ module.exports = Behavior({
       } catch (_) { wx.showToast({ title: localeCopy.copy_e52119b17e, icon: 'none' }); }
     },
 
-    closeDesignationPicker() { this.setData({ showDesignationPicker: false }); },
+    closeDesignationPicker() { this.setData({ showDesignationPicker: false, publicationObjectPickerMode: '' }); },
+
+    validatePublicationObjectClause(form) {
+      if (form.clauseScopeType === 'specific_objects' && !(form.clauseObjectIds || []).length || form.clauseScopeType === 'object_groups' && !(form.clauseGroupNames || []).length) { wx.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
+      return true;
+    },
+    togglePublicationObjectGroup(e) {
+      const name = e.currentTarget.dataset.form, group = e.currentTarget.dataset.name;
+      const form = this.data[name]; if (!form) return;
+      const selected = form.clauseGroupNames || [];
+      this.setData({ [name]: natureFields(this, { ...form, clauseGroupNames: selected.indexOf(group) >= 0 ? selected.filter(item => item !== group) : [...selected, group] }) });
+    },
+    openPublicationObjectPicker(e) {
+      const name = e.currentTarget.dataset.form, form = this.data[name];
+      if (!form || !canPublish(this, 'update')) return;
+      this.setData({ showDesignationPicker: true, publicationObjectPickerMode: 'clause', publicationObjectPickerForm: name, publicationObjectPickerOptions: this.data.publicationObjectCandidates || [], publicationObjectPickerValue: (form.clauseObjectIds || []).slice() });
+    },
+    confirmPublicationObjectPicker(e) {
+      const ids = Array.isArray(e.detail.ids) ? e.detail.ids.slice() : [];
+      if (this.data.publicationObjectPickerMode === 'clause') {
+        const name = this.data.publicationObjectPickerForm, form = this.data[name];
+        this.setData({ [name]: natureFields(this, { ...form, clauseObjectIds: ids }), showDesignationPicker: false, publicationObjectPickerMode: '' });
+      } else this.setData({ designationPickerSelectedIds: ids }, () => this.saveDesignations());
+    },
 
     confirmSharedDesignationPicker(e) {
       const detail = e.detail || {};
@@ -869,7 +921,7 @@ module.exports = Behavior({
       const assignmentIds = this.data.designationPickerSelectedIds;
       this.setLoading('saveDesignations', true);
       try {
-        const result = await this.callCloud('saveMeritListDesignations', { clauseId, publicationId: pubId, designationAssignmentIds: assignmentIds });
+        const result = await this.callCloud('saveMeritListDesignations', { clauseId, publicationId: pubId, ...(isObject(this) ? { designationObjectIds: assignmentIds } : { designationAssignmentIds: assignmentIds }) });
         if (result.status === 'success') { wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.closeDesignationPicker(); this.loadPublicationData(this.data.publicationForm.activityId); }
         else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
       } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
@@ -904,7 +956,7 @@ module.exports = Behavior({
       const pubId = this.data.publicationForm.id;
       if (!pubId) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       const form = this.data.pubViewRuleForm;
-      const templateClauses = (form.clauses || []).map(c => ({ natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, displayMode: c.displayMode || 'score', gradeBands: c.displayMode === 'grade' ? (c.gradeBands || []) : [] }));
+      const templateClauses = (form.clauses || []).map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, displayMode: c.displayMode || 'score', gradeBands: c.displayMode === 'grade' ? (c.gradeBands || []) : [] }));
       const selected = (this.data.pubViewRuleList || []).filter(item => this.data.pubViewRuleSelectedIds[item.id]);
       if (!selected.length) { wx.showToast({ title: localeCopy.copy_78e3986a7f, icon: 'none' }); return; }
       const expected = orgSession.getSnapshot();
@@ -943,7 +995,7 @@ module.exports = Behavior({
       const pubId = this.data.publicationForm.id;
       if (!pubId) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       const form = this.data.pubMeritRuleForm;
-      const templateClauses = (form.clauses || []).map(c => ({ natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, quotaLimit: c.quotaLimit || 0, requireExactQuota: c.requireExactQuota || false }));
+      const templateClauses = (form.clauses || []).map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, quotaLimit: c.quotaLimit || 0, requireExactQuota: c.requireExactQuota || false }));
       const selected = (this.data.pubMeritRuleList || []).filter(item => this.data.pubMeritRuleSelectedIds[item.id]);
       if (!selected.length) { wx.showToast({ title: localeCopy.copy_78e3986a7f, icon: 'none' }); return; }
       const expected = orgSession.getSnapshot();

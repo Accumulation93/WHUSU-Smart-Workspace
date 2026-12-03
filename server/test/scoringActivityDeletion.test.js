@@ -24,6 +24,7 @@ const connection = {
     else if (normalized.startsWith('DELETE clause_row FROM rate_rule_clauses')) operations.push('clauses');
     else if (normalized.startsWith('DELETE FROM rate_target_rules')) operations.push('rules');
     else if (normalized.startsWith('DELETE FROM score_template_order')) operations.push('order');
+    else if (normalized.startsWith('DELETE FROM score_activity_objects')) operations.push('objects');
     else if (normalized.startsWith('DELETE FROM score_activities')) operations.push('activity');
     else throw new Error('未处理 SQL：' + normalized);
     return [{ affectedRows: 1 }];
@@ -69,7 +70,7 @@ async function invoke() {
   scoreCount = 0;
   payload = await invoke();
   assert.strictEqual(payload.status, 'success');
-  assert.deepStrictEqual(operations, ['configs', 'clauses', 'rules', 'order', 'activity']);
+  assert.deepStrictEqual(operations, ['configs', 'clauses', 'rules', 'order', 'objects', 'activity']);
   console.log('评分活动历史保护与无引用级联删除事务测试通过');
 })().catch((error) => {
   console.error(error);

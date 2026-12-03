@@ -12,6 +12,34 @@ const pubCache = require('../utils/pubCache');
 const sharedCache = require('../utils/sharedCache');
 const activityAuthorization = require('../models/scoreActivityAuthorization');
 
+router.post('/getScoreObjectCandidates', async (req, res) => {
+  try {
+    const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
+    const result = await require('../models/scoringObjectRegistry').candidates(reference, req.body);
+    return res.json({ status: 'success', ...result });
+  } catch (error) {
+    if (error.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden' });
+    if (error.code === 'scoring_object_invalid') return res.json({ status: error.code });
+    return res.status(500).json({ status: 'error' });
+  }
+});
+
+// 普通目录与管理配置目录分别授权，不以活动可见性授予评分或公示权限。
+router.post('/listAccessibleScoreActivities', async (req, res) => {
+  try {
+    const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
+    const list = await require('../models/activityDirectory').list(reference, safeString(req.body.purpose));
+    return res.json({ status: 'success', list });
+  } catch (error) { return res.status(error.code === 'authorization_forbidden' ? 403 : 500).json({ status: error.code === 'authorization_forbidden' ? 'forbidden' : 'error' }); }
+});
+router.post('/getScoreActivityCandidates', async (req, res) => {
+  try {
+    const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
+    const assignments = await require('../models/activityDirectory').candidates(reference, safeString(req.body.activityId));
+    return res.json({ status: 'success', assignments });
+  } catch (error) { return res.status(error.code === 'authorization_forbidden' ? 403 : 500).json({ status: error.code === 'authorization_forbidden' ? 'forbidden' : 'error' }); }
+});
+
 // listScoreActivities
 router.post('/listScoreActivities', async (req, res) => {
   try {
@@ -62,6 +90,7 @@ router.post('/listScoreActivities', async (req, res) => {
       currentActivityId: (list.find((item) => item.isCurrent) || {}).id || ''
     });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -91,7 +120,9 @@ router.post('/saveScoreActivity', async (req, res) => {
     }
 
     const orgId = reference?.organizationId || await getCurrentOrgId();
-    const outcome = await activityAuthorization.save({ id, newId: id ? '' : generateId(), name, description,
+    const extensionInput = {};
+    for (const key of ['targetKind', 'objects', 'visibility', 'locationPolicy']) if (Object.hasOwn(req.body, key)) extensionInput[key] = req.body[key];
+    const outcome = await activityAuthorization.save({ ...extensionInput, id, newId: id ? '' : generateId(), name, description,
       startDate, endDate, hasPausedValue, requestedPaused }, orgId, reference, reference ? reference.personId : admin.id);
     if (outcome.status === 'not_found') return res.json({ status: 'not_found', message: localeCopy.copy_4f0d449737 });
     if (outcome.status === 'duplicate') return res.json({ status: 'duplicate', code: 'scoring_activity_duplicate', message: localeCopy.copy_8aeb0338bf });
@@ -99,6 +130,7 @@ router.post('/saveScoreActivity', async (req, res) => {
     await sharedCache.invalidatePrefix('overview_' + orgId + '_');
     res.json({ status: 'success' });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -155,6 +187,7 @@ router.post('/deleteScoreActivity', async (req, res) => {
         [id, orgId]
       );
       await conn.query('DELETE FROM score_template_order WHERE activity_id = ?', [id]);
+      await conn.query('DELETE FROM score_activity_objects WHERE activity_id=? AND org_id=?', [id, orgId]);
       await conn.query('DELETE FROM score_activities WHERE id = ? AND org_id = ?', [id, orgId]);
       return { status: 'success' };
     });
@@ -170,6 +203,7 @@ router.post('/deleteScoreActivity', async (req, res) => {
     await sharedCache.invalidatePrefix('overview_' + orgId + '_');
     res.json({ status: 'success' });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -191,6 +225,7 @@ router.post('/setCurrentScoreActivity', async (req, res) => {
     await sharedCache.invalidatePrefix('overview_' + orgId + '_');
     res.json({ status: 'success' });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -228,6 +263,7 @@ router.post('/getCurrentScoreActivity', async (req, res) => {
       }
     });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -247,6 +283,7 @@ router.post('/getLatestPublishedScoreActivity', async (req, res) => {
       } : null
     });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -273,6 +310,7 @@ router.post('/toggleActivityPause', async (req, res) => {
       message: newPaused ? localeCopy.copy_122bce702a : localeCopy.copy_adb9a74154
     });
   } catch (e) {
+    if (e.code && e.code.startsWith('scoring_')) return res.json({ status: e.code });
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     res.json({ status: 'error', message: safeString(e.message) || localeCopy.copy_0531ed9e78 });
   }

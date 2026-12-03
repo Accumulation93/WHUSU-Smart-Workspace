@@ -1,0 +1,81 @@
+import { expect, test } from '@playwright/test';
+import { mockApi } from './fixtures.js';
+import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
+import text from '../../src/locales/zh-CN/shared/scoringExtension.js';
+import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
+
+async function setup(page) {
+  await mockApi(page);
+  const capabilities = ['scoring.publications.read','scoring.publications.update'];
+  await page.route('**/api/getCurrentAuthorizationAccess', route => route.fulfill({ json: { status:'success',mode:'enforced',revision:1,organizationId:'org-1',contextId:'ctx-assignment',role:'user',capabilities,grantedCapabilities:capabilities } }));
+  const state = { view: [], writes: [], reads: 0, designations: [] };
+  const objects = [{id:'object-a',objectId:'object-a',targetKind:'object',name:'Alpha artwork',groupName:'Exhibition',description:'Long object description',isAvailable:true},{id:'object-b',objectId:'object-b',targetKind:'object',name:'Beta project',groupName:'Projects',isAvailable:true}];
+  const merit = {id:'merit-rule',granteeDepartment:'Department',granteeIdentity:'Identity',granteeDepartmentId:'dept',granteeIdentityId:'identity',natureIds:['staff'],clauses:[{id:'merit-clause',scopeType:'all_objects',quotaLimit:1,requireExactQuota:true,objectIds:[],groupNames:[]}]};
+  await page.route('**/api/listScorePublicationActivities', route => route.fulfill({json:{status:'success',currentActivityId:'objects',list:[{id:'objects',name:'Objects',targetKind:'object',canOpen:true},{id:'people',name:'People',targetKind:'person',canOpen:true}]}}));
+  await page.route('**/api/getResultPublication', route => {
+    state.reads++; const {activityId} = route.request().postDataJSON(); const object = activityId==='objects';
+    return route.fulfill({json:{status:'success',targetKind:object?'object':'person',publication:{id:object?'publication':'people-publication',activityId,isPublished:true},access:{update:true,delete:false,export:false},viewRules:object?state.view:[],meritRules:object?[merit]:[],meritListDesignations:state.designations,objectCandidates:object?objects:[],assignmentCandidates:[],configurationCandidates:{departments:[{id:'dept',name:'Department'}],natures:[{id:'staff',name:'Staff'}],identities:[{id:'identity',name:'Identity',natureIds:['staff']}]}}});
+  });
+  await page.route('**/api/getMeritListSummary', route => route.fulfill({json:{status:'success',groups:state.designations.length?[{clauseId:'merit-clause',granteeDepartment:'Department',granteeIdentity:'Identity',members:state.designations}]:[]}}));
+  await page.route('**/api/savePubViewRule', route => {
+    const value=route.request().postDataJSON(); state.writes.push({name:'savePubViewRule',value});
+    state.view=[{...value,id:'view-rule',granteeDepartment:'Department',granteeIdentity:'Identity',clauses:value.clauses.map((clause,index)=>({...clause,id:'view-clause-'+index}))}];
+    return route.fulfill({json:{status:'success'}});
+  });
+  await page.route('**/api/saveMeritListDesignations', route => {
+    const value=route.request().postDataJSON(); state.writes.push({name:'saveMeritListDesignations',value});
+    state.designations=value.designationObjectIds.map(id=>({...objects.find(item=>item.id===id),id:'saved-'+id,clauseId:'merit-clause',targetObjectId:id}));
+    return route.fulfill({json:{status:'success'}});
+  });
+  return state;
+}
+
+test('object publication saves a selected object scope and preserves draft on cancelled activity switch', async ({page}, testInfo) => {
+  const state=await setup(page);
+  await page.goto('/web/admin?subApp=scoring&tab=publications');
+  await page.getByRole('button',{name:ui.newResultViewRule,exact:true}).click();
+  await page.getByRole('button',{name:'Staff',exact:true}).click();
+  await page.getByRole('combobox',{name:ui.resultViewerDepartments,exact:true}).selectOption('dept');
+  await page.getByRole('combobox',{name:ui.resultViewerIdentity,exact:true}).selectOption('identity');
+  await page.getByRole('combobox',{name:ui.resultViewScopeTitle,exact:true}).selectOption('specific_objects');
+  await page.getByRole('button',{name:text.chooseObjects,exact:true}).click();
+  await page.getByRole('dialog').getByText('Alpha artwork',{exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:picker.confirm,exact:true}).click();
+  await page.getByRole('button',{name:ui.saveResultViewRule,exact:true}).click();
+  await expect(page.locator('form')).toHaveCount(0);
+  expect(state.writes[0]).toEqual({name:'savePubViewRule',value:{id:'',publicationId:'publication',natureIds:['staff'],granteeDepartmentId:'dept',granteeIdentityId:'identity',clauses:[{scopeType:'specific_objects',objectIds:['object-a'],groupNames:[],displayMode:'score',gradeBands:[]}]}});
+  expect(state.reads).toBeGreaterThanOrEqual(2);
+  const viewRule=page.locator('section').filter({has:page.getByText(ui.copy_17903d1b98,{exact:true})}).locator('article');
+  await viewRule.getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
+  await expect(page.locator('form').getByText('Alpha artwork',{exact:true})).toBeVisible();
+  await page.getByRole('combobox',{name:text.activitySelect,exact:true}).selectOption('people');
+  await expect(page.getByRole('dialog',{name:text.switchActivityTitle})).toBeVisible();
+  await page.getByRole('dialog').getByRole('button').filter({hasText:/取消/}).click();
+  await expect(page.getByRole('combobox',{name:text.activitySelect,exact:true})).toHaveValue('objects');
+  await expect(page.locator('form').getByText('Alpha artwork',{exact:true})).toBeVisible();
+  expect(state.writes).toHaveLength(1);
+  await page.screenshot({path:testInfo.outputPath('object-publication-rule.png'),fullPage:true});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.getByRole('combobox',{name:text.activitySelect,exact:true}).selectOption('people');
+  await page.getByRole('dialog',{name:text.switchActivityTitle}).getByRole('button',{name:text.confirmSwitch,exact:true}).click();
+  await expect(page.getByRole('combobox',{name:text.activitySelect,exact:true})).toHaveValue('people');
+  await expect(page.locator('form')).toHaveCount(0);
+  expect(state.writes).toHaveLength(1);
+});
+
+test('object merit designation uses stable object IDs and rereads a table without personnel links', async ({page}, testInfo) => {
+  const state=await setup(page);
+  await page.goto('/web/admin?subApp=scoring&tab=publications');
+  const meritSection=page.locator('section').filter({has:page.getByRole('button',{name:ui.newMeritDesignationRule,exact:true})});
+  await meritSection.locator('summary').click();
+  await meritSection.getByRole('button',{name:text.objectAwardList,exact:true}).click();
+  await page.getByRole('dialog').getByText('Alpha artwork',{exact:true}).click();
+  await page.getByRole('dialog').getByRole('button',{name:picker.confirm,exact:true}).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(state.writes).toEqual([{name:'saveMeritListDesignations',value:{clauseId:'merit-clause',publicationId:'publication',designationObjectIds:['object-a']}}]);
+  await expect(page.locator('.publication-object-table').getByText('Alpha artwork',{exact:true})).toBeVisible();
+  await expect(page.locator('.publication-object-table a')).toHaveCount(0);
+  expect(state.reads).toBeGreaterThanOrEqual(2);
+  await page.screenshot({path:testInfo.outputPath('object-merit-summary.png'),fullPage:true});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});

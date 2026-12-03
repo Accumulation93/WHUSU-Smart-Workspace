@@ -7,7 +7,8 @@ const created = [];
 const recipients = [];
 const checkedActors = [];
 let failRecipient = '';
-let currentActivity = { id: 'activity-a', is_current: 1, is_paused: 0 };
+let participationAllowed = true;
+let currentActivity = { id: 'activity-a', is_current: 0, is_paused: 0 };
 const originalLoad = Module._load;
 Module._load = function(request, parent, isMain) {
   if (request === '../../../utils/orgContext') {
@@ -17,16 +18,19 @@ Module._load = function(request, parent, isMain) {
     return { async batchCreate(items) { for (const payload of items) created.push({ id: payload.id, payload }); } };
   }
   if (request === '../models/notificationOutbox') return {};
+  if (request === '../models/todoAuthorization') return { prepareRelatedAssignments: async () => new Map(recipients.map(user => [user.assignment_id,
+    {personId:user.person_id,allowed: resource => { assert.strictEqual(resource.type,'scoring.participation'); return participationAllowed; }}])) };
   if (request === '../models/messageData') return {
     async listBoundUsersInOrg(orgId) { assert.strictEqual(orgId, 'org-a'); return recipients; },
     async getScoringActivityForEvent(id, orgId) { assert.strictEqual(id, 'activity-a'); assert.strictEqual(orgId, 'org-a'); return currentActivity; }
   };
   if (request === '../../scoring/services/scoringTaskService') {
-    return { async getUserScoringTask(user, activity, now, actor) {
+    return { async getUserScoringTask(user, activity, now, actor, allowed) {
       checkedActors.push(actor);
       assert.strictEqual(actor.assignmentId, user.assignment_id);
       assert.strictEqual(actor.personId, user.person_id);
       if (user.id === failRecipient) throw new Error('RECIPIENT_LOOKUP_FAILED');
+      if (!allowed({id:'object',targetKind:'object'})) return null;
       return { activity: { id: 'activity-a' }, pendingCount: user.pending };
     } };
   }
@@ -95,6 +99,10 @@ async function rejectsWith(job, pattern) {
   assert.strictEqual(created[1].payload.recipientId, 'hr-a');
   assert.strictEqual(created[1].payload.targetId, 'activity-a');
   assert(created[1].payload.description.includes('5'));
+  participationAllowed = false;
+  await processJob(scoringJob);
+  assert.strictEqual(created.length, 2, '显式拒绝评分的岗位不能收到待评分通知');
+  participationAllowed = true;
   failRecipient = 'hr-b';
   await rejectsWith(scoringJob, /RECIPIENT_LOOKUP_FAILED/);
   assert.strictEqual(created.length, 2, '资格计算部分失败时不得批量投递部分结果');

@@ -64,7 +64,21 @@ async function configurationCandidates(organizationId, reference, activityId) {
     const [identities] = await connection.query('SELECT id,name FROM identities WHERE org_id=? ORDER BY name,id', [organizationId]);
     const [templates] = await connection.query('SELECT id,name FROM score_question_templates WHERE org_id=? ORDER BY name,id', [organizationId]);
     const [assignmentNatures] = await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=? ORDER BY name,id', [organizationId]);
-    return { departments, identities: await identityNature.decorate(connection, organizationId, identities), templates, assignmentNatures };
+    const participants = require('../services/participants');
+    const assignments = (await participants.listParticipants(organizationId, 'assignment', connection)).map(row => ({
+      id: row.assignment_id, assignmentId: row.assignment_id, personId: row.person_id, name: row.name,
+      departmentId: row.department_id, department: row.department, identityCategoryId: row.identity_id,
+      identityCategory: row.identity, identity: row.identity, workGroupId: row.work_group_id || '', workGroup: row.work_group || '',
+      assignmentNature: row.assignment_kind, assignmentNatureLabel: assignmentNatures.find(nature => nature.id === row.assignment_kind)?.name || '',
+      assignmentLabel: participants.buildAssignmentLabel(row)
+    }));
+    let objects = [];
+    if (activityId) {
+      const [activities] = await connection.query('SELECT id,target_kind FROM score_activities WHERE org_id=? AND id=?', [organizationId, activityId]);
+      if (!activities.length) throw authorizationError('authorization_forbidden');
+      if (activities[0].target_kind === 'object') objects = await require('./scoringTargets').listTargets(organizationId, activities[0], connection);
+    }
+    return { departments, identities: await identityNature.decorate(connection, organizationId, identities), templates, assignmentNatures, assignments, objects };
   });
 }
 

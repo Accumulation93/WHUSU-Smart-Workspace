@@ -131,18 +131,19 @@ module.exports = Behavior({
     adminLevelValues: ['admin'],
     adminCandidateKeyword: '',
     adminCandidateList: [],
-    activityForm: emptyActivityForm(),
+    activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
     activityList: [],
-    currentActivityId: '',
+    currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
     currentActivityName: '',
     templateForm: emptyTemplateForm(),
     templateList: [],
-    ruleForm: emptyRuleForm(),
+    ruleForm: emptyRuleForm(),ruleScorerPicker:false,ruleObjectPicker:false,ruleScorerValue:[],ruleObjectValue:[],ruleAssignments:[],ruleObjects:[],ruleScorerOptions:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectNames:[],ruleGroupOptions:[],
     draggingClauseTemplateIndex: -1,
     dragActive: false,
     // 弹窗标志位清单：键盘守卫在页面卸载时统一复位，避免 page-meta 的
     // overflow:hidden 被泄漏的标志位永久锁住（与 admin.wxml 的 page-style 保持一致）。
     dialogLockKeys: [
+      'activityVisibilityPicker','activitySourcePicker','ruleScorerPicker','ruleObjectPicker',
       'adminCandidatePickerVisible',
       'directoryPickerVisible',
       'dragActive',
@@ -565,9 +566,9 @@ module.exports = Behavior({
         authBatchOutcome: null, authActionLoadingKey: '',
         activeTab: preservedTab,
         activityList: [],
-        currentActivityId: '',
+        currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
         currentActivityName: '',
-        activityForm: emptyActivityForm(),
+        activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
         templateList: [],
         templateForm: emptyTemplateForm(),
         ruleList: [],
@@ -575,7 +576,7 @@ module.exports = Behavior({
         selectedRuleIds: [],
         selectedRuleIdMap: {},
         ruleFilters: emptyRuleFilters(),
-        ruleForm: emptyRuleForm(),
+        ruleForm: emptyRuleForm(),ruleScorerPicker:false,ruleObjectPicker:false,ruleScorerValue:[],ruleObjectValue:[],ruleAssignments:[],ruleObjects:[],ruleScorerOptions:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectNames:[],ruleGroupOptions:[],
         publicationList: [],
         publicationForm: { id: '', activityId: '', activityName: '', isPublished: false },
         publicationAccess: {},
@@ -1185,7 +1186,7 @@ module.exports = Behavior({
         return;
       }
 
-      const needsActivity = ['activities', 'rules', 'results'].some((tab) => visibleTabs.indexOf(tab) >= 0);
+      const needsActivity = ['activities', 'rules', 'results','templates'].some((tab) => visibleTabs.indexOf(tab) >= 0);
       const publicationOnly = this.data.authorizationEnforced && visibleTabs.length === 1 && visibleTabs[0] === 'publications';
       const scoringLoads = publicationOnly ? [] : [this.loadDepartmentList(), this.loadIdentityList()];
       if (needsActivity) scoringLoads.push(this.loadActivityList());
@@ -1275,7 +1276,7 @@ module.exports = Behavior({
   },
 
   switchTab(e) {
-    if (this.data.directoryBusy) return;
+    if (this.data.directoryBusy || this.data.activityLocating || this.data.activitySourceLoading || Object.values(this.data.loadingMap || {}).some(Boolean)) return;
     const { tab } = e.currentTarget.dataset;
     if (TAB_LIST.indexOf(tab) === -1) {
       return;
@@ -1284,18 +1285,12 @@ module.exports = Behavior({
       return;
     }
     this.setData({ activeTab: tab });
+    if (tab === 'activities' || tab === 'templates') this.loadActivityList();
     if (tab === 'results') {
-      if (!this.data.currentActivityId) {
-        this.loadActivityList().then(() => {
-          if (this.data.currentActivityId) {
-            this.loadScoreResults();
-          } else {
-            this.clearScoreResultsState();
-          }
-        });
-      } else {
-        this.loadScoreResults({ reuseExisting: true });
-      }
+      this.loadActivityList().then(() => {
+        if(this.data.activeTab!=='results')return;
+        if(this.data.currentActivityId)this.loadScoreResults({ reuseExisting: true });else this.clearScoreResultsState();
+      });
     }
     if (tab === 'hrInfo' && this.data.hrInfoMode !== 'directory') {
       if (this.data.hrInfoMode === 'policy') {
@@ -1325,7 +1320,7 @@ module.exports = Behavior({
       this.loadIdentityList();
     }
     if (tab === 'rules') {
-      this.loadRuleList();
+      this.loadActivityList().then(()=>{if(this.data.activeTab==='rules')this.loadRuleList();});
       if (!this.data.departmentList.length) {
         this.loadDepartmentList();
       }

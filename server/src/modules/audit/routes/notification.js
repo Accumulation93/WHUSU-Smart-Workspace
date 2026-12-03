@@ -116,6 +116,7 @@ function notificationRoute(targetType, targetId, row, context) {
     case 'booking':
       return '/subpackages/venue/pages/myVenueBookings/myVenueBookings' + (targetId ? '?bookingId=' + encodeURIComponent(targetId) : '');
     case 'score_activity':
+      return '/subpackages/workspace/pages/home/home?subApp=scoring' + (targetId ? '&activityId=' + encodeURIComponent(targetId) : '');
     case 'result_publication':
       return '/subpackages/workspace/pages/home/home?subApp=scoring';
     case 'hr_profile':

@@ -224,8 +224,8 @@ const homeSource = fs.readFileSync(
   path.resolve(__dirname, '../../miniprogram/subpackages/workspace/pages/home/home.js'),
   'utf8'
 );
-assert.match(homeSource, /const designationAssignmentIds = \[\.\.\.new Set\(e\.detail\.keys/);
-assert.match(homeSource, /name: 'submitMeritListDesignations',[\s\S]*?publicationId: editor\.publicationId, designationAssignmentIds/);
+assert.match(homeSource, /const designationAssignmentIds = \[\.\.\.new Set\(objectMode \? e\.detail\.ids \|\| \[\] : e\.detail\.keys \|\| \[\]\)/);
+assert.match(homeSource, /name: 'submitMeritListDesignations',[\s\S]*?publicationId: editor\.publicationId,[\s\S]*?objectMode \? \{ designationObjectIds: designationAssignmentIds \} : \{ designationAssignmentIds \}/);
 assert.doesNotMatch(homeSource, /designationHrIds/, '用户端指定名单不得把岗位 ID 伪装成人员 ID');
 
 const publicationBehaviorSource = fs.readFileSync(

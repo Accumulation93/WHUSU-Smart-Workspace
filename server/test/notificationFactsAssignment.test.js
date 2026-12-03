@@ -6,13 +6,14 @@ const connection = { async query() { return [[{ type: 'score_activity_started' }
 const original = Module._load;
 Module._load = function(request, parent, main) {
   if (request === '../../../config/db') return connection;
+  if (request === './todoAuthorization') return { prepareRelated: async () => () => true };
   if (request === './messageData') return { async listBoundUsersInOrg() {
     return ['a', 'b'].map(assignment_id => ({ assignment_id, id: 'hr', person_id: 'person' }));
   } };
-  if (request === '../../scoring/services/scoringTaskService') return { async getUserScoringTask(user, unused, now, actor) {
+  if (request === '../../scoring/services/scoringTaskService') return { async getUserScoringTasks(user, now, actor) {
     calls.push(actor.assignmentId);
     assert.equal(user.assignment_id, actor.assignmentId);
-    return actor.assignmentId === 'b' ? { pendingCount: 1, activity: { id: 'activity', name: '评分' } } : null;
+    return actor.assignmentId === 'b' ? [{ pendingCount: 1, activity: { id: 'activity', name: '评分' } }] : [];
   } };
   return original.call(this, request, parent, main);
 };

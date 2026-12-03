@@ -6,6 +6,7 @@ import messages from '../../src/locales/zh-CN/shared/generated/subpackages/scori
 import personnel from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 const target = (id, name, score, department = 'Department A') => ({ id, targetId: id, name, finalScore: score, department, identity: 'Identity A', workGroup: department === 'Department A' ? 'Group A' : '', expectedScorerCount: 2, submittedScorerCount: 1 });
 async function setup(page) {
   await page.addInitScript(()=>{window.showSaveFilePicker=undefined;});
@@ -14,6 +15,7 @@ async function setup(page) {
   const fulfill = (route, json) => route.fulfill({ json });
   await page.route('**/api/getMyAdminPermissions', route => fulfill(route, { status: 'success', organizationId: 'org-1', adminLevel: 'admin', permissions: state.permissions }));
   await page.route('**/api/getCurrentScoreActivity', route => fulfill(route, { status: 'success', activity: state.current ? { id: state.current, name: 'Activity ' + state.current } : null }));
+  await page.route('**/api/listAccessibleScoreActivities', route => fulfill(route, { status: 'success', list: state.current ? [{ id: state.current, name: 'Activity ' + state.current, isCurrent: true, targetKind: 'person' }] : [] }));
   await page.route('**/api/listDepartments', route => fulfill(route, { status: 'success', departments: [{ id: 'd1', name: 'Department A' }, { id: 'd2', name: 'Department B' }] }));
   await page.route('**/api/listIdentities', route => fulfill(route, { status: 'success', identities: [{ id: 'i1', name: 'Identity A' }] }));
   await page.route('**/api/listWorkGroups', route => fulfill(route, { status: 'success', workGroups: [{ id: 'g1', name: 'Group A', departmentId: 'd1' }, { id: 'g2', name: 'Group B', departmentId: 'd2' }] }));
@@ -36,6 +38,26 @@ async function open(page) { await page.goto('/web/admin?subApp=scoring&tab=resul
 async function detail(page) { await page.locator('.result-rank-card').filter({ hasText: 'Zed' }).click(); await page.getByRole('button').filter({ hasText: 'Scorer One' }).click(); await expect(page.getByRole('dialog', { name: ui.copy_0e17af2227 })).toBeVisible(); }
 const recordDialog = page => page.getByRole('dialog', { name: ui.copy_0e17af2227 });
 const refresh = page => page.getByRole('button', { name: ui.copy_e15d9ac2ee, exact: true });
+
+test('object results filter and export by source and group without person links', async ({ page }) => {
+  const state = await setup(page);
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: [{ id: 'objects', name: 'Venue review', targetKind: 'object', isCurrent: true }] } }));
+  await page.route('**/api/getScoreResults', route => {
+    state.requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success', activity: { id: 'objects', targetKind: 'object' }, stats: { totalMembers: 1, scoredMembers: 1, recordCount: 1, completedMembers: 1 }, overviewRows: [{ id: 'object-1', targetId: 'object-1', objectId: 'object-1', targetKind: 'object', name: 'Hall', groupName: 'Rooms', sourceType: 'venue.resources', finalScore: 90, expectedScorerCount: 1, submittedScorerCount: 1 }], filterOptions: { objectGroups: ['Rooms'], sourceTypes: ['venue.resources'] } } });
+  });
+  await open(page);
+  await expect(page.locator('.result-rank-card .person-link')).toHaveCount(0);
+  await expect(page.locator('.result-rank-card')).toContainText('Hall');
+  await page.getByLabel(extension.objectGroup, { exact: true }).selectOption('Rooms');
+  await page.getByLabel(extension.objectSource, { exact: true }).selectOption('venue.resources');
+  await expect.poll(() => state.requests.at(-1)?.filters).toEqual({ groupName: 'Rooms', sourceType: 'venue.resources' });
+  await page.getByRole('button', { name: ui.copy_03f903662b, exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: messages.copy_7ffcbc33aa }).click();
+  await expect.poll(() => state.exports.length).toBe(1);
+  expect(state.exports[0]).toMatchObject({ activityId: 'objects', reportType: 'overview', filters: { groupName: 'Rooms', sourceType: 'venue.resources' } });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 
 test('native result views, sorting and filters use original parameters and preserve statistics layout', async ({ page }) => {
   const state = await setup(page); await open(page);
@@ -144,7 +166,7 @@ test('closing an inline drill during refresh does not strand the main loading st
 test('switching current activity removes old drills and initial dictionary failure does not show empty results', async ({ page }) => {
   const state = await setup(page); await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'forbidden', message: 'Dictionary read failed' } })); await page.goto('/web/admin?subApp=scoring&tab=results'); await expect(page.getByText(feedback.forbidden)).toBeVisible();await expect(page.getByText('Dictionary read failed')).toHaveCount(0); await expect(page.getByText(ui.copy_8a479a4213)).toHaveCount(0); expect(state.requests).toHaveLength(0);
   await page.unroute('**/api/listDepartments'); await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'success', departments: [{ id: 'd1', name: 'Department A' }] } })); await refresh(page).click(); await expect(page.locator('.result-rank-card').first()).toBeEnabled(); await page.locator('.result-rank-card').filter({ hasText: 'Zed' }).click(); await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toBeEnabled();
-  state.current = 'a2'; await refresh(page).click(); await expect(page.getByText('Activity a2', { exact: true })).toBeVisible(); await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toHaveCount(0); expect(state.requests.at(-1).activityId).toBe('a2');
+  state.current = 'a2'; await refresh(page).click(); await expect(page.locator('.result-panel span').getByText('Activity a2', { exact: true })).toBeVisible(); await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toHaveCount(0); expect(state.requests.at(-1).activityId).toBe('a2');
 });
 
 test('a timed out result request offers explicit retry and cannot be misreported as no results', async ({ page }) => {

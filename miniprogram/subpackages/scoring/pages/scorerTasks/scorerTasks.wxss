@@ -345,3 +345,9 @@
 
 .popup-close::before { display: none !important; content: none !important; }
 .popup-close::after { content: "×" !important; color: #2563eb !important; font-size: var(--ui-type-value) !important; font-weight: 800 !important; line-height: 1 !important; }
+
+.scoring-object-table { border: 1px solid rgba(147,197,253,.42); border-radius: var(--ui-list-radius); overflow: hidden; }
+.scoring-object-table .ui-data-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.scoring-object-table .ui-data-cell { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); overflow-wrap: anywhere; font-size: var(--ui-type-meta); }
+.scoring-object-table .ui-data-row--header { background: linear-gradient(135deg, rgba(219,234,254,0.85), rgba(239,246,255,0.9)); color: var(--ui-blue-700); }
+.scoring-object-table .ui-data-row + .ui-data-row { border-top: 1px solid rgba(147,197,253,0.4); }

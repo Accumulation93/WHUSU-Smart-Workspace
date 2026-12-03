@@ -134,3 +134,16 @@ test('award feedback uses a structured server limit and local fallback without s
     awardCopy.saveTooMany.replace('{required}', '7').replace('{extra}', '3'));
   assert.equal(view.awardSaveNotice({ code: 'designation_conflict', message: untrusted }, group, 7, awardCopy), awardCopy.saveAlreadyAssigned);
 });
+
+test('对象评优保留独立编号并使用对象配额及分组标签', () => {
+  const extension = require('../../shared/locales/zh-CN/scoringExtension');
+  const merit = {targetKind:'object',clauses:[{id:'c',ruleId:'r',scopeType:'specific_objects',quotaLimit:1,requireExactQuota:true}],meritList:[{clauseId:'c',targetKind:'object',objectId:'o',name:'Object'}]};
+  const groups = view.awardGroups(merit, home, extension.objectAwardSelection, extension);
+  assert.equal(groups[0].label,extension.specifiedObjects);
+  assert.equal(groups[0].quota,extension.exactObjectQuota.replace('{count}','1'));
+  const picker = view.awardPicker(groups[0],[{id:'o',objectId:'o',targetKind:'object',clauseIds:['c'],name:'Object'}]);
+  assert.equal(picker.selected[0].id,'o');
+  assert.equal(picker.selected[0].assignmentId,undefined);
+  assert.equal(view.awardSavedMatches(groups[0],['o']),true);
+  assert.equal(view.awardSummary(groups,merit.meritList,home,extension).requiredCount,extension.exactObjectQuota.replace('{count}','1'));
+});

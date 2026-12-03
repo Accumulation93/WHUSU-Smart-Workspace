@@ -1,4 +1,4 @@
-const { safeString, makeOrgRuleKey } = require('../../../utils/helpers');
+const { safeString } = require('../../../utils/helpers');
 const scoreActivityModel = require('../models/scoreActivity');
 const rateRuleModel = require('../models/rateRule');
 const rateRuleClauseModel = require('../models/rateRuleClause');
@@ -10,6 +10,8 @@ const { memo, getState } = require('../../../utils/requestWork');
 const { getSystemDate, parseSystemDateTime } = require('../../../utils/dateTime');
 const systemConfig = require('../../../core/models/systemConfig');
 const natureCondition = require('../utils/natureCondition');
+const activityExtension = require('../models/activityExtension');
+const scoringTargets = require('../models/scoringTargets');
 
 function scopeKey(scope) {
   return JSON.stringify([scope.scopeType, scope.departmentId || '', scope.workGroupId || '', scope.identityId || '']);
@@ -92,15 +94,30 @@ async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actor
   const actor = actorOverride;
   const scorer = await participantService.resolveActorParticipant(orgId, actor, granularity);
   if (!scorer) return null;
+  if (!activityExtension.visible(activity, { active: true, assignment: { id: actor.assignmentId } })) return null;
 
-  const scorerKey = makeOrgRuleKey(scorer.department_id, scorer.identity_id);
-  const rule = await memo('scoreRule:' + orgId + ':' + activity.id + ':' + scorerKey, () => rateRuleModel.getByKey(activity.id, scorerKey));
-  if (!rule || !rule.is_active || !natureCondition.matches(rule.nature_ids, scorer)) return null;
+  const rule = await memo('scoreRule:' + orgId + ':' + activity.id + ':' + actor.assignmentId, () => rateRuleModel.getForScorer(activity.id, scorer));
+  if (!rule || !rule.is_active) return null;
 
   const clauses = await memo('scoreClauses:' + orgId + ':' + rule.id, () => rateRuleClauseModel.getByRuleId(rule.id));
   if (!clauses.length) return null;
   const configs = await memo('scoreConfigs:' + orgId + ':' + rule.id, () => clauseTemplateConfigModel.getByClauseIds(clauses.map((item) => item.id)));
   const configuredClauseIds = new Set(configs.map((item) => item.clause_id));
+  if (activity.target_kind === 'object') {
+    const [targets, records] = await Promise.all([
+      scoringTargets.listTargets(orgId, activity), scoreRecordModel.getCompletionTargets(scorer, activity.id)
+    ]);
+    const parseList = value => typeof value === 'string' ? JSON.parse(value) : value || [];
+    const objectClauses = clauses.filter(clause => configuredClauseIds.has(clause.id)).map(clause => ({
+      scopeType: clause.scope_type, objectIds: parseList(clause.object_ids), groupNames: parseList(clause.group_names)
+    }));
+    const expected = targets.filter(target => target.isAvailable !== false
+      && objectClauses.some(clause => scoringTargets.matchesObjectClause(clause, target))
+      && (!canCreateTarget || canCreateTarget(target)));
+    const scored = new Set(records.map(record => record.target_subject_key));
+    const pendingCount = expected.filter(target => !scored.has('object:' + target.id)).length;
+    return pendingCount ? { activity, pendingCount, expectedCount: expected.length, dueAt: buildDueAt(activity.end_date, timezoneOffset) } : null;
+  }
   const scopedClauses = new Map();
   for (const clause of clauses) {
     if (!configuredClauseIds.has(clause.id)) continue;
@@ -145,4 +162,15 @@ async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actor
   };
 }
 
-module.exports = { getUserScoringTask, buildDueAt, isActivityActionable };
+async function getUserScoringTasks(hrRecord, now, actor, canCreateTarget) {
+  const orgId = await getCurrentOrgId();
+  const activities = await memo('scoringActivities:' + orgId, () => scoreActivityModel.getAll());
+  const tasks = [];
+  for (const activity of activities) {
+    const task = await getUserScoringTask(hrRecord, activity, now, actor, canCreateTarget);
+    if (task) tasks.push(task);
+  }
+  return tasks;
+}
+
+module.exports = { getUserScoringTask, getUserScoringTasks, buildDueAt, isActivityActionable };

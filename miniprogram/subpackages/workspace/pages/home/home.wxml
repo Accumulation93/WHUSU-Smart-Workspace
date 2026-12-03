@@ -17,16 +17,14 @@
 
   <admin-workbench id="management-workbench" wx:if="{{hasUser && !isAdminRole && canManageSubApp && activeTab === 'management'}}" sub-app="{{managementSubApp}}" binddialogchange="onManagementDialogChange" />
 
+  <view class="card activity-card" wx:if="{{managementSubApp === 'scoring' && activeTab !== 'management'}}">
+    <scoring-activity-select activities="{{scoringActivities}}" value="{{currentActivity.id || ''}}" disabled="{{scoringActivitiesLoading || showUserDesigPopup || publicationMeritPending}}" bindchange="onScoringActivityChange" />
+    <view wx:if="{{scoringActivitiesError}}" class="activity-desc">{{scoringActivitiesError}}</view>
+    <view wx:if="{{scoringActivitiesError}}" class="card-actions"><button class="secondary-btn link ui-motion-button" disabled="{{scoringActivitiesLoading}}" bindtap="loadScoringActivities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.reloadProfile}}</button></view>
+  </view>
+
   <view class="panel {{activeTab === 'scoring' ? 'panel-active' : ''}}" wx:if="{{isAdminRole || !hasUser || activeTab === 'scoring'}}">
-    <view class="card activity-card {{!currentActivity ? 'activity-card-empty' : ''}}">
-      <view class="info-head">
-        <view class="section-title">{{copy.currentActivity}}</view>
-      </view>
-
-      <view class="activity-name" wx:if="{{currentActivityText}}">
-        {{currentActivityText}}
-      </view>
-
+    <view class="card activity-card" wx:if="{{currentActivity && currentActivity.description}}">
       <view class="activity-desc" wx:if="{{currentActivity && currentActivity.description}}">
         {{currentActivity.description}}
       </view>
@@ -35,7 +33,7 @@
     <view class="stats-bar" wx:if="{{hasUser && !isAdminRole && activeTab === 'scoring'}}">
       <view class="stat-item">
         <view class="stat-value">{{scoringStats.total}}</view>
-        <view class="stat-label">{{copy.totalTargets}}</view>
+        <view class="stat-label">{{currentActivity.targetKind === 'object' ? scoringExtension.objectTotal : copy.totalTargets}}</view>
       </view>
       <view class="stat-item">
         <view class="stat-value stat-value-gold">{{scoringStats.scored}}</view>
@@ -49,7 +47,7 @@
 
     <view class="card targets-card {{!targetsLoading && !targetList.length ? 'targets-card-empty' : ''}}" wx:if="{{hasUser && !isAdminRole && activeTab === 'scoring'}}">
       <view class="info-head">
-        <view class="section-title">{{copy.scoreTarget}}</view>
+        <view class="section-title">{{currentActivity.targetKind === 'object' ? scoringExtension.targets : copy.scoreTarget}}</view>
       </view>
 
       <view class="activity-status-banner paused-banner" wx:if="{{activityPaused}}">
@@ -77,13 +75,14 @@
             <view class="target-main">
               <view class="target-name">{{target.name}}</view>
               <view class="target-tags">
-                <view class="target-identity">{{target.identity}}</view>
+                <view class="target-identity" wx:if="{{target.identity}}">{{target.identity}}</view>
                 <view class="target-status {{target.scoreStatus === 'scored' ? 'target-status-scored' : 'target-status-pending'}}">
                   {{target.scoreStatusText}}
                 </view>
               </view>
             </view>
-            <view class="target-meta">{{target.department}}</view>
+            <view class="target-meta" wx:if="{{target.department}}">{{target.department}}</view>
+            <view class="target-meta" wx:if="{{target.targetKind === 'object' && target.description}}">{{target.description}}</view>
             <view class="target-meta" wx:if="{{target.workGroup}}">{{target.workGroup}}</view>
             <view class="target-assignment-chip" wx:if="{{target._showAssignmentChip}}">{{target._assignmentChipText}}</view>
           </view>
@@ -113,12 +112,12 @@
     <view class="card results-panel-card" wx:if="{{hasPublication && publicationMemberCount}}">
       <view class="info-head">
         <view class="section-title">{{copy.scoringResults}}</view>
-        <view class="results-count-chip">{{copy.totalPrefix}} {{publicationMemberCount}} {{copy.personSuffix}}</view>
+        <view class="results-count-chip">{{publicationTargetKind === 'object' ? publicationCountText : copy.totalPrefix + ' ' + publicationMemberCount + ' ' + copy.personSuffix}}</view>
       </view>
       <view class="stats-bar">
         <view class="stat-item">
           <view class="stat-value">{{filteredStatsData.count}}</view>
-          <view class="stat-label">{{copy.publicationCount}}</view>
+          <view class="stat-label">{{publicationTargetKind === 'object' ? scoringExtension.objectResult : copy.publicationCount}}</view>
         </view>
         <view class="stat-item" wx:if="{{displayMode !== 'grade'}}">
           <view class="stat-value stat-value-gold">{{filteredStatsData.maxScore || '--'}}</view>
@@ -134,7 +133,7 @@
         <scroll-view class="ui-list-filter-scroll" scroll-x enhanced show-scrollbar="{{false}}">
           <view class="ui-list-filter-track">
             <view class="ui-list-filter-chip {{resultFilterGrade === item.grade ? 'is-active' : ''}} ui-motion-chip" role="button" aria-pressed="{{resultFilterGrade === item.grade}}" wx:for="{{gradeDistribution}}" wx:key="grade" bindtap="onResultFilterGrade" data-value="{{item.grade}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              <text>{{item.grade}} · {{item.count}}{{copy.personSuffix}}</text>
+              <text>{{item.grade}} · {{publicationTargetKind === 'object' ? item.objectCountText : item.count + copy.personSuffix}}</text>
             </view>
           </view>
         </scroll-view>
@@ -144,10 +143,17 @@
       <view class="result-filter-area ui-list-filter ui-list-filter-stack" wx:if="{{!publicationResultsPending && !publicationResultsFailed}}">
         <view class="ui-list-filter-search">
           <view class="search-icon"><ui-icon name="search" tone="muted" size="34" ariaLabel="{{copy.search}}" /></view>
-          <input class="ui-list-filter-input" placeholder="{{copy.resultSearchPlaceholder}}" value="{{resultSearchText}}" bindinput="onResultSearchInput" confirm-type="search" />
+          <input class="ui-list-filter-input" placeholder="{{publicationTargetKind === 'object' ? scoringExtension.objectSearch : copy.resultSearchPlaceholder}}" value="{{resultSearchText}}" bindinput="onResultSearchInput" confirm-type="search" />
           <view class="search-clear ui-motion-chip" wx:if="{{resultSearchText}}" bindtap="onResultSearchClear" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✕</view>
         </view>
         <view class="ui-list-filter-title">{{copy.filter}}</view>
+        <view class="ui-list-filter-row" wx:if="{{publicationTargetKind === 'object' && resultObjectGroups.length}}">
+          <view class="ui-list-filter-label">{{scoringExtension.objectGroup}}</view>
+          <scroll-view class="ui-list-filter-scroll" scroll-x enhanced show-scrollbar="{{false}}"><view class="ui-list-filter-track">
+            <view class="ui-list-filter-chip {{resultFilterObjectGroup === '' ? 'is-active' : ''}} ui-motion-chip" bindtap="onResultFilterObjectGroup" data-value="" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.allGroups}}</view>
+            <view class="ui-list-filter-chip {{resultFilterObjectGroup === item ? 'is-active' : ''}} ui-motion-chip" wx:for="{{resultObjectGroups}}" wx:key="*this" bindtap="onResultFilterObjectGroup" data-value="{{item}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item}}</view>
+          </view></scroll-view>
+        </view>
         <view class="ui-list-filter-row" wx:if="{{resultIdentities.length}}">
           <view class="ui-list-filter-label">{{copy.identity}}</view>
           <scroll-view class="ui-list-filter-scroll" scroll-x enhanced show-scrollbar="{{false}}">
@@ -175,7 +181,7 @@
           </view>
           </scroll-view>
         </view>
-        <view class="ui-list-filter-chip ui-list-filter-clear ui-motion-chip" wx:if="{{resultFilterIdentity || resultFilterDepartment || resultFilterWorkGroup || resultFilterGrade || resultSearchText}}" bindtap="onResultFilterClear" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.clearAllFilters}}</view>
+        <view class="ui-list-filter-chip ui-list-filter-clear ui-motion-chip" wx:if="{{resultFilterIdentity || resultFilterDepartment || resultFilterWorkGroup || resultFilterObjectGroup || resultFilterGrade || resultSearchText}}" bindtap="onResultFilterClear" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.clearAllFilters}}</view>
       </view>
 
       <!-- Grouped bubble cards (new per-clause mode) -->
@@ -188,7 +194,7 @@
               <view class="result-group-mode-chip {{group.displayMode === 'grade' ? 'result-group-mode-grade' : 'result-group-mode-score'}}">{{group.displayMode === 'grade' ? copy.grade : copy.score}}</view>
             </view>
             <view class="result-group-head-right">
-              <view class="result-group-count">{{group.memberCount}}{{copy.personSuffix}}</view>
+              <view class="result-group-count">{{publicationTargetKind === 'object' ? group.objectCountText : group.memberCount + copy.personSuffix}}</view>
               <text class="result-group-arrow">{{expandedResultGroupClauseId === group.clauseId ? '▲' : '▼'}}</text>
             </view>
           </view>
@@ -202,8 +208,10 @@
                   <text wx:else>{{m.rank}}</text>
                 </view>
                 <view class="member-info">
-                  <view class="member-name"><person-link name="{{m.name}}" assignment-id="{{m.targetAssignmentId || m.assignmentId}}" hr-id="{{m.targetHrId}}" /></view>
-                  <view class="member-detail">{{m.identity}}<text wx:if="{{m.department}}"> · {{m.department}}</text><text wx:if="{{m.workGroup}}"> · {{m.workGroup}}</text></view>
+                  <view class="member-name" wx:if="{{publicationTargetKind === 'object'}}">{{m.name}}</view>
+                  <view class="member-name" wx:else><person-link name="{{m.name}}" assignment-id="{{m.targetAssignmentId || m.assignmentId}}" hr-id="{{m.targetHrId}}" /></view>
+                  <view class="member-detail" wx:if="{{publicationTargetKind === 'object'}}"><text class="result-group-mode-chip">{{m.groupName || scoringExtension.noGroup}}</text><view wx:if="{{m.description}}">{{m.description}}</view></view>
+                  <view class="member-detail" wx:else>{{m.identity}}<text wx:if="{{m.department}}"> · {{m.department}}</text><text wx:if="{{m.workGroup}}"> · {{m.workGroup}}</text></view>
                 </view>
                 <view class="score-display">
                   <view class="score-value">{{group.displayMode === 'grade' ? (m.grade || copy.unrated) : m.finalScore}}</view>
@@ -231,8 +239,10 @@
             <text wx:else>{{item.rank}}</text>
           </view>
           <view class="member-info">
-            <view class="member-name"><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
-            <view class="member-detail">{{item.identity}}<text wx:if="{{item.department}}"> · {{item.department}}</text><text wx:if="{{item.workGroup}}"> · {{item.workGroup}}</text></view>
+            <view class="member-name" wx:if="{{publicationTargetKind === 'object'}}">{{item.name}}</view>
+            <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
+            <view class="member-detail" wx:if="{{publicationTargetKind === 'object'}}"><text class="result-group-mode-chip">{{item.groupName || scoringExtension.noGroup}}</text><view wx:if="{{item.description}}">{{item.description}}</view></view>
+            <view class="member-detail" wx:else>{{item.identity}}<text wx:if="{{item.department}}"> · {{item.department}}</text><text wx:if="{{item.workGroup}}"> · {{item.workGroup}}</text></view>
           </view>
           <view class="score-display">
             <view class="score-value">{{displayMode === 'grade' ? item.grade : item.finalScore}}</view>
@@ -264,7 +274,7 @@
     <view wx:if="{{hasMeritPerm}}">
       <view class="section-control-card section-control-card--stacked">
         <view class="info-head">
-          <view class="section-title section-title-icon"><ui-icon name="star" tone="primary" size="26" ariaLabel="{{copy.merit}}" /><text>{{copy.meritList}}</text></view>
+          <view class="section-title section-title-icon"><ui-icon name="star" tone="primary" size="26" ariaLabel="{{copy.merit}}" /><text>{{meritTargetKind === 'object' ? scoringExtension.objectAwardList : copy.meritList}}</text></view>
           <view class="results-count-chip">{{copy.totalPrefix}} {{meritRuleGroups.length}} {{copy.groupSuffix}}</view>
         </view>
         <view class="stats-bar">
@@ -274,12 +284,12 @@
           </view>
           <view class="stat-item">
             <view class="stat-value">{{meritSummary.savedCount}}</view>
-            <view class="stat-label">{{copy.designatedCount}}</view>
+            <view class="stat-label">{{meritTargetKind === 'object' ? scoringExtension.objectAwardList : copy.designatedCount}}</view>
             <view class="stat-label" wx:if="{{meritSummary.requiredCount}}">{{meritSummary.requiredCount}}</view>
           </view>
           <view class="stat-item">
             <view class="stat-value stat-value-blue">{{meritSummary.departmentCount}}</view>
-            <view class="stat-label">{{copy.involvedDepartments}}</view>
+            <view class="stat-label">{{meritTargetKind === 'object' ? scoringExtension.objectGroupCount : copy.involvedDepartments}}</view>
           </view>
         </view>
       </view>
@@ -293,7 +303,12 @@
           <text>{{item.savedCount}}</text>
           <text class="merit-rule-facts-over" wx:if="{{item.overCount}}">{{item.overCount}}</text>
         </view>
-        <readonly-person-table people="{{item.members}}" empty-text="{{copy.noDesignatedMember}}" />
+        <view class="scoring-object-table" wx:if="{{meritTargetKind === 'object'}}">
+          <view class="scoring-object-table-row scoring-object-table-head"><view>{{scoringExtension.objectName}}</view><view>{{scoringExtension.objectGroup}}</view></view>
+          <view class="scoring-object-table-row" wx:for="{{item.members}}" wx:for-item="object" wx:key="objectId"><view class="scoring-object-table-name">{{object.name}}</view><view>{{object.groupName || scoringExtension.noGroup}}</view><view class="scoring-object-table-description" wx:if="{{object.description}}">{{object.description}}</view></view>
+          <view class="scoring-object-table-empty" wx:if="{{!item.members.length}}">{{scoringExtension.noAwardedObjects}}</view>
+        </view>
+        <readonly-person-table wx:else people="{{item.members}}" empty-text="{{copy.noDesignatedMember}}" />
       </view>
     </view>
   </view>
@@ -583,10 +598,15 @@
     <view class="footer-org">{{copy.organizationName}}</view>
   </view>
 
-  <personnel-picker visible="{{showUserDesigPopup}}" title="{{copy.designateMeritList}}" options="{{userDesigHrList}}" value="{{userDesigSelectedList}}" selectionLevel="assignment" multiple="{{true}}" contextText="{{userDesigQuota}}" confirmLoading="{{userDesigSaving}}" confirmDisabled="{{userDesigSaveUnknown}}" emitSelectionChange="{{true}}" bindselectionchange="onUserDesignationChange" bindconfirm="confirmSharedUserDesignation" bindcancel="closeUserDesignation">
+  <personnel-picker wx:if="{{meritTargetKind !== 'object'}}" visible="{{showUserDesigPopup}}" title="{{copy.designateMeritList}}" options="{{userDesigHrList}}" value="{{userDesigSelectedList}}" selectionLevel="assignment" multiple="{{true}}" contextText="{{userDesigQuota}}" confirmLoading="{{userDesigSaving}}" confirmDisabled="{{userDesigSaveUnknown}}" emitSelectionChange="{{true}}" bindselectionchange="onUserDesignationChange" bindconfirm="confirmSharedUserDesignation" bindcancel="closeUserDesignation">
     <view slot="extra" class="ui-dialog-summary" wx:if="{{userDesigError || userDesigNotice}}">{{userDesigError || userDesigNotice}}</view>
     <button slot="extra" wx:if="{{userDesigSaveUnknown}}" class="secondary-btn publication-retry-btn ui-motion-button" disabled="{{publicationMeritPending}}" bindtap="refreshMeritAfterSave" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.reloadProfile}}</button>
   </personnel-picker>
+  <scoring-object-picker wx:if="{{meritTargetKind === 'object'}}" visible="{{showUserDesigPopup}}" title="{{scoringExtension.objectAwardList}}" options="{{userDesigHrList}}" value="{{userDesigObjectIds}}" busy="{{userDesigSaving}}" confirmDisabled="{{userDesigSaveUnknown}}" bindselectionchange="onUserDesignationChange" bindconfirm="confirmSharedUserDesignation" bindcancel="closeUserDesignation">
+    <view class="ui-dialog-summary" wx:if="{{userDesigQuota}}">{{userDesigQuota}}</view>
+    <view class="ui-dialog-summary" wx:if="{{userDesigError || userDesigNotice}}">{{userDesigError || userDesigNotice}}</view>
+    <button wx:if="{{userDesigSaveUnknown}}" class="secondary-btn publication-retry-btn ui-motion-button" disabled="{{publicationMeritPending}}" bindtap="refreshMeritAfterSave" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.reloadProfile}}</button>
+  </scoring-object-picker>
 </view>
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->

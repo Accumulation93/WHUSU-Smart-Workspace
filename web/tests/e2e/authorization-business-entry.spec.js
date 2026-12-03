@@ -10,6 +10,8 @@ import personnelCopy from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 import publicationCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/publicationBehavior.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
+import scoringExtension from '../../src/locales/zh-CN/shared/scoringExtension.js';
+import commonCopy from '../../src/locales/zh-CN/common.js';
 
 async function grant(page, capabilities) {
   await mockApi(page);
@@ -103,7 +105,8 @@ test('publication creates a view rule and reopens the persisted clauses without 
   await page.locator('article').filter({hasText:'Department · Identity'}).getByRole('button',{name:adminUi.copy_e040ae3016,exact:true}).click();
   await expect(page.getByRole('combobox',{name:adminUi.resultViewerDepartments,exact:true})).toHaveValue('dept');
   expect(reads).toBeGreaterThanOrEqual(2);
-  await page.getByRole('combobox',{name:adminUi.copy_5aa4cb13ec,exact:true}).selectOption('read-only');
+  await page.getByRole('combobox',{name:scoringExtension.activitySelect,exact:true}).selectOption('read-only');
+  await page.getByRole('dialog', {name: scoringExtension.switchActivityTitle}).getByRole('button', {name: scoringExtension.confirmSwitch, exact:true}).click();
   await expect(page.getByRole('checkbox',{name:adminUi.copy_e5c0e22c49,exact:true})).toBeDisabled();
   await expect(page.getByRole('button',{name:adminUi.newResultViewRule,exact:true})).toHaveCount(0);
   await expect(page.getByRole('button',{name:adminUi.generateViewRules,exact:true})).toHaveCount(0);
@@ -112,22 +115,23 @@ test('publication creates a view rule and reopens the persisted clauses without 
 test('publication read failure preserves rows and prevents writes until successful retry', async ({ page }) => {
   await grant(page,['scoring.publications.read','scoring.publications.create','scoring.publications.update','scoring.activities.read']);
   let fails = false;
+  let summaryFails = true;
   let writes = 0;
   await page.route('**/api/listScorePublicationActivities', route => route.fulfill({json:{status:'success',currentActivityId:'activity',list:[{id:'activity',name:'Activity',canOpen:true}]}}));
   await page.route('**/api/getResultPublication', route => route.fulfill({json: fails ? {status:'error'} : {status:'success',publication:{id:'publication',isPublished:false},access:{update:true,delete:false,export:false},viewRules:[{id:'rule',granteeDepartment:'Retained department',granteeIdentity:'Role',clauses:[]}],meritRules:[],configurationCandidates:{departments:[],identities:[]}}}));
-  await page.route('**/api/getMeritListSummary', route => route.fulfill({json:{status:'success',groups:[]}}));
+  await page.route('**/api/getMeritListSummary', route => route.fulfill({json:summaryFails?{status:'error'}:{status:'success',groups:[]}}));
   await page.route('**/api/saveResultPublication', route => { writes++; return route.fulfill({json:{status:'success'}}); });
   await page.goto('/web/admin?subApp=scoring&tab=publications');
   const row = page.locator('article').filter({hasText:'Retained department'});
   await expect(row).toBeVisible();
   fails = true;
-  await page.getByRole('combobox',{name:adminUi.copy_5aa4cb13ec,exact:true}).selectOption('activity');
+  await page.getByRole('button',{name:commonCopy.retry,exact:true}).click();
   await expect(page.getByText(publicationCopy.publicationLoadFailed,{exact:true})).toBeVisible();
   await expect(row).toBeVisible();
   await expect(page.getByRole('button',{name:adminUi.copy_a7cce01d43,exact:true})).toHaveCount(0);
   await expect(row.getByRole('button',{name:adminUi.copy_e040ae3016,exact:true})).toHaveCount(0);
   expect(writes).toBe(0);
-  fails = false;
+  fails = false; summaryFails = false;
   await page.getByRole('button',{name:publicationCopy.publicationRetry,exact:true}).click();
   await expect(page.getByText(publicationCopy.publicationLoadFailed,{exact:true})).toHaveCount(0);
   await expect(row.getByRole('button',{name:adminUi.copy_e040ae3016,exact:true})).toBeVisible();

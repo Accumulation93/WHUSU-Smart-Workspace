@@ -34,6 +34,7 @@ const MANIFEST = [
   { source: 'shared/locales/zh-CN/adminPersonnel.js', targets: [{ path: 'server/src/locales/zh-CN/adminPersonnel.js' }] },
   { source: 'shared/locales/zh-CN/authorization.js', targets: [{ path: 'server/src/locales/zh-CN/authorization.js' }] },
   { source: 'shared/locales/zh-CN/scoringPublication.js', targets: [{ path: 'server/src/locales/zh-CN/scoringPublication.js' }] },
+  { source: 'shared/locales/zh-CN/scoringExtension.js', targets: [{ path: 'server/src/locales/zh-CN/scoringExtension.js' }] },
   { source: 'shared/locales/zh-CN/identityNatureRelations.js', targets: [{ path: 'server/src/locales/zh-CN/identityNatureRelations.js' }] },
   { source: 'shared/locales/zh-CN/venueFlowManagement.js', targets: [{ path: 'server/src/locales/zh-CN/venueFlowManagement.js' }] },
   { source: 'shared/calendarView.js', targets: [{ path: 'miniprogram/utils/calendarView.js' }, { path: 'web/src/shared/calendarView.js', format: 'esm' }] },
@@ -268,6 +269,19 @@ function syncLocaleMirror(write) {
 function syncAll(write) {
   MANIFEST.forEach(function (entry) { syncModule(entry.source, write); });
   syncLocaleMirror(write);
+  const appPath = path.join(ROOT, 'miniprogram/app.json');
+  const app = JSON.parse(fs.readFileSync(appPath, 'utf8'));
+  const locationDescription = require('../shared/locales/zh-CN/scoringExtension').location.permissionDescription;
+  if (typeof locationDescription !== 'string' || !locationDescription.trim() || [...locationDescription].length > 30) {
+    throw new Error('微信定位权限说明必须为 1 至 30 个字符');
+  }
+  if (write) {
+    app.permission = Object.assign({}, app.permission, { 'scope.userLocation': { desc: locationDescription } });
+    app.requiredPrivateInfos = [...new Set([...(app.requiredPrivateInfos || []), 'getLocation'])];
+    fs.writeFileSync(appPath, JSON.stringify(app, null, 2) + '\n');
+  } else if (app.permission?.['scope.userLocation']?.desc !== locationDescription || !(app.requiredPrivateInfos || []).includes('getLocation')) {
+    throw new Error('定位权限声明未与共享语言库同步');
+  }
   require('./miniprogram-package-resources').sync(ROOT, write);
   return MANIFEST.length;
 }

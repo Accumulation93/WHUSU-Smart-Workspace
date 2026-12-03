@@ -10,7 +10,7 @@ const {
   resolveBookingApplicantAssignment,
   toRuleProfile
 } = require('../../venue/services/venueAssignmentContext');
-const { getUserScoringTask } = require('../../scoring/services/scoringTaskService');
+const { getUserScoringTasks } = require('../../scoring/services/scoringTaskService');
 const { loadEffectivePermissions } = require('../../../core/services/adminPermissions');
 const { memo, measure } = require('../../../utils/requestWork');
 const messageCopy = require('../../../locales/zh-CN/modules/messagePerformance');
@@ -144,10 +144,9 @@ async function listScoringItems(actor, orgId, countOnly, reference) {
   if (actor.type !== 'user') return [];
   const allowed = await require('../models/todoAuthorization').prepareRelated(orgId, actor.contextId, reference);
   const { targetResource } = require('../../scoring/models/participationAuthorization');
-  const task = await getUserScoringTask(actor.profile, null, null, actor, target => allowed(targetResource(target, orgId)));
-  if (!task) return [];
-  if (countOnly) return [{ id: 'scoring:' + safeString(task.activity.id), category: 'scoring' }];
-  return [{
+  const tasks = await getUserScoringTasks(actor.profile, null, actor, target => allowed(targetResource(target, orgId)));
+  if (countOnly) return tasks.map(task => ({ id: 'scoring:' + safeString(task.activity.id), category: 'scoring' }));
+  return tasks.map(task => ({
     id: 'scoring:' + safeString(task.activity.id),
     type: 'todo',
     sourceType: 'scoring_task',
@@ -158,10 +157,10 @@ async function listScoringItems(actor, orgId, countOnly, reference) {
     category: 'scoring',
     targetType: 'score_activity',
     targetId: safeString(task.activity.id),
-    targetUrl: '/subpackages/workspace/pages/home/home?subApp=scoring',
+    targetUrl: '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=' + encodeURIComponent(task.activity.id),
     createdAt: task.activity.created_at,
     dueAt: task.dueAt
-  }];
+  }));
 }
 
 async function listHrProfileItems(actor, orgId, countOnly, reference) {

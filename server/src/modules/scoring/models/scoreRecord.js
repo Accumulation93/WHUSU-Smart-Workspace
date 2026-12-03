@@ -194,7 +194,7 @@ async function getByParticipantPair(scorer, target, activityId) {
     return getByScorerTarget(scorerLegacyHrId, targetLegacyHrId, activityId);
   }
   const scorerSubjectKey = 'assignment:' + scorerAssignmentId;
-  const targetSubjectKey = 'assignment:' + targetAssignmentId;
+  const targetSubjectKey = target && target.targetKind === 'object' ? 'object:' + (target.objectId || target.id) : 'assignment:' + targetAssignmentId;
   // 先用两种岗位键定位小集合，再读取大字段。跨列 OR 直接查询宽行会扫描并排序整批快照。
   const [rows] = await pool.query(
     `SELECT sr.* FROM score_records sr

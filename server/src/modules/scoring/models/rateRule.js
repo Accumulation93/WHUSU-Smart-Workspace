@@ -9,11 +9,13 @@ async function getAll() {
 
 async function getByActivity(activityId) {
   const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query(
-    'SELECT * FROM rate_target_rules WHERE activity_id = ? AND org_id = ?',
-    [activityId, orgId]
-  );
-  return rows;
+  return require('../../../utils/requestWork').memo('scoringRules:' + orgId + ':' + activityId, async () => {
+    const [rows] = await pool.query(
+      'SELECT * FROM rate_target_rules WHERE activity_id = ? AND org_id = ?',
+      [activityId, orgId]
+    );
+    return rows;
+  });
 }
 
 async function getById(id) {
@@ -69,3 +71,20 @@ async function remove(id) {
 }
 
 module.exports = { getAll, getByActivity, getById, getByKey, query, create, update, remove };
+
+function matchesScorer(rule, scorer) {
+  if (rule.scorer_selection === 'assignments') {
+    const ids = typeof rule.scorer_assignment_ids === 'string' ? JSON.parse(rule.scorer_assignment_ids) : rule.scorer_assignment_ids || [];
+    return ids.includes(scorer.assignment_id || scorer.assignmentId || scorer.id);
+  }
+  return String(rule.scorer_department_id) === String(scorer.department_id || scorer.departmentId)
+    && String(rule.scorer_identity_id) === String(scorer.identity_id || scorer.identityId || scorer.identityCategoryId)
+    && require('../utils/natureCondition').matches(rule.nature_ids,scorer);
+}
+async function getForScorer(activityId,scorer) {
+  const matches = (await getByActivity(activityId)).filter(row => row.is_active && matchesScorer(row,scorer));
+  if (matches.length>1) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
+  return matches[0] || null;
+}
+module.exports.matchesScorer = matchesScorer;
+module.exports.getForScorer = getForScorer;

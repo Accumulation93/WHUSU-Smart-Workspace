@@ -3,6 +3,7 @@
   "navigationStyle": "custom",
   "onReachBottomDistance": 120,
   "usingComponents": {
+    "scoring-admin-activity-panel": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/activityPanel/activityPanel",
     "list-filter-row": "/subpackages/workspace/package-resources/components/list-filter-row/list-filter-row",
     "identity-manager": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/identityManager/identityManager",
     "assignment-nature-editor": "/subpackages/workspace/package-resources/components/assignment-nature-editor/assignment-nature-editor",
@@ -25,6 +26,8 @@
     "score-record-detail-dialog": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/scoreRecordDetailDialog/scoreRecordDetailDialog",
     "audit-verification-matches": "/subpackages/workspace/package-resources/components/audit-verification-matches/audit-verification-matches",
     "ui-navbar": "/components/ui-navbar/ui-navbar",
-    "person-link": "/subpackages/workspace/package-resources/components/person-link/person-link"
+    "person-link": "/subpackages/workspace/package-resources/components/person-link/person-link",
+    "scoring-object-picker": "/subpackages/workspace/package-resources/components/scoring-object-picker/scoring-object-picker",
+    "scoring-activity-select": "/subpackages/workspace/package-resources/components/scoring-activity-select/scoring-activity-select"
   }
 }

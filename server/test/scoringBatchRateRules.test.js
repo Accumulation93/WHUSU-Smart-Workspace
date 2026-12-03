@@ -41,6 +41,15 @@ function normalizeSql(sql) {
 const connection = {
   async query(sql, params = []) {
     const normalized = normalizeSql(sql);
+    if (normalized.startsWith('SELECT * FROM rate_target_rules WHERE org_id=?')) {
+      return [state.rules.filter(row => row.org_id === params[0] && row.activity_id === params[1] && row.id !== params[2])];
+    }
+    if (normalized.startsWith('UPDATE rate_target_rules SET scorer_selection=')) {
+      const row = state.rules.find(item => item.id === params[2] && item.org_id === params[3]);
+      assert(row);
+      Object.assign(row, { scorer_selection: params[0], scorer_assignment_ids: params[1] });
+      return [{ affectedRows: 1 }];
+    }
     if (normalized.startsWith('SELECT id, nature_ids FROM rate_target_rules')) {
       return [state.rules.filter(row => row.org_id === params[0] && (params[1] ? row.id === params[2]
         : row.activity_id === params[4] && row.scorer_key === params[5]))];
@@ -53,7 +62,7 @@ const connection = {
       if (row) row.nature_ids = params[0];
       return [{ affectedRows: row ? 1 : 0 }];
     }
-    if (normalized.startsWith('SELECT id, name FROM score_activities')) {
+    if (normalized.startsWith('SELECT id, name FROM score_activities') || normalized.startsWith('SELECT id, name, target_kind FROM score_activities')) {
       return [state.activities.filter((row) => row.id === params[0] && row.org_id === params[1])];
     }
     if (normalized.startsWith('SELECT id FROM score_activities')) {
@@ -179,7 +188,11 @@ const mocks = {
     async requireSave() {},
     requireOperation() {}
   },
-  '../models/rateRule': {},
+  '../models/rateRule': {
+    matchesScorer(rule, person) {
+      return rule.scorer_department_id === person.department_id && rule.scorer_identity_id === person.identity_id;
+    }
+  },
   '../models/rateRuleClause': {},
   '../models/clauseTemplateConfig': {},
   '../../../core/models/department': { async getAll() { return state.departments.filter((row) => row.org_id === 'org-1'); } },

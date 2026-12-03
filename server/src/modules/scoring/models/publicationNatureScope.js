@@ -28,6 +28,7 @@ async function prepare(connection, organizationId, kind, source, clauses) {
     row => row.scopeType + '::' + (row.targetIdentityId || ''));
   }
   for (const clause of clauses) {
+    if (require('./publicationObjects').SCOPES.includes(clause.scopeType)) { clause.natureIds = null; continue; }
     clause.natureIds = await identityNatureRule.validate(connection, organizationId, clause.natureIds, clause.targetIdentityId);
   }
   return natureIds;

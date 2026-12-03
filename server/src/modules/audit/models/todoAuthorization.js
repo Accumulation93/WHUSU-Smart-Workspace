@@ -23,6 +23,11 @@ async function readRelatedAuthorization(organizationId, contextId, reference) {
   return pool.withTransaction(async connection => {
     const actor = await identity.loadMessageActor(connection, reference, contextId);
     const state = await storage.read(connection, organizationId, false, actor?.unifiedAuthorization === true);
+    return relatedForActor(actor, state, organizationId);
+  });
+}
+
+function relatedForActor(actor, state, organizationId) {
     // 兼容对照期保持原待办资格；正式切换后缺少权威会话不得回退。
     if (state.mode === 'shadow') return () => true;
     if (state.mode !== 'enforced') throw authorizationError('authorization_forbidden');
@@ -38,7 +43,15 @@ async function readRelatedAuthorization(organizationId, contextId, reference) {
         return evaluate({ actor, resource, capability, catalog: CATALOG, prepared, now,
           businessAllowed: true, businessGranted: true }).allowed;
       });
+}
+
+// 后台投递没有登录会话，复用有效账号岗位目录；仅产生只读资格回调。
+async function prepareRelatedAssignments(organizationId, assignmentIds) {
+  return pool.withTransaction(async connection => {
+    const actors = await identity.loadEffectiveAssignmentsForAuthorization(connection, organizationId, assignmentIds);
+    const state = await storage.read(connection, organizationId, false, actors[0]?.unifiedAuthorization === true);
+    return new Map(actors.map(actor => [actor.assignment.id, { personId: actor.personId, allowed: relatedForActor(actor, state, organizationId) }]));
   });
 }
 
-module.exports = { filterAuditSteps, prepareRelated };
+module.exports = { filterAuditSteps, prepareRelated, prepareRelatedAssignments };

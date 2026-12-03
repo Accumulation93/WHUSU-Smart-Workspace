@@ -8,19 +8,19 @@
       @switch="goWorkRole"
     />
 
+    <section class="card"><ScoringActivitySelect :activities="activities" :value="activity.id || String(route.query.activityId || '')" :disabled="loading || submitting" @change="switchActivity" /></section>
+
     <section v-if="loading" class="card">
       <div class="empty-state"><AppLoading :text="copy.common.loading" /></div>
     </section>
 
     <div v-else-if="form" class="score-workspace stack">
       <section class="card score-info-grid">
-        <div class="glass-panel score-info-full stack-tight">
-          <span class="muted">{{ scoreCopy.copy_35fabd21a9 }}</span>
-          <span class="value break-all">{{ activity.name || scoreCopy.copy_400aa44fd7 }}</span>
-        </div>
         <div v-for="(person, index) in [form.scorer || {}, target]" :key="index" class="glass-panel stack-tight">
-          <span class="muted">{{ index ? scoreCopy.copy_12cd162fda : scoreCopy.copy_b9b9929aee }}</span>
-          <h2 class="score-person-name break-all"><PersonLink :name="person.name" :assignment-id="person.assignmentId" :person-id="person.personId" /></h2>
+          <span class="muted">{{ index ? (person.targetKind === 'object' ? extension.targets : scoreCopy.copy_12cd162fda) : scoreCopy.copy_b9b9929aee }}</span>
+          <h2 class="score-person-name break-all"><span v-if="person.targetKind === 'object'">{{ person.name }}</span><PersonLink v-else :name="person.name" :assignment-id="person.assignmentId" :person-id="person.personId" /></h2>
+          <span v-if="person.targetKind === 'object' && person.groupName" class="chip chip-blue">{{ person.groupName }}</span>
+          <span v-if="person.targetKind === 'object' && person.description" class="muted break-all">{{ person.description }}</span>
           <span v-if="person.historicalAssignmentUnavailable" class="chip chip-orange">{{ scoreCopy.historicalAssignmentUnavailable }}</span>
           <span v-else-if="person.needsAssignmentDisambiguation" class="chip chip-blue break-all">{{ person.assignmentLabel }}</span>
           <span v-if="person.department" class="muted break-all">{{ person.department }}</span>
@@ -30,6 +30,7 @@
       </section>
 
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
+      <section v-if="activity.locationPolicy?.enabled && !form.readOnly" class="card stack-tight"><span>{{ extension.location.requirement.replace('{radius}', activity.locationPolicy.radiusMeters) }}</span><span class="muted">{{ locating ? extension.location.locating : extension.location.submitHelp }}</span></section>
       <p v-if="form.readOnly" class="notice-line">
         {{ copy.scoring.readOnlyNotice }}
         <span v-if="form.readOnlyReason === 'historical_snapshot_degraded'"> {{ copy.scoring.readOnlyReason }}</span>
@@ -112,10 +113,13 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import ScoreKeyboard from '@/components/ScoreKeyboard.vue';
+import ScoringActivitySelect from '@/components/ScoringActivitySelect.vue';
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
+import { requestScoringLocation } from '@/runtime/scoringLocation.js';
 import { scoreKey } from '@/runtime/scoringInput.js';
 import copy from '@/locales/zh-CN/index.js';
 import scoreCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
-import { callApi, errorText } from '@/runtime/api.js';
+import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatTemplate } from '@/runtime/audit.js';
 import { confirmAction, showToast } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
@@ -127,6 +131,8 @@ const router = useRouter();
 const form = ref(null);
 const loading = ref(true);
 const submitting = ref(false);
+const locating = ref(false);
+const activities = ref([]);
 const loadNotice = ref('');
 const answers = ref({});
 const baseline = ref({});
@@ -144,7 +150,7 @@ const dirty = computed(() => !!form.value && !form.value.readOnly
   && Object.keys(answers.value).some(key => comparableScore(answers.value[key]) !== comparableScore(baseline.value[key])));
 let generation = 0;
 let disposed = false;
-const scope = () => [session.context?.organizationId, session.context?.contextId, route.params.id].join('|');
+const scope = () => [session.context?.organizationId, session.context?.contextId, route.params.id, route.query.activityId].join('|');
 
 const activity = computed(() => (form.value && form.value.currentActivity) || {});
 const target = computed(() => (form.value && form.value.target) || {});
@@ -245,7 +251,12 @@ function goWorkRole() {
 }
 
 function goBack() {
-  router.push({ name: 'scoringTasks' });
+  router.push({ name: 'scoringTasks', query: { activityId: activity.value.id || route.query.activityId } });
+}
+
+function switchActivity(id) {
+  if (loading.value || submitting.value || !activities.value.some(row => row.id === id)) return;
+  router.push({ name: 'scoringTasks', query: { activityId: id } });
 }
 
 async function load() {
@@ -255,11 +266,16 @@ async function load() {
   loading.value = true;
   loadNotice.value = '';
   try {
-    const result = await callApi('getScoreFormData', { targetId: route.params.id });
+    const [directory, result] = await Promise.all([
+      callApi('listAccessibleScoreActivities', {}).then(requireSuccess),
+      callApi('getScoreFormData', { targetId: route.params.id, activityId: String(route.query.activityId || '') })
+    ]);
     if (!current()) return;
+    if (!Array.isArray(directory.list)) throw new Error();
+    activities.value = directory.list;
     if (result.status !== 'success') {
       form.value = null;
-      loadNotice.value = result.message || copy.scoring.loadFailed;
+      loadNotice.value = errorText(result, copy.scoring.loadFailed);
       return;
     }
     const endDate = String(result.currentActivity?.endDate || '').slice(0, 10);
@@ -339,12 +355,20 @@ async function submit() {
   loadNotice.value = '';
   try {
     const record = existingRecord.value;
+    let location;
+    if (activity.value.locationPolicy?.enabled) {
+      locating.value = true;
+      location = await requestScoringLocation();
+      if (!current()) return;
+      locating.value = false;
+    }
     const result = await callApi('submitScoreRecord', {
       scorerId: (form.value.scorer && form.value.scorer.id) || '',
       scorerAssignmentId: (form.value.scorer && form.value.scorer.assignmentId) || '',
       targetId: target.value.assignmentId || route.params.id,
       activityId: activity.value.id,
       activityName: activity.value.name,
+      ...(location ? { location } : {}),
       templateConfigSignature: form.value.rule && form.value.rule.templateConfigSignature,
       answers: validation.answers,
       existingRecordId: record ? record.id : '',
@@ -352,7 +376,8 @@ async function submit() {
     });
     if (!current()) return;
     if (result.status !== 'success') {
-      loadNotice.value = result.message || copy.scoring.submitFailed;
+      const locationKey = { scoring_location_required: 'required', scoring_location_expired: 'expired', scoring_location_inaccurate: 'inaccurate', scoring_location_outside: 'outside' }[result.code || result.status];
+      loadNotice.value = locationKey ? extension.location[locationKey] : errorText(result, copy.scoring.submitFailed);
       if (result.status === 'score_revision_conflict') {
         loadNotice.value = copy.scoring.revisionConflict;
         await load();
@@ -361,11 +386,12 @@ async function submit() {
     }
     showToast(copy.scoring.submitDone);
     baseline.value = { ...answers.value };
-    router.replace({ name: 'scoringTasks' });
+    router.replace({ name: 'scoringTasks', query: { activityId: activity.value.id } });
   } catch (error) {
-    if (current()) loadNotice.value = errorText(error, copy.scoring.submitFailed);
+    const locationKey = { location_unsupported: 'unsupported', location_denied: 'permissionDenied', location_timeout: 'timedOut', location_unavailable: 'unavailable' }[error.code];
+    if (current()) loadNotice.value = locationKey ? extension.location[locationKey] : errorText(error, copy.scoring.submitFailed);
   } finally {
-    if (current()) submitting.value = false;
+    if (current()) { submitting.value = false; locating.value = false; }
   }
 }
 

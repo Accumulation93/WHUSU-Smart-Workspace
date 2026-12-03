@@ -27,9 +27,12 @@ async function main() {
     await root.query('GRANT ALL PRIVILEGES ON ??.* TO ?@\'%\'', [database, username]);
     await root.query('USE ??', [database]);
     await root.query(fs.readFileSync(path.join(__dirname, '../db/init.sql'), 'utf8'));
+    await root.query('CREATE TABLE cache_domain_versions (org_id VARCHAR(64), domain VARCHAR(32), version BIGINT UNSIGNED NOT NULL, PRIMARY KEY (org_id,domain))');
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261031160000_unified_authorization.sql'), 'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261111100000_identity_nature_links.sql'), 'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261111102000_scoring_rule_natures.sql'), 'utf8'));
+    await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261202220000_scoring_activity_objects.sql'), 'utf8'));
+    await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261202222000_scoring_object_publications.sql'), 'utf8'));
     Object.assign(process.env, { DB_HOST: configuration.host, DB_PORT: String(configuration.port), DB_NAME: database, DB_USER: username, DB_PASSWORD: password,
       AUTH_IDENTITY_SECRET: crypto.randomBytes(32).toString('hex') });
     pool = require('../src/config/db');
@@ -40,6 +43,8 @@ async function main() {
     await root.query("INSERT INTO organizations(id,name) VALUES ('org','测试组织')");
     await root.query("INSERT INTO departments(id,name,org_id) VALUES ('department','原部门','org')");
     await root.query("INSERT INTO identities(id,name,org_id) VALUES ('identity','成员','org')");
+    await root.query("INSERT INTO assignment_natures(id,name,org_id) VALUES ('staff','任职','org')");
+    await root.query("INSERT INTO identity_nature_links(org_id,identity_id,nature_id) VALUES ('org','identity','staff')");
     for (const id of ['scorer', 'target']) {
       await root.query('INSERT INTO persons(id,name,student_id,normalized_student_id) VALUES (?,?,?,?)', [id, id, id, id]);
       await root.query("INSERT INTO hr_info(id,name,student_id,org_id) VALUES (?,?,?,'org')", ['hr-' + id, id, id]);
@@ -48,6 +53,9 @@ async function main() {
     }
     await root.query("INSERT INTO score_activities(id,name,org_id) VALUES ('activity','测试活动','org')");
     await root.query("INSERT INTO rate_target_rules(id,activity_id,scorer_department_id,scorer_identity_id,org_id) VALUES ('rule','activity','department','identity','org')");
+    await root.query("INSERT INTO accounts(id,person_id) VALUES ('scorer-account','scorer')");
+    await root.query("INSERT INTO auth_sessions(id,account_id,openid_hash,context_id,context_type,context_subject_id,organization_id,role,token_version,expires_at) VALUES ('scorer-session','scorer-account','','context-scorer','assignment','assignment-scorer','org','user',1,UTC_TIMESTAMP()+INTERVAL 1 DAY)");
+    const targets = require('../src/modules/scoring/models/scoringTargets');
     const scorer = await participants.resolveParticipant('org', 'assignment-scorer');
     const target = await participants.resolveParticipant('org', 'assignment-target');
     const targetSnapshot = participants.buildAssignmentSnapshot(target);
@@ -55,7 +63,7 @@ async function main() {
     const snapshotBuilders = vm.runInNewContext(
       source.slice(source.indexOf('function snapshotQuestion('), source.indexOf('function historicalParticipant('))
         + '\n({ buildTemplateConfigSignature, buildCalculationContextSnapshot })',
-      { safeString: helpers.safeString, toNumber: helpers.toNumber, crypto, participantService: participants,
+      { safeString: helpers.safeString, toNumber: helpers.toNumber, crypto, participantService: participants, targets,
         natureCondition: require('../src/modules/scoring/utils/natureCondition'),
         canonicalizeCalculationSnapshot: require('../src/modules/scoring/utils/calculationSnapshotSchema').canonicalizeCalculationSnapshot }
     );
@@ -76,7 +84,18 @@ async function main() {
     const end = source.indexOf('\n    if (concurrentSubmissionResponse)', start);
     const transaction = source.slice(start, end);
     const base = {
-      req: {},
+      req: { body: {}, authAccount: { id:'scorer-account', personId:'scorer' }, authSession: { id:'scorer-session' },
+        authContext: { role:'user', personId:'scorer', contextId:'context-scorer', organizationId:'org', assignmentId:'assignment-scorer', membershipId:'membership-scorer', legacyHrId:'hr-scorer' } },
+      activity: { id:'activity' }, targets,
+      scoringLocation: require('../src/modules/scoring/models/scoringLocation'),
+      async getActivityWindowState() { return 'open'; },
+      rateRuleModel: require('../src/modules/scoring/models/rateRule'),
+      ruleFull: { clauses: [] },
+      async loadRuleFull(currentRule) {
+        const clauses = await orgStorage.run('org', () => require('../src/modules/scoring/models/rateRuleClause').getByRuleId(currentRule.id));
+        assert.equal(clauses.length, 0);
+        return { clauses };
+      },
       participationAuthorization: { async checkTarget(_req, connection, org, selected, action) {
         assert(connection);
         assert.equal(org, 'org');

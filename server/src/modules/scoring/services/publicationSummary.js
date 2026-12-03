@@ -39,9 +39,10 @@ async function calculate(connection, activityId, orgId) {
   const targets = new Map();
   const computed = await computeValidScoreMap(activityId, orgId, { connection, onRecord(record) {
     const person = resolveHistoricalParticipant(record, 'target', []);
-    if (!person.assignmentId || person.historicalAssignmentUnavailable) return;
+    const targetId = person.targetKind === 'object' ? person.objectId : person.assignmentId;
+    if (!targetId || person.historicalAssignmentUnavailable) return;
     const { contextSnapshot, studentId, ...facts } = person;
-    targets.set(person.assignmentId, facts);
+    targets.set(targetId, facts);
   } });
   return {
     scores: Array.from(computed.finalScoreMap, ([id, row]) => [id, { finalScore: row.finalScore }]),

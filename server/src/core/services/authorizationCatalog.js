@@ -3,7 +3,7 @@
 // 显式能力目录。每个动作独立登记；新增动作不会由旧权限名称或通配符自动授权。
 // legacy 列只用于迁移比对，发布后的规则保存具体能力键，不在运行时展开这列。
 const RESOURCES = [
-  { key: 'scoring.activities', legacy: 'scoring.activities', actions: ['read', 'create', 'update'], remove: 'scoring.activities.delete', scopes: ['organization', 'records'], fields: ['name', 'description', 'startDate', 'endDate', 'isCurrent', 'isPaused'] },
+  { key: 'scoring.activities', legacy: 'scoring.activities', actions: ['read', 'create', 'update'], remove: 'scoring.activities.delete', scopes: ['organization', 'records'], fields: ['name', 'description', 'startDate', 'endDate', 'isCurrent', 'isPaused', 'targetKind', 'objects', 'visibility', 'locationPolicy'] },
   { key: 'scoring.currentActivity', legacy: null, actions: ['read'], scopes: ['organization', 'records'], fields: ['name', 'description', 'startDate', 'endDate', 'isPaused'], businessReadRoles: ['user'] },
   { key: 'scoring.latestPublishedActivity', legacy: null, actions: ['read'], scopes: ['organization', 'records'], fields: ['name'], businessReadRoles: ['user'] },
   { key: 'scoring.templates', legacy: 'scoring.templates', actions: ['read', 'create', 'update'], remove: 'scoring.templates.delete', scopes: ['organization', 'records'], fields: ['name', 'description', 'questions'] },

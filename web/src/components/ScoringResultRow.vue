@@ -2,7 +2,7 @@
   <div :role="interactive ? 'button' : undefined" :tabindex="interactive && !disabled ? 0 : undefined" :aria-disabled="interactive && disabled" class="result-rank-card" :class="`rank-${tone}`" @click="interactive && !disabled && $emit('open')" @keydown.enter.self.prevent="interactive && !disabled && $emit('open')" @keydown.space.self.prevent="interactive && !disabled && $emit('open')">
     <span v-if="mode !== 'grade'" class="result-rank-badge">{{ medals[rank - 1] || rank }}</span>
     <div class="result-member">
-      <strong><PersonLink :name="member.name" :assignment-id="member.targetAssignmentId || member.assignmentId" :hr-id="member.targetHrId" /></strong><span>{{ [member.identity, member.department, member.workGroup].filter(Boolean).join(' · ') }}</span>
+      <strong><span v-if="member.targetKind === 'object'">{{ member.name }}</span><PersonLink v-else :name="member.name" :assignment-id="member.targetAssignmentId || member.assignmentId" :hr-id="member.targetHrId" /></strong><span>{{ member.targetKind === 'object' ? member.groupName : [member.identity, member.department, member.workGroup].filter(Boolean).join(' · ') }}</span>
       <slot />
     </div>
     <div class="result-score"><strong>{{ value }}</strong><span>{{ mode === 'grade' ? home.grade : home.earnedScore }}</span></div>

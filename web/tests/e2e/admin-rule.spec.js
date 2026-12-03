@@ -16,6 +16,7 @@ async function setup(page){
   const fulfill=(route,json)=>route.fulfill({json});
   await page.route('**/api/getMyAdminPermissions',route=>fulfill(route,{status:'success',organizationId:'org-1',adminLevel:'admin',permissions:{'scoring.rules':true,'scoring.rules.delete':true,'scoring.templates':true,'scoring.activities':true}}));
   await page.route('**/api/listScoreActivities',route=>fulfill(route,{status:'success',currentActivityId:state.current?'a1':'',list:[{id:'a1',name:'Activity A',isCurrent:state.current}]}));
+  await page.route('**/api/listAccessibleScoreActivities',route=>fulfill(route,{status:'success',list:state.current?[{id:'a1',name:'Activity A',targetKind:'person',isCurrent:true}]:[]}));
   await page.route('**/api/listDepartments',route=>fulfill(route,{status:'success',departments:[{id:'d1',name:'Department A'},{id:'d2',name:'Department B'}]}));
   await page.route('**/api/listIdentities',route=>fulfill(route,{status:'success',identities:[{id:'i1',name:'Identity A',natureIds:['staff']}]}));
   await page.route('**/api/listScoreTemplates',route=>fulfill(route,{status:'success',list:[{id:'t1',name:'Template A',questions:[]},{id:'t2',name:'Template B',questions:[]}]}));
@@ -64,7 +65,7 @@ test('native template ordering retains fields and uses stable question order val
  const state=await setup(page);await open(page);await page.getByLabel(ui.copy_2c2a412327,{exact:true}).selectOption('d1');await page.getByLabel(ui.copy_bf4cf396ad,{exact:true}).selectOption('i1');await newClause(page);await storeConfig(page);await page.getByRole('button',{name:ui.copy_104a8f33bb,exact:true}).click();await page.locator('.template-editor').getByLabel(ui.copy_5a49161fd7,{exact:true}).selectOption('t2');await storeConfig(page);await page.locator('.config-pane > div').nth(1).getByRole('button',{name:'↑',exact:true}).click();await page.getByRole('button',{name:ui.copy_8d32562588,exact:true}).click();await saveCategory(page).click();await expect.poll(()=>state.reads).toBe(2);expect(state.writes[0].body.clauses[0].templateConfigs.map(item=>[item.templateId,item.sortOrder])).toEqual([['t2','1'],['t1','2']]);
 });
 
-test('generation rereads categories and no current activity cannot write rules',async({page})=>{
+test('generation rereads categories and no accessible activity cannot write rules',async({page})=>{
  const state=await setup(page);await open(page);await page.getByRole('button',{name:ui.copy_40f8a2873c,exact:true}).click();await expect.poll(()=>state.reads).toBe(2);expect(state.writes[0]).toEqual({name:'generateRateTargetRules',body:{activityId:'a1'}});state.current=false;await page.reload();await expect(page.getByText(messages.copy_4e36c10a9e)).toBeVisible();await expect(saveCategory(page)).toBeDisabled();
 });
 

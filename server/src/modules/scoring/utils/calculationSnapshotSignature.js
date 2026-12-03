@@ -61,9 +61,15 @@ function projectCalculationPolicy(source, signatureVersion) {
     },
     templates: (snapshot.templates || []).map(projectTemplate)
   };
-  if (Number(signatureVersion || snapshot.version) === 3) {
+  if (Number(signatureVersion || snapshot.version) >= 3) {
     projected.rule.natureIds = rule.natureIds === null ? null : rule.natureIds;
     projected.clause.natureIds = clause.natureIds === null ? null : clause.natureIds;
+  }
+  if (Number(signatureVersion || snapshot.version) === 4) {
+    projected.rule.scorerSelection = rule.scorerSelection;
+    projected.rule.scorerAssignmentIds = rule.scorerAssignmentIds;
+    projected.clause.objectIds = clause.objectIds;
+    projected.clause.groupNames = clause.groupNames;
   }
   return projected;
 }
@@ -75,13 +81,13 @@ function calculationPolicyDigest(source, signatureVersion) {
 }
 
 function buildCalculationPolicySignature(source, signatureVersion = 2) {
-  const version = Number(signatureVersion) === 3 ? 3 : (Number(signatureVersion) === 1 ? 1 : 2);
+  const version = Number(signatureVersion) === 4 ? 4 : Number(signatureVersion) === 3 ? 3 : (Number(signatureVersion) === 1 ? 1 : 2);
   return 'v' + version + ':' + calculationPolicyDigest(source, version);
 }
 
 function validateCalculationPolicySignature(source, signature) {
   const value = String(signature || '').trim();
-  const match = /^v(1|2|3):([0-9a-f]{64})$/.exec(value);
+  const match = /^v(1|2|3|4):([0-9a-f]{64})$/.exec(value);
   return Boolean(match && match[2] === calculationPolicyDigest(source, Number(match[1])));
 }
 

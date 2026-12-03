@@ -1,0 +1,40 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const mysql = require('mysql2/promise');
+if (!process.env.DEPLOY_TEST_DB_HOST) throw new Error('必须显式配置隔离数据库');
+const files = ['20261202220000_scoring_activity_objects.sql','20261202221000_scoring_object_rules.sql','20261202222000_scoring_object_publications.sql'];
+const rootDirectory = path.join(__dirname,'../db/deploy');
+const { discoverMigrations, buildPlan } = require('../scripts/runDeploymentMigrations');
+const migrations = discoverMigrations(rootDirectory).filter(row => files.includes(row.name));
+assert.equal(migrations.length,3);
+assert.deepEqual(migrations.map(row=>row.destructive),[false,false,true]);
+const database = 'score_object_migration_' + process.pid + '_' + Date.now();
+(async () => {
+  const connection = await mysql.createConnection({host:process.env.DEPLOY_TEST_DB_HOST,port:Number(process.env.DEPLOY_TEST_DB_PORT || 3306),user:process.env.DEPLOY_TEST_DB_USER || 'root',password:process.env.DEPLOY_TEST_DB_PASSWORD || '',multipleStatements:true});
+  try {
+    await connection.query('CREATE DATABASE ?? CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci',[database]);
+    await connection.query('USE ??',[database]);
+    await connection.query(fs.readFileSync(path.join(__dirname,'../db/init.sql'),'utf8'));
+    await connection.query('CREATE TABLE cache_domain_versions(org_id VARCHAR(64),domain VARCHAR(32),version BIGINT UNSIGNED NOT NULL,PRIMARY KEY(org_id,domain))');
+    await connection.query("INSERT INTO score_activities(id,name,org_id) VALUES ('legacy','Legacy','org')");
+    const before = (await connection.query("SELECT id,name,org_id,is_current,is_paused FROM score_activities WHERE id='legacy'"))[0];
+    for (let pass=0;pass<2;pass++) for (const file of files) await connection.query(fs.readFileSync(path.join(rootDirectory,file),'utf8'));
+    assert.deepEqual((await connection.query("SELECT id,name,org_id,is_current,is_paused FROM score_activities WHERE id='legacy'"))[0],before);
+    const [[legacy]] = await connection.query("SELECT target_kind,visibility_json,location_policy_json FROM score_activities WHERE id='legacy'");
+    assert.equal(legacy.target_kind,'person'); assert.equal(legacy.visibility_json,null); assert.equal(legacy.location_policy_json,null);
+    const [[column]] = await connection.query("SELECT IS_NULLABLE AS nullable FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=? AND TABLE_NAME='pub_merit_rule_clauses' AND COLUMN_NAME='target_identity_id'",[database]);
+    assert.equal(column.nullable,'YES');
+    const [indexes] = await connection.query("SHOW INDEX FROM merit_list_designations WHERE Key_name='idx_mld_pub_object'");
+    assert.equal(indexes.length,3); assert(indexes.every(row=>row.Non_unique===0));
+    await connection.query("INSERT INTO score_activity_objects(id,org_id,activity_id,name,description) VALUES ('object','org','legacy','Object','')");
+    await connection.query("UPDATE score_activity_objects SET name='Edited' WHERE id='object'");
+    await connection.query("DELETE FROM score_activity_objects WHERE id='object'");
+    assert.equal(Number((await connection.query("SELECT version FROM cache_domain_versions WHERE org_id='org' AND domain='scoring'"))[0][0].version),3);
+    assert.equal(buildPlan(migrations,new Map()).destructive,true);
+    assert.equal(buildPlan(migrations,new Map(migrations.map(row=>[row.name,row.checksum]))).pendingCount,0);
+    assert.throws(()=>buildPlan(migrations,new Map([[files[0],'changed']])),/校验和/);
+    console.log(JSON.stringify({migrations: migrations.map(row=>({name:row.name,destructive:row.destructive})),passes:2,legacyPreserved:true,objectVersionTriggers:3,ledgerChecksumVerified:true}));
+  } finally { await connection.query('DROP DATABASE IF EXISTS ??',[database]); await connection.end(); }
+})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -5,6 +5,7 @@ const { requireLegacyWrite } = require('../../../core/models/authorizationBusine
 const { authorizationError } = require('../../../core/services/authorizationError');
 
 function targetResource(row, organizationId) {
+  if (row.targetKind === 'object') return {id:row.objectId||row.id,type:'scoring.participation',organizationId};
   const assignmentId = row.assignmentId || row.assignment_id || row.id || '';
   return { id: assignmentId, type: 'scoring.participation', organizationId,
     ownerPersonId: row.personId || row.person_id || '',

@@ -52,6 +52,8 @@ function matchingRule(rows, params) {
 const connection = {
   async query(sql, params = []) {
     const normalized = normalizeSql(sql);
+    if (normalized.startsWith('SELECT a.* FROM score_activities a JOIN result_publications p')) return [state.publications.filter(row => row.id === params[0] && row.org_id === params[1]).map(row => ({ id: 'activity-' + row.id, target_kind: 'person' }))];
+    if (normalized.startsWith('UPDATE pub_') && normalized.includes('SET object_ids=')) return [{ affectedRows: 1 }];
     if (normalized.startsWith('SELECT id,nature_ids FROM pub_')) return [[]];
     if (normalized.startsWith('UPDATE pub_') && normalized.includes('SET nature_ids=')) return [{ affectedRows: 1 }];
     if (normalized.startsWith('SELECT id FROM result_publications')) {
@@ -136,7 +138,7 @@ const connection = {
       return [{ affectedRows: row ? 1 : 0 }];
     }
     if (normalized.startsWith('UPDATE pub_merit_rules SET updated_at')) return [{ affectedRows: 1 }];
-    if (normalized.startsWith('SELECT id, scope_type, target_identity_id FROM pub_merit_rule_clauses')) {
+    if (normalized.startsWith('SELECT id, scope_type, target_identity_id, object_ids, group_names FROM pub_merit_rule_clauses')) {
       return [state.meritClauses.filter((row) => row.rule_id === params[0] && row.org_id === params[1])];
     }
     if (normalized.startsWith('SELECT id FROM pub_merit_rule_clauses')) {

@@ -1,3 +1,8 @@
+const scoringExtension = require('../../../locales/zh-CN/scoringExtension');
+const scoringTargets = require('../models/scoringTargets');
+const publicationObjects = require('../models/publicationObjects');
+const objectPresentation = require('../services/objectPresentation');
+const extensionCopy = require('../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/publications');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const publicationCopy = require('../../../locales/zh-CN/scoringPublication');
@@ -37,9 +42,9 @@ const { authorizedParticipationRead } = require('../services/authorizedParticipa
 const participationAuthorization = require('../models/participationAuthorization');
 
 const VALID_DISPLAY_MODES = ['score', 'grade'];
-const VIEW_RULE_SCOPES = ['own_results', 'same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'all_people'];
+const VIEW_RULE_SCOPES = [...publicationObjects.SCOPES, 'own_results', 'same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'all_people'];
 const VIEW_IDENTITY_REQUIRED_SCOPES = ['same_department_identity', 'same_work_group_identity'];
-const MERIT_RULE_SCOPES = ['same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'all_people', 'identity_only'];
+const MERIT_RULE_SCOPES = [...publicationObjects.SCOPES, 'same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'all_people', 'identity_only'];
 const MAX_BATCH_RULES = 200;
 
 class PublicationRuleRequestError extends Error {
@@ -57,6 +62,7 @@ function respondPublicationRuleError(res, error, fallbackMessage = scoringCopy.r
   if (['identity_natures_required', 'identity_nature_invalid', 'identity_nature_mismatch'].includes(error.code)) {
     return respondScoringResponse(res, { status: 'invalid_params', reason: error.code });
   }
+  if (error.code === 'invalid_params') return respondScoringResponse(res, { status: 'invalid_params', message: scoringCopy.publicationRuleReferenceInvalid });
   if (error.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
   return respondScoringResponse(res, {
     status: error instanceof PublicationRuleRequestError ? error.status : 'error',
@@ -122,7 +128,8 @@ async function normalizePubViewRuleInput(connection, orgId, body) {
     if (VIEW_IDENTITY_REQUIRED_SCOPES.includes(scopeType) && !targetIdentityId) {
       rejectPublicationRule('invalid_params', localeCopy.copy_b1d535ef38);
     }
-    const key = scopeType + '::' + targetIdentityId;
+    const objectScope = await publicationObjects.validate(connection, orgId, publicationId, { ...clause, scopeType });
+    const key = scopeType + '::' + targetIdentityId + '::' + JSON.stringify(objectScope);
     if (seen.has(key)) continue;
     seen.add(key);
 
@@ -150,7 +157,7 @@ async function normalizePubViewRuleInput(connection, orgId, body) {
       }
       gradeBands.push({ minScore, maxScore, gradeName });
     }
-    dedupedClauses.push({ scopeType, targetIdentityId, displayMode, gradeBands, natureIds: natureRulePolicy.normalize(clause.natureIds) });
+    dedupedClauses.push({ ...objectScope, scopeType, targetIdentityId, displayMode, gradeBands, natureIds: natureRulePolicy.normalize(clause.natureIds) });
   }
 
   await assertPublicationDictionaryReferences(
@@ -216,7 +223,7 @@ async function savePubViewRuleWithConnection(connection, orgId, input) {
     const clauseId = generateId();
     await connection.query(
       'INSERT INTO pub_view_rule_clauses (id, rule_id, scope_type, target_identity_id, display_mode, sort_order, org_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [clauseId, ruleId, clause.scopeType, clause.targetIdentityId, clause.displayMode, index + 1, orgId]
+      [clauseId, ruleId, clause.scopeType, clause.targetIdentityId || null, clause.displayMode, index + 1, orgId]
     );
     for (let bandIndex = 0; bandIndex < clause.gradeBands.length; bandIndex++) {
       const gradeBand = clause.gradeBands[bandIndex];
@@ -227,6 +234,7 @@ async function savePubViewRuleWithConnection(connection, orgId, input) {
     }
   }
   await publicationNatureScope.persist(connection, orgId, 'view', ruleId, input);
+  await publicationObjects.persist(connection, orgId, 'view', ruleId, input.clauses);
   return ruleId;
 }
 
@@ -268,12 +276,13 @@ async function normalizePubMeritRuleInput(connection, orgId, body) {
       rejectPublicationRule('invalid_params', localeCopy.copy_4f983cb64d);
     }
     const targetIdentityId = safeString(clause.targetIdentityId);
-    if (!targetIdentityId) rejectPublicationRule('invalid_params', localeCopy.copy_b1d535ef38);
-    const key = scopeType + '::' + targetIdentityId;
+    if (!targetIdentityId && !publicationObjects.SCOPES.includes(scopeType)) rejectPublicationRule('invalid_params', localeCopy.copy_b1d535ef38);
+    const objectScope = await publicationObjects.validate(connection, orgId, publicationId, { ...clause, scopeType });
+    const key = scopeType + '::' + targetIdentityId + '::' + JSON.stringify(objectScope);
     if (seen.has(key)) continue;
     seen.add(key);
     dedupedClauses.push({
-      scopeType,
+      ...objectScope, scopeType,
       targetIdentityId,
       natureIds: natureRulePolicy.normalize(clause.natureIds),
       quotaLimit: Math.max(0, parseInt(String(clause.quotaLimit), 10) || 0),
@@ -339,17 +348,17 @@ async function savePubMeritRuleWithConnection(connection, orgId, input) {
   }
 
   const [oldClauses] = await connection.query(
-    'SELECT id, scope_type, target_identity_id FROM pub_merit_rule_clauses WHERE rule_id = ? AND org_id = ? FOR UPDATE',
+    'SELECT id, scope_type, target_identity_id, object_ids, group_names FROM pub_merit_rule_clauses WHERE rule_id = ? AND org_id = ? FOR UPDATE',
     [ruleId, orgId]
   );
   const oldByKey = new Map();
   oldClauses.forEach((clause) => {
-    oldByKey.set(safeString(clause.scope_type) + '::' + safeString(clause.target_identity_id), clause);
+    oldByKey.set(safeString(clause.scope_type) + '::' + safeString(clause.target_identity_id) + (publicationObjects.SCOPES.includes(clause.scope_type) ? '::' + JSON.stringify(objectPresentation.clause(clause)) : ''), clause);
   });
   const keptClauseIds = new Set();
   for (let index = 0; index < input.clauses.length; index++) {
     const clause = input.clauses[index];
-    const key = clause.scopeType + '::' + clause.targetIdentityId;
+    const key = clause.scopeType + '::' + clause.targetIdentityId + (publicationObjects.SCOPES.includes(clause.scopeType) ? '::' + JSON.stringify(objectPresentation.clause(clause)) : '');
     const oldClause = oldByKey.get(key);
     if (oldClause) {
       keptClauseIds.add(oldClause.id);
@@ -362,7 +371,7 @@ async function savePubMeritRuleWithConnection(connection, orgId, input) {
       keptClauseIds.add(clauseId);
       await connection.query(
         'INSERT INTO pub_merit_rule_clauses (id, rule_id, scope_type, target_identity_id, quota_limit, require_exact_quota, sort_order, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        [clauseId, ruleId, clause.scopeType, clause.targetIdentityId, clause.quotaLimit, clause.requireExactQuota ? 1 : 0, index + 1, orgId]
+        [clauseId, ruleId, clause.scopeType, clause.targetIdentityId || null, clause.quotaLimit, clause.requireExactQuota ? 1 : 0, index + 1, orgId]
       );
     }
   }
@@ -377,6 +386,7 @@ async function savePubMeritRuleWithConnection(connection, orgId, input) {
     );
   }
   await publicationNatureScope.persist(connection, orgId, 'merit', ruleId, input);
+  await publicationObjects.persist(connection, orgId, 'merit', ruleId, input.clauses);
   return ruleId;
 }
 
@@ -529,7 +539,7 @@ async function fetchOrgLookups() {
 }
 
 function getDesignationTargetIds(body) {
-  const source = Array.isArray(body && body.designationAssignmentIds)
+  const source = Array.isArray(body && body.designationObjectIds) ? body.designationObjectIds : Array.isArray(body && body.designationAssignmentIds)
     ? body.designationAssignmentIds
     : (Array.isArray(body && body.designationHrIds) ? body.designationHrIds : []);
   return [...new Set(source.map(safeString).filter(Boolean))];
@@ -541,7 +551,9 @@ async function assertDesignationTargetsAvailable(connection, orgId, publicationI
   const excludedClauseIds = [...new Set((clauseIds || []).map(safeString).filter(Boolean))];
   const assignmentIds = assignments.map(publicationAssignments.assignmentIdOf).filter(Boolean);
   const legacyHrIds = [...new Set(assignments.map(publicationAssignments.legacyHrIdOf).filter(Boolean))];
-  const assignmentPlaceholders = assignmentIds.map(() => '?').join(',');
+  const assignmentPlaceholders = assignmentIds.length ? assignmentIds.map(() => '?').join(',') : 'NULL';
+  const objectIds = assignments.filter(scoringTargets.isObject).map(row => row.objectId || row.id);
+  const objectCondition = objectIds.length ? ` OR target_object_id IN (${objectIds.map(() => '?').join(',')})` : '';
   const legacyCondition = legacyHrIds.length
     ? ` OR (target_assignment_id IS NULL AND target_hr_id IN (${legacyHrIds.map(() => '?').join(',')}))`
     : '';
@@ -551,10 +563,10 @@ async function assertDesignationTargetsAvailable(connection, orgId, publicationI
   const [rows] = await connection.query(
     `SELECT id FROM merit_list_designations
       WHERE publication_id = ? AND org_id = ?
-        AND (target_assignment_id IN (${assignmentPlaceholders})${legacyCondition})
+        AND (target_assignment_id IN (${assignmentPlaceholders})${legacyCondition}${objectCondition})
         ${clauseCondition}
       LIMIT 1 FOR UPDATE`,
-    [publicationId, orgId, ...assignmentIds, ...legacyHrIds, ...excludedClauseIds]
+    [publicationId, orgId, ...assignmentIds, ...legacyHrIds, ...objectIds, ...excludedClauseIds]
   );
   if (rows[0]) {
     rejectPublicationRule('designation_conflict', scoringCopy.designationAlreadyAssigned);
@@ -613,8 +625,11 @@ router.post('/getResultPublication', async (req, res) => {
     const orgId = await getCurrentOrgId();
     const authorization = require('../models/publicationAuthorization');
     const publication = await authorization.read(orgId, reference, activityId);
+    const configurationActivity = await authorization.configurationActivity(orgId, activityId);
+    if (!configurationActivity) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_21368b3e76 });
+    const targetKind = configurationActivity.target_kind || 'person';
     if (!publication) {
-      return respondScoringResponse(res, { status: 'success', publication: null, viewRules: [], meritRules: [], meritListDesignations: [] });
+      return respondScoringResponse(res, { status: 'success', targetKind, publication: null, viewRules: [], meritRules: [], meritListDesignations: [], objectCandidates: [] });
     }
 
     const pubId = publication.id;
@@ -663,7 +678,10 @@ router.post('/getResultPublication', async (req, res) => {
       fetchOrgLookups(),
       participantService.listParticipants(orgId, 'assignment')
     ]);
+    const objectCandidates = targetKind === 'object' ? await scoringTargets.listTargets(orgId, configurationActivity) : [];
     const scopeLabelMap = {
+      all_objects: scoringExtension.allObjects, object_groups: scoringExtension.objectGroups, specific_objects: scoringExtension.specifiedObjects,
+      all_objects: extensionCopy.allObjects, object_groups: extensionCopy.objectGroups, specific_objects: extensionCopy.specifiedObjects,
       own_results: publicationCopy.ownScope,
       same_department_identity: scoringCopy.scopeViewSameDepartmentIdentity,
       same_department_all: scoringCopy.scopeViewSameDepartmentAll,
@@ -703,6 +721,7 @@ router.post('/getResultPublication', async (req, res) => {
     const enrichedViewRules = viewRuleRows.map(r => {
       const clauses = (viewClausesMap.get(r.id) || []).map(c => ({
         id: c.id, ruleId: c.rule_id, scopeType: c.scope_type,
+            ...objectPresentation.clause(c),
         natureIds: natureRulePolicy.normalize(c.nature_ids),
         scopeLabel: scopeLabelMap[c.scope_type] || c.scope_type,
         targetIdentityId: c.target_identity_id || '',
@@ -725,6 +744,7 @@ router.post('/getResultPublication', async (req, res) => {
     const enrichedMeritRules = meritRuleRows.map(r => {
       const clauses = (meritClausesMap.get(r.id) || []).map(c => ({
         id: c.id, ruleId: c.rule_id, scopeType: c.scope_type,
+            ...objectPresentation.clause(c),
         natureIds: natureRulePolicy.normalize(c.nature_ids),
         scopeLabel: scopeLabelMap[c.scope_type] || c.scope_type,
         targetIdentityId: c.target_identity_id || '',
@@ -774,6 +794,7 @@ router.post('/getResultPublication', async (req, res) => {
     }
     respondScoringResponse(res, {
       status: 'success',
+      targetKind, objectCandidates,
       publication: { id: pubId, activityId: publication.activity_id, isPublished: !!publication.is_published, publishedAt: publication.published_at, publishedBy: publication.published_by },
       ...(currentPublication.access ? { access: currentPublication.access } : {}),
       viewRules: enrichedViewRules, meritRules: enrichedMeritRules,
@@ -781,7 +802,7 @@ router.post('/getResultPublication', async (req, res) => {
       configurationCandidates: {
         departments: Array.from(lookups.departmentsById, ([id, name]) => ({ id, name })),
         identities: lookups.identities,
-        natures: lookups.natures
+        natures: lookups.natures, objects: objectCandidates, assignments: assignmentCandidates
       }
     });
   } catch (e) {
@@ -918,7 +939,7 @@ router.post('/saveMeritListDesignations', async (req, res) => {
     if (clauseIds.length > 1) {
       const ph = clauseIds.map(() => '?').join(',');
       const [rows] = await conn.query(
-        `SELECT pmrc.scope_type, pmrc.target_identity_id, pmrc.nature_ids, pmr.nature_ids AS grantee_nature_ids,
+        `SELECT pmrc.scope_type, pmrc.target_identity_id, pmrc.nature_ids, pmrc.object_ids, pmrc.group_names, pmr.nature_ids AS grantee_nature_ids,
                 pmr.grantee_department_id, pmr.grantee_identity_id
            FROM pub_merit_rule_clauses pmrc
            JOIN pub_merit_rules pmr ON pmr.id = pmrc.rule_id
@@ -933,6 +954,7 @@ router.post('/saveMeritListDesignations', async (req, res) => {
     } else {
       allClauseScopes = [{
         scope_type: clause.scope_type,
+        object_ids: clause.object_ids, group_names: clause.group_names,
         nature_ids: clause.nature_ids,
         grantee_nature_ids: clause.grantee_nature_ids,
         target_identity_id: clause.target_identity_id,
@@ -941,7 +963,9 @@ router.post('/saveMeritListDesignations', async (req, res) => {
       }];
     }
     const activeAssignments = await participantService.listParticipants(orgId, 'assignment', conn);
-    const resolvedTargets = publicationAssignments.resolveRequestedAssignments(designationTargetIds, activeAssignments);
+    const publicationActivity = await publicationObjects.activity(conn, orgId, pubId);
+    const targetDirectory = await scoringTargets.listTargets(orgId, publicationActivity, conn);
+    const resolvedTargets = publicationAssignments.resolveRequestedAssignments(designationTargetIds, targetDirectory);
     if (!resolvedTargets.ok) {
       const error = new PublicationRuleRequestError('invalid_hr', localeCopy.copy_f3dd2d1ffc);
       error.reason = resolvedTargets.status;
@@ -980,7 +1004,7 @@ router.post('/saveMeritListDesignations', async (req, res) => {
       name: admin ? admin.name : safeString(actingAssignment ? actingAssignment.name : req.authContext.name)
     }, actingAssignment);
 
-      const subjects = designationTargets.map((targetAssignment) => ({
+      const subjects = designationTargets.filter(row => !scoringTargets.isObject(row)).map((targetAssignment) => ({
         personId: safeString(targetAssignment.person_id),
         legacyHrId: publicationAssignments.legacyHrIdOf(targetAssignment),
         organizationId: orgId,
@@ -995,6 +1019,7 @@ router.post('/saveMeritListDesignations', async (req, res) => {
         });
       }
       await unifiedIdentityModel.lockActiveBusinessSubjects(conn, subjects);
+      await publicationObjects.lockTargets(conn, orgId, pubId, designationTargets);
       await assertDesignationTargetsAvailable(conn, orgId, pubId, clauseIds, designationTargets);
       // Delete all designations for ALL clauses in this identity group
       const delPh = clauseIds.map(() => '?').join(',');
@@ -1004,14 +1029,15 @@ router.post('/saveMeritListDesignations', async (req, res) => {
         const targetSnapshot = participantService.buildAssignmentSnapshot(targetAssignment);
         await conn.query(
           `INSERT INTO merit_list_designations
-            (id, publication_id, clause_id, target_hr_id, target_assignment_id, target_context_snapshot,
+            (id, publication_id, clause_id, target_hr_id, target_assignment_id, target_object_id, target_context_snapshot,
              designated_by, designated_by_person_id, designated_by_assignment_id,
              designated_by_context_snapshot, org_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             generateId(), pubId, primaryClauseId,
             publicationAssignments.legacyHrIdOf(targetAssignment),
-            publicationAssignments.assignmentIdOf(targetAssignment),
+            publicationAssignments.assignmentIdOf(targetAssignment) || null,
+            scoringTargets.isObject(targetAssignment) ? targetAssignment.objectId || targetAssignment.id : null,
             JSON.stringify(targetSnapshot), reference ? reference.personId : admin.id,
             safeString(designatorSnapshot.personId) || null,
             safeString(designatorSnapshot.assignmentId) || null,
@@ -1054,7 +1080,7 @@ router.post('/getPublicResults', async (req, res) => {
 
     const [publication, activity, actorResult, orgId] = await Promise.all([
       publicationModel.getByActivity(activityId),
-      activityModel.getById(activityId),
+      activityModel.selectedForRequest(req),
       resolveCurrentActor(req),
       getCurrentOrgId()
     ]);
@@ -1082,7 +1108,7 @@ router.post('/getPublicResults', async (req, res) => {
 
     const gradeClauseIds = matchingClauses.filter(clause => clause.display_mode === 'grade').map(clause => clause.id);
     const [participantRows, lookups, prepared, [gradeBands]] = await Promise.all([
-      participantService.listParticipants(orgId, granularity),
+      scoringTargets.listTargets(orgId, activity),
       fetchOrgLookups(),
       publicationSummary.readPrepared(activityId, orgId),
       gradeClauseIds.length ? pool.query(
@@ -1109,7 +1135,7 @@ router.post('/getPublicResults', async (req, res) => {
         minScore: Number(band.min_score), maxScore: Number(band.max_score), gradeName: safeString(band.grade_name)
       });
     }
-    const normalizedMembers = participantRows.map(m => ({
+    const normalizedMembers = participantRows.map(m => scoringTargets.isObject(m) ? objectPresentation.project(m) : ({
       id: safeString(m.id), assignmentId: safeString(m.assignment_id || m.id),
       assignmentKind: safeString(m.assignment_kind), name: safeString(m.name), studentId: safeString(m.student_id),
       personId: safeString(m.person_id),
@@ -1118,8 +1144,12 @@ router.post('/getPublicResults', async (req, res) => {
       identity: lookups.identitiesById.get(safeString(m.identity_id)) || '',
       workGroup: lookups.workGroupsById.get(safeString(m.work_group_id)) || ''
     }));
-    const membersByAssignmentId = new Map(normalizedMembers.map((member) => [member.assignmentId, member]));
+    const membersByAssignmentId = new Map(normalizedMembers.map((member) => [member.objectId || member.assignmentId, member]));
     for (const historical of summary.historicalTargets) {
+      if (scoringTargets.isObject(historical)) {
+        membersByAssignmentId.set(historical.objectId, objectPresentation.project(historical));
+        continue;
+      }
       membersByAssignmentId.set(historical.assignmentId, {
         id: historical.assignmentId,
         assignmentId: historical.assignmentId,
@@ -1140,6 +1170,7 @@ router.post('/getPublicResults', async (req, res) => {
     const allMembers = memberPresentation.rows;
 
     function matchScope(target, clause) {
+      if (scoringTargets.isObject(target)) return objectPresentation.matches(clause, target);
       if (!natureRulePolicy.matches(clause.nature_ids, target.assignmentKind)) return false;
       const st = safeString(clause.scope_type);
       if (st === 'own_results') return target.id === viewer.id;
@@ -1153,6 +1184,7 @@ router.post('/getPublicResults', async (req, res) => {
 
     // Build scope label lookup
     const scopeLabelMap = {
+      all_objects: extensionCopy.allObjects, object_groups: extensionCopy.objectGroups, specific_objects: extensionCopy.specifiedObjects,
       own_results: scoringCopy.scopeShortOwnResults,
       same_department_identity: scoringCopy.scopeShortSameDepartment,
       same_department_all: scoringCopy.scopeShortSameDepartmentAll,
@@ -1180,6 +1212,7 @@ router.post('/getPublicResults', async (req, res) => {
         const rawScore = (scoreData && typeof scoreData.finalScore === 'number') ? scoreData.finalScore : 0;
 
         const entry = {
+          ...(scoringTargets.isObject(member) ? objectPresentation.project(member) : {}),
           assignmentId: member.assignmentId,
           personId: member.personId,
           name: member.name,
@@ -1195,6 +1228,10 @@ router.post('/getPublicResults', async (req, res) => {
           sortScore: rawScore,
           finalScore: Number(rawScore).toFixed(3)
         };
+        if (scoringTargets.isObject(member)) {
+          delete entry.assignmentId; delete entry.personId; delete entry.department; delete entry.identity; delete entry.workGroup;
+          entry.displayFacts = { groupName: member.groupName, sourceType: member.sourceType, gradeName: entry.displayFacts.gradeName };
+        }
         if (member.needsAssignmentDisambiguation) {
           entry.needsAssignmentDisambiguation = true;
           entry.assignmentLabel = member.assignmentLabel;
@@ -1222,7 +1259,7 @@ router.post('/getPublicResults', async (req, res) => {
     }
 
     respondScoringResponse(res, {
-      status: 'success',
+      status: 'success', targetKind: activity.target_kind || 'person',
       needsAssignmentDisambiguation: memberPresentation.needsAssignmentDisambiguation,
       ...(req.body.batch === true ? pageOf(groups, req.body.cursor) : { groups })
     });
@@ -1242,6 +1279,8 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
     if (!getAuthenticatedContext(req)) return respondScoringResponse(res, { status: 'auth_failed', message: localeCopy.copy_c22a252e97 });
     if (!activityId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_21368b3e76 });
 
+    const activity = await activityModel.selectedForRequest(req);
+    if (!activity) return respondScoringResponse(res, { status: 'activity_not_found' });
     const publication = await publicationModel.getByActivity(activityId);
     if (!publication || !publication.is_published) return respondScoringResponse(res, { status: 'not_published', message: publicationCopy.notPublished });
 
@@ -1275,7 +1314,7 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
     const [visibleDesignations, lookups, activeAssignments] = canDesignate ? await Promise.all([
       designationModel.getVisibleByClauses(publication.id, orgId, matchingMeritClauses.map(clause => clause.id)),
       fetchOrgLookups(),
-      participantService.listParticipants(orgId, 'assignment')
+      scoringTargets.listTargets(orgId, activity)
     ]) : [[], null, []];
     const result = [];
     const designationPresentations = buildDesignationPresentations(visibleDesignations, lookups);
@@ -1283,7 +1322,7 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
       const d = visibleDesignations[index];
       const presentation = designationPresentations[index];
       result.push({
-        id: d.id,
+        ...presentation, id: d.id,
         clauseId: presentation.clauseId,
         targetHrId: presentation.targetHrId,
         targetAssignmentId: presentation.targetAssignmentId,
@@ -1309,7 +1348,7 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
     let needsAssignmentDisambiguation = false;
     if (canDesignate) {
       // 新记录按岗位 ID 回显；旧 HR 记录仅在唯一岗位可解析时进入该集合。
-      const designatedIdSet = new Set(result.map(d => d.targetAssignmentId).filter(Boolean));
+      const designatedIdSet = new Set(result.map(d => d.targetObjectId || d.targetAssignmentId).filter(Boolean));
 
       const clausesByRule = new Map();
       matchingMeritClauses.forEach((clause) => {
@@ -1323,6 +1362,7 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
           userClauses.push({
             id: c.id, ruleId: rule.id,
             scopeType: c.scope_type,
+            ...objectPresentation.clause(c),
             targetIdentityId: c.target_identity_id,
             targetIdentity: targetIdentityName,
             quotaLimit: c.quota_limit || 0,
@@ -1344,7 +1384,7 @@ router.post('/getPublicMeritList', authorizedParticipationRead('scoring.meritSel
       needsAssignmentDisambiguation = candidatePresentation.needsAssignmentDisambiguation;
     }
     respondScoringResponse(res, {
-      status: 'success',
+      status: 'success', targetKind: activity.target_kind || 'person',
       meritList: result,
       canDesignate,
       canViewMeritList: canDesignate,
@@ -1406,7 +1446,7 @@ router.post('/submitMeritListDesignations', async (req, res) => {
     if (clauseIds.length > 1) {
       const placeholders = clauseIds.map(() => '?').join(',');
       const [quotaRows] = await pool.query(
-        `SELECT id, scope_type, target_identity_id, nature_ids, quota_limit, require_exact_quota
+        `SELECT id, scope_type, target_identity_id, nature_ids, object_ids, group_names, quota_limit, require_exact_quota
            FROM pub_merit_rule_clauses
           WHERE id IN (${placeholders}) AND rule_id = ? AND org_id = ?`,
         [...clauseIds, clause.rule_id, orgId]
@@ -1429,7 +1469,7 @@ router.post('/submitMeritListDesignations', async (req, res) => {
     }
     const targetValidation = publicationAssignments.validateDesignationTargets(
       designationTargetIds,
-      activeAssignments,
+      await scoringTargets.listTargets(orgId, await activityModel.getById(publication.activity_id)),
       selectedClauses,
       viewerAssignment
     );
@@ -1452,14 +1492,17 @@ router.post('/submitMeritListDesignations', async (req, res) => {
 
     const designations = await withTransaction(async (conn) => {
       await participationAuthorization.checkPublication(req, conn, orgId, pubId, 'scoring.meritSelections', 'update');
+      const visibilityReference = referenceFromRequest(req);
+      if (visibilityReference) await require('../models/activityExtension').requireVisible(conn, orgId, publication.activity_id, visibilityReference);
       await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [viewerAssignment]
-        .concat(designationTargets)
+        .concat(designationTargets.filter(row => !scoringTargets.isObject(row)))
         .map((assignment) => ({
           personId: safeString(assignment.person_id),
           legacyHrId: publicationAssignments.legacyHrIdOf(assignment),
           organizationId: orgId,
           assignmentId: publicationAssignments.assignmentIdOf(assignment)
         })));
+      await publicationObjects.lockTargets(conn, orgId, pubId, designationTargets);
       await assertDesignationTargetsAvailable(conn, orgId, pubId, clauseIds, designationTargets);
       // Delete all designations for ALL clauses in this identity group
       const delPh = clauseIds.map(() => '?').join(',');
@@ -1473,14 +1516,15 @@ router.post('/submitMeritListDesignations', async (req, res) => {
         const targetSnapshot = participantService.buildAssignmentSnapshot(targetAssignment);
         await conn.query(
           `INSERT INTO merit_list_designations
-            (id, publication_id, clause_id, target_hr_id, target_assignment_id, target_context_snapshot,
+            (id, publication_id, clause_id, target_hr_id, target_assignment_id, target_object_id, target_context_snapshot,
              designated_by, designated_by_person_id, designated_by_assignment_id,
              designated_by_context_snapshot, org_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             generateId(), pubId, matchedClause.id,
             publicationAssignments.legacyHrIdOf(targetAssignment),
-            publicationAssignments.assignmentIdOf(targetAssignment),
+            publicationAssignments.assignmentIdOf(targetAssignment) || null,
+            scoringTargets.isObject(targetAssignment) ? targetAssignment.objectId || targetAssignment.id : null,
             JSON.stringify(targetSnapshot), '',
             safeString(actorResult.actor.personId) || null,
             safeString(actorResult.actor.assignmentId) || null,
@@ -1777,7 +1821,8 @@ router.post('/getMeritListSummary', async (req, res) => {
           const member = presentationById.get(safeString(d.id));
           if (!member) continue;
           members.push({
-            id: member.targetAssignmentId || member.targetHrId,
+            ...(scoringTargets.isObject(member) ? objectPresentation.project(member) : {}),
+            id: member.targetObjectId || member.targetAssignmentId || member.targetHrId,
             targetAssignmentId: member.targetAssignmentId,
             targetHrId: member.targetHrId,
             personId: member.personId,

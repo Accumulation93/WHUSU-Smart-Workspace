@@ -36,7 +36,7 @@ const mocks={
  '../../../utils/orgContext':{async getCurrentOrgId(){return organization;}},
  '../../../config/db':{},
  '../../../core/models/systemConfig':{async get(){return {timezone:5.5};}},
- '../models/scoreActivity':{async getById(id){return organization==='org-a' && id===activity.id?activity:null;}},
+ '../models/scoreActivity':{async selectedForRequest(req){return this.getById(req.body.activityId);},async getById(id){return organization==='org-a' && id===activity.id?activity:null;}},
  '../../../core/models/department':emptyModel,'../../../core/models/identity':emptyModel,'../../../core/models/workGroup':emptyModel,
  '../models/scoreTemplate':emptyModel,'../models/scoreQuestion':{},'../models/rateRule':{},'../models/rateRuleClause':{},'../models/clauseTemplateConfig':{},
  '../models/scoreRecord':{async getByActivity(){return [exportRecord];}},'../models/scoreAnswer':{async getByRecordIds(){return exportAnswers;}},

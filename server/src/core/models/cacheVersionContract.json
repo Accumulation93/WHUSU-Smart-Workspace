@@ -705,5 +705,20 @@
     "name": "cv_org_hr_profile_migrations_d",
     "table": "org_hr_profile_migrations",
     "event": "DELETE"
+  },
+  {
+    "name": "cv_score_activity_objects_i",
+    "table": "score_activity_objects",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_score_activity_objects_u",
+    "table": "score_activity_objects",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_score_activity_objects_d",
+    "table": "score_activity_objects",
+    "event": "DELETE"
   }
 ]

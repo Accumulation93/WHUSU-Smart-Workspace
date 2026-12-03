@@ -71,7 +71,7 @@ async function listActivityCandidates(organizationId, reference) {
     const session = await createAuthorizationSession(connection, reference, { lock: true });
     if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
     const [activities] = await connection.query(`
-      SELECT activity.id, activity.name, activity.is_current, publication.id AS publication_id
+      SELECT activity.id, activity.name, activity.target_kind, activity.is_current, publication.id AS publication_id
         FROM score_activities activity
         LEFT JOIN result_publications publication ON publication.activity_id = activity.id AND publication.org_id = activity.org_id
        WHERE activity.org_id = ?
@@ -84,7 +84,7 @@ async function listActivityCandidates(organizationId, reference) {
       const canExport = !!publicationId && canManage(session, organizationId, publicationId, 'export');
       const canCreate = !publicationId && canManage(session, organizationId, '', 'create');
       if (!canOpen && !canExport && !canCreate) continue;
-      list.push({ id: activity.id, name: activity.name, canOpen, canCreate, canExport });
+      list.push({ id: activity.id, name: activity.name, targetKind: activity.target_kind || 'person', canOpen, canCreate, canExport });
       if (!currentActivityId && activity.is_current) currentActivityId = activity.id;
     }
     return { list, currentActivityId };
@@ -101,6 +101,7 @@ async function read(organizationId, reference, activityId, options = {}) {
       session = await createAuthorizationSession(connection, reference, { lock: true });
       if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
     } else await requireLegacyWrite(connection, organizationId);
+    if (reference) await require('./activityExtension').requireVisible(connection, organizationId, activityId, reference);
     const [rows] = await connection.query('SELECT * FROM result_publications WHERE activity_id=? AND org_id=?', [activityId, organizationId]);
     const row = rows[0] || null;
     if (session) {
@@ -150,4 +151,9 @@ async function save(connection, organizationId, reference, input) {
   return { id, name: activities[0].name, notify: input.isPublished && !(existing && existing.is_published) };
 }
 
-module.exports = { save, read, confirmRead, guard, checkRuleDeletion, generate, listActivityCandidates };
+async function configurationActivity(organizationId, activityId) {
+  const [rows] = await pool.query('SELECT id,name,target_kind FROM score_activities WHERE id=? AND org_id=?', [activityId, organizationId]);
+  return rows[0] || null;
+}
+
+module.exports = { configurationActivity, save, read, confirmRead, guard, checkRuleDeletion, generate, listActivityCandidates };

@@ -147,7 +147,7 @@ async function listAuthorized(connection, actor, options) {
   const personId = requirePerson(actor);
   const access = await authorization.prepare(connection, actor, orgId, options.authorizationReference);
   const scope = access.scope('read');
-  const active = await lifecycle.prepare(actor, orgId, access.calendarPermissions, connection);
+  const active = await lifecycle.prepare(actor, orgId, access.calendarPermissions, connection, options.authorizationReference);
   const params = [orgId, actor.type, actor.id, 'pending_approval', RETENTION_DAYS, personId, JSON.stringify(active.calendar), JSON.stringify(active.scoring), ...scope.params];
   const boundarySql = hasBoundary
     ? ' AND (created_at < ? OR (created_at = ? AND id < ?))'

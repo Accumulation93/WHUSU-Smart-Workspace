@@ -126,6 +126,7 @@ async function run() {
     '../../../core/models/identity': { async getAll() { return []; } },
     '../../../core/models/workGroup': { async getAll() { return []; } },
     '../models/scoreActivity': {
+      async selectedForRequest(req) { return req.body.activityId ? this.getById(req.body.activityId) : this.getCurrent(); },
       async getById() { return null; },
       async getCurrent() { return null; }
     },
@@ -203,6 +204,7 @@ async function run() {
       authorizedStatus: 'activity_not_found',
       mocks: {
         '../models/scoreActivity': {
+          async selectedForRequest(req) { return this.getById(req.body.activityId); },
           async getById() { return null; }
         },
         '../../../utils/orgContext': {

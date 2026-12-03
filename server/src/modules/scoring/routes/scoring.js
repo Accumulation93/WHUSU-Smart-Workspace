@@ -32,6 +32,8 @@ const { canonicalizeCalculationSnapshot } = require('../utils/calculationSnapsho
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const { authorizedParticipationRead } = require('../services/authorizedParticipationRead');
 const participationAuthorization = require('../models/participationAuthorization');
+const targets = require('../models/scoringTargets');
+const scoringLocation = require('../models/scoringLocation');
 const natureCondition = require('../utils/natureCondition');
 
 function normalizeActivityDate(value) {
@@ -73,6 +75,7 @@ async function fetchOrgLookups() {
 }
 
 function normalizeHrPerson(record, lookups) {
+  if (targets.isObject(record)) return {...record};
   const departmentId = safeString(record.department_id);
   const identityId = safeString(record.identity_id);
   const workGroupId = safeString(record.work_group_id);
@@ -104,6 +107,8 @@ function normalizeClause(clauseData, templateConfigs) {
   return {
     id: safeString(clauseData.id),
     scopeType: safeString(clauseData.scope_type),
+    objectIds: JSON.parse(typeof clauseData.object_ids === 'string' ? clauseData.object_ids : JSON.stringify(clauseData.object_ids || [])),
+    groupNames: JSON.parse(typeof clauseData.group_names === 'string' ? clauseData.group_names : JSON.stringify(clauseData.group_names || [])),
     targetIdentityId: safeString(clauseData.target_identity_id),
     natureIds: natureCondition.normalize(clauseData.nature_ids),
     requireAllComplete: clauseData.require_all_complete === 1,
@@ -185,6 +190,7 @@ function buildTemplateConfigSignature(templateConfigs, templatesById) {
 
 function matchesClauseTarget(clause, scorer, target) {
   if (!clause || !scorer || !target) return false;
+  if (targets.isObject(target)) return targets.matchesObjectClause(clause,target);
   if (!natureCondition.matches(clause.natureIds, target)) return false;
   if ((clause.scopeType === 'same_work_group_identity' || clause.scopeType === 'same_work_group_all') && !scorer.workGroupId) {
     return false;
@@ -211,20 +217,22 @@ function buildCalculationContextSnapshot(options) {
     participantId: safeString(record.assignment_id || record.id),
     subjectKey: participantService.participantSubjectKey(record, options.granularity),
     personId: safeString(record.person_id),
-    assignmentId: safeString(record.assignment_id || record.id)
+    assignmentId: targets.isObject(record) ? '' : safeString(record.assignment_id || record.id)
   }));
   const policy = {
     rule: {
       id: safeString(options.rule.id),
+      scorerSelection:options.rule.scorer_selection||'conditions',scorerAssignmentIds: typeof options.rule.scorer_assignment_ids === 'string' ? JSON.parse(options.rule.scorer_assignment_ids) : options.rule.scorer_assignment_ids||[],
       natureIds: natureCondition.normalize(options.rule.nature_ids),
-      scorerDepartmentId: safeString(options.scorer.departmentId),
-      scorerIdentityCategoryId: safeString(options.scorer.identityId),
+      scorerDepartmentId: safeString(options.rule.scorer_selection === 'assignments' ? options.rule.scorer_department_id : options.scorer.departmentId),
+      scorerIdentityCategoryId: safeString(options.rule.scorer_selection === 'assignments' ? options.rule.scorer_identity_id : options.scorer.identityId),
       allowSelfAssessment: Number(options.rule.allow_self_assessment) === 1
     },
     clause: {
       id: safeString(options.clause.id),
       natureIds: natureCondition.normalize(options.clause.natureIds),
       scopeType: safeString(options.clause.scopeType),
+      objectIds:options.clause.objectIds || [], groupNames:options.clause.groupNames || [],
       targetIdentityCategoryId: safeString(options.clause.targetIdentityId),
       requireAllComplete: options.clause.requireAllComplete === true,
       requiredTargets
@@ -232,6 +240,7 @@ function buildCalculationContextSnapshot(options) {
     templates
   };
   return canonicalizeCalculationSnapshot({
+    version:options.rule.scorer_selection === 'assignments' || targets.isObject(options.targetRecord) ? 4 : undefined,
     capturedAt: options.capturedAt,
     activityId: safeString(options.activityId),
     participantGranularity: options.granularity,
@@ -249,7 +258,7 @@ function buildCalculationContextSnapshot(options) {
       participantId: safeString(options.targetRecord.assignment_id || options.targetRecord.id),
       subjectKey: options.targetSubjectKey,
       personId: safeString(options.targetRecord.person_id),
-      assignmentId: safeString(options.targetRecord.assignment_id || options.targetRecord.id),
+      assignmentId: targets.isObject(options.targetRecord) ? '' : safeString(options.targetRecord.assignment_id || options.targetRecord.id),
       context: participantService.buildAssignmentSnapshot(options.targetRecord)
     },
     rule: policy.rule,
@@ -260,6 +269,7 @@ function buildCalculationContextSnapshot(options) {
 
 function historicalParticipant(record, side) {
   const historical = participantService.resolveHistoricalParticipant(record, side, []);
+  if (targets.isObject(historical)) return historical;
   const subjectKey = safeString(record[side + '_subject_key']);
   const assignmentId = historical.assignmentId || (subjectKey.startsWith('assignment:') ? subjectKey.slice(11) : '');
   return {
@@ -373,7 +383,7 @@ async function buildHistoricalScoreForm(record, options) {
     target: historicalParticipant(record, 'target'),
     currentActivity: {
       id: options.activity.id,
-      name: options.activity.name,
+      name: options.activity.name, targetKind:options.activity.target_kind||'person',locationPolicy:{enabled:require('../models/activityExtension').locationPolicy(options.activity.location_policy_json).enabled,radiusMeters:require('../models/activityExtension').locationPolicy(options.activity.location_policy_json).radiusMeters},
       description: options.activity.description || '',
       startDate: options.activity.start_date,
       endDate: options.activity.end_date,
@@ -424,7 +434,7 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
     const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
     const [currentActivity, scorerRecord, lookups] = await Promise.all([
-      scoreActivityModel.getCurrent(),
+      scoreActivityModel.selectedForRequest(req),
       participantService.resolveActorParticipant(orgId, actorResult.actor, granularity),
       fetchOrgLookups()
     ]);
@@ -468,17 +478,17 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
     // Find matching rule
     const scorerKey = makeOrgRuleKey(scorer.departmentId, scorer.identityId);
     const [rule, scoredRecords] = await Promise.all([
-      rateRuleModel.getByKey(currentActivity.id, scorerKey),
+      rateRuleModel.getForScorer(currentActivity.id, scorerRecord),
       scoreRecordModel.getCompletionTargets(scorerRecord, currentActivity.id, true)
     ]);
 
-    const activeRule = rule && rule.is_active && natureCondition.matches(rule.nature_ids, scorer);
+    const activeRule = rule && rule.is_active && rateRuleModel.matchesScorer(rule,scorerRecord);
     if (!activeRule && !scoredRecords.length && activityWindowState === 'open') {
       return respondScoringResponse(res, { status: 'missing_rule', message: localeCopy.copy_0bde584db1 });
     }
 
     const [ruleFull, allHrInfo] = activeRule ? await Promise.all([
-      loadRuleFull(rule), participantService.listParticipants(orgId, granularity)
+      loadRuleFull(rule), targets.listTargets(orgId, currentActivity)
     ]) : [null, []];
     const targetMap = new Map();
     const resolveRecordParticipantId = typeof participantService.createRecordParticipantResolver === 'function'
@@ -497,6 +507,7 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
       });
     }
     for (const item of allHrInfo) {
+      if (item.isAvailable === false) continue;
       if (!rule.allow_self_assessment && participantService.isSameNaturalPerson(item, scorerRecord)) continue;
       const person = normalizeHrPerson(item, lookups);
       if (clauses.some(clause => matchesClauseTarget(clause, scorer, person))) {
@@ -508,7 +519,7 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
       if (!id || targetMap.has(id)) continue;
       const person = historicalParticipant(record, 'target');
       if (person.assignmentId && person.assignmentId !== id) continue;
-      addTarget({ ...person, id, assignmentId: id }, true);
+      addTarget(targets.isObject(person) ? {...person,id} : { ...person, id, assignmentId: id }, true);
     }
 
     const sortedTargets = Array.from(targetMap.values()).sort((a, b) => {
@@ -522,7 +533,7 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
       rule: ruleFull,
       currentActivity: {
         id: currentActivity.id,
-        name: currentActivity.name,
+        name: currentActivity.name,targetKind:currentActivity.target_kind || 'person',
         participantGranularity: granularity,
         activityStatus: activityWindowState
       },
@@ -532,6 +543,7 @@ router.post('/getRateTargets', authorizedParticipationRead('targets', async (req
       needsAssignmentDisambiguation: targetPresentation.needsAssignmentDisambiguation
     });
   } catch (e) {
+    if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden' });
     respondScoringResponse(res, { status: 'error', message: safeString(e.message) || localeCopy.copy_a2d8fd888c });
   }
 }));
@@ -553,7 +565,7 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
     if (!targetId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_77bf5b6009 });
 
     const [activity, actorResult, orgId] = await Promise.all([
-      scoreActivityModel.getCurrent(), resolveCurrentActor(req), getCurrentOrgId()
+      scoreActivityModel.selectedForRequest(req), resolveCurrentActor(req), getCurrentOrgId()
     ]);
     if (!activity) return respondScoringResponse(res, { status: 'missing_activity', message: localeCopy.copy_ff48e241fb });
     if (!actorResult.ok || actorResult.actor.type !== 'user') {
@@ -562,11 +574,11 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
     const granularity = participantService.normalizeGranularity();
     const [scorerRecord, targetRecord, activityWindowState] = await Promise.all([
       participantService.resolveActorParticipant(orgId, actorResult.actor, granularity),
-      participantService.resolveParticipant(orgId, targetId, granularity),
+      targets.resolveTarget(orgId, activity, targetId),
       getActivityWindowState(activity)
     ]);
     if (!scorerRecord) return respondScoringResponse(res, { status: 'invalid_scorer', message: localeCopy.copy_c20c4aad74 });
-    const historicalRecords = await scoreRecordModel.getByParticipantPair(scorerRecord, targetRecord || { assignment_id: targetId }, activity.id);
+    const historicalRecords = await scoreRecordModel.getByParticipantPair(scorerRecord, targetRecord || (activity.target_kind === 'object' ? {targetKind:'object',objectId:targetId,id:targetId} : { assignment_id: targetId }), activity.id);
     if (historicalRecords.length) {
       return respondScoringResponse(res, await buildHistoricalScoreForm(historicalRecords[0], {
         activity,
@@ -596,8 +608,8 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
     scorer.organizationId = safeString(orgId);
     const targetPerson = normalizeHrPerson(targetRecord, lookups);
     const scorerKey = makeOrgRuleKey(scorer.departmentId, scorer.identityId);
-    const rule = await rateRuleModel.getByKey(activity.id, scorerKey);
-    if (!rule || !rule.is_active || !natureCondition.matches(rule.nature_ids, scorer)) {
+    const rule = await rateRuleModel.getForScorer(activity.id, scorerRecord);
+    if (!rule || !rule.is_active || !rateRuleModel.matchesScorer(rule,scorerRecord)) {
       return respondScoringResponse(res, { status: 'missing_rule', message: localeCopy.copy_0bde584db1 });
     }
 
@@ -678,7 +690,7 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
     respondScoringResponse(res, {
       status: 'success', scorer,
       target: configuredClauseEntry.person,
-      currentActivity: { id: activity.id, name: activity.name, description: activity.description,
+      currentActivity: { id: activity.id, name: activity.name, targetKind:activity.target_kind || 'person', locationPolicy:{enabled:require('../models/activityExtension').locationPolicy(activity.location_policy_json).enabled,radiusMeters:require('../models/activityExtension').locationPolicy(activity.location_policy_json).radiusMeters}, description: activity.description,
         startDate: activity.start_date, endDate: activity.end_date,
         participantGranularity: granularity },
       existingRecord: null,
@@ -701,6 +713,7 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
       }
     });
   } catch (e) {
+    if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden' });
     respondScoringResponse(res, { status: 'error', message: safeString(e.message) || localeCopy.copy_45de35fe1a });
   }
 }));
@@ -782,6 +795,9 @@ async function updateExistingScoreRecord(options) {
   let response = null;
 
   await withTransaction(async (conn) => {
+    const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
+    // 已提交答案沿用原修改规则；仍复核活动可见性、目标有效性、定位与当前更新权限。
+    if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetRecord.objectId || targetRecord.id,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
     await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'update');
     const claim = await dedup.claim(conn, {
       orgId,
@@ -795,7 +811,7 @@ async function updateExistingScoreRecord(options) {
       return;
     }
 
-    await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [scorerRecord, targetRecord].map((item) => ({
+    await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [scorerRecord, targetRecord].filter(item => !targets.isObject(item)).map((item) => ({
       personId: safeString(item.person_id),
       legacyHrId: safeString(item.legacy_hr_id || item.id),
       organizationId: orgId,
@@ -869,7 +885,7 @@ router.post('/submitScoreRecord', async (req, res) => {
       return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_ba0ae586e3 });
     }
 
-    const activity = await scoreActivityModel.getById(activityId);
+    const activity = await scoreActivityModel.selectedForRequest(req);
     if (!activity) {
       return respondScoringResponse(res, { status: 'missing_activity', message: localeCopy.copy_4f0d449737 });
     }
@@ -882,7 +898,7 @@ router.post('/submitScoreRecord', async (req, res) => {
     const granularity = participantService.normalizeGranularity();
     const [scorerRecord, targetRecord, lookups] = await Promise.all([
       participantService.resolveActorParticipant(orgId, actorResult.actor, granularity),
-      participantService.resolveParticipant(orgId, targetId, granularity),
+      targets.resolveTarget(orgId, activity, targetId),
       fetchOrgLookups()
     ]);
 
@@ -931,8 +947,8 @@ router.post('/submitScoreRecord', async (req, res) => {
     }
     const scorerKey = makeOrgRuleKey(scorer.departmentId, scorer.identityId);
 
-    const rule = await rateRuleModel.getByKey(activityId, scorerKey);
-    if (!rule || !rule.is_active || !natureCondition.matches(rule.nature_ids, scorer)) {
+    const rule = await rateRuleModel.getForScorer(activityId, scorerRecord);
+    if (!rule || !rule.is_active || !rateRuleModel.matchesScorer(rule,scorerRecord)) {
       return respondScoringResponse(res, { status: 'missing_rule', message: localeCopy.copy_50b40b1390 });
     }
 
@@ -989,8 +1005,9 @@ router.post('/submitScoreRecord', async (req, res) => {
     });
 
     // 固化提交时该评分人、该规则分支下的完整目标集合；后续调岗或离任不得重写完成性语义。
-    const participantRecordsAtSubmission = await participantService.listParticipants(orgId, granularity);
+    const participantRecordsAtSubmission = await targets.listTargets(orgId, activity);
     const requiredTargetRecords = participantRecordsAtSubmission.filter((record) => {
+      if (record.isAvailable === false) return false;
       const candidate = normalizeHrPerson(record, lookups);
       if (!matchesClauseTarget(matchedClause, scorer, candidate)) return false;
       return Number(rule.allow_self_assessment) === 1
@@ -1026,6 +1043,13 @@ router.post('/submitScoreRecord', async (req, res) => {
     const clientRequestId = safeString(req.body.clientRequestId);
 
     await withTransaction(async (conn) => {
+      const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
+      if (lockedActivity.is_paused || await getActivityWindowState(lockedActivity) !== 'open') throw Object.assign(new Error('scoring_activity_unavailable'),{code:'scoring_activity_unavailable'});
+      if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetId,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
+      const [currentRules] = await conn.query('SELECT * FROM rate_target_rules WHERE id=? AND org_id=? FOR UPDATE',[rule.id,orgId]);
+      if (!currentRules[0]?.is_active || !rateRuleModel.matchesScorer(currentRules[0],scorerRecord)) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
+      const freshRule = await loadRuleFull(currentRules[0]);
+      if (JSON.stringify(freshRule.clauses) !== JSON.stringify(ruleFull.clauses)) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
       await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'create');
       const dedup = require('../../../utils/requestDeduplication');
       const candidateRecordId = generateId();
@@ -1045,7 +1069,7 @@ router.post('/submitScoreRecord', async (req, res) => {
         return;
       }
 
-      await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [scorerRecord, targetRecord].map((record) => ({
+      await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [scorerRecord, targetRecord].filter(item => !targets.isObject(item)).map((record) => ({
         personId: safeString(record.person_id),
         legacyHrId: safeString(record.legacy_hr_id || record.id),
         organizationId: orgId,
@@ -1133,6 +1157,8 @@ router.post('/submitScoreRecord', async (req, res) => {
 
     respondScoringResponse(res, duplicateResponse || { status: 'success', recordId: resultRecordId });
   } catch (e) {
+    if (['scoring_rule_conflict','scoring_activity_unavailable','scoring_object_unavailable'].includes(e.code)) return respondScoringResponse(res,{status:e.code});
+    if (e.code && e.code.startsWith('scoring_location_')) return respondScoringResponse(res,{status:e.code});
     if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden', message: require('../../../locales/zh-CN/generated/modules/scoring/routes/results').copy_f048be09ae });
     if (e && e.code === 'INVALID_CLIENT_REQUEST_ID') {
       return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_534935765f });

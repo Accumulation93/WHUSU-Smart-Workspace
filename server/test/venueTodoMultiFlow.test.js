@@ -46,7 +46,7 @@ const mocks = {
     async resolveBookingApplicantAssignment() { return null; },
     toRuleProfile() { return {}; }
   },
-  '../../scoring/services/scoringTaskService': { async getUserScoringTask() { return null; } }
+  '../../scoring/services/scoringTaskService': { async getUserScoringTasks() { return []; } }
 };
 
 const originalLoad = Module._load;

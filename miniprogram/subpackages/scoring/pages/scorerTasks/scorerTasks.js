@@ -4,6 +4,7 @@ const { callFunction, showShortToast, getErrorText } = require('../../../../util
 const { saveAndShareFile } = require('../../package-resources/utils/tableFile');
 const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
+const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
 
 function buildOptions(values = []) {
   return [localeCopy.copy_31d4595959, ...values.filter(Boolean)];
@@ -105,6 +106,12 @@ Page({
     navigationTitle: localeCopy.navigationTitle,
     navTopPx: 0,
     localeCopy,
+    scoringExtension,
+    activities: [],
+    activityLoading: false,
+    activityError: '',
+    targetKind: 'person',
+    activityBusy: false,
     activityId: '',
     activityName: '',
     loading: false,
@@ -138,6 +145,32 @@ Page({
       activityId,
       activityName
     });
+    this.loadActivities();
+  },
+
+  async loadActivities() {
+    const request = orgSession.beginRequest(this, 'taskActivities');
+    this.setData({ activityLoading: true, activityError: '' });
+    try {
+      const result = await this.callCloud('listAccessibleScoreActivities', { purpose: 'tasks' });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (result.status !== 'success' || !Array.isArray(result.list)) throw new Error();
+      const selected = this.data.activityId ? result.list.find(item => item.id === this.data.activityId) : result.list.find(item => item.isCurrent) || result.list[0];
+      this.setData({ activities: result.list, activityId: selected ? selected.id : '', activityName: selected ? selected.name : '', targetKind: selected ? selected.targetKind || 'person' : 'person', scorerRows: [], activityError: !selected && this.data.activityId ? scoringExtension.activityUnavailable : '' });
+      if (selected) await this.loadData();
+    } catch (_) {
+      if (orgSession.isRequestCurrent(this, request)) this.setData({ activities: [], scorerRows: [], activityId: '', activityError: scoringExtension.activityLoadFailed });
+    } finally {
+      if (orgSession.isRequestCurrent(this, request)) this.setData({ activityLoading: false });
+    }
+  },
+
+  onActivityChange(e) {
+    if (this.data.activityLoading || this.data.loading || this.data.activityBusy || this.data.pendingPopupVisible) return;
+    const selected = this.data.activities.find(item => item.id === e.detail.activityId);
+    if (!selected || selected.id === this.data.activityId) return;
+    orgSession.invalidateRequests(this);
+    this.setData({ activityId: selected.id, activityName: selected.name, targetKind: selected.targetKind || 'person', scorerRows: [], pendingPopupList: [], stats: { totalPendingScorers: 0 }, keyword: '', filters: { department: localeCopy.copy_31d4595959, identity: localeCopy.copy_31d4595959, workGroup: localeCopy.copy_31d4595959 } });
     this.loadData();
   },
 
@@ -156,7 +189,9 @@ Page({
   },
 
   setExportLoading(key, value) {
+    const next = Object.assign({}, this.data.exportLoadingMap, { [key]: value });
     this.setData({
+      activityBusy: Object.values(next).some(Boolean),
       exportLoadingMap: {
         ...this.data.exportLoadingMap,
         [key]: value
@@ -174,6 +209,7 @@ Page({
     }
   
     const request = orgSession.beginRequest(this, 'scorerTasks');
+    const activityId = this.data.activityId;
   
     this.setData({
       loading: true,
@@ -190,7 +226,7 @@ Page({
   
       while (hasMore && requestCount < maxRequests) {
         const result = await this.callCloud('getScorerTaskStatus', {
-          activityId: this.data.activityId,
+          activityId,
           offset,
           filters: {
             department: this.data.filters.department,
@@ -337,11 +373,15 @@ Page({
   noop() {},
 
   exportCurrentViewUnified(e) {
+    if (this.data.activityBusy || !this.data.activityId) return;
     const reportType = e.currentTarget.dataset.report;
+    const activityId = this.data.activityId;
+    const request = orgSession.beginRequest(this, 'scorerTaskExportChoice');
     const _this = this;
     wx.showActionSheet({
       itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
       success: function (res) {
+        if (!orgSession.isRequestCurrent(_this, request) || _this.data.activityId !== activityId || _this.data.activityBusy) return;
         const format = res.tapIndex === 0 ? 'csv' : 'excel';
         _this._doExportCurrentView(reportType, format);
       }

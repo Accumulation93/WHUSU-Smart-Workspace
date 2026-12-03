@@ -11,7 +11,8 @@ const targets = [
 const rule = { id: 'rule', is_active: 1, allow_self_assessment: 1, nature_ids: ['staff'] };
 let clauses = [{ id: 'clause', scope_type: 'all_people', nature_ids: ['staff'] }];
 const mocks = {
-  '../models/rateRule': { getByKey: async () => rule },
+  '../models/rateRule': { getForScorer: async () => require('../src/modules/scoring/utils/natureCondition').matches(rule.nature_ids, targets[0]) ? rule : null },
+  '../models/scoringTargets': {},
   '../models/scoreActivity': {},
   '../models/rateRuleClause': { getByRuleId: async () => clauses },
   '../models/clauseTemplateConfig': { getByClauseIds: async () => clauses.map(item => ({ clause_id: item.id })) },

@@ -1,3 +1,5 @@
+import scoreCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
+import { expectScoringLocation } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import copy from '../../src/locales/zh-CN/index.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
@@ -109,6 +111,7 @@ async function mockScoring(page, options) {
     if (apiName === 'auth/password/session') {
       return reply(Object.assign({}, SESSION, { status: 'login_success' }));
     }
+    if (apiName === 'listAccessibleScoreActivities') return reply({ status: 'success', list: [{ id: 'activity-1', name: '2026 年度考核', targetKind: 'person', isCurrent: true }] });
     if (apiName === 'getCurrentScoreActivity') return reply({ status: 'success', activity: { id: 'activity-1', name: '2026 年度考核' } });
     if (apiName === 'getRateTargets') {
       return reply({
@@ -138,7 +141,9 @@ test('评分任务列出待评与已评对象', async ({ page }) => {
   await login(page);
 
   await page.goto(`${WEB_BASE}/scoring/tasks`);
-  await expect(page.getByText('2026 年度考核')).toBeVisible();
+  await expect(page.getByRole('combobox')).toBeVisible();
+  await expect(page.getByRole('combobox')).toHaveValue('activity-1');
+  await expect(page.getByRole('combobox').locator('option:checked')).toHaveText('2026 年度考核');
   await expect(page.getByText('张同学')).toBeVisible();
   await expect(page.locator('.target-card').getByText(copy.scoring.scoreStatusPending)).toBeVisible();
   await expect(page.getByText(copy.scoring.scoreStatusScored).first()).toBeVisible();
@@ -163,7 +168,7 @@ test('评分填写按题目校验并与服务端约定一致', async ({ page }) 
   await expect(page.getByText('工作完成情况', { exact: false })).toBeVisible();
 
   // 未填写完整时不得提交
-  await page.getByRole('button', { name: copy.scoring.actionSubmit }).click();
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).click();
   await expect(page.getByText(copy.scoring.questionRequired)).toBeVisible();
   expect(calls.filter((call) => call.name === 'submitScoreRecord')).toHaveLength(0);
 
@@ -171,13 +176,13 @@ test('评分填写按题目校验并与服务端约定一致', async ({ page }) 
   const inputs = page.locator('.score-input');
   await inputs.nth(0).fill('20');
   await inputs.nth(1).fill('8');
-  await page.getByRole('button', { name: copy.scoring.actionSubmit }).click();
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).click();
   await expect(page.getByText(copy.scoring.questionRange.replace('{0}', '1').replace('{1}', '0').replace('{2}', '10'), { exact: true })).toBeVisible();
 
   // 合法分值与步长可以提交
   await inputs.nth(0).fill('9.5');
-  await page.getByRole('button', { name: copy.scoring.actionSubmit }).click();
-  await expect(page).toHaveURL(new RegExp(`${WEB_BASE}/scoring/tasks$`));
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).click();
+  await expectScoringLocation(page, `${WEB_BASE}/scoring/tasks`, 'activity-1');
 
   const submits = calls.filter((call) => call.name === 'submitScoreRecord');
   expect(submits).toHaveLength(1);

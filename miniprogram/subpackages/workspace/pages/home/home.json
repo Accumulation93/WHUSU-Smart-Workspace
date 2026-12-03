@@ -3,12 +3,14 @@
   "navigationStyle": "custom",
   "onReachBottomDistance": 120,
   "usingComponents": {
+    "scoring-activity-select": "/subpackages/workspace/package-resources/components/scoring-activity-select/scoring-activity-select",
     "readonly-person-table": "/subpackages/workspace/package-resources/components/readonly-person-table/readonly-person-table",
     "admin-workbench": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/adminWorkbench",
     "contact-directory": "/subpackages/workspace/package-resources/components/contact-directory/contact-directory",
     "ui-icon": "/components/ui-icon/ui-icon",
     "personnel-picker": "/subpackages/workspace/package-resources/components/personnel-picker/personnel-picker",
     "ui-navbar": "/components/ui-navbar/ui-navbar",
-    "person-link": "/subpackages/workspace/package-resources/components/person-link/person-link"
+    "person-link": "/subpackages/workspace/package-resources/components/person-link/person-link",
+    "scoring-object-picker": "/subpackages/workspace/package-resources/components/scoring-object-picker/scoring-object-picker"
   }
 }

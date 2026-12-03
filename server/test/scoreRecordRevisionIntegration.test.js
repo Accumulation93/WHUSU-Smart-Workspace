@@ -104,9 +104,14 @@ const mocks = {
   '../../../core/models/systemConfig': { async get() { return { timezone: 8 }; } },
   '../utils/pubCache': { async invalidate(activityId, orgId) { cacheInvalidated = activityId === 'activity-1' && orgId === 'org-1'; } },
   '../models/scoreActivity': {
+    async selectedForRequest() { return this.getById(); },
     async getById() { return { id: 'activity-1', name: '活动', is_paused: 1, participant_granularity: 'assignment' }; }
   },
   '../models/scoreTemplate': { async getById() { throw new Error('覆盖不得读取当前模板'); } },
+  '../models/scoringLocation': { async requireSubmissionActivity(actualConnection) {
+    assert.strictEqual(actualConnection, connection);
+    return { id: 'activity-1', is_paused: 1 };
+  } },
   '../models/scoreQuestion': { async getByTemplateId() { throw new Error('覆盖不得读取当前题目'); } },
   '../models/rateRule': { async getByKey() { throw new Error('覆盖不得套用当前规则'); } },
   '../models/rateRuleClause': emptyModel,

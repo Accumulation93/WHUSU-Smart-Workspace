@@ -1,5 +1,7 @@
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/score/score');
 const homeCopy = require('../../../../locales/zh-CN/home').text;
+const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
+const { requestScoringLocation } = require('../../package-resources/utils/scoringLocation');
 const { callFunction, showShortToast } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
@@ -254,6 +256,11 @@ Page({
     target: null,
     showStickyTarget: false,
     currentActivity: null,
+    scoringActivities: [],
+    scoringExtension,
+    locationNotice: '',
+    submissionNotice: '',
+    locating: false,
     currentActivityText: localeCopy.copy_400aa44fd7,
     questionList: [],
     currentQuestionIndex: 0,
@@ -354,6 +361,8 @@ Page({
     // 新页面必须主动清理一次，不能只依赖上一实例的 onUnload。
     this._disableDraftGuard();
     this.targetId = String((options && options.targetId) || '').trim();
+    this.activityId = String((options && options.activityId) || '').trim();
+    this.loadScoringActivities();
     if (!authContext.hasActiveUserAssignment()) {
       this.setData({
         loading: false,
@@ -376,6 +385,8 @@ Page({
 
   onHide: function () {
     this._pageActive = false;
+    this._locationGeneration = (this._locationGeneration || 0) + 1;
+    if (this.data.locating) this.setData({ locating: false, submitting: false });
     (this._pageTimers || []).forEach(function (timer) { clearTimeout(timer); });
     this._pageTimers = [];
     if (this._clearKeyTimer) {
@@ -398,6 +409,31 @@ Page({
       this._stickyObserver = null;
     }
     this._disableDraftGuard();
+  },
+
+  async loadScoringActivities() {
+    const request = orgSession.beginRequest(this, 'scoreActivityDirectory');
+    try {
+      const response = await callFunction({ name: 'listAccessibleScoreActivities', data: {} });
+      if (!this._pageActive || !orgSession.isRequestCurrent(this, request)) return;
+      if (response.status !== 'success' || !Array.isArray(response.list)) throw new Error('invalid_activity_directory');
+      this.setData({ scoringActivities: response.list });
+    } catch (error) {
+      if (this._pageActive && orgSession.isRequestCurrent(this, request)) this.setData({ scoringActivities: [], submissionNotice: scoringExtension.activityLoadFailed });
+    }
+  },
+
+  async onScoringActivityChange(event) {
+    if (this.data.loading || this.data.submitting) return;
+    const id = event.detail.activityId;
+    if (!(this.data.scoringActivities || []).some(row => row.id === id)) return;
+    const snapshot = orgSession.getSnapshot();
+    if (isScoreDraftDirty(this.data.questionList, this._scoreBaselineSignature)) {
+      const answer = await new Promise(resolve => wx.showModal({ title: scoringExtension.switchActivityTitle, content: scoringExtension.switchScoreConfirm, confirmText: scoringExtension.confirmSwitch, cancelText: scoringExtension.cancelSwitch, success: resolve, fail: () => resolve({ confirm: false }) }));
+      if (!answer.confirm || !this._pageActive || !orgSession.isCurrent(snapshot)) return;
+    }
+    this._disableDraftGuard();
+    wx.redirectTo({ url: '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=' + encodeURIComponent(id) });
   },
 
   _enableDraftGuard: function () {
@@ -500,7 +536,7 @@ Page({
 
     callFunction({
       name: 'getScoreFormData',
-      data: { targetId: self.targetId },
+      data: { targetId: self.targetId, activityId: self.activityId || '' },
       success: function (res) {
         let result = res.result || {};
         if (result.status !== 'success') {
@@ -562,6 +598,8 @@ Page({
           scorer: decorateParticipant(result.scorer),
           target: decorateParticipant(result.target),
           currentActivity: result.currentActivity || null,
+          locationNotice: result.currentActivity && result.currentActivity.locationPolicy && result.currentActivity.locationPolicy.enabled
+            ? scoringExtension.location.requirement.replace('{radius}', result.currentActivity.locationPolicy.radiusMeters) : '',
           currentActivityText: result.currentActivity ? result.currentActivity.name : localeCopy.copy_400aa44fd7,
           questionList: questionList,
           currentQuestionIndex: initialIndex,
@@ -937,7 +975,7 @@ Page({
     return { ok: true, answers: answers };
   },
 
-  submitScore: function () {
+  submitScore: async function () {
     let self = this;
     if (self.data.readOnly || self.data.submitting) return;
     let validation = self.validateAnswers();
@@ -951,7 +989,24 @@ Page({
       return;
     }
 
-    self.setData({ submitting: true });
+    self.setData({ submitting: true, submissionNotice: '' });
+    const context = orgSession.getSnapshot();
+    let location;
+    if ((self.data.currentActivity || {}).locationPolicy && self.data.currentActivity.locationPolicy.enabled) {
+        const locationGeneration = self._locationGeneration || 0;
+      self.setData({ locating: true });
+      try {
+        location = await requestScoringLocation();
+          if (locationGeneration !== (self._locationGeneration || 0)) return;
+        if (!self._pageActive || !orgSession.isCurrent(context)) { self.setData({ submitting: false, locating: false }); return; }
+      } catch (error) {
+          if (locationGeneration !== (self._locationGeneration || 0)) return;
+        const key = { location_unsupported: 'unsupported', location_denied: 'permissionDenied', location_timeout: 'timedOut', location_unavailable: 'unavailable' }[error.code] || 'unavailable';
+        if (self._pageActive && orgSession.isCurrent(context)) self.setData({ submitting: false, locating: false, submissionNotice: scoringExtension.location[key] });
+        return;
+      }
+      self.setData({ locating: false });
+    }
 
     let scorer = self.data.scorer || {};
     let target = self.data.target || {};
@@ -963,6 +1018,7 @@ Page({
         targetId: target.assignmentId || self.targetId,
         activityId: self.activityId,
         activityName: self.activityName,
+        ...(location ? { location } : {}),
         templateConfigSignature: self.templateConfigSignature,
         answers: validation.answers,
         existingRecordId: self.data.existingRecordId || '',
@@ -971,6 +1027,8 @@ Page({
       success: function (res) {
         let result = res.result || {};
         if (result.status !== 'success') {
+          const locationKey = { scoring_location_required: 'required', scoring_location_expired: 'expired', scoring_location_inaccurate: 'inaccurate', scoring_location_outside: 'outside' }[result.code || result.status];
+          if (locationKey) { self.setData({ submitting: false, submissionNotice: scoringExtension.location[locationKey] }); return; }
           if (result.status === 'score_revision_conflict') {
             wx.showToast({ title: result.message || localeCopy.scoreRevisionConflict, icon: 'none' });
             self.setData({ submitting: false });
@@ -994,7 +1052,7 @@ Page({
         self._schedule(function () {
           callFunction({
             name: 'getScoreFormData',
-            data: { targetId: self.targetId },
+            data: { targetId: self.targetId, activityId: self.activityId || '' },
             success: function (checkRes) {
               let checkResult = checkRes.result || {};
               let checkedRevision = Number(checkResult.existingRecord && checkResult.existingRecord.revisionNumber || 0);
@@ -1023,7 +1081,7 @@ Page({
   },
 
   redirectHome: function () {
-    wx.redirectTo({ url: '/subpackages/workspace/pages/home/home?subApp=scoring' });
+    wx.redirectTo({ url: '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=' + encodeURIComponent(this.activityId || '') });
   },
 
   getKeyboardHeightRpx: function () {

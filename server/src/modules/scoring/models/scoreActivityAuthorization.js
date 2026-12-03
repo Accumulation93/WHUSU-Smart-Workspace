@@ -1,6 +1,7 @@
 'use strict';
 
 const pool = require('../../../config/db');
+const extension = require('./activityExtension');
 const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
 const { requireLegacyWrite } = require('../../../core/models/authorizationBusinessRoute');
 const { authorizationError } = require('../../../core/services/authorizationError');
@@ -10,7 +11,7 @@ const authorizationIdentity = require('../../../core/models/authorizationIdentit
 const publicationAssignments = require('../services/publicationAssignments');
 
 async function latestPublishedForActor(connection, reference, actor) {
-  const candidates = await activityModel.listPublished(connection, reference.organizationId);
+  const candidates = (await activityModel.listPublished(connection, reference.organizationId)).filter(row => extension.visible(row, actor));
   if (!candidates.length) return null;
   // 管理员入口保持原有最近公示行为；普通用户必须落到自己确实能查看的最近一次公示。
   if (!actor || actor.role !== 'user' || !actor.assignment) return candidates[0];
@@ -53,10 +54,10 @@ async function selected(reference, latestPublished = false) {
   return pool.withTransaction(async connection => {
     const session = await createAuthorizationSession(connection, reference, { lock: true });
     if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
-    const actor = latestPublished ? await authorizationIdentity.loadActor(connection, reference) : null;
+    const actor = await authorizationIdentity.loadActor(connection, reference);
     const row = latestPublished ? await latestPublishedForActor(connection, reference, actor)
       : await activityModel.getCurrent(connection, reference.organizationId);
-    if (!row) return null;
+    if (!row || !extension.visible(row, actor)) return null;
     const resourceType = latestPublished ? 'scoring.latestPublishedActivity' : 'scoring.currentActivity';
     const decision = session.check({ capability: resourceType + '.read',
       resource: { id: row.id, type: resourceType, organizationId: reference.organizationId },
@@ -73,7 +74,7 @@ async function list(reference) {
     const session = await createAuthorizationSession(connection, reference, { lock: true });
     if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
     const scope = session.queryScope({ resourceType: 'scoring.activities', organization: 'a.org_id', id: 'a.id' }, 'scoring.activities.read');
-    const [rows] = await connection.query('SELECT a.id,a.name,a.description,a.start_date,a.end_date,a.is_current,a.is_paused FROM score_activities a WHERE a.org_id=? AND (' + scope.sql + ')', [reference.organizationId, ...scope.params]);
+    const [rows] = await connection.query('SELECT a.id,a.name,a.description,a.start_date,a.end_date,a.is_current,a.is_paused,a.target_kind,a.visibility_json,a.location_policy_json FROM score_activities a WHERE a.org_id=? AND (' + scope.sql + ')', [reference.organizationId, ...scope.params]);
     const result = [];
     for (const row of rows) {
       const decision = session.check({ capability: 'scoring.activities.read',
@@ -81,6 +82,7 @@ async function list(reference) {
         businessAllowed: true, legacyAllowed: false });
       if (!decision.allowed) continue;
       result.push({ id: row.id, participantGranularity: 'assignment', ...session.project({
+        ...(await extension.details(connection, reference.organizationId, row)),
         name: row.name || '', description: row.description || '', startDate: formatDateOnly(row.start_date) || '',
         endDate: formatDateOnly(row.end_date) || '', isCurrent: Boolean(row.is_current), isPaused: Boolean(row.is_paused)
       }, decision) });
@@ -110,7 +112,11 @@ async function save(input, organizationId, reference, operatorId) {
     const check = await guard(connection, organizationId, reference);
     const fields = ['name', 'description', 'startDate', 'endDate'];
     if (input.hasPausedValue || !input.id) fields.push('isPaused');
+    for (const field of ['targetKind', 'objects', 'visibility', 'locationPolicy']) if (Object.hasOwn(input, field)) fields.push(field);
     check(input.id ? 'update' : 'create', input.id || input.newId, fields);
+    const [existingRows] = input.id ? await connection.query('SELECT * FROM score_activities WHERE org_id=? AND id=? FOR UPDATE', [organizationId, input.id]) : [[]];
+    if (input.id && !existingRows.length) return { status: 'not_found' };
+    const prepared = await extension.prepare(connection, organizationId, existingRows[0], input, reference);
     const [duplicates] = await connection.query('SELECT id FROM score_activities WHERE org_id=? AND name=? AND id<>? FOR UPDATE',
       [organizationId, input.name, input.id || '']);
     if (duplicates.length) return { status: 'duplicate' };
@@ -125,6 +131,7 @@ async function save(input, organizationId, reference, operatorId) {
         VALUES (?,?,?,?,?,?,0,?,?)`, [input.newId, organizationId, input.name, input.description,
         input.startDate || null, input.endDate || null, input.requestedPaused, operatorId]);
     }
+    await extension.persist(connection, organizationId, input.id || input.newId, prepared);
     return { status: 'success', id: input.id || input.newId };
   });
 }

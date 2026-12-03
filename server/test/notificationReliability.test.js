@@ -28,7 +28,7 @@ assert.doesNotMatch(messageDataSource, /SELECT ui\.hr_id, h\.name/);
 assert.match(outboxServiceSource, /buildRecipient\(job, 'user', user\.id/);
 assert.doesNotMatch(outboxServiceSource, /buildRecipient\(job, 'user', user\.hr_id/);
 assert.match(outboxServiceSource, /notificationModel\.batchCreate\(items\)/);
-assert.match(outboxServiceSource, /null, actor\)/);
+assert.match(outboxServiceSource, /null, actor, target => permission\.allowed\(targetResource\(target, job\.org_id\)\)/);
 assert.match(workerSource, /copy\.scoreActivityStartedTitle/);
 assert.match(workerSource, /copy\.scoreDeadlineTitle/);
 assert.match(workerSource, /buildDueAt\(activity\.end_date, config\.timezone\)/);

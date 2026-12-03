@@ -5,6 +5,8 @@ const notificationModel = require('../models/notification');
 const outboxModel = require('../models/notificationOutbox');
 const messageDataModel = require('../models/messageData');
 const { getUserScoringTask } = require('../../scoring/services/scoringTaskService');
+const todoAuthorization = require('../models/todoAuthorization');
+const { targetResource } = require('../../scoring/models/participationAuthorization');
 const { logger } = require('../../../utils/logger');
 const requestWork = require('../../../utils/requestWork');
 const RECIPIENT_CONCURRENCY = 8;
@@ -65,14 +67,17 @@ async function processScoringRecipients(job, payload) {
   if (!activityId) throw new Error('notification_payload_invalid');
   const activity = await messageDataModel.getScoringActivityForEvent(activityId, job.org_id);
   // 延迟/重试投递必须读取原活动的当前状态，不能套用旧载荷或误发新活动。
-  if (!activity || !activity.is_current || activity.is_paused) return;
+  if (!activity || activity.is_paused) return;
   const pending = new Map();
   await requestWork.run(async () => {
     requestWork.getState().readOnly = true;
     const users = await messageDataModel.listBoundUsersInOrg(job.org_id);
+    const permissions = await todoAuthorization.prepareRelatedAssignments(job.org_id, users.map(user => user.assignment_id));
     await forEachConcurrent(users, RECIPIENT_CONCURRENCY, async (user) => {
+      const permission = permissions.get(user.assignment_id);
+      if (!permission || permission.personId !== user.person_id) return;
       const actor = { type: 'user', id: user.id, personId: user.person_id, assignmentId: user.assignment_id };
-      const task = await getUserScoringTask(user, activity, null, actor);
+      const task = await getUserScoringTask(user, activity, null, actor, target => permission.allowed(targetResource(target, job.org_id)));
       if (!task || task.pendingCount <= 0) return;
       const previous = pending.get(user.id);
       pending.set(user.id, { user, activityId: task.activity.id, count: task.pendingCount + (previous ? previous.count : 0) });

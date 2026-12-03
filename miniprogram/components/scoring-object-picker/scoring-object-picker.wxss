@@ -1,0 +1,6 @@
+.object-picker-content { display:flex; flex-direction:column; gap:var(--ui-list-gap); }
+.object-picker-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--ui-inline-gap); }
+.object-picker-actions > .primary-btn,.object-picker-actions > .secondary-btn { display:flex;align-items:center;justify-content:center;text-align:center;min-width:0;min-height:var(--ui-control-height);padding:var(--ui-control-padding-y) var(--ui-control-padding-x);line-height:var(--ui-leading-control); }
+
+.object-picker-feedback { grid-column: 1 / -1; }
+.object-picker-feedback:empty { display: none; }

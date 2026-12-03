@@ -1,3 +1,4 @@
+const scoringExtension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const { format: localeFormat } = require('../../../../../locales/runtime');
@@ -11,6 +12,18 @@ const { formatAuditTime, formatAuditDetailTime } = require('../../../../../../..
 
 module.exports = Behavior({
   methods: {
+    updateObjectResultOptions(result) {
+      const rows = result.overviewRows || [];
+      const targetKind = result.activity && result.activity.targetKind || this.data.currentActivityTargetKind || 'person';
+      this._personResultSortOptions = this._personResultSortOptions || this.data.resultSortOptions || [];
+      const sortOptions = targetKind === 'object' && this.data.resultFilters.viewMode !== 'completion' ? this._personResultSortOptions.slice(0, 2) : this._personResultSortOptions;
+      this.setData({ resultSortOptions: sortOptions });
+      if (!sortOptions.some(item => item.value === this.data.resultFilters.sortMode)) this.setData({ 'resultFilters.sortMode': 'score_desc', resultSortLabel: localeCopy.copy_60c630a885 });
+      this.setData({ resultTargetKind: result.activity && result.activity.targetKind || this.data.currentActivityTargetKind || 'person',
+        resultObjectGroupOptions: buildResultFilterOptions(result.filterOptions && result.filterOptions.objectGroups || rows.map(row => row.groupName)),
+        resultObjectSourceOptions: [localeCopy.copy_31d4595959].concat((result.filterOptions && result.filterOptions.sourceTypes || [...new Set(rows.map(row => row.sourceType || 'custom'))]).filter(Boolean)),
+        resultObjectSourceLabels: [localeCopy.copy_31d4595959].concat((result.filterOptions && result.filterOptions.sourceTypes || [...new Set(rows.map(row => row.sourceType || 'custom'))]).filter(Boolean).map(type => scoringExtension.sourceTypes[type] || scoringExtension.customObjects)) });
+    },
     clearScoreResultsState(extraState) {
       this._resultLoadSeq = Number(this._resultLoadSeq || 0) + 1;
       this.resultLoadToken = this._resultLoadSeq;
@@ -22,6 +35,8 @@ module.exports = Behavior({
       this.scorerTargetPopupToken = '';
       this.setData({
         loadingMap: { ...this.data.loadingMap, results: false },
+        resultTargetKind: this.data.currentActivityTargetKind || 'person', resultObjectGroupOptions: [localeCopy.copy_31d4595959], resultObjectSourceOptions: [localeCopy.copy_31d4595959], resultObjectSourceLabels: [localeCopy.copy_31d4595959],
+        'resultFilters.groupName': localeCopy.copy_31d4595959, 'resultFilters.sourceType': localeCopy.copy_31d4595959,
         scoreResultsRaw: {
           overviewRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
           completionBoards: { departments: [], identities: [], workGroups: [] },
@@ -79,7 +94,7 @@ module.exports = Behavior({
         viewMode,
         this.data.resultFilters.department || '',
         this.data.resultFilters.identity || '',
-        this.data.resultFilters.workGroup || ''
+        this.data.resultFilters.workGroup || '', this.data.resultFilters.groupName || '', this.data.resultFilters.sourceType || ''
       ]);
       const hasMatchingResult = this._scoreResultsLoadedKey === resultRequestKey;
       const loadedRecently = hasMatchingResult
@@ -126,7 +141,8 @@ module.exports = Behavior({
             filters: {
               department: this.data.resultFilters.department,
               identity: this.data.resultFilters.identity,
-              workGroup: this.data.resultFilters.workGroup
+              workGroup: this.data.resultFilters.workGroup,
+              groupName: this.data.resultFilters.groupName || localeCopy.copy_31d4595959, sourceType: this.data.resultFilters.sourceType || localeCopy.copy_31d4595959
             }
           }, { timeout: 30000 });
 
@@ -141,6 +157,7 @@ module.exports = Behavior({
             return;
           }
 
+          this.updateObjectResultOptions(result);
           const overviewRows = result.overviewRows || [];
           this.setData({
             'scoreResultsRaw.stats': result.stats || {},
@@ -166,7 +183,8 @@ module.exports = Behavior({
             filters: {
               department: this.data.resultFilters.department,
               identity: this.data.resultFilters.identity,
-              workGroup: this.data.resultFilters.workGroup
+              workGroup: this.data.resultFilters.workGroup,
+              groupName: this.data.resultFilters.groupName || localeCopy.copy_31d4595959, sourceType: this.data.resultFilters.sourceType || localeCopy.copy_31d4595959
             }
           }, { timeout: 30000 });
 
@@ -182,6 +200,7 @@ module.exports = Behavior({
             return;
           }
 
+          this.updateObjectResultOptions(result);
           this.setData({
             'scoreResultsRaw.stats': result.stats || {},
             'scoreResultsRaw.completionBoards': result.completionBoards || { departments: [] },
@@ -207,7 +226,8 @@ module.exports = Behavior({
             filters: {
               department: this.data.resultFilters.department,
               identity: this.data.resultFilters.identity,
-              workGroup: this.data.resultFilters.workGroup
+              workGroup: this.data.resultFilters.workGroup,
+              groupName: this.data.resultFilters.groupName || localeCopy.copy_31d4595959, sourceType: this.data.resultFilters.sourceType || localeCopy.copy_31d4595959
             }
           }, { timeout: 30000 });
 
@@ -224,6 +244,7 @@ module.exports = Behavior({
           }
 
           latestResult = result;
+          this.updateObjectResultOptions(result);
 
           const batchMap = {
             overview: result.overviewRows || [],
@@ -635,6 +656,7 @@ module.exports = Behavior({
         || value === localeCopy.copy_40fc2b38e6
         || value === localeCopy.copy_03a3d115c7;
       const matches = (row) => {
+        if (this.data.resultTargetKind === 'object' && filters.viewMode !== 'completion') return (isAllValue(filters.groupName) || row.groupName === filters.groupName) && (isAllValue(filters.sourceType) || (row.sourceType || 'custom') === filters.sourceType);
         if (!isAllValue(filters.department) && row.department !== filters.department) {
           return false;
         }
@@ -675,6 +697,8 @@ module.exports = Behavior({
         const percent = clampNumber(rate, 0, 100);
         return {
           ...row,
+          targetKind: row.targetKind || this.data.resultTargetKind,
+          sourceTypeLabel: scoringExtension.sourceTypes[row.sourceType] || scoringExtension.customObjects,
           finalScoreDisplay: formatScoreFixed3(row.finalScore),
           progressText: `${safeSubmitted}/${expected}`,
           progressPercentText: `${Math.round(percent)}%`,
@@ -744,7 +768,8 @@ module.exports = Behavior({
           filters: {
             department: this.data.resultFilters.department,
             identity: this.data.resultFilters.identity,
-            workGroup: this.data.resultFilters.workGroup
+            workGroup: this.data.resultFilters.workGroup,
+              groupName: this.data.resultFilters.groupName || localeCopy.copy_31d4595959, sourceType: this.data.resultFilters.sourceType || localeCopy.copy_31d4595959
           }
         });
 
@@ -831,7 +856,7 @@ module.exports = Behavior({
 
         const rows = (result.scorerTargetRows || []).map((item) => ({
           ...item,
-          detailText: item.targetHistoricalAssignmentUnavailable
+          detailText: this.data.resultTargetKind === 'object' ? [item.targetGroupName || item.groupName || scoringExtension.noGroup, scoringExtension.sourceTypes[item.targetSourceType || item.sourceType] || scoringExtension.customObjects].join(' / ') : item.targetHistoricalAssignmentUnavailable
             ? localeCopy.historicalAssignmentUnavailable
             : ([item.targetDepartment, item.targetIdentityCategory || item.targetIdentity, item.targetWorkGroup].filter(Boolean).join(' / ') || localeCopy.copy_2b4df49497)
         }));
@@ -867,6 +892,7 @@ module.exports = Behavior({
       const { field } = e.currentTarget.dataset;
       const { value } = e.detail;
       const optionsMap = {
+        groupName: this.data.resultObjectGroupOptions, sourceType: this.data.resultObjectSourceOptions,
         department: this.data.resultFilterOptions.departments,
         identity: this.data.resultFilterOptions.identities,
         workGroup: this.data.resultFilterOptions.workGroups,
@@ -940,7 +966,8 @@ module.exports = Behavior({
           filters: {
             department: this.data.resultFilters.department,
             identity: this.data.resultFilters.identity,
-            workGroup: this.data.resultFilters.workGroup
+            workGroup: this.data.resultFilters.workGroup,
+              groupName: this.data.resultFilters.groupName || localeCopy.copy_31d4595959, sourceType: this.data.resultFilters.sourceType || localeCopy.copy_31d4595959
           }
         });
 

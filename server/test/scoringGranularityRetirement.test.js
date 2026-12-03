@@ -15,6 +15,14 @@ const db = { async query(sql, values = []) {
   if (text.startsWith('SELECT id FROM organizations WHERE id=? FOR UPDATE')) return [[{ id: values[0] }]];
   if (text.startsWith('INSERT IGNORE INTO authorization_organizations')) return [{ affectedRows: 0 }];
   if (text.startsWith('SELECT mode FROM authorization_organizations')) return [[{ mode: 'shadow' }]];
+  if (text.startsWith('SELECT id,name,description,group_name,source_type,source_id FROM score_activity_objects')) return [[]];
+  if (text.startsWith('UPDATE score_activities SET target_kind=')) {
+    const row = stored.get(values[4]);
+    assert(row && row.org_id === values[3]);
+    Object.assign(row, { target_kind: values[0], visibility_json: values[1], location_policy_json: values[2] });
+    return [{ affectedRows: 1 }];
+  }
+  if (text.startsWith('SELECT * FROM score_activities WHERE org_id=? AND id=?')) return [[stored.get(values[1])].filter(row => row && row.org_id === values[0])];
   if (text.startsWith('INSERT INTO score_activities(id,org_id')) {
     const [id, org_id, name, description, start_date, end_date, is_paused, created_by] = values;
     stored.set(id, { id, org_id, name, description, start_date, end_date, is_current: 0, is_paused, created_by });

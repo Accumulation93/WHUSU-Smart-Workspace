@@ -1,3 +1,6 @@
+const extensionCopy = require('../../../locales/zh-CN/scoringExtension');
+const scoringTargets = require('../models/scoringTargets');
+const objectPresentation = require('../services/objectPresentation');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/results');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const { format: localeFormat } = require('../../../locales/runtime');
@@ -173,7 +176,7 @@ function getOverviewCacheKey(orgId, activityId, dataType, filters) {
   const dept = safeString(filters && filters.department);
   const ident = safeString(filters && filters.identity);
   const wg = safeString(filters && filters.workGroup);
-  return `overview_${orgId}_${activityId}_${dataType}_${dept}_${ident}_${wg}`;
+  return `overview_${orgId}_${activityId}_${dataType}_${dept}_${ident}_${wg}_${JSON.stringify([safeString(filters && filters.groupName), safeString(filters && filters.sourceType)])}`;
 }
 
 async function getCachedOverview(cacheKey) {
@@ -313,6 +316,7 @@ function normalizeSignatureToStructure(sig) {
   return normalized.join('|');
 }
 function normalizeMember(record, orgLookups) {
+  if (scoringTargets.isObject(record)) return objectPresentation.project(record);
   const departmentId = safeString(record.department_id);
   const identityId = safeString(record.identity_id);
   const workGroupId = safeString(record.work_group_id);
@@ -341,8 +345,13 @@ function mergeHistoricalTargets(currentMembers, targetSnapshots) {
   if (!(targetSnapshots instanceof Map)) return Array.from(merged.values());
   targetSnapshots.forEach((target, targetId) => {
     const id = safeString(targetId || target && target.participantId);
-    if (!id || merged.has(id)) return;
+    if (!id) return;
     const context = target && target.context || {};
+    if (scoringTargets.isObject(target) || scoringTargets.isObject(context)) {
+      merged.set(id, { ...objectPresentation.project({ ...context, objectId: id }), historicalOnly: !merged.has(id) });
+      return;
+    }
+    if (merged.has(id)) return;
     merged.set(id, {
       id,
       legacyHrId: safeString(context.legacyHrId),
@@ -535,7 +544,9 @@ function buildTaskData(members, rules, records) {
             scorerWorkGroupId: scorer.workGroupId,
             scorerDepartment: scorer.department, scorerIdentity: scorer.identity,
             scorerWorkGroup: scorer.workGroup || DEFAULT_WORK_GROUP,
-            targetId: target.id, targetName: target.name, targetStudentId: target.studentId,
+            targetId: target.id, targetName: target.name,
+      targetKind: target.targetKind || 'person', targetObjectId: target.objectId || null,
+      targetGroupName: target.groupName, targetDescription: target.description, targetSourceType: target.sourceType, targetSourceId: target.sourceId, targetStudentId: target.studentId,
             targetDepartment: target.department, targetIdentity: target.identity,
             targetWorkGroup: target.workGroup || DEFAULT_WORK_GROUP,
             templateConfigs: clause.templateConfigs
@@ -963,10 +974,13 @@ function inspectImmutableRecords(records, activityId, options) {
       scorerAssignmentNature: safeString(scorerContext.assignmentNature),
       scorerAssignmentLabel: safeString(scorerContext.assignmentLabel),
       scorerHistoricalAssignmentUnavailable: false,
-      targetId: safeString(snapshot.target.participantId),
+      targetId: safeString(snapshot.target.objectId || snapshot.target.participantId),
+      targetKind: snapshot.target.targetKind || 'person', targetObjectId: snapshot.target.objectId || null,
       targetPersonId: safeString(snapshot.target.personId),
       targetAssignmentId: safeString(snapshot.target.assignmentId),
       targetName: safeString(targetContext.name),
+      targetGroupName: safeString(targetContext.groupName), targetDescription: safeString(targetContext.description),
+      targetSourceType: safeString(targetContext.sourceType), targetSourceId: safeString(targetContext.sourceId),
       targetStudentId: safeString(targetContext.studentId),
       targetDepartmentId: safeString(targetContext.departmentId),
       targetIdentityCategoryId: safeString(targetContext.identityCategoryId),
@@ -995,7 +1009,8 @@ function buildImmutableTaskData(records) {
   records.forEach((record) => {
     const snapshot = record.calculationSnapshot;
     targetBySubjectKey.set(safeString(snapshot.target.subjectKey), {
-      targetId: safeString(snapshot.target.participantId),
+      targetId: safeString(snapshot.target.objectId || snapshot.target.participantId),
+      targetKind: snapshot.target.targetKind || 'person', targetObjectId: snapshot.target.objectId || null,
       targetName: safeString(record.targetName),
       targetStudentId: safeString(record.targetStudentId),
       targetDepartment: safeString(record.targetDepartment),
@@ -1129,7 +1144,7 @@ function enrichScoreRecords(records, members, granularity) {
     const scorer = participantService.resolveHistoricalParticipant(record, 'scorer', members);
     const target = participantService.resolveHistoricalParticipant(record, 'target', members);
     const scorerId = safeString(scorer.assignmentId) || participantService.participantRecordId(record, 'scorer', granularity);
-    const targetId = safeString(target.assignmentId) || participantService.participantRecordId(record, 'target', granularity);
+    const targetId = safeString(target.objectId || target.assignmentId) || participantService.participantRecordId(record, 'target', granularity);
     const scorerSnapshot = scorer.contextSnapshot || {};
     const targetSnapshot = target.contextSnapshot || {};
     return {
@@ -1155,6 +1170,8 @@ function enrichScoreRecords(records, members, granularity) {
       scorerWorkGroup: scorer.workGroup,
       scorerContextSnapshot: scorerSnapshot,
       targetName: target.name,
+      targetKind: target.targetKind || 'person', targetObjectId: target.objectId || null,
+      targetGroupName: target.groupName, targetDescription: target.description, targetSourceType: target.sourceType, targetSourceId: target.sourceId,
       targetStudentId: target.studentId,
       targetPersonId: target.personId,
       targetAssignmentId: target.assignmentId,
@@ -1241,7 +1258,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
 
     // 活动归属必须在任何缓存读取之前验证，避免旧组织活动 ID 命中共享缓存。
     const orgId = await getCurrentOrgId();
-    const scopedActivity = await activityModel.getById(activityId);
+    const scopedActivity = await activityModel.selectedForRequest(req);
     if (!scopedActivity) return respondScoringResponse(res, buildActivityNotFoundPayload(dataType));
 
     // ── Overview cache shortcut ──
@@ -1269,12 +1286,12 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       // Cache miss — compute via unified scoring engine (same as user-side, millisecond-fast)
       const granularity = participantService.normalizeGranularity();
       const [memRaw, orgLk] = await Promise.all([
-        participantService.listParticipants(orgId, granularity),
+        scoringTargets.listTargets(orgId, scopedActivity),
         fetchOrgLookups(orgId)
       ]);
 
       const mems = memRaw.map((item) => normalizeMember(item, orgLk));
-      const actBrief = { id: scopedActivity.id, name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
+      const actBrief = { id: scopedActivity.id, targetKind: scopedActivity.target_kind || 'person', name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
 
       const {
         finalScoreMap,
@@ -1305,6 +1322,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         expCount = Math.max(expCount, submittedCount);
         return {
           id: member.id, targetId: member.id,
+          ...(scoringTargets.isObject(member) ? objectPresentation.project(member) : {}),
           personId: member.personId, assignmentId: member.assignmentId,
           assignmentKind: member.assignmentKind,
           departmentId: member.departmentId, identityId: member.identityId,
@@ -1326,6 +1344,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       let identFv = safeString(filters.identity);
       let wgFv = safeString(filters.workGroup);
       let matchFv = function (row) {
+        if (scopedActivity.target_kind === 'object') return objectPresentation.matchesFilters(row, filters, isAllFilter);
         if (!isAllFilter(deptFv) && safeString(row.department) !== deptFv) return false;
         if (!isAllFilter(identFv) && safeString(row.identity) !== identFv) return false;
         if (!isAllFilter(wgFv) && safeString(row.workGroup || DEFAULT_WORK_GROUP) !== wgFv) return false;
@@ -1336,6 +1355,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
 
       // Filter options
       let filterOpts = {
+        ...(scopedActivity.target_kind === 'object' ? objectPresentation.filterOptions(overviewPresentation.rows) : {}),
         departments: [...new Set(filteredRows.map(function (i) { return i.department; }).filter(Boolean))].sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); }),
         identities: [...new Set(filteredRows.map(function (i) { return i.identity; }).filter(Boolean))].sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); }),
         workGroups: [...new Set(filteredRows.map(function (i) { return i.workGroup || DEFAULT_WORK_GROUP; }).filter(Boolean))].sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); })
@@ -1350,7 +1370,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       submittedByTarget.forEach(function (scorers, tid) {
         if (!midSet.has(tid)) return;
         let tm = memById.get(tid);
-        if (tm && matchFv({ department: tm.department, identity: tm.identity, workGroup: tm.workGroup || DEFAULT_WORK_GROUP })) {
+        if (tm && matchFv({ ...tm, workGroup: tm.workGroup || DEFAULT_WORK_GROUP })) {
           recCount += scorers.size;
         }
       });
@@ -1361,7 +1381,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         scorers.forEach(function (sk) { scorerSub.set(sk, (scorerSub.get(sk) || 0) + 1); });
       });
       let completed = 0;
-      const scorerById = new Map(mems.map(row => [row.id, row]));
+      const scorerMembers = scopedActivity.target_kind === 'object' ? await participantService.listParticipants(orgId, granularity) : mems;
+      const scorerById = new Map(scorerMembers.map(row => [row.assignment_id || row.id, row]));
       scorerExpectedCount.forEach(function (expCount, sk) {
         const scorer = scorerById.get(sk);
         if ((!access || scorer && access.task(scorer)) && (scorerSub.get(sk) || 0) >= expCount) completed++;
@@ -1470,7 +1491,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             assignmentId: safeString(record.scorerAssignmentId), personId: safeString(record.scorerPersonId),
             studentId: safeString(record.scorerStudentId), identity: safeString(record.scorerIdentity)
           },
-          target: {
+          target: record.targetKind === 'object' ? objectPresentation.project({ objectId: record.targetObjectId, name: record.targetName, groupName: record.targetGroupName, description: record.targetDescription, sourceType: record.targetSourceType, sourceId: record.targetSourceId }) : {
             id: safeString(record.targetId), name: safeString(record.targetName),
             assignmentId: safeString(record.targetAssignmentId), personId: safeString(record.targetPersonId),
             studentId: safeString(record.targetStudentId), identity: safeString(record.targetIdentity)
@@ -1562,7 +1583,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
 
     const granularity = participantService.normalizeGranularity();
     const [membersRaw, recordsRaw, orgLookups] = await Promise.all([
-      participantService.listParticipants(orgId, granularity),
+      scoringTargets.listTargets(orgId, scopedActivity),
       scoreRecordModel.getByActivity(activityId),
       fetchOrgLookups(orgId)
     ]);
@@ -1586,7 +1607,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       }));
     }
     const records = inspection.records;
-    const activityBrief = { id: scopedActivity.id, name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
+    const activityBrief = { id: scopedActivity.id, targetKind: scopedActivity.target_kind || 'person', name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
     const taskRecords = access ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity), activityId, { skipAnswerCheck: true }).records : records;
     const taskData = buildImmutableTaskData(taskRecords);
     if (access) {
@@ -1833,7 +1854,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     const recordRows = [];
 
     records.forEach((record) => {
-      const targetBase = {
+      const targetBase = record.targetKind === 'object' ? { ...objectPresentation.project({ objectId: record.targetObjectId, name: record.targetName, groupName: record.targetGroupName, description: record.targetDescription, sourceType: record.targetSourceType, sourceId: record.targetSourceId }), targetId: record.targetId } : {
         targetId: safeString(record.targetId), assignmentId: safeString(record.targetAssignmentId),
         personId: safeString(record.targetPersonId), assignmentNature: safeString(record.targetAssignmentNature),
         assignmentLabel: safeString(record.targetAssignmentLabel),
@@ -1926,7 +1947,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       records.forEach((record) => {
         const tid = safeString(record.targetId);
         if (tid && !targetMetaById.has(tid)) {
-          targetMetaById.set(tid, {
+          targetMetaById.set(tid, record.targetKind === 'object' ? { ...objectPresentation.project({ objectId: record.targetObjectId, name: record.targetName, groupName: record.targetGroupName, description: record.targetDescription, sourceType: record.targetSourceType, sourceId: record.targetSourceId }), targetId: tid } : {
             targetId: tid,
             assignmentId: safeString(record.targetAssignmentId),
             personId: safeString(record.targetPersonId),
@@ -2006,6 +2027,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     const identF = safeString(filters.identity);
     const wgF = safeString(filters.workGroup);
     const matchFilter = (row) => {
+      if (scopedActivity.target_kind === 'object') return objectPresentation.matchesFilters(row, filters, isAllFilter);
       if (!isAllFilter(deptF) && safeString(row.department) !== deptF) return false;
       if (!isAllFilter(identF) && safeString(row.identity) !== identF) return false;
       if (!isAllFilter(wgF) && safeString(row.workGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
@@ -2013,7 +2035,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     };
 
     const sourceRows = sourceForFilters.filter(matchFilter);
-    const filterOptions = buildFilterOptions(sourceRows);
+    const filterOptions = { ...buildFilterOptions(sourceRows), ...(scopedActivity.target_kind === 'object' ? objectPresentation.filterOptions(sourceForFilters) : {}) };
     const skippedRecords = buildSkippedRecordsReport(inspection.diagnostics,
       new Map(records.map((record) => [safeString(record.id), safeString(record.targetName)])));
 
@@ -2042,6 +2064,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       sourceRows.map((r) => safeString(r.targetId || r.id)).filter((tid) => scoredTargetIds.has(tid))
     ).size;
     filteredPayload.stats.recordCount = records.filter((r) => {
+      if (scopedActivity.target_kind === 'object') return objectPresentation.matchesFilters(r, filters, isAllFilter);
       if (!isAllFilter(deptF) && safeString(r.targetDepartment) !== deptF) return false;
       if (!isAllFilter(identF) && safeString(r.targetIdentity) !== identF) return false;
       if (!isAllFilter(wgF) && safeString(r.targetWorkGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
@@ -2102,12 +2125,12 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
     const admin = access ? null : await ensureAdmin(req);
     if (!access && !admin) return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
 
-    const activity = await activityModel.getById(activityId);
+    const activity = await activityModel.selectedForRequest(req);
     if (!activity) return respondScoringResponse(res, { status: 'activity_not_found', message: localeCopy.copy_939db6a08b });
     const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
     const [membersRaw, recordsRaw, orgLookups] = await Promise.all([
-      participantService.listParticipants(orgId, granularity),
+      scoringTargets.listTargets(orgId, activity),
       scoreRecordModel.getByActivity(activityId),
       fetchOrgLookups()
     ]);
@@ -2157,7 +2180,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         let sub = submittedByTarget.get(m.id) || new Set();
         expCount = Math.max(expCount, sub.size);
         return {
-          name: m.name, studentId: m.studentId, department: m.department,
+          name: m.name, groupName: m.groupName, description: m.description, sourceType: m.sourceType, studentId: m.studentId, department: m.department,
           identity: m.identity, workGroup: m.workGroup || '',
           finalScore: roundScore(finalScore),
           expectedScorerCount: expCount, submittedScorerCount: sub.size,
@@ -2188,6 +2211,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
               scorerDepartment: safeString(record.scorerDepartment), scorerIdentity: safeString(record.scorerIdentity),
               scorerWorkGroup: safeString(record.scorerWorkGroup || ''),
               targetName: safeString(record.targetName), targetStudentId: safeString(record.targetStudentId),
+              targetGroupName: record.targetGroupName, targetSourceType: record.targetSourceType,
               targetDepartment: safeString(record.targetDepartment), targetIdentity: safeString(record.targetIdentity),
               targetWorkGroup: safeString(record.targetWorkGroup || ''),
               templateName: safeString(template.templateName),
@@ -2205,6 +2229,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
             scorerDepartment: safeString(record.scorerDepartment), scorerIdentity: safeString(record.scorerIdentity),
             scorerWorkGroup: safeString(record.scorerWorkGroup || ''),
             targetName: safeString(record.targetName), targetStudentId: safeString(record.targetStudentId),
+            targetGroupName: record.targetGroupName, targetSourceType: record.targetSourceType,
             targetDepartment: safeString(record.targetDepartment), targetIdentity: safeString(record.targetIdentity),
             targetWorkGroup: safeString(record.targetWorkGroup || ''),
             templateName: '', question: '', score: '', maxValue: '', weight: '',
@@ -2221,7 +2246,8 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
 
     // Apply filters
     let filteredRows = rows;
-    if (reportType === 'overview') filteredRows = filterOverviewRows(rows, filters);
+    if (activity.target_kind === 'object' && reportType !== 'completion') filteredRows = rows.filter(row => objectPresentation.matchesFilters(row, filters, isAllFilter));
+    else if (reportType === 'overview') filteredRows = filterOverviewRows(rows, filters);
     else if (reportType === 'detail') filteredRows = filterDetailRows(rows, filters);
     else if (reportType === 'completion') filteredRows = filterScorerRows(rows, filters);
 
@@ -2241,6 +2267,11 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       detail: scoringCopy.exportScoreDetail,
       completion: scoringCopy.exportScorerCompletion
     };
+    if (activity.target_kind === 'object' && reportType !== 'completion') {
+      const omitted = reportType === 'overview' ? ['department', 'identity', 'workGroup'] : ['targetDepartment', 'targetIdentity', 'targetWorkGroup'];
+      headers = headers.filter(header => !omitted.includes(header.key)).map(header => ({ ...header, label: header.key === 'name' || header.key === 'targetName' ? extensionCopy.objectName : header.label }));
+      if (reportType === 'overview') headers.splice(1, 0, { key: 'groupName', label: extensionCopy.objectGroup });
+    }
     const fileContent = await buildXlsxBase64(sheetNames[reportType] || localeCopy.copy_47aa0b0bde, headers, filteredRows);
     const extension = 'xlsx';
 

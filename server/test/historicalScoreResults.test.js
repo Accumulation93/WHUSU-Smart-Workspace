@@ -48,7 +48,8 @@ const mocks = {
     async getByOpenid() { return { id: 'admin-1', admin_level: 'admin' }; }
   },
   '../models/scoreActivity': {
-    async getById(id) { return id === activity.id ? activity : null; }
+    async getById(id) { return id === activity.id ? activity : null; },
+    async selectedForRequest(req) { return req.body.activityId === activity.id ? activity : null; }
   },
   '../../../core/models/hrInfo': {
     async getAll() { return members; }

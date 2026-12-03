@@ -104,3 +104,14 @@ async function togglePause(id, isPaused) {
 }
 
 module.exports = { getAll, getById, getCurrent, getLatestPublished, listPublished, create, update, remove, clearAllCurrent, togglePause };
+
+// 显式活动和旧版当前活动都经过可见范围检查；请求不能借活动编号绕过目录。
+async function selectedForRequest(req) {
+  const id = String(req.body && req.body.activityId || '').trim();
+  const row = id ? await getById(id) : await getCurrent();
+  if (!row) return null;
+  const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
+  if (reference) return pool.withTransaction(connection => require('./activityExtension').requireVisible(connection, reference.organizationId, row.id, reference));
+  return row;
+}
+module.exports.selectedForRequest = selectedForRequest;

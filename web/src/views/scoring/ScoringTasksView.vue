@@ -2,21 +2,19 @@
   <div class="page stack scoring-directory">
     <WorkspaceHero :page-name="copy.scoring.title" :person-name="displayName" :identity-name="roleLine" :organization-name="orgName" @switch="goWorkRole" />
     <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title">
-    <ScoringPublication :secondary="hasPrimaryTabs">
-    <template #scoring>
     <section class="card stack">
-      <span class="section-title">{{ home.currentActivity }}</span>
-      <span v-if="activity" class="activity-name break-all">{{ activity.name }}</span>
-      <span v-else-if="!loading && !loadNotice" class="muted">{{ home.noActivity }}</span>
+      <ScoringActivitySelect :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
       <span v-if="activity?.description" class="muted break-all">{{ activity.description }}</span>
     </section>
+    <ScoringPublication :secondary="hasPrimaryTabs" :activity-id="activity?.id || ''" @busy="publicationBusy = $event">
+    <template #scoring>
     <div class="scoring-stats">
       <div v-for="stat in stats" :key="stat.label" class="card scoring-stat">
         <span class="stat-value" :class="stat.tone">{{ stat.value }}</span><span class="stat-label">{{ stat.label }}</span>
       </div>
     </div>
     <section class="card stack targets-card">
-      <div class="info-head"><span class="section-title">{{ home.scoreTarget }}</span>
+      <div class="info-head"><span class="section-title">{{ activity?.targetKind === 'object' ? extension.targets : home.scoreTarget }}</span>
         <button v-if="loadNotice" type="button" class="btn-quiet" :disabled="loading" @click="load">{{ scoreCopy.retryLoad }}</button>
       </div>
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
@@ -48,9 +46,11 @@
 
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import ScoringPublication from '@/components/ScoringPublication.vue';
+import ScoringActivitySelect from '@/components/ScoringActivitySelect.vue';
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import AuthorizedManagementTabs from '@/components/AuthorizedManagementTabs.vue';
 import copy from '@/locales/zh-CN/index.js';
 import homeCopy from '@/locales/zh-CN/shared/home.js';
@@ -62,14 +62,18 @@ import { roleLabelOf, session } from '@/runtime/session.js';
 defineOptions({ name: 'ScoringTasksView' });
 const home = homeCopy.text;
 const router = useRouter();
+const route = useRoute();
 const targets = ref([]);
 const activity = ref(null);
+const activities = ref([]);
+const publicationBusy = ref(false);
 const activityNotice = ref('');
 const loading = ref(true);
 const loadNotice = ref('');
 const canScore = ref(false);
 let generation = 0;
 let active = false;
+let loadedScope = '';
 const scope = () => [session.user?.id, session.context?.organizationId, session.context?.contextId].join('|');
 const displayName = computed(() => session.context?.name || session.user?.name || '');
 const orgName = computed(() => session.context?.organizationName || '');
@@ -78,13 +82,13 @@ const isScored = target => target.scoreStatus ? target.scoreStatus === 'scored' 
 const canOpenScore = target => Boolean(target.id && !loading.value && !loadNotice.value && (isScored(target) || canScore.value));
 const stats = computed(() => {
   const scored = targets.value.filter(isScored).length;
-  return [{ label: home.totalTargets, value: targets.value.length }, { label: home.completed, value: scored, tone: 'stat-completed' },
+  return [{ label: activity.value?.targetKind === 'object' ? extension.objectTotal : home.totalTargets, value: targets.value.length }, { label: home.completed, value: scored, tone: 'stat-completed' },
     { label: home.pendingScore, value: targets.value.length - scored, tone: 'stat-pending' }];
 });
 const groups = computed(() => {
   const result = new Map();
   for (const target of targets.value) {
-    const identity = target.identity || home.unclassified;
+    const identity = target.targetKind === 'object' ? target.groupName || extension.noGroup : target.identity || home.unclassified;
     if (!result.has(identity)) result.set(identity, []);
     result.get(identity).push(target);
   }
@@ -98,22 +102,30 @@ function assignmentText(target) {
     label.workGroup || target.workGroup].filter(Boolean).join(' · ');
 }
 function goWorkRole() { router.push({ name: 'workRole' }); }
-async function load() {
+async function changeActivity(id) {
+  if (loading.value || publicationBusy.value || !activities.value.some(row => row.id === id)) return;
+  activity.value = activities.value.find(row => row.id === id);
+  targets.value = [];
+  await load(id);
+}
+async function load(requestedId = '') {
   const request = ++generation;
   const expected = scope();
   const current = () => active && request === generation && expected === scope();
   loading.value = true;
   canScore.value = false;
   try {
-    const [activityRead, targetRead] = await Promise.allSettled([callApi('getCurrentScoreActivity', {}), callApi('getRateTargets', {})]);
+    const info = requireSuccess(await callApi('listAccessibleScoreActivities', {}));
     if (!current()) return;
-    if (activityRead.status === 'rejected') throw activityRead.reason;
-    const info = requireSuccess(activityRead.value);
-    if (!Object.hasOwn(info, 'activity')) throw new Error();
-    activity.value = info.activity || null;
+    if (!Array.isArray(info.list)) throw new Error();
+    const previousId = typeof requestedId === 'string' && requestedId || activity.value?.id || String(route.query.activityId || '');
+    activities.value = info.list;
+    activity.value = info.list.find(row => row.id === previousId)
+      || (previousId ? null : info.list.find(row => row.isCurrent) || info.list[0]) || null;
     activityNotice.value = '';
-    if (targetRead.status === 'rejected') throw targetRead.reason;
-    const result = targetRead.value;
+    if (!activity.value) { targets.value = []; loadNotice.value = previousId ? extension.activityUnavailable : ''; return; }
+    const result = await callApi('getRateTargets', { activityId: activity.value.id });
+    if (!current()) return;
     if (['activity_paused', 'activity_not_started', 'activity_ended'].includes(result.status)) {
       activityNotice.value = ({ activity_paused: home.activityPaused, activity_not_started: home.activityNotStarted, activity_ended: home.activityEnded })[result.status];
       targets.value = []; loadNotice.value = ''; return;
@@ -130,16 +142,16 @@ async function load() {
     canScore.value = result.canScore ?? !activityNotice.value;
     loadNotice.value = '';
   } catch (error) {
-    if (current()) loadNotice.value = errorText(error, copy.scoring.loadFailed);
+    if (current()) { targets.value = []; loadNotice.value = errorText(error, copy.scoring.loadFailed); }
   } finally {
     if (current()) loading.value = false;
   }
 }
 function openScore(target) {
   if (!canOpenScore(target)) return;
-  router.push({ name: 'scoringFill', params: { id: target.id } });
+  router.push({ name: 'scoringFill', params: { id: target.id }, query: { activityId: activity.value.id } });
 }
-onActivated(() => { active = true; load(); });
+onActivated(() => { active = true; if (loadedScope !== scope()) { activities.value = []; activity.value = null; targets.value = []; loadedScope = scope(); } load(String(route.query.activityId || '')); });
 onDeactivated(() => { active = false; generation++; loading.value = true; });
 onBeforeUnmount(() => { active = false; generation++; targets.value = []; activity.value = null; });
 </script>

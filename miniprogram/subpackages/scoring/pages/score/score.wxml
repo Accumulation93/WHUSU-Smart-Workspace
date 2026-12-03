@@ -16,10 +16,12 @@
     bindkeyup="onPhysicalKeyUp"
   />
   <workspace-hero class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{localeCopy.copy_0c1a3a9fd9}} · {{localeCopy.copy_1f4d77229c}}"></workspace-hero>
+  <view class="card"><scoring-activity-select activities="{{scoringActivities}}" value="{{currentActivity.id || ''}}" disabled="{{loading || submitting}}" bindchange="onScoringActivityChange" /></view>
+  <view class="card" wx:if="{{submissionNotice}}"><view class="load-error-text">{{submissionNotice}}</view></view>
 
   <view class="target-sticky {{showStickyTarget ? 'target-sticky-show' : ''}}" style="top: {{navTopPx}}px" wx:if="{{target.name}}">
-    <view class="target-sticky-label">{{localeCopy.copy_12cd162fda}}</view>
-    <view class="target-sticky-name"><person-link name="{{target.name}}" assignment-id="{{target.assignmentId}}" person-id="{{target.personId}}" /></view>
+    <view class="target-sticky-label">{{target.targetKind === 'object' ? scoringExtension.targets : localeCopy.copy_12cd162fda}}</view>
+    <view class="target-sticky-name"><text wx:if="{{target.targetKind === 'object'}}">{{target.name}}</text><person-link wx:else name="{{target.name}}" assignment-id="{{target.assignmentId}}" person-id="{{target.personId}}" /></view>
   </view>
 
   <view class="card" wx:if="{{loading}}">
@@ -35,10 +37,6 @@
   <view class="score-workspace" wx:if="{{!loading && !loadFailed}}">
     <view class="card target-info-card">
       <view class="info-grid">
-        <view class="info-block info-block-full">
-          <view class="info-label">{{localeCopy.copy_35fabd21a9}}</view>
-          <view class="info-value">{{currentActivityText}}</view>
-        </view>
         <view class="info-block">
           <view class="info-label">{{localeCopy.copy_b9b9929aee}}</view>
           <view class="info-value"><person-link name="{{scorer.name}}" assignment-id="{{scorer.assignmentId}}" person-id="{{scorer.personId}}" /></view>
@@ -50,10 +48,12 @@
           </view>
         </view>
         <view class="info-block target-block">
-          <view class="info-label">{{localeCopy.copy_12cd162fda}}</view>
-          <view class="info-value target-name-anchor"><person-link name="{{target.name}}" assignment-id="{{target.assignmentId}}" person-id="{{target.personId}}" /></view>
+          <view class="info-label">{{target.targetKind === 'object' ? scoringExtension.targets : localeCopy.copy_12cd162fda}}</view>
+          <view class="info-value target-name-anchor"><text wx:if="{{target.targetKind === 'object'}}">{{target.name}}</text><person-link wx:else name="{{target.name}}" assignment-id="{{target.assignmentId}}" person-id="{{target.personId}}" /></view>
           <view class="assignment-chip" wx:if="{{target._showAssignmentChip}}">{{target._assignmentChipText}}</view>
           <view class="info-subvalue">
+            <view wx:if="{{target.targetKind === 'object' && target.groupName}}">{{target.groupName}}</view>
+            <view wx:if="{{target.targetKind === 'object' && target.description}}">{{target.description}}</view>
             <view wx:if="{{target.department}}">{{target.department}}</view>
             <view wx:if="{{target.identity}}">{{target.identity}}</view>
             <view wx:if="{{target.workGroup}}">{{target.workGroup}}</view>
@@ -64,6 +64,7 @@
     </view>
 
     <view class="card question-section-card">
+      <view wx:if="{{locationNotice && !readOnly}}" class="record-unavailable-tip">{{locationNotice}} {{locating ? scoringExtension.location.locating : scoringExtension.location.submitHelp}}</view>
       <view class="section-heading-row">
         <view class="section-title section-title-flush">{{localeCopy.copy_ad5ba99be4}}</view>
         <view class="readonly-chip" wx:if="{{readOnly}}">{{localeCopy.historicalReadOnlyShort}}</view>

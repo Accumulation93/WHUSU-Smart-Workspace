@@ -50,6 +50,8 @@ function participantRecordId(record, side, granularity) {
 
 function createRecordParticipantResolver(participants) {
   return function resolveRecordParticipantId(record, side) {
+    const objectKey = safeString(record && record[side + '_subject_key']);
+    if (side === 'target' && objectKey.startsWith('object:')) return objectKey.slice(7);
     const assignmentId = safeString(record && record[side + '_assignment_id']);
     if (assignmentId) return assignmentId;
     const subjectKey = safeString(record && record[side + '_subject_key']);
@@ -63,6 +65,7 @@ function createRecordParticipantResolver(participants) {
 }
 
 function participantSubjectKey(participant, granularity) {
+  if (participant && participant.targetKind === 'object') return 'object:' + (participant.objectId || participant.id);
   const assignmentId = safeString(participant && (participant.assignment_id || participant.assignmentId || participant.id));
   if (assignmentId) return 'assignment:' + assignmentId;
   const personId = safeString(participant && (participant.person_id || participant.personId));
@@ -70,6 +73,7 @@ function participantSubjectKey(participant, granularity) {
 }
 
 function isSameNaturalPerson(left, right) {
+  if (left?.targetKind === 'object' || right?.targetKind === 'object') return false;
   const leftPerson = safeString(left && (left.person_id || left.personId));
   const rightPerson = safeString(right && (right.person_id || right.personId));
   if (leftPerson && rightPerson) return leftPerson === rightPerson;
@@ -126,6 +130,7 @@ function buildAssignmentLabel(participant) {
 }
 
 function buildAssignmentSnapshot(participant, options = {}) {
+  if (participant && participant.targetKind === 'object') return {targetKind:'object',objectId:participant.objectId||participant.id,name:participant.name||'',description:participant.description||'',groupName:participant.groupName||'',sourceType:participant.sourceType||'custom',sourceId:participant.sourceId||''};
   const facts = buildAssignmentFacts(participant);
   return {
     contextId: safeString(options.contextId || participant.contextId || participant.context_id),
@@ -156,6 +161,7 @@ function parseContextSnapshot(value) {
 
 function resolveHistoricalParticipant(record, side, participants) {
   const snapshot = parseContextSnapshot(record && record[side + '_context_snapshot']);
+  if (side === 'target' && snapshot.targetKind === 'object') return {...snapshot,id:snapshot.objectId,assignmentId:'',personId:'',historicalAssignmentUnavailable:false,contextSnapshot:snapshot};
   const assignmentId = safeString(snapshot.assignmentId)
     || safeString(record && record[side + '_assignment_id'])
     || safeString(record && record[side + 'AssignmentId']);

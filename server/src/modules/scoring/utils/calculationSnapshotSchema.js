@@ -126,11 +126,23 @@ function canonicalizeCalculationSnapshot(source) {
     templates: (Array.isArray(snapshot.templates) ? snapshot.templates : [])
       .map((template, index) => canonicalTemplate(template, index + 1))
   };
-  if (Number(snapshot.version) === NATURE_CALCULATION_SNAPSHOT_VERSION
+  if (snapshot.target?.context?.targetKind === 'object' || Number(snapshot.version) === 4 || Number(snapshot.version) === NATURE_CALCULATION_SNAPSHOT_VERSION
     || rule.natureIds != null || clause.natureIds != null) {
     canonical.version = NATURE_CALCULATION_SNAPSHOT_VERSION;
     canonical.rule.natureIds = natureRulePolicy.normalize(rule.natureIds);
     canonical.clause.natureIds = natureRulePolicy.normalize(clause.natureIds);
+  }
+  if (Number(snapshot.version) === 4 || snapshot.target?.context?.targetKind === 'object') {
+    canonical.version = 4;
+    canonical.rule.scorerSelection = rule.scorerSelection || 'conditions';
+    canonical.rule.scorerAssignmentIds = Array.isArray(rule.scorerAssignmentIds) ? rule.scorerAssignmentIds.map(text) : [];
+    canonical.clause.objectIds = Array.isArray(clause.objectIds) ? clause.objectIds.map(text) : [];
+    canonical.clause.groupNames = Array.isArray(clause.groupNames) ? clause.groupNames.map(text) : [];
+    if (snapshot.target?.context?.targetKind === 'object') {
+      const target = snapshot.target;
+      canonical.target = {...canonicalParticipantEvidence(target), targetKind:'object',objectId:text(target.context.objectId),context:{targetKind:'object',objectId:text(target.context.objectId),name:text(target.context.name),description:text(target.context.description),groupName:text(target.context.groupName),sourceType:text(target.context.sourceType)||'custom',sourceId:text(target.context.sourceId)}};
+      canonical.target.assignmentId = '';
+    }
   }
   canonical.calculationPolicySignature = buildCalculationPolicySignature(canonical, canonical.version);
   return canonical;
@@ -159,7 +171,7 @@ function sameCanonicalValue(value, canonical) {
 
 function isCanonicalCalculationSnapshot(snapshot) {
   try {
-    return [CALCULATION_SNAPSHOT_VERSION, NATURE_CALCULATION_SNAPSHOT_VERSION].includes(Number(snapshot && snapshot.version))
+    return [CALCULATION_SNAPSHOT_VERSION, NATURE_CALCULATION_SNAPSHOT_VERSION, 4].includes(Number(snapshot && snapshot.version))
       && sameCanonicalValue(snapshot, canonicalizeCalculationSnapshot(snapshot));
   } catch (_) {
     return false;
@@ -168,7 +180,7 @@ function isCanonicalCalculationSnapshot(snapshot) {
 
 function isSupportedCalculationSnapshotVersion(value) {
   const version = Number(value);
-  return version === LEGACY_CALCULATION_SNAPSHOT_VERSION || version === CALCULATION_SNAPSHOT_VERSION
+  return version === 4 || version === LEGACY_CALCULATION_SNAPSHOT_VERSION || version === CALCULATION_SNAPSHOT_VERSION
     || version === NATURE_CALCULATION_SNAPSHOT_VERSION;
 }
 

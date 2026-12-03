@@ -1,3 +1,4 @@
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import localeCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/adminUtils.js';
 const RULE_SCOPE_OPTIONS = [
   { value: 'same_department_identity', label: localeCopy.copy_e315078ee8 },
@@ -11,6 +12,7 @@ const RULE_SCOPE_LABEL_MAP = Object.fromEntries(RULE_SCOPE_OPTIONS.map(item => [
 function emptyRuleForm() {
   return {
     id: '',
+    scorerSelection:'conditions',scorerAssignmentIds:[],
     scorerDepartmentId: '',
     scorerDepartment: '',
     scorerIdentityId: '',
@@ -20,6 +22,7 @@ function emptyRuleForm() {
     allowSelfAssessment: true,
     clauseScope: RULE_SCOPE_OPTIONS[0].value,
     clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
+    clauseObjectIds:[],clauseGroupNames:[],
     clauseTargetIdentityId: '',
     clauseTargetIdentity: '',
     clauseNatureIds: [],
@@ -60,6 +63,7 @@ function normalizeClauseForEdit(clause = {}) {
   return {
     scopeType: clause.scopeType || RULE_SCOPE_OPTIONS[0].value,
     scopeLabel: getScopeLabel(clause.scopeType || RULE_SCOPE_OPTIONS[0].value),
+    objectIds:Array.isArray(clause.objectIds)?clause.objectIds.slice():[],groupNames:Array.isArray(clause.groupNames)?clause.groupNames.slice():[],
     targetIdentityId: String(clause.targetIdentityId || '').trim(),
     natureIds: Array.isArray(clause.natureIds) ? clause.natureIds.slice() : null,
     targetIdentity: String(clause.targetIdentity || '').trim(),
@@ -83,7 +87,7 @@ function refreshTemplateConfigSortOrder(templateConfigs = []) {
 }
 
 function getScopeLabel(value) {
-  return RULE_SCOPE_LABEL_MAP[value] || value || '';
+  return ({all_objects:extension.allObjects,object_groups:extension.objectGroups,specific_objects:extension.specifiedObjects})[value] || RULE_SCOPE_LABEL_MAP[value] || value || '';
 }
 
 function normalizeTemplateConfigsForSave(templateConfigs = []) {
@@ -172,7 +176,7 @@ function hasPendingRuleClauseDraft(form = {}) {
     || form.clauseRequireAllComplete === true
     || String(form.clauseTemplateId || '').trim()
     || (Array.isArray(form.clauseTemplateConfigs) && form.clauseTemplateConfigs.length > 0)
-    || String(form.clauseScope || RULE_SCOPE_OPTIONS[0].value) !== RULE_SCOPE_OPTIONS[0].value;
+    || (form.isRuleClauseEditorVisible && String(form.clauseScope || RULE_SCOPE_OPTIONS[0].value) !== RULE_SCOPE_OPTIONS[0].value);
 }
 
 function buildRuleClausesForSave(form = {}) {
@@ -199,7 +203,7 @@ function buildRuleClausesForSave(form = {}) {
   const clauseScope = String(form.clauseScope || RULE_SCOPE_OPTIONS[0].value);
   const targetIdentityId = String(form.clauseTargetIdentityId || '').trim();
   const targetIdentity = String(form.clauseTargetIdentity || '').trim();
-  if (clauseScope !== 'all_people' && clauseScope.indexOf('_all') === -1 && !targetIdentityId) {
+  if (!['all_objects','object_groups','specific_objects'].includes(clauseScope) && clauseScope !== 'all_people' && clauseScope.indexOf('_all') === -1 && !targetIdentityId) {
     return {
       ok: false,
       clauses,
@@ -207,8 +211,11 @@ function buildRuleClausesForSave(form = {}) {
     };
   }
 
+  if(clauseScope==='specific_objects'&&!(form.clauseObjectIds || []).length)return {ok:false,clauses,message:extension.objectsRequired};
+  if(clauseScope==='object_groups'&&!(form.clauseGroupNames || []).length)return {ok:false,clauses,message:extension.objectGroupsRequired};
   const nextClause = {
-    natureIds: Array.isArray(form.clauseNatureIds) ? form.clauseNatureIds.slice() : null,
+    objectIds:clauseScope==='specific_objects'?(form.clauseObjectIds || []).slice():[],groupNames:clauseScope==='object_groups'?(form.clauseGroupNames || []).slice():[],
+    natureIds: ['all_objects','object_groups','specific_objects'].includes(clauseScope)?null:(Array.isArray(form.clauseNatureIds) ? form.clauseNatureIds.slice() : null),
     scopeType: clauseScope,
     scopeLabel: getScopeLabel(clauseScope),
     targetIdentityId,
@@ -222,6 +229,8 @@ function buildRuleClausesForSave(form = {}) {
   } else {
     const exists = clauses.some((item) => (
       item.scopeType === nextClause.scopeType
+      && JSON.stringify(item.objectIds || []) === JSON.stringify(nextClause.objectIds)
+      && JSON.stringify(item.groupNames || []) === JSON.stringify(nextClause.groupNames)
       && item.targetIdentityId === nextClause.targetIdentityId
       && item.requireAllComplete === nextClause.requireAllComplete
       && JSON.stringify(item.templateConfigs || []) === JSON.stringify(nextClause.templateConfigs)

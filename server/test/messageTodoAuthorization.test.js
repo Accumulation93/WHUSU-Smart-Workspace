@@ -58,7 +58,7 @@ require.cache[venueAssignmentPath] = {
 };
 require.cache[scoringTaskPath] = {
   id: scoringTaskPath, filename: scoringTaskPath, loaded: true,
-  exports: { async getUserScoringTask() { return null; } }
+  exports: { async getUserScoringTasks() { return []; } }
 };
 require.cache[permissionsPath] = {
   id: permissionsPath, filename: permissionsPath, loaded: true,

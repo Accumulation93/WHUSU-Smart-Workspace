@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
+    "scoring-admin-activity-panel": "/subpackages/scoring/pages/admin/components/activityPanel/activityPanel",
     "readonly-person-table": "/components/readonly-person-table/readonly-person-table",
     "list-filter-row": "/components/list-filter-row/list-filter-row",
     "identity-manager": "/subpackages/scoring/pages/admin/components/identityManager/identityManager",
@@ -23,6 +24,8 @@
     "score-record-detail-dialog": "/subpackages/scoring/pages/admin/components/scoreRecordDetailDialog/scoreRecordDetailDialog",
     "audit-verification-matches": "/components/audit-verification-matches/audit-verification-matches",
     "ui-navbar": "/components/ui-navbar/ui-navbar",
-    "person-link": "/components/person-link/person-link"
+    "person-link": "/components/person-link/person-link",
+    "scoring-object-picker": "/components/scoring-object-picker/scoring-object-picker",
+    "scoring-activity-select": "/components/scoring-activity-select/scoring-activity-select"
   }
 }

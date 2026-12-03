@@ -1,0 +1,21 @@
+-- 扩展现有规则，保留旧条件与评分记录。
+SET @rule_ext_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='rate_target_rules' AND COLUMN_NAME='scorer_selection');
+SET @rule_ext_sql = IF(@rule_ext_exists=0, 'ALTER TABLE rate_target_rules ADD COLUMN scorer_selection VARCHAR(16) NOT NULL DEFAULT ''conditions'', ALGORITHM=INSTANT', 'SELECT 1');
+PREPARE rule_ext_stmt FROM @rule_ext_sql;
+EXECUTE rule_ext_stmt;
+DEALLOCATE PREPARE rule_ext_stmt;
+SET @rule_ext_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='rate_target_rules' AND COLUMN_NAME='scorer_assignment_ids');
+SET @rule_ext_sql = IF(@rule_ext_exists=0, 'ALTER TABLE rate_target_rules ADD COLUMN scorer_assignment_ids JSON NULL, ALGORITHM=INSTANT', 'SELECT 1');
+PREPARE rule_ext_stmt FROM @rule_ext_sql;
+EXECUTE rule_ext_stmt;
+DEALLOCATE PREPARE rule_ext_stmt;
+SET @rule_ext_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='rate_rule_clauses' AND COLUMN_NAME='object_ids');
+SET @rule_ext_sql = IF(@rule_ext_exists=0, 'ALTER TABLE rate_rule_clauses ADD COLUMN object_ids JSON NULL, ALGORITHM=INSTANT', 'SELECT 1');
+PREPARE rule_ext_stmt FROM @rule_ext_sql;
+EXECUTE rule_ext_stmt;
+DEALLOCATE PREPARE rule_ext_stmt;
+SET @rule_ext_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='rate_rule_clauses' AND COLUMN_NAME='group_names');
+SET @rule_ext_sql = IF(@rule_ext_exists=0, 'ALTER TABLE rate_rule_clauses ADD COLUMN group_names JSON NULL, ALGORITHM=INSTANT', 'SELECT 1');
+PREPARE rule_ext_stmt FROM @rule_ext_sql;
+EXECUTE rule_ext_stmt;
+DEALLOCATE PREPARE rule_ext_stmt;

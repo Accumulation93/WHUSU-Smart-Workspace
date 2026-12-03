@@ -22,7 +22,7 @@ async function getByPermission(permissionId) {
 async function getVisibleByClauses(publicationId, orgId, clauseIds) {
   if (!clauseIds.length) return [];
   const [rows] = await pool.query(
-    `SELECT id, clause_id, target_hr_id, target_assignment_id, target_context_snapshot
+    `SELECT id, clause_id, target_hr_id, target_assignment_id, target_object_id, target_context_snapshot
        FROM merit_list_designations
       WHERE publication_id = ? AND org_id = ? AND clause_id IN (${clauseIds.map(() => '?').join(',')})`,
     [publicationId, orgId, ...clauseIds]
@@ -43,16 +43,17 @@ async function create(id, data) {
   const orgId = await getCurrentOrgId();
   await pool.query(
     `INSERT INTO merit_list_designations
-      (id, publication_id, clause_id, target_hr_id, target_assignment_id, target_context_snapshot,
+      (id, publication_id, clause_id, target_hr_id, target_assignment_id, target_object_id, target_context_snapshot,
        designated_by, designated_by_person_id, designated_by_assignment_id,
        designated_by_context_snapshot, org_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
       data.publicationId,
       data.clauseId || data.permissionId,
       data.targetHrId,
-      data.targetAssignmentId,
+      data.targetAssignmentId || null,
+      data.targetObjectId || null,
       data.targetContextSnapshot ? JSON.stringify(data.targetContextSnapshot) : null,
       data.designatedBy,
       data.designatedByPersonId || null,

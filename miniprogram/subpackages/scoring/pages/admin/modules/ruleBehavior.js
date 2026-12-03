@@ -1,3 +1,6 @@
+const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const ruleCommon = require('../../../../../locales/zh-CN/common');
+const OBJECT_SCOPES=[{value:'all_objects',label:extension.allObjects},{value:'object_groups',label:extension.objectGroups},{value:'specific_objects',label:extension.specifiedObjects}];
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: rule tab — auto-extracted from admin.js
@@ -15,12 +18,31 @@ function canChangeRule(page, action) {
 }
 
 module.exports = Behavior({
-  data: { ruleRelations: relations, ruleNatureList: [], ruleScorerNatureOptions: [], ruleTargetNatureOptions: [], ruleScorerIdentities: [], ruleTargetIdentities: [] },
+  data: { ruleCommon, ruleScorerSelectionOptions:[extension.scorerByConditions,extension.scorerByAssignments],ruleScorerPicker:false,ruleObjectPicker:false,ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupOptions:[],ruleObjects:[], ruleRelations: relations, ruleNatureList: [], ruleScorerNatureOptions: [], ruleTargetNatureOptions: [], ruleScorerIdentities: [], ruleTargetIdentities: [] },
   methods: {
+    onRuleScorerSelection(e){this.setData({'ruleForm.scorerSelection':Number(e.detail.value)===1?'assignments':'conditions'});this.refreshRuleNatureChoices();},
+    openRuleScorerPicker(){if(this.data.loadingMap.saveRule)return;this.refreshRuleNatureChoices();this.setData({ruleScorerPicker:true,ruleScorerValue:this.data.ruleScorerPeople});},
+    closeRuleScorerPicker(){this.setData({ruleScorerPicker:false});},
+    confirmRuleScorerPicker(e){this.setData({'ruleForm.scorerAssignmentIds':(e.detail.items || []).map(row=>row.assignmentId),ruleScorerPicker:false});this.refreshRuleNatureChoices();},
+    openRuleObjectPicker(){this.setData({ruleObjectPicker:true,ruleObjectOptions:this.data.ruleObjects,ruleObjectValue:(this.data.ruleForm.clauseObjectIds || []).slice()});},
+    closeRuleObjectPicker(){this.setData({ruleObjectPicker:false});},
+    confirmRuleObjectPicker(e){this.setData({'ruleForm.clauseObjectIds':e.detail.ids || [],ruleObjectPicker:false});this.refreshRuleNatureChoices();},
+    toggleRuleObjectGroup(e){const name=e.currentTarget.dataset.name,values=this.data.ruleForm.clauseGroupNames || [];this.setData({'ruleForm.clauseGroupNames':values.includes(name)?values.filter(value=>value!==name):values.concat(name)});this.refreshRuleNatureChoices();},
     refreshRuleNatureChoices() {
       const scorer = this.data.ruleForm.natureIds || [], target = this.data.ruleForm.clauseNatureIds || [];
       const identities = this.data.identityList || [], natures = this.data.ruleNatureList || [];
+      const selectedPeople=(this.data.ruleForm.scorerAssignmentIds || []).map(id=>{
+        const row=(this.data.ruleAssignments || []).find(item=>item.assignmentId===id)||{assignmentId:id,name:extension.unavailableAssignment};
+        const position={identityCategory:row.identityCategoryName || row.identityCategory || row.identity || '',department:row.departmentName || row.department || '',workGroup:row.workGroupName || row.workGroup || ''};
+        const known=position.identityCategory || position.department || position.workGroup;
+        return Object.assign({},row,{positions:known?[position]:[],positionNotice:known?'':extension.unavailableAssignmentHelp});
+      });
+      const objectNames={};(this.data.ruleObjects || []).forEach(row=>{objectNames[row.id]=row.name;});
       this.setData({
+        scopeOptions:this.data.currentActivityTargetKind==='object'?OBJECT_SCOPES:RULE_SCOPE_OPTIONS,
+        ruleScorerPeople:selectedPeople,ruleScorerOptions:(this.data.ruleAssignments || []).concat(selectedPeople.filter(row=>!(this.data.ruleAssignments || []).some(item=>item.assignmentId===row.assignmentId))),
+        ruleObjectNameMap:objectNames,ruleObjectNames:(this.data.ruleForm.clauseObjectIds || []).map(id=>({id,name:objectNames[id] || extension.targetUnavailable})),
+        ruleGroupOptions:[...new Set((this.data.ruleObjects || []).map(row=>row.groupName || ''))].map(name=>({name,label:name || extension.noGroup,selected:(this.data.ruleForm.clauseGroupNames || []).includes(name)})),
         ruleNatureNameMap: natures.reduce((names, item) => { names[item.id] = item.name; return names; }, {}),
         ruleScorerNatureOptions: (natures || []).map(item => ({ ...item, selected: scorer.indexOf(item.id) >= 0 })),
         ruleTargetNatureOptions: (natures || []).map(item => ({ ...item, selected: target.indexOf(item.id) >= 0 })),
@@ -58,17 +80,17 @@ module.exports = Behavior({
     },
     async validateRuleNatures(clauses) {
       const form = this.data.ruleForm;
-      if (!form.natureIds || !form.natureIds.length || clauses.some(clause => !clause.natureIds || !clause.natureIds.length)) {
+      if ((form.scorerSelection!=='assignments'&&(!form.natureIds || !form.natureIds.length)) || (this.data.currentActivityTargetKind!=='object'&&clauses.some(clause => !clause.natureIds || !clause.natureIds.length))) {
         wx.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return false;
       }
-      if (form.legacyNature && !await this.confirmRuleNatureScope(form.natureIds)) return false;
+      if (form.scorerSelection!=='assignments' && form.legacyNature && !await this.confirmRuleNatureScope(form.natureIds)) return false;
       const previous = form.clauseEditingIndex >= 0 && form.clauses[form.clauseEditingIndex];
-      if (previous && previous.natureIds == null && form.clauseNatureIds && form.clauseNatureIds.length
+      if (this.data.currentActivityTargetKind!=='object' && previous && previous.natureIds == null && form.clauseNatureIds && form.clauseNatureIds.length
         && !await this.confirmRuleNatureScope(form.clauseNatureIds)) return false;
       return true;
     },
     setRuleListState(ruleList = [], selectedRuleIds = this.data.selectedRuleIds, filters = this.data.ruleFilters) {
-      const normalizedList = (ruleList || []).map((item) => buildRuleListItem(item));
+      const normalizedList = (ruleList || []).map((item) => { const row=buildRuleListItem(item);return Object.assign({},row,{objectRuleCountText:extension.objectScopeRuleCount.replace('{count}',row.ruleCount || 0)}); });
       const ruleIdSet = new Set(normalizedList.map((item) => item.id).filter(Boolean));
       const safeSelectedRuleIds = (selectedRuleIds || [])
         .map((item) => String(item || '').trim())
@@ -112,7 +134,7 @@ module.exports = Behavior({
           throw createResultError(result, localeCopy.copy_58d149dfbb);
         }
         if (this.data.authorizationEnforced) this.setData({ departmentList: (result.configurationCandidates || {}).departments || [], identityList: (result.configurationCandidates || {}).identities || [], templateList: (result.configurationCandidates || {}).templates || [] });
-        this.setData({ ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [] });
+        this.setData({ ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [],ruleObjects:(result.configurationCandidates || {}).objects || [],ruleAssignments:(result.configurationCandidates || {}).assignments || [] });
         this.refreshRuleNatureChoices();
         this.setRuleListState(result.rules || [], this.data.selectedRuleIds, this.data.ruleFilters);
       } catch (error) {
@@ -213,12 +235,13 @@ module.exports = Behavior({
     },
 
     onClauseScopeChange(e) {
-      const clauseScope = RULE_SCOPE_OPTIONS[e.detail.value].value;
+      const options=this.data.currentActivityTargetKind==='object'?OBJECT_SCOPES:RULE_SCOPE_OPTIONS;
+      const clauseScope = options[e.detail.value].value;
       this.setData({
         ruleForm: {
           ...this.data.ruleForm,
           clauseScope,
-          clauseScopeLabel: RULE_SCOPE_OPTIONS[e.detail.value].label
+          clauseScopeLabel: options[e.detail.value].label
         }
       });
     },
@@ -268,8 +291,8 @@ module.exports = Behavior({
         ruleForm: {
           ...this.data.ruleForm,
           clauseNatureIds: [],
-          clauseScope: RULE_SCOPE_OPTIONS[0].value,
-          clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
+          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':RULE_SCOPE_OPTIONS[0].value,clauseObjectIds:[],clauseGroupNames:[],
+          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:RULE_SCOPE_OPTIONS[0].label,
           clauseTargetIdentityId: '',
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
@@ -423,8 +446,8 @@ module.exports = Behavior({
       const selectedRules = (this.data.ruleList || []).filter((item) => (this.data.selectedRuleIds || []).includes(item.id));
       const clauseResult = buildRuleClausesForBatchApply(this.data.ruleForm);
       const clauses = clauseResult.clauses || [];
-      if (selectedRules.some(rule => !rule.natureIds || !rule.natureIds.length)
-        || clauses.some(clause => !clause.natureIds || !clause.natureIds.length)) {
+      if (selectedRules.some(rule => rule.scorerSelection!=='assignments'&&(!rule.natureIds || !rule.natureIds.length))
+        || (this.data.currentActivityTargetKind!=='object'&&clauses.some(clause => !clause.natureIds || !clause.natureIds.length))) {
         wx.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return;
       }
       const currentActivity = (this.data.activityList || []).find((item) => item.id === this.data.currentActivityId);
@@ -458,7 +481,7 @@ module.exports = Behavior({
       try {
         const rules = selectedRules.map((rule) => ({
             id: rule.id,
-            natureIds: rule.natureIds,
+            natureIds: rule.scorerSelection==='assignments'?null:rule.natureIds,scorerSelection:rule.scorerSelection || 'conditions',scorerAssignmentIds:rule.scorerAssignmentIds || [],
             activityId: this.data.currentActivityId,
             activityName: currentActivity.name || '',
             scorerDepartmentId: rule.scorerDepartmentId,
@@ -744,12 +767,12 @@ module.exports = Behavior({
         clauseTemplateConfigs,
         clauses
       } = this.data.ruleForm;
-      if (!this.data.ruleForm.clauseNatureIds || !this.data.ruleForm.clauseNatureIds.length) {
+      if (this.data.currentActivityTargetKind!=='object'&&(!this.data.ruleForm.clauseNatureIds || !this.data.ruleForm.clauseNatureIds.length)) {
         wx.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return;
       }
-      if (clauseEditingIndex >= 0 && clauses[clauseEditingIndex].natureIds == null
+      if (this.data.currentActivityTargetKind!=='object'&&clauseEditingIndex >= 0 && clauses[clauseEditingIndex].natureIds == null
         && !await this.confirmRuleNatureScope(this.data.ruleForm.clauseNatureIds)) return;
-      if (clauseScope !== 'all_people' && !clauseTargetIdentityId && clauseScope.indexOf('_all') === -1) {
+      if (this.data.currentActivityTargetKind!=='object'&&clauseScope !== 'all_people' && !clauseTargetIdentityId && clauseScope.indexOf('_all') === -1) {
         wx.showToast({
           title: localeCopy.copy_7151fd51a0,
           icon: 'none'
@@ -757,8 +780,12 @@ module.exports = Behavior({
         return;
       }
 
+      if(clauseScope==='specific_objects'&&!(this.data.ruleForm.clauseObjectIds || []).length){wx.showToast({title:extension.objectsRequired,icon:'none'});return;}
+      if(clauseScope==='object_groups'&&!(this.data.ruleForm.clauseGroupNames || []).length){wx.showToast({title:extension.objectGroupsRequired,icon:'none'});return;}
+      if(!clauseTemplateConfigs.length){wx.showToast({title:localeCopy.copy_0752b95158,icon:'none'});return;}
       const nextClause = {
-        natureIds: this.data.ruleForm.clauseNatureIds.slice(),
+        objectIds:clauseScope==='specific_objects'?(this.data.ruleForm.clauseObjectIds || []).slice():[],groupNames:clauseScope==='object_groups'?(this.data.ruleForm.clauseGroupNames || []).slice():[],
+        natureIds: this.data.currentActivityTargetKind==='object'?null:this.data.ruleForm.clauseNatureIds.slice(),
         scopeType: clauseScope,
         scopeLabel: getScopeLabel(clauseScope),
         targetIdentityId: clauseTargetIdentityId,
@@ -771,6 +798,7 @@ module.exports = Behavior({
         index !== clauseEditingIndex &&
         item.scopeType === nextClause.scopeType &&
         item.targetIdentityId === nextClause.targetIdentityId &&
+        JSON.stringify(item.objectIds || [])===JSON.stringify(nextClause.objectIds) && JSON.stringify(item.groupNames || [])===JSON.stringify(nextClause.groupNames) &&
         JSON.stringify(item.templateConfigs || []) === JSON.stringify(nextClause.templateConfigs)
       ));
 
@@ -795,8 +823,8 @@ module.exports = Behavior({
           ...this.data.ruleForm,
           clauses: nextClauses,
           clauseNatureIds: [],
-          clauseScope: RULE_SCOPE_OPTIONS[0].value,
-          clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
+          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':RULE_SCOPE_OPTIONS[0].value,clauseObjectIds:[],clauseGroupNames:[],
+          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:RULE_SCOPE_OPTIONS[0].label,
           clauseTargetIdentityId: '',
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
@@ -850,7 +878,7 @@ module.exports = Behavior({
         ruleForm: {
           ...this.data.ruleForm,
           clauseScope: targetClause.scopeType || RULE_SCOPE_OPTIONS[0].value,
-          clauseNatureIds: targetClause.natureIds || null,
+          clauseNatureIds: targetClause.natureIds || null,clauseObjectIds:(targetClause.objectIds || []).slice(),clauseGroupNames:(targetClause.groupNames || []).slice(),
           clauseScopeLabel: getScopeLabel(targetClause.scopeType),
           clauseTargetIdentityId: targetClause.targetIdentityId || '',
           clauseTargetIdentity: targetClause.targetIdentity || '',
@@ -875,8 +903,8 @@ module.exports = Behavior({
         ruleForm: {
           ...this.data.ruleForm,
           clauseNatureIds: [],
-          clauseScope: RULE_SCOPE_OPTIONS[0].value,
-          clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
+          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':RULE_SCOPE_OPTIONS[0].value,clauseObjectIds:[],clauseGroupNames:[],
+          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:RULE_SCOPE_OPTIONS[0].label,
           clauseTargetIdentityId: '',
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
@@ -906,7 +934,7 @@ module.exports = Behavior({
 
       this.setData({
         ruleForm: {
-          id: target.id,
+          id: target.id,scorerSelection:target.scorerSelection || 'conditions',scorerAssignmentIds:(target.scorerAssignmentIds || []).slice(),
           natureIds: target.natureIds || [],
           legacyNature: target.natureIds == null,
           clauseNatureIds: [],
@@ -915,8 +943,8 @@ module.exports = Behavior({
           scorerIdentityId: target.scorerIdentityId || '',
           scorerIdentity: target.scorerIdentity || '',
           allowSelfAssessment: target.allowSelfAssessment !== false,
-          clauseScope: RULE_SCOPE_OPTIONS[0].value,
-          clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
+          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':RULE_SCOPE_OPTIONS[0].value,clauseObjectIds:[],clauseGroupNames:[],
+          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:RULE_SCOPE_OPTIONS[0].label,
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
           clauseTemplateId: '',
@@ -953,7 +981,8 @@ module.exports = Behavior({
         return;
       }
 
-      if (!scorerDepartmentId || !scorerIdentityId) {
+      if(this.data.ruleForm.scorerSelection==='assignments'&&!(this.data.ruleForm.scorerAssignmentIds || []).length){wx.showToast({title:extension.scorersRequired,icon:'none'});return;}
+      if (this.data.ruleForm.scorerSelection!=='assignments'&&(!scorerDepartmentId || !scorerIdentityId)) {
         wx.showToast({
           title: localeCopy.copy_f6ace868f2,
           icon: 'none'
@@ -973,7 +1002,7 @@ module.exports = Behavior({
       try {
         const result = await this.callCloud('saveRateRule', {
           id,
-          natureIds: this.data.ruleForm.natureIds,
+          natureIds: this.data.ruleForm.scorerSelection==='assignments'?null:this.data.ruleForm.natureIds,scorerSelection:this.data.ruleForm.scorerSelection || 'conditions',scorerAssignmentIds:this.data.ruleForm.scorerAssignmentIds || [],
           activityId: this.data.currentActivityId,
           activityName: currentActivity.name || '',
           scorerDepartmentId,
@@ -1185,7 +1214,8 @@ module.exports = Behavior({
         });
         return;
       }
-      if (!scorerDepartmentId || !scorerIdentityId) {
+      if(this.data.ruleForm.scorerSelection==='assignments'&&!(this.data.ruleForm.scorerAssignmentIds || []).length){wx.showToast({title:extension.scorersRequired,icon:'none'});return;}
+      if (this.data.ruleForm.scorerSelection!=='assignments'&&(!scorerDepartmentId || !scorerIdentityId)) {
         wx.showToast({
           title: localeCopy.copy_aee0e7df2d,
           icon: 'none'
@@ -1197,7 +1227,7 @@ module.exports = Behavior({
       try {
         const result = await this.callCloud('saveRateRule', {
           id,
-          natureIds: this.data.ruleForm.natureIds,
+          natureIds: this.data.ruleForm.scorerSelection==='assignments'?null:this.data.ruleForm.natureIds,scorerSelection:this.data.ruleForm.scorerSelection || 'conditions',scorerAssignmentIds:this.data.ruleForm.scorerAssignmentIds || [],
           activityId: this.data.currentActivityId,
           activityName: currentActivity.name || '',
           scorerDepartmentId,

@@ -64,6 +64,7 @@ const mocks = {
   '../../../core/models/systemConfig': { async get() { return { timezone: 8 }; } },
   '../utils/pubCache': { async invalidate() {} },
   '../models/scoreActivity': {
+    async selectedForRequest() { return this.getCurrent(); },
     async getCurrent() {
       return {
         id: 'activity-1', name: '活动', is_paused: 1,
@@ -75,6 +76,7 @@ const mocks = {
   '../models/scoreTemplate': { async getById() { currentTemplateReads += 1; return { id: 'template-1', name: '模板', description: '' }; } },
   '../models/scoreQuestion': { async getByTemplateId() { return [{ id: 'question-1', question: '新问题', score_label: '', min_value: 0, start_value: 0, max_value: 100, step_value: 1 }]; } },
   '../models/rateRule': {
+    async getForScorer() { return this.getByKey(); },
     async getByKey() { return { id: 'rule-1', is_active: 1, allow_self_assessment: 0 }; },
     async getById() { return { id: 'rule-1', is_active: 1, allow_self_assessment: 0 }; }
   },

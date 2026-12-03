@@ -1,0 +1,42 @@
+Component({
+  options: { styleIsolation: 'apply-shared' },
+  properties: {
+    localeCopy: Object,
+    scoringExtension: Object,
+    authorizationEnforced: Boolean,
+    actionCapabilities: Object,
+    isSuperAdmin: Boolean,
+    user: Object,
+    activityForm: Object,
+    activityKindOptions: Array,
+    activityVisibilityOptions: Array,
+    activityVisiblePeople: Array,
+    activitySourceTypes: Array,
+    activitySourceTypeIndex: Number,
+    activitySourceLoading: Boolean,
+    activityLocating: Boolean,
+    activityList: Array,
+    loadingMap: Object
+  },
+  methods: {
+    onActivityFieldInput(e) { this.triggerEvent('action', { name: 'onActivityFieldInput', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    onActivityDateChange(e) { this.triggerEvent('action', { name: 'onActivityDateChange', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    onActivityKind(e) { this.triggerEvent('action', { name: 'onActivityKind', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    loadActivitySourceTypes(e) { this.triggerEvent('action', { name: 'loadActivitySourceTypes', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    loadActivitySourceObjects(e) { this.triggerEvent('action', { name: 'loadActivitySourceObjects', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    onActivityObjectInput(e) { this.triggerEvent('action', { name: 'onActivityObjectInput', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    removeActivityObject(e) { this.triggerEvent('action', { name: 'removeActivityObject', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    addActivityObject(e) { this.triggerEvent('action', { name: 'addActivityObject', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    onActivityVisibilityMode(e) { this.triggerEvent('action', { name: 'onActivityVisibilityMode', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    openActivityVisibility(e) { this.triggerEvent('action', { name: 'openActivityVisibility', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    onActivityLocationEnabled(e) { this.triggerEvent('action', { name: 'onActivityLocationEnabled', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    onActivityLocationInput(e) { this.triggerEvent('action', { name: 'onActivityLocationInput', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    locateActivity(e) { this.triggerEvent('action', { name: 'locateActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    saveActivity(e) { this.triggerEvent('action', { name: 'saveActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    startCreateActivity(e) { this.triggerEvent('action', { name: 'startCreateActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    setCurrentActivity(e) { this.triggerEvent('action', { name: 'setCurrentActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    editActivity(e) { this.triggerEvent('action', { name: 'editActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    toggleActivityPause(e) { this.triggerEvent('action', { name: 'toggleActivityPause', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    deleteActivity(e) { this.triggerEvent('action', { name: 'deleteActivity', dataset: e.currentTarget.dataset, detail: e.detail }); }
+  }
+});

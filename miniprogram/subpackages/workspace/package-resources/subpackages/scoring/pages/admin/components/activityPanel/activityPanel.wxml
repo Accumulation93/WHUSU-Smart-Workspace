@@ -1,0 +1,91 @@
+    <view class="section-stack">
+      <view class="section-control-card">
+        <view class="section-title">{{localeCopy.copy_5aa4cb13ec}}</view>
+      </view>
+      <view class="edit-box" wx:if="{{authorizationEnforced ? (activityForm.id ? actionCapabilities['scoring.activities.update'] : actionCapabilities['scoring.activities.create']) : (isSuperAdmin || user.permissions['scoring.activities'])}}">
+        <view class="list-title">{{activityForm.id ? localeCopy.copy_f6c2ad6b33 : localeCopy.copy_1d3038647e}}</view>
+        <view class="field">
+          <view class="field-label">{{localeCopy.copy_a782814703}}</view>
+          <input class="field-input" data-field="name" bindinput="onActivityFieldInput" value="{{activityForm.name}}" placeholder="{{localeCopy.copy_d6c7d5f681}}" />
+        </view>
+        <view class="field">
+          <view class="field-label">{{localeCopy.copy_cbdd390194}}</view>
+          <textarea class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onActivityFieldInput" value="{{activityForm.description}}" placeholder="{{localeCopy.copy_220954fc7a}}" />
+        </view>
+        <view class="field field-row">
+          <view class="field field-half">
+            <view class="field-label">{{localeCopy.copy_296051824f}}</view>
+            <picker mode="date" value="{{activityForm.startDate}}" bindchange="onActivityDateChange" data-field="startDate">
+              <view class="picker-value">{{activityForm.startDate || localeCopy.copy_1427561539}}</view>
+            </picker>
+          </view>
+          <view class="field field-half">
+            <view class="field-label">{{localeCopy.copy_932ce40cfb}}</view>
+            <picker mode="date" value="{{activityForm.endDate}}" bindchange="onActivityDateChange" data-field="endDate">
+              <view class="picker-value">{{activityForm.endDate || localeCopy.copy_dd83cfe437}}</view>
+            </picker>
+          </view>
+        </view>
+        <view class="field"><view class="field-label">{{scoringExtension.targetKind}}</view><picker range="{{activityKindOptions}}" value="{{activityForm.targetKind === 'object' ? 1 : 0}}" bindchange="onActivityKind" disabled="{{loadingMap.saveActivity || activityLocating}}"><view class="picker-value">{{activityForm.targetKind === 'object' ? scoringExtension.object : scoringExtension.person}}</view></picker></view>
+        <view wx:if="{{activityForm.targetKind === 'object'}}" class="section-stack">
+          <button class="secondary-btn ui-motion-button" disabled="{{activitySourceLoading || loadingMap.saveActivity || activityLocating}}" bindtap="loadActivitySourceTypes" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseSystemObjects}}</button>
+          <view wx:if="{{activitySourceTypes.length}}" class="field"><view class="field-label">{{scoringExtension.chooseSourceType}}</view><picker range="{{activitySourceTypes}}" range-key="label" value="{{activitySourceTypeIndex}}" disabled="{{activitySourceLoading || loadingMap.saveActivity}}" bindchange="loadActivitySourceObjects"><view class="picker-value">{{scoringExtension.chooseSourceType}}</view></picker></view>
+          <view class="field-help">{{scoringExtension.objectDraftHelp}}</view>
+          <view wx:for="{{activityForm.objects}}" wx:key="index" class="list-item list-item-stacked">
+            <view class="field"><view class="field-label">{{scoringExtension.objectName}}</view><input class="field-input" value="{{item.name}}" disabled="{{loadingMap.saveActivity || activityLocating || (item.sourceType && item.sourceType !== 'custom')}}" data-index="{{index}}" data-field="name" bindinput="onActivityObjectInput" /></view>
+            <view class="field"><view class="field-label">{{scoringExtension.objectGroup}}</view><input class="field-input" value="{{item.groupName}}" data-index="{{index}}" data-field="groupName" bindinput="onActivityObjectInput" disabled="{{loadingMap.saveActivity}}" /></view>
+            <view class="field"><view class="field-label">{{scoringExtension.objectDescription}}</view><textarea class="field-textarea" value="{{item.description}}" data-index="{{index}}" data-field="description" bindinput="onActivityObjectInput" disabled="{{loadingMap.saveActivity}}" auto-height /></view>
+            <view class="inline-actions list-actions-below card-actions"><text class="link danger-link ui-motion-chip" data-index="{{index}}" catchtap="removeActivityObject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.deleteObject}}</text></view>
+          </view>
+          <button class="secondary-btn ui-motion-button" disabled="{{loadingMap.saveActivity}}" bindtap="addActivityObject" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.createObject}}</button>
+        </view>
+        <view class="field"><view class="field-label">{{scoringExtension.visibility}}</view><picker range="{{activityVisibilityOptions}}" value="{{activityForm.visibility.mode === 'specified' ? 1 : 0}}" bindchange="onActivityVisibilityMode"><view class="picker-value">{{activityForm.visibility.mode === 'specified' ? scoringExtension.visibilityAssignments : scoringExtension.visibilityAll}}</view></picker><view class="field-help">{{scoringExtension.visibilityHelp}}</view></view>
+        <view wx:if="{{activityForm.visibility.mode === 'specified'}}" class="field"><readonly-person-table people="{{activityVisiblePeople}}" empty-text="{{scoringExtension.visibilityNobody}}" /><button class="secondary-btn ui-motion-button" disabled="{{loadingMap.saveActivity}}" bindtap="openActivityVisibility" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.visibilityAssignments}}</button></view>
+        <view class="field"><view class="field-label">{{scoringExtension.location.title}}</view><switch checked="{{activityForm.locationPolicy.enabled}}" bindchange="onActivityLocationEnabled" disabled="{{loadingMap.saveActivity || activityLocating}}" /></view>
+        <view wx:if="{{activityForm.locationPolicy.enabled}}" class="section-stack">
+          <view class="field-help">{{scoringExtension.location.centerHelp}}</view>
+          <view class="field"><view class="field-label">{{scoringExtension.location.latitude}}</view><input class="field-input" type="text" value="{{activityForm.locationPolicy.latitude}}" data-field="latitude" bindinput="onActivityLocationInput" /></view>
+          <view class="field"><view class="field-label">{{scoringExtension.location.longitude}}</view><input class="field-input" type="text" value="{{activityForm.locationPolicy.longitude}}" data-field="longitude" bindinput="onActivityLocationInput" /></view>
+          <view class="field"><view class="field-label">{{scoringExtension.location.radius}}</view><input class="field-input" type="number" value="{{activityForm.locationPolicy.radiusMeters}}" data-field="radiusMeters" bindinput="onActivityLocationInput" /></view>
+          <button class="secondary-btn ui-motion-button" disabled="{{activityLocating || loadingMap.saveActivity}}" bindtap="locateActivity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{activityLocating ? scoringExtension.location.locating : scoringExtension.location.useCurrent}}</button>
+        </view>
+        <view class="field" wx:if="{{activityForm.targetKind !== 'object'}}">
+          <view class="field-label">{{localeCopy.copy_dbeac75f6f}}</view>
+          <view class="status-chip">{{localeCopy.copy_9fc4793280}}</view>
+          <view class="field-help">{{localeCopy.copy_9c8b8eb1de}}</view>
+        </view>
+        <view class="button-row">
+          <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveActivity}}" bindtap="saveActivity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveActivity}}" />{{localeCopy.copy_189d8358eb}}</button>
+          <button class="secondary-btn ui-motion-button" bindtap="startCreateActivity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_336944985b}}</button>
+        </view>
+      </view>
+
+      <view class="list-card">
+        <view class="list-title">{{localeCopy.copy_01e16cdd90}}</view>
+        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+          <view class="card-loading-overlay" wx:if="{{loadingMap.activities}}">
+            <app-loading compact="{{true}}" />
+          </view>
+          <block wx:else>
+          <view class="list-item list-item-stacked" wx:for="{{activityList}}" wx:key="id">
+            <view class="list-main">
+              <view class="list-name">{{item.name}}</view>
+              <view class="chip-row">
+                <view class="status-chip current-chip" wx:if="{{item.isCurrent}}">{{localeCopy.copy_22123f353c}}</view>
+                <view class="status-chip paused-chip" wx:if="{{item.isPaused}}">{{localeCopy.copy_82a3e85f96}}</view>
+                <view class="status-chip">{{item.targetKind === 'object' ? scoringExtension.object : localeCopy.copy_52e124d1bc}}</view>
+              </view>
+              <view class="list-desc">{{item.description}}</view>
+              <view class="list-desc">{{item.startDate}} {{item.endDate}}</view>
+              <view class="inline-actions list-actions-below card-actions">
+                <text class="link ui-motion-chip" data-id="{{item.id}}" bindtap="setCurrentActivity" wx:if="{{!item.isCurrent && (authorizationEnforced ? actionCapabilities['scoring.activities.update'] : (isSuperAdmin || user.permissions['scoring.activities']))}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_726cfc3525}}</text>
+                <text class="link ui-motion-chip" data-index="{{index}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.activities.update'] : (isSuperAdmin || user.permissions['scoring.activities'])}}" bindtap="editActivity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.activities.update'] : (isSuperAdmin || user.permissions['scoring.activities'])}}" bindtap="toggleActivityPause" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.isPaused ? localeCopy.copy_0735ccbfbd : localeCopy.copy_74e00681c9}}</text>
+                <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.activities.delete'] : (isSuperAdmin || user.permissions['scoring.activities.delete'])}}" bindtap="deleteActivity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+              </view>
+            </view>
+          </view>
+          </block>
+        </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
+      </view>
+    </view>

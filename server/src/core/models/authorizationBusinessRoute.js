@@ -45,6 +45,7 @@ const ADAPTED = new Set(['/saveVenueBookingPurpose', '/deleteVenueBookingPurpose
   '/listRateRules', '/saveRateRule', '/batchSaveRateRules', '/deleteRateRule', '/generateRateTargetRules',
   '/listScoreActivities', '/saveScoreActivity', '/deleteScoreActivity', '/toggleActivityPause', '/setCurrentScoreActivity',
   '/getCurrentScoreActivity', '/getLatestPublishedScoreActivity',
+  '/listAccessibleScoreActivities', '/getScoreActivityCandidates', '/getScoreObjectCandidates',
   '/getScoreResults', '/exportScoreResults', '/getScorerTaskStatus', '/exportScorerTaskStatus',
   '/listScorePublicationActivities', '/saveResultPublication', '/getResultPublication',
   '/getMeritListSummary', '/exportMeritListSummary',

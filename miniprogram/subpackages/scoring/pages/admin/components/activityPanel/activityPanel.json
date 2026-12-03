@@ -1,0 +1,6 @@
+{
+  "component": true,
+  "usingComponents": {
+    "readonly-person-table": "/components/readonly-person-table/readonly-person-table"
+  }
+}

@@ -1,3 +1,4 @@
+import { mockScoringActivities } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
@@ -28,6 +29,7 @@ function meritResponse(ids = ['assignment-a']) {
 }
 async function setup(page) {
   const mock = await mockApi(page);
+  await mockScoringActivities(page, { id: 'historical', name: 'Historical publication', isCurrent: false });
   await page.route('**/api/getCurrentScoreActivity', route => route.fulfill({ json: { status: 'success', activity: { id: 'current', name: 'Current activity' } } }));
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', targets: [] } }));
   await page.route('**/api/getLatestPublishedScoreActivity', route => route.fulfill({ json: { status: 'success', activity: { id: 'historical', name: 'Historical publication' } } }));

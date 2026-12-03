@@ -27,6 +27,7 @@ const options = { host: process.env.DEPLOY_TEST_DB_HOST, port: Number(process.en
       await fixture.query(`CREATE TABLE cache_domain_versions (org_id VARCHAR(64), domain VARCHAR(32),
         version BIGINT UNSIGNED NOT NULL, PRIMARY KEY (org_id, domain))`);
       await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261031160000_unified_authorization.sql'), 'utf8'));
+      await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261202220000_scoring_activity_objects.sql'), 'utf8'));
     }
     finally { await fixture.end(); }
     Object.assign(process.env, { DB_HOST: options.host, DB_PORT: String(options.port), DB_USER: user,
@@ -45,7 +46,11 @@ const options = { host: process.env.DEPLOY_TEST_DB_HOST, port: Number(process.en
     let behavior;
     vm.runInNewContext(fs.readFileSync(source, 'utf8'), {
       module: { exports: {} }, Behavior(value) { behavior = value; return value; },
-      wx: { showToast() {} }, require() { return {}; }
+      wx: { showToast() {} }, require(name) {
+        if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
+        if (name.includes('/locales/')) return require(path.resolve(path.dirname(source), name));
+        return {};
+      }
     }, { filename: source });
     let saved;
     const page = { data: { activityForm: { id: '', name: '', description: '实际前端参数', startDate: '2026-10-18', endDate: '2026-10-19', participantGranularity: 'person' } },

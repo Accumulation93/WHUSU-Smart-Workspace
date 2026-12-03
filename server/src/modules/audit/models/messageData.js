@@ -85,7 +85,7 @@ async function listCurrentScoringActivities() {
   const today = getSystemDate(Date.now(), config.timezone);
   const [rows] = await pool.query(
     `SELECT * FROM score_activities
-      WHERE is_current = 1 AND is_paused = 0
+      WHERE is_paused = 0
         AND (start_date IS NULL OR start_date <= ?)
         AND (end_date IS NULL OR end_date >= ?)
       ORDER BY org_id, created_at DESC`, [today, today]

@@ -5,7 +5,7 @@ const Module = require('node:module');
 
 const reference = { accountId: 'account', sessionId: 'session', contextId: 'context',
   organizationId: 'org', personId: 'person' };
-const actor = { role: 'user', assignment: { id: 'assignment', organizationId: 'org', natureId: 'staff',
+const actor = { active: true, role: 'user', assignment: { id: 'assignment', organizationId: 'org', natureId: 'staff',
   departmentId: 'main-department', identityCategoryId: 'main-identity', workGroupId: '' } };
 const candidates = [
   { id: 'latest-activity', name: '最新但无权查看', publication_id: 'latest-publication' },

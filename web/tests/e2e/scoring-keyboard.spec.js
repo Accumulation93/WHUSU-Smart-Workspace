@@ -1,3 +1,4 @@
+import { mockScoringActivities } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
@@ -5,6 +6,7 @@ import { quickScores } from '../../src/runtime/scoringInput.js';
 
 async function setup(page, readOnly = false) {
   await mockApi(page);
+  await mockScoringActivities(page);
   await page.route('**/api/getScoreFormData', route => route.fulfill({ json: {
     status: 'success', readOnly, currentActivity: { id: 'activity', name: 'Activity' },
     scorer: { id: 'scorer', name: 'Scorer' }, target: { id: 'target', name: 'Target' },

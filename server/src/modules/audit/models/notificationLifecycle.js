@@ -46,7 +46,7 @@ async function calendarKeys(orgId, personId, now, permissions = {}, connection =
   return { keys, expiresAt, facts };
 }
 
-async function prepare(actor, orgId, permissions = {}, connection = pool) {
+async function prepare(actor, orgId, permissions = {}, connection = pool, reference) {
   const types = (await connection.query(`SELECT DISTINCT type FROM notifications
     WHERE org_id=? AND recipient_type=? AND recipient_id=? AND created_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)
       AND type IN ('calendar_reminder','score_activity_started','score_deadline_24h')`, [orgId, actor.type, actor.id]))[0];
@@ -60,12 +60,14 @@ async function prepare(actor, orgId, permissions = {}, connection = pool) {
   let expiresAt = calendar.expiresAt;
   if (present.has('score_activity_started') || present.has('score_deadline_24h')) {
     const data = require('./messageData');
-    const { getUserScoringTask } = require('../../scoring/services/scoringTaskService');
+    const { getUserScoringTasks } = require('../../scoring/services/scoringTaskService');
+    const allowed = await require('./todoAuthorization').prepareRelated(orgId, actor.contextId, reference);
+    const { targetResource } = require('../../scoring/models/participationAuthorization');
     const users = await memo('notificationScorers:' + orgId, () => data.listBoundUsersInOrg(orgId));
     for (const user of users.filter(value => value.person_id === actor.personId && value.id === actor.id
       && actor.assignmentId && value.assignment_id === actor.assignmentId)) {
-      const task = await getUserScoringTask(user, null, new Date(now), Object.assign({}, actor, { assignmentId: user.assignment_id }));
-      if (task && task.pendingCount > 0) {
+      const tasks = await getUserScoringTasks(user, new Date(now), Object.assign({}, actor, { assignmentId: user.assignment_id }), target => allowed(targetResource(target, orgId)));
+      for (const task of tasks) {
         scoring.push(task.activity.id);
         scoringFacts.set(task.activity.id, { businessTitle: task.activity.name || '', deadline: task.dueAt || null });
         if (task.dueAt) expiresAt = Math.min(expiresAt, new Date(task.dueAt).getTime() + 1);

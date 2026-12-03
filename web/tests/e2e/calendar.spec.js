@@ -166,7 +166,7 @@ test('rule create and edit reveal the form below a long rule directory', async (
   await page.getByRole('button', { name: copy.ruleManage, exact: true }).click();
   const ruleActions = page.locator('article .card-actions').first();
   await expect(ruleActions).toBeVisible();
-  expect(await ruleActions.locator('button').evaluateAll(nodes => nodes.every(node => {
+  await expect.poll(() => ruleActions.locator('button').evaluateAll(nodes => nodes.length > 0 && nodes.every(node => {
     const bounds = node.getBoundingClientRect();
     return bounds.height >= 26 && bounds.height < 40 && bounds.width < node.parentElement.clientWidth / 2;
   }))).toBe(true);

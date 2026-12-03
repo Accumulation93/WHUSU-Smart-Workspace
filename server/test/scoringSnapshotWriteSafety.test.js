@@ -56,6 +56,7 @@ let completedResponse;
 let writes = 0;
 const connection = {
   async query(sql) {
+    if (String(sql).startsWith('SELECT * FROM rate_target_rules')) return [[{ id: 'rule-a', is_active: 1 }]];
     if (String(sql).trim().startsWith('SELECT id, submitted_at, template_config_signature')) return [[history]];
     writes += 1;
     throw new Error('首次提交竞态不得改写已保存记录或答案');
@@ -63,6 +64,14 @@ const connection = {
 };
 const context = {
   req: {},
+  activity: { id: 'activity-a' },
+  rule: { id: 'rule-a' },
+  ruleFull: { clauses: [] },
+  rateRuleModel: { matchesScorer() { return true; } },
+  async loadRuleFull() { return { clauses: [] }; },
+  scoringLocation: { async requireSubmissionActivity() { return { id: 'activity-a', is_paused: 0 }; } },
+  async getActivityWindowState() { return 'open'; },
+  targets: { isObject() { return false; } },
   participationAuthorization: { async checkTarget(_req, actualConnection, org, target, action) {
     assert.strictEqual(actualConnection, connection);
     assert.strictEqual(org, 'org-a');

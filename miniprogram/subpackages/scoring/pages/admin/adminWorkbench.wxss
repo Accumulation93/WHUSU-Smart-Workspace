@@ -1,1 +1,13 @@
 @import './adminWorkbenchStyles.wxss';
+
+.scoring-object-table { border: 1px solid rgba(147, 197, 253, 0.42); border-radius: var(--ui-card-radius); overflow: hidden; }
+.scoring-object-table-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12rpx; padding: 18rpx 20rpx; border-bottom: 1px solid rgba(226, 237, 247, 0.96); font-size: var(--ui-type-body); line-height: 1.6; overflow-wrap: anywhere; }
+.scoring-object-table-row:last-child { border-bottom: none; }
+.scoring-object-table-head { background: rgba(219, 234, 254, 0.5); color: #49627f; font-weight: 600; }
+.scoring-object-table-name { font-weight: 600; color: #0f172a; }
+.scoring-object-table-description { grid-column: 1 / -1; color: #64748b; font-size: var(--ui-type-meta); }
+.scoring-object-table-empty { padding: 18rpx 20rpx; color: #64748b; font-size: var(--ui-type-body); line-height: 1.6; }
+@media (min-width: 520px) {
+  .scoring-object-table-row { gap: 10px; padding: 12px 14px; }
+  .scoring-object-table-empty { padding: 12px 14px; }
+}

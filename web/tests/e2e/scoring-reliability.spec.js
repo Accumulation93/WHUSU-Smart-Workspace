@@ -1,3 +1,4 @@
+import { mockScoringActivities, expectScoringLocation } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import copy from '../../src/locales/zh-CN/index.js';
@@ -17,6 +18,7 @@ function form(score = '') {
 
 test('target card navigation submits the selected assignment and rereads saved scores', async ({ page }) => {
   await mockApi(page);
+  await mockScoringActivities(page);
   let saved = '';
   const reads = [];
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', currentActivity: { id: 'activity', name: 'Activity' }, targets: [{ ...target, isScored: saved !== '' }] } }));
@@ -32,26 +34,27 @@ test('target card navigation submits the selected assignment and rereads saved s
     saved = body.answers[0].score;
     return route.fulfill({ json: { status: 'success' } });
   });
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await page.locator('.target-card').filter({ hasText: target.name }).click();
-  await expect(page).toHaveURL(/\/scoring\/fill\/assignment-target$/);
+  await expectScoringLocation(page, '/web/scoring/fill/assignment-target', 'activity');
   await page.locator('.score-input').fill('8.5');
-  await page.getByRole('button', { name: copy.scoring.actionSubmit }).click();
-  await expect(page).toHaveURL(/\/scoring\/tasks$/);
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).click();
+  await expectScoringLocation(page, '/web/scoring/tasks', 'activity');
   await expect(page.locator('.target-card')).toContainText(copy.scoring.scoreStatusScored);
   await page.locator('.target-card').filter({ hasText: target.name }).click();
   await expect(page.locator('.score-input')).toHaveValue('8.5');
-  expect(reads).toEqual([{ targetId: target.id }, { targetId: target.id }]);
+  expect(reads).toEqual([{ targetId: target.id, activityId: 'activity' }, { targetId: target.id, activityId: 'activity' }]);
   await expect(page.getByText(copy.scoring.existingRecordNotice)).toHaveCount(0);
 });
 
 test('failed target reads show a retry instead of a false empty directory', async ({ page }) => {
   await mockApi(page);
+  await mockScoringActivities(page);
   let count = 0;
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: ++count === 1
     ? { status: 'unavailable', message: 'Directory unavailable' }
     : { status: 'success', currentActivity: { name: 'Activity' }, targets: [target] } }));
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await expect(page.getByText(feedback.readFailed)).toBeVisible();
   await expect(page.getByText('Directory unavailable')).toHaveCount(0);
   await expect(page.getByText(copy.scoring.activityEmpty, { exact: true })).toHaveCount(0);
@@ -61,13 +64,14 @@ test('failed target reads show a retry instead of a false empty directory', asyn
 
 test('form load retry stays on page and draft navigation can be cancelled', async ({ page }) => {
   await mockApi(page);
+  await mockScoringActivities(page);
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', currentActivity: { name: 'Activity' }, targets: [target] } }));
   let count = 0;
   await page.route('**/api/getScoreFormData', route => route.fulfill({ json: ++count === 1
     ? { status: 'unavailable', message: 'Form unavailable' } : form(5) }));
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await page.locator('.target-card').filter({ hasText: target.name }).click();
-  await expect(page.getByText(feedback.readFailed)).toBeVisible();
+  await expect(page.getByText(copy.scoring.loadFailed)).toBeVisible();
   await expect(page.getByText('Form unavailable')).toHaveCount(0);
   await page.getByRole('button', { name: scoreCopy.retryLoad }).click();
   const input = page.locator('.score-input');
@@ -79,6 +83,6 @@ test('form load retry stays on page and draft navigation can be cancelled', asyn
   await expect(page).toHaveTitle(copy.scoring.fillTitle);
   await input.fill('5.0');
   await page.locator('.shell-back').click();
-  await expect(page).toHaveURL(/\/scoring\/tasks$/);
+  await expectScoringLocation(page, '/web/scoring/tasks', 'activity');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });

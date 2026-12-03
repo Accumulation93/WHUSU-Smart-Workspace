@@ -1,3 +1,4 @@
+import { mockScoringActivities, expectScoringLocation } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
@@ -10,12 +11,13 @@ const targets = [
 ];
 async function setup(page) {
   await mockApi(page);
+  await mockScoringActivities(page, activity);
   await page.route('**/api/getCurrentScoreActivity', route => route.fulfill({ json: { status: 'success', activity } }));
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', currentActivity: activity, targets } }));
 }
 test('directory uses grouped whole cards, three counts and only necessary assignment labels', async ({ page }) => {
   await setup(page);
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await expect(page.getByText(activity.description)).toBeVisible();
   await expect(page.locator('.stat-value')).toHaveText(['3', '2', '1']);
   await expect(page.locator('.target-group-label')).toHaveText(['Group A', 'Group B']);
@@ -28,7 +30,7 @@ test('directory uses grouped whole cards, three counts and only necessary assign
   expect(Math.max(...geometry.map(x => x.y)) - Math.min(...geometry.map(x => x.y))).toBeLessThan(1);
   expect(Math.max(...geometry.map(x => x.width)) - Math.min(...geometry.map(x => x.width))).toBeLessThan(1);
   await page.locator('.target-card').filter({ hasText: 'Member B' }).press('Enter');
-  await expect(page).toHaveURL(/\/scoring\/fill\/a3$/);
+  await expectScoringLocation(page, '/web/scoring/fill/a3', activity.id);
 });
 test('returning keeps visible cards while rereading and leaving scoring removes retained private content', async ({ page }) => {
   await setup(page);
@@ -39,10 +41,10 @@ test('returning keeps visible cards while rereading and leaving scoring removes 
     if (++count === 2) await pending;
     await route.fulfill({ json: { status: 'success', currentActivity: activity, targets: count < 3 ? targets : [] } });
   });
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await page.locator('.target-card').filter({ hasText: 'Member B' }).click();
   await page.locator('.shell-back').click();
-  await expect(page).toHaveURL(/\/scoring\/tasks$/);
+  await expectScoringLocation(page, '/web/scoring/tasks', activity.id);
   await expect(page.locator('.target-card')).toHaveCount(3);
   await expect(page.locator('.target-card').first()).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByText(homeCopy.text.loadingTargets)).toHaveCount(0);
@@ -56,10 +58,12 @@ test('returning keeps visible cards while rereading and leaving scoring removes 
 });
 test('paused activity is a business state with its name and no misleading retry or empty message', async ({ page }) => {
   await setup(page);
-  await page.route('**/api/getCurrentScoreActivity', route => route.fulfill({ json: { status: 'success', activity: { ...activity, isPaused: true } } }));
+  await mockScoringActivities(page, { ...activity, isPaused: true });
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'activity_paused', message: homeCopy.text.activityPaused, currentActivity: activity, targets: [] } }));
-  await page.goto('/web/scoring/tasks');
-  await expect(page.getByText(activity.name, { exact: true })).toBeVisible();
+  await page.goto('/web/scoring/tasks?activityId=activity');
+  await expect(page.getByRole('combobox')).toBeVisible();
+  await expect(page.getByRole('combobox')).toHaveValue(activity.id);
+  await expect(page.getByRole('combobox').locator('option:checked')).toHaveText(activity.name);
   await expect(page.getByText(homeCopy.text.activityPaused)).toBeVisible();
   await expect(page.getByText(homeCopy.text.noTargets)).toHaveCount(0);
   await expect(page.locator('.targets-card button')).toHaveCount(0);
@@ -68,11 +72,12 @@ test('paused activity is a business state with its name and no misleading retry 
 test('ended activity keeps authorized targets visible for review and disables scoring', async ({ page }) => {
   await setup(page);
   const ended = { ...activity, startDate: '2026-01-01', endDate: '2026-02-01' };
+  await mockScoringActivities(page, ended);
   await page.route('**/api/getCurrentScoreActivity', route => route.fulfill({ json: { status: 'success', activity: ended } }));
   await page.route('**/api/getRateTargets', route => route.fulfill({
     json: { status: 'success', currentActivity: ended, activityStatus: 'activity_ended', canScore: false, targets }
   }));
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await expect(page.getByText(homeCopy.text.activityEndedReadOnly)).toBeVisible();
   await expect(page.locator('.target-card')).toHaveCount(3);
   await expect(page.locator('.target-card').first()).toHaveAttribute('aria-disabled', 'true');
@@ -80,7 +85,7 @@ test('ended activity keeps authorized targets visible for review and disables sc
   const reviewed = page.locator('.target-card').filter({ hasText: 'Member B' });
   await expect(reviewed).toHaveAttribute('aria-disabled', 'false');
   await reviewed.press('Enter');
-  await expect(page).toHaveURL(/\/scoring\/fill\/a3$/);
+  await expectScoringLocation(page, '/web/scoring/fill/a3', activity.id);
 });
 
 test('retained directory does not reload management permissions while a scoring form is active', async ({ page }) => {
@@ -91,16 +96,16 @@ test('retained directory does not reload management permissions while a scoring 
     return route.fulfill({ json: { status: 'success', mode: 'shadow', revision: 1,
       organizationId: 'org-1', contextId: 'ctx-assignment', role: 'user', capabilities: [], grantedCapabilities: [] } });
   });
-  await page.goto('/web/scoring/tasks');
+  await page.goto('/web/scoring/tasks?activityId=activity');
   await expect.poll(() => accessReads).toBe(1);
   await page.locator('.target-card').filter({ hasText: 'Member B' }).click();
-  await expect(page).toHaveURL(/\/scoring\/fill\/a3$/);
+  await expectScoringLocation(page, '/web/scoring/fill/a3', activity.id);
   await page.evaluate(async () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
   expect(accessReads).toBe(1);
   await page.locator('.shell-back').click();
-  await expect(page).toHaveURL(/\/scoring\/tasks$/);
+  await expectScoringLocation(page, '/web/scoring/tasks', activity.id);
   await expect.poll(() => accessReads).toBe(2);
 });

@@ -26,9 +26,11 @@ page.callCloud=async(name,data)=>{calls.push({name,data});return {status:'succes
 (async()=>{
  const fs=require('node:fs'),path=require('node:path');
  const webSource=fs.readFileSync(path.resolve(__dirname,'../../web/src/runtime/scoringRuleForm.js'),'utf8');
- const lines=webSource.split('\n');
- assert(lines[0].startsWith('import localeCopy from '));
- lines[0]='const localeCopy='+JSON.stringify(require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils'))+';';
+ const lines=webSource.split('\n').map(line=>{
+  if(line.startsWith('import localeCopy from '))return 'const localeCopy='+JSON.stringify(require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils'))+';';
+  if(line.startsWith('import extension from '))return 'const extension='+JSON.stringify(require('../../shared/locales/zh-CN/scoringExtension'))+';';
+  return line;
+ });
  const web=await import('data:text/javascript;base64,'+Buffer.from(lines.join('\n')).toString('base64'));
  assert.deepEqual(web.emptyRuleForm(),utils.emptyRuleForm());
  for(const scope of utils.RULE_SCOPE_OPTIONS){

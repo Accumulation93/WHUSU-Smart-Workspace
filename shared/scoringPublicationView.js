@@ -1,7 +1,8 @@
 'use strict';
 
-function groupTitle(group, copy) {
+function groupTitle(group, copy, extension) {
   const source = group || {};
+  if (extension && ['all_objects', 'object_groups', 'specific_objects'].includes(source.scopeType)) return ({ all_objects: extension.allObjects, object_groups: extension.objectGroups, specific_objects: extension.specifiedObjects })[source.scopeType];
   return ({ own_results: copy.publicationGroupOwn,
     same_department_identity: copy.publicationGroupDepartment, same_department_all: copy.publicationGroupDepartment,
     same_work_group_identity: copy.publicationGroupWorkGroup, same_work_group_all: copy.publicationGroupWorkGroup,
@@ -48,7 +49,12 @@ function targetIdentityOf(item) {
   return item.targetIdentityId || item.targetIdentity || '';
 }
 
-function awardGroups(merit, home, copy) {
+function targetKey(item) {
+  return item.targetKind === 'object' ? item.objectId || item.targetObjectId || item.id : item.targetAssignmentId || item.assignmentId;
+}
+
+function awardGroups(merit, home, copy, extension) {
+  const objectMode = merit.targetKind === 'object' && extension;
   const groups = new Map();
   const byClause = new Map();
   const byIdentity = new Map();
@@ -57,7 +63,7 @@ function awardGroups(merit, home, copy) {
     const key = clause.ruleId ? JSON.stringify([clause.ruleId, identity]) : clause.id;
     let group = groups.get(key);
     if (!group) {
-      group = { key: clause.id || key, label: clause.targetIdentity || home.text.unclassified, clauses: [], members: [], limit: 0, exact: false };
+      group = { key: clause.id || key, label: objectMode ? groupTitle(clause, home.text, extension) : clause.targetIdentity || home.text.unclassified, clauses: [], members: [], limit: 0, exact: false };
       groups.set(key, group);
       const matches = byIdentity.get(identity) || [];
       matches.push(group);
@@ -78,7 +84,7 @@ function awardGroups(merit, home, copy) {
       const key = 'saved:' + (member.clauseId || identity);
       group = groups.get(key);
       if (!group) {
-        group = { key, label: member.identity || home.text.unclassified, clauses: [], members: [], limit: 0, exact: false };
+        group = { key, label: objectMode ? extension.objectAwardList : member.identity || home.text.unclassified, clauses: [], members: [], limit: 0, exact: false };
         groups.set(key, group);
       }
     }
@@ -86,17 +92,17 @@ function awardGroups(merit, home, copy) {
   }
 
   return Array.from(groups.values(), group => ({ ...group,
-    quota: group.limit ? (group.exact ? home.format.exactQuota(group.limit) : home.format.maximumQuota(group.limit)) : group.clauses.length ? home.text.unlimitedPeople : '',
+    quota: objectMode ? (group.limit ? formatAward(group.exact ? extension.exactObjectQuota : extension.maximumObjectQuota, { count: group.limit }) : group.clauses.length ? extension.unlimitedObjects : '') : group.limit ? (group.exact ? home.format.exactQuota(group.limit) : home.format.maximumQuota(group.limit)) : group.clauses.length ? home.text.unlimitedPeople : '',
     savedCount: formatAward(copy.savedCount, { saved: group.members.length }),
     overCount: group.limit && group.members.length > group.limit ? formatAward(copy.savedOverCount, { extra: group.members.length - group.limit }) : ''
   }));
 }
 
-function awardSummary(groups, roster, home) {
+function awardSummary(groups, roster, home, extension) {
   return {
     savedCount: roster.length,
     requiredCount: groups.length && groups.every(group => group.exact && group.limit)
-      ? home.format.exactQuota(groups.reduce((total, group) => total + group.limit, 0)) : '',
+      ? extension ? formatAward(extension.exactObjectQuota, { count: groups.reduce((total, group) => total + group.limit, 0) }) : home.format.exactQuota(groups.reduce((total, group) => total + group.limit, 0)) : '',
     departmentCount: new Set(roster.map(member => member.departmentId || member.department).filter(Boolean)).size
   };
 }
@@ -104,10 +110,10 @@ function awardSummary(groups, roster, home) {
 function awardPicker(group, candidates) {
   const clauseIds = group.clauses.map(clause => clause.id);
   const identity = targetIdentityOf(group.clauses[0] || {});
-  const saved = new Set(group.members.map(member => member.targetAssignmentId || member.assignmentId).filter(Boolean));
+  const saved = new Set(group.members.map(targetKey).filter(Boolean));
   const options = candidates.filter(item => Array.isArray(item.clauseIds) ? item.clauseIds.some(id => clauseIds.includes(id)) : targetIdentityOf(item) === identity)
-    .map(item => ({ ...item, assignmentId: item.assignmentId || item.targetAssignmentId || item.id }));
-  return { clauseIds, options, selected: options.filter(item => saved.has(item.assignmentId)
+    .map(item => item.targetKind === 'object' ? { ...item, id: targetKey(item) } : ({ ...item, assignmentId: item.assignmentId || item.targetAssignmentId || item.id }));
+  return { clauseIds, options, selected: options.filter(item => saved.has(targetKey(item))
     || (!Array.isArray(item.clauseIds) && !saved.size && group.members.length && item.isSelected)) };
 }
 
@@ -140,7 +146,7 @@ function awardSaveIsUnknown(error) {
 }
 
 function awardSavedMatches(group, selected) {
-  const saved = new Set(group.members.map(member => member.targetAssignmentId || member.assignmentId));
+  const saved = new Set(group.members.map(targetKey));
   return group.members.length === selected.length && selected.every(id => saved.has(id));
 }
 

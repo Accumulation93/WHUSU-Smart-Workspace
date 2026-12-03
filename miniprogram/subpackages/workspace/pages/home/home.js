@@ -1,5 +1,6 @@
 const { callFunction, getErrorText, formatAuditTime } = require('../../../../utils/api');
 const directoryCopy = require('../../../../locales/zh-CN/contactDirectory');
+const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
 const calendarCopy = require('../../../../locales/zh-CN/calendar');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
@@ -128,6 +129,7 @@ function decorateScoringTarget(item) {
 
 function emptyPublicationState() {
   return {
+    publicationTargetKind: 'person', meritTargetKind: 'person', resultObjectGroups: [], resultFilterObjectGroup: '', userDesigObjectIds: [],
     publicationMemberCount: 0,
     meritRuleGroups: [],
     meritSummary: {},
@@ -390,6 +392,10 @@ Page({
     heroSubtitle: copy.text.signInWithWechat,
     organizationName: '',
     currentActivity: null,
+    scoringActivities: [],
+    scoringActivitiesLoading: false,
+    scoringActivitiesError: '',
+    scoringExtension,
     publicationActivity: null,
     currentActivityText: copy.text.loadingDots,
     activityPaused: false,
@@ -444,6 +450,7 @@ Page({
         canManageSubApp: false,
         activeTab: preservedTab,
         currentActivity: null,
+        scoringActivities: [],
         publicationActivity: null,
         currentActivityText: copy.text.loadingDots,
         activityPaused: false,
@@ -454,18 +461,7 @@ Page({
     this.loadManagementAccess();
     if (snapshot.role === 'user') {
       if (this._subApp === 'scoring') {
-        this.fetchRateTargets('user', {
-          preserveExisting: !organizationChanged && this.data.targetList.length > 0
-        });
-        if (firstEntry || organizationChanged || !this.data.currentActivity) {
-          this.loadCurrentActivity();
-          this.loadLatestPublishedActivity();
-        } else if (this.data.publicationActivity && (this._refreshPublicationOnShow
-          || !this._publicationLoaded && ['results', 'meritList'].includes(this.data.activeTab))) {
-          this.checkPublication();
-        } else if (this._refreshMeritOnShow && this.data.publicationActivity) {
-          this.refreshMeritAfterSave();
-        }
+        this.loadScoringActivities({ preserveExisting: !organizationChanged && this.data.targetList.length > 0 });
         this._refreshPublicationOnShow = false;
         this._refreshMeritOnShow = false;
       }
@@ -480,6 +476,7 @@ Page({
   },
 
   onLoad(options) {
+    this._requestedScoringActivityId = String(options && options.activityId || '');
     this._subApp = (options && options.subApp) || 'scoring';
     this._openManagementArea = !!(options && options.area === 'management');
     this.setData({ managementSubApp: this._subApp });
@@ -664,7 +661,7 @@ Page({
     if (tab === 'results' || tab === 'meritList') {
       if (this.data.publicationActivity) {
         if (!this._publicationLoaded && !this.data.publicationAccessLoading) this.checkPublication();
-      } else this.loadLatestPublishedActivity();
+      } else this.loadScoringActivities();
     }
   },
 
@@ -705,6 +702,51 @@ Page({
     if (workbench) workbench.workbenchReachBottom();
   },
 
+  async loadScoringActivities(options = {}) {
+    const request = orgSession.beginRequest(this, 'scoringActivities');
+    this.setData({ scoringActivitiesLoading: true, scoringActivitiesError: '' });
+    try {
+      const result = await callFunction({ name: 'listAccessibleScoreActivities', data: {} });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (!result || result.status !== 'success' || !Array.isArray(result.list)) throw new Error('invalid_activity_directory');
+      const selected = this._requestedScoringActivityId || (this.data.currentActivity || {}).id || '';
+      this._requestedScoringActivityId = '';
+      const activity = result.list.find(row => row.id === selected)
+        || (selected ? null : result.list.find(row => row.isCurrent) || result.list[0]) || null;
+      const changed = (this.data.currentActivity || {}).id !== (activity || {}).id;
+      if (changed) { orgSession.beginRequest(this, 'rateTargets'); this._publicationLoaded = false; this._publicationRows = null; this._meritEditor = null; }
+      this.setData({
+        ...(changed ? emptyPublicationState() : {}),
+        scoringActivities: result.list, currentActivity: activity, publicationActivity: activity,
+        currentActivityText: activity ? activity.name : copy.text.noActivity,
+        activityPaused: Boolean(activity && activity.isPaused),
+        activityEnded: Boolean(activity && activity.endDate && getSystemDate() > activity.endDate),
+        scoringActivitiesError: selected && !activity ? scoringExtension.activityUnavailable : ''
+      });
+      if (activity) {
+        this.fetchRateTargets('user', { preserveExisting: !changed && options.preserveExisting });
+        this.checkPublication();
+      } else {
+        this.setData({ targetList: [], targetGroups: [], targetsLoading: false, targetsEmptyText: scoringExtension.noVisibleActivities, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
+        this.rebuildUserTabs(true);
+      }
+    } catch (error) {
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      orgSession.beginRequest(this, 'rateTargets');
+      this.setData({ currentActivity: null, publicationActivity: null, targetList: [], targetGroups: [], scoringActivities: [], scoringActivitiesError: scoringExtension.activityLoadFailed, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
+    } finally {
+      if (orgSession.isRequestCurrent(this, request)) this.setData({ scoringActivitiesLoading: false });
+    }
+  },
+
+  onScoringActivityChange(event) {
+    if (this.data.scoringActivitiesLoading || this.data.showUserDesigPopup || this.data.publicationMeritPending) return;
+    const id = event.detail.activityId;
+    if (!(this.data.scoringActivities || []).some(row => row.id === id)) return;
+    this._requestedScoringActivityId = id;
+    this.loadScoringActivities();
+  },
+
   loadCurrentActivity() {
     const request = orgSession.beginRequest(this, 'currentActivity');
     callFunction({
@@ -733,50 +775,9 @@ Page({
   },
 
   loadLatestPublishedActivity() {
-    if (this._publicationDiscovery && orgSession.isRequestCurrent(this, this._publicationDiscovery)) return;
-    const request = orgSession.beginRequest(this, 'publicationActivity');
-    this._publicationDiscovery = request;
-    callFunction({
-      name: 'getLatestPublishedScoreActivity',
-      success: (res) => {
-        if (!orgSession.isRequestCurrent(this, request)) return;
-        const result = res.result || {};
-        if (result.status !== 'success') {
-          this.useCurrentActivityAsPublicationFallback();
-          return;
-        }
-        const activity = result.activity || null;
-        const previousId = (this.data.publicationActivity || {}).id;
-        if (previousId !== (activity || {}).id) {
-          this._publicationLoaded = false;
-          this._publicationRows = null;
-          this._meritEditor = null;
-          this.setData(emptyPublicationState());
-        }
-        this.setData({ publicationActivity: activity });
-        if (activity) {
-          this.checkPublication();
-        } else {
-          this.setData(emptyPublicationState());
-          this.rebuildUserTabs(true);
-        }
-      },
-      fail: () => {
-        if (!orgSession.isRequestCurrent(this, request)) return;
-        // 临时网络失败时保留已经确认过的公示入口，避免页签闪烁或消失。
-        if (this.data.publicationActivity) {
-          this.checkPublication();
-          return;
-        }
-        // 新接口与小程序可能分批发布。服务端尚未支持历史公示发现时，
-        // 继续用当前活动读取公示，避免已上线的结果/评优入口短暂消失。
-        this.useCurrentActivityAsPublicationFallback();
-      },
-      complete: () => {
-        if (this._publicationDiscovery === request) this._publicationDiscovery = null;
-      }
-    });
+    return this.loadScoringActivities();
   },
+
 
   useCurrentActivityAsPublicationFallback() {
     const activity = this.data.currentActivity || null;
@@ -831,7 +832,7 @@ Page({
     const groupMap = {};
     let scoredCount = 0;
     for (let i = 0; i < targets.length; i++) {
-      const identity = targets[i].identity || copy.text.unclassified;
+      const identity = targets[i].targetKind === 'object' ? targets[i].groupName || scoringExtension.noGroup : targets[i].identity || copy.text.unclassified;
       if (!groupMap[identity]) { groupMap[identity] = []; }
       groupMap[identity].push(targets[i]);
       if (targets[i].scoreStatus === 'scored') scoredCount++;
@@ -876,7 +877,7 @@ Page({
 
     callFunction({
       name: 'getRateTargets',
-      data: { role },
+      data: { role, activityId: (this.data.currentActivity || {}).id || '' },
       success: (res) => {
         if (!orgSession.isRequestCurrent(this, request)) return;
         this.processRateTargetsResult(res.result || {}, settings);
@@ -1299,7 +1300,7 @@ Page({
     this.setData({ selectedTargetId: id });
 
     navigateToTrustedRoute(
-      `/subpackages/scoring/pages/score/score?targetId=${encodeURIComponent(id)}`,
+      `/subpackages/scoring/pages/score/score?targetId=${encodeURIComponent(id)}&activityId=${encodeURIComponent((activity || {}).id || '')}`,
       {
         fail: () => {
         wx.showToast({
@@ -1474,6 +1475,7 @@ Page({
   },
 
   showResultBatch(res, reset) {
+        const objectMode = res.targetKind === 'object';
         const displayMode = res.displayMode || 'score';
         const isGrade = displayMode === 'grade';
         // Support both legacy flat results and new per-clause groups
@@ -1488,11 +1490,11 @@ Page({
           const retained = previous.get(group.clauseId) || [];
           const members = retained.concat((group.members || []).slice(retained.length).map((m, index) => ({
             ...publicationView.memberView(m),
-            resultKey: m.assignmentId || m.id || group.clauseId + ':' + (retained.length + index),
+            resultKey: m.objectId || m.assignmentId || m.id || group.clauseId + ':' + (retained.length + index),
             sortScore: typeof m.sortScore === 'number' ? m.sortScore : (parseFloat(m.finalScore) || 0)
           })));
           if (!res.page && group.displayMode !== 'grade') members.sort((a, b) => (b.sortScore || 0) - (a.sortScore || 0));
-          return { ...group, members, groupLabel: publicationView.groupTitle(group, copy.text),
+          return { ...group, members, objectCountText: scoringExtension.objectCountValue.replace('{count}', group.memberCount == null ? members.length : group.memberCount), groupLabel: publicationView.groupTitle(group, copy.text, scoringExtension),
             identityLabel: publicationView.groupIdentity(group) };
         });
 
@@ -1505,7 +1507,7 @@ Page({
         if (flatResults.length && !enrichedGroups.length) {
           const results = flatResults.map((r, index) => ({
             ...publicationView.memberView(r),
-            resultKey: r.assignmentId || r.id || String(index),
+            resultKey: r.objectId || r.assignmentId || r.id || String(index),
             finalScore: isGrade ? '' : (typeof r.finalScore === 'number' ? r.finalScore.toFixed(3) : (r.finalScore || '0.000')),
             sortScore: typeof r.sortScore === 'number' ? r.sortScore : (parseFloat(r.finalScore) || 0)
           }));
@@ -1521,7 +1523,7 @@ Page({
           if (g) gradeCountMap.set(g, (gradeCountMap.get(g) || 0) + 1);
         });
         const gradeDistribution = Array.from(gradeCountMap.entries())
-          .map(([grade, count]) => ({ grade, count }));
+          .map(([grade, count]) => ({ grade, count, objectCountText: scoringExtension.objectCountValue.replace('{count}', count) }));
 
         let fullStats = res.page && res.page.stats;
         if (!res.page) {
@@ -1542,21 +1544,32 @@ Page({
         const resultWorkGroups = Array.from(wgSet).sort();
 
         this._publicationRows = { flat: sorted, groups: enrichedGroups };
-        this.setData({ publicationMemberCount: res.page ? res.page.total : members.length, filteredResults: sorted,
+        this.setData({ publicationTargetKind: objectMode ? 'object' : 'person',
+          publicationCountText: scoringExtension.objectCount.replace('{count}', res.page ? res.page.total : members.length),
+          resultObjectGroups: [...new Set(members.map(row => row.groupName).filter(Boolean))].sort(),
+          publicationMemberCount: res.page ? res.page.total : members.length, filteredResults: sorted,
           filteredGroups: enrichedGroups.map(group => publicationView.resultPage(group, this._publicationGroupPages[group.clauseId])),
           hasPublication: true, hasViewPerm: true, statsData: fullStats, filteredStatsData: fullStats,
           displayMode, gradeDistribution,
           resultIdentities, resultDepartments, resultWorkGroups,
-          ...(reset ? { resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultFilterGrade: '', resultSearchText: '' } : {}) });
+          ...(reset ? { resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultFilterObjectGroup: '', resultFilterGrade: '', resultSearchText: '' } : {}) });
   },
 
   showMeritList(response) {
     const roster = response.meritList || [];
-    const groups = publicationView.awardGroups(response, copy, awardCopy);
+    const objectMode = response.targetKind === 'object';
+    const effectiveCopy = objectMode ? scoringExtension.objectAwardSelection : awardCopy;
+    const groups = publicationView.awardGroups(response, copy, effectiveCopy, scoringExtension);
+    const summary = publicationView.awardSummary(groups, roster, copy, objectMode ? scoringExtension : null);
+    if (objectMode) {
+      summary.departmentCount = new Set(roster.map(row => row.groupName).filter(Boolean)).size;
+    }
     const canEditMerit = response.canDesignate === true;
     this.setData({
+      meritTargetKind: objectMode ? 'object' : 'person',
       meritRuleGroups: groups,
-      meritSummary: publicationView.awardSummary(groups, roster, copy),
+      meritSummary: summary,
+      savedMeritRefreshText: effectiveCopy.savedNotRefreshed,
       hasMeritPerm: response.canViewMeritList === true || canEditMerit,
       canEditMerit,
       userDesigCandidates: response.designationCandidates || [],
@@ -1584,11 +1597,11 @@ Page({
             this.closeUserDesignation();
           } else if (publicationView.awardSavedMatches(group, unknown.unknownSelection)) {
             this.closeUserDesignation();
-            wx.showToast({ title: awardCopy.saveSuccess, icon: 'success' });
+            wx.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
           } else {
             unknown.group = group;
             unknown.clauseIds = group.clauses.map(clause => clause.id);
-            this.setData({ userDesigSaveUnknown: false, userDesigError: awardCopy.savedListDiffers, userDesigQuota: group.quota });
+            this.setData({ userDesigSaveUnknown: false, userDesigError: this.meritCopy().savedListDiffers, userDesigQuota: group.quota });
           }
         }
       } else if (['no_permission', 'not_published', 'forbidden'].includes(response.status)) {
@@ -1617,7 +1630,7 @@ Page({
   retryPublication() {
     if (this.data.publicationAccessLoading) return;
     if (this.data.publicationActivity) this.checkPublication(true);
-    else this.loadLatestPublishedActivity();
+    else this.loadScoringActivities();
   },
 
   applyResultFilters(resetPage = true) {
@@ -1627,9 +1640,11 @@ Page({
     const deptFilter = this.data.resultFilterDepartment || '';
     const wgFilter = this.data.resultFilterWorkGroup || '';
     const gradeFilter = this.data.resultFilterGrade || '';
+    const objectGroupFilter = this.data.resultFilterObjectGroup || '';
     const searchText = (this.data.resultSearchText || '').trim().toLowerCase();
 
     const memberMatches = function(r) {
+      if (objectGroupFilter && r.groupName !== objectGroupFilter) return false;
       if (idFilter && r.identity !== idFilter) return false;
       if (deptFilter && r.department !== deptFilter) return false;
       if (wgFilter && r.workGroup !== wgFilter) return false;
@@ -1639,7 +1654,9 @@ Page({
         if ((r.name || '').toLowerCase().indexOf(s) < 0 &&
             (r.identity || '').toLowerCase().indexOf(s) < 0 &&
             (r.department || '').toLowerCase().indexOf(s) < 0 &&
-            (r.workGroup || '').toLowerCase().indexOf(s) < 0) return false;
+            (r.workGroup || '').toLowerCase().indexOf(s) < 0 &&
+            (r.groupName || '').toLowerCase().indexOf(s) < 0 &&
+            (r.description || '').toLowerCase().indexOf(s) < 0) return false;
       }
       return true;
     };
@@ -1648,10 +1665,10 @@ Page({
     const filtered = base.filter(memberMatches).map((item, index) => ({ ...item, rank: index + 1 }));
 
     // Filtered groups
-    const filtering = idFilter || deptFilter || wgFilter || gradeFilter || searchText;
+    const filtering = idFilter || deptFilter || wgFilter || objectGroupFilter || gradeFilter || searchText;
     const filteredGroups = filtering ? baseGroups.map(group => {
       const members = group.members.filter(memberMatches);
-      return { ...group, members, memberCount: members.length };
+      return { ...group, members, memberCount: members.length, objectCountText: scoringExtension.objectCountValue.replace('{count}', members.length) };
     }).filter(group => group.memberCount) : baseGroups;
 
     // Stats from all filtered members
@@ -1668,7 +1685,7 @@ Page({
         const grade = r.grade || copy.text.unrated;
         gradeCountMap.set(grade, (gradeCountMap.get(grade) || 0) + 1);
       });
-      gradeDistribution = Array.from(gradeCountMap.entries()).map(([grade, count]) => ({ grade, count }));
+      gradeDistribution = Array.from(gradeCountMap.entries()).map(([grade, count]) => ({ grade, count, objectCountText: scoringExtension.objectCountValue.replace('{count}', count) }));
       filteredStatsData = { count: allFiltered.length, maxScore: '--', avgScore: '--' };
     } else {
       const scores = allFiltered.map(r => parseFloat(r.finalScore) || 0).filter(s => !isNaN(s));
@@ -1699,7 +1716,7 @@ Page({
   },
 
   onResultFilterClear() {
-    this.setData({ resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultFilterGrade: '', resultSearchText: '' });
+    this.setData({ resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultFilterObjectGroup: '', resultFilterGrade: '', resultSearchText: '' });
     this.applyResultFilters();
   },
 
@@ -1720,6 +1737,14 @@ Page({
     this.setData({ resultFilterWorkGroup: val === this.data.resultFilterWorkGroup ? '' : val });
     this.applyResultFilters();
   },
+
+  onResultFilterObjectGroup(e) {
+    const value = e.currentTarget.dataset.value || '';
+    this.setData({ resultFilterObjectGroup: value === this.data.resultFilterObjectGroup ? '' : value });
+    this.applyResultFilters();
+  },
+
+  meritCopy() { return this.data.meritTargetKind === 'object' ? scoringExtension.objectAwardSelection : awardCopy; },
 
   onResultFilterGrade(e) {
     const val = e.currentTarget.dataset.value || '';
@@ -1747,8 +1772,9 @@ Page({
       showUserDesigPopup: true,
       userDesigHrList: picker.options,
       userDesigSelectedList: picker.selected,
+      userDesigObjectIds: picker.selected.map(row => row.objectId || row.targetObjectId || row.id),
       userDesigQuota: group.quota,
-      userDesigNotice: publicationView.awardSelectionNotice(group, picker.selected.length, awardCopy),
+      userDesigNotice: publicationView.awardSelectionNotice(group, picker.selected.length, this.meritCopy()),
       userDesigError: '',
       userDesigSaveUnknown: false
     });
@@ -1763,7 +1789,7 @@ Page({
   onUserDesignationChange(e) {
     if (!this._meritEditor || this.data.userDesigSaving || this.data.userDesigSaveUnknown) return;
     this.setData({
-      userDesigNotice: publicationView.awardSelectionNotice(this._meritEditor.group, e.detail.count, awardCopy),
+      userDesigNotice: publicationView.awardSelectionNotice(this._meritEditor.group, e.detail.count, this.meritCopy()),
       userDesigError: ''
     });
   },
@@ -1771,9 +1797,10 @@ Page({
   async confirmSharedUserDesignation(e) {
     const editor = this._meritEditor;
     if (!editor || !editor.publicationId || this.data.userDesigSaving || this.data.userDesigSaveUnknown) return;
-    const designationAssignmentIds = [...new Set(e.detail.keys || [])];
+    const objectMode = this.data.meritTargetKind === 'object';
+    const designationAssignmentIds = [...new Set(objectMode ? e.detail.ids || [] : e.detail.keys || [])];
     const selected = designationAssignmentIds.length;
-    const mismatch = publicationView.awardSelectionNotice(editor.group, selected, awardCopy);
+    const mismatch = publicationView.awardSelectionNotice(editor.group, selected, this.meritCopy());
     if (mismatch) {
       this.setData({ userDesigNotice: mismatch, userDesigError: '' });
       wx.showToast({ title: mismatch, icon: 'none' });
@@ -1787,23 +1814,23 @@ Page({
     try {
       const result = await callFunction({
         name: 'submitMeritListDesignations',
-        data: { clauseIds: editor.clauseIds, clauseId: editor.clauseIds[0], publicationId: editor.publicationId, designationAssignmentIds }
+        data: { clauseIds: editor.clauseIds, clauseId: editor.clauseIds[0], publicationId: editor.publicationId, ...(objectMode ? { designationObjectIds: designationAssignmentIds } : { designationAssignmentIds }) }
       });
       if (!current()) return;
       if (result.status !== 'success') {
-        this.setData({ userDesigError: publicationView.awardSaveNotice(result, editor.group, selected, awardCopy) });
+        this.setData({ userDesigError: publicationView.awardSaveNotice(result, editor.group, selected, this.meritCopy()) });
         return;
       }
-      wx.showToast({ title: awardCopy.saveSuccess, icon: 'success' });
+      wx.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
       this.setData({ showUserDesigPopup: false });
       await this.refreshMeritAfterSave();
     } catch (error) {
       if (current() && !error.silent) {
         if (publicationView.awardSaveIsUnknown(error)) {
           editor.unknownSelection = designationAssignmentIds;
-          this.setData({ userDesigSaveUnknown: true, userDesigError: awardCopy.saveResultUnknown });
+          this.setData({ userDesigSaveUnknown: true, userDesigError: this.meritCopy().saveResultUnknown });
         } else {
-          this.setData({ userDesigError: publicationView.awardSaveNotice(error, editor.group, selected, awardCopy) });
+          this.setData({ userDesigError: publicationView.awardSaveNotice(error, editor.group, selected, this.meritCopy()) });
         }
       }
     } finally {

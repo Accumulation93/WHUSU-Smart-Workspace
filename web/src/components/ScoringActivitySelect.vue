@@ -1,0 +1,25 @@
+<template>
+  <label class="field scoring-activity-select">
+    <span class="field-label">{{ text.activitySelect }}</span>
+    <select class="field-input" :value="value" :disabled="disabled || !activities.length" @change="requestChange">
+      <option v-if="!value" value="">{{ activities.length ? text.chooseActivity : text.noVisibleActivities }}</option>
+      <option v-for="activity in activities" :key="activity.id" :value="activity.id">{{ activity.name }}</option>
+    </select>
+  </label>
+</template>
+
+<script setup>
+import text from '@/locales/zh-CN/shared/scoringExtension.js';
+const props = defineProps({ activities: { type: Array, default: () => [] }, value: { type: String, default: '' }, disabled: Boolean });
+const emit = defineEmits(['change']);
+function requestChange(event) {
+  const requestedValue = event.target.value;
+  event.target.value = props.value;
+  if (!props.disabled && requestedValue !== props.value) emit('change', requestedValue);
+}
+</script>
+
+<style scoped>
+.scoring-activity-select { min-width: 0; }
+.scoring-activity-select .field-input { width: 100%; min-width: 0; }
+</style>

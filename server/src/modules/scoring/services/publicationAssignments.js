@@ -1,7 +1,9 @@
+const objectPresentation = require('./objectPresentation');
 const { safeString } = require('../../../utils/helpers');
 const natureRulePolicy = require('../../../core/services/natureRulePolicy');
 
 function assignmentIdOf(assignment) {
+  if (objectPresentation.isObject(assignment)) return '';
   return safeString(assignment && (assignment.assignment_id || assignment.assignmentId || assignment.id));
 }
 
@@ -25,7 +27,7 @@ function resolveRequestedAssignments(requestedIds, assignments) {
   const byAssignmentId = new Map();
   const byLegacyHrId = new Map();
   rows.forEach((assignment) => {
-    const assignmentId = assignmentIdOf(assignment);
+    const assignmentId = objectPresentation.isObject(assignment) ? safeString(assignment.objectId || assignment.id) : assignmentIdOf(assignment);
     if (assignmentId) byAssignmentId.set(assignmentId, assignment);
     const legacyHrId = legacyHrIdOf(assignment);
     if (!legacyHrId) return;
@@ -44,8 +46,8 @@ function resolveRequestedAssignments(requestedIds, assignments) {
       }
       assignment = legacyMatches[0] || null;
     }
-    if (!assignment) return { ok: false, status: 'invalid_assignment', targetId: requestedId, targets: [] };
-    const assignmentId = assignmentIdOf(assignment);
+    if (!assignment || assignment.isAvailable === false) return { ok: false, status: 'invalid_assignment', targetId: requestedId, targets: [] };
+    const assignmentId = objectPresentation.isObject(assignment) ? safeString(assignment.objectId || assignment.id) : assignmentIdOf(assignment);
     if (!assignmentId || seenAssignmentIds.has(assignmentId)) continue;
     seenAssignmentIds.add(assignmentId);
     targets.push(assignment);
@@ -66,6 +68,7 @@ function matchesRuleGrantee(assignment, rule) {
 
 function matchesMeritClause(target, clause, viewer) {
   if (!target || !clause || !viewer) return false;
+  if (objectPresentation.isObject(target)) return objectPresentation.matches(clause, target);
   if (!natureRulePolicy.matches(clause.nature_ids === undefined ? clause.natureIds : clause.nature_ids,
     target.assignment_kind || target.assignmentKind || target.assignmentNature)) return false;
   const targetIdentityId = safeString(target.identity_id || target.identityId);
@@ -125,18 +128,20 @@ function buildDesignationCandidates(assignments, clauses, viewer, lookups, selec
       ? (lookups.identitiesById.get(targetIdentityId) || '')
       : '';
     for (const assignment of rows) {
-      const assignmentId = assignmentIdOf(assignment);
-      if (!assignmentId) continue;
+      const assignmentId = objectPresentation.isObject(assignment) ? safeString(assignment.objectId || assignment.id) : assignmentIdOf(assignment);
+      if (!assignmentId || assignment.isAvailable === false) continue;
       if (!matchesMeritClause(assignment, clause, viewer)) continue;
       const legacyHrId = legacyHrIdOf(assignment);
-      if (!legacyHrId) continue;
+      if (!legacyHrId && !objectPresentation.isObject(assignment)) continue;
       const existing = candidatesByAssignment.get(assignmentId);
       if (existing) {
         if (clauseId) existing.clauseIds.push(clauseId);
         continue;
       }
       const assignmentLabel = buildAssignmentLabel(assignment, lookups);
-      const candidate = {
+      const candidate = objectPresentation.isObject(assignment) ? {
+        ...objectPresentation.project(assignment), targetObjectId: assignmentId, isSelected: selected.has(assignmentId), clauseIds: clauseId ? [clauseId] : []
+      } : {
         id: assignmentId,
         targetHrId: legacyHrId,
         targetAssignmentId: assignmentId,
@@ -166,12 +171,12 @@ function buildDesignationCandidates(assignments, clauses, viewer, lookups, selec
 
   const assignmentCountByPerson = new Map();
   candidates.forEach((candidate) => {
-    const personKey = safeString(candidate.personId || candidate.targetHrId);
+    const personKey = objectPresentation.isObject(candidate) ? 'object:' + candidate.objectId : safeString(candidate.personId || candidate.targetHrId);
     assignmentCountByPerson.set(personKey, (assignmentCountByPerson.get(personKey) || 0) + 1);
   });
   let needsAssignmentDisambiguation = false;
   const decorated = candidates.map((candidate) => {
-    const personKey = safeString(candidate.personId || candidate.targetHrId);
+    const personKey = objectPresentation.isObject(candidate) ? 'object:' + candidate.objectId : safeString(candidate.personId || candidate.targetHrId);
     if ((assignmentCountByPerson.get(personKey) || 0) < 2) return candidate;
     needsAssignmentDisambiguation = true;
     return Object.assign({}, candidate, {
@@ -211,6 +216,11 @@ function resolveDesignationAssignmentId(designation) {
 
 function buildDesignationPresentation(designation, lookups) {
   const snapshot = parseContextSnapshot(designation && designation.target_context_snapshot);
+  if (objectPresentation.isObject(snapshot) || designation.target_object_id) return {
+    ...objectPresentation.project({ ...snapshot, objectId: designation.target_object_id || snapshot.objectId }),
+    id: safeString(designation.id), targetObjectId: safeString(designation.target_object_id || snapshot.objectId),
+    clauseId: safeString(designation.clause_id || designation.permission_id), targetContextSnapshot: snapshot
+  };
   const assignmentId = resolveDesignationAssignmentId(designation);
   const hasHistoricalAssignment = Boolean(
     safeString(snapshot.assignmentId)

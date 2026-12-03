@@ -55,11 +55,14 @@ const mocks = {
   '../../../core/models/systemConfig': { async get() { return { timezone: 8 }; } },
   '../utils/pubCache': { async invalidate() {} },
   '../models/scoreActivity': {
+    async selectedForRequest() { return currentActivity; },
     async getCurrent() { return currentActivity; }
   },
   '../models/scoreTemplate': emptyModel,
   '../models/scoreQuestion': emptyModel,
   '../models/rateRule': {
+    matchesScorer(rule, participant) { return rule.id === 'rule-b' && participant.assignment_id === 'scorer-b'; },
+    async getForScorer(activityId, participant) { return this.getByKey(activityId, participant.department_id + '::' + participant.identity_id); },
     async getByKey(activityId, scorerKey) {
       assert.strictEqual(activityId, 'activity-1');
       requestedRuleKey = scorerKey;

@@ -1,0 +1,6 @@
+<view class="scoring-activity-field">
+  <view class="field-label">{{copy.activitySelect}}</view>
+  <picker class="scoring-activity-picker" range="{{activities}}" range-key="name" value="{{index}}" disabled="{{disabled || !activities.length}}" bindchange="change">
+    <view class="field-input scoring-activity-value">{{selectedName || (activities.length ? copy.chooseActivity : copy.noVisibleActivities)}}</view>
+  </picker>
+</view>

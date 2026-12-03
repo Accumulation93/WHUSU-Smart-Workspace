@@ -14,6 +14,7 @@ const mocks = {
     async getByOpenid() { return { id: 'admin-super', admin_level: 'super_admin', org_id: '' }; }
   },
   '../models/scoreActivity': {
+    async selectedForRequest(req) { return this.getById(req.body.activityId); },
     async getById(id) {
       return scenario.activity && scenario.activity.id === id ? scenario.activity : null;
     }

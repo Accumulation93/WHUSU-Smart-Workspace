@@ -1,19 +1,22 @@
 <template>
   <div class="stack result-panel">
+    <ScoringActivitySelect :activities="activityOptions" :value="activity?.id || ''" :disabled="controlsBlocked" @change="selectActivity" />
     <section class="card stack">
       <span class="section-title">{{ filters.viewMode === 'completion' || (canReadTasks && !canReadResults) ? ui.copy_9d954432df : ui.copy_1a5cfb71ab }}</span>
       <div v-if="notice.main" class="stack-tight" role="alert"><span class="notice-line">{{ notice.main }}</span><button type="button" class="btn-quiet" :disabled="loading.main || busy" @click="refresh">{{ personnel.dictionaryRetry }}</button></div>
     </section>
     <section class="card stack-tight"><strong>{{ ui.copy_35fabd21a9 }}</strong><span>{{ activity?.name || ui.copy_79b2d9fea4 }}</span></section>
     <div class="result-summary">
-      <section v-for="item in statFields" :key="item[0]" class="card stack-tight"><span class="muted">{{ item[1] }}</span><strong class="stat-value">{{ stats[item[0]] || 0 }}</strong></section>
+      <section v-for="item in statFields" :key="item[0]" class="card stack-tight"><span class="muted">{{ objectMode && item[0] === 'totalMembers' ? extension.objectTotal : objectMode && item[0] === 'scoredMembers' ? extension.objectScored : item[1] }}</span><strong class="stat-value">{{ stats[item[0]] || 0 }}</strong></section>
     </div>
     <section class="card stack">
       <strong>{{ ui.copy_fa119a1829 }}</strong>
       <div class="result-fields">
-        <label class="field"><span class="field-label">{{ ui.copy_7ee1272d5b }}</span><select class="field-input" :aria-label="ui.copy_7ee1272d5b" :value="filters.department" :disabled="controlsBlocked" @change="change('department', $event.target.value)"><option :value="all">{{ all }}</option><option v-for="row in departments" :key="row.id" :value="row.name">{{ row.name }}</option></select></label>
-        <label class="field"><span class="field-label">{{ ui.copy_c1965e0690 }}</span><select class="field-input" :aria-label="ui.copy_c1965e0690" :value="filters.identity" :disabled="controlsBlocked" @change="change('identity', $event.target.value)"><option :value="all">{{ all }}</option><option v-for="row in identities" :key="row.id" :value="row.name">{{ row.name }}</option></select></label>
-        <label class="field"><span class="field-label">{{ ui.copy_303b7a8611 }}</span><select class="field-input" :aria-label="ui.copy_303b7a8611" :value="filters.workGroup" :disabled="controlsBlocked || filters.department === all" @change="change('workGroup', $event.target.value)"><option :value="all">{{ filters.department === all ? messages.copy_5327cd39d0 : all }}</option><option v-for="row in groupOptions" :key="row.id" :value="row.name">{{ row.name }}</option></select></label>
+        <label v-if="!objectFilters" class="field"><span class="field-label">{{ ui.copy_7ee1272d5b }}</span><select class="field-input" :aria-label="ui.copy_7ee1272d5b" :value="filters.department" :disabled="controlsBlocked" @change="change('department', $event.target.value)"><option :value="all">{{ all }}</option><option v-for="row in departments" :key="row.id" :value="row.name">{{ row.name }}</option></select></label>
+        <label v-if="!objectFilters" class="field"><span class="field-label">{{ ui.copy_c1965e0690 }}</span><select class="field-input" :aria-label="ui.copy_c1965e0690" :value="filters.identity" :disabled="controlsBlocked" @change="change('identity', $event.target.value)"><option :value="all">{{ all }}</option><option v-for="row in identities" :key="row.id" :value="row.name">{{ row.name }}</option></select></label>
+        <label v-if="!objectFilters" class="field"><span class="field-label">{{ ui.copy_303b7a8611 }}</span><select class="field-input" :aria-label="ui.copy_303b7a8611" :value="filters.workGroup" :disabled="controlsBlocked || filters.department === all" @change="change('workGroup', $event.target.value)"><option :value="all">{{ filters.department === all ? messages.copy_5327cd39d0 : all }}</option><option v-for="row in groupOptions" :key="row.id" :value="row.name">{{ row.name }}</option></select></label>
+        <label v-if="objectFilters" class="field"><span class="field-label">{{ extension.objectGroup }}</span><select class="field-input" :aria-label="extension.objectGroup" :value="filters.groupName || all" :disabled="controlsBlocked" @change="change('groupName', $event.target.value)"><option :value="all">{{ all }}</option><option v-for="name in objectGroups" :key="name" :value="name">{{ name }}</option></select></label>
+        <label v-if="objectFilters" class="field"><span class="field-label">{{ extension.objectSource }}</span><select class="field-input" :aria-label="extension.objectSource" :value="filters.sourceType || all" :disabled="controlsBlocked" @change="change('sourceType', $event.target.value)"><option :value="all">{{ all }}</option><option v-for="type in objectSources" :key="type" :value="type">{{ sourceLabel(type) }}</option></select></label>
         <label class="field"><span class="field-label">{{ ui.copy_27d5123777 }}</span><select class="field-input" :aria-label="ui.copy_27d5123777" :value="filters.viewMode" :disabled="controlsBlocked" @change="change('viewMode', $event.target.value)"><option v-if="canReadResults" value="overview">{{ ui.copy_a6f7e5f124 }}</option><option v-if="canReadTasks" value="completion">{{ ui.copy_9d954432df }}</option></select></label>
       </div>
       <label class="field"><span class="field-label">{{ ui.copy_caeab5d89c }}</span><select class="field-input" :aria-label="ui.copy_caeab5d89c" :value="filters.sortMode" :disabled="controlsBlocked" @change="change('sortMode', $event.target.value)"><option v-for="item in sorts" :key="item[0]" :value="item[0]">{{ item[1] }}</option></select></label>
@@ -59,7 +62,7 @@
         <div v-if="notice.scorer" class="stack-tight" role="alert"><span class="notice-line">{{ notice.scorer }}</span><button type="button" class="btn-quiet" :disabled="loading.scorer || busy" @click="retry('scorer')">{{ personnel.dictionaryRetry }}</button></div>
         <span v-if="loading.scorer" class="muted"><AppLoading :text="copy.common.loading" /></span>
         <div class="scorer-target-head"><strong>{{ ui.copy_00ed459adb }}</strong><strong>{{ ui.copy_4727505bbd }}</strong><strong>{{ ui.copy_8aee737e64 }}</strong></div>
-        <div v-for="row in scorerRows" :key="row.targetId" role="button" class="list-row scorer-target-row result-data-row" :aria-disabled="blocked || loading.scorer || !!notice.scorer || row.status !== 'submitted' || !row.recordId" tabindex="0" @keydown.enter.self.prevent="$event.currentTarget.click()" @keydown.space.self.prevent="$event.currentTarget.click()" @click="!(blocked || loading.scorer || !!notice.scorer || row.status !== 'submitted' || !row.recordId) && (openDetail(row.recordId))"><span class="stack-tight"><span class="cell-label">{{ ui.copy_00ed459adb }}</span><strong><PersonLink :name="row.targetName" :assignment-id="row.targetAssignmentId || row.assignmentId" /></strong></span><span class="stack-tight"><span class="cell-label">{{ ui.copy_4727505bbd }}</span><span>{{ row.detailText }}</span></span><span class="stack-tight"><span class="cell-label">{{ ui.copy_8aee737e64 }}</span><span class="chip" :class="statusClass(row)">{{ row.statusText }}</span></span></div>
+        <div v-for="row in scorerRows" :key="row.targetId" role="button" class="list-row scorer-target-row result-data-row" :aria-disabled="blocked || loading.scorer || !!notice.scorer || row.status !== 'submitted' || !row.recordId" tabindex="0" @keydown.enter.self.prevent="$event.currentTarget.click()" @keydown.space.self.prevent="$event.currentTarget.click()" @click="!(blocked || loading.scorer || !!notice.scorer || row.status !== 'submitted' || !row.recordId) && (openDetail(row.recordId))"><span class="stack-tight"><span class="cell-label">{{ ui.copy_00ed459adb }}</span><strong><span v-if="objectMode">{{ row.targetName }}</span><PersonLink v-else :name="row.targetName" :assignment-id="row.targetAssignmentId || row.assignmentId" /></strong></span><span class="stack-tight"><span class="cell-label">{{ ui.copy_4727505bbd }}</span><span>{{ row.detailText }}</span></span><span class="stack-tight"><span class="cell-label">{{ ui.copy_8aee737e64 }}</span><span class="chip" :class="statusClass(row)">{{ row.statusText }}</span></span></div>
         <span v-if="!loading.scorer && !notice.scorer && !scorerRows.length" class="empty-state">{{ ui.copy_11ca2ae839 }}</span>
       </div>
     </GlassDialog>
@@ -68,7 +71,7 @@
         <div v-if="notice.detail" class="stack-tight" role="alert"><span class="notice-line">{{ notice.detail }}</span><button type="button" class="btn-quiet" :disabled="loading.detail || busy" @click="readDetail">{{ personnel.dictionaryRetry }}</button></div>
         <span v-if="loading.detail" class="muted"><AppLoading :text="copy.common.loading" /></span>
         <template v-if="detail">
-          <section class="list-row stack"><div class="result-fields"><div class="stack-tight"><span class="muted">{{ ui.copy_b9b9929aee }}</span><strong><PersonLink :name="detail.scorer.name" :assignment-id="detail.scorer.assignmentId" :person-id="detail.scorer.personId" /></strong></div><div class="stack-tight"><span class="muted">{{ ui.copy_12cd162fda }}</span><strong><PersonLink :name="detail.target.name" :assignment-id="detail.target.assignmentId" :person-id="detail.target.personId" /></strong></div></div><span class="muted">{{ formatDetailTime(detail.submittedAt, detail.submittedAtReviewStatus) }}</span><button v-if="canRevoke" type="button" class="btn btn-secondary" :disabled="blocked || loading.detail || !!notice.detail" @click="revoke">{{ ui.copy_96380cec9a }}</button><span v-if="actionNotice" class="notice-line" role="alert">{{ actionNotice }}</span></section>
+          <section class="list-row stack"><div class="result-fields"><div class="stack-tight"><span class="muted">{{ ui.copy_b9b9929aee }}</span><strong><PersonLink :name="detail.scorer.name" :assignment-id="detail.scorer.assignmentId" :person-id="detail.scorer.personId" /></strong></div><div class="stack-tight"><span class="muted">{{ objectMode ? extension.objectName : ui.copy_12cd162fda }}</span><strong><span v-if="objectMode || detail.target.targetKind === 'object'">{{ detail.target.name }}</span><PersonLink v-else :name="detail.target.name" :assignment-id="detail.target.assignmentId" :person-id="detail.target.personId" /></strong></div></div><span class="muted">{{ formatDetailTime(detail.submittedAt, detail.submittedAtReviewStatus) }}</span><button v-if="canRevoke" type="button" class="btn btn-secondary" :disabled="blocked || loading.detail || !!notice.detail" @click="revoke">{{ ui.copy_96380cec9a }}</button><span v-if="actionNotice" class="notice-line" role="alert">{{ actionNotice }}</span></section>
           <section v-for="template in detail.templates" :key="template.templateId" class="list-row stack"><strong>{{ template.templateName }}</strong><div class="row row-wrap"><span class="chip chip-blue">{{ ui.copy_4675a7e226 }} {{ template.score }}</span><span class="chip chip-sky">{{ ui.copy_30e235fb56 }} {{ template.weight }}</span><span class="chip chip-green">{{ ui.copy_01fb465b6e }} {{ template.weightedScore }}</span></div><article v-for="question in template.questions" :key="question.questionIndex" class="detail-question stack-tight"><div class="panel-head"><strong>{{ question.question }}</strong><span>{{ question.score }} / {{ question.maxValue }}</span></div><button v-if="question.scoreLabel" type="button" class="btn-quiet" :disabled="busy" :aria-expanded="question.expanded" @click="question.expanded = !question.expanded">{{ question.expanded ? ui.copy_1e28fe0260 : ui.copy_b66760c55a }}</button><span v-if="question.scoreLabel && question.expanded" class="score-label-box preserve-lines">{{ question.scoreLabel }}</span></article></section>
         </template>
       </div>
@@ -83,9 +86,11 @@
   </div>
 </template>
 <script setup>
+import ScoringActivitySelect from './ScoringActivitySelect.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import messages from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import copy from '@/locales/zh-CN/index.js';
 import GlassDialog from './GlassDialog.vue';
@@ -119,8 +124,13 @@ const canExportTasks = computed(() => hasAdminCapability(props.profile, 'scoring
 const canReadResults = computed(() => hasAdminCapability(props.profile, 'scoring.results', 'scoring.results.read'));
 const canReadTasks = computed(() => hasAdminCapability(props.profile, 'scoring.results', 'scoring.tasks.read'));
 const canRevoke = computed(() => hasAdminCapability(props.profile, 'scoring.results_revoke', 'scoring.results.revoke'));
+const objectMode = computed(() => activity.value?.targetKind === 'object');
+const objectFilters = computed(() => objectMode.value && filters.viewMode !== 'completion');
+const objectGroups = ref([]), objectSources = ref([]);
+const sourceLabel = value => extension.sourceTypes[value] || extension.customObjects;
 const statFields = [['totalMembers', ui.copy_54f375d40f], ['scoredMembers', ui.copy_4adc175789], ['recordCount', ui.copy_4b11a94d96], ['completedMembers', ui.copy_e067049fe8]];
-const sorts = [['score_desc', ui.copy_60c630a885], ['name_asc', ui.copy_99f2be3030], ['department_asc', ui.copy_d379421477], ['workGroup_asc', ui.copy_8438adbb77]];
+const allSorts = [['score_desc', ui.copy_60c630a885], ['name_asc', ui.copy_99f2be3030], ['department_asc', ui.copy_d379421477], ['workGroup_asc', ui.copy_8438adbb77]];
+const sorts = computed(() => objectFilters.value ? allSorts.slice(0, 2) : allSorts);
 const reports = [['overview', ui.copy_03f903662b], ['detail', ui.copy_8b73330188], ['completion', ui.copy_779db553f1]];
 const count = value => Math.max(0, Math.floor(Number(value) || 0));
 const rate = (submitted, expected) => Math.max(0, Math.min(100, expected ? submitted / expected * 100 : 100));
@@ -128,13 +138,13 @@ const safeSubmitted = row => count(row.expectedScorerCount) ? Math.min(count(row
 const canView = row => canReadResults.value && ['completed', 'inactive'].includes(row.status) && !!row.recordId;
 const statusClass = row => ['completed', 'submitted'].includes(row.status) ? 'chip-green' : row.status === 'inactive' ? 'chip-sky' : 'chip-orange';
 const groupOptions = computed(() => { const dep = departments.value.find(row => row.name === filters.department); return groups.value.filter(row => row.departmentId === dep?.id || row.departmentName === filters.department); });
-const sortedRows = computed(() => rows.value.filter(row => ['department', 'identity', 'workGroup'].every(key => filters[key] === all || (row[key] || '') === filters[key])).slice().sort((a, b) => {
+const sortedRows = computed(() => rows.value.filter(row => (objectFilters.value ? ['groupName', 'sourceType'] : ['department', 'identity', 'workGroup']).every(key => !filters[key] || filters[key] === all || (row[key] || '') === filters[key])).slice().sort((a, b) => {
   if (filters.sortMode === 'score_desc') return (Number(b.finalScore) || 0) - (Number(a.finalScore) || 0);
   const key = { name_asc: 'name', department_asc: 'department', workGroup_asc: 'workGroup' }[filters.sortMode] || 'name';
   return String(a[key] || '').localeCompare(String(b[key] || ''), 'zh-CN') || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
 }));
 const sortedBoards = computed(() => boards.value.slice().sort((a, b) => rate(b.completedCount, b.memberCount) - rate(a.completedCount, a.memberCount) || String(a.groupName).localeCompare(String(b.groupName), 'zh-CN')));
-function payload(dataType, extra = {}, withFilters = true) { return { activityId: activity.value.id, timezone: getSystemTimezoneConfig().offset, dataType, ...(withFilters ? { filters: { department: filters.department, identity: filters.identity, workGroup: filters.workGroup } } : {}), ...extra }; }
+function payload(dataType, extra = {}, withFilters = true) { return { activityId: activity.value.id, timezone: getSystemTimezoneConfig().offset, dataType, ...(withFilters ? { filters: objectMode.value && dataType !== 'completion' && extra.reportType !== 'completion' ? { groupName: filters.groupName || all, sourceType: filters.sourceType || all } : { department: filters.department, identity: filters.identity, workGroup: filters.workGroup } } : {}), ...extra }; }
 async function request(name, data) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30000);
@@ -156,14 +166,17 @@ function closeDetail() { if (busy.value) return; clearChannel('detail'); recordI
 function closeScorer() { if (busy.value) return; closeDetail(); clearChannel('scorer'); state.scorer = null; scorerRows.value = []; }
 function closeTarget() { if (busy.value) return; closeDetail(); clearChannel('target'); state.target = null; targetRows.value = []; }
 function closeDepartment() { if (busy.value) return; closeScorer(); clearChannel('department'); state.department = ''; departmentRows.value = []; }
+const activityOptions = ref([]);
+async function selectActivity(id){if(controlsBlocked.value || id===activity.value?.id)return;closeTarget();closeDepartment();state.activityId=id;rows.value=[];boards.value=[];stats.value={};objectGroups.value=[];objectSources.value=[];Object.assign(filters,{department:all,identity:all,workGroup:all,groupName:all,sourceType:all,sortMode:'score_desc'});await refresh();}
 async function initialize() {
   const id = ++seq.main, expected = scope(); loading.main = true;
   try {
     const results = await Promise.all(props.profile?.authorizationAccess?.mode === 'enforced'
-      ? [request('getCurrentScoreActivity', {}), { departments: [] }, { identities: [] }, { workGroups: [] }]
-      : ['getCurrentScoreActivity', 'listDepartments', 'listIdentities', 'listWorkGroups'].map(name => request(name, {})));
+      ? [request('listAccessibleScoreActivities', {purpose:canReadResults.value?'results':'tasks'}), { departments: [] }, { identities: [] }, { workGroups: [] }]
+      : [request('listAccessibleScoreActivities',{purpose:canReadResults.value?'results':'tasks'}),...['listDepartments','listIdentities','listWorkGroups'].map(name=>request(name,{}))]);
     if (disposed || id !== seq.main || expected !== scope()) return false;
-    const [current, dep, identity, group] = results;
+    const [directory, dep, identity, group] = results;
+    activityOptions.value=array(directory.list);const current={activity:directory.list.find(row=>row.id===state.activityId) || directory.list.find(row=>row.isCurrent) || directory.list[0] || null};
     const nextDepartments = array(dep.departments), nextIdentities = array(identity.identities), nextGroups = array(group.workGroups);
     if (current.activity !== null && (!current.activity?.id || !current.activity.name)) throw new Error();
     if (state.activityId && state.activityId !== current.activity?.id) { state.target = null; state.department = ''; state.scorer = null; rows.value = []; boards.value = []; stats.value = {}; targetRows.value = []; departmentRows.value = []; scorerRows.value = []; recordId.value = ''; detail.value = null; for (const channel of ['target', 'department', 'scorer', 'detail']) clearChannel(channel); }
@@ -183,6 +196,7 @@ async function readMain(nocache = false) {
     if (!result.stats || typeof result.stats !== 'object') throw new Error();
     if (filters.viewMode === 'overview') rows.value = next.map(row => ({ ...row, finalScore: Number(row.finalScore) || 0 })); else boards.value = next;
     stats.value = result.stats;
+    if (objectMode.value) { objectGroups.value = result.filterOptions?.objectGroups || Array.from(new Set(next.map(row => row.groupName).filter(Boolean))); objectSources.value = result.filterOptions?.sourceTypes || Array.from(new Set(next.map(row => row.sourceType || 'custom'))); }
     if (props.profile?.authorizationAccess?.mode === 'enforced') {
       const sources = [...(result.overviewRows || []), ...(result.scorerCompletionRows || [])];
       const values = key => Array.from(new Set(sources.map(row => row[key]).filter(Boolean)));
@@ -203,7 +217,7 @@ async function readDepartment() {
 }
 async function readScorer() {
   if (!canReadTasks.value || !state.scorer || !activity.value) return true;
-  return read('scorer', payload('scorerTargets', { scorerKey: state.scorer.scorerKey }, false), result => { scorerRows.value = array(result.scorerTargetRows).map(row => ({ ...row, detailText: row.targetHistoricalAssignmentUnavailable ? messages.historicalAssignmentUnavailable : [row.targetDepartment, row.targetIdentityCategory || row.targetIdentity, row.targetWorkGroup].filter(Boolean).join(' / ') || messages.copy_2b4df49497 })); });
+  return read('scorer', payload('scorerTargets', { scorerKey: state.scorer.scorerKey }, false), result => { scorerRows.value = array(result.scorerTargetRows).map(row => ({ ...row, detailText: objectMode.value ? [row.targetGroupName || row.groupName || extension.noGroup, sourceLabel(row.targetSourceType || row.sourceType)].join(' / ') : row.targetHistoricalAssignmentUnavailable ? messages.historicalAssignmentUnavailable : [row.targetDepartment, row.targetIdentityCategory || row.targetIdentity, row.targetWorkGroup].filter(Boolean).join(' / ') || messages.copy_2b4df49497 })); });
 }
 async function readDetail() {
   if (!canReadResults.value || !recordId.value || !activity.value) return false;
