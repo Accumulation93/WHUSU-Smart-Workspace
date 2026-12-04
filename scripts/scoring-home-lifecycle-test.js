@@ -53,6 +53,9 @@ require.cache[apiPath] = {
     formatAuditTime(value) { return value; },
     callFunction(options) {
       calls.push(options.name);
+      if (options.name === 'listAccessibleScoreActivities') {
+        return respond(options, { status: 'success', list: [{ id: 'activity-1', name: '年度考核', isCurrent: true, isPaused: false, targetKind: 'person' }] });
+      }
       if (options.name === 'getRateTargets') {
         if (pendingTargets) {
           pendingTargets.options = options;
@@ -170,6 +173,7 @@ function createPage() {
 async function flush() {
   await Promise.resolve();
   await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
 }
 
 async function checkBatchWorkStopsOffPage() {
@@ -222,15 +226,18 @@ async function checkBatchWorkStopsOffPage() {
   assert.equal(page.data.targetList.length, 1, '首次进入应加载被评分人');
   assert.equal(page.data.hasViewPerm, true, '首次权限加载后应显示结果公示');
   assert.equal(page.data.hasMeritPerm, true, '首次权限加载后应显示评优名单');
-  const firstActivityCalls = calls.filter((name) => name === 'getCurrentScoreActivity').length;
+  const firstActivityCalls = calls.filter((name) => name === 'listAccessibleScoreActivities').length;
+  assert.equal(firstActivityCalls, 1, '首次进入应读取可见活动目录');
   const firstPublicationCalls = calls.filter((name) => name === 'getPublicResults').length;
 
   pendingTargets = {};
   page.onShow();
   assert.equal(page.data.targetList.length, 1, '从评分页返回时必须保留已有名单');
   assert.equal(page.data.targetsLoading, false, '返回后后台刷新不得用加载态遮住已有名单');
-  assert.equal(calls.filter((name) => name === 'getCurrentScoreActivity').length, firstActivityCalls,
-    '同一岗位返回时不得重复加载活动');
+  await flush();
+  assert.equal(calls.filter((name) => name === 'listAccessibleScoreActivities').length, firstActivityCalls + 1,
+    '返回时应重新核对可见活动，但保留原活动选择');
+  assert.equal(page.data.currentActivity.id, 'activity-1');
   assert.equal(calls.filter((name) => name === 'getPublicResults').length, firstPublicationCalls,
     '停留在评分页签时不得触发公示重算');
 

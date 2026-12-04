@@ -725,7 +725,8 @@ Page({
       });
       if (activity) {
         this.fetchRateTargets('user', { preserveExisting: !changed && options.preserveExisting });
-        this.checkPublication();
+        if (changed || !this._publicationLoaded || this._refreshPublicationOnShow
+          || ['results', 'meritList'].includes(this.data.activeTab)) this.checkPublication();
       } else {
         this.setData({ targetList: [], targetGroups: [], targetsLoading: false, targetsEmptyText: scoringExtension.noVisibleActivities, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
         this.rebuildUserTabs(true);
