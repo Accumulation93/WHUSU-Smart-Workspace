@@ -32,7 +32,8 @@ async function run() {
     const migration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261031160000_unified_authorization.sql'), 'utf8');
     await admin.query(migration);
     await admin.query(migration);
-    for (const file of ['20261101023000_organization_config_copy.sql', '20261124130000_merge_duplicate_authorization_roles.sql']) {
+    for (const file of ['20261101023000_organization_config_copy.sql', '20261124130000_merge_duplicate_authorization_roles.sql',
+      '20261202220000_scoring_activity_objects.sql', '20261202221000_scoring_object_rules.sql', '20261202222000_scoring_object_publications.sql']) {
       await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy', file), 'utf8'));
     }
     const descriptionMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261110190000_assignment_nature_description.sql'), 'utf8');

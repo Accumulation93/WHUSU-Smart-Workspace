@@ -29,6 +29,7 @@ async function main() {
     const [versionTable, versionTriggers] = versionsMigration.split('DELIMITER $$');
     await admin.query(versionTable);
     for (const sql of versionTriggers.split('DELIMITER ;')[0].split('$$').map(value=>value.trim()).filter(Boolean)) await admin.query(sql);
+    await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261202220000_scoring_activity_objects.sql'), 'utf8'));
     const migration = fs.readFileSync(path.join(__dirname,'../db/deploy/20261019200000_notification_person_dismissals.sql'),'utf8');
     await admin.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261019210000_unified_calendar.sql'),'utf8'));
     // 按迁移的客户端分隔符逐段执行，触发器正文保持完整。

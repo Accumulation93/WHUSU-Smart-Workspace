@@ -51,7 +51,9 @@ async function run() {
       Buffer.from('\n'),
       fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261122170000_authorization_grant_sources.sql')),
       Buffer.from('\n'),
-      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261124131000_bind_member_relationship_permissions_to_roles.sql'))
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261124131000_bind_member_relationship_permissions_to_roles.sql')),
+      Buffer.from('\n'),
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261202220000_scoring_activity_objects.sql'))
     ]);
     for (let index = 0; index < 2; index += 1) {
       const applied = spawnSync(process.env.MYSQL_BIN || 'mysql', ['--protocol=TCP', '--host=' + adminOptions.host,

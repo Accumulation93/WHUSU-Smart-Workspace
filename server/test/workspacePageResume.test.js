@@ -12,10 +12,19 @@ function loadPage(relative, dependencies) {
   const localRequire = createRequire(filename);
   let definition;
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
-    Page(value) { definition = value; },
+    Page(value) {
+      const behaviors = (value.behaviors || []).filter(Boolean);
+      definition = Object.assign({}, ...behaviors.map(item => item.methods || {}), value,
+        { data: Object.assign({}, ...behaviors.map(item => item.data || {}), value.data) });
+    },
     require(name) {
       const basename = name.split('/').at(-1);
       if (dependencies[basename]) return dependencies[basename];
+      if (basename === 'dialogKeyboard') {
+        const behaviorModule = { exports: {} };
+        vm.runInNewContext(fs.readFileSync(localRequire.resolve(name), 'utf8'), { module: behaviorModule, wx: {} });
+        return behaviorModule.exports;
+      }
       if (name.includes('/locales/') || ['authorizationEntryView', 'messageFactsView'].includes(basename)) return localRequire(name);
       return {};
     }

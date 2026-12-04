@@ -16,8 +16,17 @@ function pageForHttp(post, organizationId, requests) {
     return post(name, data, organizationId);
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
-    Page(value) { definition = value; }, wx: { pageScrollTo() {} },
+    Page(value) {
+      const behaviors = value.behaviors || [];
+      definition = Object.assign({}, ...behaviors.map(item => item.methods || {}), value,
+        { data: Object.assign({}, ...behaviors.map(item => item.data || {}), value.data) });
+    }, wx: { pageScrollTo() {} },
     require(name) {
+      if (name.endsWith('/utils/dialogKeyboard')) {
+        const behaviorModule = { exports: {} };
+        vm.runInNewContext(fs.readFileSync(localRequire.resolve(name), 'utf8'), { module: behaviorModule, wx: {} });
+        return behaviorModule.exports;
+      }
       if (name.endsWith('/utils/api')) return {
         callFunction: api, showShortToast() {}, getErrorText: error => error.message,
         createResultError: result => Object.assign(new Error(result.status), { code: result.status }),
@@ -63,12 +72,15 @@ module.exports = async function organizationCopyPageHttp(post, admin) {
   source.toggleItem(event({ key: 'hr.departments:ui-copy-department' }));
   source.toggleItem(event({ key: 'hr.workGroups:ui-copy-group' }));
   source.startShare(event({}));
+  assert.equal(source.data.sharing, true);
+  source.openOrganizations();
   source.toggleOrganization(event({ id: 'b' }));
   source.toggleOrganization(event({ id: 'c' }));
-  source.share();
-  assert(source.data.confirmation);
+  source.confirmOrganizations();
+  assert.equal(source.data.organizationPicker, false);
+  assert.equal(source.data.selectedOrganizations.length, 2);
   assert.equal(requests.filter(row => row.name === 'shareOrganizationConfigurationBatch').length, 0);
-  await source.confirm();
+  await source.share();
   assert.equal(source.data.tab, 'outgoing', source.data.notice);
   const shares = requests.filter(row => row.name === 'shareOrganizationConfigurationBatch');
   assert.equal(shares.length, 1);
