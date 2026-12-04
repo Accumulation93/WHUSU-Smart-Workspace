@@ -317,6 +317,38 @@
       },
       {
         "type": "file",
+        "value": "components/scoring-activity-select/scoring-activity-select.js"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-activity-select/scoring-activity-select.json"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-activity-select/scoring-activity-select.wxml"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-activity-select/scoring-activity-select.wxss"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-object-picker/scoring-object-picker.js"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-object-picker/scoring-object-picker.json"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-object-picker/scoring-object-picker.wxml"
+      },
+      {
+        "type": "file",
+        "value": "components/scoring-object-picker/scoring-object-picker.wxss"
+      },
+      {
+        "type": "file",
         "value": "locales/runtime.js"
       },
       {
@@ -545,6 +577,10 @@
       },
       {
         "type": "file",
+        "value": "locales/zh-CN/scoringExtension.js"
+      },
+      {
+        "type": "file",
         "value": "locales/zh-CN/signingEvidence.js"
       },
       {
@@ -582,6 +618,22 @@
       {
         "type": "file",
         "value": "subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/activityPanel/activityPanel.js"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/activityPanel/activityPanel.json"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/activityPanel/activityPanel.wxml"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/activityPanel/activityPanel.wxss"
       },
       {
         "type": "file",
@@ -930,6 +982,10 @@
       {
         "type": "file",
         "value": "utils/personLinks.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/scoringLocation.js"
       },
       {
         "type": "file",
