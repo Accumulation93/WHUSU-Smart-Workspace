@@ -6,7 +6,7 @@
       <label class="field"><span class="field-label">{{ ui.copy_a8f6e57e29 }}</span><input v-model="form.name" class="field-input" :placeholder="ui.copy_83a484a00c" :disabled="blocked" /></label>
       <label class="field"><span class="field-label">{{ ui.copy_512d095db5 }}</span><textarea v-model="form.description" class="field-input" :placeholder="ui.copy_26488e08c1" :disabled="blocked" /></label>
       <span class="list-row-title">{{ ui.copy_2dec661391 }}</span>
-      <p v-if="!form.questions.length" class="muted">{{ ui.copy_5e053dd2d0 }}</p>
+      <p v-if="!form.questions.length" class="empty-state">{{ ui.copy_5e053dd2d0 }}</p>
       <div ref="pane" class="question-pane stack">
         <article v-for="(question,index) in form.questions" :key="question.key" class="list-row question-card" :data-question-key="question.key" :class="{'question-dragging':drag.state.source === index,'question-target':drag.state.active && drag.state.target === index}">
           <div class="question-head">
@@ -29,16 +29,16 @@
       <div class="template-actions"><button type="button" class="btn btn-secondary" :disabled="blocked" @click="add">{{ ui.copy_9d31093860 }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="fileInput.click()">{{ ui.copy_47f9d64667 }}</button><button type="button" class="btn btn-secondary" :disabled="blocked || !form.questions.length" @click="startExport">{{ ui.copy_37b2d47dd4 }}</button><button type="submit" class="btn btn-primary" :disabled="blocked || drag.state.active"><AppLoading v-if="busy" compact />{{ ui.copy_7e4100d002 }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="reset">{{ ui.copy_6888d59833 }}</button></div>
       <FileInput ref="fileInput" hidden class="file-input"  accept=".csv,.xlsx" @change="importFile" />
     </form>
-    <section class="card stack"><span class="section-title">{{ ui.copy_c0ad13da27 }}</span><p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p><div class="list"><article v-for="row in rows" :key="row.id" class="list-row question-card"><strong>{{ row.name }}</strong><span v-if="row.description" class="muted break-all">{{ row.description }}</span><span class="muted">{{ ui.copy_5b54c6c107 }}{{ row.questionCount }}</span><div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" v-if="canCreateRecord" @click="act(row,'duplicate')">{{ ui.copy_fbf1856932 }}</button><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="act(row,'delete')">{{ ui.copy_acc985cabc }}</button></div></article></div></section>
+    <section class="card stack"><span class="section-title">{{ ui.copy_c0ad13da27 }}</span><p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p><div class="list"><article v-for="row in rows" :key="row.id" class="list-row question-card"><strong>{{ row.name }}</strong><span v-if="row.description" class="muted break-all">{{ row.description }}</span><span class="chip chip-blue">{{ ui.copy_5b54c6c107 }}{{ row.questionCount }}</span><div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" v-if="canCreateRecord" @click="act(row,'duplicate')">{{ ui.copy_fbf1856932 }}</button><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="act(row,'delete')">{{ ui.copy_acc985cabc }}</button></div></article></div></section>
     <GlassDialog v-if="sheets.length" :title="sourceName" @close="sheets=[]"><div class="stack"><button v-for="(sheet,index) in sheets" :key="index" type="button" class="selection-option-card" @click="chooseSheet(sheet)">{{ sheet.name }}</button></div></GlassDialog>
     <GlassDialog v-if="table" :title="ui.copy_0601453416" @close="table=null">
-      <div class="stack"><p>{{ ui.copy_03cf7db777 }}</p>
+      <div class="stack"><ScoringGuidance>{{ ui.copy_03cf7db777 }}</ScoringGuidance>
         <article v-for="(header,index) in table.headers" :key="index" class="list-row question-card mapping-row">
           <strong>{{ header }}</strong><span class="muted">{{ ui.copy_51996ace76 }} · {{ questionFields.find(field=>field.key === mapping[index])?.label || '—' }}</span>
           <button type="button" class="question-preview" :aria-label="ui.copy_84c222ed0d" @click="sample=sampleFor(index)">{{ ui.copy_7efbce059c }} · {{ sampleFor(index) || '—' }}</button>
           <label class="field"><span class="field-label">{{ ui.mappingQuestionField }} · {{ header }}</span><select v-model="mapping[index]" class="field-input" :aria-label="ui.mappingQuestionField + ' · ' + header"><option value="">{{ messages.copy_26eba7c49d }}</option><option v-for="field in questionFields" :key="field.key" :value="field.key">{{ field.label }}</option></select></label>
         </article>
-        <div class="row"><span>{{ ui.copy_c1f37f0512 }}</span><UiSwitch :checked="replaceMode" :label="ui.copy_c1f37f0512" @change="replaceMode = $event.target.checked" /></div><span class="muted">{{ ui.copy_6b529b32de }}</span><p v-if="importNotice" role="alert">{{ importNotice }}</p>
+        <div class="row"><span>{{ ui.copy_c1f37f0512 }}</span><UiSwitch :checked="replaceMode" :label="ui.copy_c1f37f0512" @change="replaceMode = $event.target.checked" /></div><ScoringGuidance>{{ ui.copy_6b529b32de }}</ScoringGuidance><p v-if="importNotice" role="alert">{{ importNotice }}</p>
       </div>
       <template #footer><div class="template-actions"><button type="button" class="btn btn-secondary" @click="table=null">{{ ui.copy_06dbb49961 }}</button><button type="button" class="btn btn-primary" @click="confirmImport">{{ ui.copy_b35531a5fd }}</button></div></template>
     </GlassDialog>
@@ -48,6 +48,7 @@
   </div>
 </template>
 <script setup>
+import ScoringGuidance from './ScoringGuidance.vue';
 import FileInput from '@/components/FileInput.vue';
 import { useAdminCapability } from '@/runtime/adminCapabilities.js';
 const canDeleteRecord = useAdminCapability('scoring.templates.delete', 'scoring.templates.delete');

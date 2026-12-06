@@ -1,0 +1,40 @@
+/* 评分说明有独立边界，不参与点击反馈，也不改变相邻字段布局。 */
+.scoring-guidance {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 12rpx 0;
+  padding: 16rpx 20rpx;
+  border: 1px solid rgba(147, 197, 253, 0.48);
+  border-radius: var(--ui-field-radius);
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.94), rgba(248, 251, 255, 0.9));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  color: #1e293b;
+  font-size: var(--ui-type-meta);
+  line-height: 1.65;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.scoring-guidance-row {
+  display: grid;
+  grid-template-columns: minmax(72px, 1fr) minmax(0, 3fr);
+  gap: 12rpx;
+  align-items: start;
+}
+
+.scoring-guidance-row + .scoring-guidance-row {
+  margin-top: 12rpx;
+  padding-top: 12rpx;
+  border-top: 1px solid rgba(147, 197, 253, 0.3);
+}
+
+.scoring-guidance-label { color: #2563eb; font-weight: 600; }
+.scoring-guidance-value { min-width: 0; }
+
+@media (min-width: 520px) {
+  .scoring-guidance { margin: 8px 0; padding: 10px 12px; }
+  .scoring-guidance-row { gap: 10px; }
+  .scoring-guidance-row + .scoring-guidance-row { margin-top: 8px; padding-top: 8px; }
+}

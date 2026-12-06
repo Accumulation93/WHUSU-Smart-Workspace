@@ -7,6 +7,7 @@ import personnel from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 import authorizationCopy from '../../src/locales/zh-CN/shared/authorization.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import responseMessages from '../../src/locales/zh-CN/shared/responseMessages.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 
 async function setup(page) {
   await mockApi(page, { activeContextId: 'ctx-admin' });
@@ -14,6 +15,41 @@ async function setup(page) {
     status: 'success', organizationId: 'org-1', adminLevel: 'admin', permissions: { 'scoring.activities': true, 'scoring.activities.delete': true, 'scoring.templates': true }
   } }));
 }
+
+test('activity guidance separates visibility from scoring rights and follows conditional settings', async ({ page }, testInfo) => {
+  await setup(page);
+  await page.route('**/api/listScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.goto('/web/admin?subApp=scoring');
+  const modeHelp = page.locator('.scoring-guidance').filter({ hasText: ui.copy_9c8b8eb1de });
+  await expect(modeHelp).toBeVisible();
+  const relationTable = page.locator('.scoring-guidance--table');
+  await expect(relationTable.locator('.scoring-guidance-row')).toHaveCount(3);
+  for (const key of ['activity', 'scoring', 'results']) {
+    await expect(relationTable).toContainText(extension.visibilityRules[key]);
+    await expect(relationTable).toContainText(extension.visibilityRules[key + 'Value']);
+  }
+  await expect(page.getByText(extension.visibilityHelp, { exact: true })).toHaveCount(0);
+  await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('specified');
+  await expect(page.locator('.scoring-guidance--warning')).toHaveText(extension.visibilityNobodyHelp);
+  await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('all');
+  await expect(page.locator('.scoring-guidance--warning')).toHaveCount(0);
+  await page.getByRole('switch', { name: extension.location.enabled }).check();
+  await expect(page.locator('.scoring-guidance').filter({ hasText: extension.location.centerHelp })).toBeVisible();
+  for (const help of await page.locator('.scoring-guidance').all()) {
+    const layout = await help.evaluate(element => {
+      const style = getComputedStyle(element);
+      return { border: parseFloat(style.borderLeftWidth), padding: parseFloat(style.paddingLeft), overflow: element.scrollWidth > element.clientWidth };
+    });
+    expect(layout.border).toBeGreaterThan(0);
+    expect(layout.padding).toBeGreaterThanOrEqual(8);
+    expect(layout.overflow).toBe(false);
+  }
+  await modeHelp.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: '../tmp/scoring-guidance-' + testInfo.project.name + '.png', fullPage: true });
+  await page.getByRole('combobox', { name: extension.targetKind, exact: true }).selectOption('object');
+  await expect(modeHelp).toHaveCount(0);
+  await expect(page.locator('.scoring-guidance').filter({ hasText: extension.objectDraftHelp })).toBeVisible();
+});
 
 test('activity editing reveals the form before a slow visibility summary finishes',async({page})=>{
  await setup(page);

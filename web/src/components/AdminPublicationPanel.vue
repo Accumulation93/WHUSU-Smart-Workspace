@@ -6,7 +6,7 @@
       <AppLoading v-if="loading || busy" /><p v-if="notice" role="alert">{{ notice }}</p><button v-if="notice" class="btn-quiet" :disabled="busy || loading" @click="load">{{ copy.common.retry }}</button>
       <p v-if="publicationLoadFailed" role="alert">{{ messages.publicationLoadFailed }}</p><button v-if="publicationLoadFailed" class="btn-quiet" :disabled="busy || loading" @click="loadPublication">{{ messages.publicationRetry }}</button>
       <label v-if="activityId && !exportOnly" class="row"><input v-model="published" type="checkbox" :disabled="busy || loading || publicationLoadFailed || !(publication?.id ? canUpdate : canCreate)" />{{ ui.copy_e5c0e22c49 }}</label>
-      <p v-if="activityId && !exportOnly && !objectMode" class="muted">{{ ui.publicationOpenHelp }}</p>
+      <ScoringGuidance v-if="activityId && !exportOnly && !objectMode">{{ ui.publicationOpenHelp }}</ScoringGuidance>
       <button v-if="activityId && (publication?.id ? canUpdate : canCreate)" class="btn btn-primary" :disabled="busy || loading || publicationLoadFailed" @click="savePublication">{{ ui.copy_a7cce01d43 }}</button>
     </section>
     <section v-if="exportOnly && canExport" class="card stack">
@@ -15,20 +15,20 @@
     <template v-if="publication?.id">
       <section v-for="kind in kinds" :key="kind.key" class="card stack">
         <div class="panel-head"><strong class="section-title">{{ kind.label }}</strong><div v-if="canUpdate && !publicationLoadFailed && !loading" class="card-actions"><button class="btn-quiet" :disabled="busy" @click="edit(kind.key)">{{ kind.key === 'view' ? ui.newResultViewRule : ui.newMeritDesignationRule }}</button><button class="btn-quiet" :disabled="busy" @click="generate(kind.key)">{{ kind.key === 'view' ? ui.generateViewRules : ui.generateMeritRules }}</button></div></div>
-        <p v-if="!objectMode && canUpdate && !publicationLoadFailed && !loading" class="muted">{{ kind.key === 'view' ? ui.generateViewRulesHelp : ui.generateMeritRulesHelp }}</p>
+        <ScoringGuidance v-if="!objectMode && canUpdate && !publicationLoadFailed && !loading">{{ kind.key === 'view' ? ui.generateViewRulesHelp : ui.generateMeritRulesHelp }}</ScoringGuidance>
         <div v-if="!publicationLoadFailed && !loading && (canDelete || canUpdate) && rules[kind.key].length" class="card-actions"><button class="btn-quiet" :disabled="busy" @click="toggleAll(kind.key)">{{ selected[kind.key].length === rules[kind.key].length ? ui.copy_961862242a : ui.copy_00c8a8f256 }}</button><button v-if="canDelete" class="btn-quiet btn-quiet-danger" :disabled="busy || !selected[kind.key].length" @click="remove(kind.key,selected[kind.key])">{{ ui.copy_acc985cabc }} · {{ selected[kind.key].length }}</button><button v-if="canUpdate && form?.kind===kind.key" class="btn-quiet" :disabled="busy || !selected[kind.key].length || !form.clauses.length" @click="batchApply">{{ kind.key === 'view' ? ui.applySelectedViewRules : ui.applySelectedMeritRules }}</button></div>
         <article v-for="rule in rules[kind.key]" :key="rule.id" class="list-row stack">
-          <span class="muted">{{ natureLabel(rule.natureIds) }}</span>
+          <span class="chip chip-blue">{{ natureLabel(rule.natureIds) }}</span>
           <label class="row"><input v-if="canDelete || canUpdate" v-model="selected[kind.key]" type="checkbox" :value="rule.id" :disabled="busy || loading || publicationLoadFailed" /><strong>{{ rule.granteeDepartment }} · {{ rule.granteeIdentity }}</strong></label>
           <details v-for="clause in rule.clauses" :key="clause.id">
             <summary>{{ scopeLabel(clause.scopeType, kind.key) }}<template v-if="clause.targetIdentity && (kind.key === 'merit' || identityScopes.includes(clause.scopeType))"> · {{ clause.targetIdentity }}</template></summary>
             <div class="stack-tight">
-              <span v-if="!objectMode" class="muted">{{ natureLabel(clause.natureIds) }}</span><div v-else class="row row-wrap"><span v-for="item in targetRows(clause)" :key="item.id" class="chip chip-blue">{{ item.name }}</span></div>
-              <span v-if="kind.key === 'view' && relativeViewScopes.includes(clause.scopeType)" class="muted">{{ ui.resultScopeReferenceHelp }}</span>
-              <span v-if="kind.key === 'view' && sameWorkGroupScopes.includes(clause.scopeType)" class="muted">{{ ui.sameWorkGroupScopeHelp }}</span>
-              <span v-if="kind.key === 'view'">{{ clause.displayMode === 'grade' ? ui.copy_23eefbcaad : ui.copy_8a8b68c027 }}</span>
-              <span v-for="(band,index) in clause.gradeBands || []" :key="index">{{ band.gradeName }} · {{ band.minScore }}–{{ band.maxScore }}</span>
-              <span v-if="kind.key === 'merit'">{{ ui.copy_f1dc48a65c }} · {{ clause.quotaLimit }}</span>
+              <span v-if="!objectMode" class="chip chip-blue">{{ natureLabel(clause.natureIds) }}</span><div v-else class="row row-wrap"><span v-for="item in targetRows(clause)" :key="item.id" class="chip chip-blue">{{ item.name }}</span></div>
+              <ScoringGuidance v-if="kind.key === 'view' && relativeViewScopes.includes(clause.scopeType)">{{ ui.resultScopeReferenceHelp }}</ScoringGuidance>
+              <ScoringGuidance v-if="kind.key === 'view' && sameWorkGroupScopes.includes(clause.scopeType)">{{ ui.sameWorkGroupScopeHelp }}</ScoringGuidance>
+              <span v-if="kind.key === 'view'" class="chip chip-blue">{{ clause.displayMode === 'grade' ? ui.copy_23eefbcaad : ui.copy_8a8b68c027 }}</span>
+              <span v-for="(band,index) in clause.gradeBands || []" :key="index" class="chip chip-sky">{{ band.gradeName }} · {{ band.minScore }}–{{ band.maxScore }}</span>
+              <span v-if="kind.key === 'merit'" class="chip chip-blue">{{ ui.copy_f1dc48a65c }} · {{ clause.quotaLimit }}</span>
               <button v-if="kind.key === 'merit' && canUpdate" class="btn-quiet" :disabled="busy || loading || publicationLoadFailed" @click="openDesignations(rule,clause)">{{ objectMode ? extension.objectAwardList : ui.copy_74b0241999 }}</button>
               <span v-for="person in designations.filter(item=>item.clauseId === clause.id)" :key="person.id" class="chip">{{ person.name || person.targetName }}<template v-if="!objectMode"> · {{ person.assignmentLabel }}</template><template v-else> · {{ person.groupName || extension.noGroup }}</template></span>
             </div>
@@ -40,17 +40,17 @@
     </template>
     <form v-if="form" ref="editor" class="card stack" @submit.prevent="saveRule">
       <strong>{{ kinds.find(kind=>kind.key===form.kind).label }}</strong>
-      <p v-if="form.legacyNatureScope" class="muted">{{ natureCopy.legacyScopeHelp }}</p>
+      <ScoringGuidance v-if="form.legacyNatureScope">{{ natureCopy.legacyScopeHelp }}</ScoringGuidance>
       <div class="field"><span class="field-label">{{ form.kind === 'view' ? natureCopy.resultViewerNatures : natureCopy.meritDesignatorNatures }}</span><div class="chip-group"><button v-for="item in natures" :key="item.id" type="button" class="chip" :class="{'is-active':form.natureIds.includes(item.id)}" :aria-pressed="form.natureIds.includes(item.id)" :disabled="busy" @click="toggleNature(form,item.id,false)">{{ item.name }}</button></div></div>
       <label class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultViewerDepartments : ui.meritDesignatorDepartments }}</span><select v-model="form.granteeDepartmentId" required class="field-input" :disabled="busy"><option value="">—</option><option v-for="item in departments" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
       <label class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultViewerIdentity : ui.meritDesignatorIdentity }}</span><select v-model="form.granteeIdentityId" required class="field-input" :disabled="busy || !form.natureIds.length"><option value="">{{ natureCopy.selectIdentity }}</option><option v-for="item in applicableIdentities(form.natureIds)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-      <p v-if="!objectMode && form.kind === 'merit'" class="muted">{{ ui.meritScopeHelp }}</p>
+      <ScoringGuidance v-if="!objectMode && form.kind === 'merit'">{{ ui.meritScopeHelp }}</ScoringGuidance>
       <article v-for="(clause,index) in form.clauses" :key="index" class="list-row stack">
-        <p v-if="!objectMode && clause.legacyNatureScope" class="muted">{{ natureCopy.legacyScopeHelp }}</p>
+        <ScoringGuidance v-if="!objectMode && clause.legacyNatureScope">{{ natureCopy.legacyScopeHelp }}</ScoringGuidance>
         <div v-if="!objectMode" class="field"><span class="field-label">{{ form.kind === 'view' ? natureCopy.resultTargetNatures : natureCopy.meritTargetNatures }}</span><div class="chip-group"><button v-for="item in natures" :key="item.id" type="button" class="chip" :class="{'is-active':clause.natureIds.includes(item.id)}" :aria-pressed="clause.natureIds.includes(item.id)" :disabled="busy" @click="toggleNature(clause,item.id,true)">{{ item.name }}</button></div></div>
         <label class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultViewScopeTitle : ui.meritTargetScopeTitle }}</span><select v-model="clause.scopeType" class="field-input" :disabled="busy"><option v-for="scope in clauseScopes(form.kind, clause.scopeType)" :key="scope.value" :value="scope.value">{{ scope.label }}</option></select></label>
-        <p v-if="!objectMode && form.kind === 'view'" class="muted">{{ ui.resultScopeReferenceHelp }}</p>
-        <p v-if="form.kind === 'view' && sameWorkGroupScopes.includes(clause.scopeType)" class="muted">{{ ui.sameWorkGroupScopeHelp }}</p>
+        <ScoringGuidance v-if="!objectMode && form.kind === 'view'">{{ ui.resultScopeReferenceHelp }}</ScoringGuidance>
+        <ScoringGuidance v-if="form.kind === 'view' && sameWorkGroupScopes.includes(clause.scopeType)">{{ ui.sameWorkGroupScopeHelp }}</ScoringGuidance>
         <label v-if="!objectMode && (form.kind==='merit'||identityScopes.includes(clause.scopeType))" class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultTargetIdentity : ui.meritTargetIdentity }}</span><select v-model="clause.targetIdentityId" required class="field-input" :disabled="busy || !clause.natureIds.length"><option value="">{{ natureCopy.selectIdentity }}</option><option v-for="item in applicableIdentities(clause.natureIds)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
         <div v-if="objectMode && clause.scopeType === 'object_groups'" class="field"><span class="field-label">{{ extension.chooseObjectGroups }}</span><div class="chip-group"><button v-for="name in objectGroups" :key="name" type="button" class="chip" :class="{'is-active':clause.groupNames.includes(name)}" :aria-pressed="clause.groupNames.includes(name)" :disabled="busy" @click="toggleGroup(clause,name)">{{ name }}</button></div></div>
         <div v-if="objectMode && clause.scopeType === 'specific_objects'" class="field"><span class="field-label">{{ extension.specifiedObjects }}</span><div class="row row-wrap"><span v-for="item in targetRows(clause)" :key="item.id" class="chip chip-blue">{{ item.name }}</span></div><button type="button" class="btn btn-secondary" :disabled="busy" @click="selectClauseObjects(clause)">{{ extension.chooseObjects }}</button></div>
@@ -65,6 +65,7 @@
   </div>
 </template>
 <script setup>
+import ScoringGuidance from './ScoringGuidance.vue';
 import { computed, ref, reactive, nextTick, watch, onBeforeUnmount } from 'vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';

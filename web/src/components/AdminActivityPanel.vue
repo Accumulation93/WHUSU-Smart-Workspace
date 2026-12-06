@@ -15,12 +15,12 @@
         <label class="field"><span class="field-label">{{ ui.copy_296051824f }}</span><input v-model="form.startDate" class="field-input" type="date" :disabled="blocked" /></label>
         <label class="field"><span class="field-label">{{ ui.copy_932ce40cfb }}</span><input v-model="form.endDate" class="field-input" type="date" :disabled="blocked" /></label>
       </div>
-      <div v-if="form.targetKind !== 'object'" class="field"><span class="field-label">{{ ui.copy_dbeac75f6f }}</span><span class="chip chip-blue">{{ ui.copy_9fc4793280 }}</span><span class="muted">{{ ui.copy_9c8b8eb1de }}</span></div>
+      <div v-if="form.targetKind !== 'object'" class="field"><span class="field-label">{{ ui.copy_dbeac75f6f }}</span><span class="chip chip-blue">{{ ui.copy_9fc4793280 }}</span><ScoringGuidance>{{ ui.copy_9c8b8eb1de }}</ScoringGuidance></div>
       <label class="field"><span class="field-label">{{ extension.targetKind }}</span><select v-model="form.targetKind" class="field-input" :disabled="blocked"><option value="person">{{ extension.person }}</option><option value="object">{{ extension.object }}</option></select></label>
       <section v-if="form.targetKind === 'object'" class="stack">
         <strong>{{ extension.targets }}</strong>
         <button type="button" class="btn btn-secondary" :disabled="blocked || sourcesLoading" @click="loadSourceTypes">{{ extension.chooseSystemObjects }}</button>
-        <label v-if="sourceTypes.length" class="field"><span class="field-label">{{ extension.chooseSourceType }}</span><select class="field-input" :value="sourceType" :disabled="blocked || sourcesLoading" @change="loadSourceObjects($event.target.value)"><option value="">{{ extension.chooseSourceType }}</option><option v-for="type in sourceTypes" :key="type" :value="type">{{ extension.sourceTypes[type] }}</option></select></label><p class="muted">{{ extension.objectDraftHelp }}</p>
+        <label v-if="sourceTypes.length" class="field"><span class="field-label">{{ extension.chooseSourceType }}</span><select class="field-input" :value="sourceType" :disabled="blocked || sourcesLoading" @change="loadSourceObjects($event.target.value)"><option value="">{{ extension.chooseSourceType }}</option><option v-for="type in sourceTypes" :key="type" :value="type">{{ extension.sourceTypes[type] }}</option></select></label><ScoringGuidance>{{ extension.objectDraftHelp }}</ScoringGuidance>
         <article v-for="(object,index) in form.objects" :key="object.id || index" class="list-row stack activity-row">
           <label class="field"><span class="field-label">{{ extension.objectName }}</span><input v-model="object.name" class="field-input" :disabled="blocked || (object.sourceType && object.sourceType !== 'custom')" /></label>
           <label class="field"><span class="field-label">{{ extension.objectGroup }}</span><input v-model="object.groupName" class="field-input" :disabled="blocked" /></label>
@@ -30,15 +30,15 @@
         <button type="button" class="btn btn-secondary" :disabled="blocked" @click="addObject">{{ extension.createObject }}</button>
       </section>
       <label class="field"><span class="field-label">{{ extension.visibility }}</span><select class="field-input" :value="form.visibility?.mode || 'all'" :disabled="blocked" @change="setVisibility($event.target.value)"><option value="all">{{ extension.visibilityAll }}</option><option value="specified">{{ extension.visibilityAssignments }}</option></select></label>
-      <p class="muted">{{ extension.visibilityHelp }}</p>
+      <ScoringGuidance :rows="visibilityGuidance" />
       <div v-if="form.visibility?.mode === 'specified'" class="stack">
         <ReadonlyPersonTable :people="visiblePeople" :empty-text="extension.visibilityNobody" />
         <button type="button" class="btn btn-secondary" :disabled="blocked || candidatesLoading" @click="openVisibility">{{ extension.visibilityAssignments }}</button>
-        <p v-if="!form.visibility.assignmentIds.length" class="muted">{{ extension.visibilityNobodyHelp }}</p>
+        <ScoringGuidance v-if="!form.visibility.assignmentIds.length" warning>{{ extension.visibilityNobodyHelp }}</ScoringGuidance>
       </div>
       <label class="field"><span class="field-label">{{ extension.location.title }}</span><UiSwitch :checked="!!form.locationPolicy?.enabled" :disabled="blocked" :label="extension.location.enabled" @change="setLocationEnabled($event.target.checked)" /></label>
       <div v-if="form.locationPolicy?.enabled" class="stack">
-        <p class="muted">{{ extension.location.centerHelp }}</p>
+        <ScoringGuidance>{{ extension.location.centerHelp }}</ScoringGuidance>
         <label v-for="key in ['latitude','longitude','radiusMeters']" :key="key" class="field"><span class="field-label">{{ extension.location[key === 'radiusMeters' ? 'radius' : key] }}</span><input v-model.number="form.locationPolicy[key]" class="field-input" type="number" step="any" :disabled="blocked" /></label>
         <button type="button" class="btn btn-secondary" :disabled="blocked" @click="locate">{{ locating ? extension.location.locating : extension.location.useCurrent }}</button>
       </div>
@@ -74,6 +74,7 @@
 </template>
 
 <script setup>
+import ScoringGuidance from './ScoringGuidance.vue';
 import { useAdminCapability } from '@/runtime/adminCapabilities.js';
 const canDeleteRecord = useAdminCapability('scoring.activities.delete', 'scoring.activities.delete');
 const canUpdateRecord = useAdminCapability('scoring.activities', 'scoring.activities.update');
@@ -95,6 +96,7 @@ const props = defineProps({ disabled: Boolean, state: { type: Object, required: 
 const emit = defineEmits(['busy']);
 const form = computed(() => props.state.form);
 const editor = ref(null);
+const visibilityGuidance = ['activity', 'scoring', 'results'].map(key => ({ label: extension.visibilityRules[key], value: extension.visibilityRules[key + 'Value'] }));
 const sourcesLoading=ref(false),sourcePicker=ref(false),sourceTypes=ref([]),sourceType=ref(''),sourceObjects=ref([]);
 async function loadSourceTypes(){if(blocked.value||sourcesLoading.value)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;try{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id || undefined}));if(disposed||expected!==scope()||id!==form.value.id)return;sourceTypes.value=result.types || [];if(!sourceTypes.value.length)actionNotice.value=extension.noSourceTypes;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}
 async function loadSourceObjects(type){if(blocked.value||sourcesLoading.value||!type)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;sourceType.value=type;try{let after='',rows=[];do{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id||undefined,sourceType:type,after}));if(disposed||expected!==scope()||id!==form.value.id)return;rows.push(...(result.items||[]));if(result.hasMore&&(!result.nextAfter||result.nextAfter===after))throw new Error();after=result.hasMore?result.nextAfter:'';}while(after);sourceObjects.value=rows.map(row=>({...row,id:row.sourceId}));sourcePicker.value=true;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}

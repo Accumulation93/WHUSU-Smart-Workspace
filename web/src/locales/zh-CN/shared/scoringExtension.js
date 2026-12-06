@@ -113,6 +113,14 @@ const sharedModule = Object.freeze({
   visibilityConditions: '按工作角色条件',
   visibilityNobody: '暂无工作角色可查看',
   visibilityHelp: '这里设置谁能看到活动；评分资格和结果查看范围仍由各自规则决定。',
+  visibilityRules: {
+    activity: '活动可见范围',
+    activityValue: '由本处设置决定。',
+    scoring: '评分资格',
+    scoringValue: '由评分规则决定。',
+    results: '结果查看范围',
+    resultsValue: '由结果查看规则决定。'
+  },
   visibilityRequired: '请选择可查看活动的工作角色；不选择时，普通用户将无法查看这项活动。',
   visibilityNobodyHelp: '未选择工作角色。保存后，普通用户将无法查看这项活动。',
   visibilitySaved: '可见范围已保存',

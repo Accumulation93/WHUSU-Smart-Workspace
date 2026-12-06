@@ -1,4 +1,5 @@
 @import '../../../../../../main/styles/home.wxss';
+@import '../../../../../../main/styles/scoring-guidance.wxss';
 
 page {
   min-height: 100%;
