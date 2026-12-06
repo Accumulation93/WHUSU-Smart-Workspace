@@ -1,1 +1,44 @@
-/* 表单、卡片与三档控件尺寸使用工作台共享样式。 */
+@import "../../../../../../../../main/styles/scoring-guidance.wxss";
+
+/* 组件单独引入说明样式，避免父组件样式隔离导致说明退回裸文字。 */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-inline-gap);
+  margin-bottom: 10rpx;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 40rpx;
+  padding: 6rpx 14rpx;
+  border: 1px solid rgba(147, 197, 253, 0.64);
+  border-radius: var(--ui-compact-radius);
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.96), rgba(219, 234, 254, 0.88));
+  color: #2563eb;
+  font-size: var(--ui-type-caption);
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.current-chip {
+  background: linear-gradient(135deg, rgba(220, 252, 231, 0.96), rgba(167, 243, 208, 0.88));
+  color: #15803d;
+  border-color: rgba(134, 239, 172, 0.55);
+}
+
+.paused-chip {
+  background: linear-gradient(135deg, rgba(255, 247, 237, 0.96), rgba(254, 215, 170, 0.88));
+  color: #c2410c;
+  border-color: rgba(253, 186, 116, 0.55);
+}
+
+@media (min-width: 520px) {
+  .chip-row { margin-bottom: 6px; }
+  .status-chip { min-height: 24px; padding: 4px 8px; }
+}
