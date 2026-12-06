@@ -15,6 +15,16 @@ async function setup(page) {
   } }));
 }
 
+test('activity editing reveals the form before a slow visibility summary finishes',async({page})=>{
+ await setup(page);
+ const list=Array.from({length:20},(_,index)=>({id:'a'+index,name:'Activity '+index,visibility:{mode:'specified',assignmentIds:['assignment-1']}}));
+ await page.route('**/api/listScoreActivities',route=>route.fulfill({json:{status:'success',list}}));
+ let release;await page.route('**/api/getScoreActivityCandidates',async route=>{await new Promise(resolve=>{release=resolve;});await route.fulfill({json:{status:'success',assignments:[]}});});
+ await page.goto('/web/admin?subApp=scoring');
+ await page.locator('.activity-row').filter({hasText:'Activity 19'}).getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
+ try {const name=page.getByLabel(ui.copy_a782814703,{exact:true});await expect(name).toHaveValue('Activity 19');await expect(name).toBeInViewport({ratio:1});await expect.poll(()=>typeof release).toBe('function');}finally{if(release)release();}
+});
+
 test('an assigned work role uses explicit activity actions without borrowing administrator permissions', async ({ page }) => {
   await mockApi(page, { activeContextId: 'ctx-assignment' });
   let legacyReads = 0;

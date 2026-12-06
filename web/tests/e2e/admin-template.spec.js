@@ -26,6 +26,15 @@ async function setup(page, options={}) {
 async function open(page){await page.goto('/web/admin?subApp=scoring&tab=templates');await expect(page.getByText('Template A',{exact:true})).toBeVisible();}
 async function edit(page){await page.getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();await page.locator('.question-expand').click();}
 
+test('editing a template from a long list reveals the populated editor in the viewport',async({page})=>{
+  const {state}=await setup(page);state.list=Array.from({length:20},(_,index)=>({...initial()[0],id:'t'+index,name:'Template '+index}));
+  await page.goto('/web/admin?subApp=scoring&tab=templates');
+  const target=page.locator('.list-row').filter({has:page.getByText('Template 19',{exact:true})});
+  await target.getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
+  const name=page.getByLabel(ui.copy_a8f6e57e29,{exact:true});await expect(name).toHaveValue('Template 19');await expect(name).toBeInViewport({ratio:1});
+  await page.locator('.question-expand').click();await expect(page.getByLabel(ui.copy_f7736be7ba)).toHaveValue('Question A');expect(state.writes).toHaveLength(0);
+});
+
 test('template edits preserve exact questions through rejection, tab switching and save reread',async({page})=>{
   const {state}=await setup(page);await open(page);await edit(page);
   await expect(page.getByLabel(ui.copy_6cc2ee6bc8,{exact:true})).toHaveValue('2');

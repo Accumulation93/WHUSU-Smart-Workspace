@@ -2,6 +2,7 @@ const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/s
 // Behavior: template tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
+const { revealScoringEditor } = require('./editorNavigation');
 const { TEMPLATE_CSV_FIELDS, emptyTemplateForm, createEmptyQuestion, normalizeTemplateQuestionForForm, moveItem, refreshTemplateConfigSortOrder } = utils;
 const { chooseTableFile, buildCsv, saveAndShareFile } = require('../../../../../utils/tableFile');
 const orgSession = require('../../../../../../../../utils/orgSession');
@@ -14,8 +15,10 @@ module.exports = Behavior({
       try {
         const result = await this.callCloud('listScoreTemplates');
         if (!orgSession.isRequestCurrent(this, request)) return;
+        if (!result || result.status !== 'success' || !Array.isArray(result.list)) throw new Error('invalid_template_list');
         this.setData({
-          templateList: result.list || []
+          templateList: result.list,
+          ...(!this.data.authorizationEnforced ? { ruleTemplateList: result.list } : {})
         });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
@@ -343,6 +346,7 @@ module.exports = Behavior({
     startCreateTemplate() {
       this.resetTemplateForm();
       this.setData({ activeTab: 'templates' });
+      revealScoringEditor(this, '#scoring-template-editor');
     },
 
     async saveTemplate() {
@@ -447,6 +451,11 @@ module.exports = Behavior({
       if (!item) {
         return;
       }
+      // 规则候选或字段受限的目录不是完整模板，不能用默认空题覆盖真实题目。
+      if (!Array.isArray(item.questions)) {
+        wx.showModal({ title: localeCopy.copy_44db0286b0, content: localeCopy.copy_d6b9c2f034, showCancel: false });
+        return;
+      }
 
       const questions = (item.questions || []).length
         ? (item.questions || []).map((question) => normalizeTemplateQuestionForForm(question))
@@ -461,8 +470,13 @@ module.exports = Behavior({
         },
         expandedQuestionIndex: -1,
         questionFocusIndex: -1,
+        questionInputValues: {},
+        questionValidationErrors: {},
+        templateQuestionScrollInto: '',
+        templateQuestionScrollTop: 0,
         activeTab: 'templates'
       });
+      revealScoringEditor(this, '#scoring-template-editor');
     },
 
     async duplicateTemplate(e) {

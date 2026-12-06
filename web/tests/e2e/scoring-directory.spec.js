@@ -19,6 +19,22 @@ test('directory uses grouped whole cards, three counts and only necessary assign
   await setup(page);
   await page.goto('/web/scoring/tasks?activityId=activity');
   await expect(page.getByText(activity.description)).toBeVisible();
+  const selector = page.locator('.scoring-activity-select');
+  const selectorLayout = await selector.evaluate(node => {
+    const title = node.querySelector('.section-title');
+    const input = node.querySelector('select');
+    const card = node.closest('.card');
+    const titleRect = title.getBoundingClientRect(), inputRect = input.getBoundingClientRect();
+    return { gap: inputRect.top - titleRect.bottom, height: inputRect.height,
+      accent: getComputedStyle(title, '::before').backgroundImage,
+      surface: getComputedStyle(card).backgroundImage,
+      nestedCard: node.classList.contains('card') };
+  });
+  expect(selectorLayout.gap).toBeGreaterThanOrEqual(8);
+  expect(selectorLayout.height).toBeGreaterThanOrEqual(40);
+  expect(selectorLayout.accent).toContain('gradient');
+  expect(selectorLayout.surface).toContain('gradient');
+  expect(selectorLayout.nestedCard).toBe(false);
   await expect(page.locator('.stat-value')).toHaveText(['3', '2', '1']);
   await expect(page.locator('.target-group-label')).toHaveText(['Group A', 'Group B']);
   await expect(page.locator('.target-card')).toHaveCount(3);

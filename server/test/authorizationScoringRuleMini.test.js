@@ -15,6 +15,7 @@ function harness(actions) {
     require(name) {
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
       if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};
     }
   };

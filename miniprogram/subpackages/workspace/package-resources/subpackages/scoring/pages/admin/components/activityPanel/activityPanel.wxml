@@ -1,8 +1,5 @@
     <view class="section-stack">
-      <view class="section-control-card">
-        <view class="section-title">{{localeCopy.copy_5aa4cb13ec}}</view>
-      </view>
-      <view class="edit-box" wx:if="{{authorizationEnforced ? (activityForm.id ? actionCapabilities['scoring.activities.update'] : actionCapabilities['scoring.activities.create']) : (isSuperAdmin || user.permissions['scoring.activities'])}}">
+      <view id="scoring-activity-editor" class="edit-box" wx:if="{{authorizationEnforced ? (activityForm.id ? actionCapabilities['scoring.activities.update'] : actionCapabilities['scoring.activities.create']) : (isSuperAdmin || user.permissions['scoring.activities'])}}">
         <view class="list-title">{{activityForm.id ? localeCopy.copy_f6c2ad6b33 : localeCopy.copy_1d3038647e}}</view>
         <view class="field">
           <view class="field-label">{{localeCopy.copy_a782814703}}</view>

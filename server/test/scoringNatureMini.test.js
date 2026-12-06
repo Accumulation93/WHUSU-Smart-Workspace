@@ -17,6 +17,7 @@ function harness() {
       if (name.endsWith('/adminUtils')) return { emptyRuleForm: () => ({ natureIds: [], clauses: [] }),
         buildRuleClausesForSave: form => ({ ok: true, clauses: form.clauses }) };
       if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};
     }
   };

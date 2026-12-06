@@ -1,6 +1,9 @@
-<view class="scoring-activity-field">
-  <view class="field-label">{{copy.activitySelect}}</view>
+<view class="scoring-activity-surface scoring-activity-field {{standalone ? 'scoring-activity-field--standalone' : ''}}">
+  <view class="section-title scoring-activity-title">{{copy.activitySelect}}</view>
   <picker class="scoring-activity-picker" range="{{activities}}" range-key="name" value="{{index}}" disabled="{{disabled || !activities.length}}" bindchange="change">
-    <view class="field-input scoring-activity-value">{{selectedName || (activities.length ? copy.chooseActivity : copy.noVisibleActivities)}}</view>
+    <view class="field-input scoring-activity-value {{disabled || !activities.length ? 'scoring-activity-value--disabled' : ''}}">
+      <view class="scoring-activity-name">{{selectedName || (activities.length ? copy.chooseActivity : copy.noVisibleActivities)}}</view>
+      <view wx:if="{{activities.length}}" class="scoring-activity-chevron" aria-hidden="true"></view>
+    </view>
   </picker>
 </view>

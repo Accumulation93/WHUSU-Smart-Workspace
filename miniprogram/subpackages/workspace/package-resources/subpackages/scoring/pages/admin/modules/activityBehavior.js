@@ -3,6 +3,7 @@ const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/s
 // Zero functional changes. All methods preserved exactly.
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const utils = require('./adminUtils');
+const { revealScoringEditor } = require('./editorNavigation');
 const orgSession = require('../../../../../../../../utils/orgSession');
 const { createResultError } = require('../../../../../../../../utils/api');
 const { emptyActivityForm } = utils;
@@ -179,6 +180,7 @@ module.exports = Behavior({
         },
         activeTab: 'activities',activityVisiblePeople:((item.visibility || {}).assignmentIds || []).map(id=>visibilityPerson({assignmentId:id,name:extension.unavailableAssignment})),activitySourceTypes:[],activitySourceObjects:[],activitySourceValue:[]
       });
+      revealScoringEditor(this, '#scoring-activity-editor', '#scoring-activity-panel');
       if (!((item.visibility || {}).assignmentIds || []).length) return;
       const request=orgSession.beginRequest(this,'activityVisibilitySummary');
       try {
@@ -196,6 +198,7 @@ module.exports = Behavior({
     startCreateActivity() {
       this.resetActivityForm();
       this.setData({ activeTab: 'activities' });
+      revealScoringEditor(this, '#scoring-activity-editor', '#scoring-activity-panel');
     },
 
     async saveActivity() {

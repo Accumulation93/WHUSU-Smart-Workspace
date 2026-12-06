@@ -35,6 +35,14 @@ async function newClause(page){await page.getByRole('button',{name:ui.copy_80708
 async function storeConfig(page){await page.locator('.template-editor').getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();}
 const saveCategory=page=>page.getByRole('button',{name:ui.saveScorerCategory,exact:true});
 
+test('editing a category from a long list reveals its first controls and keeps its clauses',async({page})=>{
+ const state=await setup(page);state.rules=Array.from({length:20},(_,index)=>rule('r'+index,'Department '+index));
+ await page.goto('/web/admin?subApp=scoring&tab=rules');
+ await row(page,'Department 19').getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
+ const department=page.getByLabel(ui.copy_2c2a412327,{exact:true});await expect(department).toHaveValue('d2');await expect(department).toBeInViewport({ratio:1});
+ await expect(page.locator('article.rule-row.list-row')).toHaveCount(1);await expect(page.locator('article.rule-row.list-row')).toContainText('Template A');expect(state.writes).toHaveLength(0);
+});
+
 test('rule editing and save reread preserve disabled self assessment through an unclassified response',async({page})=>{
  const state=await setup(page);await open(page);await row(page).getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();await expect(page.getByRole('switch',{name:ui.copy_b2c24eb575,exact:true})).not.toBeChecked();state.reject=true;await saveCategory(page).click();await expect(page.getByText(feedback.writeResultUnknown)).toBeVisible();await expect(page.getByText('Rule rejected')).toHaveCount(0);state.reject=false;await saveCategory(page).click();await expect.poll(()=>state.reads).toBe(2);expect(state.writes[1]).toMatchObject({name:'saveRateRule',body:{id:'r1',activityId:'a1',scorerDepartmentId:'d1',scorerIdentityId:'i1',allowSelfAssessment:false}});
 });

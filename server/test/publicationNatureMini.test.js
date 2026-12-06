@@ -9,6 +9,7 @@ test('公示小程序保存两类规则的性质并重新读取，缺少性质�
   const context = { module: { exports: {} }, Behavior: value => value, wx: { showToast() {} }, require(name) {
     if (name.endsWith('/orgSession')) return { isCurrent: () => true, getSnapshot: () => ({}) };
     if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name === './editorNavigation') return require(path.resolve(path.dirname(file), name));
     return {};
   } };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);
@@ -47,6 +48,7 @@ test('公示小程序只获创建或导出时使用活动候选，无需读取�
       isCurrent: value => value === snapshot, getSnapshot: () => snapshot };
     if (name.endsWith('/tableFile')) return { saveAndShareFile: (...args) => files.push(args) };
     if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name === './editorNavigation') return require(path.resolve(path.dirname(file), name));
     return {};
   } };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);

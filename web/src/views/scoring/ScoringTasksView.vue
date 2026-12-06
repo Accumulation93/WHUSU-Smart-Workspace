@@ -3,7 +3,7 @@
     <WorkspaceHero :page-name="copy.scoring.title" :person-name="displayName" :identity-name="roleLine" :organization-name="orgName" @switch="goWorkRole" />
     <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title">
     <section class="card stack">
-      <ScoringActivitySelect :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
+      <ScoringActivitySelect contained :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
       <span v-if="activity?.description" class="muted break-all">{{ activity.description }}</span>
     </section>
     <ScoringPublication :secondary="hasPrimaryTabs" :activity-id="activity?.id || ''" @busy="publicationBusy = $event">

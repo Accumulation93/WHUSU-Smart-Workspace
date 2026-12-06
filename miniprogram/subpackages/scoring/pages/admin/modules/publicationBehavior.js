@@ -4,6 +4,7 @@ const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: publication tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
+const { revealScoringEditor } = require('./editorNavigation');
 const { saveAndShareFile } = require('../../../../../utils/tableFile');
 const orgSession = require('../../../../../utils/orgSession');
 const { createResultError, getErrorText } = require('../../../../../utils/api');
@@ -482,6 +483,7 @@ module.exports = Behavior({
     startNewPubViewRule() {
       if (!canPublish(this, 'update') || !this.data.publicationForm.id) return;
       this.setData({ pubViewRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: [] }) });
+      revealScoringEditor(this, '#scoring-view-rule-editor');
     },
 
     editPubViewRule(e) {
@@ -490,6 +492,7 @@ module.exports = Behavior({
       const rule = this.data.pubViewRuleList.find(r => r.id === id);
       if (!rule) return;
       this.setData({ pubViewRuleForm: natureFields(this, { id: rule.id, natureIds: rule.natureIds || [], legacyNatureScope: !rule.natureIds, publicationId: rule.publicationId, granteeDepartmentId: rule.granteeDepartmentId, granteeDepartment: rule.granteeDepartment, granteeIdentityId: rule.granteeIdentityId, granteeIdentity: rule.granteeIdentity, isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: (rule.clauses || []).map(c => ({ ...c, natureIds: c.natureIds || [], legacyNatureScope: !c.natureIds, scopeLabel: c.scopeLabel || '', targetIdentityId: c.targetIdentityId || '', targetIdentity: c.targetIdentity || '', displayMode: c.displayMode || 'score', gradeBands: (c.gradeBands || []).map(gb => ({ minScore: gb.minScore, maxScore: gb.maxScore, gradeName: gb.gradeName })) })) }) });
+      revealScoringEditor(this, '#scoring-view-rule-editor');
     },
 
     async savePubViewRule() {
@@ -517,7 +520,7 @@ module.exports = Behavior({
 
     // ─── View Rule Clause Editor ───,
 
-    openPubViewClauseEditor() { this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [] })) }); },
+    openPubViewClauseEditor() { this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [] })) }); revealScoringEditor(this, '#scoring-view-clause-editor'); },
 
     cancelPubViewClauseEdit() { this.setData({ 'pubViewRuleForm.isClauseEditorVisible': false, 'pubViewRuleForm.clauseEditingIndex': -1 }); },
 
@@ -582,6 +585,7 @@ module.exports = Behavior({
       const c = this.data.pubViewRuleForm.clauses[idx];
       if (!c) return;
       this.setData({ pubViewRuleForm: natureFields(this, Object.assign({}, this.data.pubViewRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseObjectIds: c.objectIds || [], clauseGroupNames: c.groupNames || [], clauseScopeType: c.scopeType, clauseScopeLabel: c.scopeLabel || '', clauseTargetIdentityId: c.targetIdentityId || '', clauseTargetIdentity: c.targetIdentity || '', clauseDisplayMode: c.displayMode || 'score', clauseGradeBands: (c.gradeBands || []).map(gb => ({ minScore: gb.minScore, maxScore: gb.maxScore, gradeName: gb.gradeName })) })) });
+      revealScoringEditor(this, '#scoring-view-clause-editor');
     },
 
     removePubViewClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const clauses = [...this.data.pubViewRuleForm.clauses]; clauses.splice(idx, 1); this.setData({ 'pubViewRuleForm.clauses': clauses }); },
@@ -621,6 +625,7 @@ module.exports = Behavior({
     startNewPubMeritRule() {
       if (!canPublish(this, 'update') || !this.data.publicationForm.id) return;
       this.setData({ pubMeritRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a2854d17d, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: [] }) });
+      revealScoringEditor(this, '#scoring-merit-rule-editor');
     },
 
     editPubMeritRule(e) {
@@ -629,6 +634,7 @@ module.exports = Behavior({
       const rule = this.data.pubMeritRuleList.find(r => r.id === id);
       if (!rule) return;
       this.setData({ pubMeritRuleForm: natureFields(this, { id: rule.id, natureIds: rule.natureIds || [], legacyNatureScope: !rule.natureIds, publicationId: rule.publicationId, granteeDepartmentId: rule.granteeDepartmentId, granteeDepartment: rule.granteeDepartment, granteeIdentityId: rule.granteeIdentityId, granteeIdentity: rule.granteeIdentity, isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a2854d17d, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: (rule.clauses || []).map(c => ({ ...c, natureIds: c.natureIds || [], legacyNatureScope: !c.natureIds })) }) });
+      revealScoringEditor(this, '#scoring-merit-rule-editor');
     },
 
     async savePubMeritRule() {
@@ -656,7 +662,7 @@ module.exports = Behavior({
 
     // ─── Merit Rule Clause Editor ───,
 
-    openPubMeritClauseEditor() { this.setData({ meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions('all_people'), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : adminCopy.meritScopeOrganization, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false })) }); },
+    openPubMeritClauseEditor() { this.setData({ meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions('all_people'), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: [], clauseLegacyNatureScope: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : adminCopy.meritScopeOrganization, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false })) }); revealScoringEditor(this, '#scoring-merit-clause-editor'); },
 
     cancelPubMeritClauseEdit() { this.setData({ 'pubMeritRuleForm.isClauseEditorVisible': false, 'pubMeritRuleForm.clauseEditingIndex': -1 }); },
 
@@ -679,7 +685,7 @@ module.exports = Behavior({
       this.setData({ 'pubMeritRuleForm.clauses': clauses, 'pubMeritRuleForm.isClauseEditorVisible': false, 'pubMeritRuleForm.clauseEditingIndex': -1 });
     },
 
-    editPubMeritClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const c = this.data.pubMeritRuleForm.clauses[idx]; if (!c) return; this.setData({ meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions(c.scopeType), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseObjectIds: c.objectIds || [], clauseGroupNames: c.groupNames || [], clauseScopeType: c.scopeType, clauseScopeLabel: scopeLabel(c.scopeType, true), clauseTargetIdentityId: c.targetIdentityId, clauseTargetIdentity: c.targetIdentity, clauseQuotaLimit: c.quotaLimit || 0, clauseRequireExactQuota: c.requireExactQuota || false })) }); },
+    editPubMeritClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const c = this.data.pubMeritRuleForm.clauses[idx]; if (!c) return; this.setData({ meritScopeOptions: isObject(this) ? objectScopes : meritScopeOptions(c.scopeType), pubMeritRuleForm: natureFields(this, Object.assign({}, this.data.pubMeritRuleForm, { isClauseEditorVisible: true, clauseNatureIds: c.natureIds || [], clauseLegacyNatureScope: c.legacyNatureScope, clauseEditingIndex: idx, clauseObjectIds: c.objectIds || [], clauseGroupNames: c.groupNames || [], clauseScopeType: c.scopeType, clauseScopeLabel: scopeLabel(c.scopeType, true), clauseTargetIdentityId: c.targetIdentityId, clauseTargetIdentity: c.targetIdentity, clauseQuotaLimit: c.quotaLimit || 0, clauseRequireExactQuota: c.requireExactQuota || false })) }); revealScoringEditor(this, '#scoring-merit-clause-editor'); },
 
     removePubMeritClause(e) { const idx = parseInt(e.currentTarget.dataset.index, 10); const clauses = [...this.data.pubMeritRuleForm.clauses]; clauses.splice(idx, 1); this.setData({ 'pubMeritRuleForm.clauses': clauses }); },
 

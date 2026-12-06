@@ -8,7 +8,7 @@
       @switch="goWorkRole"
     />
 
-    <section class="card"><ScoringActivitySelect :activities="activities" :value="activity.id || String(route.query.activityId || '')" :disabled="loading || submitting" @change="switchActivity" /></section>
+    <section class="card"><ScoringActivitySelect contained :activities="activities" :value="activity.id || String(route.query.activityId || '')" :disabled="loading || submitting" @change="switchActivity" /></section>
 
     <section v-if="loading" class="card">
       <div class="empty-state"><AppLoading :text="copy.common.loading" /></div>

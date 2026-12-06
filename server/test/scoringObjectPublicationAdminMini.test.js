@@ -10,6 +10,7 @@ function setup() {
   const context = { module: { exports: {} }, Behavior: value => value, wx: { showToast() {}, showModal(value) { dialogs.push(value); value.success({ confirm: false }); } }, require(name) {
     if (name.endsWith('/orgSession')) return { isCurrent: () => true, getSnapshot: () => snapshot };
     if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name === './editorNavigation') return require(path.resolve(path.dirname(file), name));
     return {};
   } };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);

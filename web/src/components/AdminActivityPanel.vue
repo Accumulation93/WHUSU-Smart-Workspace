@@ -153,9 +153,9 @@ async function edit(row) {
   Object.assign(form.value, { id: row.id, name: row.name, description: row.description || '', startDate: row.startDate || '', endDate: row.endDate || '', targetKind:row.targetKind || 'person', objects:JSON.parse(JSON.stringify(row.objects || [])), locationPolicy:JSON.parse(JSON.stringify(row.locationPolicy || {enabled:false,latitude:null,longitude:null,radiusMeters:200})), visibility:JSON.parse(JSON.stringify(row.visibility || {mode:'all',assignmentIds:[]})) });
   actionNotice.value = '';
   candidates.value = [];
-  if (form.value.visibility?.mode === 'specified') await loadVisibilityCandidates();
-  if (disposed || expected !== scope() || form.value.id !== row.id) return;
   await nextTick(); editor.value?.scrollIntoView({ block: 'start' });
+  if (disposed || expected !== scope() || form.value.id !== row.id) return;
+  if (form.value.visibility?.mode === 'specified') await loadVisibilityCandidates();
 }
 async function load() {
   const request = ++generation;

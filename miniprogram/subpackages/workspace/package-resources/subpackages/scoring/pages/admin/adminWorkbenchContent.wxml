@@ -61,8 +61,8 @@
     </view>
 
 
-    <scoring-activity-select wx:if="{{activeTab === 'activities' || activeTab === 'rules' || activeTab === 'results' || activeTab === 'templates'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
-    <scoring-admin-activity-panel wx:if="{{activeTab === 'activities'}}"
+    <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'activities' || activeTab === 'rules' || activeTab === 'results' || activeTab === 'templates'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
+    <scoring-admin-activity-panel id="scoring-activity-panel" wx:if="{{activeTab === 'activities'}}"
       locale-copy="{{localeCopy}}"
       scoring-extension="{{scoringExtension}}"
       authorization-enforced="{{authorizationEnforced}}"
@@ -85,7 +85,7 @@
       <view class="section-control-card">
         <view class="section-title">{{localeCopy.copy_5a49161fd7}}</view>
       </view>
-      <view class="edit-box" wx:if="{{authorizationEnforced ? (templateForm.id ? actionCapabilities['scoring.templates.update'] : actionCapabilities['scoring.templates.create']) : (isSuperAdmin || user.permissions['scoring.templates'])}}">
+      <view id="scoring-template-editor" class="edit-box" wx:if="{{authorizationEnforced ? (templateForm.id ? actionCapabilities['scoring.templates.update'] : actionCapabilities['scoring.templates.create']) : (isSuperAdmin || user.permissions['scoring.templates'])}}">
         <view class="list-title">{{templateForm.id ? localeCopy.copy_eab3f6240f : localeCopy.copy_f288d821cd}}</view>
         <view class="field">
           <view class="field-label">{{localeCopy.copy_a8f6e57e29}}</view>
@@ -203,8 +203,8 @@
           </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
         </view>
 
-        <view class="button-row">
-          <button class="secondary-btn ui-motion-button" bindtap="addTemplateQuestion" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9d31093860}}</button>
+        <view class="button-row scoring-template-actions">
+          <button class="secondary-btn ui-motion-button scoring-template-add" bindtap="addTemplateQuestion" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9d31093860}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="importTableTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_47f9d64667}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="exportTemplate" disabled="{{!templateForm.questions.length}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_37b2d47dd4}}</button>
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveTemplate}}" bindtap="saveTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveTemplate}}" />{{localeCopy.copy_7e4100d002}}</button>
@@ -295,8 +295,8 @@
     </view>
     </viewport-portal>
 
-    <view class="section-stack" wx:if="{{activeTab === 'rules'}}">
-      <view class="rule-panel" wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
+    <view class="section-stack scoring-rules-section" wx:if="{{activeTab === 'rules'}}">
+      <view id="scoring-rule-editor" class="rule-panel" wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
         <view class="rule-panel-head">
           <view class="rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>
         </view>
@@ -363,7 +363,7 @@
         </view>
       </view>
 
-      <view class="rule-panel" wx:if="{{ruleForm.isRuleClauseEditorVisible}}">
+      <view id="scoring-rule-clause-editor" class="rule-panel" wx:if="{{ruleForm.isRuleClauseEditorVisible}}">
         <view class="rule-panel-head rule-panel-head-row">
           <view>
             <view class="rule-panel-title">{{currentActivityTargetKind === 'object' ? scoringExtension.objectScopeEditorTitle : localeCopy.copy_7616809fea}}</view>
@@ -442,7 +442,7 @@
                 <view class="template-config-inline-edit" wx:if="{{clauseTemplateInlineEditIndex === index}}">
                   <view class="field">
                     <view class="field-label">{{localeCopy.copy_5a49161fd7}}</view>
-                    <picker range="{{templateList}}" range-key="name" value="{{pk.idx(templateList, ruleForm.clauseTemplateId)}}" bindchange="onRuleTemplateChange">
+                    <picker range="{{ruleTemplateList}}" range-key="name" value="{{pk.idx(ruleTemplateList, ruleForm.clauseTemplateId)}}" bindchange="onRuleTemplateChange">
                       <view class="picker-value">{{ruleForm.clauseTemplateName || localeCopy.copy_961b3afe6a}}</view>
                     </picker>
                   </view>
@@ -481,7 +481,7 @@
           <view class="template-config-inline-edit" wx:if="{{clauseTemplateInlineEditIndex >= 0 && clauseTemplateInlineEditIndex === ruleForm.clauseTemplateConfigs.length}}">
             <view class="field">
               <view class="field-label">{{localeCopy.copy_5a49161fd7}}</view>
-              <picker range="{{templateList}}" range-key="name" value="{{pk.idx(templateList, ruleForm.clauseTemplateId)}}" bindchange="onRuleTemplateChange">
+              <picker range="{{ruleTemplateList}}" range-key="name" value="{{pk.idx(ruleTemplateList, ruleForm.clauseTemplateId)}}" bindchange="onRuleTemplateChange">
                 <view class="picker-value">{{ruleForm.clauseTemplateName || localeCopy.copy_961b3afe6a}}</view>
               </picker>
             </view>
@@ -2232,7 +2232,7 @@
 
       <view wx:if="{{publicationForm.id}}">
         <!-- ═══ 结果查看权限 ─── 类别 + 条款 ─── -->
-        <view class="rule-panel" wx:if="{{!publicationLoadFailed && publicationAccess.update}}">
+        <view id="scoring-view-rule-editor" class="rule-panel" wx:if="{{!publicationLoadFailed && publicationAccess.update}}">
           <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_a8bca898cb}}</view></view>
           <view class="field"><view class="field-label">{{publicationNatureCopy.resultViewerNatures}}</view><view wx:if="{{pubViewRuleForm.legacyNatureScope}}" class="rule-panel-subtitle">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.natureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.resultViewerDepartments}}</view><picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, pubViewRuleForm.granteeDepartmentId)}}" bindchange="onPubViewRuleDeptChange"><view class="picker-value">{{pubViewRuleForm.granteeDepartment || localeCopy.copy_eada426deb}}</view></picker></view>
@@ -2256,7 +2256,7 @@
         </view>
         <view class="rule-empty" wx:elif="{{pubViewRuleForm.granteeDepartmentId || pubViewRuleForm.granteeIdentityId}}">{{localeCopy.copy_df3af9a329}}</view>
 
-        <view class="rule-panel" wx:if="{{pubViewRuleForm.granteeDepartmentId && pubViewRuleForm.granteeIdentityId && pubViewRuleForm.isClauseEditorVisible}}">
+        <view id="scoring-view-clause-editor" class="rule-panel" wx:if="{{pubViewRuleForm.granteeDepartmentId && pubViewRuleForm.granteeIdentityId && pubViewRuleForm.isClauseEditorVisible}}">
           <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_9e2afcd01b}}</view><view class="rule-panel-subtitle">{{pubViewRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_6e9de47ad4 : localeCopy.copy_247f66ca71}}</view></view>
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{publicationNatureCopy.resultTargetNatures}}</view><view wx:if="{{pubViewRuleForm.clauseLegacyNatureScope}}" class="rule-panel-subtitle">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.clauseNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-clause="true" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.copy_dee3b2111f}}</view><picker range="{{viewScopeOptions}}" range-key="label" value="{{pk.idx(viewScopeOptions, pubViewRuleForm.clauseScopeType)}}" bindchange="onPubViewClauseScopeChange"><view class="picker-value">{{pubViewRuleForm.clauseScopeLabel || localeCopy.copy_4fd2c90e08}}</view></picker></view>
@@ -2318,7 +2318,7 @@
         </view>
 
         <!-- ═══ 评优名单指定权 ─── 类别 + 条款 ─── -->
-        <view class="rule-panel rule-panel--spaced" wx:if="{{!publicationLoadFailed && publicationAccess.update}}">
+        <view id="scoring-merit-rule-editor" class="rule-panel rule-panel--spaced" wx:if="{{!publicationLoadFailed && publicationAccess.update}}">
           <view class="rule-panel-head"><view class="rule-panel-title">{{publicationTargetKind === 'object' ? scoringExtension.objectAwardList : localeCopy.copy_09bf239b61}}</view><view class="rule-panel-subtitle">{{localeCopy.copy_10eaadc5f1}}</view></view>
           <view class="field"><view class="field-label">{{publicationNatureCopy.meritDesignatorNatures}}</view><view wx:if="{{pubMeritRuleForm.legacyNatureScope}}" class="rule-panel-subtitle">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.natureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.meritDesignatorDepartments}}</view><picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, pubMeritRuleForm.granteeDepartmentId)}}" bindchange="onPubMeritRuleDeptChange"><view class="picker-value">{{pubMeritRuleForm.granteeDepartment || localeCopy.copy_eada426deb}}</view></picker></view>
@@ -2342,7 +2342,7 @@
         </view>
         <view class="rule-empty" wx:elif="{{pubMeritRuleForm.granteeDepartmentId || pubMeritRuleForm.granteeIdentityId}}">{{localeCopy.copy_df3af9a329}}</view>
 
-        <view class="rule-panel" wx:if="{{pubMeritRuleForm.granteeDepartmentId && pubMeritRuleForm.granteeIdentityId && pubMeritRuleForm.isClauseEditorVisible}}">
+        <view id="scoring-merit-clause-editor" class="rule-panel" wx:if="{{pubMeritRuleForm.granteeDepartmentId && pubMeritRuleForm.granteeIdentityId && pubMeritRuleForm.isClauseEditorVisible}}">
           <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_efa712e243}}</view><view class="rule-panel-subtitle">{{pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_6e9de47ad4 : localeCopy.copy_7844b14771}}</view></view>
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{publicationNatureCopy.meritTargetNatures}}</view><view wx:if="{{pubMeritRuleForm.clauseLegacyNatureScope}}" class="rule-panel-subtitle">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.clauseNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-clause="true" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.meritTargetScopeTitle}}</view><picker range="{{meritScopeOptions}}" range-key="label" value="{{pk.idx(meritScopeOptions, pubMeritRuleForm.clauseScopeType)}}" bindchange="onPubMeritClauseScopeChange"><view class="picker-value">{{pubMeritRuleForm.clauseScopeLabel || localeCopy.meritScopeUnknown}}</view></picker><view class="form-hint" wx:if="{{publicationTargetKind !== 'object'}}">{{localeCopy.meritScopeHelp}}</view></view>

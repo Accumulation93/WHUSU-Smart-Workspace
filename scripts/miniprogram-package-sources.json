@@ -184,6 +184,7 @@
   "subpackages/scoring/pages/admin/modules/designationCandidateView.js",
   "subpackages/scoring/pages/admin/modules/dictionaryFeedbackBehavior.js",
   "subpackages/scoring/pages/admin/modules/dictionaryFeedbackView.js",
+  "subpackages/scoring/pages/admin/modules/editorNavigation.js",
   "subpackages/scoring/pages/admin/modules/hrInfoBehavior.js",
   "subpackages/scoring/pages/admin/modules/hrProfileMigrationBehavior.js",
   "subpackages/scoring/pages/admin/modules/hrTemplateSwitchDraft.js",

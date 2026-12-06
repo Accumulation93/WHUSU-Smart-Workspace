@@ -6,6 +6,7 @@ const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: rule tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
+const { revealScoringEditor } = require('./editorNavigation');
 const { RULE_SCOPE_OPTIONS, emptyRuleForm, emptyRuleFilters, buildRuleListItem, buildRuleFilterOptions, markSelectedRules, filterRuleList, normalizeRuleFilters, createSelectedRuleIdMap, getScopeLabel, buildRuleClausesForBatchApply, buildRuleClausesForSave, normalizeClauseForEdit, moveItem, refreshTemplateConfigSortOrder } = utils;
 const orgSession = require('../../../../../utils/orgSession');
 const { createResultError } = require('../../../../../utils/api');
@@ -133,7 +134,7 @@ module.exports = Behavior({
         if (result.status && result.status !== 'success') {
           throw createResultError(result, localeCopy.copy_58d149dfbb);
         }
-        if (this.data.authorizationEnforced) this.setData({ departmentList: (result.configurationCandidates || {}).departments || [], identityList: (result.configurationCandidates || {}).identities || [], templateList: (result.configurationCandidates || {}).templates || [] });
+        if (this.data.authorizationEnforced) this.setData({ departmentList: (result.configurationCandidates || {}).departments || [], identityList: (result.configurationCandidates || {}).identities || [], ruleTemplateList: (result.configurationCandidates || {}).templates || [] });
         this.setData({ ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [],ruleObjects:(result.configurationCandidates || {}).objects || [],ruleAssignments:(result.configurationCandidates || {}).assignments || [] });
         this.refreshRuleNatureChoices();
         this.setRuleListState(result.rules || [], this.data.selectedRuleIds, this.data.ruleFilters);
@@ -308,6 +309,7 @@ module.exports = Behavior({
         }
       });
       this.refreshRuleNatureChoices();
+      revealScoringEditor(this, '#scoring-rule-clause-editor');
     },
 
     openTemplateConfigEditor() {
@@ -333,6 +335,7 @@ module.exports = Behavior({
         draggingClauseTemplateIndex: -1
       });
       this.refreshRuleNatureChoices();
+      revealScoringEditor(this, '#scoring-rule-editor');
     },
 
     onRuleScorerDepartmentChange(e) {
@@ -513,7 +516,7 @@ module.exports = Behavior({
 
     onRuleTemplateChange(e) {
       const index = Number(e.detail.value);
-      const template = this.data.templateList[index];
+      const template = this.data.ruleTemplateList[index];
       if (!template) {
         return;
       }
@@ -895,6 +898,7 @@ module.exports = Behavior({
         }
       });
       this.refreshRuleNatureChoices();
+      revealScoringEditor(this, '#scoring-rule-clause-editor');
     },
 
     cancelRuleClauseEdit() {
@@ -964,6 +968,7 @@ module.exports = Behavior({
         activeTab: 'rules'
       });
       this.refreshRuleNatureChoices();
+      revealScoringEditor(this, '#scoring-rule-editor');
     },
 
     async saveRuleCategory() {

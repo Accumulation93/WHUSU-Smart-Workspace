@@ -6477,6 +6477,60 @@ scroll-view {
   line-height: 1.5;
   color: #1e293b;
 }
+/* 评分管理的一级导航与编辑动作使用可收缩网格，避免文字把控件撑出边界。 */
+.admin-workbench > .workspace-secondary-tabs {
+  display: grid !important;
+  grid-template-columns: none !important;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 0 !important;
+  box-sizing: border-box;
+}
+.admin-workbench > .workspace-secondary-tabs > .tab {
+  min-width: 0;
+  width: 100% !important;
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+}
+.admin-workbench .scoring-template-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.admin-workbench .scoring-template-actions > button {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  margin: 0;
+}
+.admin-workbench .scoring-template-actions > .scoring-template-add {
+  grid-column: 1 / -1;
+}
+.scoring-rules-section .selection-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-inline-gap);
+}
+.scoring-rules-section .selection-options-grid > .selection-option-card {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--ui-field-control-height);
+  padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
+  border: 1rpx solid rgba(191,219,254,.8);
+  border-radius: var(--ui-field-radius);
+  background: linear-gradient(135deg,rgba(255,255,255,.98),rgba(239,246,255,.86));
+  color: #1e293b;
+  font-size: var(--ui-type-body);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
+@media (min-width: 520px) {
+  .admin-workbench .scoring-template-actions { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .admin-workbench .scoring-template-actions > button { grid-column: span 2; }
+  .admin-workbench .scoring-template-actions > .scoring-template-add { grid-column: span 2; }
+  .admin-workbench .scoring-template-actions > button:nth-last-child(-n+2) { grid-column: span 3; }
+}
+
  .identity-relations .selection-options-grid,
  .publication-relations .selection-options-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
  .identity-relations .selection-option-card,

@@ -2,7 +2,7 @@
   <div class="stack">
     <section class="card stack">
       <span class="section-title">{{ ui.copy_2e6a7d24f3 }}</span>
-      <ScoringActivitySelect :activities="activities" :value="activityId" :disabled="busy || loading" @change="selectActivity" />
+      <ScoringActivitySelect contained :activities="activities" :value="activityId" :disabled="busy || loading" @change="selectActivity" />
       <AppLoading v-if="loading || busy" /><p v-if="notice" role="alert">{{ notice }}</p><button v-if="notice" class="btn-quiet" :disabled="busy || loading" @click="load">{{ copy.common.retry }}</button>
       <p v-if="publicationLoadFailed" role="alert">{{ messages.publicationLoadFailed }}</p><button v-if="publicationLoadFailed" class="btn-quiet" :disabled="busy || loading" @click="loadPublication">{{ messages.publicationRetry }}</button>
       <label v-if="activityId && !exportOnly" class="row"><input v-model="published" type="checkbox" :disabled="busy || loading || publicationLoadFailed || !(publication?.id ? canUpdate : canCreate)" />{{ ui.copy_e5c0e22c49 }}</label>

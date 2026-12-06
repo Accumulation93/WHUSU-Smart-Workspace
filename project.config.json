@@ -845,6 +845,10 @@
       },
       {
         "type": "file",
+        "value": "subpackages/scoring/pages/admin/modules/editorNavigation.js"
+      },
+      {
+        "type": "file",
         "value": "subpackages/scoring/pages/admin/modules/hrInfoBehavior.js"
       },
       {
