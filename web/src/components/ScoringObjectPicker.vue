@@ -3,9 +3,9 @@
     <slot :selected-count="selected.length" />
     <input v-model="query" class="field-input" :disabled="busy" :placeholder="text.objectSearch" :aria-label="text.objectSearch" />
     <label class="field"><span class="field-label">{{ text.objectGroup }}</span><select v-model="group" class="field-input" :disabled="busy"><option value="">{{ text.allGroups }}</option><option v-for="name in groups" :key="name" :value="name">{{ name }}</option></select></label>
-    <p class="muted">{{ text.selectedObjectCount.replace('{count}', selected.length) }}</p>
+    <div class="row row-wrap"><span class="chip chip-blue">{{ text.selectedObjectCount.replace('{count}', selected.length) }}</span></div>
     <div v-if="!filtered.length" class="empty-state">{{ options.length ? text.noMatchingObjects : text.emptyObjects }}</div>
-    <button v-for="item in filtered" :key="item.id" type="button" class="list-row object-option" :class="{ 'object-option-selected': selected.includes(item.id) }" :aria-pressed="selected.includes(item.id)" :disabled="busy" @click="toggle(item.id)"><span class="stack-tight"><strong>{{ item.name }}</strong><span v-if="item.groupName" class="chip chip-blue">{{ item.groupName }}</span><span v-if="item.description">{{ item.description }}</span></span></button>
+    <button v-for="item in filtered" :key="item.id" type="button" class="list-row object-option" :class="{ 'object-option-selected': selected.includes(item.id) }" :aria-pressed="selected.includes(item.id)" :disabled="busy" @click="toggle(item.id)"><span class="stack-tight object-option-content"><strong class="list-row-title">{{ item.name }}</strong><span v-if="item.groupName" class="chip chip-blue">{{ item.groupName }}</span><span v-if="item.description" class="muted object-option-description">{{ item.description }}</span></span></button>
     <template #footer>
       <div v-if="$slots.footerFeedback" class="object-picker-feedback"><slot name="footerFeedback" /></div>
       <button type="button" class="btn btn-secondary" :disabled="busy" @click="$emit('cancel')">{{ ui.cancelSelection }}</button>
@@ -32,7 +32,10 @@ function toggle(id) {
 }
 </script>
 <style scoped>
-.object-option { width: 100%; text-align: left; color: var(--ui-text); font: inherit; cursor: pointer; }
+.object-option { width: 100%; min-width: 0; text-align: left; color: var(--ui-text); font: inherit; cursor: pointer; }
+.object-option-content { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.object-option-content .chip { align-self: flex-start; max-width: 100%; white-space: normal; }
+.object-option-description { white-space: pre-wrap; }
 .object-option-selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
 .object-picker-feedback { grid-column: 1 / -1; flex: 0 0 100%; }
 </style>

@@ -833,7 +833,7 @@ Page({
     const groupMap = {};
     let scoredCount = 0;
     for (let i = 0; i < targets.length; i++) {
-      const identity = targets[i].targetKind === 'object' ? targets[i].groupName || scoringExtension.noGroup : targets[i].identity || copy.text.unclassified;
+      const identity = targets[i].targetKind === 'object' ? targets[i].groupName || '' : targets[i].identity || copy.text.unclassified;
       if (!groupMap[identity]) { groupMap[identity] = []; }
       groupMap[identity].push(targets[i]);
       if (targets[i].scoreStatus === 'scored') scoredCount++;

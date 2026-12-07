@@ -1,9 +1,10 @@
 <template>
   <div class="stack">
-    <ScoringActivitySelect :activities="activityOptions" :value="activity?.id || ''" :disabled="blocked" @change="selectActivity" />
     <section v-if="loadNotice || loading || !activity" class="card stack"><AppLoading v-if="loading && !loadNotice" /><p v-else role="alert">{{ loadNotice || messages.copy_4e36c10a9e }}</p><button v-if="loadNotice" type="button" class="btn-quiet" :disabled="loading || busy" @click="load">{{ personnel.dictionaryRetry }}</button></section>
-    <section v-if="canWriteRecord" ref="categoryEditor" class="card stack">
-      <span class="list-row-title">{{ ui.copy_557a7fc9dc }}</span>
+    <section ref="categoryEditor" class="card stack">
+      <span class="section-title">{{ ui.copy_557a7fc9dc }}</span>
+      <ScoringActivitySelect contained inline-label :activities="activityOptions" :value="activity?.id || ''" :disabled="activitySwitchBlocked" @change="selectActivity" />
+      <template v-if="canWriteRecord">
       <label class="field"><span class="field-label">{{ extension.scorerScope }}</span><select v-model="form.scorerSelection" class="field-input" :disabled="blocked"><option value="conditions">{{ extension.scorerByConditions }}</option><option value="assignments">{{ extension.scorerByAssignments }}</option></select></label>
       <div v-if="form.scorerSelection==='assignments'" class="stack"><ReadonlyPersonTable :people="scorerPeople" /><button class="btn btn-secondary" :disabled="blocked" @click="scorerPicker=true">{{ extension.chooseScorers }}</button></div>
       <div v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.legacyNature">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card" :class="{'selection-option-card-selected':(form.natureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.natureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,false)">{{ nature.name }}</button></div></div>
@@ -13,6 +14,7 @@
       <ScoringGuidance v-if="canCreateRecord">{{ ui.generateScorerCategoriesHelp }}</ScoringGuidance>
       <div v-if="!isObject" class="switch-row"><div class="stack-tight"><span class="field-label">{{ ui.copy_b2c24eb575 }}</span><span class="muted">{{ ui.copy_47cdc1cd32 }}</span></div><UiSwitch :checked="form.allowSelfAssessment" :label="ui.copy_b2c24eb575" :disabled="blocked" @change="form.allowSelfAssessment=$event.target.checked" /></div>
       <p v-if="actionNotice" role="alert">{{ actionNotice }}</p>
+      </template>
     </section>
     <section v-if="canWriteRecord" class="card stack">
       <div class="panel-head"><span class="list-row-title">{{ isObject ? extension.objectScopeTitle : ui.copy_ec62916da5 }}</span><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause()">{{ isObject ? extension.addObjectScopeRule : ui.copy_80708ed559 }}</button></div>
@@ -121,6 +123,7 @@ async function toggleNature(id,target){
   form.value[field]=next;
 }
 const blocked=computed(()=>props.disabled || loading.value || busy.value || !!loadNotice.value || !activity.value || props.state.pending);
+const activitySwitchBlocked=computed(()=>props.disabled || loading.value || busy.value || props.state.pending);
 const drag=useQuestionDrag(configPane,configs,blocked,moveConfig,{pageScroll:true});
 const filtered=computed(()=>rows.value.filter(row=>(!props.state.filters.department || row.scorerDepartment===props.state.filters.department) && (!props.state.filters.identity || row.scorerIdentity===props.state.filters.identity)));
 const filterDepartments=computed(()=>[...new Set(rows.value.map(row=>row.scorerDepartment))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'zh-CN')));
@@ -132,7 +135,7 @@ function withKey(config){return {...createTemplateConfig(config),key:++seed};}
 function reset(){Object.assign(form.value,emptyRuleForm());objectPicker.value=false;scorerPicker.value=false;props.state.configIndex=-1;actionNotice.value='';editNotice.value='';}
 async function reveal(editor){await nextTick();editor.value?.scrollIntoView({block:'nearest'});}
 const activityOptions=ref([]);
-async function selectActivity(id){if(blocked.value || id===activity.value?.id)return;const confirmed=JSON.stringify(form.value)===JSON.stringify(emptyRuleForm()) || await confirmAction({title:extension.switchActivityTitle,body:extension.switchActivityConfirm,confirmText:extension.confirmSwitch,cancelText:extension.cancelSwitch});if(!confirmed||blocked.value)return;reset();props.state.activityId=id;props.state.selected=[];await load();}
+async function selectActivity(id){if(activitySwitchBlocked.value || id===activity.value?.id || !activityOptions.value.some(item=>item.id===id))return;const confirmed=!canWriteRecord.value || JSON.stringify(form.value)===JSON.stringify(emptyRuleForm()) || await confirmAction({title:extension.switchActivityTitle,body:extension.switchActivityConfirm,confirmText:extension.confirmSwitch,cancelText:extension.cancelSwitch});if(!confirmed||activitySwitchBlocked.value)return;reset();props.state.activityId=id;props.state.selected=[];await load();}
 async function load(){
   const request=++generation,expected=scope();loading.value=true;
   try{

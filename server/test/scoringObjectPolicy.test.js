@@ -23,3 +23,18 @@ test('位置提交范围、时效、精度和关闭状态',()=>{
  assert.throws(()=>validateLocation(policy,{...location,latitude:31},now),{code:'scoring_location_outside'});
  assert.doesNotThrow(()=>validateLocation({enabled:false},null,now));
 });
+
+test('地图选点与旧WGS84提交在统一坐标系比较，旧中心不重写',()=>{
+ const {wgs84ToGcj02} = require('../src/modules/scoring/utils/mapCoordinates');
+ const known = wgs84ToGcj02(39.908823,116.39747);
+ assert(Math.abs(known.latitude-39.91022649807321)<1e-9);
+ assert(Math.abs(known.longitude-116.4037135824225)<1e-9);
+ assert.deepEqual(wgs84ToGcj02(51.5,-0.12),{latitude:51.5,longitude:-0.12});
+ const now=Date.now(),location={latitude:39.908823,longitude:116.39747,accuracy:5,capturedAt:new Date(now).toISOString()};
+ const mapped={enabled:true,...known,radiusMeters:50,coordinateType:'gcj02',name:'Place',address:'Address'};
+ assert.doesNotThrow(()=>validateLocation(mapped,location,now));
+ assert.throws(()=>validateLocation({...mapped,coordinateType:'wgs84'},location,now),{code:'scoring_location_outside'});
+ assert.doesNotThrow(()=>validateLocation({enabled:true,latitude:location.latitude,longitude:location.longitude,radiusMeters:50},location,now));
+ assert.throws(()=>validateLocation(mapped,{...location,latitude:40},now),{code:'scoring_location_outside'});
+ assert.throws(()=>validateLocation({...mapped,coordinateType:'unknown'},location,now),{code:'scoring_location_policy_invalid'});
+});

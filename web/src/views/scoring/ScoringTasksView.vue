@@ -22,7 +22,7 @@
       <div v-if="loading && !targets.length" class="empty-state"><AppLoading :text="home.loadingTargets" /></div>
       <div v-else-if="!loadNotice && !activityNotice && !targets.length" class="empty-state">{{ home.noVisibleTargets }}</div>
       <div v-for="group in groups" :key="group.identity" class="stack target-group">
-        <span class="chip target-group-label">{{ group.identity }}</span>
+        <span v-if="group.identity" class="chip target-group-label">{{ group.identity }}</span>
         <div v-for="target in group.targets" :key="target.id" class="list-row target-card" role="button"
           :tabindex="canOpenScore(target) ? 0 : -1" :aria-disabled="!canOpenScore(target)" @click="openScore(target)"
           @keydown.enter.prevent="openScore(target)" @keydown.space.prevent="openScore(target)">
@@ -88,7 +88,7 @@ const stats = computed(() => {
 const groups = computed(() => {
   const result = new Map();
   for (const target of targets.value) {
-    const identity = target.targetKind === 'object' ? target.groupName || extension.noGroup : target.identity || home.unclassified;
+    const identity = target.targetKind === 'object' ? target.groupName || '' : target.identity || home.unclassified;
     if (!result.has(identity)) result.set(identity, []);
     result.get(identity).push(target);
   }

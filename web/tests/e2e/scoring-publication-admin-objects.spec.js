@@ -79,3 +79,16 @@ test('object merit designation uses stable object IDs and rereads a table withou
   await page.screenshot({path:testInfo.outputPath('object-merit-summary.png'),fullPage:true});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
 });
+
+test('object designation summaries do not invent a group or leave a separator for empty groups',async({page})=>{
+  const state=await setup(page);
+  state.designations=[{id:'saved-empty',objectId:'empty',targetObjectId:'empty',clauseId:'merit-clause',name:'Object without group',groupName:''},{id:'saved-group',objectId:'group',targetObjectId:'group',clauseId:'merit-clause',name:'Object with group',groupName:'Gallery'}];
+  await page.goto('/web/admin?subApp=scoring&tab=publications');
+  const meritSection=page.locator('section').filter({has:page.getByRole('button',{name:ui.newMeritDesignationRule,exact:true})});
+  await meritSection.locator('summary').click();
+  await expect(meritSection.locator('.chip').filter({hasText:'Object without group'})).toHaveText('Object without group');
+  await expect(meritSection.locator('.chip').filter({hasText:'Object with group'})).toHaveText('Object with group · Gallery');
+  const row=page.locator('.publication-object-row').filter({hasText:'Object without group'});
+  await expect(row.locator('span')).toHaveText('');
+  await expect(page.getByText(text.noGroup,{exact:true})).toHaveCount(0);
+});

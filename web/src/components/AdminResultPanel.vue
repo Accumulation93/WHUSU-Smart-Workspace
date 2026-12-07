@@ -5,7 +5,6 @@
       <span class="section-title">{{ filters.viewMode === 'completion' || (canReadTasks && !canReadResults) ? ui.copy_9d954432df : ui.copy_1a5cfb71ab }}</span>
       <div v-if="notice.main" class="stack-tight" role="alert"><span class="notice-line">{{ notice.main }}</span><button type="button" class="btn-quiet" :disabled="loading.main || busy" @click="refresh">{{ personnel.dictionaryRetry }}</button></div>
     </section>
-    <section class="card stack-tight"><strong>{{ ui.copy_35fabd21a9 }}</strong><span>{{ activity?.name || ui.copy_79b2d9fea4 }}</span></section>
     <div class="result-summary">
       <section v-for="item in statFields" :key="item[0]" class="card stack-tight"><span class="muted">{{ objectMode && item[0] === 'totalMembers' ? extension.objectTotal : objectMode && item[0] === 'scoredMembers' ? extension.objectScored : item[1] }}</span><strong class="stat-value">{{ stats[item[0]] || 0 }}</strong></section>
     </div>
@@ -217,7 +216,7 @@ async function readDepartment() {
 }
 async function readScorer() {
   if (!canReadTasks.value || !state.scorer || !activity.value) return true;
-  return read('scorer', payload('scorerTargets', { scorerKey: state.scorer.scorerKey }, false), result => { scorerRows.value = array(result.scorerTargetRows).map(row => ({ ...row, detailText: objectMode.value ? [row.targetGroupName || row.groupName || extension.noGroup, sourceLabel(row.targetSourceType || row.sourceType)].join(' / ') : row.targetHistoricalAssignmentUnavailable ? messages.historicalAssignmentUnavailable : [row.targetDepartment, row.targetIdentityCategory || row.targetIdentity, row.targetWorkGroup].filter(Boolean).join(' / ') || messages.copy_2b4df49497 })); });
+  return read('scorer', payload('scorerTargets', { scorerKey: state.scorer.scorerKey }, false), result => { scorerRows.value = array(result.scorerTargetRows).map(row => ({ ...row, detailText: objectMode.value ? [row.targetGroupName || row.groupName, sourceLabel(row.targetSourceType || row.sourceType)].filter(Boolean).join(' / ') : row.targetHistoricalAssignmentUnavailable ? messages.historicalAssignmentUnavailable : [row.targetDepartment, row.targetIdentityCategory || row.targetIdentity, row.targetWorkGroup].filter(Boolean).join(' / ') || messages.copy_2b4df49497 })); });
 }
 async function readDetail() {
   if (!canReadResults.value || !recordId.value || !activity.value) return false;

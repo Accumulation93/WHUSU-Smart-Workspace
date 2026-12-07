@@ -14,7 +14,7 @@ function visibilityPerson(row) {
 }
 
 module.exports = Behavior({
-  data: { scoringExtension:extension, activityKindOptions:[extension.person,extension.object],activityVisibilityOptions:[extension.visibilityAll,extension.visibilityAssignments], activityVisibilityPicker:false, activityVisibilityValue:[], activitySourcePicker:false, activitySourceLoading:false, activitySourceTypes:[],activitySourceTypeIndex:0,activitySourceObjects:[],activitySourceValue:[], activityCandidates:[], activityVisiblePeople:[], activityLocating:false },
+  data: { activityObjectExpandedIndex:-1, scoringExtension:extension, activityKindOptions:[extension.person,extension.object],activityVisibilityOptions:[extension.visibilityAll,extension.visibilityRestricted], activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false, activityVisibilityPicker:false, activityVisibilityValue:[], activitySourcePicker:false, activitySourceLoading:false, activitySourceTypes:[],activitySourceTypeIndex:0,activitySourceObjects:[],activitySourceValue:[], activityCandidates:[], activityVisiblePeople:[], activityLocating:false },
   methods: {
     onActivityPanelAction(e) {
       const value=e.detail || {};
@@ -27,11 +27,17 @@ module.exports = Behavior({
         case 'loadActivitySourceObjects': return this.loadActivitySourceObjects(forwarded);
         case 'onActivityObjectInput': return this.onActivityObjectInput(forwarded);
         case 'removeActivityObject': return this.removeActivityObject(forwarded);
+        case 'toggleActivityObjectEditor': return this.toggleActivityObjectEditor(forwarded);
         case 'addActivityObject': return this.addActivityObject(forwarded);
         case 'onActivityVisibilityMode': return this.onActivityVisibilityMode(forwarded);
         case 'openActivityVisibility': return this.openActivityVisibility(forwarded);
         case 'onActivityLocationEnabled': return this.onActivityLocationEnabled(forwarded);
         case 'onActivityLocationInput': return this.onActivityLocationInput(forwarded);
+        case 'chooseActivityLocation': return this.chooseActivityLocation(forwarded);
+        case 'loadActivityVisibilityDictionaries': return this.loadActivityVisibilityDictionaries(forwarded);
+        case 'addActivityVisibilityGroup': return this.addActivityVisibilityGroup(forwarded);
+        case 'removeActivityVisibilityGroup': return this.removeActivityVisibilityGroup(forwarded);
+        case 'toggleActivityVisibilityCondition': return this.toggleActivityVisibilityCondition(forwarded);
         case 'locateActivity': return this.locateActivity(forwarded);
         case 'saveActivity': return this.saveActivity(forwarded);
         case 'startCreateActivity': return this.startCreateActivity(forwarded);
@@ -46,19 +52,51 @@ module.exports = Behavior({
       const id=e.detail.activityId;if(!id || id===this.data.currentActivityId || this.data.activityLocating || Object.values(this.data.loadingMap || {}).some(Boolean))return;
       const next=this.data.activityList.find(row=>row.id===id);if(!next)return;
       const draft=this.data.ruleForm || {};if(draft.id || draft.scorerDepartmentId || (draft.clauses || []).length){const decision=await new Promise(resolve=>wx.showModal({title:extension.switchActivityTitle,content:extension.switchActivityConfirm,success:resolve,fail:()=>resolve({confirm:false})}));if(!decision.confirm)return;}
-      orgSession.invalidateRequests(this);this.setData({currentActivityId:id,currentActivityName:next.name,currentActivityTargetKind:next.targetKind || 'person',currentActivityObjects:next.objects || [],ruleForm:utils.emptyRuleForm()});if(typeof this.clearScoreResultsState==='function')this.clearScoreResultsState();if(this.data.activeTab==='rules')await this.loadRuleList();if(this.data.activeTab==='results')await this.loadScoreResults();
+      orgSession.invalidateRequests(this);this.setData({activityObjectExpandedIndex:-1,currentActivityId:id,currentActivityName:next.name,currentActivityTargetKind:next.targetKind || 'person',currentActivityObjects:next.objects || [],ruleForm:utils.emptyRuleForm()});if(typeof this.clearScoreResultsState==='function')this.clearScoreResultsState();if(this.data.activeTab==='rules')await this.loadRuleList();if(this.data.activeTab==='results')await this.loadScoreResults();
     },
     onActivityKind(e) { if(!(this.data.loadingMap || {}).saveActivity)this.setData({'activityForm.targetKind':Number(e.detail.value)===1?'object':'person'}); },
-    addActivityObject() { if(!(this.data.loadingMap || {}).saveActivity)this.setData({'activityForm.objects':(this.data.activityForm.objects || []).concat({name:'',description:'',groupName:''})}); },
+    addActivityObject() { if(!(this.data.loadingMap || {}).saveActivity)this.setData({activityObjectExpandedIndex:(this.data.activityForm.objects || []).length,'activityForm.objects':(this.data.activityForm.objects || []).concat({name:'',description:'',groupName:''})}); },
+    toggleActivityObjectEditor(e) { if((this.data.loadingMap || {}).saveActivity)return;const index=Number(e.currentTarget.dataset.index);if(!(this.data.activityForm.objects || [])[index])return;this.setData({activityObjectExpandedIndex:this.data.activityObjectExpandedIndex===index?-1:index}); },
     onActivityObjectInput(e) { const {index,field}=e.currentTarget.dataset;if(!['name','description','groupName'].includes(field)||(this.data.loadingMap || {}).saveActivity)return;this.setData({['activityForm.objects['+Number(index)+'].'+field]:e.detail.value}); },
-    removeActivityObject(e) { const index=Number(e.currentTarget.dataset.index),form=this.data.activityForm;if((this.data.loadingMap || {}).saveActivity)return;wx.showModal({title:extension.deleteObject,content:extension.objectDeleteConfirm,success:result=>{if(result.confirm && this.data.activityForm===form && !(this.data.loadingMap || {}).saveActivity)this.setData({'activityForm.objects':form.objects.filter((_,i)=>i!==index)});}}); },
-    onActivityVisibilityMode(e) { if((this.data.loadingMap || {}).saveActivity)return;this.setData({'activityForm.visibility':{mode:Number(e.detail.value)===1?'specified':'all',assignmentIds:(this.data.activityForm.visibility || {}).assignmentIds || []}}); },
-    async openActivityVisibility() { const request=orgSession.beginRequest(this,'activityVisibility'),id=this.data.activityForm.id;try { const result=await this.callCloud('getScoreActivityCandidates',{activityId:id || undefined});if(!orgSession.isRequestCurrent(this,request)||id!==this.data.activityForm.id)return;if(result.status!=='success')throw new Error();this.setData({activityCandidates:(result.assignments || []).concat((this.data.activityForm.visibility.assignmentIds || []).filter(id=>!(result.assignments || []).some(row=>row.assignmentId===id)).map(id=>({assignmentId:id,name:extension.unavailableAssignment}))),activityVisibilityValue:(this.data.activityForm.visibility.assignmentIds || []).slice(),activityVisibilityPicker:true}); }catch(error){if(orgSession.isRequestCurrent(this,request))wx.showModal({title:extension.visibility,content:extension.visibilityLoadFailed,showCancel:false});} },
+    removeActivityObject(e) { const index=Number(e.currentTarget.dataset.index),form=this.data.activityForm;if((this.data.loadingMap || {}).saveActivity)return;wx.showModal({title:extension.deleteObject,content:extension.objectDeleteConfirm,success:result=>{if(result.confirm && this.data.activityForm===form && !(this.data.loadingMap || {}).saveActivity)this.setData({activityObjectExpandedIndex:this.data.activityObjectExpandedIndex===index?-1:this.data.activityObjectExpandedIndex>index?this.data.activityObjectExpandedIndex-1:this.data.activityObjectExpandedIndex,'activityForm.objects':form.objects.filter((_,i)=>i!==index)});}}); },
+    onActivityVisibilityMode(e) { if((this.data.loadingMap || {}).saveActivity)return;this.setData({'activityForm.visibility':Object.assign({assignmentIds:[],conditionGroups:[]},this.data.activityForm.visibility,{mode:Number(e.detail.value)===1?'specified':'all'})}); if(Number(e.detail.value)===1)this.loadActivityVisibilityDictionaries(); },
+    async loadActivityVisibilityDictionaries() {
+      const request=orgSession.beginRequest(this,'activityVisibilityDictionaries'),revision=this._activityDraftRevision;
+      this.setData({activityVisibilityLoading:true,activityVisibilityFailed:false});
+      try {
+        const result=await this.callCloud('getScoreActivityCandidates',{activityId:this.data.activityForm.id || undefined});
+        if(!orgSession.isRequestCurrent(this,request)||revision!==this._activityDraftRevision)return;
+        if(result.status!=='success'||!result.dictionaries)throw new Error();
+        this.setData({activityVisibilityDictionaries:result.dictionaries,activityVisibilityLoading:false});
+      }catch(_){if(orgSession.isRequestCurrent(this,request)&&revision===this._activityDraftRevision)this.setData({activityVisibilityLoading:false,activityVisibilityFailed:true});}
+    },
+    addActivityVisibilityGroup() {
+      if((this.data.loadingMap || {}).saveActivity)return;
+      const groups=(this.data.activityForm.visibility.conditionGroups || []).concat({natureIds:[],departmentIds:[],identityCategoryIds:[],workGroupIds:[]});
+      this.setData({'activityForm.visibility.conditionGroups':groups});
+      this.loadActivityVisibilityDictionaries();
+    },
+    removeActivityVisibilityGroup(e) {
+      if((this.data.loadingMap || {}).saveActivity)return;
+      this.setData({'activityForm.visibility.conditionGroups':(this.data.activityForm.visibility.conditionGroups || []).filter((_,index)=>index!==Number(e.currentTarget.dataset.index))});
+    },
+    toggleActivityVisibilityCondition(e) {
+      if((this.data.loadingMap || {}).saveActivity||this.data.activityVisibilityLoading||this.data.activityVisibilityFailed)return;
+      const {index,key,id}=e.currentTarget.dataset;
+      if(!['natureIds','departmentIds','identityCategoryIds','workGroupIds'].includes(key))return;
+      const groups=JSON.parse(JSON.stringify(this.data.activityForm.visibility.conditionGroups || []));
+      if(!groups[Number(index)])return;
+      const values=groups[Number(index)][key] || [];
+      groups[Number(index)][key]=values.includes(id)?values.filter(value=>value!==id):values.concat(id);
+      this.setData({'activityForm.visibility.conditionGroups':groups});
+    },
+    async openActivityVisibility() { const request=orgSession.beginRequest(this,'activityVisibility'),id=this.data.activityForm.id,revision=this._activityDraftRevision;try { const result=await this.callCloud('getScoreActivityCandidates',{activityId:id || undefined});if(!orgSession.isRequestCurrent(this,request)||revision!==this._activityDraftRevision||id!==this.data.activityForm.id)return;if(result.status!=='success')throw new Error();this.setData({activityCandidates:(result.assignments || []).concat((this.data.activityForm.visibility.assignmentIds || []).filter(id=>!(result.assignments || []).some(row=>row.assignmentId===id)).map(id=>({assignmentId:id,name:extension.unavailableAssignment}))),activityVisibilityValue:(this.data.activityForm.visibility.assignmentIds || []).slice(),activityVisibilityPicker:true}); }catch(error){if(orgSession.isRequestCurrent(this,request)&&revision===this._activityDraftRevision)wx.showModal({title:extension.visibility,content:extension.visibilityLoadFailed,showCancel:false});} },
     closeActivityVisibility() { this.setData({activityVisibilityPicker:false}); },
-    confirmActivityVisibility(e) { this.setData({'activityForm.visibility':{mode:'specified',assignmentIds:e.detail.items.map(row=>row.assignmentId)},activityVisiblePeople:e.detail.items.map(visibilityPerson),activityVisibilityPicker:false}); },
+    confirmActivityVisibility(e) { this.setData({'activityForm.visibility':Object.assign({},this.data.activityForm.visibility,{mode:'specified',assignmentIds:e.detail.items.map(row=>row.assignmentId)}),activityVisiblePeople:e.detail.items.map(visibilityPerson),activityVisibilityPicker:false}); },
     onActivityLocationEnabled(e) { this.setData({'activityForm.locationPolicy':Object.assign({latitude:null,longitude:null,radiusMeters:200},this.data.activityForm.locationPolicy,{enabled:e.detail.value})}); },
     onActivityLocationInput(e) { const field=e.currentTarget.dataset.field;if(['latitude','longitude','radiusMeters'].includes(field))this.setData({['activityForm.locationPolicy.'+field]:e.detail.value===''?null:Number(e.detail.value)}); },
-    locateActivity() { if(this.data.activityLocating)return;const request=orgSession.beginRequest(this,'activityLocation'),id=this.data.activityForm.id;this.setData({activityLocating:true});wx.getLocation({type:'wgs84',success:position=>{if(orgSession.isRequestCurrent(this,request)&&id===this.data.activityForm.id)this.setData({'activityForm.locationPolicy.latitude':position.latitude,'activityForm.locationPolicy.longitude':position.longitude});},fail:()=>{if(orgSession.isRequestCurrent(this,request))wx.showModal({title:extension.location.title,content:extension.location.setupUnavailable,showCancel:false});},complete:()=>{if(orgSession.isRequestCurrent(this,request))this.setData({activityLocating:false});}}); },
+    locateActivity() { require('./activityLocationSetup').selectLocation(this,false); },
+    chooseActivityLocation() { require('./activityLocationSetup').selectLocation(this,true); },
     async loadActivitySourceTypes() {
       if(this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity)return;
       const request=orgSession.beginRequest(this,'activitySources'),id=this.data.activityForm.id;
@@ -91,7 +129,7 @@ module.exports = Behavior({
       if((this.data.loadingMap || {}).saveActivity)return;
       const previous=this.data.activityForm.objects || [],ids=e.detail.ids || [];
       const added=this.data.activitySourceObjects.filter(row=>ids.indexOf(row.id)>=0&&!previous.some(old=>old.sourceType===row.sourceType&&old.sourceId===row.sourceId)).map(row=>({sourceType:row.sourceType,sourceId:row.sourceId,name:row.name,groupName:'',description:''}));
-      this.setData({'activityForm.objects':previous.concat(added),activitySourcePicker:false});
+      this.setData({activityObjectExpandedIndex:-1,'activityForm.objects':previous.concat(added),activitySourcePicker:false});
     },
     async loadActivityList() {
       const request = orgSession.beginRequest(this, 'adminActivities');
@@ -154,7 +192,7 @@ module.exports = Behavior({
       if(this.data.activityLocating || this.data.activitySourceLoading)return;
       this._activityDraftRevision=(this._activityDraftRevision || 0)+1;
       this.setData({
-        activityForm: emptyActivityForm(), activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activityVisibilityPicker:false,activitySourcePicker:false,activitySourceTypes:[],activitySourceObjects:[],activitySourceValue:[]
+        activityObjectExpandedIndex:-1,activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(), activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activityVisibilityPicker:false,activitySourcePicker:false,activitySourceTypes:[],activitySourceObjects:[],activitySourceValue:[]
       });
     },
 
@@ -169,7 +207,7 @@ module.exports = Behavior({
       const revision=(this._activityDraftRevision || 0)+1;
       this._activityDraftRevision=revision;
       this.setData({
-        activityCandidates:[],activityVisibilityPicker:false,activityVisibilityValue:[],
+        activityObjectExpandedIndex:-1,activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityCandidates:[],activityVisibilityPicker:false,activityVisibilityValue:[],
         activityForm: {
           id: item.id,
           name: item.name,
@@ -181,6 +219,7 @@ module.exports = Behavior({
         activeTab: 'activities',activityVisiblePeople:((item.visibility || {}).assignmentIds || []).map(id=>visibilityPerson({assignmentId:id,name:extension.unavailableAssignment})),activitySourceTypes:[],activitySourceObjects:[],activitySourceValue:[]
       });
       revealScoringEditor(this, '#scoring-activity-editor', '#scoring-activity-panel');
+      if ((item.visibility || {}).mode === 'specified') this.loadActivityVisibilityDictionaries();
       if (!((item.visibility || {}).assignmentIds || []).length) return;
       const request=orgSession.beginRequest(this,'activityVisibilitySummary');
       try {
@@ -204,6 +243,9 @@ module.exports = Behavior({
     async saveActivity() {
       if(this.data.activityLocating || this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity)return;
       const form = this.data.activityForm;
+      const groups=(form.visibility || {}).conditionGroups || [];
+      const emptyIndex=groups.findIndex(group=>!['natureIds','departmentIds','identityCategoryIds','workGroupIds'].some(key=>(group[key] || []).length));
+      if((form.visibility || {}).mode==='specified' && emptyIndex>=0){wx.showModal({title:extension.visibility,content:extension.visibilityGroups.emptyGroupError.replace('{index}',String(emptyIndex+1)),showCancel:false});return;}
       const request=orgSession.beginRequest(this,'activitySave');
       if (!form.name) {
         wx.showToast({
@@ -216,7 +258,7 @@ module.exports = Behavior({
       this.setLoading('saveActivity', true);
       try {
         const { id, name, description, startDate, endDate } = form;
-        const result = await this.callCloud('saveScoreActivity', { id, name, description, startDate, endDate, targetKind:form.targetKind || 'person',objects:form.objects || [],visibility:form.visibility || {mode:'all',assignmentIds:[]},locationPolicy:form.locationPolicy || {enabled:false} });
+        const result = await this.callCloud('saveScoreActivity', { id, name, description, startDate, endDate, targetKind:form.targetKind || 'person',objects:form.objects || [],visibility:form.visibility && form.visibility.mode==='specified' ? form.visibility : {mode:'all',assignmentIds:[],conditionGroups:[]},locationPolicy:form.locationPolicy || {enabled:false} });
         if(!orgSession.isRequestCurrent(this,request))return;
         if (result.status !== 'success') {
           wx.showToast({

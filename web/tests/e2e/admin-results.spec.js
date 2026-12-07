@@ -61,6 +61,8 @@ test('object results filter and export by source and group without person links'
 
 test('native result views, sorting and filters use original parameters and preserve statistics layout', async ({ page }) => {
   const state = await setup(page); await open(page);
+  await expect(page.locator('.scoring-activity-select')).toHaveCount(1);
+  await expect(page.getByText(ui.copy_35fabd21a9, { exact: true })).toHaveCount(0);
   expect(state.requests[0]).toEqual({ activityId: 'a1', timezone: 8, dataType: 'overview', nocache: true, filters: { department: messages.copy_31d4595959, identity: messages.copy_31d4595959, workGroup: messages.copy_31d4595959 } });
   await expect(page.getByLabel(ui.copy_27d5123777).locator('option')).toHaveCount(2);
   await page.getByLabel(ui.copy_caeab5d89c).selectOption('name_asc'); await expect(page.locator('.result-rank-card').first()).toContainText('Alice');
@@ -149,7 +151,7 @@ test('result read and detail failures are retriable without false empty state or
 });
 
 test('no current activity avoids result requests and long result list stays inside its original scroll area', async ({ page }) => {
-  const state = await setup(page); state.current = ''; await page.goto('/web/admin?subApp=scoring&tab=results'); await expect(page.getByText(ui.copy_79b2d9fea4)).toBeVisible(); await expect(refresh(page)).toBeEnabled(); expect(state.requests).toHaveLength(0);
+  const state = await setup(page); state.current = ''; await page.goto('/web/admin?subApp=scoring&tab=results'); await expect(page.locator('.scoring-activity-select select')).toContainText(extension.noVisibleActivities); await expect(refresh(page)).toBeEnabled(); expect(state.requests).toHaveLength(0);
   state.current = 'a1'; state.count = 40; await refresh(page).click(); await expect(page.locator('.result-rank-card')).toHaveCount(40); const scroll = page.locator('.result-scroll').first(); expect(await scroll.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true); await page.locator('.result-rank-card').last().scrollIntoViewIfNeeded(); await expect(page.locator('.result-rank-card').last()).toBeVisible(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -166,7 +168,7 @@ test('closing an inline drill during refresh does not strand the main loading st
 test('switching current activity removes old drills and initial dictionary failure does not show empty results', async ({ page }) => {
   const state = await setup(page); await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'forbidden', message: 'Dictionary read failed' } })); await page.goto('/web/admin?subApp=scoring&tab=results'); await expect(page.getByText(feedback.forbidden)).toBeVisible();await expect(page.getByText('Dictionary read failed')).toHaveCount(0); await expect(page.getByText(ui.copy_8a479a4213)).toHaveCount(0); expect(state.requests).toHaveLength(0);
   await page.unroute('**/api/listDepartments'); await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'success', departments: [{ id: 'd1', name: 'Department A' }] } })); await refresh(page).click(); await expect(page.locator('.result-rank-card').first()).toBeEnabled(); await page.locator('.result-rank-card').filter({ hasText: 'Zed' }).click(); await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toBeEnabled();
-  state.current = 'a2'; await refresh(page).click(); await expect(page.locator('.result-panel span').getByText('Activity a2', { exact: true })).toBeVisible(); await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toHaveCount(0); expect(state.requests.at(-1).activityId).toBe('a2');
+  state.current = 'a2'; await refresh(page).click(); await expect(page.locator('.scoring-activity-select select')).toHaveValue('a2'); await expect(page.locator('.scoring-activity-select select')).toContainText('Activity a2'); await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toHaveCount(0); expect(state.requests.at(-1).activityId).toBe('a2');
 });
 
 test('a timed out result request offers explicit retry and cannot be misreported as no results', async ({ page }) => {

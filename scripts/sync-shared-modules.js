@@ -277,9 +277,9 @@ function syncAll(write) {
   }
   if (write) {
     app.permission = Object.assign({}, app.permission, { 'scope.userLocation': { desc: locationDescription } });
-    app.requiredPrivateInfos = [...new Set([...(app.requiredPrivateInfos || []), 'getLocation'])];
+    app.requiredPrivateInfos = [...new Set([...(app.requiredPrivateInfos || []), 'getLocation', 'chooseLocation'])];
     fs.writeFileSync(appPath, JSON.stringify(app, null, 2) + '\n');
-  } else if (app.permission?.['scope.userLocation']?.desc !== locationDescription || !(app.requiredPrivateInfos || []).includes('getLocation')) {
+  } else if (app.permission?.['scope.userLocation']?.desc !== locationDescription || !['getLocation', 'chooseLocation'].every(name => (app.requiredPrivateInfos || []).includes(name))) {
     throw new Error('定位权限声明未与共享语言库同步');
   }
   require('./miniprogram-package-resources').sync(ROOT, write);

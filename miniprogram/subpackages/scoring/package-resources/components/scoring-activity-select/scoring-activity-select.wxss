@@ -10,6 +10,8 @@
   box-sizing: border-box;
 }
 .scoring-activity-title { font-size: var(--ui-type-section); }
+.scoring-activity-field--inline { margin-bottom: var(--ui-field-gap); }
+.scoring-activity-label { margin: 0; padding: 0; color: #64748b; font-size: var(--ui-type-label); font-weight: 500; line-height: var(--ui-leading-body); }
 .scoring-activity-picker { display: block; width: 100%; min-width: 0; }
 .scoring-activity-field .scoring-activity-value {
   display: flex;

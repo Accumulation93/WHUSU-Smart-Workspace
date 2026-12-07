@@ -66,6 +66,7 @@ const OPTIONAL_DIRECT_USAGE = {
 
 const JSON_USAGE = {
   department: [
+    ['score_activities', 'visibility_json', 'scoring_rules'],
     ['calendar_rules', 'audience_json', 'calendar_rules'],
     ['calendar_rules', 'targets_json', 'calendar_rules'],
     ['calendar_events', 'targets_json', 'calendar_events'],
@@ -76,6 +77,7 @@ const JSON_USAGE = {
     ['audit_submission_steps', 'step_conditions_json', 'audit_history']
   ],
   identity: [
+    ['score_activities', 'visibility_json', 'scoring_rules'],
     ['calendar_rules', 'audience_json', 'calendar_rules'],
     ['calendar_rules', 'targets_json', 'calendar_rules'],
     ['calendar_events', 'targets_json', 'calendar_events'],
@@ -86,6 +88,7 @@ const JSON_USAGE = {
     ['audit_submission_steps', 'step_conditions_json', 'audit_history']
   ],
   work_group: [
+    ['score_activities', 'visibility_json', 'scoring_rules'],
     ['calendar_rules', 'audience_json', 'calendar_rules'],
     ['calendar_rules', 'targets_json', 'calendar_rules'],
     ['calendar_events', 'targets_json', 'calendar_events'],
@@ -117,7 +120,7 @@ async function tableHasColumns(table, columns, connection) {
   if (!normalizedColumns.length) return false;
   const placeholders = normalizedColumns.map(() => '?').join(', ');
   const [rows] = await connection.query(
-    `SELECT column_name FROM information_schema.columns
+    `SELECT column_name AS column_name FROM information_schema.columns
       WHERE table_schema = DATABASE() AND table_name = ?
         AND column_name IN (${placeholders})`,
     [table, ...normalizedColumns]
@@ -240,6 +243,7 @@ async function countUsage(kind, id, organizationId, connection = pool, options =
     add(category, lockRows ? rows.length : Number(rows[0] && rows[0].total || 0));
   }
   for (const [table, column, category] of JSON_USAGE[normalizedKind] || []) {
+    if (table === 'score_activities' && !(await tableHasColumns(table, [column, 'org_id'], connection))) continue;
     if (table.startsWith('calendar_') && !(await tableExists(table, connection))) continue;
     const [rows] = await connection.query(
       `SELECT id, ${column} AS condition_json FROM ${table}

@@ -105,7 +105,7 @@
         <view class="popup-loading-overlay" wx:if="{{pendingPopupLoading}}"><app-loading text="{{localeCopy.copy_8dfeae7ced}}" /></view>
         <view wx:elif="{{targetKind === 'object'}}" class="scoring-object-table ui-data-grid--simple">
           <view class="ui-data-row ui-data-row--header"><view class="ui-data-cell">{{scoringExtension.objectName}}</view><view class="ui-data-cell">{{scoringExtension.objectGroup}}</view></view>
-          <view class="ui-data-row" wx:for="{{pendingPopupList}}" wx:key="id"><view class="ui-data-cell">{{item.name}}</view><view class="ui-data-cell">{{item.groupName || scoringExtension.noGroup}}</view></view>
+          <view class="ui-data-row" wx:for="{{pendingPopupList}}" wx:key="id"><view class="ui-data-cell">{{item.name}}</view><view class="ui-data-cell">{{item.groupName || ''}}</view></view>
           <view wx:if="{{!pendingPopupList.length}}">{{localeCopy.copy_d0de4ea38f}}</view>
         </view>
         <readonly-person-table wx:else people="{{pendingPopupList}}" historical-position-text="{{localeCopy.historicalAssignmentUnavailable}}" empty-text="{{localeCopy.copy_d0de4ea38f}}" />

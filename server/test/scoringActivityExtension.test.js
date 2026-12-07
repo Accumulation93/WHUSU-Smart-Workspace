@@ -13,8 +13,34 @@ test('可见范围按岗位检查，空指定不变成全体，超级管理员�
 });
 test('地理位置规则严格范围，关闭配置不保留坐标', () => {
   assert.deepEqual(extension.locationPolicy({enabled:false,latitude:30,longitude:114}),{enabled:false,latitude:null,longitude:null,radiusMeters:200});
-  assert.deepEqual(extension.locationPolicy({enabled:true,latitude:30,longitude:114,radiusMeters:200}),{enabled:true,latitude:30,longitude:114,radiusMeters:200});
+  assert.deepEqual(extension.locationPolicy({enabled:true,latitude:30,longitude:114,radiusMeters:200}),{enabled:true,latitude:30,longitude:114,radiusMeters:200,coordinateType:'wgs84',name:'',address:''});
   for (const data of [{latitude:91,longitude:114,radiusMeters:200},{latitude:30,longitude:181,radiusMeters:200},{latitude:30,longitude:114,radiusMeters:49},{latitude:'30',longitude:114,radiusMeters:200}]) assert.throws(()=>extension.locationPolicy({enabled:true,...data}),{code:'scoring_location_policy_invalid'});
+});
+
+test('活动人群同组且同岗匹配，条件组和指定岗位取并集', () => {
+  const row = { visibility_json: { mode:'specified', assignmentIds:['explicit'], conditionGroups:[
+    { natureIds:['staff','liaison'], departmentIds:['department'], identityCategoryIds:['identity'], workGroupIds:[] },
+    { workGroupIds:['group'] }
+  ] } };
+  const actor = { active:true, assignment:{id:'a',natureId:'staff',departmentId:'department',identityCategoryId:'identity'} };
+  assert.equal(extension.visible(row,actor),true);
+  assert.equal(extension.visible(row,{...actor,assignment:{...actor.assignment,departmentId:'other'}}),false);
+  assert.equal(extension.visible(row,{...actor,assignment:{id:'other',workGroupId:'group'}}),true);
+  assert.equal(extension.visible(row,{...actor,assignment:{id:'explicit'}}),true);
+  assert.equal(extension.visible(row,{...actor,assignment:{id:'other'},assignments:[actor.assignment]}),false);
+  for (const conditionGroups of [[{}], [{departmentIds:[]}], [{departmentIds:['']}], [{departmentIds:['x'],wrong:['y']}], null]) {
+    assert.throws(()=>extension.visibility({mode:'specified',assignmentIds:[],conditionGroups}),{code:'scoring_visibility_invalid'});
+  }
+  assert.deepEqual(extension.visibility({mode:'specified',assignmentIds:[]}).conditionGroups,[]);
+});
+
+test('旧客户端改半径保留地图元数据，换坐标清除过时名称', async () => {
+  const existing = { id:'activity',target_kind:'person',location_policy_json:{enabled:true,latitude:30,longitude:114,radiusMeters:200,coordinateType:'gcj02',name:'Place',address:'Address'} };
+  const query = async () => [[]];
+  const same = await extension.prepare({query},'org',existing,{locationPolicy:{enabled:true,latitude:30,longitude:114,radiusMeters:300}});
+  assert.equal(same.location.coordinateType,'gcj02');assert.equal(same.location.name,'Place');
+  const moved = await extension.prepare({query},'org',existing,{locationPolicy:{enabled:true,latitude:31,longitude:114,radiusMeters:300}});
+  assert.equal(moved.location.coordinateType,'wgs84');assert.equal(moved.location.name,'');assert.equal(moved.location.address,'');
 });
 test('旧请求保留对象与范围，拒绝跨活动对象和引用对象删除', async () => {
   const old={id:'activity',target_kind:'object',visibility_json:{mode:'specified',assignmentIds:[]}};

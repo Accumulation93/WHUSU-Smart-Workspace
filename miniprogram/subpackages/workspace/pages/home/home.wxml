@@ -61,7 +61,7 @@
 
       <scroll-view class="target-scroll" scroll-y wx:if="{{!targetsLoading && targetGroups.length}}">
         <block wx:for="{{targetGroups}}" wx:key="identity">
-          <view class="target-group-label">{{item.identity}}</view>
+          <view class="target-group-label" wx:if="{{item.identity}}">{{item.identity}}</view>
           <view
             class="target-card {{selectedTargetId === target.id ? 'target-card-active' : ''}} ui-motion-card"
             wx:for="{{item.targets}}"
@@ -210,7 +210,7 @@
                 <view class="member-info">
                   <view class="member-name" wx:if="{{publicationTargetKind === 'object'}}">{{m.name}}</view>
                   <view class="member-name" wx:else><person-link name="{{m.name}}" assignment-id="{{m.targetAssignmentId || m.assignmentId}}" hr-id="{{m.targetHrId}}" /></view>
-                  <view class="member-detail" wx:if="{{publicationTargetKind === 'object'}}"><text class="result-group-mode-chip">{{m.groupName || scoringExtension.noGroup}}</text><view wx:if="{{m.description}}">{{m.description}}</view></view>
+                  <view class="{{m.groupName || m.description ? 'member-detail' : ''}}" wx:if="{{publicationTargetKind === 'object'}}"><text wx:if="{{m.groupName}}" class="result-group-mode-chip">{{m.groupName}}</text><view wx:if="{{m.description}}">{{m.description}}</view></view>
                   <view class="member-detail" wx:else>{{m.identity}}<text wx:if="{{m.department}}"> · {{m.department}}</text><text wx:if="{{m.workGroup}}"> · {{m.workGroup}}</text></view>
                 </view>
                 <view class="score-display">
@@ -241,7 +241,7 @@
           <view class="member-info">
             <view class="member-name" wx:if="{{publicationTargetKind === 'object'}}">{{item.name}}</view>
             <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
-            <view class="member-detail" wx:if="{{publicationTargetKind === 'object'}}"><text class="result-group-mode-chip">{{item.groupName || scoringExtension.noGroup}}</text><view wx:if="{{item.description}}">{{item.description}}</view></view>
+            <view class="{{item.groupName || item.description ? 'member-detail' : ''}}" wx:if="{{publicationTargetKind === 'object'}}"><text wx:if="{{item.groupName}}" class="result-group-mode-chip">{{item.groupName}}</text><view wx:if="{{item.description}}">{{item.description}}</view></view>
             <view class="member-detail" wx:else>{{item.identity}}<text wx:if="{{item.department}}"> · {{item.department}}</text><text wx:if="{{item.workGroup}}"> · {{item.workGroup}}</text></view>
           </view>
           <view class="score-display">
@@ -305,7 +305,7 @@
         </view>
         <view class="scoring-object-table" wx:if="{{meritTargetKind === 'object'}}">
           <view class="scoring-object-table-row scoring-object-table-head"><view>{{scoringExtension.objectName}}</view><view>{{scoringExtension.objectGroup}}</view></view>
-          <view class="scoring-object-table-row" wx:for="{{item.members}}" wx:for-item="object" wx:key="objectId"><view class="scoring-object-table-name">{{object.name}}</view><view>{{object.groupName || scoringExtension.noGroup}}</view><view class="scoring-object-table-description" wx:if="{{object.description}}">{{object.description}}</view></view>
+          <view class="scoring-object-table-row" wx:for="{{item.members}}" wx:for-item="object" wx:key="objectId"><view class="scoring-object-table-name">{{object.name}}</view><view>{{object.groupName || ''}}</view><view class="scoring-object-table-description" wx:if="{{object.description}}">{{object.description}}</view></view>
           <view class="scoring-object-table-empty" wx:if="{{!item.members.length}}">{{scoringExtension.noAwardedObjects}}</view>
         </view>
         <readonly-person-table wx:else people="{{item.members}}" empty-text="{{copy.noDesignatedMember}}" />

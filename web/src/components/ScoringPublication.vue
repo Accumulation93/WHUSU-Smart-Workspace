@@ -83,7 +83,7 @@
         <div class="row row-wrap merit-group-facts">
           <span class="muted">{{ group.savedCount }}</span><span v-if="group.overCount" class="merit-group-over">{{ group.overCount }}</span>
         </div>
-        <div v-if="objectActivity" class="table-wrap"><table class="data-table"><thead><tr><th>{{ extension.objectName }}</th><th>{{ extension.objectGroup }}</th></tr></thead><tbody><tr v-for="item in group.members" :key="item.objectId || item.id"><td>{{ item.name }}</td><td>{{ item.groupName || extension.noGroup }}</td></tr></tbody></table><p v-if="!group.members.length" class="empty-state">{{ extension.emptyObjects }}</p></div>
+        <div v-if="objectActivity" class="table-wrap"><table class="data-table"><thead><tr><th>{{ extension.objectName }}</th><th>{{ extension.objectGroup }}</th></tr></thead><tbody><tr v-for="item in group.members" :key="item.objectId || item.id"><td>{{ item.name }}</td><td>{{ item.groupName }}</td></tr></tbody></table><p v-if="!group.members.length" class="empty-state">{{ extension.emptyObjects }}</p></div>
         <ReadonlyPersonTable v-else :people="group.people" :empty-text="home.noDesignatedMember" :position-empty-text="calendarCopy.noPosition" />
       </section>
     </template>

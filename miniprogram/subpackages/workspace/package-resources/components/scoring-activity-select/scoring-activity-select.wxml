@@ -1,5 +1,5 @@
-<view class="scoring-activity-surface scoring-activity-field {{standalone ? 'scoring-activity-field--standalone' : ''}}">
-  <view class="section-title scoring-activity-title">{{copy.activitySelect}}</view>
+<view class="scoring-activity-surface scoring-activity-field {{standalone ? 'scoring-activity-field--standalone' : ''}} {{inlineLabel ? 'scoring-activity-field--inline' : ''}}">
+  <view class="{{inlineLabel ? 'field-label scoring-activity-label' : 'section-title scoring-activity-title'}}">{{copy.activitySelect}}</view>
   <picker class="scoring-activity-picker" range="{{activities}}" range-key="name" value="{{index}}" disabled="{{disabled || !activities.length}}" bindchange="change">
     <view class="field-input scoring-activity-value {{disabled || !activities.length ? 'scoring-activity-value--disabled' : ''}}">
       <view class="scoring-activity-name">{{selectedName || (activities.length ? copy.chooseActivity : copy.noVisibleActivities)}}</view>

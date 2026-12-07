@@ -856,7 +856,7 @@ module.exports = Behavior({
 
         const rows = (result.scorerTargetRows || []).map((item) => ({
           ...item,
-          detailText: this.data.resultTargetKind === 'object' ? [item.targetGroupName || item.groupName || scoringExtension.noGroup, scoringExtension.sourceTypes[item.targetSourceType || item.sourceType] || scoringExtension.customObjects].join(' / ') : item.targetHistoricalAssignmentUnavailable
+          detailText: this.data.resultTargetKind === 'object' ? [item.targetGroupName || item.groupName, scoringExtension.sourceTypes[item.targetSourceType || item.sourceType] || scoringExtension.customObjects].filter(Boolean).join(' / ') : item.targetHistoricalAssignmentUnavailable
             ? localeCopy.historicalAssignmentUnavailable
             : ([item.targetDepartment, item.targetIdentityCategory || item.targetIdentity, item.targetWorkGroup].filter(Boolean).join(' / ') || localeCopy.copy_2b4df49497)
         }));

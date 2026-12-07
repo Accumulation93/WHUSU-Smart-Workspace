@@ -5,11 +5,26 @@ const { authorizationError } = require('../../../core/services/authorizationErro
 
 function reject(code) { throw Object.assign(new Error(code), { code }); }
 function json(value, fallback) { return value == null ? fallback : typeof value === 'string' ? JSON.parse(value) : value; }
+const VISIBILITY_DIMENSIONS = Object.freeze({ natureIds: ['assignment_natures', 'natureId'], departmentIds: ['departments', 'departmentId'], identityCategoryIds: ['identities', 'identityCategoryId'], workGroupIds: ['work_groups', 'workGroupId'] });
+function visibilityIds(value) {
+  if (!Array.isArray(value) || value.length > 2000 || value.some(id => typeof id !== 'string' || !id.trim() || id !== id.trim() || id.length > 64)) reject('scoring_visibility_invalid');
+  return [...new Set(value)];
+}
 function visibility(value) {
   const data = json(value, { mode: 'all', assignmentIds: [] });
   if (!data || !['all', 'specified'].includes(data.mode) || !Array.isArray(data.assignmentIds)
     || data.assignmentIds.some(id => typeof id !== 'string' || !id.trim())) reject('scoring_visibility_invalid');
-  return { mode: data.mode, assignmentIds: data.mode === 'all' ? [] : [...new Set(data.assignmentIds)] };
+  const assignmentIds = visibilityIds(data.assignmentIds);
+  const groups = Object.hasOwn(data, 'conditionGroups') ? data.conditionGroups : [];
+  if (!Array.isArray(groups) || groups.length > 100) reject('scoring_visibility_invalid');
+  const conditionGroups = groups.map(group => {
+    if (!group || typeof group !== 'object' || Array.isArray(group) || Object.keys(group).some(key => !Object.hasOwn(VISIBILITY_DIMENSIONS, key))) reject('scoring_visibility_invalid');
+    const normalized = {};
+    for (const key of Object.keys(VISIBILITY_DIMENSIONS)) normalized[key] = visibilityIds(Object.hasOwn(group, key) ? group[key] : []);
+    if (!Object.values(normalized).some(ids => ids.length)) reject('scoring_visibility_invalid');
+    return normalized;
+  });
+  return { mode: data.mode, assignmentIds: data.mode === 'all' ? [] : assignmentIds, conditionGroups: data.mode === 'all' ? [] : conditionGroups };
 }
 function locationPolicy(value) {
   const data = json(value, { enabled: false, latitude: null, longitude: null, radiusMeters: 200 });
@@ -18,13 +33,18 @@ function locationPolicy(value) {
   if (typeof data.latitude !== 'number' || !Number.isFinite(data.latitude) || Math.abs(data.latitude) > 90
     || typeof data.longitude !== 'number' || !Number.isFinite(data.longitude) || Math.abs(data.longitude) > 180
     || typeof data.radiusMeters !== 'number' || !Number.isFinite(data.radiusMeters) || data.radiusMeters < 50 || data.radiusMeters > 10000) reject('scoring_location_policy_invalid');
-  return { enabled: true, latitude: data.latitude, longitude: data.longitude, radiusMeters: data.radiusMeters };
+  const coordinateType = data.coordinateType === undefined ? 'wgs84' : data.coordinateType;
+  if (!['wgs84', 'gcj02'].includes(coordinateType)) reject('scoring_location_policy_invalid');
+  for (const key of ['name', 'address']) if (data[key] !== undefined && (typeof data[key] !== 'string' || [...data[key]].length > (key === 'name' ? 200 : 500))) reject('scoring_location_policy_invalid');
+  return { enabled: true, latitude: data.latitude, longitude: data.longitude, radiusMeters: data.radiusMeters,
+    coordinateType, name: (data.name || '').trim(), address: (data.address || '').trim() };
 }
 function visible(row, actor) {
   if (!actor || !actor.active) return false;
   if (actor.isSuper) return true;
   const policy = visibility(row.visibility_json);
-  return !!actor.assignment && (policy.mode === 'all' || policy.assignmentIds.includes(actor.assignment.id));
+  return !!actor.assignment && (policy.mode === 'all' || policy.assignmentIds.includes(actor.assignment.id)
+    || policy.conditionGroups.some(group => Object.entries(VISIBILITY_DIMENSIONS).every(([key, dimension]) => !group[key].length || group[key].includes(actor.assignment[dimension[1]]))));
 }
 async function objects(connection, organizationId, activityId) {
   const [rows] = await connection.query('SELECT id,name,description,group_name,source_type,source_id FROM score_activity_objects WHERE org_id=? AND activity_id=? ORDER BY sort_order,id', [organizationId, activityId]);
@@ -40,11 +60,21 @@ async function prepare(connection, organizationId, existing, input, reference) {
     const [refs] = await connection.query(`SELECT (SELECT COUNT(*) FROM rate_target_rules WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM score_records WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM result_publications WHERE org_id=? AND activity_id=?) AS count`, [organizationId, existing.id, organizationId, existing.id, organizationId, existing.id]);
     if (Number(refs[0].count)) reject('scoring_activity_kind_locked');
   }
-  const policy = Object.hasOwn(input, 'visibility') ? visibility(input.visibility) : visibility(existing?.visibility_json);
+  let visibilityInput = input.visibility;
+  if (visibilityInput && typeof visibilityInput === 'object' && !Object.hasOwn(visibilityInput, 'conditionGroups') && existing) {
+    visibilityInput = { ...visibilityInput, conditionGroups: visibility(existing.visibility_json).conditionGroups };
+  }
+  const policy = Object.hasOwn(input, 'visibility') ? visibility(visibilityInput) : visibility(existing?.visibility_json);
   if (Object.hasOwn(input, 'visibility') && policy.mode === 'specified') {
     const candidates = await require('../services/participants').listParticipants(organizationId, 'assignment', connection);
     const ids = new Set(candidates.map(row => row.assignment_id));
     if (policy.assignmentIds.some(id => !ids.has(id))) reject('scoring_visibility_invalid');
+    for (const [key, [table]] of Object.entries(VISIBILITY_DIMENSIONS)) {
+      const requested = [...new Set(policy.conditionGroups.flatMap(group => group[key]))];
+      if (!requested.length) continue;
+      const [rows] = await connection.query(`SELECT id FROM ${table} WHERE org_id=? AND id IN (?) FOR UPDATE`, [organizationId, requested]);
+      if (rows.length !== requested.length) reject('scoring_visibility_invalid');
+    }
   }
   const previous = existing ? await objects(connection, organizationId, existing.id) : [];
   let list = Object.hasOwn(input, 'objects') ? input.objects : previous;
@@ -103,7 +133,17 @@ async function prepare(connection, organizationId, existing, input, reference) {
     const [designations] = await connection.query(`SELECT d.id FROM merit_list_designations d JOIN result_publications p ON p.org_id=d.org_id AND p.id=d.publication_id WHERE p.org_id=? AND p.activity_id=? AND d.target_object_id=? LIMIT 1`, [organizationId, existing.id, row.id]);
     if (designations.length) reject('scoring_object_referenced');
   }
-  return { kind, policy, list, removed, location: locationPolicy(Object.hasOwn(input, 'locationPolicy') ? input.locationPolicy : existing?.location_policy_json) };
+  let locationInput = Object.hasOwn(input, 'locationPolicy') ? input.locationPolicy : existing?.location_policy_json;
+  if (Object.hasOwn(input, 'locationPolicy') && locationInput && typeof locationInput === 'object' && existing) {
+    const previousLocation = locationPolicy(existing.location_policy_json);
+    const samePoint = previousLocation.enabled && locationInput.enabled && previousLocation.latitude === locationInput.latitude && previousLocation.longitude === locationInput.longitude
+      && (!Object.hasOwn(locationInput, 'coordinateType') || locationInput.coordinateType === previousLocation.coordinateType);
+    if (samePoint) {
+      locationInput = { ...locationInput };
+      for (const key of ['coordinateType', 'name', 'address']) if (!Object.hasOwn(locationInput, key)) locationInput[key] = previousLocation[key];
+    }
+  }
+  return { kind, policy, list, removed, location: locationPolicy(locationInput) };
 }
 async function persist(connection, organizationId, activityId, prepared) {
   await connection.query('UPDATE score_activities SET target_kind=?,visibility_json=?,location_policy_json=? WHERE org_id=? AND id=?', [prepared.kind, JSON.stringify(prepared.policy), JSON.stringify(prepared.location), organizationId, activityId]);

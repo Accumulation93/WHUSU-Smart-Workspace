@@ -80,3 +80,23 @@ test('对象公示与评优使用对象表格，选择只提交对象编号', as
   await expect(page.locator('.toast')).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath('object-award.png'),fullPage:true});
 });
+
+test('ungrouped objects omit group headings and result summaries while table cells stay blank',async({page})=>{
+  await mock(page);
+  const objects=[{id:'ungrouped',objectId:'ungrouped',targetKind:'object',name:'Ungrouped object',groupName:'',finalScore:80},{id:'grouped',objectId:'grouped',targetKind:'object',name:'Named object',groupName:'Gallery',finalScore:90}];
+  await page.route('**/api/getRateTargets',route=>route.fulfill({json:{status:'success',currentActivity:activities[1],scorer:{id:'scorer'},rule:{id:'rule'},targets:objects}}));
+  await page.route('**/api/getPublicResults',route=>route.fulfill({json:{status:'success',targetKind:'object',groups:[{clauseId:'view',scopeType:'all_objects',displayMode:'score',members:objects}]}}));
+  await page.route('**/api/getPublicMeritList',route=>route.fulfill({json:{status:'success',targetKind:'object',canDesignate:false,canViewMeritList:true,publicationId:'pub',clauses:[{id:'merit',ruleId:'rule',scopeType:'all_objects',quotaLimit:2}],meritList:objects.map(item=>({...item,clauseId:'merit'}))}}));
+  await page.goto('/web/scoring/tasks?activityId=objects');
+  await expect(page.locator('.target-card')).toHaveCount(2);
+  await expect(page.locator('.target-group-label')).toHaveText('Gallery');
+  await expect(page.getByText(extension.noGroup,{exact:true})).toHaveCount(0);
+  await page.getByRole('tab',{name:homeCopy.text.results,exact:true}).click();
+  const ungrouped=page.locator('.result-member').filter({hasText:'Ungrouped object'});
+  await expect(ungrouped.locator(':scope > span')).toHaveCount(0);
+  await expect(page.locator('.result-member').filter({hasText:'Named object'})).toContainText('Gallery');
+  await page.getByRole('tab',{name:homeCopy.text.meritList,exact:true}).click();
+  await expect(page.locator('.data-table tbody tr').filter({hasText:'Ungrouped object'}).locator('td').nth(1)).toHaveText('');
+  await expect(page.locator('.data-table tbody tr').filter({hasText:'Named object'}).locator('td').nth(1)).toHaveText('Gallery');
+  await expect(page.getByText(extension.noGroup,{exact:true})).toHaveCount(0);
+});

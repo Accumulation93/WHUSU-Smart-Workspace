@@ -114,6 +114,7 @@ async function save(input, organizationId, reference, operatorId) {
     if (input.hasPausedValue || !input.id) fields.push('isPaused');
     for (const field of ['targetKind', 'objects', 'visibility', 'locationPolicy']) if (Object.hasOwn(input, field)) fields.push(field);
     check(input.id ? 'update' : 'create', input.id || input.newId, fields);
+    await require('../../../core/services/dictionaryUsage').lockOrganizationDictionaryWrites(organizationId, connection);
     const [existingRows] = input.id ? await connection.query('SELECT * FROM score_activities WHERE org_id=? AND id=? FOR UPDATE', [organizationId, input.id]) : [[]];
     if (input.id && !existingRows.length) return { status: 'not_found' };
     const prepared = await extension.prepare(connection, organizationId, existingRows[0], input, reference);

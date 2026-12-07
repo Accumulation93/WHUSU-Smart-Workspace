@@ -1,3 +1,6 @@
+const personnel = require('../../../../../../locales/zh-CN/personnelPicker');
+const relations = require('../../../../../../../../../locales/zh-CN/identityNatureRelations');
+const extension = require('../../../../../../locales/zh-CN/scoringExtension');
 Component({
   options: { styleIsolation: 'apply-shared' },
   properties: {
@@ -8,8 +11,12 @@ Component({
     isSuperAdmin: Boolean,
     user: Object,
     activityForm: Object,
+    activityObjectExpandedIndex: { type: Number, value: -1 },
     activityKindOptions: Array,
     activityVisibilityOptions: Array,
+    activityVisibilityDictionaries: Object,
+    activityVisibilityLoading: Boolean,
+    activityVisibilityFailed: Boolean,
     activityVisiblePeople: Array,
     activitySourceTypes: Array,
     activitySourceTypeIndex: Number,
@@ -18,7 +25,30 @@ Component({
     activityList: Array,
     loadingMap: Object
   },
+  data:{personnel,visibilityGroupRows:[]},
+  observers:{
+    'activityForm.**, activityVisibilityDictionaries.**':function(form,dictionaries){
+      const visibility=(form || {}).visibility;
+      const dimensions=[['natureIds','natures',relations.nature],['departmentIds','departments',personnel.department],['identityCategoryIds','identities',personnel.identity],['workGroupIds','workGroups',personnel.workGroup]];
+      const rows=((visibility || {}).conditionGroups || []).map((group,index)=>({
+        index,title:extension.visibilityGroups.title.replace('{index}',String(index+1)),
+        dimensions:dimensions.map(([key,source,label])=>{
+          const available=(dictionaries || {})[source] || [];
+          const selected=group[key] || [];
+          const missing=selected.filter(id=>!available.some(item=>item.id===id)).map(id=>({id,name:extension.visibilityGroups.unavailableOption}));
+          return {key,label,selectedCount:selected.length,options:available.concat(missing).map(item=>({id:item.id,name:item.name,selected:selected.includes(item.id)}))};
+        })
+      }));
+      this.setData({visibilityGroupRows:rows});
+    }
+  },
   methods: {
+    toggleActivityObjectEditor(e) { this.triggerEvent('action', { name: 'toggleActivityObjectEditor', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    toggleActivityVisibilityCondition(e) { this.triggerEvent('action', { name: 'toggleActivityVisibilityCondition', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    removeActivityVisibilityGroup(e) { this.triggerEvent('action', { name: 'removeActivityVisibilityGroup', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    addActivityVisibilityGroup(e) { this.triggerEvent('action', { name: 'addActivityVisibilityGroup', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    loadActivityVisibilityDictionaries(e) { this.triggerEvent('action', { name: 'loadActivityVisibilityDictionaries', dataset: e.currentTarget.dataset, detail: e.detail }); },
+    chooseActivityLocation(e) { this.triggerEvent('action', { name: 'chooseActivityLocation', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityFieldInput(e) { this.triggerEvent('action', { name: 'onActivityFieldInput', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityDateChange(e) { this.triggerEvent('action', { name: 'onActivityDateChange', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityKind(e) { this.triggerEvent('action', { name: 'onActivityKind', dataset: e.currentTarget.dataset, detail: e.detail }); },

@@ -19,6 +19,7 @@ async function setup(page) {
 test('activity guidance separates visibility from scoring rights and follows conditional settings', async ({ page }, testInfo) => {
   await setup(page);
   await page.route('**/api/listScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.route('**/api/getScoreActivityCandidates', route => route.fulfill({ json: { status: 'success', assignments: [], dictionaries: {} } }));
   await page.goto('/web/admin?subApp=scoring');
   const modeHelp = page.locator('.scoring-guidance').filter({ hasText: ui.copy_9c8b8eb1de });
   await expect(modeHelp).toBeVisible();
@@ -30,7 +31,7 @@ test('activity guidance separates visibility from scoring rights and follows con
   }
   await expect(page.getByText(extension.visibilityHelp, { exact: true })).toHaveCount(0);
   await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('specified');
-  await expect(page.locator('.scoring-guidance--warning')).toHaveText(extension.visibilityNobodyHelp);
+  await expect(page.locator('.scoring-guidance--warning')).toHaveText(extension.visibilityGroups.nobodyHelp);
   await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('all');
   await expect(page.locator('.scoring-guidance--warning')).toHaveCount(0);
   await page.getByRole('switch', { name: extension.location.enabled }).check();
@@ -57,7 +58,7 @@ test('activity editing reveals the form before a slow visibility summary finishe
  await page.route('**/api/listScoreActivities',route=>route.fulfill({json:{status:'success',list}}));
  let release;await page.route('**/api/getScoreActivityCandidates',async route=>{await new Promise(resolve=>{release=resolve;});await route.fulfill({json:{status:'success',assignments:[]}});});
  await page.goto('/web/admin?subApp=scoring');
- await page.locator('.activity-row').filter({hasText:'Activity 19'}).getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
+ await page.locator('.activity-row').filter({hasText:'Activity 19'}).getByRole('button',{name:extension.activityActions.edit,exact:true}).click();
  try {const name=page.getByLabel(ui.copy_a782814703,{exact:true});await expect(name).toHaveValue('Activity 19');await expect(name).toBeInViewport({ratio:1});await expect.poll(()=>typeof release).toBe('function');}finally{if(release)release();}
 });
 
@@ -161,7 +162,7 @@ test('activity saves native parameters, rereads results and keeps an unfinished 
   await expect(page.locator('.activity-row')).toContainText('Activity');
   await expect(page.getByLabel(ui.copy_a782814703)).toHaveValue('');
   expect(writes).toBe(2);
-  await page.locator('.activity-row').getByRole('button', { name: ui.copy_e040ae3016 }).click();
+  await page.locator('.activity-row').getByRole('button', { name: extension.activityActions.edit }).click();
   await expect(page.getByLabel(ui.copy_a782814703)).toHaveValue('Activity');
   await expect(page.getByLabel(ui.copy_296051824f)).toHaveValue('2026-10-09');
 });
@@ -187,25 +188,25 @@ test('current activity and deletion require confirmation while pause and restore
   });
   await page.goto('/web/admin?subApp=scoring');
   const card = page.locator('.activity-row');
-  await card.getByRole('button', { name: ui.copy_726cfc3525 }).click();
+  await card.getByRole('button', { name: extension.activityActions.current }).click();
   await expect(page.getByRole('dialog')).toContainText('Existing activity');
   await page.getByRole('dialog').getByRole('button', { name: copy.common.cancel, exact: true }).click();
   expect(calls).toEqual([]);
-  await card.getByRole('button', { name: ui.copy_726cfc3525 }).click();
+  await card.getByRole('button', { name: extension.activityActions.current }).click();
   await page.getByRole('dialog').getByRole('button', { name: copy.common.confirm, exact: true }).click();
   await expect(card).toContainText(ui.copy_22123f353c);
-  await card.getByRole('button', { name: ui.copy_74e00681c9 }).click();
+  await card.getByRole('button', { name: extension.activityActions.pause }).click();
   await expect(card).toContainText(ui.copy_82a3e85f96);
-  await card.getByRole('button', { name: ui.copy_0735ccbfbd }).click();
+  await card.getByRole('button', { name: extension.activityActions.resume }).click();
   await expect(card.getByText(ui.copy_82a3e85f96)).toHaveCount(0);
-  await card.getByRole('button', { name: ui.copy_acc985cabc }).click();
+  await card.getByRole('button', { name: extension.activityActions.delete }).click();
   await expect(page.getByRole('dialog')).toContainText(messages.copy_1d38f8a471);
   await page.getByRole('dialog').getByRole('button', { name: copy.common.confirm, exact: true }).click();
   await expect(page.getByText(responseMessages.scoring_activity_referenced)).toBeVisible();
   await expect(page.getByText('Historical records prevent deletion')).toHaveCount(0);
   await expect(card).toContainText('Existing activity');
   expect(calls).toEqual(['current', 'pause', 'pause', 'delete']);
-  await card.getByRole('button', { name: ui.copy_acc985cabc }).click();
+  await card.getByRole('button', { name: extension.activityActions.delete }).click();
   await page.getByRole('dialog').getByRole('button', { name: copy.common.confirm, exact: true }).click();
   await expect(card).toHaveCount(0);
 });

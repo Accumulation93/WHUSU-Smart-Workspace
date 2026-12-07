@@ -1,6 +1,6 @@
 <template>
   <label class="field scoring-activity-select" :class="{ card: !contained }">
-    <span class="section-title">{{ text.activitySelect }}</span>
+    <span :class="inlineLabel ? 'field-label' : 'section-title'">{{ text.activitySelect }}</span>
     <select class="field-input" :value="value" :disabled="disabled || !activities.length" @change="requestChange">
       <option v-if="!value" value="">{{ activities.length ? text.chooseActivity : text.noVisibleActivities }}</option>
       <option v-for="activity in activities" :key="activity.id" :value="activity.id">{{ activity.name }}</option>
@@ -10,7 +10,7 @@
 
 <script setup>
 import text from '@/locales/zh-CN/shared/scoringExtension.js';
-const props = defineProps({ activities: { type: Array, default: () => [] }, value: { type: String, default: '' }, disabled: Boolean, contained: Boolean });
+const props = defineProps({ activities: { type: Array, default: () => [] }, value: { type: String, default: '' }, disabled: Boolean, contained: Boolean, inlineLabel: Boolean });
 const emit = defineEmits(['change']);
 function requestChange(event) {
   const requestedValue = event.target.value;

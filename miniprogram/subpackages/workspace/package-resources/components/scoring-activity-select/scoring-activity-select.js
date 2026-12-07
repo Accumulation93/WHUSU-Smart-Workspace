@@ -6,6 +6,7 @@ Component({
     activities: { type: Array, value: [] },
     value: { type: String, value: '' },
     disabled: { type: Boolean, value: false },
+    inlineLabel: { type: Boolean, value: false },
     standalone: { type: Boolean, value: false }
   },
   data: { copy, index: 0, selectedName: '' },

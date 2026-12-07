@@ -4,6 +4,7 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
   const capabilities = ['scoring.activities.create','scoring.activities.update','scoring.activities.read','scoring.rules.create','scoring.rules.read','scoring.rules.delete','scoring.templates.read','hr.departments.read','scoring.results.read','scoring.results.export'];
   let permission = await grant('对象评分集成维护', capabilities);
   try {
+    await require('./scoringVisibilityCases')({pool,post,reference});
     await pool.query("INSERT INTO persons(id,name,student_id,normalized_student_id) VALUES ('object-person2','Second scorer','object-fixture2','object-fixture2')");
     await pool.query("INSERT INTO accounts(id,person_id) VALUES ('object-account2','object-person2')");
     await pool.query("INSERT INTO hr_info(id,name,student_id,org_id) VALUES ('object-hr2','Second scorer','object-fixture2','submit-a')");
@@ -62,6 +63,8 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert.equal(revisedRecord.revision_number,2);
     assert.deepEqual(revisedRecord.calculation_context_snapshot,record.calculation_context_snapshot);
     assert.equal((await require('../../src/modules/scoring/utils/scoreCalc').computeValidScoreMap(activity.id,reference.organizationId,{connection:pool})).finalScoreMap.get(object.id).finalScore,60);
+    const gcjCenter = require('../../src/modules/scoring/utils/mapCoordinates').wgs84ToGcj02(location.latitude,location.longitude);
+    assert.equal((await post('saveScoreActivity',{...form,id:activity.id,objects:editableObjects,locationPolicy:{enabled:true,...gcjCenter,radiusMeters:50,coordinateType:'gcj02',name:'Map place',address:'Map address'}})).status,'success');
     const secondForm = await post('getScoreFormData',{activityId:activity.id,targetId:object.id},secondActor);
     assert.equal(secondForm.status,'success',JSON.stringify(secondForm));
     const secondSaved = await post('submitScoreRecord',{...payload,templateConfigSignature:secondForm.rule.templateConfigSignature,answers:[{questionIndex:1,score:100}],location:{...location,capturedAt:new Date().toISOString()}},secondActor);
@@ -92,6 +95,8 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     let tasks = await readTasks();
     assert.equal(tasks.find(row=>row.activity.id===activity.id).pendingCount,1,'已评分自定义对象扣除，部门对象仍待评分');
     assert.equal(tasks.find(row=>row.activity.id===secondActivity.id).pendingCount,1,'非当前第二活动同时计入待办');
+    assert.equal((await post('saveScoreActivity',{...form,id:activity.id,objects:editableObjects,visibility:{mode:'specified',assignmentIds:[],conditionGroups:[{natureIds:['staff'],departmentIds:['audit-department']}]}})).status,'success');
+    assert.equal((await readTasks()).find(row=>row.activity.id===activity.id).pendingCount,1,'条件人群活动沿用当前权威岗位事实进入待办');
     const todoAuth = require('../../src/modules/audit/models/todoAuthorization');
     const resource = require('../../src/modules/scoring/models/participationAuthorization').targetResource({id:object.id,targetKind:'object'},'submit-a');
     const notificationPermission = () => todoAuth.prepareRelatedAssignments('submit-a',['audit-assignment']);

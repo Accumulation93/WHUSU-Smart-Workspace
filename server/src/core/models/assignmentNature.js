@@ -63,6 +63,7 @@ async function save(input, organizationId, authorize) {
 
 // 删除检查只读取实际存在的历史列；所有标识符来自固定清单。
 const HISTORY = Object.freeze([
+  ['score_activities', 'visibility_json', 'org_id'],
   ['auth_audit_events', 'detail_json', 'organization_id'],
   ['audit_submissions', 'submitted_context_snapshot', 'org_id'],
   ['audit_submission_steps', 'processed_context_snapshot', 'org_id'],
@@ -86,7 +87,7 @@ function containsNature(value, id) {
     if (Array.isArray(node)) return node.some(visit);
     if (!node || typeof node !== 'object') return false;
     return Object.entries(node).some(([key, child]) => {
-      if (['natureId', 'assignmentNature', 'assignmentKind', 'assignment_kind'].includes(key)) {
+      if (['natureId', 'natureIds', 'assignmentNature', 'assignmentKind', 'assignment_kind'].includes(key)) {
         if (child === id || (Array.isArray(child) && child.includes(id))) return true;
       }
       return visit(child);

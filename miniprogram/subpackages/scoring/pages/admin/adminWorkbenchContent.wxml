@@ -61,7 +61,7 @@
     </view>
 
 
-    <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'activities' || activeTab === 'rules' || activeTab === 'results' || activeTab === 'templates'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
+    <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'results'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
     <scoring-admin-activity-panel id="scoring-activity-panel" wx:if="{{activeTab === 'activities'}}"
       locale-copy="{{localeCopy}}"
       scoring-extension="{{scoringExtension}}"
@@ -72,10 +72,14 @@
       activity-form="{{activityForm}}"
       activity-kind-options="{{activityKindOptions}}"
       activity-visibility-options="{{activityVisibilityOptions}}"
+      activity-visibility-dictionaries="{{activityVisibilityDictionaries}}"
+      activity-visibility-loading="{{activityVisibilityLoading}}"
+      activity-visibility-failed="{{activityVisibilityFailed}}"
       activity-visible-people="{{activityVisiblePeople}}"
       activity-source-types="{{activitySourceTypes}}"
       activity-source-type-index="{{activitySourceTypeIndex}}"
       activity-source-loading="{{activitySourceLoading}}"
+      activity-object-expanded-index="{{activityObjectExpandedIndex}}"
       activity-locating="{{activityLocating}}"
       activity-list="{{activityList}}"
       loading-map="{{loadingMap}}"
@@ -296,10 +300,12 @@
     </viewport-portal>
 
     <view class="section-stack scoring-rules-section" wx:if="{{activeTab === 'rules'}}">
-      <view id="scoring-rule-editor" class="rule-panel" wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
+      <view id="scoring-rule-editor" class="rule-panel">
         <view class="rule-panel-head">
           <view class="rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>
         </view>
+        <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
+        <block wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
         <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : scoringExtension.scorerByConditions}}</view></picker></view>
         <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field"><readonly-person-table people="{{ruleScorerPeople}}" /><button class="secondary-btn ui-motion-button" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button></view>
         <view wx:if="{{ruleForm.scorerSelection !== 'assignments'}}" class="field"><view class="field-label">{{ruleRelations.nature}}</view><view wx:if="{{ruleForm.legacyNature}}" class="scoring-guidance">{{ruleRelations.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{ruleScorerNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="toggleRuleNature">{{item.name}}</view></view></view>
@@ -325,6 +331,7 @@
           </view>
           <switch checked="{{ruleForm.allowSelfAssessment}}" color="#2563eb" bindchange="onAllowSelfAssessmentChange" />
         </view>
+        </block>
       </view>
 
       <view class="rule-panel" wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
@@ -570,10 +577,6 @@
       <view class="section-control-card">
         <view class="section-title">{{resultFilters.viewMode === 'completion' ? localeCopy.copy_9d954432df : localeCopy.copy_1a5cfb71ab}}</view>
       </view>
-      <view class="list-card">
-        <view class="list-title">{{localeCopy.copy_35fabd21a9}}</view>
-        <view class="result-current">{{currentActivityName || localeCopy.copy_79b2d9fea4}}</view>
-      </view>
 
       <view class="stats-panel">
         <view class="stats-grid stats-grid-summary">
@@ -665,7 +668,7 @@
                 <view class="member-info">
                   <view class="member-name" wx:if="{{resultTargetKind === 'object'}}">{{item.name}}</view>
                   <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
-                  <view class="member-detail" wx:if="{{resultTargetKind === 'object'}}"><text>{{item.groupName || scoringExtension.noGroup}}</text><text> · {{item.sourceTypeLabel}}</text></view>
+                  <view class="member-detail" wx:if="{{resultTargetKind === 'object'}}"><text wx:if="{{item.groupName}}">{{item.groupName}}</text><text wx:if="{{item.groupName && item.sourceTypeLabel}}"> · </text><text>{{item.sourceTypeLabel}}</text></view>
                   <view class="member-detail" wx:else>{{item.identity}}<text wx:if="{{item.department}}"> · {{item.department}}</text><text wx:if="{{item.workGroup}}"> · {{item.workGroup}}</text></view>
                   <!-- Progress bar inline -->
                   <view class="progress-row">
@@ -2431,7 +2434,7 @@
           </view>
           <!-- Expanded member list -->
           <view class="merit-group-body" wx:if="{{expandedMeritSummaryClauseId === group.clauseId}}">
-            <view wx:if="{{publicationTargetKind === 'object'}}" class="scoring-object-table"><view class="scoring-object-table-row scoring-object-table-head"><text>{{scoringExtension.objectName}}</text><text>{{scoringExtension.objectGroup}}</text></view><view wx:for="{{group.members}}" wx:for-item="member" wx:key="objectId" class="scoring-object-table-row"><text class="scoring-object-table-name">{{member.name}}</text><text>{{member.groupName || scoringExtension.noGroup}}</text><text wx:if="{{member.description}}" class="scoring-object-table-description">{{member.description}}</text></view><view wx:if="{{!group.members.length}}" class="scoring-object-table-empty">{{scoringExtension.noAwardedObjects}}</view></view>
+            <view wx:if="{{publicationTargetKind === 'object'}}" class="scoring-object-table"><view class="scoring-object-table-row scoring-object-table-head"><text>{{scoringExtension.objectName}}</text><text>{{scoringExtension.objectGroup}}</text></view><view wx:for="{{group.members}}" wx:for-item="member" wx:key="objectId" class="scoring-object-table-row"><text class="scoring-object-table-name">{{member.name}}</text><text>{{member.groupName || ''}}</text><text wx:if="{{member.description}}" class="scoring-object-table-description">{{member.description}}</text></view><view wx:if="{{!group.members.length}}" class="scoring-object-table-empty">{{scoringExtension.noAwardedObjects}}</view></view>
             <readonly-person-table wx:else people="{{group.members}}" historical-position-text="{{localeCopy.historicalAssignmentUnavailable}}" empty-text="{{localeCopy.copy_e1c977eb9b}}" />
           </view>
         </view>
@@ -3014,7 +3017,7 @@
       </view>
     </view>
 
-    <view class="actions page-actions">
+    <view class="actions page-actions" wx:if="{{!embeddedWorkbench}}">
       <button class="secondary-btn ui-motion-button" bindtap="goPortal" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9bf2c74ba4}}</button>
     </view>
 

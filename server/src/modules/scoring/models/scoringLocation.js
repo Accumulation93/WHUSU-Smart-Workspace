@@ -11,7 +11,8 @@ function validateLocation(policyValue, location, now = Date.now()) {
   if (!Number.isFinite(captured) || now-captured>120000 || captured-now>10000) reject('scoring_location_expired');
   if (accuracy > policy.radiusMeters) reject('scoring_location_inaccurate');
   const rad = value => value*Math.PI/180;
-  const a = Math.sin(rad(latitude-policy.latitude)/2)**2 + Math.cos(rad(latitude))*Math.cos(rad(policy.latitude))*Math.sin(rad(longitude-policy.longitude)/2)**2;
+  const point = policy.coordinateType === 'gcj02' ? require('../utils/mapCoordinates').wgs84ToGcj02(latitude, longitude) : { latitude, longitude };
+  const a = Math.sin(rad(point.latitude-policy.latitude)/2)**2 + Math.cos(rad(point.latitude))*Math.cos(rad(policy.latitude))*Math.sin(rad(point.longitude-policy.longitude)/2)**2;
   const distance = 6371000*2*Math.atan2(Math.sqrt(a),Math.sqrt(Math.max(0,1-a)));
   if (distance+accuracy>policy.radiusMeters) reject('scoring_location_outside');
 }

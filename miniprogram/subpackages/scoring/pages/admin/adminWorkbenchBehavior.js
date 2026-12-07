@@ -131,7 +131,7 @@ module.exports = Behavior({
     adminLevelValues: ['admin'],
     adminCandidateKeyword: '',
     adminCandidateList: [],
-    activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
+    activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
     activityList: [],
     currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
     currentActivityName: '',
@@ -569,7 +569,7 @@ module.exports = Behavior({
         activityList: [],
         currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
         currentActivityName: '',
-        activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
+        activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
         templateList: [],
         ruleTemplateList: [],
         templateForm: emptyTemplateForm(),
@@ -761,6 +761,7 @@ module.exports = Behavior({
   },
 
   workbenchUnload() {
+    this._activityLocationOperation=null;
     this._pageVisible = false;
     this.unbindDialogKeyboard();
     this.releaseDialogScrollLock();

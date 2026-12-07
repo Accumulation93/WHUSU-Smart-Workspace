@@ -805,6 +805,10 @@
       },
       {
         "type": "file",
+        "value": "subpackages/scoring/pages/admin/modules/activityLocationSetup.js"
+      },
+      {
+        "type": "file",
         "value": "subpackages/scoring/pages/admin/modules/adminCandidateView.js"
       },
       {

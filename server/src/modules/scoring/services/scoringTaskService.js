@@ -94,7 +94,8 @@ async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actor
   const actor = actorOverride;
   const scorer = await participantService.resolveActorParticipant(orgId, actor, granularity);
   if (!scorer) return null;
-  if (!activityExtension.visible(activity, { active: true, assignment: { id: actor.assignmentId } })) return null;
+  const assignmentFacts = participantService.buildAssignmentFacts(scorer);
+  if (!activityExtension.visible(activity, { active: true, assignment: { ...assignmentFacts, id: actor.assignmentId, natureId: assignmentFacts.assignmentNature } })) return null;
 
   const rule = await memo('scoreRule:' + orgId + ':' + activity.id + ':' + actor.assignmentId, () => rateRuleModel.getForScorer(activity.id, scorer));
   if (!rule || !rule.is_active) return null;

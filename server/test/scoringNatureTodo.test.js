@@ -17,7 +17,7 @@ const mocks = {
   '../models/rateRuleClause': { getByRuleId: async () => clauses },
   '../models/clauseTemplateConfig': { getByClauseIds: async () => clauses.map(item => ({ clause_id: item.id })) },
   '../models/scoreRecord': { getCompletionTargets: async () => [] },
-  './participants': { normalizeGranularity: () => 'assignment', resolveActorParticipant: async () => targets[0],
+  './participants': { buildAssignmentFacts: row => ({ assignmentId:row.id,assignmentNature:row.assignment_kind,departmentId:row.department_id,identityCategoryId:row.identity_id,workGroupId:row.work_group_id||'' }), normalizeGranularity: () => 'assignment', resolveActorParticipant: async () => targets[0],
     listParticipants: async () => targets, isSameNaturalPerson: () => false,
     createRecordParticipantResolver: () => (record, side) => record[side + '_assignment_id'] },
   '../../../utils/orgContext': { getCurrentOrgId: async () => 'org' },

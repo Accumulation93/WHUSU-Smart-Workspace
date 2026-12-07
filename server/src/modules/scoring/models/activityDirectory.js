@@ -70,7 +70,7 @@ async function list(reference, purpose = '') {
     return result;
   });
 }
-async function candidates(reference, activityId) {
+async function candidateDirectory(reference, activityId, includeDictionaries = true) {
   if (!reference) throw authorizationError('authorization_forbidden');
   return pool.withTransaction(async connection => {
     const session = await createAuthorizationSession(connection, reference, { lock: true });
@@ -83,7 +83,13 @@ async function candidates(reference, activityId) {
     const rows = await require('../services/participants').listParticipants(reference.organizationId,'assignment',connection);
     const [natures] = await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=?',[reference.organizationId]);
     const natureNames = new Map(natures.map(row => [row.id,row.name]));
-    return rows.map(row => ({assignmentNatureLabel:natureNames.get(row.assignment_kind)||'',identity:row.identity,id:row.assignment_id,assignmentId:row.assignment_id,personId:row.person_id,name:row.name,departmentId:row.department_id,department:row.department,identityCategoryId:row.identity_id,identityCategory:row.identity,workGroupId:row.work_group_id||'',workGroup:row.work_group||'',assignmentNature:row.assignment_kind,assignmentLabel:require('../services/participants').buildAssignmentLabel(row)}));
+    const assignments = rows.map(row => ({assignmentNatureLabel:natureNames.get(row.assignment_kind)||'',identity:row.identity,id:row.assignment_id,assignmentId:row.assignment_id,personId:row.person_id,name:row.name,departmentId:row.department_id,department:row.department,identityCategoryId:row.identity_id,identityCategory:row.identity,workGroupId:row.work_group_id||'',workGroup:row.work_group||'',assignmentNature:row.assignment_kind,assignmentLabel:require('../services/participants').buildAssignmentLabel(row)}));
+    if (!includeDictionaries) return { assignments };
+    const [departments] = await connection.query('SELECT id,name FROM departments WHERE org_id=? ORDER BY name,id', [reference.organizationId]);
+    const [identities] = await connection.query('SELECT id,name FROM identities WHERE org_id=? ORDER BY name,id', [reference.organizationId]);
+    const [workGroups] = await connection.query('SELECT id,name,department_id AS departmentId FROM work_groups WHERE org_id=? ORDER BY name,id', [reference.organizationId]);
+    return { assignments, dictionaries: { natures, departments, identities, workGroups } };
   });
 }
-module.exports = {list,candidates};
+async function candidates(reference, activityId) { return (await candidateDirectory(reference, activityId, false)).assignments; }
+module.exports = {list,candidates,candidateDirectory};

@@ -35,8 +35,8 @@ router.post('/listAccessibleScoreActivities', async (req, res) => {
 router.post('/getScoreActivityCandidates', async (req, res) => {
   try {
     const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
-    const assignments = await require('../models/activityDirectory').candidates(reference, safeString(req.body.activityId));
-    return res.json({ status: 'success', assignments });
+    const directory = await require('../models/activityDirectory').candidateDirectory(reference, safeString(req.body.activityId));
+    return res.json({ status: 'success', ...directory });
   } catch (error) { return res.status(error.code === 'authorization_forbidden' ? 403 : 500).json({ status: error.code === 'authorization_forbidden' ? 'forbidden' : 'error' }); }
 });
 
