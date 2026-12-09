@@ -101,6 +101,7 @@ async function run() {
     assert.equal(previewDimensions.width, 4096);
     assert.equal(previewDimensions.height, 2048);
     assert.equal(documentPreview.pageWidth, 800, '高清像素不得改变原 PDF 坐标尺寸');
+    await require('./helpers/auditLegacyPreviewCases')({ post, admin, root, hashFile, originalPdf: bytes, filePath });
     assert.equal((await post('listMyStamps', { includeImageData: false })).stamps[0].imageData, undefined);
     assert.equal((await post('listMyStamps', {})).stamps[0].imageData, imageData, '旧调用仍返回图片');
     assert.equal((await post('getMyStampImage', { stampId: 'stamp-a' })).imageData, imageData);
