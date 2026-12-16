@@ -27,6 +27,7 @@ let state = {
   rules: [],
   clauses: [],
   configs: [],
+  policies: [],
   records: []
 };
 
@@ -96,6 +97,9 @@ const connection = {
         && row.org_id === params[2]
         && (!params[4] || row.id !== params[4])).map((row) => ({ id: row.id }))];
     }
+    if (normalized.startsWith('SELECT * FROM rate_rule_clauses')) {
+      return [state.clauses.filter((row) => row.rule_id === params[0] && row.org_id === params[1])];
+    }
     if (normalized.startsWith('SELECT id FROM rate_rule_clauses')) {
       return [state.clauses.filter((row) => row.rule_id === params[0] && row.org_id === params[1]).map((row) => ({ id: row.id }))];
     }
@@ -140,6 +144,18 @@ const connection = {
     if (normalized.startsWith('DELETE FROM rate_rule_clauses')) {
       state.clauses = state.clauses.filter((row) => row.rule_id !== params[0] || row.org_id !== params[1]);
       return [{ affectedRows: 1 }];
+    }
+    if (normalized.startsWith('DELETE FROM score_unknown_ratio_policies')) {
+      state.policies = state.policies.filter((row) => row.rule_id !== params[0] || row.org_id !== params[1]);
+      return [{ affectedRows: 1 }];
+    }
+    if (normalized.startsWith('INSERT INTO score_unknown_ratio_policies')) {
+      state.policies.push({ id: params[0], policy_key: params[1], rule_id: params[2], clause_id: params[3], scope_type: params[4], template_ids_json: params[5], max_percent: params[6], org_id: params[7] });
+      return [{ affectedRows: 1 }];
+    }
+    if (normalized.startsWith('SELECT id, rule_id, clause_id, scope_type, template_ids_json, max_percent, policy_key FROM score_unknown_ratio_policies')) {
+      const ruleIds = Array.isArray(params[1]) ? params[1] : params.slice(1);
+      return [state.policies.filter((row) => row.org_id === params[0] && ruleIds.includes(row.rule_id))];
     }
     if (normalized.startsWith('DELETE FROM rate_target_rules')) {
       state.rules = state.rules.filter((row) => row.id !== params[0] || row.org_id !== params[1]);
@@ -318,7 +334,7 @@ function rateRule(departmentId, overrides = {}) {
     id: first.ids[0],
     allowSelfAssessment: false
   }));
-  assert.strictEqual(single.status, 'success');
+  assert.strictEqual(single.status, 'success', JSON.stringify(single));
   assert.strictEqual(single.rule.allowSelfAssessment, false);
   assert.strictEqual(single.rule.scorerDepartmentId, 'department-1');
   assert.strictEqual(single.rule.scorerIdentityId, 'identity-scorer');
