@@ -1,4 +1,4 @@
-import scoreOptionsTool from '@/shared/scoringScoreOptions.js';
+import scoreOptionsTool from '../shared/scoringScoreOptions.js';
 
 export function quickScores(question) {
   const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
