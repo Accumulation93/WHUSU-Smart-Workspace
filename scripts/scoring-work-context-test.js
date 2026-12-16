@@ -63,7 +63,7 @@ const syncEnd = scoreSource.indexOf('\n  collapseKeyboard:', syncStart);
 const syncSource = scoreSource.slice(syncStart, syncEnd);
 assert(syncSource.includes('currentQuestionIndex: idx'));
 assert(syncSource.includes('currentQuestion: q'));
-assert(syncSource.includes('keyboardCollapsed: q ? false'), '选题、当前题与键盘展开状态必须在一次 setData 中原子同步');
+assert(syncSource.includes('keyboardCollapsed: q ? q.isDiscrete === true : this.data.keyboardCollapsed'), '选题、当前题与键盘展开状态必须在一次 setData 中原子同步，离散题保持选项态并收起数字键盘');
 
 const focusStart = scoreSource.indexOf('focusQuestion: function (e)');
 const focusEnd = scoreSource.indexOf('\n  onKeyboardTap:', focusStart);
