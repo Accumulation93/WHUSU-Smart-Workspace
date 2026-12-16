@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const sharp = require('sharp');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/audit/routes/auditUser');
 const { inspectAuditImageData } = require('./auditImageData');
+const { auditPreviewFormat } = require('./auditPreviewFormat');
 
 // 只缓存派生像素，每次调用之前仍由路由查询当前岗位授权和原图。
 const cache = new Map();
@@ -18,7 +19,7 @@ function remove(key) { const value = cache.get(key); if (value) bytes -= value.b
 async function stampPreview(orgId, stampId, imageData, requestedEdge, requestedFormat) {
   const started = Date.now();
   const edge = Number(requestedEdge) === 2048 ? 2048 : 512;
-  const format = requestedFormat === 'webp' ? 'webp' : 'png';
+  const format = auditPreviewFormat(requestedFormat);
   const inspected = inspectAuditImageData(imageData);
   if (!inspected.ok) throw new Error(localeCopy.approvalStampNotAuthorized);
   const normalized = inspected.normalizedDataUrl || imageData;
@@ -36,7 +37,7 @@ async function stampPreview(orgId, stampId, imageData, requestedEdge, requestedF
     else running += 1;
     try {
       const resized = sharp(source, { limitInputPixels: 40000000 }).resize({ width: edge, height: edge, fit: 'inside', withoutEnlargement: true });
-      const pixels = await (format === 'webp' ? resized.webp({ lossless: true, effort: 1 }) : resized.png()).toBuffer();
+      const pixels = await resized.png().toBuffer();
       const data = 'data:image/' + format + ';base64,' + pixels.toString('base64');
       const cost = 2 * (data.length + key.length);
       if (cost <= MAX_BYTES && Date.now() - started < MAX_AGE) {

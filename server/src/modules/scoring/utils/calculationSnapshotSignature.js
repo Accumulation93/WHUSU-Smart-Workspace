@@ -12,9 +12,9 @@ function projectParticipant(item) {
   };
 }
 
-function projectQuestion(item) {
+function projectQuestion(item, signatureVersion) {
   const source = item || {};
-  return {
+  const projected = {
     id: source.id,
     questionIndex: source.questionIndex,
     globalQuestionIndex: source.globalQuestionIndex,
@@ -25,11 +25,17 @@ function projectQuestion(item) {
     maxValue: source.maxValue,
     stepValue: source.stepValue
   };
+  if (Number(signatureVersion) >= 5) {
+    projected.weight = source.weight;
+    projected.allowUnknown = source.allowUnknown;
+  }
+  if (Number(signatureVersion) >= 6) projected.scoreOptions = source.scoreOptions;
+  return projected;
 }
 
-function projectTemplate(item) {
+function projectTemplate(item, signatureVersion) {
   const source = item || {};
-  return {
+  const projected = {
     templateId: source.templateId,
     templateName: source.templateName,
     weight: source.weight,
@@ -37,8 +43,10 @@ function projectTemplate(item) {
     calculationMethod: source.calculationMethod,
     trimHighCount: source.trimHighCount,
     trimLowCount: source.trimLowCount,
-    questions: (source.questions || []).map(projectQuestion)
+    questions: (source.questions || []).map(question => projectQuestion(question, signatureVersion))
   };
+  if (Number(signatureVersion) >= 5) projected.unknownRatioRules = source.unknownRatioRules;
+  return projected;
 }
 
 function projectCalculationPolicy(source, signatureVersion) {
@@ -59,17 +67,27 @@ function projectCalculationPolicy(source, signatureVersion) {
       requireAllComplete: clause.requireAllComplete,
       requiredTargets: (clause.requiredTargets || []).map(projectParticipant)
     },
-    templates: (snapshot.templates || []).map(projectTemplate)
+    templates: (snapshot.templates || []).map(template => projectTemplate(template, signatureVersion))
   };
   if (Number(signatureVersion || snapshot.version) >= 3) {
     projected.rule.natureIds = rule.natureIds === null ? null : rule.natureIds;
     projected.clause.natureIds = clause.natureIds === null ? null : clause.natureIds;
   }
-  if (Number(signatureVersion || snapshot.version) === 4) {
+  if (Number(signatureVersion || snapshot.version) === 4
+    || Number(signatureVersion || snapshot.version) >= 5) {
     projected.rule.scorerSelection = rule.scorerSelection;
     projected.rule.scorerAssignmentIds = rule.scorerAssignmentIds;
     projected.clause.objectIds = clause.objectIds;
     projected.clause.groupNames = clause.groupNames;
+  }
+  if (Number(signatureVersion || snapshot.version) >= 7) {
+    projected.rule.unknownRatioPolicies = (rule.unknownRatioPolicies || []).map(policy => ({
+      policyId: policy.policyId,
+      scopeType: policy.scopeType,
+      clauseId: policy.clauseId,
+      templateIds: policy.templateIds,
+      maxPercent: policy.maxPercent
+    }));
   }
   return projected;
 }
@@ -81,13 +99,15 @@ function calculationPolicyDigest(source, signatureVersion) {
 }
 
 function buildCalculationPolicySignature(source, signatureVersion = 2) {
-  const version = Number(signatureVersion) === 4 ? 4 : Number(signatureVersion) === 3 ? 3 : (Number(signatureVersion) === 1 ? 1 : 2);
+  const version = [1, 3, 4, 5, 6, 7].includes(Number(signatureVersion))
+    ? Number(signatureVersion)
+    : 2;
   return 'v' + version + ':' + calculationPolicyDigest(source, version);
 }
 
 function validateCalculationPolicySignature(source, signature) {
   const value = String(signature || '').trim();
-  const match = /^v(1|2|3|4):([0-9a-f]{64})$/.exec(value);
+  const match = /^v(1|2|3|4|5|6|7):([0-9a-f]{64})$/.exec(value);
   return Boolean(match && match[2] === calculationPolicyDigest(source, Number(match[1])));
 }
 

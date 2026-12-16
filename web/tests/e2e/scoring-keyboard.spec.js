@@ -2,6 +2,7 @@ import { mockScoringActivities } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import { quickScores } from '../../src/runtime/scoringInput.js';
 
 async function setup(page, readOnly = false) {
@@ -12,6 +13,7 @@ async function setup(page, readOnly = false) {
     scorer: { id: 'scorer', name: 'Scorer' }, target: { id: 'target', name: 'Target' },
     templateBundle: { questions: Array.from({ length: 8 }, (_, index) => ({
       id: 'q' + index, question: 'Question ' + (index + 1), templateId: 'template', templateName: 'Questions',
+      questionWeight: 1, allowUnknown: index % 2 === 0,
       minValue: 0, startValue: 0, maxValue: 10, stepValue: 0.5, score: readOnly ? 5 : ''
     })) }
   } }));
@@ -40,6 +42,21 @@ test('score keyboard keeps zero, advances to next question, and handles decimal 
   await page.keyboard.press('Shift+Enter');
   await expect(inputs.nth(1)).toBeFocused();
   await expect(inputs.nth(0)).toHaveValue('0');
+});
+
+test('unknown answer toggles without losing the numeric draft and updates the record ratio', async ({ page }) => {
+  await setup(page);
+  const first = page.locator('.score-question').first();
+  const input = first.locator('.score-input');
+  await input.fill('6');
+  await first.getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).click();
+  await expect(first.getByText(extension.unknownRatio.fill.selected, { exact: true })).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await expect(page.locator('.score-keyboard').getByText(extension.unknownRatio.fill.selected, { exact: true })).toBeVisible();
+  await expect(page.locator('.unknown-ratio-line').first()).toContainText('1 / 4');
+  await expect(page.locator('.unknown-ratio-line').first()).toContainText('25%');
+  await first.getByRole('button', { name: extension.unknownRatio.fill.cancel, exact: true }).click();
+  await expect(input).toHaveValue('6');
 });
 
 test('score keyboard stays visible and leaves last question and submit reachable on all layouts', async ({ page }) => {

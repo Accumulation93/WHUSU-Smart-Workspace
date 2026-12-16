@@ -20,11 +20,11 @@ function trackAuthorizationBoundaries(rules, now) {
   }
 }
 
-// 生命周期限定为本次数据库读取/写事务；禁止将此对象放入跨请求缓存。
-async function createAuthorizationSession(connection, reference, options = {}) {
-  const catalog = options.catalog || (options.profileFields === true
-    ? await require('../models/authorizationProfileFields').catalog(connection, reference.organizationId, CATALOG) : CATALOG);
-  const actor = await identity.loadActor(connection, reference, options.lock === true);
+// 同一账号可同时拥有多个组织工作角色。组织范围读取必须分别按角色建立会话，
+// 不能只复用当前组织会话，也不能把一个人的全部任职自动视为其管理范围。
+async function createActorAuthorizationSession(connection, actor, options = {}) {
+  const catalog = options.catalog || (options.profileFields === true && actor
+    ? await require('../models/authorizationProfileFields').catalog(connection, actor.organizationId, CATALOG) : CATALOG);
   const state = actor ? await storage.read(connection, actor.organizationId, options.lock === true, actor.unifiedAuthorization === true)
     : { mode: 'shadow', revision: 0, rules: [], disabledBasic: new Set() };
   const policies = state.rules.map(rule => rule.policy);
@@ -70,8 +70,14 @@ async function createAuthorizationSession(connection, reference, options = {}) {
     return Boolean(entry && (entry.status === 'conditional' || entry.reason === 'super_admin'));
   }
 
-  return { mode: state.mode, revision: state.revision, unifiedIdentity: actor?.unifiedAuthorization === true,
+  return { mode: state.mode, revision: state.revision, actor, unifiedIdentity: actor?.unifiedAuthorization === true,
     isSuper: actor?.isSuper === true, check, queryScope, project, hasExplicitEntry };
 }
 
-module.exports = { createAuthorizationSession, trackAuthorizationBoundaries };
+// 生命周期限定为本次数据库读取/写事务；禁止将此对象放入跨请求缓存。
+async function createAuthorizationSession(connection, reference, options = {}) {
+  const actor = await identity.loadActor(connection, reference, options.lock === true);
+  return createActorAuthorizationSession(connection, actor, options);
+}
+
+module.exports = { createAuthorizationSession, createActorAuthorizationSession, trackAuthorizationBoundaries };

@@ -40,5 +40,5 @@ test('v3 非法或被删除的性质集合无法通过规范校验', () => {
   assert.equal(schema.isCanonicalCalculationSnapshot(snapshot), false);
   assert.equal(schema.isSupportedCalculationSnapshotVersion(3), true);
   assert.equal(schema.isSupportedCalculationSnapshotVersion(4), true);
-  assert.equal(schema.isSupportedCalculationSnapshotVersion(5), false);
+  assert.equal(schema.isSupportedCalculationSnapshotVersion(5), true);
 });

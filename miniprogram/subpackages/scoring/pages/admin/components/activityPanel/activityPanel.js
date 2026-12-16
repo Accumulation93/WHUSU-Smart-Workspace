@@ -1,6 +1,7 @@
 const personnel = require('../../../../../../locales/zh-CN/personnelPicker');
 const relations = require('../../../../../../locales/zh-CN/identityNatureRelations');
 const extension = require('../../../../../../locales/zh-CN/scoringExtension');
+const { formatDateTextOnly } = require('../../../../../../utils/hrProfileDate');
 Component({
   options: { styleIsolation: 'apply-shared' },
   properties: {
@@ -25,10 +26,19 @@ Component({
     activityList: Array,
     loadingMap: Object
   },
-  data:{personnel,visibilityGroupRows:[]},
+  data:{personnel,visibilityGroupRows:[],locationNameText:'',locationAddressText:'',activityDisplayList:[]},
   observers:{
+    'activityList.**':function(list){
+      this.setData({activityDisplayList:(list || []).map(item=>Object.assign({},item,{
+        startDateText:formatDateTextOnly(item.startDate || ''),
+        endDateText:formatDateTextOnly(item.endDate || '')
+      }))});
+    },
     'activityForm.**, activityVisibilityDictionaries.**':function(form,dictionaries){
       const visibility=(form || {}).visibility;
+      const location=(form || {}).locationPolicy || {};
+      const locationNameText=typeof location.name==='string'?location.name.trim():'';
+      const locationAddressText=typeof location.address==='string'?location.address.trim():'';
       const dimensions=[['natureIds','natures',relations.nature],['departmentIds','departments',personnel.department],['identityCategoryIds','identities',personnel.identity],['workGroupIds','workGroups',personnel.workGroup]];
       const rows=((visibility || {}).conditionGroups || []).map((group,index)=>({
         index,title:extension.visibilityGroups.title.replace('{index}',String(index+1)),
@@ -39,7 +49,7 @@ Component({
           return {key,label,selectedCount:selected.length,options:available.concat(missing).map(item=>({id:item.id,name:item.name,selected:selected.includes(item.id)}))};
         })
       }));
-      this.setData({visibilityGroupRows:rows});
+      this.setData({visibilityGroupRows:rows,locationNameText,locationAddressText});
     }
   },
   methods: {

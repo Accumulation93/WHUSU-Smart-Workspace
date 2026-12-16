@@ -1,5 +1,16 @@
 @import '../../../main/styles/home.wxss';
 
+.activity-card .scoring-activity-description {
+  margin-top: var(--ui-label-gap);
+  padding: 0 var(--ui-control-padding-x);
+  color: #64748b;
+  font-size: var(--ui-type-body);
+  font-weight: 400;
+  line-height: var(--ui-leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .empty-state-card .publication-retry-btn {
   flex: none;
   width: auto;

@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 import copy from '../../src/locales/zh-CN/index.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import { STORED_PASSPHRASE, STORED_STUDENT_ID } from './fixtures.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 
 const WEB_BASE = '/web';
 
@@ -122,7 +123,8 @@ async function mockScoring(page, options) {
         targets: settings.emptyTargets ? [] : [TARGET, SCORED_TARGET]
       });
     }
-    if (apiName === 'getScoreFormData') return reply(scoreForm());
+    if (apiName === 'getScoreFormData') return reply(settings.form || scoreForm());
+    if (apiName === 'submitScoreRecord' && settings.submitResponse) return reply(settings.submitResponse);
     return reply({ status: 'success' });
   });
   return calls;
@@ -189,7 +191,96 @@ test('评分填写按题目校验并与服务端约定一致', async ({ page }) 
   expect(submits[0].body.activityId).toBe('activity-1');
   expect(submits[0].body.templateConfigSignature).toBe('sig-1');
   expect(submits[0].body.answers).toEqual([
-    { questionIndex: 1, score: 9.5 },
-    { questionIndex: 2, score: 8 }
+    { questionIndex: 1, score: 9.5, isUnknown: false },
+    { questionIndex: 2, score: 8, isUnknown: false }
   ]);
+});
+
+test('离散评分题只显示完整可选分数，不接受数字键盘输入', async ({ page }) => {
+  const form = scoreForm();
+  form.templateBundle.questions[0] = {
+    ...form.templateBundle.questions[0],
+    minValue: 0, startValue: 0, maxValue: 8, stepValue: 1,
+    scoreOptions: [0, 2, 3, 5, 8], allowUnknown: true
+  };
+  form.templateBundle.questions[1] = {
+    ...form.templateBundle.questions[1],
+    scoreOptions: []
+  };
+  const calls = await mockScoring(page, { form });
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  await expect(page.getByText(extension.scoreOptions.template.preview({ scores: '0、2、3、5、8' }))).toBeVisible();
+  const options = page.locator('.score-question').first().locator('.discrete-score-option');
+  await expect(options).toHaveText(['0', '2', '3', '5', '8']);
+  await expect(page.locator('.score-keyboard')).toHaveCount(0);
+  await options.filter({ hasText: '3' }).click();
+  await page.locator('.score-input').fill('8');
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
+  const submit = calls.find(call => call.name === 'submitScoreRecord');
+  expect(submit).toBeTruthy();
+  expect(submit.body.answers).toEqual([{ questionIndex: 1, score: 3, isUnknown: false }, { questionIndex: 2, score: 8, isUnknown: false }]);
+
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  await page.getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).first().click();
+  await page.locator('.score-input').fill('8');
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
+  expect(calls.filter(call => call.name === 'submitScoreRecord').at(-1).body.answers[0]).toEqual({ questionIndex: 1, score: 0, isUnknown: true });
+});
+
+test('离散评分题的“不了解”可以直接切换回可选分数', async ({ page }) => {
+  const form = scoreForm();
+  form.templateBundle.questions[0] = {
+    ...form.templateBundle.questions[0],
+    minValue: 2, startValue: 2, maxValue: 8, stepValue: 1,
+    scoreOptions: [2, 3, 5, 8], allowUnknown: true
+  };
+  const calls = await mockScoring(page, { form });
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  const question = page.locator('.score-question').first();
+  const options = question.locator('.discrete-score-option');
+  await question.getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).click();
+  await expect(options).toHaveCount(4);
+  await expect(options.first()).toBeVisible();
+  await options.filter({ hasText: '5' }).click();
+  await expect(question.getByRole('button', { name: extension.unknownRatio.fill.select, exact: true })).toBeVisible();
+  await expect(options.filter({ hasText: '5' })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.score-input').fill('8');
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
+  const regular = calls.filter(call => call.name === 'submitScoreRecord').at(-1);
+  expect(regular.body.answers[0]).toEqual({ questionIndex: 1, score: 5, isUnknown: false });
+
+  await page.reload();
+  await page.locator('.score-question').first()
+    .getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).click();
+  await page.locator('.score-input').fill('8');
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
+  const unknown = calls.filter(call => call.name === 'submitScoreRecord').at(-1);
+  expect(unknown.body.answers[0]).toEqual({ questionIndex: 1, score: 0, isUnknown: true });
+});
+
+test('评分页显示规则级比例并说明累计超限的适用范围', async ({ page }) => {
+  const form = scoreForm();
+  form.rule.unknownRatioPolicies = [
+    { policyId: 'p-clause', scopeType: 'clause_templates', clauseId: 'c-1', templateIds: ['tpl-1'], maxPercent: 20 },
+    { policyId: 'p-total', scopeType: 'scorer_total', clauseId: '', templateIds: ['tpl-1'], maxPercent: 25 }
+  ];
+  form.templateBundle.questions[0] = { ...form.templateBundle.questions[0], allowUnknown: true };
+  const submitResponse = {
+    status: 'unknown_ratio_exceeded', scopeType: 'scorer_total',
+    unknownCount: 2, unknownEligibleCount: 4, unknownPercent: 50, unknownRatioLimit: 25
+  };
+  await mockScoring(page, { form, submitResponse });
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  await expect(page.getByText(extension.unknownRatio.results.applicableLimitsTitle, { exact: true })).toBeVisible();
+  await expect(page.getByText(extension.unknownRatio.scopes.clause_templates + ' ≤ 20%', { exact: true })).toBeVisible();
+  await page.locator('.score-question').first()
+    .getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).click();
+  await page.locator('.score-question').nth(1).locator('.score-input').fill('5');
+  await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
+  await expect(page.getByText(extension.unknownRatio.fill.exceeded.scorer_total({
+    unknownCount: 2, eligibleCount: 4, actualPercent: 50, limitPercent: 25
+  }), { exact: true })).toBeVisible();
 });

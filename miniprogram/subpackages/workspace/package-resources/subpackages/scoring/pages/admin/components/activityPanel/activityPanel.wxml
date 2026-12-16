@@ -7,7 +7,7 @@
         </view>
         <view class="field">
           <view class="field-label">{{localeCopy.copy_cbdd390194}}</view>
-          <textarea class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onActivityFieldInput" value="{{activityForm.description}}" placeholder="{{localeCopy.copy_220954fc7a}}" />
+          <textarea class="field-textarea activity-description-input" auto-height maxlength="-1" data-field="description" bindinput="onActivityFieldInput" value="{{activityForm.description}}" placeholder="{{localeCopy.copy_220954fc7a}}" />
         </view>
         <view class="field field-row">
           <view class="field field-half">
@@ -67,9 +67,9 @@
           <view class="scoring-guidance">
             <view class="field-label">{{scoringExtension.location.place}}</view>
             <block wx:if="{{activityForm.locationPolicy.latitude !== null && activityForm.locationPolicy.longitude !== null}}">
-              <view class="scoring-guidance-row"><view class="scoring-guidance-label">{{scoringExtension.location.placeName}}</view><view>{{activityForm.locationPolicy.name || scoringExtension.location.unnamedPlace}}</view></view>
-              <view class="scoring-guidance-row"><view class="scoring-guidance-label">{{scoringExtension.location.placeAddress}}</view><view>{{activityForm.locationPolicy.address || scoringExtension.location.addressMissing}}</view></view>
-              <view wx:if="{{!activityForm.locationPolicy.name && !activityForm.locationPolicy.address}}">{{scoringExtension.location.legacyPlaceHelp}}</view>
+              <view wx:if="{{locationNameText || locationAddressText}}" class="scoring-guidance-row"><view class="scoring-guidance-label">{{locationNameText ? scoringExtension.location.placeName : scoringExtension.location.placeAddress}}</view><view>{{locationNameText || locationAddressText}}</view></view>
+              <view wx:if="{{locationNameText && locationAddressText && locationNameText !== locationAddressText}}" class="scoring-guidance-row"><view class="scoring-guidance-label">{{scoringExtension.location.placeAddress}}</view><view>{{locationAddressText}}</view></view>
+              <view wx:if="{{!locationNameText && !locationAddressText}}"><view class="status-chip">{{scoringExtension.location.unnamedPlace}}</view><view>{{scoringExtension.location.legacyPlaceHelp}}</view></view>
             </block><view wx:else>{{scoringExtension.location.notSelected}}</view>
           </view>
           <view class="location-actions"><button class="primary-btn ui-motion-button" disabled="{{activityLocating || loadingMap.saveActivity}}" bindtap="chooseActivityLocation" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.location.choosePlace}}</button><button class="secondary-btn ui-motion-button" disabled="{{activityLocating || loadingMap.saveActivity}}" bindtap="locateActivity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{activityLocating ? scoringExtension.location.locating : scoringExtension.location.useCurrent}}</button></view>
@@ -93,16 +93,19 @@
             <app-loading compact="{{true}}" />
           </view>
           <block wx:else>
-          <view class="list-item list-item-stacked" wx:for="{{activityList}}" wx:key="id">
+          <view class="list-item list-item-stacked" wx:for="{{activityDisplayList}}" wx:key="id">
             <view class="list-main">
               <view class="list-name">{{item.name}}</view>
+              <view wx:if="{{item.description}}" class="activity-list-description">{{item.description}}</view>
               <view class="chip-row">
                 <view class="status-chip current-chip" wx:if="{{item.isCurrent}}">{{localeCopy.copy_22123f353c}}</view>
                 <view class="status-chip paused-chip" wx:if="{{item.isPaused}}">{{localeCopy.copy_82a3e85f96}}</view>
                 <view class="status-chip">{{item.targetKind === 'object' ? scoringExtension.object : localeCopy.copy_52e124d1bc}}</view>
               </view>
-              <view class="list-desc">{{item.description}}</view>
-              <view class="list-desc">{{item.startDate}} {{item.endDate}}</view>
+              <view wx:if="{{item.startDateText || item.endDateText}}" class="scoring-guidance activity-date-table">
+                <view wx:if="{{item.startDateText}}" class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.copy_296051824f}}</view><view class="scoring-guidance-value">{{item.startDateText}}</view></view>
+                <view wx:if="{{item.endDateText}}" class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.copy_932ce40cfb}}</view><view class="scoring-guidance-value">{{item.endDateText}}</view></view>
+              </view>
               <view class="inline-actions list-actions-below card-actions">
                 <text class="link ui-motion-chip" data-id="{{item.id}}" bindtap="setCurrentActivity" wx:if="{{!item.isCurrent && (authorizationEnforced ? actionCapabilities['scoring.activities.update'] : (isSuperAdmin || user.permissions['scoring.activities']))}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.activityActions.current}}</text>
                 <text class="link ui-motion-chip" data-index="{{index}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.activities.update'] : (isSuperAdmin || user.permissions['scoring.activities'])}}" bindtap="editActivity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.activityActions.edit}}</text>

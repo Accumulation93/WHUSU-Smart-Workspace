@@ -160,3 +160,10 @@ await callFunction({ name: 'markAllSubmissionsRead' });
 - 审批人员选择统一复用共享组件；以 `assignmentId` 选中，一岗一卡、同岗位元组筛选；整卡科技蓝选中，不保留姓氏圆圈与独立勾选。
 
 2026-10-18：resubmit_mode 已退役，删除模板与申请两表中的列。所有入口忽略可选的 resubmitMode 请求字段（含未知值），不参与校验、保存或流程决策；响应 fresh 仅供旧客户端兼容。init.sql 作为历史迁移基线保留旧列，完整迁移的最后删除，禁止修改已执行的旧迁移。
+
+## 10. 旧版签字盖章的图片兼容（2026-12-09）
+
+- 图片、PDF 和印章预览共用 `auditPreviewFormat` 的 PNG 兼容策略。旧小程序即使发送 `previewFormat: webp`，也返回真实 PNG；不得只修改 MIME。BMP 印章维持原图例外，不假标 PNG。新编码方案须先证明已发布客户端可用，不能只增加新版前端回退。
+- 保持原预览尺寸、透明度和页面几何，原附件、印章源图与签署证据不可因编码优化被改写；缓存键使用实际输出格式，禁止复用此前的 WebP 派生结果。
+- 修改相关路由、格式决策或缓存必须执行 `node server/test/auditStampPreview.test.js`、`node server/test/auditSigningAspectRatio.test.js`、`node server/test/auditFileAuthorization.test.js`，以及连接隔离数据库的 `node server/test/auditSigningIntegration.test.js`。后者必须保留 `helpers/auditLegacyPreviewCases.js` 的旧版资源模型用例：请求 WebP、拒绝 WebP 解码、接收 PNG，覆盖 PDF 两档、透明图片和印章；原有真实审批保存回读、验签与越权拒绝同样必须通过。
+- 上线后使用旧版请求核对文件和印章两条路径，并分别记录线上接口、微信原生解码、用户原设备复测的事实。用户报告某台设备已恢复不能扩大为所有设备已验证；尚未完成的验证如实列出。

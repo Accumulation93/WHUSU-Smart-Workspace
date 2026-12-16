@@ -19,13 +19,16 @@ async function getByTemplateIds(templateIds, connection = pool) {
 }
 
 async function create(id, templateId, sortOrder, data, connection = pool) {
-  const { question, scoreLabel, minValue, startValue, maxValue, stepValue } = data;
+  const { question, weight, allowUnknown, scoreLabel, minValue, startValue, maxValue, stepValue, scoreOptions } = data;
   await connection.query(
-    `INSERT INTO score_questions (id, template_id, sort_order, question, score_label, min_value, start_value, max_value, step_value)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, templateId, sortOrder, question || '', scoreLabel || '',
+    `INSERT INTO score_questions
+       (id, template_id, sort_order, question, weight, allow_unknown, score_label, min_value, start_value, max_value, step_value, score_options_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, templateId, sortOrder, question || '', weight != null ? weight : 1,
+     allowUnknown === true || Number(allowUnknown) === 1 ? 1 : 0, scoreLabel || '',
      minValue != null ? minValue : 0, startValue != null ? startValue : 0,
-     maxValue != null ? maxValue : 5, stepValue != null ? stepValue : 1]
+     maxValue != null ? maxValue : 5, stepValue != null ? stepValue : 1,
+     Array.isArray(scoreOptions) && scoreOptions.length ? JSON.stringify(scoreOptions) : null]
   );
 }
 

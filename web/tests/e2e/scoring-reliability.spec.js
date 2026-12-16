@@ -30,7 +30,7 @@ test('target card navigation submits the selected assignment and rereads saved s
     const body = route.request().postDataJSON();
     expect(body).toEqual({ clientRequestId: expect.any(String), scorerId: 'person-scorer', scorerAssignmentId: 'assignment-scorer',
       targetId: 'assignment-target', activityId: 'activity', activityName: 'Activity', templateConfigSignature: 'signature',
-      answers: [{ questionIndex: 1, score: 8.5 }], existingRecordId: '', existingRecordRevision: 0 });
+      answers: [{ questionIndex: 1, score: 8.5, isUnknown: false }], existingRecordId: '', existingRecordRevision: 0 });
     saved = body.answers[0].score;
     return route.fulfill({ json: { status: 'success' } });
   });

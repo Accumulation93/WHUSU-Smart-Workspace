@@ -504,6 +504,11 @@ scroll-view {
   min-width: 0;
 }
 
+.field-full {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
 .field-label {
   margin-bottom: var(--ui-label-gap, 6rpx);
   color: #64748b;
@@ -2102,9 +2107,16 @@ scroll-view {
   border-color: rgba(251, 146, 60, 0.44);
 }
 
+.score-tag-unknown {
+  color: #0369a1;
+  background: linear-gradient(135deg, rgba(240, 249, 255, 0.98) 0%, rgba(224, 242, 254, 0.88) 100%);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
 .score-tag-template,
 .score-tag-weight,
-.score-tag-weighted {
+.score-tag-weighted,
+.score-tag-unknown {
   min-height: 52rpx;
   padding: 9rpx 18rpx;
   font-size: var(--ui-type-body);
@@ -2216,6 +2228,14 @@ scroll-view {
   font-size: var(--ui-type-control);
   margin-bottom: 6rpx;
   padding-right: 8rpx;
+}
+
+.detail-question-meta {
+  margin-top: 6rpx;
+  color: #64748b;
+  font-size: var(--ui-type-label);
+  line-height: 1.5;
+  text-align: right;
 }
 
 .question-score-corner {
@@ -6537,3 +6557,72 @@ scroll-view {
  .identity-relations .selection-option-card,
  .publication-relations .selection-options-grid .selection-option-card { box-sizing: border-box; min-width: 0; min-height: var(--ui-field-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: 1rpx solid rgba(191,219,254,.8); border-radius: var(--ui-field-radius); background: linear-gradient(135deg,rgba(255,255,255,.98),rgba(239,246,255,.86)); overflow-wrap: break-word; }
  .identity-relations .field > .selection-option-card + .selection-option-card { margin-top: var(--ui-inline-gap); }
+
+textarea.field-textarea.scoring-template-description-input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: var(--ui-field-control-height);
+  padding: 16rpx 20rpx;
+  font-size: var(--ui-type-body);
+  line-height: 1.6;
+}
+
+/* 公示与评分人类别操作按成对任务排列，说明与开关各自保留完整阅读宽度。 */
+.publication-relations .publication-action-grid,
+.scoring-rules-section .scoring-category-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-action-gap);
+}
+.publication-relations .publication-action-grid > button,
+.scoring-rules-section .scoring-category-action-grid > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: none;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  min-height: var(--ui-control-height);
+  margin: 0;
+  padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
+  line-height: var(--ui-leading-control);
+}
+.publication-relations .publication-switch-row {
+  min-width: 0;
+  gap: var(--ui-inline-gap);
+}
+.publication-relations .publication-switch-row .field-label {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--ui-type-body);
+  line-height: var(--ui-leading-body);
+}
+.publication-relations .publication-switch-row switch { flex: none; }
+.publication-relations .publication-guidance {
+  font-size: var(--ui-type-body);
+}
+.publication-relations .publication-guidance .scoring-guidance-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-label-gap);
+}
+.publication-relations .publication-guidance .scoring-guidance-label {
+  font-size: var(--ui-type-label);
+}
+.publication-relations .publication-guidance-followup { margin-top: var(--ui-label-gap); }
+.publication-relations .publication-editor-status {
+  display: inline-flex;
+  max-width: 100%;
+  margin-top: var(--ui-label-gap);
+  font-size: var(--ui-type-label);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 520px) {
+  .publication-relations .publication-guidance .scoring-guidance-row { grid-template-columns: minmax(100px, 1fr) minmax(0, 4fr); }
+}

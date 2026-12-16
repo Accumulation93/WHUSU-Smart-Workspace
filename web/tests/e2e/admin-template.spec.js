@@ -7,7 +7,8 @@ import messages from '../../src/locales/zh-CN/shared/generated/subpackages/scori
 import copy from '../../src/locales/zh-CN/index.js';
 import personnel from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
-const q = (question='Question A') => ({question,scoreLabel:'Explanation',minValue:0,startValue:2,maxValue:10,stepValue:0.5});
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
+const q = (question='Question A') => ({question,scoreLabel:'Explanation',weight:1,allowUnknown:false,minValue:0,startValue:2,maxValue:10,stepValue:0.5});
 const initial = () => [{id:'t1',name:'Template A',description:'Description A',questions:[q()],questionCount:1}];
 async function setup(page, options={}) {
   await page.addInitScript(()=>{window.showSaveFilePicker=undefined;});
@@ -33,6 +34,15 @@ test('editing a template from a long list reveals the populated editor in the vi
   await target.getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
   const name=page.getByLabel(ui.copy_a8f6e57e29,{exact:true});await expect(name).toHaveValue('Template 19');await expect(name).toBeInViewport({ratio:1});
   await page.locator('.question-expand').click();await expect(page.getByLabel(ui.copy_f7736be7ba)).toHaveValue('Question A');expect(state.writes).toHaveLength(0);
+});
+
+test('template editor only maintains questions and never submits old ratio fields',async({page})=>{
+  const {state}=await setup(page);await open(page);await edit(page);
+  await expect(page.getByText(extension.unknownRatio.policy.scorerTotal.label,{exact:true})).toHaveCount(0);
+  await expect(page.getByText(extension.unknownRatio.policy.clauseAll.label,{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();
+  await expect.poll(()=>state.writes.length).toBe(1);
+  expect(state.writes[0]).not.toHaveProperty('unknownRatioRules');
 });
 
 test('template edits preserve exact questions through rejection, tab switching and save reread',async({page})=>{
@@ -91,11 +101,53 @@ test('CSV mapping distinguishes minimum and initial score, preserves multiline l
   expect(state.writes[0].questions).toHaveLength(2);expect(state.writes[0].questions[1]).toMatchObject({question:'Imported',scoreLabel:'Two lines\nSecond, line',minValue:'1',startValue:'3',maxValue:'12',stepValue:'0.25'});
 });
 
+test('comma-separated score intervals save discrete options and export in the same column',async({page})=>{
+  const {state}=await setup(page);
+  state.list[0].questions=[{...q(),minValue:0,startValue:0,maxValue:8,stepValue:1,scoreOptions:[0,2,3,5,8]}];
+  await open(page);
+  await edit(page);
+  const card=page.locator('.question-pane [data-question-key]').first();
+  await expect(card.getByLabel(ui.copy_14be892ef9,{exact:true})).toHaveCount(0);
+  const interval=page.getByLabel(ui.copy_a9da08c33e,{exact:true});
+  await expect(interval).toHaveValue('0,2,3,5,8');
+  await expect(page.getByText(extension.scoreOptions.template.help,{exact:true})).toBeVisible();
+  await interval.fill('0，2， 3，5，8');
+  await page.locator('.question-expand').click();
+  await expect(page.getByText(extension.scoreOptions.template.preview({scores:'0、2、3、5、8'}),{exact:true})).toBeVisible();
+  await page.locator('.question-expand').click();
+  await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();
+  await expect.poll(()=>state.writes.length).toBe(1);
+  expect(state.writes[0].questions[0]).toMatchObject({scoreOptions:[0,2,3,5,8],minValue:'0',startValue:'0',maxValue:'8',stepValue:'1'});
+  await edit(page);
+  await page.getByRole('button',{name:ui.copy_37b2d47dd4,exact:true}).click();
+  const downloadPromise=page.waitForEvent('download');
+  await page.getByRole('button',{name:messages.copy_7ffcbc33aa,exact:true}).click();
+  await page.getByRole('dialog',{name:fileIO.output}).getByRole('button',{name:fileIO.save,exact:true}).click();
+  const download=await downloadPromise;
+  const csv=await fs.readFile(await download.path(),'utf8');
+  expect(csv).toContain('Question A,Explanation,1,否,0,0,8,"0,2,3,5,8"');
+});
+
+test('Excel score interval accepts comma-separated options and derives the range',async({page})=>{
+  const {state}=await setup(page);
+  await open(page);
+  await edit(page);
+  await page.locator('input[type=file]').setInputFiles({name:'Discrete.csv',mimeType:'text/csv',buffer:Buffer.from('\uFEFF问题内容,分数间隔\r\n离散评分题,"0,2,3,5,8"\r\n')});
+  const mapping=page.getByRole('dialog',{name:ui.copy_0601453416});
+  await expect(mapping).toBeVisible();
+  await expect(mapping.getByText(extension.scoreOptions.template.importHelp,{exact:false})).toBeVisible();
+  await mapping.getByRole('button',{name:ui.copy_b35531a5fd,exact:true}).click();
+  await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();
+  await expect.poll(()=>state.writes.length).toBe(1);
+  expect(state.writes[0].questions).toHaveLength(1);
+  expect(state.writes[0].questions[0]).toMatchObject({question:'离散评分题',scoreOptions:[0,2,3,5,8],minValue:'0',startValue:'0',maxValue:'8',stepValue:'1'});
+});
+
 test('CSV export roundtrips and Excel import selects a sheet using the existing server file interfaces',async({page})=>{
   const {state}=await setup(page);await open(page);await edit(page);
   await page.getByRole('button',{name:ui.copy_37b2d47dd4,exact:true}).click();
   const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:messages.copy_7ffcbc33aa,exact:true}).click();await page.getByRole('dialog',{name:fileIO.output}).getByRole('button',{name:fileIO.save,exact:true}).click();const download=await downloadPromise;
-  const text=await fs.readFile(await download.path(),'utf8');expect(text).toContain('问题内容,分值说明,最低分,起始分,最高分,分值间隔');expect(text).toContain('Question A,Explanation,0,2,10,0.5');
+  const text=await fs.readFile(await download.path(),'utf8');expect(text).toContain('问题内容,分值说明,题目权重,提供“不了解”选项,最低分,起始分,最高分,分值间隔');expect(text).toContain('Question A,Explanation,1,否,0,2,10,0.5');
   await page.route('**/api/parseTableFile',route=>{expect(route.request().postDataJSON()).toMatchObject({fileName:'Questions.xlsx',fileBase64:'d29ya2Jvb2s='});return route.fulfill({json:{status:'success',sheets:[{name:'Sheet One',headers:['question'],rows:[['Wrong']]},{name:'Sheet Two',headers:['question','startValue'],rows:[['Correct','4']]}]}});});
   await page.locator('input[type=file]').setInputFiles({name:'Questions.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from('workbook')});await page.getByRole('button',{name:'Sheet Two',exact:true}).click();
   await page.getByRole('dialog',{name:ui.copy_0601453416}).getByRole('button',{name:ui.copy_b35531a5fd,exact:true}).click();await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();expect(state.writes[0].questions).toHaveLength(1);expect(state.writes[0].questions[0]).toMatchObject({question:'Correct',startValue:'4'});
@@ -106,7 +158,8 @@ test('pending template save blocks navigation and narrow numeric fields remain c
   await page.route('**/api/saveScoreTemplate',async route=>{await new Promise(resolve=>{release=resolve;});await route.fulfill({json:{status:'success'}});});
   await page.goto('/web/portal');await page.getByRole('button',{name:copy.portal.scoring,exact:true}).click();await page.getByRole('tab',{name:ui.copy_5a49161fd7,exact:true}).click();await edit(page);
   await page.setViewportSize({width:310,height:760});
-  const controls=await page.locator('.question-numbers input').evaluateAll(nodes=>nodes.map(node=>({width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));expect(controls).toHaveLength(4);expect(controls.every(item=>item.width>70 && item.height>30)).toBeTruthy();
+  const controls=await page.locator('.question-numbers input[inputmode="decimal"]').evaluateAll(nodes=>nodes.map(node=>({width:node.getBoundingClientRect().width,height:node.getBoundingClientRect().height})));expect(controls).toHaveLength(4);expect(controls.every(item=>item.width>70 && item.height>30)).toBeTruthy();
+  const interval=await page.getByPlaceholder(extension.scoreOptions.template.placeholder).boundingBox();expect(interval.width>70 && interval.height>30).toBeTruthy();
   await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();await expect.poll(()=>!!release).toBe(true);await page.goBack();await expect(page).toHaveURL(/tab=templates/);await expect(page.locator('form button[type=submit]')).toBeDisabled();release();await expect(page.getByLabel(ui.copy_a8f6e57e29,{exact:true})).toHaveValue('');
 });
 
@@ -119,7 +172,7 @@ test('long press question dragging reorders the actual payload and cancels witho
 
 test('Excel export uses exact headers, retries failures and corrupt CSV cannot replace the draft',async({page})=>{
   await setup(page);let exports=0;
-  await page.route('**/api/buildTableFile',route=>{exports++;const body=route.request().postDataJSON();expect(body.headers.map(item=>item.key)).toEqual(['question','scoreLabel','minValue','startValue','maxValue','stepValue']);expect(body.headers.find(item=>item.key==='startValue').label).toBe('起始分');expect(body.rows[0]).toMatchObject({question:'Question A',startValue:'2'});return route.fulfill({json:exports===1?{status:'forbidden',message:'Export rejected'}:{status:'success',fileBase64:'d29ya2Jvb2s='}});});
+  await page.route('**/api/buildTableFile',route=>{exports++;const body=route.request().postDataJSON();expect(body.headers.map(item=>item.key)).toEqual(['question','scoreLabel','weight','allowUnknown','minValue','startValue','maxValue','stepValue']);expect(body.headers.find(item=>item.key==='startValue').label).toBe('起始分');expect(body.headers.find(item=>item.key==='allowUnknown').label).toBe(extension.unknownRatio.template.allowUnknown);expect(body.rows[0]).toMatchObject({question:'Question A',startValue:'2',weight:'1',allowUnknown:extension.unknownRatio.template.csvNo});return route.fulfill({json:exports===1?{status:'forbidden',message:'Export rejected'}:{status:'success',fileBase64:'d29ya2Jvb2s='}});});
   await open(page);await edit(page);await page.getByRole('button',{name:ui.copy_37b2d47dd4,exact:true}).click();await page.getByRole('button',{name:messages.copy_5503123f4c,exact:true}).click();await expect(page.getByText(feedback.forbidden)).toBeVisible();await expect(page.getByText('Export rejected')).toHaveCount(0);
   const download=page.waitForEvent('download');await page.getByRole('button',{name:messages.copy_5503123f4c,exact:true}).click();await page.getByRole('dialog',{name:fileIO.output}).getByRole('button',{name:fileIO.save,exact:true}).click();expect((await download).suggestedFilename()).toBe(messages.copy_44db0286b0+'.xlsx');
   await page.locator('input[type=file]').setInputFiles({name:'Corrupt.csv',mimeType:'text/csv',buffer:Buffer.from('question\n"Unclosed')});await expect(page.getByLabel(ui.copy_f7736be7ba)).toHaveValue('Question A');await expect(page.getByRole('dialog',{name:ui.copy_0601453416})).toHaveCount(0);

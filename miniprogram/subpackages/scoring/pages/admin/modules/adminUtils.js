@@ -2,6 +2,7 @@ const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 const fieldMatching = require('../../../../../utils/hrFieldMatching');
+const scoreOptionsTool = require('../../../../../utils/scoringScoreOptions');
 const { describeProfile } = require('../../../../../utils/hrProfileStatusView');
 const homeCopy = require('../../../../../locales/zh-CN/home').text;
 const { getErrorText: getApiErrorText } = require('../../../../../utils/api');
@@ -91,10 +92,12 @@ function toNumber(value, fallback = 0) {
 const TEMPLATE_CSV_FIELDS = [
   { key: 'question',   label: localeCopy.questionContent, aliases: [localeCopy.copy_12fc5f1a33, localeCopy.copy_1af596e2ba, localeCopy.copy_b66cf0dd1d, 'question'] },
   { key: 'scoreLabel', label: localeCopy.copy_fd0da10351, aliases: [localeCopy.copy_fd0da10351, localeCopy.copy_28d0daa28f, 'scoreLabel', localeCopy.copy_1702a69e64, localeCopy.copy_10b1158748] },
+  { key: 'weight', label: extension.unknownRatio.template.questionWeight, aliases: [extension.unknownRatio.template.questionWeight, 'weight', 'questionWeight'] },
+  { key: 'allowUnknown', label: extension.unknownRatio.template.allowUnknown, aliases: [extension.unknownRatio.template.allowUnknown, 'allowUnknown'] },
   { key: 'minValue',   label: localeCopy.copy_e24b33ba5f,   aliases: [localeCopy.copy_e24b33ba5f, localeCopy.copy_c741409c82, 'minValue', 'min', localeCopy.copy_9a2cca25f2] },
   { key: 'startValue', label: localeCopy.initialScore,   aliases: [localeCopy.copy_4366ed3bb6, localeCopy.copy_ce2a519308, 'startValue', 'start', localeCopy.copy_62f0d4f3c1] },
   { key: 'maxValue',   label: localeCopy.copy_8ca6566932,   aliases: [localeCopy.copy_8ca6566932, localeCopy.copy_fb031f3568, 'maxValue', 'max', localeCopy.copy_103f952a56] },
-  { key: 'stepValue',  label: localeCopy.copy_4b62966880,   aliases: [localeCopy.copy_4b62966880, localeCopy.copy_8c44208d45, 'stepValue', 'step', localeCopy.copy_13d5166c86] }
+  { key: 'stepValue',  label: localeCopy.copy_4b62966880,   aliases: [localeCopy.copy_4b62966880, extension.scoreOptions.template.legacyColumnAlias, localeCopy.copy_8c44208d45, 'stepValue', 'step', localeCopy.copy_13d5166c86] }
 ];
 
 function _csvEscapeField(value) {
@@ -149,6 +152,7 @@ function emptyRuleForm() {
     natureIds: [],
     legacyNature: false,
     allowSelfAssessment: true,
+    scorerUnknownRatioMaxPercent: '',
     clauseScope: RULE_SCOPE_OPTIONS[0].value,
     clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
     clauseObjectIds:[],clauseGroupNames:[],
@@ -156,6 +160,8 @@ function emptyRuleForm() {
     clauseTargetIdentity: '',
     clauseNatureIds: [],
     clauseRequireAllComplete: false,
+    clauseUnknownRatioMaxPercent: '',
+    clauseUnknownRatioSubsetPolicies: [],
     clauseTemplateId: '',
     clauseTemplateName: '',
     clauseTemplateWeight: '1',
@@ -296,23 +302,74 @@ function emptyActivityForm() {
 function createEmptyQuestion() {
   return {
     question: '',
+    weight: '1',
+    allowUnknown: false,
     scoreLabel: '',
     minValue: '0',
     startValue: '0',
     maxValue: '10',
-    stepValue: '1'
+    stepValue: '1',
+    scoreInput: '1',
+    scoreOptions: [],
+    scoreOptionsText: '',
+    scoreOptionsPreview: '',
+    scoreSummaryText: localeCopy.copy_6c0ce64188 + ' 0',
+    scoreMode: 'continuous'
   };
 }
 
 function normalizeTemplateQuestionForForm(question = {}) {
+  const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
+  const scoreOptionsText = scoreOptionsTool.formatScoreOptions(scoreOptions);
   return {
     question: question.question || '',
+    weight: String(question.weight == null ? 1 : question.weight),
+    allowUnknown: question.allowUnknown === true,
     scoreLabel: question.scoreLabel || '',
     minValue: String(question.minValue == null ? 0 : question.minValue),
     startValue: String(question.startValue == null ? 0 : question.startValue),
     maxValue: String(question.maxValue == null ? 0 : question.maxValue),
-    stepValue: String(question.stepValue == null ? 0.5 : question.stepValue)
+    stepValue: String(question.stepValue == null ? 0.5 : question.stepValue),
+    scoreInput: scoreOptionsTool.formatScoreInput(question),
+    scoreOptions,
+    scoreOptionsText,
+    scoreOptionsPreview: scoreOptions.length ? extension.scoreOptions.template.preview({ scores: scoreOptionsText }) : '',
+    scoreSummaryText: scoreOptions.length
+      ? extension.scoreOptions.template.preview({ scores: scoreOptionsText })
+      : localeCopy.copy_6c0ce64188 + ' ' + String(question.minValue == null ? 0 : question.minValue),
+    scoreMode: scoreOptions.length ? 'options' : 'continuous'
   };
+}
+
+function applyTemplateQuestionScoreInput(question, rawValue) {
+  const value = String(rawValue == null ? '' : rawValue);
+  const parsed = scoreOptionsTool.parseScoreStepInput(value);
+  question.scoreInput = value;
+  if (!parsed.ok) {
+    question.scoreOptions = [];
+    question.scoreOptionsText = '';
+    question.scoreOptionsPreview = '';
+    question.scoreSummaryText = localeCopy.copy_6c0ce64188 + ' ' + question.minValue;
+    question.scoreMode = 'invalid';
+    return parsed;
+  }
+  question.scoreMode = parsed.mode;
+  question.scoreOptions = parsed.scoreOptions;
+  question.scoreOptionsText = scoreOptionsTool.formatScoreOptions(parsed.scoreOptions);
+  question.scoreOptionsPreview = parsed.scoreOptions.length
+    ? extension.scoreOptions.template.preview({ scores: question.scoreOptionsText }) : '';
+  question.scoreSummaryText = parsed.scoreOptions.length
+    ? question.scoreOptionsPreview
+    : localeCopy.copy_6c0ce64188 + ' ' + question.minValue;
+  if (parsed.mode === 'options') {
+    question.minValue = String(parsed.minValue);
+    question.startValue = String(parsed.startValue);
+    question.maxValue = String(parsed.maxValue);
+    question.stepValue = String(parsed.stepValue);
+  } else {
+    question.stepValue = String(parsed.stepValue);
+  }
+  return parsed;
 }
 
 function emptyTemplateForm() {
@@ -358,6 +415,13 @@ function normalizeClauseForEdit(clause = {}) {
     natureIds: Array.isArray(clause.natureIds) ? clause.natureIds.slice() : null,
     targetIdentity: String(clause.targetIdentity || '').trim(),
     requireAllComplete: clause.requireAllComplete === true,
+    unknownRatioPolicies: Array.isArray(clause.unknownRatioPolicies)
+      ? clause.unknownRatioPolicies.map(policy => ({
+        scopeType: policy.scopeType,
+        templateIds: Array.isArray(policy.templateIds) ? policy.templateIds.slice() : [],
+        maxPercent: Number(policy.maxPercent)
+      }))
+      : [],
     templateConfigs
   };
 }
@@ -511,8 +575,51 @@ function buildRuleClausesForSave(form = {}) {
     targetIdentityId,
     targetIdentity,
     requireAllComplete: form.clauseRequireAllComplete === true,
+    unknownRatioPolicies: [],
     templateConfigs: mergedConfigResult.templateConfigs
   };
+  const allTemplateIds = nextClause.templateConfigs.map(config => config.templateId).sort();
+  const allPercentText = String(form.clauseUnknownRatioMaxPercent == null ? '' : form.clauseUnknownRatioMaxPercent).trim();
+  if (allPercentText) {
+    const allPercent = Number(allPercentText);
+    if (!/^\d+(\.\d{1,2})?$/.test(allPercentText)
+      || !Number.isFinite(allPercent) || allPercent < 0 || allPercent > 100) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.invalidPercent };
+    }
+    nextClause.unknownRatioPolicies.push({
+      scopeType: 'clause_all',
+      templateIds: allTemplateIds,
+      maxPercent: Math.round(allPercent * 100) / 100
+    });
+  }
+  const seenPolicyKeys = new Set(nextClause.unknownRatioPolicies.map(policy => policy.scopeType + '::' + policy.templateIds.slice().sort().join('|')));
+  for (const sourcePolicy of Array.isArray(form.clauseUnknownRatioSubsetPolicies) ? form.clauseUnknownRatioSubsetPolicies : []) {
+    const percentText = String(sourcePolicy.maxPercent == null ? '' : sourcePolicy.maxPercent).trim();
+    const selectedIds = [...new Set(Array.isArray(sourcePolicy.templateIds) ? sourcePolicy.templateIds : [])].sort();
+    if (!percentText && !selectedIds.length) continue;
+    const percent = Number(percentText);
+    if (!percentText || !/^\d+(\.\d{1,2})?$/.test(percentText)
+      || !Number.isFinite(percent) || percent < 0 || percent > 100) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.invalidPercent };
+    }
+    if (!selectedIds.length) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.templateRequired };
+    }
+    if (selectedIds.some(id => !allTemplateIds.includes(id))) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.removeTemplateBlocked };
+    }
+    const scopeType = selectedIds.length === allTemplateIds.length ? 'clause_all' : 'clause_templates';
+    const key = scopeType + '::' + selectedIds.join('|');
+    if (seenPolicyKeys.has(key)) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.duplicate };
+    }
+    seenPolicyKeys.add(key);
+    nextClause.unknownRatioPolicies.push({
+      scopeType,
+      templateIds: selectedIds,
+      maxPercent: Math.round(percent * 100) / 100
+    });
+  }
   const editingIndex = Number(form.clauseEditingIndex);
   if (editingIndex >= 0 && clauses[editingIndex]) {
     clauses[editingIndex] = nextClause;
@@ -535,6 +642,17 @@ function buildRuleClausesForSave(form = {}) {
     clauses,
     message: ''
   };
+}
+
+function buildScorerUnknownRatioPolicy(maxPercentValue) {
+  const raw = String(maxPercentValue == null ? '' : maxPercentValue).trim();
+  if (!raw) return { ok: true, policy: null };
+  const maxPercent = Number(raw);
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)
+    || !Number.isFinite(maxPercent) || maxPercent < 0 || maxPercent > 100) {
+    return { ok: false, policy: null, message: extension.unknownRatio.policy.validation.invalidPercent };
+  }
+  return { ok: true, policy: { scopeType: 'scorer_total', maxPercent: Math.round(maxPercent * 100) / 100 } };
 }
 
 function buildRuleClausesForBatchApply(form = {}) {
@@ -562,6 +680,31 @@ function buildRuleClauseText(clause = {}) {
 
 function buildRuleListItem(rule = {}) {
   const clauses = (rule.clauses || []).map((item) => normalizeClauseForEdit(item));
+  const unknownRatioSummaries = [];
+  if (rule.scorerUnknownRatioPolicy) {
+    unknownRatioSummaries.push(extension.unknownRatio.policy.summary.scorerTotal({
+      maxPercent: rule.scorerUnknownRatioPolicy.maxPercent
+    }));
+  }
+  clauses.forEach((clause) => {
+    (clause.unknownRatioPolicies || []).forEach((policy) => {
+      if (policy.scopeType === 'clause_all') {
+        unknownRatioSummaries.push(extension.unknownRatio.policy.summary.clauseAll({
+          maxPercent: policy.maxPercent
+        }));
+        return;
+      }
+      const selectedIds = new Set(policy.templateIds || []);
+      const templateNames = (clause.templateConfigs || [])
+        .filter((config) => selectedIds.has(config.templateId))
+        .map((config) => config.templateName || localeCopy.copy_a3c996a525)
+        .join('、');
+      unknownRatioSummaries.push(extension.unknownRatio.policy.summary.partial({
+        templateNames,
+        maxPercent: policy.maxPercent
+      }));
+    });
+  });
   return {
     id: String(rule.id || '').trim(),
     scorerSelection:rule.scorerSelection || 'conditions',scorerAssignmentIds:(rule.scorerAssignmentIds || []).slice(),
@@ -573,6 +716,8 @@ function buildRuleListItem(rule = {}) {
     scorerIdentity: String(rule.scorerIdentity || '').trim(),
     natureIds: Array.isArray(rule.natureIds) ? rule.natureIds.slice() : null,
     allowSelfAssessment: rule.allowSelfAssessment !== false,
+    scorerUnknownRatioPolicy: rule.scorerUnknownRatioPolicy || null,
+    unknownRatioSummaries,
     clauses,
     ruleCount: clauses.length,
     clausesText: clauses.length
@@ -1388,6 +1533,7 @@ module.exports = {
   emptyActivityForm,
   createEmptyQuestion,
   normalizeTemplateQuestionForForm,
+  applyTemplateQuestionScoreInput,
   emptyTemplateForm,
   createLocalInviteCode,
   createTemplateConfig,
@@ -1401,6 +1547,7 @@ module.exports = {
   hasPendingRuleClauseDraft,
   buildRuleClausesForSave,
   buildRuleClausesForBatchApply,
+  buildScorerUnknownRatioPolicy,
   buildRuleClauseText,
   buildRuleListItem,
   markSelectedRules,

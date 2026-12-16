@@ -56,7 +56,7 @@ test('定位拒绝保留分数且不提交，成功定位随评分提交', async
   const submitted = calls.find(call=>call.name==='submitScoreRecord').body;
   expect(submitted.activityId).toBe('objects');
   expect(submitted.location).toMatchObject({latitude:30,longitude:114,accuracy:8});
-  expect(submitted.answers).toEqual([{questionIndex:1,score:8}]);
+  expect(submitted.answers).toEqual([{questionIndex:1,score:8,isUnknown:false}]);
 });
 
 test('对象公示与评优使用对象表格，选择只提交对象编号', async ({page}, testInfo) => {

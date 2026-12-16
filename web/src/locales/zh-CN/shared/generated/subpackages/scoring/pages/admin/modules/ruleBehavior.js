@@ -12,7 +12,7 @@ const sharedModule = Object.freeze({
   copy_31d4595959: '全部',
   copy_3bf6e80d99: '批量更新完成',
   copy_492761e445: '删除评分人类别',
-  copy_4e36c10a9e: '请先设置当前评分活动',
+  copy_4e36c10a9e: '请选择评分活动',
   copy_5398fec054: '已删除',
   copy_58d149dfbb: '评分人类别加载失败，请稍后重试',
   copy_6a36edd369: '这份评分模板已在规则中',

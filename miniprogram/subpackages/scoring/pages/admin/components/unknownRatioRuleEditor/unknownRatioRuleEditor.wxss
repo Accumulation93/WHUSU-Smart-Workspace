@@ -1,0 +1,115 @@
+.ratio-policy-editor {
+  margin-top: 20rpx;
+}
+
+.ratio-policy-section {
+  margin-top: 14rpx;
+  padding: 20rpx;
+  border-radius: var(--ui-field-radius, 20rpx);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.90), rgba(248, 251, 255, 0.76));
+  border: 1rpx solid rgba(226, 237, 247, 0.92);
+  box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, 0.78);
+}
+
+.ratio-policy-intro {
+  margin-top: 8rpx;
+}
+
+.ratio-policy-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-top: 22rpx;
+}
+
+.ratio-policy-heading .stack-tight {
+  min-width: 0;
+}
+
+.ratio-policy-add {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 10rpx 18rpx;
+}
+
+.ratio-policy-empty {
+  margin-top: 14rpx;
+  padding: 20rpx;
+  color: #64748b;
+  font-size: var(--ui-type-meta);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.ratio-policy-card {
+  margin-top: 16rpx;
+  padding: 20rpx;
+  border-radius: var(--ui-card-radius, 30rpx);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(245, 249, 255, 0.80));
+  border: 1rpx solid rgba(219, 234, 254, 0.86);
+  box-shadow: 0 12rpx 24rpx rgba(15, 23, 42, 0.04), inset 0 1rpx 0 rgba(255, 255, 255, 0.82);
+}
+
+.ratio-policy-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 12rpx;
+}
+
+.ratio-policy-template-label {
+  margin-top: 18rpx;
+}
+
+.ratio-policy-template-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+
+.ratio-policy-template-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: var(--ui-control-min-height, 76rpx);
+  padding: 14rpx 16rpx;
+  border-radius: var(--ui-control-radius, 28rpx);
+  color: #1e293b;
+  font-size: var(--ui-type-control);
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.94), rgba(246, 249, 255, 0.86));
+  border: 1rpx solid rgba(219, 229, 241, 0.96);
+}
+
+.ratio-policy-template-card-selected {
+  color: #2563eb;
+  font-weight: 700;
+  background: linear-gradient(135deg, rgba(219, 234, 254, 0.86), rgba(239, 246, 255, 0.92));
+  border-color: rgba(96, 165, 250, 0.86);
+  box-shadow: 0 12rpx 24rpx rgba(37, 99, 235, 0.10), inset 0 1rpx 0 rgba(255, 255, 255, 0.88);
+}
+
+@media (min-width: 520px) {
+  .ratio-policy-template-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .ratio-policy-template-card {
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+}
+
+@media (min-width: 900px) {
+  .ratio-policy-template-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

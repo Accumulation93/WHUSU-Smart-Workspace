@@ -3,7 +3,8 @@
 // 只展示适配器白名单字段；结构直接来自配置，不解析旧摘要，也不暴露内部编号。
 function describeConfiguration(kind, payload, ui, detailText) {
   const text = ui.configurationCopy, p = payload || {}, details = detailText || {};
-  const nature = details.nature || {}, scoring = details.scoring || {};
+  const nature = details.nature || {}, scoring = details.scoring || {}, unknown = details.unknownRatio || {},
+    scoreOptionsCopy = details.scoreOptions || {};
   const sections = [];
   const refs = new Map((p.references || []).map(item => [item.token, item.label]));
   const namedValues = value => (Array.isArray(value) ? value : String(value || '').split(',')).filter(Boolean)
@@ -99,10 +100,32 @@ function describeConfiguration(kind, payload, ui, detailText) {
     add(text.content, [row(text.sourceVenue, p.name), row(text.bookingOpen, open), row(text.bookingDeadline, deadline)],
       [field('venue', text.sourceVenue, p.name), field('open', text.bookingOpen, open), field('deadline', text.bookingDeadline, deadline)]);
   }
-  if (kind === 'scoring.templates') (p.questions || []).forEach((q, index) => add(text.question(index + 1), [q.question, q.scoreLabel, text.scoreRange(q.minValue, q.startValue, q.maxValue, q.stepValue)],
-    [field('question', scoring.copy_1af596e2ba, q.question), field('scoreLabel', scoring.copy_fd0da10351, q.scoreLabel),
-      field('minValue', scoring.copy_e24b33ba5f, q.minValue), field('startValue', scoring.copy_4366ed3bb6, q.startValue),
-      field('maxValue', scoring.copy_8ca6566932, q.maxValue), field('stepValue', scoring.copy_4b62966880, q.stepValue)]));
+  if (kind === 'scoring.templates') {
+    if (unknown.template && Array.isArray(p.unknownRatioRules) && p.unknownRatioRules.length) {
+      add(unknown.template.title, [], p.unknownRatioRules.map(rule => field(
+        'unknownRatio-' + rule.scopeType,
+        unknown.scopes[rule.scopeType],
+        String(rule.maxPercent) + '%'
+      )));
+    }
+    (p.questions || []).forEach((q, index) => {
+      const options = Array.isArray(q.scoreOptions) ? q.scoreOptions.filter(value => Number.isFinite(Number(value))) : [];
+      const scoreSummary = options.length
+        ? scoreOptionsCopy.template.preview({ scores: options.map(String).join(text.listSeparator) })
+        : text.scoreRange(q.minValue, q.startValue, q.maxValue, q.stepValue);
+      const scoreRows = options.length
+        ? [field('scoreOptions', scoreOptionsCopy.fill.label, options.map(String), 'list')]
+        : [field('minValue', scoring.copy_e24b33ba5f, q.minValue), field('startValue', scoring.copy_4366ed3bb6, q.startValue),
+          field('maxValue', scoring.copy_8ca6566932, q.maxValue), field('stepValue', scoring.copy_4b62966880, q.stepValue)];
+      add(text.question(index + 1), [q.question, q.scoreLabel, scoreSummary],
+        [field('question', scoring.copy_1af596e2ba, q.question), field('scoreLabel', scoring.copy_fd0da10351, q.scoreLabel),
+          field('weight', unknown.template && unknown.template.questionWeight, q.weight),
+          field('allowUnknown', unknown.template && unknown.template.allowUnknown, q.allowUnknown
+            ? unknown.template && unknown.template.allowUnknownEnabled
+            : unknown.template && unknown.template.allowUnknownDisabled),
+          ...scoreRows]);
+    });
+  }
   if (kind === 'authorization.schemes') {
     const capabilities = (p.capabilities || []).map(key => { const position = key.lastIndexOf('.');
       return ui.capabilityLabel(ui.resources[key.slice(0, position)] || text.unknownCapability, ui.actions[key.slice(position + 1)] || text.unknownCapability); });

@@ -1,0 +1,52 @@
+.edit-box {
+  padding: 24rpx;
+  border: 1rpx solid rgba(255, 255, 255, 0.72);
+  border-radius: var(--ui-card-radius);
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(239, 246, 255, 0.84));
+  box-shadow: 0 12rpx 28rpx rgba(15, 23, 42, 0.06), inset 0 1rpx 0 rgba(255, 255, 255, 0.9);
+}
+
+.list-title,
+.list-name {
+  color: var(--ui-text);
+  font-weight: 700;
+}
+
+.list-desc {
+  margin-top: 8rpx;
+  color: var(--ui-text-muted);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.rule-tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 10rpx;
+}
+
+.rule-tag {
+  padding: 8rpx 14rpx;
+  border-radius: var(--ui-compact-radius);
+  font-size: var(--ui-type-label);
+}
+
+.tag-weight {
+  color: var(--ui-blue-700);
+  background: rgba(219, 234, 254, 0.76);
+}
+
+.tag-required {
+  color: var(--ui-danger);
+  background: rgba(255, 237, 213, 0.78);
+}
+
+@media (min-width: 520px) {
+  .edit-box {
+    padding: 18px;
+  }
+  .list-desc {
+    margin-top: 6px;
+  }
+}

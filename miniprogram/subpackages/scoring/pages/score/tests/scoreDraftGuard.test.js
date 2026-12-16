@@ -7,7 +7,7 @@ const {
   isScoreDraftDirty
 } = require('../scoreDraftGuard');
 
-test('评分草稿只比较题目分数，不受校验展示状态影响', function () {
+test('评分草稿只比较题目分数和不了解状态，不受校验展示状态影响', function () {
   const baseline = createScoreSignature([
     { score: 8, touched: false, errorText: '' },
     { score: '5.00', touched: false, errorText: '' }
@@ -17,6 +17,13 @@ test('评分草稿只比较题目分数，不受校验展示状态影响', funct
     { score: '8', touched: true, errorText: '展示用错误' },
     { score: '5.00', touched: true, errorText: '' }
   ], baseline), false);
+});
+
+test('选择或取消不了解会标记为未提交草稿', function () {
+  const baseline = createScoreSignature([{ score: '8', isUnknown: false }]);
+  assert.equal(isScoreDraftDirty([{ score: '8', isUnknown: true }], baseline), true);
+  assert.equal(isScoreDraftDirty([{ score: '8', isUnknown: true }],
+    createScoreSignature([{ score: '8', isUnknown: true }])), false);
 });
 
 test('任意题目分数变化都会标记为未提交草稿', function () {

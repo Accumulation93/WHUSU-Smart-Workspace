@@ -1,7 +1,7 @@
 'use strict';
 
 module.exports = Object.freeze({
-  copy_02d6607d13: '后续评分将进入该活动。',
+  copy_02d6607d13: '进入考核评分时将默认显示这项活动，仍可切换其他可见活动。',
   copy_0531ed9e78: '操作未完成，请刷新查看结果',
   copy_076bb5d383: '删除失败，请重试',
   copy_111cdb08d2: '评分活动已保存',

@@ -29,6 +29,7 @@ const pdfRenderQueue = [];
 const previewPixels = require('../utils/previewPixelsCache').createPreviewPixelsCache();
 const { displayedPdfPageSize } = require('../utils/auditPageGeometry');
 const { renderImagePreview } = require('../utils/auditImagePreview');
+const { auditPreviewFormat } = require('../utils/auditPreviewFormat');
 
 ensurePrivateDirectory(UPLOAD_DIR);
 
@@ -307,7 +308,7 @@ router.post('/getAuditFilePreview', async (req, res) => {
     if (mimeType && mimeType.startsWith('image/')) {
       const requestedEdge = Number(req.body.previewMaxEdge);
       const edge = Number.isFinite(requestedEdge) && requestedEdge > 0 ? requestedEdge : 4096;
-      const format = req.body.previewFormat === 'webp' ? 'webp' : 'png';
+      const format = auditPreviewFormat(req.body.previewFormat);
       const rendered = await renderImagePreview(stored.buffer, edge, format);
       return res.json({
         status: 'success',
@@ -325,7 +326,7 @@ router.post('/getAuditFilePreview', async (req, res) => {
     if (mimeType === 'application/pdf') {
       const requestedEdge = Number(req.body.previewMaxEdge);
       const edge = Number.isFinite(requestedEdge) && requestedEdge > 0 ? Math.min(4096, Math.max(1024, requestedEdge)) : 0;
-      const format = req.body.previewFormat === 'webp' ? 'webp' : 'png';
+      const format = auditPreviewFormat(req.body.previewFormat);
       const previewKey = JSON.stringify([file.org_id, file.id, file.file_hash, page, edge, format]);
       try {
         const result = await previewPixels.get(previewKey, async () => {
@@ -343,7 +344,7 @@ router.post('/getAuditFilePreview', async (req, res) => {
             // 高清签署按有界像素预算重新栅格化 PDF，不把普通预览拉伸成大图。
             const density = edge ? 72 * edge / Math.max(pageSize.width, pageSize.height) : 150;
             const rendered = await renderPdfPage(verifiedPreviewPath, targetPage, req.signal, density);
-            const pixels = format === 'webp' ? await require('sharp')(rendered.buffer).webp({ lossless: true, effort: 1 }).toBuffer() : rendered.buffer;
+            const pixels = rendered.buffer;
             return {
               status: 'success',
               fileName: file.file_name,

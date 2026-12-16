@@ -9,6 +9,7 @@ const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation'
 const { createScoreSignature, isScoreDraftDirty } = require('./scoreDraftGuard');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { getSystemDate } = require('../../../../utils/dateTime');
+const scoreOptionsTool = require('../../package-resources/utils/scoringScoreOptions');
 
 function assignmentNatureText(value) {
   if (value === 'staff') return localeCopy.assignmentNatureStaff;
@@ -118,6 +119,9 @@ function getQuickScores(minValue, maxValue, startValue, stepValue) {
 
 function validateQuestion(question) {
   question = question || {};
+  if (question.allowUnknown === true && question.isUnknown === true) {
+    return { ok: true, errorText: '' };
+  }
   let rawScore = String(question.score == null ? '' : question.score).trim();
   if (!rawScore) {
     return { ok: false, errorText: localeCopy.copy_f35088610d };
@@ -126,6 +130,13 @@ function validateQuestion(question) {
   let score = Number(rawScore);
   if (Number.isNaN(score)) {
     return { ok: false, errorText: localeCopy.copy_3e1280ac6e };
+  }
+
+  const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
+  if (scoreOptions.length) {
+    return scoreOptionsTool.scoreMatchesOptions(score, scoreOptions)
+      ? { ok: true, errorText: '' }
+      : { ok: false, errorText: scoringExtension.scoreOptions.fill.invalid };
   }
 
   if (score < Number(question.startValue)) {
@@ -145,25 +156,47 @@ function validateQuestion(question) {
 
 function normalizeQuestion(item) {
   item = item || {};
+  const scoreOptions = scoreOptionsTool.storedScoreOptions(item.scoreOptions);
   return {
     id: item.id,
     index: Number(item.questionIndex),
     templateId: item.templateId,
     templateName: item.templateName,
     templateWeight: Number(item.templateWeight),
+    templateUnknownRatioRules: Array.isArray(item.templateUnknownRatioRules) ? item.templateUnknownRatioRules : [],
     templateSortOrder: Number(item.templateSortOrder),
     showTemplateHeader: !!item.showTemplateHeader,
     question: item.question,
+    questionWeight: Number(item.questionWeight || 1),
+    allowUnknown: item.allowUnknown === true,
     scoreLabel: item.scoreLabel,
     minValue: Number(item.minValue),
     startValue: Number(item.startValue),
     maxValue: Number(item.maxValue),
     stepValue: Number(item.stepValue),
+    scoreOptions,
+    isDiscrete: scoreOptions.length > 0,
     score: item.score != null ? item.score : '',
-    quickScores: getQuickScores(item.minValue, item.maxValue, item.startValue, item.stepValue),
+    isUnknown: item.isUnknown === true,
+    quickScores: scoreOptions.length
+      ? scoreOptions.map(scoreOptionsTool.formatScoreNumber)
+      : getQuickScores(item.minValue, item.maxValue, item.startValue, item.stepValue),
     errorText: '',
     touched: false
   };
+}
+
+function unknownRatioExceededText(result) {
+  const scopeType = String(result && result.scopeType || '');
+  const format = scoringExtension.unknownRatio.fill.exceeded[scopeType];
+  if (typeof format !== 'function') return '';
+  return format({
+    templateName: String(result.templateName || ''),
+    unknownCount: Number(result.unknownCount || 0),
+    eligibleCount: Number(result.unknownEligibleCount || 0),
+    actualPercent: Number(result.unknownPercent || 0),
+    limitPercent: Number(result.unknownRatioLimit || 0)
+  });
 }
 
 function computeSummaries(questionList) {
@@ -179,15 +212,25 @@ function computeSummaries(questionList) {
         templateSortOrder: q.templateSortOrder,
         totalScore: 0,
         totalMax: 0,
+        unknownCount: 0,
+        unknownEligibleCount: 0,
+        unknownRatioRules: q.templateUnknownRatioRules || [],
+        firstIndex: -1,
         lastIndex: -1
       };
       templateOrder.push(tid);
     }
+    if (templateMap[tid].firstIndex < 0) templateMap[tid].firstIndex = i;
     let s = Number(q.score);
-    if (!Number.isNaN(s) && String(q.score).trim() !== '') {
-      templateMap[tid].totalScore += alignScoreValue(s);
+    const questionWeight = Number(q.questionWeight || 1);
+    if (q.allowUnknown === true) {
+      templateMap[tid].unknownEligibleCount += 1;
+      if (q.isUnknown === true) templateMap[tid].unknownCount += 1;
     }
-    templateMap[tid].totalMax += q.maxValue;
+    if (q.isUnknown !== true && !Number.isNaN(s) && String(q.score).trim() !== '') {
+      templateMap[tid].totalScore += alignScoreValue(s * questionWeight);
+    }
+    templateMap[tid].totalMax += q.maxValue * questionWeight;
     templateMap[tid].lastIndex = i;
   }
 
@@ -215,13 +258,27 @@ function computeSummaries(questionList) {
       newList[info.lastIndex].showTemplateFooter = true;
       newList[info.lastIndex].templateFooterScore = info.totalScore;
       newList[info.lastIndex].templateFooterMax = info.totalMax;
+      newList[info.lastIndex].templateFooterUnknownCount = info.unknownCount;
+      newList[info.lastIndex].templateFooterUnknownEligibleCount = info.unknownEligibleCount;
+      newList[info.lastIndex].templateFooterUnknownPercent = info.unknownEligibleCount
+        ? alignScoreValue(info.unknownCount / info.unknownEligibleCount * 100)
+        : 0;
+      const recordRule = (info.unknownRatioRules || []).find(rule => rule.scopeType === 'record');
+      newList[info.lastIndex].templateFooterUnknownRatioLimit = recordRule ? Number(recordRule.maxPercent) : null;
     }
+    if (info.firstIndex >= 0) newList[info.firstIndex].showUnknownHelp = info.unknownEligibleCount > 0;
     templateSummaries.push({
       templateId: info.templateId,
       templateName: info.templateName,
       templateSortOrder: info.templateSortOrder,
       totalScore: info.totalScore,
-      totalMax: info.totalMax
+      totalMax: info.totalMax,
+      unknownCount: info.unknownCount,
+      unknownEligibleCount: info.unknownEligibleCount,
+      unknownRatioRules: info.unknownRatioRules,
+      unknownPercent: info.unknownEligibleCount
+        ? alignScoreValue(info.unknownCount / info.unknownEligibleCount * 100)
+        : 0
     });
     pageTotalScore += info.totalScore;
     pageTotalMax += info.totalMax;
@@ -262,6 +319,7 @@ Page({
     submissionNotice: '',
     locating: false,
     currentActivityText: localeCopy.copy_400aa44fd7,
+    unknownRatioPolicies: [],
     questionList: [],
     currentQuestionIndex: 0,
     currentQuestion: null,
@@ -306,10 +364,10 @@ Page({
       currentQuestionIndex: idx,
       currentQuestion: q,
       quickScoreRows: rows,
-      keyboardCollapsed: q ? false : this.data.keyboardCollapsed
+      keyboardCollapsed: q ? q.isDiscrete === true : this.data.keyboardCollapsed
     };
     if (this._physicalKeyboardEnabled) {
-      updates.physicalInputFocus = !updates.keyboardCollapsed && !!q;
+      updates.physicalInputFocus = !updates.keyboardCollapsed && !!q && q.isDiscrete !== true;
       if (q) {
         let syncedScore = String(q.score != null ? q.score : '').trim();
         this._physicalBuffer = syncedScore;
@@ -341,6 +399,7 @@ Page({
   },
 
   toggleKeyboardMode: function () {
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return;
     let nextMode = this.data.keyboardMode === 'numpad' ? 'quick' : 'numpad';
     this.setData({ keyboardMode: nextMode });
   },
@@ -505,6 +564,7 @@ Page({
   _ensureInputFocus: function () {
     if (!this._physicalKeyboardEnabled) return;
     if (this.data.keyboardCollapsed) return;
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return;
     this.setData({ physicalInputFocus: true });
   },
 
@@ -586,7 +646,8 @@ Page({
         if (questionList.length) {
           let firstEmpty = -1;
           for (let i = 0; i < questionList.length; i++) {
-            if (questionList[i].score == null || String(questionList[i].score).trim() === '') {
+            if (questionList[i].isUnknown !== true
+              && (questionList[i].score == null || String(questionList[i].score).trim() === '')) {
               firstEmpty = i;
               break;
             }
@@ -607,6 +668,9 @@ Page({
           existingRecordRevision: existingRecordRevision,
           existingRecordText: existingRecordText,
           readOnly: readOnly,
+          unknownRatioPolicies: Array.isArray(result.rule && result.rule.unknownRatioPolicies)
+            ? result.rule.unknownRatioPolicies
+            : [],
           templateSummaries: summaries.templateSummaries,
           pageTotalScore: summaries.pageTotalScore,
           pageTotalMax: summaries.pageTotalMax,
@@ -672,6 +736,18 @@ Page({
     this._syncDraftGuard(summaries.questionList);
   },
 
+  toggleUnknown: function (e) {
+    if (this.data.readOnly) return;
+    const index = Number(e.currentTarget.dataset.index);
+    const question = this.data.questionList[index];
+    if (!question || question.allowUnknown !== true) return;
+    this.updateQuestion(index, {
+      isUnknown: question.isUnknown !== true,
+      touched: true
+    });
+    this.syncCurrentQuestion(index);
+  },
+
   focusQuestion: function (e) {
     if (this.data.readOnly) {
       showShortToast(localeCopy.historicalReadOnlyTap);
@@ -684,6 +760,7 @@ Page({
   },
 
   onKeyboardTap: function (e) {
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return;
     let key = String(e.currentTarget.dataset.key || '');
     if (!key) return;
 
@@ -719,7 +796,7 @@ Page({
 
     this.flashKey(key);
     this._physicalBuffer = current;
-    this.updateQuestion(index, { score: current, touched: true });
+    this.updateQuestion(index, { score: current, isUnknown: false, touched: true });
   },
 
   onKeyboardBackspace: function () {
@@ -733,7 +810,7 @@ Page({
     }
     this.flashKey('backspace');
     this._physicalBuffer = current;
-    this.updateQuestion(index, { score: current, touched: true });
+    this.updateQuestion(index, { score: current, isUnknown: false, touched: true });
   },
 
   flashKey: function (key) {
@@ -778,12 +855,13 @@ Page({
     }
 
     this.flashKey(ch);
-    this.updateQuestion(index, { score: current, touched: true });
+    this.updateQuestion(index, { score: current, isUnknown: false, touched: true });
   },
 
   onPhysicalInput: function (e) {
     if (!this._physicalKeyboardEnabled) return;
     if (this.data.keyboardCollapsed) return;
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return;
 
     let newValue = e.detail.value || '';
     let oldValue = this._physicalBuffer || '';
@@ -828,6 +906,7 @@ Page({
   onPhysicalKeyDown: function (e) {
     if (!this._physicalKeyboardEnabled) return;
     if (this.data.keyboardCollapsed) return;
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return;
     this._keydownSupported = true;
 
     let detail = e.detail || {};
@@ -884,6 +963,7 @@ Page({
   onPhysicalConfirm: function () {
     if (!this._physicalKeyboardEnabled) return;
     if (this._keydownSupported) return;
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return;
     let idx = this.data.currentQuestionIndex;
     let total = this.data.questionList.length;
     if (idx >= total - 1) {
@@ -901,8 +981,21 @@ Page({
 
     let index = this.data.currentQuestionIndex;
     this._physicalBuffer = value;
-    this.updateQuestion(index, { score: value, touched: true });
+    this.updateQuestion(index, { score: value, isUnknown: false, touched: true });
     this.goToNext();
+  },
+
+  onDiscreteScoreTap: function (e) {
+    if (this.data.readOnly) {
+      showShortToast(localeCopy.historicalReadOnlyTap);
+      return;
+    }
+    const index = Number(e.currentTarget.dataset.index);
+    const value = String(e.currentTarget.dataset.value || '');
+    const question = this.data.questionList[index];
+    if (!Number.isInteger(index) || !question || !question.isDiscrete || !value) return;
+    this.updateQuestion(index, { score: value, isUnknown: false, touched: true });
+    this.syncCurrentQuestion(index);
   },
 
   goToPrevious: function () {
@@ -940,18 +1033,29 @@ Page({
         templateId: item.templateId,
         templateName: item.templateName,
         templateWeight: item.templateWeight,
+        templateUnknownRatioRules: item.templateUnknownRatioRules,
+        templateUnknownRatioRules: item.templateUnknownRatioRules,
         templateSortOrder: item.templateSortOrder,
         showTemplateHeader: item.showTemplateHeader,
         showTemplateFooter: item.showTemplateFooter,
         templateFooterScore: item.templateFooterScore,
         templateFooterMax: item.templateFooterMax,
+        templateFooterUnknownCount: item.templateFooterUnknownCount,
+        templateFooterUnknownEligibleCount: item.templateFooterUnknownEligibleCount,
+        templateFooterUnknownPercent: item.templateFooterUnknownPercent,
+        templateFooterUnknownRatioLimit: item.templateFooterUnknownRatioLimit,
         question: item.question,
+        questionWeight: item.questionWeight,
+        allowUnknown: item.allowUnknown,
         scoreLabel: item.scoreLabel,
         minValue: item.minValue,
         startValue: item.startValue,
         maxValue: item.maxValue,
         stepValue: item.stepValue,
+        scoreOptions: item.scoreOptions,
+        isDiscrete: item.isDiscrete,
         score: item.score,
+        isUnknown: item.isUnknown === true,
         quickScores: item.quickScores,
         errorText: validation.errorText,
         touched: true
@@ -964,13 +1068,35 @@ Page({
         continue;
       }
 
-      answers.push({ questionIndex: i + 1, score: Number(item.score) });
+      answers.push({
+        questionIndex: i + 1,
+        score: item.isUnknown === true ? 0 : Number(item.score),
+        isUnknown: item.isUnknown === true
+      });
     }
 
+    const summaries = computeSummaries(nextQuestions);
+    nextQuestions = summaries.questionList;
     this.setData({ questionList: nextQuestions });
 
     if (hasError) {
       return { ok: false, message: firstMessage || localeCopy.copy_62b75ea5c2, firstInvalidIndex: firstInvalidIndex };
+    }
+    for (const template of summaries.templateSummaries) {
+      const recordRule = (template.unknownRatioRules || []).find(rule => rule.scopeType === 'record');
+      if (!recordRule || template.unknownPercent <= Number(recordRule.maxPercent) + 1e-8) continue;
+      const firstUnknownIndex = nextQuestions.findIndex(item => item.templateId === template.templateId && item.isUnknown === true);
+      return {
+        ok: false,
+        message: scoringExtension.unknownRatio.fill.exceeded.record({
+          templateName: template.templateName,
+          unknownCount: template.unknownCount,
+          eligibleCount: template.unknownEligibleCount,
+          actualPercent: template.unknownPercent,
+          limitPercent: Number(recordRule.maxPercent)
+        }),
+        firstInvalidIndex: firstUnknownIndex
+      };
     }
     return { ok: true, answers: answers };
   },
@@ -1040,6 +1166,13 @@ Page({
             self._promptWorkContext(result.message);
             return;
           }
+          const unknownRatioText = result.status === 'unknown_ratio_exceeded'
+            ? unknownRatioExceededText(result)
+            : '';
+          if (unknownRatioText) {
+            self.setData({ submitting: false, submissionNotice: unknownRatioText });
+            return;
+          }
           wx.showToast({ title: result.message || localeCopy.copy_8831c65b75, icon: 'none' });
           self.setData({ submitting: false });
           return;
@@ -1085,6 +1218,7 @@ Page({
   },
 
   getKeyboardHeightRpx: function () {
+    if (this.data.currentQuestion && this.data.currentQuestion.isDiscrete) return 0;
     if (this.data.keyboardCollapsed) return 88;
     if (this.data.keyboardMode === 'numpad') return 594;
     // Quick mode: nav(80) + action(80) + rows + safe-area(34)

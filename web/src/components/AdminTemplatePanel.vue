@@ -16,12 +16,15 @@
           </div>
           <div v-if="expanded !== question.key" class="stack-tight">
             <button type="button" class="question-preview" :disabled="blocked || drag.state.active" @click="expanded = question.key">{{ question.question || ui.copy_bbaa4d5edb }}</button>
-            <div class="row row-wrap"><span v-for="field in numericFields" :key="field.key" class="chip chip-blue">{{ field.short }} {{ question[field.key] }}</span></div>
+            <div class="row row-wrap"><span class="chip chip-blue">{{ extension.unknownRatio.template.questionWeight }} {{ question.weight }}</span><span class="chip chip-sky">{{ question.allowUnknown ? extension.unknownRatio.template.allowUnknownEnabled : extension.unknownRatio.template.allowUnknownDisabled }}</span><span v-if="question.scoreOptions?.length" class="chip chip-blue">{{ extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) }}</span><template v-else><span v-for="field in rangeFields" :key="field.key" class="chip chip-blue">{{ field.short }} {{ question[field.key] }}</span><span class="chip chip-blue">{{ ui.copy_358c64db1a }} {{ question.stepValue }}</span></template></div>
           </div>
           <div v-else class="stack">
             <label class="field"><span class="field-label">{{ ui.copy_f7736be7ba }}</span><input v-model="question.question" class="field-input" :placeholder="ui.copy_3a1a234d95" :disabled="blocked" /></label>
             <label class="field"><span class="field-label">{{ ui.copy_354e8c46c3 }}</span><textarea v-model="question.scoreLabel" class="field-input" :placeholder="ui.copy_988fd3b654" :disabled="blocked" /></label>
-            <div class="question-numbers"><label v-for="field in numericFields" :key="field.key" class="field"><span class="field-label">{{ field.label }}</span><input v-model="question[field.key]" class="field-input" inputmode="decimal" :placeholder="field.placeholder" :disabled="blocked" /></label></div>
+            <div class="question-numbers"><label class="field"><span class="field-label">{{ extension.unknownRatio.template.questionWeight }}</span><input v-model="question.weight" class="field-input" inputmode="decimal" :placeholder="extension.unknownRatio.template.questionWeightPlaceholder" :disabled="blocked" /></label><label class="field switch-field"><span class="field-label">{{ extension.unknownRatio.template.allowUnknown }}</span><UiSwitch :checked="question.allowUnknown" :label="extension.unknownRatio.template.allowUnknown" :disabled="blocked" @change="question.allowUnknown = $event.target.checked" /></label></div>
+            <div v-if="question.scoreMode !== 'options'" class="question-numbers"><label v-for="field in rangeFields" :key="field.key" class="field"><span class="field-label">{{ field.label }}</span><input v-model="question[field.key]" class="field-input" inputmode="decimal" :placeholder="field.placeholder" :disabled="blocked" /></label></div>
+            <label class="field"><span class="field-label">{{ ui.copy_a9da08c33e }}</span><input :value="question.scoreInput" class="field-input" :class="{ 'field-error': question.scoreMode === 'invalid' }" type="text" :placeholder="extension.scoreOptions.template.placeholder" :disabled="blocked" @input="onScoreInput(question, $event.target.value)" /></label>
+            <span class="muted">{{ extension.scoreOptions.template.help }}</span>
           </div>
         </article>
       </div>
@@ -32,7 +35,7 @@
     <section class="card stack"><span class="section-title">{{ ui.copy_c0ad13da27 }}</span><p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p><div class="list"><article v-for="row in rows" :key="row.id" class="list-row question-card"><strong>{{ row.name }}</strong><span v-if="row.description" class="muted break-all">{{ row.description }}</span><span class="chip chip-blue">{{ ui.copy_5b54c6c107 }}{{ row.questionCount }}</span><div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" v-if="canCreateRecord" @click="act(row,'duplicate')">{{ ui.copy_fbf1856932 }}</button><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="act(row,'delete')">{{ ui.copy_acc985cabc }}</button></div></article></div></section>
     <GlassDialog v-if="sheets.length" :title="sourceName" @close="sheets=[]"><div class="stack"><button v-for="(sheet,index) in sheets" :key="index" type="button" class="selection-option-card" @click="chooseSheet(sheet)">{{ sheet.name }}</button></div></GlassDialog>
     <GlassDialog v-if="table" :title="ui.copy_0601453416" @close="table=null">
-      <div class="stack"><ScoringGuidance>{{ ui.copy_03cf7db777 }}</ScoringGuidance>
+      <div class="stack"><ScoringGuidance>{{ ui.copy_03cf7db777 }}</ScoringGuidance><ScoringGuidance>{{ extension.scoreOptions.template.importHelp }}</ScoringGuidance>
         <article v-for="(header,index) in table.headers" :key="index" class="list-row question-card mapping-row">
           <strong>{{ header }}</strong><span class="muted">{{ ui.copy_51996ace76 }} · {{ questionFields.find(field=>field.key === mapping[index])?.label || '—' }}</span>
           <button type="button" class="question-preview" :aria-label="ui.copy_84c222ed0d" @click="sample=sampleFor(index)">{{ ui.copy_7efbce059c }} · {{ sampleFor(index) || '—' }}</button>
@@ -61,13 +64,15 @@ import UiSwitch from './UiSwitch.vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import messages from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/templateBehavior.js';
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import fileCopy from '@/locales/zh-CN/shared/generated/utils/tableFile.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, requireSuccess, errorText } from '@/runtime/api.js';
 import { confirmAction, showToast } from '@/runtime/notify.js';
 import { session } from '@/runtime/session.js';
 import { useCopiedConfigurationEditor } from '@/runtime/copiedConfigurationEditor.js';
-import { emptyTemplateForm, questionForForm, questionPayload, questionFields, mapQuestionColumns, questionsFromTable } from '@/runtime/templateQuestions.js';
+import scoreOptionsTool from '@/shared/scoringScoreOptions.js';
+import { emptyTemplateForm, questionForForm, questionPayload, questionFields, mapQuestionColumns, questionsFromTable, applyQuestionScoreInput } from '@/runtime/templateQuestions.js';
 import { buildCsv, readTable, downloadTable } from '@/runtime/tableFiles.js';
 import { useQuestionDrag } from '@/runtime/questionDrag.js';
 const props = defineProps({ disabled: Boolean, state: { type: Object, required: true } });
@@ -78,11 +83,10 @@ const expanded = computed({get:()=>props.state.expanded,set:value=>{props.state.
 const sheets = ref([]), table = ref(null), mapping = ref({}), replaceMode = ref(true), importNotice = ref(''), sample = ref(null), exportOpen = ref(false), sourceName = ref('');
 const blocked = computed(() => props.disabled || loading.value || busy.value || !!loadNotice.value || props.state.resetAfterRead);
 const drag = useQuestionDrag(pane, questions, blocked, move);
-const numericFields = [
+const rangeFields = [
   {key:'minValue',label:ui.copy_14be892ef9,short:ui.copy_6c0ce64188,placeholder:ui.numericZeroPlaceholder},
   {key:'startValue',label:ui.copy_6cc2ee6bc8,short:ui.copy_237b08549b,placeholder:ui.numericZeroPlaceholder},
-  {key:'maxValue',label:ui.copy_ee368e39ca,short:ui.copy_97dcf751c6,placeholder:ui.numericTenPlaceholder},
-  {key:'stepValue',label:ui.copy_a9da08c33e,short:ui.copy_358c64db1a,placeholder:ui.numericHalfPlaceholder}
+  {key:'maxValue',label:ui.copy_ee368e39ca,short:ui.copy_97dcf751c6,placeholder:ui.numericTenPlaceholder}
 ];
 let generation = 0, disposed = false;
 const scope = () => [session.context?.organizationId,session.context?.contextId].join('|');
@@ -91,7 +95,13 @@ function reset() { Object.assign(form.value,emptyTemplateForm()); expanded.value
 async function add() { if(blocked.value)return; const question=questionForForm(); form.value.questions.push(question); expanded.value=question.key; await reveal(question.key); }
 function remove(index) { if(blocked.value)return; if(expanded.value === form.value.questions[index]?.key)expanded.value=null; form.value.questions.splice(index,1); }
 function move(from,to) { if(blocked.value || to<0 || to>=questions.value.length)return; const [question]=questions.value.splice(from,1); questions.value.splice(to,0,question); reveal(question.key); }
-async function edit(row) { if(blocked.value || !canUpdateRecord.value)return; Object.assign(form.value,{id:row.id,name:row.name,description:row.description||'',questions:row.questions.length ? row.questions.map(questionForForm) : [questionForForm()]}); expanded.value=null; actionNotice.value=''; await nextTick(); editor.value?.scrollIntoView({block:'start'}); }
+function onScoreInput(question,value) { applyQuestionScoreInput(question,value); }
+async function edit(row) {
+  if(blocked.value || !canUpdateRecord.value)return;
+  Object.assign(form.value,{id:row.id,name:row.name,description:row.description||'',
+    questions:row.questions.length ? row.questions.map(questionForForm) : [questionForForm()]});
+  expanded.value=null; actionNotice.value=''; await nextTick(); editor.value?.scrollIntoView({block:'start'});
+}
 async function load() {
   const request=++generation,expected=scope(); const current=()=>!disposed && request===generation && expected===scope(); loading.value=true;
   try { const result=requireSuccess(await callApi('listScoreTemplates',{})); if(!current())return false;
@@ -103,11 +113,22 @@ async function save() {
   if(blocked.value || drag.state.active || !canWriteRecord.value)return;
   if(!form.value.name.trim()){actionNotice.value=messages.copy_9a51765619;return;}
   if(!questions.value.length){actionNotice.value=messages.copy_d976fb44d6;return;}
-  const payload=questions.value.map(questionPayload);
-  for(let index=0;index<payload.length;index++){
-    const q=payload[index]; let error=!q.question ? messages.copy_e6653bb300 : !q.maxValue || !Number.isFinite(Number(q.maxValue)) || Number(q.maxValue)<=0 ? messages.copy_17bbfdd98a : !q.minValue || !Number.isFinite(Number(q.minValue)) || Number(q.minValue)>=Number(q.maxValue) ? messages.copy_232398a03b : !q.stepValue || !Number.isFinite(Number(q.stepValue)) || Number(q.stepValue)<=0 ? messages.copy_5746413c3a : '';
+  for(let index=0;index<questions.value.length;index++){
+    const question=questions.value[index];
+    const parsed=applyQuestionScoreInput(question,question.scoreInput ?? question.stepValue);
+    const q=questionPayload(question);
+    let error='';
+    if(!q.question)error=messages.copy_e6653bb300;
+    else if(!Number.isFinite(Number(q.weight)) || Number(q.weight)<=0)error=extension.unknownRatio.template.questionWeightInvalid;
+    else if(!parsed.ok)error=extension.scoreOptions.template.invalid;
+    else if(parsed.mode === 'continuous'){
+      if(!q.maxValue || !Number.isFinite(Number(q.maxValue)) || Number(q.maxValue)<=0)error=messages.copy_17bbfdd98a;
+      else if(!q.minValue || !Number.isFinite(Number(q.minValue)) || Number(q.minValue)>=Number(q.maxValue))error=messages.copy_232398a03b;
+      else if(!q.stepValue || !Number.isFinite(Number(q.stepValue)) || Number(q.stepValue)<=0)error=messages.copy_5746413c3a;
+    }
     if(error){expanded.value=questions.value[index].key;actionNotice.value=messages.copy_93c50c01c0+(index+1)+messages.copy_266a08601e+error;await reveal(expanded.value);return;}
   }
+  const payload=questions.value.map(questionPayload);
   const expected=scope();busy.value=true;actionNotice.value='';
   try{requireSuccess(await callApi('saveScoreTemplate',{id:form.value.id,name:form.value.name.trim(),description:form.value.description,questions:payload}));if(disposed || expected!==scope())return;props.state.resetAfterRead=true;await load();if(!disposed && expected===scope())showToast(messages.copy_743b13ea1b);}
   catch(error){if(!disposed && expected===scope())actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(!disposed && expected===scope())busy.value=false;}
@@ -133,10 +154,17 @@ function confirmImport(){
   form.value.questions=replaceMode.value?imported:form.value.questions.concat(imported);expanded.value=null;table.value=null;showToast(messages.copy_4c8603086a+imported.length+messages.copy_9ff661a507);
 }
 function startExport(){if(!blocked.value){actionNotice.value='';exportOpen.value=true;}}
-async function exportFile(extension){
-  if(blocked.value)return;const expected=scope(),payload=questions.value.map(questionPayload);busy.value=true;
-  try{const content=extension==='csv'?buildCsv(questionFields,payload):requireSuccess(await callApi('buildTableFile',{headers:questionFields.map(({key,label})=>({key,label})),rows:payload,sheetName:messages.copy_fac1711a09})).fileBase64;
-    if(disposed || expected!==scope())return;if(!content)throw new Error();downloadTable(content,messages.copy_44db0286b0,extension);exportOpen.value=false;
+async function exportFile(fileType){
+  if(blocked.value)return;
+  const expected=scope();
+  const payload=questions.value.map(question => ({
+    ...questionPayload(question),
+    allowUnknown: question.allowUnknown ? extension.unknownRatio.template.csvYes : extension.unknownRatio.template.csvNo,
+    stepValue: question.scoreMode === 'invalid' ? question.scoreInput : scoreOptionsTool.formatScoreInput(question)
+  }));
+  busy.value=true;
+  try{const content=fileType==='csv'?buildCsv(questionFields,payload):requireSuccess(await callApi('buildTableFile',{headers:questionFields.map(({key,label})=>({key,label})),rows:payload,sheetName:messages.copy_fac1711a09})).fileBase64;
+    if(disposed || expected!==scope())return;if(!content)throw new Error();downloadTable(content,messages.copy_44db0286b0,fileType);exportOpen.value=false;
   }catch(error){if(!disposed && expected===scope())actionNotice.value=error.status ? errorText(error,messages.copy_2b61466286) : messages.copy_2b61466286;}finally{if(!disposed && expected===scope())busy.value=false;}
 }
 useCopiedConfigurationEditor({ kind: () => 'scoring.templates', rows, blocked: () => blocked.value || !canUpdateRecord.value,
@@ -153,6 +181,7 @@ watch(scope,load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation
 .drag-handle { touch-action:none;flex:none; }
 .question-preview { background:transparent;border:0;padding:0;text-align:left;color:var(--ui-text);font:inherit;line-height:var(--ui-leading-body);cursor:pointer;overflow-wrap:anywhere; }
 .question-numbers,.template-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-inline-gap); }
+.switch-field { align-content:start; }
 .question-dragging { opacity:var(--ui-disabled-opacity); }
 .question-target { border-color:var(--ui-blue-700); }
 .question-ghost { position:fixed;z-index:var(--ui-template-drag-layer);pointer-events:none;box-sizing:border-box; }

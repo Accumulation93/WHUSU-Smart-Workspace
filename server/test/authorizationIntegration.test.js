@@ -865,26 +865,41 @@ async function run() {
     await admin.query("UPDATE auth_sessions SET context_type='assignment',context_subject_id='assignment',role='user' WHERE id='session'");
     purposeUserFixture = true;
     const templateBody = { name: '授权评分模板', description: '普通岗位维护', questions: [
-      { question: '工作完成情况', minValue: 0, startValue: 60, maxValue: 100, stepValue: 1, scoreLabel: '分' }
+      { question: '工作完成情况', minValue: 0, startValue: 60, maxValue: 100, stepValue: 1, scoreLabel: '分', scoreOptions: [] },
+      { question: '工作质量', minValue: 0, startValue: 0, maxValue: 8, stepValue: 1, scoreLabel: '', scoreOptions: [0, 2, 3, 5, 8] }
     ] };
     const templateSaved = await (await post('saveScoreTemplate', templateBody)).json();
     assert.equal(templateSaved.status, 'success', JSON.stringify(templateSaved));
     assert.deepEqual((await (await post('listScoreTemplates', {})).json()).list, []);
     assert.equal((await post('duplicateScoreTemplate', { id: templateSaved.id })).status, 403);
     const editedTemplate = { ...templateBody, id: templateSaved.id, name: '修改后的评分模板',
-      questions: [{ ...templateBody.questions[0], startValue: 30, maxValue: 50 }] };
+      questions: [{ ...templateBody.questions[0], startValue: 30, maxValue: 50 }, templateBody.questions[1]] };
     assert.equal((await (await post('saveScoreTemplate', editedTemplate)).json()).status, 'success');
     const readTemplate = async id => {
       const [[template]] = await admin.query('SELECT name,description FROM score_question_templates WHERE id=? AND org_id=?', [id, 'org']);
-      const [questions] = await admin.query('SELECT question,start_value,max_value FROM score_questions WHERE template_id=? ORDER BY sort_order', [id]);
+      const [questions] = await admin.query('SELECT question,start_value,max_value,score_options_json FROM score_questions WHERE template_id=? ORDER BY sort_order', [id]);
       return { template, questions };
     };
     const storedTemplate = await readTemplate(templateSaved.id);
     assert.equal(storedTemplate.template.name, editedTemplate.name);
     assert.equal(Number(storedTemplate.questions[0].start_value), 30);
     assert.equal(Number(storedTemplate.questions[0].max_value), 50);
-    assert.equal((await (await post('saveScoreTemplate', { ...editedTemplate, questions: [editedTemplate.questions[0], { question: '非法后续题目', minValue: 20, maxValue: 10 }] })).json()).status, 'invalid_params');
+    assert.equal(Number(storedTemplate.questions[1].max_value), 8);
+    const storedDiscrete = typeof storedTemplate.questions[1].score_options_json === 'string'
+      ? JSON.parse(storedTemplate.questions[1].score_options_json) : storedTemplate.questions[1].score_options_json;
+    assert.deepEqual(storedDiscrete, [0, 2, 3, 5, 8]);
+    assert.equal((await (await post('saveScoreTemplate', { ...editedTemplate, questions: [editedTemplate.questions[0], editedTemplate.questions[1], { question: '非法后续题目', minValue: 20, maxValue: 10 }] })).json()).status, 'invalid_params');
     assert.deepEqual(await readTemplate(templateSaved.id), storedTemplate);
+    assert.equal((await (await post('saveScoreTemplate', { ...editedTemplate,
+      questions: [{ ...editedTemplate.questions[1], scoreOptions: [0, 0, 2] }] })).json()).status, 'invalid_params');
+    assert.deepEqual(await readTemplate(templateSaved.id), storedTemplate, '重复可选分数不能让模板部分更新');
+    const legacyQuestionPayload = { ...editedTemplate, questions: editedTemplate.questions.map(question => {
+      const copy = { ...question };
+      delete copy.scoreOptions;
+      return copy;
+    }) };
+    assert.equal((await (await post('saveScoreTemplate', legacyQuestionPayload)).json()).status, 'success');
+    assert.deepEqual(await readTemplate(templateSaved.id), storedTemplate, '旧客户端未提交可选分数时应保留离散设置');
     purposeUserFixture = false;
     await admin.query("UPDATE auth_sessions SET context_type='admin',context_subject_id='grant',role='admin' WHERE id='session'");
     const templateReadRule = await model.saveRule({ name: '只看指定评分模板',
@@ -905,6 +920,7 @@ async function run() {
     assert.equal(authorizedTemplates.status, 'success');
     assert.deepEqual(authorizedTemplates.list.map(item => item.id), [templateSaved.id]);
     assert.equal(authorizedTemplates.list[0].questions[0].maxValue, 50);
+    assert.deepEqual(authorizedTemplates.list[0].questions[1].scoreOptions, [0, 2, 3, 5, 8]);
     purposeUserFixture = false;
     await admin.query("UPDATE auth_sessions SET context_type='admin',context_subject_id='grant',role='admin' WHERE id='session'");
     const hiddenQuestions = await model.saveRule({ name: '不可读取题目', policy: { ...blank, effect: 'deny',

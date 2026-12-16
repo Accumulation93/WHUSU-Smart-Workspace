@@ -12,6 +12,8 @@ module.exports = async function({pool,post,reference}) {
   let activity=(await read()).list.find(row=>row.id===saved.id);
   assert.deepEqual(activity.visibility,base.visibility);
   assert.equal(activity.locationPolicy.coordinateType,'gcj02');
+  assert.equal(activity.locationPolicy.name,base.locationPolicy.name);
+  assert.equal(activity.locationPolicy.address,base.locationPolicy.address);
   assert((await post('listAccessibleScoreActivities')).list.some(row=>row.id===saved.id));
   const candidates=await post('getScoreActivityCandidates',{activityId:saved.id});
   assert.equal(candidates.status,'success');
@@ -32,7 +34,13 @@ module.exports = async function({pool,post,reference}) {
   await assert.rejects(natures.remove({id:'visibility-unused',version:1},reference.organizationId,async()=>{}),{code:'assignment_nature_in_use'});
   assert.equal((await post('saveScoreActivity',{...form,visibility:{mode:'specified',assignmentIds:[]},locationPolicy:{enabled:true,latitude:30,longitude:114,radiusMeters:300}})).status,'success');
   activity=(await read()).list.find(row=>row.id===saved.id);
-  assert.deepEqual(activity.visibility,base.visibility);assert.equal(activity.locationPolicy.name,'Place');assert.equal(activity.locationPolicy.coordinateType,'gcj02');
+  assert.deepEqual(activity.visibility,base.visibility);assert.equal(activity.locationPolicy.name,'Place');assert.equal(activity.locationPolicy.address,'Address');assert.equal(activity.locationPolicy.coordinateType,'gcj02');
+  const addressOnly={...base.locationPolicy,latitude:31,longitude:115,name:'',address:'Only address'};
+  assert.equal((await post('saveScoreActivity',{...form,locationPolicy:addressOnly})).status,'success');
+  activity=(await read()).list.find(row=>row.id===saved.id);
+  assert.equal(activity.locationPolicy.name,'');
+  assert.equal(activity.locationPolicy.address,'Only address');
+  assert.equal(activity.locationPolicy.latitude,31);
   assert.equal((await post('saveScoreActivity',{...form,visibility:{mode:'specified',assignmentIds:[],conditionGroups:[]}})).status,'success');
   assert(!(await post('listAccessibleScoreActivities')).list.some(row=>row.id===saved.id));
   assert.equal((await post('saveScoreActivity',{...form,visibility:{mode:'specified',assignmentIds:[],conditionGroups:[{departmentIds:['rule-other-department']}]}})).status,'success');

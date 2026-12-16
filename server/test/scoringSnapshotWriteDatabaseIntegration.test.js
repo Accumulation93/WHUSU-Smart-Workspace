@@ -65,12 +65,15 @@ async function main() {
         + '\n({ buildTemplateConfigSignature, buildCalculationContextSnapshot })',
       { safeString: helpers.safeString, toNumber: helpers.toNumber, crypto, participantService: participants, targets,
         natureCondition: require('../src/modules/scoring/utils/natureCondition'),
+        scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
+        SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION: 6,
         canonicalizeCalculationSnapshot: require('../src/modules/scoring/utils/calculationSnapshotSchema').canonicalizeCalculationSnapshot }
     );
     const clause = { id: 'score-clause', scopeType: 'all_people', requireAllComplete: false,
       templateConfigs: [{ templateId: 'template', weight: 1, sortOrder: 1 }] };
     const templates = new Map([['template', { name: '测试模板', questions: [
-      { id: 'question', question: '测试题目', min_value: 0, max_value: 100, start_value: 0, step_value: 1 }
+      { id: 'question', question: '测试题目', min_value: 0, max_value: 8, start_value: 0, step_value: 1,
+        score_options_json: JSON.stringify([0, 2, 3, 5, 8]) }
     ] }]]);
     const templateSignature = snapshotBuilders.buildTemplateConfigSignature(clause.templateConfigs, templates);
     const calculation = snapshotBuilders.buildCalculationContextSnapshot({
@@ -105,12 +108,17 @@ async function main() {
       require: name => require(path.join(__dirname, '../src/modules/scoring/routes', name)),
       withTransaction: pool.withTransaction, generateId: helpers.generateId, safeString: helpers.safeString,
       unifiedIdentityModel: identity, participantService: participants,
+      toNumber: helpers.toNumber,
+      scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
+      scorer: { departmentId: 'department', identityId: 'identity' },
+      questionBundle: calculation.templates[0].questions,
+      enforceAggregateUnknownRatios: async () => null,
       orgId: 'org', activityId: 'activity', scorerRecord: scorer, targetRecord: target,
       scorerSubjectKey: 'assignment:assignment-scorer', targetSubjectKey: 'assignment:assignment-target',
       clientRequestId: '', actorResult: { actor: { contextId: 'context-scorer' } },
       rule: { id: 'rule' }, templateConfigSignature: templateSignature, nowUtc: '2026-10-30 00:00:00',
       calculationContextSnapshot: calculation,
-      normalizedAnswers: [{ questionIndex: 1, score: 80 }], localeCopy: { scoreRevisionConflict: '重新载入' }
+      normalizedAnswers: [{ questionIndex: 1, score: 3 }], localeCopy: { scoreRevisionConflict: '重新载入' }
     };
     const execute = context => vm.runInNewContext('(async () => { let resultRecordId; let duplicateResponse; let concurrentSubmissionResponse;\n'
       + transaction + '\nreturn {resultRecordId, concurrentSubmissionResponse}; })()', context);
@@ -125,11 +133,12 @@ async function main() {
     const before = await read();
     assert.deepEqual(before.record.scorer_context_snapshot, before.record.calculation_context_snapshot.scorer.context);
     assert.deepEqual(before.record.target_context_snapshot, before.record.calculation_context_snapshot.target.context);
-    assert.equal(Number(before.answers[0].score), 80);
-    assert.equal(before.record.calculation_context_snapshot.version, 2);
-    assert.match(before.record.calculation_context_snapshot.calculationPolicySignature, /^v2:/);
+    assert.equal(Number(before.answers[0].score), 3);
+    assert.equal(before.record.calculation_context_snapshot.version, 6);
+    assert.match(before.record.calculation_context_snapshot.calculationPolicySignature, /^v6:/);
+    assert.deepEqual(before.record.calculation_context_snapshot.templates[0].questions[0].scoreOptions, [0, 2, 3, 5, 8]);
     await root.query("UPDATE departments SET name='改名后的部门' WHERE id='department'");
-    const second = await execute({ ...base, normalizedAnswers: [{ questionIndex: 1, score: 20 }],
+    const second = await execute({ ...base, normalizedAnswers: [{ questionIndex: 1, score: 2 }],
       calculationContextSnapshot: { version: 2, scorer: { context: { assignmentLabel: '新的岗位依据' } } } });
     assert.equal(second.concurrentSubmissionResponse.status, 'score_revision_conflict');
     assert.deepEqual(await read(), before, '竞态请求不能覆盖岗位、计算依据、时间、版本或答案');
@@ -152,7 +161,7 @@ async function main() {
     assert.equal(saved.designated_by_context_snapshot.organizationName, '测试组织');
     assert.equal(saved.designated_by_context_snapshot.adminGrantId, 'grant');
     assert.deepEqual(saved.target_context_snapshot, targetSnapshot);
-    console.log('真实隔离 MySQL：评分首次写入回读、首次提交竞态不覆盖、管理身份指定保存回读共3组通过（非HTTP）');
+    console.log('真实隔离 MySQL：评分首次写入回读与 v6 离散选项快照、首次提交竞态不覆盖、管理身份指定保存回读共3组通过（非HTTP）');
   } finally {
     if (pool) await pool.end();
     await root.query('DROP DATABASE IF EXISTS ??', [database]);

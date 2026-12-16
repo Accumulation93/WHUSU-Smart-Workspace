@@ -17,7 +17,8 @@ async function main() {
   assert.equal(highMetadata.height, 1024);
   assert.notEqual(high, results[0], '高清工作区不能复用目录缩略图缓存');
   const webp = await stampPreview('org-a', 'stamp-a', data, 2048, 'webp');
-  assert(webp.startsWith('data:image/webp;base64,'));
+  assert(webp.startsWith('data:image/png;base64,'));
+  assert.equal(webp, high, '旧 WebP 请求使用实际 PNG 缓存，不能重新下发 WebP');
   assert.deepEqual(await sharp(Buffer.from(webp.split(',')[1], 'base64')).raw().toBuffer(), await sharp(Buffer.from(high.split(',')[1], 'base64')).raw().toBuffer(), '无损传输必须保留像素和透明度');
 
   const pixels = await sharp(preview).raw().toBuffer();

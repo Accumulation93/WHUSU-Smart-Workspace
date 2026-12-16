@@ -1,73 +1,73 @@
 'use strict';
 
 const pool = require('../../config/db');
-const { createAuthorizationSession, trackAuthorizationBoundaries } = require('../services/authorizationSession');
+const { safeString } = require('../../utils/helpers');
+const { createAuthorizationSession, createActorAuthorizationSession, trackAuthorizationBoundaries } = require('../services/authorizationSession');
 const { authorizationError } = require('../services/authorizationError');
 const { assignmentPredicate } = require('./identityNatureEligibility');
+const { superAssignmentId } = require('../services/authorizationIdentityModel');
 
 const READ_CAPABILITIES = ['hr.people.read', 'hr.profileReview.read'];
 const WRITE_CAPABILITIES = ['hr.people.update', 'hr.profileReview.approve'];
 
 // 每个候选行是一条真实岗位；范围条件不能跨岗位拼接，返回前再按人合并。
-async function directory(reference, options = {}) {
-  const run = async connection => {
-    const session = await createAuthorizationSession(connection, reference, { lock: true, profileFields: true });
-    if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
-    const [[currentSession]] = await connection.query('SELECT role FROM auth_sessions WHERE id=? AND account_id=? AND context_id=? AND organization_id=?',
-      [reference.sessionId, reference.accountId, reference.contextId, reference.organizationId]);
-    const capabilities = options.capabilities || READ_CAPABILITIES;
-    if (capabilities.some(key => !READ_CAPABILITIES.concat(WRITE_CAPABILITIES, ['hr.people.export', 'hr.people.delete']).includes(key))) throw authorizationError('authorization_forbidden');
-    const resourceType = capability => capability.slice(0, capability.lastIndexOf('.'));
-    const scopes = capabilities.map(capability => session.queryScope({ resourceType: resourceType(capability),
-      organization: 'c.org_id', id: 'c.id', ownerPersonId: 'c.person_id', assignmentValid: 'c.assignment_valid',
-      assignmentConfigured: 'c.assignment_configured',
-      dimensions: { natureId: 'c.assignment_kind', departmentId: 'c.assignment_department_id',
-        identityCategoryId: 'c.assignment_identity_id', workGroupId: 'c.assignment_work_group_id' } }, capability));
-    const [rows] = await connection.query(`WITH c AS (
-      SELECT h.*, m.id AS membership_id, m.person_id, m.status AS membership_status,
-        m.created_at AS joined_at, CASE WHEN m.status='left' THEN m.updated_at ELSE NULL END AS left_at,
-        a.id AS assignment_id, a.assignment_kind, a.department_id AS assignment_department_id,
-        a.identity_id AS assignment_identity_id, a.work_group_id AS assignment_work_group_id,
-        d.name AS assignment_department_name, i.name AS assignment_identity_name,
-        w.name AS assignment_work_group_name, n.name AS assignment_nature_name,
-        CASE WHEN ${assignmentPredicate('a')} THEN 1 ELSE 0 END AS assignment_configured,
-        CASE WHEN a.id IS NOT NULL AND m.status='active' AND a.status='active'
-          AND d.id IS NOT NULL AND i.id IS NOT NULL AND n.id IS NOT NULL
-          AND (a.work_group_id IS NULL OR a.work_group_id='' OR w.id IS NOT NULL) THEN 1 ELSE 0 END AS assignment_valid
-      FROM hr_info h JOIN organization_memberships m ON m.legacy_hr_id=h.id AND m.org_id=h.org_id
-      LEFT JOIN membership_assignments a ON a.membership_id=m.id AND a.org_id=m.org_id
-        AND ((m.status='active' AND a.status='active') OR (m.status='left' AND a.status='revoked'
-          AND a.revoked_by_departure_id=m.departure_batch_id))
-      LEFT JOIN departments d ON d.id=a.department_id AND d.org_id=a.org_id
-      LEFT JOIN identities i ON i.id=a.identity_id AND i.org_id=a.org_id
-      LEFT JOIN work_groups w ON w.id=a.work_group_id AND w.org_id=a.org_id AND w.department_id=a.department_id
-      LEFT JOIN assignment_natures n ON n.id=a.assignment_kind COLLATE utf8mb4_unicode_ci
-        AND n.org_id=a.org_id COLLATE utf8mb4_unicode_ci
-      WHERE h.org_id=? AND m.status IN ('active','left') ${options.hrId ? 'AND h.id=?' : ''}
-    ) SELECT c.* FROM c WHERE (${scopes.map(scope => '(' + scope.sql + ')').join(' OR ')}) ORDER BY c.name,c.id,c.assignment_id`,
-    [reference.organizationId, ...(options.hrId ? [options.hrId] : []), ...scopes.flatMap(scope => scope.params)]);
+async function directoryForSession(connection, session, organizationId, options = {}, admin = false) {
+  if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
+  const capabilities = options.capabilities || READ_CAPABILITIES;
+  if (capabilities.some(key => !READ_CAPABILITIES.concat(WRITE_CAPABILITIES, ['hr.people.export', 'hr.people.delete']).includes(key))) throw authorizationError('authorization_forbidden');
+  const resourceType = capability => capability.slice(0, capability.lastIndexOf('.'));
+  const scopes = capabilities.map(capability => session.queryScope({ resourceType: resourceType(capability),
+    organization: 'c.org_id', id: 'c.id', ownerPersonId: 'c.person_id', assignmentValid: 'c.assignment_valid',
+    assignmentConfigured: 'c.assignment_configured',
+    dimensions: { natureId: 'c.assignment_kind', departmentId: 'c.assignment_department_id',
+      identityCategoryId: 'c.assignment_identity_id', workGroupId: 'c.assignment_work_group_id' } }, capability));
+  const [rows] = await connection.query(`WITH c AS (
+    SELECT h.*, m.id AS membership_id, m.person_id, m.status AS membership_status,
+      m.created_at AS joined_at, CASE WHEN m.status='left' THEN m.updated_at ELSE NULL END AS left_at,
+      a.id AS assignment_id, a.assignment_kind, a.department_id AS assignment_department_id,
+      a.identity_id AS assignment_identity_id, a.work_group_id AS assignment_work_group_id,
+      d.name AS assignment_department_name, i.name AS assignment_identity_name,
+      w.name AS assignment_work_group_name, n.name AS assignment_nature_name,
+      CASE WHEN ${assignmentPredicate('a')} THEN 1 ELSE 0 END AS assignment_configured,
+      CASE WHEN a.id IS NOT NULL AND m.status='active' AND a.status='active'
+        AND d.id IS NOT NULL AND i.id IS NOT NULL AND n.id IS NOT NULL
+        AND (a.work_group_id IS NULL OR a.work_group_id='' OR w.id IS NOT NULL) THEN 1 ELSE 0 END AS assignment_valid
+    FROM hr_info h JOIN organization_memberships m ON m.legacy_hr_id=h.id AND m.org_id=h.org_id
+    LEFT JOIN membership_assignments a ON a.membership_id=m.id AND a.org_id=m.org_id
+      AND ((m.status='active' AND a.status='active') OR (m.status='left' AND a.status='revoked'
+        AND a.revoked_by_departure_id=m.departure_batch_id))
+    LEFT JOIN departments d ON d.id=a.department_id AND d.org_id=a.org_id
+    LEFT JOIN identities i ON i.id=a.identity_id AND i.org_id=a.org_id
+    LEFT JOIN work_groups w ON w.id=a.work_group_id AND w.org_id=a.org_id AND w.department_id=a.department_id
+    LEFT JOIN assignment_natures n ON n.id=a.assignment_kind COLLATE utf8mb4_unicode_ci
+      AND n.org_id=a.org_id COLLATE utf8mb4_unicode_ci
+    WHERE h.org_id=? AND m.status IN ('active','left')
+      ${options.hrId ? 'AND h.id=?' : ''} ${options.personId ? 'AND m.person_id=?' : ''}
+  ) SELECT c.* FROM c WHERE (${scopes.map(scope => '(' + scope.sql + ')').join(' OR ')}) ORDER BY c.name,c.id,c.assignment_id`,
+  [organizationId, ...(options.hrId ? [options.hrId] : []), ...(options.personId ? [options.personId] : []),
+    ...scopes.flatMap(scope => scope.params)]);
     const members = new Map();
     for (const row of rows) {
-      const assignment = row.assignment_id ? { id: row.assignment_id, organizationId: reference.organizationId,
+      const assignment = row.assignment_id ? { id: row.assignment_id, organizationId,
         personId: row.person_id, active: row.assignment_valid === 1, natureId: row.assignment_kind,
         configurationStatus: row.assignment_configured === 1 ? 'ready' : 'pending',
         departmentId: row.assignment_department_id, identityCategoryId: row.assignment_identity_id,
         workGroupId: row.assignment_work_group_id || null } : null;
       const decisions = capabilities.map(capability => session.check({ capability,
-        resource: { id: row.id, type: resourceType(capability), organizationId: reference.organizationId,
+        resource: { id: row.id, type: resourceType(capability), organizationId,
           ownerPersonId: row.person_id, assignment }, requestedFields: options.requestedFields || [], businessAllowed: true }));
       const allowed = decisions.filter(decision => decision.allowed);
       if (!allowed.length) continue;
       let member = members.get(row.id);
       if (!member) {
         member = { row, fields: new Set(), writableFields: new Set(), reviewFields: new Set(), reviewGrants: [], assignments: [],
-          revision: session.revision, admin: currentSession?.role === 'admin' };
+          revision: session.revision, admin };
         members.set(row.id, member);
       }
       for (const decision of allowed) decision.fields.forEach(field => member.fields.add(field));
       for (const [capability, destination] of [['hr.people.update', member.writableFields], ['hr.profileReview.approve', member.reviewFields]]) {
         const action = session.check({ capability, resource: { id: row.id, type: resourceType(capability),
-          organizationId: reference.organizationId, ownerPersonId: row.person_id, assignment }, businessAllowed: true });
+          organizationId, ownerPersonId: row.person_id, assignment }, businessAllowed: true });
         if (action.allowed) action.fields.forEach(field => destination.add(field));
         if (action.allowed && capability === 'hr.profileReview.approve') member.reviewGrants.push(new Set(action.fields));
       }
@@ -81,7 +81,15 @@ async function directory(reference, options = {}) {
           assignmentLabel: [row.assignment_identity_name, row.assignment_department_name, row.assignment_work_group_name].filter(Boolean).join(' · ') });
       }
     }
-    return { members, revision: session.revision };
+  return { members, revision: session.revision };
+}
+
+async function directory(reference, options = {}) {
+  const run = async connection => {
+    const session = await createAuthorizationSession(connection, reference, { lock: true, profileFields: true });
+    const [[currentSession]] = await connection.query('SELECT role FROM auth_sessions WHERE id=? AND account_id=? AND context_id=? AND organization_id=?',
+      [reference.sessionId, reference.accountId, reference.contextId, reference.organizationId]);
+    return directoryForSession(connection, session, reference.organizationId, options, currentSession?.role === 'admin');
   };
   return options.connection ? run(options.connection) : pool.withTransaction(run);
 }
@@ -329,50 +337,249 @@ async function governanceDirectory(reference, requestedOrganizationId) {
   });
 }
 
+async function managementActorContexts(connection, reference, currentSession) {
+  const current = currentSession.actor;
+  if (!current) return [];
+  if (!currentSession.unifiedIdentity) {
+    return [{ organizationId: reference.organizationId, actor: current, session: currentSession }];
+  }
+  if (current.isSuper) {
+    const [organizations] = await connection.query('SELECT id FROM organizations ORDER BY created_at DESC, name ASC');
+    return Promise.all(organizations.map(async organization => {
+      const organizationId = safeString(organization.id);
+      const actor = { ...current, organizationId,
+        assignment: { id: superAssignmentId(current.adminGrantId, organizationId), organizationId,
+          personId: current.personId, active: true, systemRole: 'super_admin' } };
+      return { organizationId, actor,
+        session: await createActorAuthorizationSession(connection, actor, { profileFields: true }) };
+    }));
+  }
+  const contexts = await require('./unifiedIdentity').listContexts(reference.accountId, connection);
+  const assignmentIds = contexts.filter(item => item.identityType === 'assignment' && item.assignmentId)
+    .map(item => item.assignmentId);
+  const grantsByAssignment = new Map();
+  if (assignmentIds.length) {
+    const [linked] = await connection.query(`SELECT l.assignment_id, l.admin_grant_id
+      FROM authorization_identity_assignment_links l
+      JOIN membership_assignments a ON a.id=l.assignment_id AND a.org_id=l.org_id AND a.status='active'
+      JOIN organization_memberships m ON m.id=a.membership_id AND m.org_id=a.org_id AND m.status='active'
+      JOIN admin_grants g ON g.id=l.admin_grant_id AND g.org_id=l.org_id AND g.person_id=m.person_id
+        AND g.admin_level='admin' AND g.status='active'
+      WHERE m.person_id=? AND l.assignment_id IN (?)`, [current.personId, assignmentIds]);
+    for (const row of linked) {
+      const key = safeString(row.assignment_id);
+      const ids = grantsByAssignment.get(key) || [];
+      ids.push(safeString(row.admin_grant_id));
+      grantsByAssignment.set(key, ids);
+    }
+  }
+  return Promise.all(contexts.filter(item => item.identityType === 'assignment' && item.assignmentId
+    && item.role === 'user').map(async context => {
+    const organizationId = safeString(context.organizationId);
+    const actor = {
+      accountId: current.accountId, personId: current.personId, sessionId: current.sessionId,
+      contextId: safeString(context.contextId), organizationId, role: 'user', active: true,
+      assignment: { id: safeString(context.assignmentId), organizationId, personId: current.personId,
+        active: true, natureId: safeString(context.assignmentNature),
+        departmentId: safeString(context.departmentId), identityCategoryId: safeString(context.identityCategoryId),
+        workGroupId: safeString(context.workGroupId) || null, assignmentConfigured: true },
+      adminGrantId: null, isSuper: false, unifiedAuthorization: true,
+      legacyAdminGrantIds: grantsByAssignment.get(safeString(context.assignmentId)) || []
+    };
+    return { organizationId, actor,
+      session: await createActorAuthorizationSession(connection, actor, { profileFields: true }) };
+  }));
+}
+
+function mergeMemberAccess(target, source) {
+  if (!target) {
+    return { ...source, fields: new Set(source.fields), writableFields: new Set(source.writableFields),
+      reviewFields: new Set(source.reviewFields), reviewGrants: source.reviewGrants.map(fields => new Set(fields)),
+      assignments: source.assignments.map(item => ({ ...item })), admin: source.admin };
+  }
+  source.fields.forEach(field => target.fields.add(field));
+  source.writableFields.forEach(field => target.writableFields.add(field));
+  source.reviewFields.forEach(field => target.reviewFields.add(field));
+  source.reviewGrants.forEach(fields => target.reviewGrants.push(new Set(fields)));
+  const assignmentMap = new Map(target.assignments.map(item => [item.assignmentId, item]));
+  source.assignments.forEach(item => {
+    if (!assignmentMap.has(item.assignmentId)) assignmentMap.set(item.assignmentId, { ...item });
+  });
+  target.assignments = [...assignmentMap.values()];
+  target.admin = target.admin || source.admin;
+  return target;
+}
+
+function publicDictionariesByOrganization(dictionaries) {
+  const result = new Map();
+  for (const [kind, rows] of Object.entries(dictionaries)) {
+    for (const row of rows) {
+      const organizationId = safeString(row.org_id);
+      if (!organizationId) continue;
+      const current = result.get(organizationId) || {
+        departments: [], identities: [], workGroups: [], assignmentNatures: []
+      };
+      current[kind].push({ id: safeString(row.id), name: safeString(row.name),
+        ...(kind === 'workGroups' ? { departmentId: safeString(row.department_id) } : {}) });
+      result.set(organizationId, current);
+    }
+  }
+  return result;
+}
+
+function mergeAssignmentDecision(assignment, member, organizationId, sessions) {
+  const active = member.row.membership_status === 'active';
+  const decisions = sessions.map(session => {
+    const resource = { id: assignment.assignmentId, type: 'hr.assignments', organizationId,
+      ownerPersonId: member.row.person_id, assignment: {
+        id: assignment.assignmentId, organizationId, personId: member.row.person_id, active,
+        natureId: assignment.assignmentNature, departmentId: assignment.departmentId,
+        configurationStatus: assignment.configurationStatus,
+        identityCategoryId: assignment.identityCategoryId, workGroupId: assignment.workGroupId || null
+      } };
+    return {
+      update: session.check({ capability: 'hr.assignments.update', resource, businessAllowed: active }),
+      remove: session.check({ capability: 'hr.assignments.delete', resource, businessAllowed: active })
+    };
+  });
+  const writableFields = [...new Set(decisions.flatMap(item => item.update.allowed ? item.update.fields : []))];
+  return { ...assignment, id: assignment.assignmentId, assignmentKind: assignment.assignmentNature,
+    identityId: assignment.identityCategoryId, identity: assignment.identityCategoryName,
+    canEdit: decisions.some(item => item.update.allowed), writableFields,
+    canDelete: decisions.some(item => item.remove.allowed) };
+}
+
+function organizationCanEditAssignments(access, organizationId) {
+  if (access.canCreate) return true;
+  return access.member.assignments.some(assignment => {
+    const decision = mergeAssignmentDecision(assignment, access.member, organizationId, access.sessions);
+    return decision.canEdit || decision.canDelete;
+  });
+}
+
+function grantAllowed(sessions, grant, action, organizationId) {
+  return sessions.some(session => session.check({ capability: 'system.adminAccounts.' + action,
+    resource: { id: grant?.legacy_admin_id || '', type: 'system.adminAccounts', organizationId },
+    businessAllowed: true }).allowed);
+}
+
 async function personIdentities(reference, hrId) {
-  const access = await directory(reference, { hrId });
-  const member = access.members.get(hrId);
-  if (!member) throw authorizationError('authorization_forbidden');
-  const data = await require('./personIdentityOverview').listPersonIdentityData(hrId, [reference.organizationId], [reference.organizationId]);
-  if (!data) throw authorizationError('authorization_forbidden');
   return pool.withTransaction(async connection => {
-    const session = await createAuthorizationSession(connection, reference, { lock: true });
-    const current = await require('./authorizationIdentity').loadActor(connection, reference, true);
-    if (session.mode !== 'enforced' || session.revision !== access.revision || !current) throw authorizationError('authorization_forbidden');
-    const active = member.row.membership_status === 'active';
-    const assignments = member.assignments.map(item => {
-      const resource = { id: item.assignmentId, type: 'hr.assignments', organizationId: reference.organizationId,
-        ownerPersonId: member.row.person_id, assignment: { id: item.assignmentId, organizationId: reference.organizationId,
-          personId: member.row.person_id, active, natureId: item.assignmentNature, departmentId: item.departmentId,
-          configurationStatus: item.configurationStatus,
-          identityCategoryId: item.identityCategoryId, workGroupId: item.workGroupId || null } };
-      const update = session.check({ capability: 'hr.assignments.update', resource, businessAllowed: active });
-      return { ...item, id: item.assignmentId, assignmentKind: item.assignmentNature, identityId: item.identityCategoryId,
-        identity: item.identityCategoryName, canEdit: update.allowed, writableFields: update.allowed ? update.fields : [],
-        canDelete: session.check({ capability: 'hr.assignments.delete', resource, businessAllowed: active }).allowed };
+    const currentSession = await createAuthorizationSession(connection, reference, { lock: true, profileFields: true });
+    if (currentSession.mode !== 'enforced' || !currentSession.actor) throw authorizationError('authorization_forbidden');
+    const person = await require('./personIdentityOverview').resolvePersonByLegacyHrId(hrId, connection, true);
+    if (!person) throw authorizationError('authorization_forbidden');
+
+    const accessByOrganization = new Map();
+    const contexts = await managementActorContexts(connection, reference, currentSession);
+    for (const context of contexts) {
+      if (context.session.mode !== 'enforced') continue;
+      const result = await directoryForSession(connection, context.session, context.organizationId,
+        { personId: person.id }, context.actor.role === 'admin');
+      const members = [...result.members.values()];
+      if (!members.length) continue;
+      const entry = accessByOrganization.get(context.organizationId) || { member: null, sessions: [], canCreate: false };
+      entry.sessions.push(context.session);
+      for (const member of members) {
+        entry.member = mergeMemberAccess(entry.member, member);
+        entry.canCreate = entry.canCreate || (member.row.membership_status === 'active'
+          && context.session.hasExplicitEntry('hr.assignments.create'));
+      }
+      accessByOrganization.set(context.organizationId, entry);
+    }
+    const currentAccess = accessByOrganization.get(reference.organizationId);
+    if (!currentAccess || !currentAccess.member) throw authorizationError('authorization_forbidden');
+
+    const readableOrganizationIds = [...accessByOrganization.keys()];
+    const editableOrganizationIds = [...accessByOrganization.entries()]
+      .filter(([organizationId, entry]) => organizationCanEditAssignments(entry, organizationId))
+      .map(([organizationId]) => organizationId);
+    const data = await require('./personIdentityOverview').listPersonIdentityData(
+      hrId, readableOrganizationIds, editableOrganizationIds, connection
+    );
+    if (!data) throw authorizationError('authorization_forbidden');
+    const membershipsByOrganization = new Map();
+    data.memberships.forEach(membership => {
+      const organizationId = safeString(membership.org_id);
+      const rows = membershipsByOrganization.get(organizationId) || [];
+      rows.push(membership);
+      membershipsByOrganization.set(organizationId, rows);
     });
-    const canCreate = active && session.hasExplicitEntry('hr.assignments.create');
-    const grantDecision = (grant, action) => session.check({ capability: 'system.adminAccounts.' + action,
-      resource: { id: grant?.legacy_admin_id || '', type: 'system.adminAccounts', organizationId: reference.organizationId },
-      businessAllowed: current.role === 'admin' && (!grant || grant.org_id === reference.organizationId || (current.isSuper && grant.org_id === '')) }).allowed;
-    const grants = data.grants.filter(grant => grantDecision(grant, 'read')).map(grant => ({ id: grant.legacy_admin_id,
-      grantId: grant.id, adminLevel: grant.admin_level,
-      adminLevelLabel: require('../../locales/zh-CN/core/personnel')[grant.admin_level === 'super_admin' ? 'superAdministrator' : 'regularAdministrator'],
-      canDelete: grantDecision(grant, 'delete'), organizationId: grant.org_id }));
-    const dictionaries = canCreate || assignments.some(item => item.canEdit) ? data.dictionaries : { departments: [], identities: [], workGroups: [], assignmentNatures: [] };
-    const publicDictionaries = Object.fromEntries(Object.entries(dictionaries).map(([key, rows]) => [key, rows.map(row => ({ id: row.id, name: row.name,
-      ...(key === 'workGroups' ? { departmentId: row.department_id } : {}) }))]));
-    const person = basics(member);
-    return { status: 'success', person: { name: person.name, ...(person.studentId !== undefined ? { studentId: person.studentId } : {}) },
-      organizations: [{ organizationId: reference.organizationId, organizationName: data.memberships[0]?.organization_name || '', hrId,
-        membershipStatus: member.row.membership_status, canReadAssignments: member.fields.has('assignments'),
-        canEditAssignments: canCreate || assignments.some(item => item.canEdit || item.canDelete), canAddAssignment: canCreate,
-        assignments, canReadAdmins: grants.length > 0, canEditAdmins: grantDecision(null, 'create'),
-        canAddAdmin: active && grantDecision(null, 'create') && !grants.some(grant => grant.organizationId),
-        adminIdentities: grants.filter(grant => grant.organizationId),
-        dictionaries: { ...publicDictionaries, identityCategories: publicDictionaries.identities } }],
-      globalAdminIdentities: grants.filter(grant => !grant.organizationId), managementOrganizationId: reference.organizationId,
-      canAddGlobalSuperAdmin: current.isSuper && grantDecision(null, 'create') && !grants.some(grant => !grant.organizationId) };
+    const dictionariesByOrganization = publicDictionariesByOrganization(data.dictionaries);
+    const grantsByOrganization = new Map();
+    const globalGrants = [];
+    data.grants.forEach(grant => {
+      if (!safeString(grant.org_id)) {
+        globalGrants.push(grant);
+        return;
+      }
+      const organizationId = safeString(grant.org_id);
+      const rows = grantsByOrganization.get(organizationId) || [];
+      rows.push(grant);
+      grantsByOrganization.set(organizationId, rows);
+    });
+    const organizations = [];
+    for (const [organizationId, access] of accessByOrganization) {
+      const member = access.member;
+      const membership = (membershipsByOrganization.get(organizationId) || [])
+        .find(item => safeString(item.membership_id) === safeString(member.row.membership_id))
+        || (membershipsByOrganization.get(organizationId) || [])[0];
+      const active = member.row.membership_status === 'active';
+      const assignments = member.fields.has('assignments')
+        ? member.assignments.map(item => mergeAssignmentDecision(item, member, organizationId, access.sessions))
+        : [];
+      const orgGrants = grantsByOrganization.get(organizationId) || [];
+      const adminIdentities = orgGrants.filter(grant => grantAllowed(access.sessions, grant, 'read', organizationId))
+        .map(grant => ({ id: safeString(grant.legacy_admin_id), grantId: safeString(grant.id),
+          adminLevel: safeString(grant.admin_level),
+          adminLevelLabel: require('../../locales/zh-CN/core/personnel')[grant.admin_level === 'super_admin'
+            ? 'superAdministrator' : 'regularAdministrator'],
+          canDelete: grantAllowed(access.sessions, grant, 'delete', organizationId),
+          organizationId }));
+      const canEditAdmins = access.sessions.some(session => session.check({
+        capability: 'system.adminAccounts.create',
+        resource: { id: '', type: 'system.adminAccounts', organizationId }, businessAllowed: true
+      }).allowed);
+      const dictionaries = dictionariesByOrganization.get(organizationId)
+        || { departments: [], identities: [], workGroups: [], assignmentNatures: [] };
+      organizations.push({
+        organizationId,
+        organizationName: safeString(membership?.organization_name),
+        hrId: safeString(membership?.legacy_hr_id || member.row.id),
+        membershipStatus: member.row.membership_status,
+        joinedAt: membership?.joined_at || null,
+        leftAt: membership?.left_at || null,
+        canReadAssignments: member.fields.has('assignments'),
+        canEditAssignments: access.canCreate || assignments.some(item => item.canEdit || item.canDelete),
+        canAddAssignment: active && access.canCreate,
+        assignments,
+        canReadAdmins: adminIdentities.length > 0,
+        canEditAdmins,
+        canAddAdmin: active && canEditAdmins && adminIdentities.length === 0,
+        adminIdentities,
+        dictionaries: { ...dictionaries, identityCategories: dictionaries.identities }
+      });
+    }
+    const globalAdminIdentities = currentSession.isSuper
+      ? globalGrants.filter(grant => grantAllowed(currentAccess.sessions, grant, 'read', reference.organizationId))
+        .map(grant => ({ id: safeString(grant.legacy_admin_id), grantId: safeString(grant.id),
+          adminLevel: 'super_admin',
+          adminLevelLabel: require('../../locales/zh-CN/core/personnel').superAdministrator,
+          canDelete: grantAllowed(currentAccess.sessions, grant, 'delete', reference.organizationId) }))
+      : [];
+    const personView = basics(currentAccess.member);
+    return {
+      status: 'success',
+      person: { name: safeString(personView.name), ...(personView.studentId !== undefined ? { studentId: personView.studentId } : {}) },
+      organizations,
+      globalAdminIdentities,
+      managementOrganizationId: reference.organizationId,
+      canAddGlobalSuperAdmin: currentSession.isSuper
+        && currentAccess.sessions.some(session => session.check({ capability: 'system.adminAccounts.create',
+          resource: { id: '', type: 'system.adminAccounts', organizationId: reference.organizationId },
+          businessAllowed: true }).allowed)
+        && globalAdminIdentities.length === 0
+    };
   });
 }
 

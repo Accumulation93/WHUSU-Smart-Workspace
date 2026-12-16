@@ -77,14 +77,47 @@ test('location cards preserve saved GCJ02 points on denial and save browser WGS8
   await edit(page);
   await page.evaluate(()=>{window.locationTestSuccess=true;});
   await page.getByRole('button',{name:extension.location.useCurrent,exact:true}).click();
-  await expect(page.locator('.activity-location')).toContainText(extension.location.currentPlace);
-  await expect(page.getByText(extension.location.legacyPlaceHelp,{exact:true})).toHaveCount(0);
+  await expect(page.locator('.activity-location').getByText(extension.location.unnamedPlace,{exact:true})).toBeVisible();
+  await expect(page.locator('.activity-location').locator('dd')).toHaveCount(0);
+  await expect(page.getByText(extension.location.legacyPlaceHelp,{exact:true})).toBeVisible();
   await page.screenshot({path:'../tmp/scoring-location-'+testInfo.project.name+'.png',fullPage:true});
   await page.locator('.activity-location').screenshot({path:'../tmp/scoring-location-card-'+testInfo.project.name+'.png'});
   await save(page);
   await expect.poll(()=>state.writes.length).toBe(2);
-  expect(state.writes[1].locationPolicy).toEqual({enabled:true,latitude:30.6,longitude:114.4,radiusMeters:200,coordinateType:'wgs84',name:extension.location.currentPlace,address:''});
+  expect(state.writes[1].locationPolicy).toEqual({enabled:true,latitude:30.6,longitude:114.4,radiusMeters:200,coordinateType:'wgs84',name:'',address:''});
+  await edit(page);
+  await expect(page.locator('.activity-location').getByText(extension.location.unnamedPlace,{exact:true})).toBeVisible();
+  await expect(page.locator('.activity-location').locator('dd')).toHaveCount(0);
 });
+
+for (const scenario of [
+  { key:'name', name:'  Main hall  ', address:'  Campus road  ', values:['Main hall','Campus road'] },
+  { key:'address', name:'   ', address:'  Campus road  ', values:['Campus road'] },
+  { key:'coordinates', name:' ', address:' ', values:[] },
+  { key:'same', name:'  Main hall ', address:'Main hall  ', values:['Main hall'] },
+  { key:'long', name:'', address:'Long campus address '.repeat(30), values:['Long campus address '.repeat(30).trim()] }
+]) {
+  test('location display uses available facts without changing saved fields: '+scenario.key,async({page},testInfo)=>{
+    const state=await setup(page);
+    const original={enabled:true,latitude:30.5,longitude:114.3,radiusMeters:200,coordinateType:'gcj02',name:scenario.name,address:scenario.address};
+    state.rows=[{id:'activity-1',name:'Place metadata',locationPolicy:original,visibility:{mode:'all',assignmentIds:[]}}];
+    await page.goto('/web/admin?subApp=scoring');
+    await edit(page);
+    const card=page.locator('.activity-location');
+    await expect(card.locator('dd')).toHaveText(scenario.values);
+    if (scenario.values.length) await expect(card.locator('dt').first()).toHaveText(scenario.name.trim() ? extension.location.placeName : extension.location.placeAddress);
+    await expect(card.getByText(extension.location.unnamedPlace,{exact:true})).toHaveCount(scenario.values.length ? 0 : 1);
+    await expect(card.getByText(extension.location.addressMissing,{exact:true})).toHaveCount(0);
+    if (!scenario.values.length) await expect(card.getByText(extension.location.legacyPlaceHelp,{exact:true})).toBeVisible();
+    for (const value of await card.locator('dd').all()) expect(await value.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+    await card.screenshot({path:'../tmp/scoring-location-facts-'+scenario.key+'-'+testInfo.project.name+'.png'});
+    await save(page);
+    await expect.poll(()=>state.writes.length).toBe(1);
+    expect(state.writes[0].locationPolicy).toEqual(original);
+    await edit(page);
+    await expect(card.locator('dd')).toHaveText(scenario.values);
+  });
+}
 
 test('read-only rule users switch activities inside the scorer section without gaining editor actions',async({page})=>{
   await setup(page,['scoring.rules.read']);

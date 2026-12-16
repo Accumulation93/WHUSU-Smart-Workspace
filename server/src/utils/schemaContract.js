@@ -31,6 +31,19 @@ const REQUIRED_COLUMNS = [
   ['auth_sessions', 'binding_mode'],
   ['auth_sessions', 'openid_ciphertext']
   ,['score_question_templates', 'org_id']
+  ,['score_questions', 'weight']
+  ,['score_questions', 'allow_unknown']
+  ,['score_questions', 'score_options_json']
+  ,['score_answers', 'is_unknown']
+  ,['score_unknown_ratio_rules', 'scope_type']
+  ,['score_unknown_ratio_rules', 'max_percent']
+  ,['score_unknown_ratio_rules', 'org_id']
+  ,['score_unknown_ratio_policies', 'rule_id']
+  ,['score_unknown_ratio_policies', 'clause_id']
+  ,['score_unknown_ratio_policies', 'scope_type']
+  ,['score_unknown_ratio_policies', 'template_ids_json']
+  ,['score_unknown_ratio_policies', 'max_percent']
+  ,['score_unknown_ratio_policies', 'org_id']
   ,['score_records', 'scorer_person_id']
   ,['score_records', 'scorer_assignment_id']
   ,['score_records', 'scorer_subject_key']
@@ -126,12 +139,19 @@ const REQUIRED_TABLES = [
   ,'security_rate_limit_buckets'
   ,'audit_temp_uploads'
   ,'score_snapshot_backfill_audits'
+  ,'score_unknown_ratio_rules'
+  ,'score_unknown_ratio_policies'
 ];
 
 const REQUIRED_INDEXES = [
   ['score_records', 'uk_sr_business'],
   ['score_question_templates', 'idx_sqt_org'],
   ['score_answers', 'uk_sa_record_question'],
+  ['score_unknown_ratio_rules', 'uk_surr_template_scope'],
+  ['score_unknown_ratio_rules', 'idx_surr_org'],
+  ['score_unknown_ratio_policies', 'uk_surp_rule_policy'],
+  ['score_unknown_ratio_policies', 'idx_surp_rule'],
+  ['score_unknown_ratio_policies', 'idx_surp_org'],
   ['score_snapshot_backfill_audits', 'idx_score_snapshot_audit_status'],
   ['audit_read_cursors', 'uk_arc_org_hr_submission'],
   ['notifications', 'uk_notification_event'],

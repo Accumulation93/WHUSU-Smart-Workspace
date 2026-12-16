@@ -1,26 +1,3 @@
-<template name="publicationRuleReadOnly">
-  <view wx:if="{{item.clauses.length}}" class="button-row compact-row">
-    <button class="secondary-btn ui-motion-button" data-id="{{item.id}}" aria-expanded="{{expanded}}" catchtap="togglePublicationRuleDetails" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{expanded ? localeCopy.copy_5fd0089e2a : localeCopy.copy_0addb950ff}}</button>
-  </view>
-  <view wx:if="{{expanded}}" class="rule-list-info">
-    <view class="rule-tag">{{item.natureLabel}}</view>
-    <view wx:for="{{item.clauses}}" wx:for-item="clause" wx:key="id">
-      <view class="field-label">{{clause.scopeLabel}}<text wx:if="{{clause.targetIdentity}}"> · {{clause.targetIdentity}}</text></view>
-      <view class="rule-tag">{{clause.natureLabel}}</view>
-      <block wx:if="{{merit}}">
-        <view class="scoring-guidance scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.copy_f1dc48a65c}}</view><view class="scoring-guidance-value"><view>{{clause.quotaLimit}}</view><view class="rule-tag">{{clause.requireExactQuota ? localeCopy.copy_6583057f67 : localeCopy.quotaMaximumOnlyLabel}}</view></view></view>
-      </block>
-      <block wx:else>
-        <view class="rule-tag">{{clause.displayMode === 'grade' ? localeCopy.copy_23eefbcaad : localeCopy.copy_8a8b68c027}}</view>
-        <view wx:if="{{clause.displayMode === 'grade'}}">
-          <view class="scoring-guidance"><view wx:for="{{clause.gradeBands}}" wx:for-item="band" wx:key="id" class="scoring-guidance-row"><view class="scoring-guidance-label">{{band.gradeName}}</view><view class="scoring-guidance-value">{{band.minScore}}–{{band.maxScore}}</view></view></view>
-        </view>
-        <view wx:if="{{clause.scopeType === 'same_work_group_all' || clause.scopeType === 'same_work_group_identity'}}" class="scoring-guidance"><view>{{localeCopy.resultScopeReferenceHelp}}</view><view>{{localeCopy.sameWorkGroupScopeHelp}}</view></view>
-        <view wx:elif="{{clause.scopeType === 'same_department_all' || clause.scopeType === 'same_department_identity'}}" class="scoring-guidance">{{localeCopy.resultScopeReferenceHelp}}</view>
-      </block>
-    </view>
-  </view>
-</template>
 <view class="workbench-content">
 
   <view class="empty-card" wx:if="{{!hasPermission}}">
@@ -97,7 +74,7 @@
         </view>
         <view class="field">
           <view class="field-label">{{localeCopy.copy_512d095db5}}</view>
-          <textarea class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onTemplateFieldInput" value="{{templateForm.description}}" placeholder="{{localeCopy.copy_26488e08c1}}" />
+          <textarea class="field-textarea scoring-template-description-input" auto-height maxlength="-1" data-field="description" bindinput="onTemplateFieldInput" value="{{templateForm.description}}" placeholder="{{localeCopy.copy_26488e08c1}}" />
         </view>
 
         <view class="list-card nested-card">
@@ -122,10 +99,11 @@
             <view class="question-preview">
               <text class="preview-text">{{templateForm.questions[draggingQuestionIndex].question || localeCopy.copy_bbaa4d5edb}}</text>
               <view class="preview-chips">
-                <view class="preview-chip chip-min">{{localeCopy.copy_6c0ce64188}} {{templateForm.questions[draggingQuestionIndex].minValue || '0'}}</view>
-                <view class="preview-chip chip-start">{{localeCopy.copy_237b08549b}} {{templateForm.questions[draggingQuestionIndex].startValue || '0'}}</view>
-                <view class="preview-chip chip-max">{{localeCopy.copy_97dcf751c6}} {{templateForm.questions[draggingQuestionIndex].maxValue || '10'}}</view>
-                <view class="preview-chip chip-step">{{localeCopy.copy_358c64db1a}} {{templateForm.questions[draggingQuestionIndex].stepValue || '1'}}</view>
+                <view class="preview-chip chip-min">{{templateForm.questions[draggingQuestionIndex].scoreSummaryText}}</view>
+                <view class="preview-chip chip-weight">{{scoringExtension.unknownRatio.template.questionWeight}} {{templateForm.questions[draggingQuestionIndex].weight || '1'}} · {{templateForm.questions[draggingQuestionIndex].allowUnknown ? scoringExtension.unknownRatio.template.allowUnknownEnabled : scoringExtension.unknownRatio.template.allowUnknownDisabled}}</view>
+                <view class="preview-chip chip-start" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_237b08549b}} {{templateForm.questions[draggingQuestionIndex].startValue || '0'}}</view>
+                <view class="preview-chip chip-max" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_97dcf751c6}} {{templateForm.questions[draggingQuestionIndex].maxValue || '10'}}</view>
+                <view class="preview-chip chip-step" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_358c64db1a}} {{templateForm.questions[draggingQuestionIndex].stepValue || '1'}}</view>
               </view>
             </view>
           </view>
@@ -164,10 +142,11 @@
               <view class="question-preview ui-motion-chip" wx:if="{{expandedQuestionIndex !== index}}" data-index="{{index}}" bindtap="toggleQuestionExpand" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
                 <text class="preview-text">{{item.question || localeCopy.copy_bbaa4d5edb}}</text>
                 <view class="preview-chips">
-                  <view class="preview-chip chip-min">{{localeCopy.copy_6c0ce64188}} {{item.minValue || '0'}}</view>
-                  <view class="preview-chip chip-start">{{localeCopy.copy_237b08549b}} {{item.startValue || '0'}}</view>
-                  <view class="preview-chip chip-max">{{localeCopy.copy_97dcf751c6}} {{item.maxValue || '10'}}</view>
-                  <view class="preview-chip chip-step">{{localeCopy.copy_358c64db1a}} {{item.stepValue || '1'}}</view>
+                  <view class="preview-chip chip-min">{{item.scoreSummaryText}}</view>
+                  <view class="preview-chip chip-weight">{{scoringExtension.unknownRatio.template.questionWeight}} {{item.weight || '1'}} · {{item.allowUnknown ? scoringExtension.unknownRatio.template.allowUnknownEnabled : scoringExtension.unknownRatio.template.allowUnknownDisabled}}</view>
+                  <view class="preview-chip chip-start" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_237b08549b}} {{item.startValue || '0'}}</view>
+                  <view class="preview-chip chip-max" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_97dcf751c6}} {{item.maxValue || '10'}}</view>
+                  <view class="preview-chip chip-step" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_358c64db1a}} {{item.stepValue || '1'}}</view>
                 </view>
               </view>
 
@@ -182,6 +161,16 @@
               </view>
               <view class="field field-row">
                 <view class="field field-half">
+                  <view class="field-label">{{scoringExtension.unknownRatio.template.questionWeight}}</view>
+                  <input class="field-input {{questionValidationErrors[index] && questionValidationErrors[index].field === 'weight' ? 'field-error' : ''}}" data-index="{{index}}" data-field="weight" bindinput="onTemplateQuestionInput" bindblur="onTemplateQuestionBlur" value="{{questionInputValues[index] && questionInputValues[index].weight !== undefined ? questionInputValues[index].weight : item.weight}}" placeholder="{{scoringExtension.unknownRatio.template.questionWeightPlaceholder}}" />
+                </view>
+                <view class="field field-half">
+                  <view class="field-label">{{scoringExtension.unknownRatio.template.allowUnknown}}</view>
+                  <switch checked="{{item.allowUnknown}}" color="#2563eb" data-index="{{index}}" bindchange="onTemplateQuestionAllowUnknownChange" />
+                </view>
+              </view>
+              <view class="field field-row" wx:if="{{item.scoreMode !== 'options'}}">
+                <view class="field field-half">
                   <view class="field-label">{{localeCopy.copy_14be892ef9}}</view>
                   <input class="field-input {{questionValidationErrors[index] && questionValidationErrors[index].field === 'minValue' ? 'field-error' : ''}}" data-index="{{index}}" data-field="minValue" bindinput="onTemplateQuestionInput" bindblur="onTemplateQuestionBlur" value="{{questionInputValues[index] && questionInputValues[index].minValue !== undefined ? questionInputValues[index].minValue : item.minValue}}" placeholder="{{localeCopy.numericZeroPlaceholder}}" />
                 </view>
@@ -191,15 +180,16 @@
                 </view>
               </view>
               <view class="field field-row">
-                <view class="field field-half">
+                <view class="field field-half" wx:if="{{item.scoreMode !== 'options'}}">
                   <view class="field-label">{{localeCopy.copy_ee368e39ca}}</view>
                   <input class="field-input {{questionValidationErrors[index] && questionValidationErrors[index].field === 'maxValue' ? 'field-error' : ''}}" data-index="{{index}}" data-field="maxValue" bindinput="onTemplateQuestionInput" bindblur="onTemplateQuestionBlur" value="{{questionInputValues[index] && questionInputValues[index].maxValue !== undefined ? questionInputValues[index].maxValue : item.maxValue}}" placeholder="{{localeCopy.numericTenPlaceholder}}" />
                 </view>
-                <view class="field field-half">
+                <view class="field {{item.scoreMode === 'options' ? 'field-full' : 'field-half'}}">
                   <view class="field-label">{{localeCopy.copy_a9da08c33e}}</view>
-                  <input class="field-input {{questionValidationErrors[index] && questionValidationErrors[index].field === 'stepValue' ? 'field-error' : ''}}" data-index="{{index}}" data-field="stepValue" bindinput="onTemplateQuestionInput" bindblur="onTemplateQuestionBlur" value="{{questionInputValues[index] && questionInputValues[index].stepValue !== undefined ? questionInputValues[index].stepValue : item.stepValue}}" placeholder="{{localeCopy.numericHalfPlaceholder}}" />
+                  <input class="field-input {{questionValidationErrors[index] && questionValidationErrors[index].field === 'scoreInput' ? 'field-error' : ''}}" data-index="{{index}}" data-field="scoreInput" bindinput="onTemplateQuestionInput" bindblur="onTemplateQuestionBlur" value="{{questionInputValues[index] && questionInputValues[index].scoreInput !== undefined ? questionInputValues[index].scoreInput : item.scoreInput}}" placeholder="{{scoringExtension.scoreOptions.template.placeholder}}" />
                 </view>
               </view>
+              <view class="field-hint">{{scoringExtension.scoreOptions.template.help}}</view>
               </view>
             </view>
             <view class="drag-insert-line-end" wx:if="{{dragInsertIndex >= 0 && dragInsertIndex === templateForm.questions.length}}"></view>
@@ -251,7 +241,7 @@
         </view>
         <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="modal-body csv-mapping-body ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-data-grid--complex ui-dialog-scroll--natural" scroll-y>
           <view class="ui-dialog-scroll-content">
-          <view class="scoring-guidance">{{localeCopy.copy_03cf7db777}}</view>
+          <view class="scoring-guidance">{{localeCopy.copy_03cf7db777}} {{scoringExtension.scoreOptions.template.importHelp}}</view>
           <view class="csv-mapping-row csv-mapping-row-header ui-data-row ui-data-row--header">
             <view class="csv-mapping-col csv-mapping-col-csv ui-data-cell ui-data-cell--primary">{{localeCopy.copy_a0fd73c81e}}</view>
             <view class="csv-mapping-col csv-mapping-col-type ui-data-cell">{{localeCopy.copy_51996ace76}}</view>
@@ -317,7 +307,7 @@
           <view class="field-label">{{localeCopy.copy_bf4cf396ad}}</view>
           <picker disabled="{{!ruleForm.natureIds.length}}" range="{{ruleScorerIdentities}}" range-key="name" value="{{pk.idx(ruleScorerIdentities, ruleForm.scorerIdentityId)}}" bindchange="onRuleScorerIdentityChange"><view class="picker-value">{{ruleForm.natureIds.length ? (ruleForm.scorerIdentity || ruleRelations.selectIdentity) : ruleRelations.chooseNatureFirst}}</view></picker>
         </view>
-        <view class="button-row">
+        <view class="button-row scoring-category-action-grid">
           <button wx:if="{{!authorizationEnforced || (ruleForm.id ? actionCapabilities['scoring.rules.update'] : actionCapabilities['scoring.rules.create'])}}" class="primary-btn ui-motion-button" disabled="{{loadingMap.saveRule}}" bindtap="saveRuleCategory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveRule}}" />{{localeCopy.saveScorerCategory}}</button>
           <button wx:if="{{!authorizationEnforced || actionCapabilities['scoring.rules.create']}}" class="secondary-btn ui-motion-button" bindtap="startCreateRuleCategory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.createScorerCategory}}</button>
           <button wx:if="{{!authorizationEnforced || actionCapabilities['scoring.rules.update']}}" class="secondary-btn ui-motion-button" disabled="{{loadingMap.batchSaveRules}}" bindtap="applyClausesToSelectedRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.applyToSelectedScorerCategories}}</button>
@@ -331,6 +321,14 @@
           </view>
           <switch checked="{{ruleForm.allowSelfAssessment}}" color="#2563eb" bindchange="onAllowSelfAssessmentChange" />
         </view>
+        <unknown-ratio-rule-editor
+          scorer-total-percent="{{ruleForm.scorerUnknownRatioMaxPercent}}"
+          show-clause="{{ruleForm.isRuleClauseEditorVisible}}"
+          clause-all-percent="{{ruleForm.clauseUnknownRatioMaxPercent}}"
+          policies="{{ruleForm.clauseUnknownRatioSubsetPolicies}}"
+          template-configs="{{ruleForm.clauseTemplateConfigs}}"
+          bind:update="onUnknownRatioRuleEditorUpdate"
+        />
         </block>
       </view>
 
@@ -559,6 +557,7 @@
                     <view class="rule-list-meta">
                       <text class="rule-tag tag-scope">{{currentActivityTargetKind === 'object' ? item.objectRuleCountText : (item.ruleCount || 0) + ' ' + localeCopy.copy_7c4117217c}}</text>
                     </view>
+                    <view class="rule-tag-row" wx:if="{{item.unknownRatioSummaries && item.unknownRatioSummaries.length}}"><text class="rule-tag tag-weight" wx:for="{{item.unknownRatioSummaries}}" wx:for-item="ratioSummary" wx:key="*this">{{ratioSummary}}</text></view>
                   </view>
                 </view>
             </view>
@@ -598,6 +597,8 @@
           </view>
         </view>
       </view>
+
+      <unknown-ratio-summary summary="{{scoreResultsRaw.stats.unknownRatio}}" />
 
       <view class="edit-box">
         <view class="list-title">{{localeCopy.copy_fa119a1829}}</view>
@@ -722,6 +723,7 @@
                 <view class="result-meta-chip result-meta-chip-dept" wx:if="{{item.departmentText}}">{{item.departmentText}}</view>
                 <view class="result-meta-chip result-meta-chip-identity" wx:if="{{item.identityText}}">{{item.identityText}}</view>
                 <view class="result-meta-chip result-meta-chip-workgroup" wx:if="{{item.workGroupText}}">{{item.workGroupText}}</view>
+                <view class="result-meta-chip result-meta-chip-identity" wx:if="{{item.unknownEligibleCount}}">{{scoringExtension.unknownRatio.results.percent}} {{item.unknownPercent}}%</view>
               </view>
               <view class="list-desc submitted-text" wx:if="{{item.submittedAtText}}">
                 <ui-icon name="clock" tone="muted" sizeRole="context-trailing" ariaLabel="{{item.submittedAtText}}" />
@@ -2223,7 +2225,8 @@
         <view class="field"><view class="field-label">{{localeCopy.copy_5aa4cb13ec}}</view><picker range="{{publicationActivityOptions}}" range-key="name" value="{{pk.idx(publicationActivityOptions, publicationForm.activityId)}}" disabled="{{publicationsLoading || loadingMap.publications || loadingMap.savePublication}}" bindchange="onPublicationActivityChange"><view class="picker-value">{{publicationForm.activityName || localeCopy.copy_6d3911624a}}</view></picker></view>
         <view wx:if="{{publicationLoadFailed}}" class="hint-text">{{publicationCopy.publicationLoadFailed}}<button class="secondary-btn" disabled="{{publicationsLoading}}" bindtap="retryPublicationData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{publicationCopy.publicationRetry}}</button></view>
         <view wx:if="{{!publicationsLoading && !publicationLoadFailed && publicationForm.activityId && (publicationForm.id ? publicationAccess.update : (authorizationEnforced ? publicationCanCreate : canCreatePublications))}}">
-          <view class="rule-switch-row"><view><view class="field-label">{{localeCopy.copy_e5c0e22c49}}</view><view class="form-hint" wx:if="{{publicationTargetKind !== 'object'}}">{{localeCopy.publicationOpenHelp}}</view></view><switch checked="{{!!publicationForm.isPublished}}" color="#2563eb" bindchange="onPublicationToggle"/></view>
+          <view class="rule-switch-row publication-switch-row"><view class="field-label">{{localeCopy.copy_e5c0e22c49}}</view><switch checked="{{!!publicationForm.isPublished}}" color="#2563eb" bindchange="onPublicationToggle"/></view>
+          <view class="scoring-guidance publication-guidance"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationEffectLabel}}</view><view class="scoring-guidance-value">{{publicationTargetKind === 'object' ? localeCopy.publicationObjectOpenHelp : localeCopy.publicationOpenHelp}}</view></view></view>
           <view class="button-row"><button class="primary-btn ui-motion-button" disabled="{{loadingMap.savePublication}}" bindtap="savePublication" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.savePublication}}" />{{localeCopy.copy_a7cce01d43}}</button></view>
         </view>
       </view>
@@ -2240,13 +2243,13 @@
           <view class="field"><view class="field-label">{{publicationNatureCopy.resultViewerNatures}}</view><view wx:if="{{pubViewRuleForm.legacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.natureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.resultViewerDepartments}}</view><picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, pubViewRuleForm.granteeDepartmentId)}}" bindchange="onPubViewRuleDeptChange"><view class="picker-value">{{pubViewRuleForm.granteeDepartment || localeCopy.copy_eada426deb}}</view></picker></view>
           <view class="field"><view class="field-label">{{localeCopy.resultViewerIdentity}}</view><picker disabled="{{!pubViewRuleForm.natureIds.length}}" range="{{pubViewRuleForm.applicableIdentities}}" range-key="name" value="{{pk.idx(pubViewRuleForm.applicableIdentities, pubViewRuleForm.granteeIdentityId)}}" bindchange="onPubViewRuleIdentChange"><view class="picker-value">{{pubViewRuleForm.natureIds.length ? (pubViewRuleForm.granteeIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
-          <view class="button-row">
+          <view class="button-row publication-action-grid">
             <button class="primary-btn ui-motion-button" disabled="{{loadingMap.savePubViewRule}}" bindtap="savePubViewRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.savePubViewRule}}" />{{localeCopy.saveResultViewRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="startNewPubViewRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.newResultViewRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="batchSavePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.applySelectedViewRules}}</button>
             <button class="secondary-btn ui-motion-button" disabled="{{loadingMap.generatePubViewRules}}" bindtap="generatePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.generateViewRules}}</button>
           </view>
-          <view class="scoring-guidance" wx:if="{{publicationTargetKind !== 'object'}}">{{localeCopy.generateViewRulesHelp}}</view>
+          <view class="scoring-guidance publication-guidance" wx:if="{{publicationTargetKind !== 'object'}}"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationGenerateLabel}}</view><view class="scoring-guidance-value">{{localeCopy.generateViewRulesHelp}}</view></view></view>
         </view>
 
         <view class="rule-panel" wx:if="{{pubViewRuleForm.granteeDepartmentId && pubViewRuleForm.granteeIdentityId}}">
@@ -2260,11 +2263,10 @@
         <view class="rule-empty" wx:elif="{{pubViewRuleForm.granteeDepartmentId || pubViewRuleForm.granteeIdentityId}}">{{localeCopy.copy_df3af9a329}}</view>
 
         <view id="scoring-view-clause-editor" class="rule-panel" wx:if="{{pubViewRuleForm.granteeDepartmentId && pubViewRuleForm.granteeIdentityId && pubViewRuleForm.isClauseEditorVisible}}">
-          <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_9e2afcd01b}}</view><view class="rule-panel-subtitle">{{pubViewRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_6e9de47ad4 : localeCopy.copy_247f66ca71}}</view></view>
+          <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_9e2afcd01b}}</view><view class="publication-editor-status status-chip">{{pubViewRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_6e9de47ad4 : localeCopy.copy_247f66ca71}}</view></view>
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{publicationNatureCopy.resultTargetNatures}}</view><view wx:if="{{pubViewRuleForm.clauseLegacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.clauseNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-clause="true" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.copy_dee3b2111f}}</view><picker range="{{viewScopeOptions}}" range-key="label" value="{{pk.idx(viewScopeOptions, pubViewRuleForm.clauseScopeType)}}" bindchange="onPubViewClauseScopeChange"><view class="picker-value">{{pubViewRuleForm.clauseScopeLabel || localeCopy.copy_4fd2c90e08}}</view></picker></view>
-          <view class="scoring-guidance" wx:if="{{publicationTargetKind !== 'object'}}">{{localeCopy.resultScopeReferenceHelp}}</view>
-          <view wx:if="{{pubViewRuleForm.clauseScopeType === 'same_work_group_all' || pubViewRuleForm.clauseScopeType === 'same_work_group_identity'}}" class="scoring-guidance">{{localeCopy.sameWorkGroupScopeHelp}}</view>
+          <view class="scoring-guidance publication-guidance" wx:if="{{publicationTargetKind !== 'object'}}"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationReferenceLabel}}</view><view class="scoring-guidance-value"><view>{{localeCopy.resultScopeReferenceHelp}}</view><view wx:if="{{pubViewRuleForm.clauseScopeType === 'same_work_group_all' || pubViewRuleForm.clauseScopeType === 'same_work_group_identity'}}" class="publication-guidance-followup">{{localeCopy.sameWorkGroupScopeHelp}}</view></view></view></view>
           <view class="field" wx:if="{{pubViewRuleForm.clauseScopeType === 'same_department_identity' || pubViewRuleForm.clauseScopeType === 'same_work_group_identity'}}"><view class="field-label">{{localeCopy.copy_c8eafec97e}}</view><picker disabled="{{!pubViewRuleForm.clauseNatureIds.length}}" range="{{pubViewRuleForm.clauseApplicableIdentities}}" range-key="name" value="{{pk.idx(pubViewRuleForm.clauseApplicableIdentities, pubViewRuleForm.clauseTargetIdentityId)}}" bindchange="onPubViewClauseTargetIdentChange"><view class="picker-value">{{pubViewRuleForm.clauseNatureIds.length ? (pubViewRuleForm.clauseTargetIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
           <view class="field" wx:if="{{publicationTargetKind === 'object' && pubViewRuleForm.clauseScopeType === 'object_groups'}}"><view class="field-label">{{scoringExtension.chooseObjectGroups}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.clauseGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-name="{{item.name}}" aria-checked="{{item.selected}}" catchtap="togglePublicationObjectGroup">{{item.name}}</view></view></view>
           <view class="field" wx:if="{{publicationTargetKind === 'object' && pubViewRuleForm.clauseScopeType === 'specific_objects'}}"><view class="field-label">{{scoringExtension.specifiedObjects}}</view><view class="rule-tag-row"><text class="rule-tag tag-target" wx:for="{{pubViewRuleForm.clauseSelectedObjects}}" wx:key="id">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" data-form="pubViewRuleForm" bindtap="openPublicationObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
@@ -2309,12 +2311,12 @@
             <list-filter-row label="{{localeCopy.copy_02419589be}}" range="{{pubViewRuleFilterOptions.departments}}" value="{{pk.idx(pubViewRuleFilterOptions.departments, pubViewRuleFilters.department)}}" data-field="department" bindchange="onPubViewRuleFilterChange" />
             <list-filter-row label="{{localeCopy.copy_c1965e0690}}" range="{{pubViewRuleFilterOptions.identities}}" value="{{pk.idx(pubViewRuleFilterOptions.identities, pubViewRuleFilters.identity)}}" data-field="identity" bindchange="onPubViewRuleFilterChange" />
           </view>
-          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row compact-row"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubViewRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_e1d94e445d}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_cf96ec6e3a}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3b7c76c871}}</button></view>
+          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row compact-row publication-action-grid"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubViewRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3b7c76c871}}</button></view>
           <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" scroll-y class="target-scroll target-scroll--limited">
             <view class="list-item rule-list-item selection-rule-card selection-option-card {{pubViewRuleSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="togglePubViewRuleSelection" aria-role="{{publicationAccess.update || publicationAccess.delete ? 'checkbox' : ''}}" aria-checked="{{!!pubViewRuleSelectedIds[item.id]}}" hover-class="{{publicationAccess.update || publicationAccess.delete ? 'ui-press-card' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{pubViewRuleListView}}" wx:key="id">
               <view class="selection-rule-summary"><view class="list-main"><view class="rule-list-info"><view class="rule-list-main-line"><text class="rule-info-text">{{item.granteeDepartment}} / {{item.granteeIdentity}}</text></view><view class="rule-list-meta"><text class="rule-tag tag-scope">{{item.clauseCount || item.clauses.length || 0}} {{localeCopy.copy_fc5b4ba39e}}</text></view></view></view></view>
               <view wx:if="{{!publicationLoadFailed}}" class="inline-actions rule-list-inline-actions card-actions" catchtap="noop"><text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{publicationAccess.update}}" bindtap="editPubViewRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text><text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{publicationAccess.delete}}" bindtap="deletePubViewRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text></view>
-              <template wx:if="{{!publicationAccess.update}}" is="publicationRuleReadOnly" data="{{item: item, merit: false, expanded: expandedPublicationRuleId === item.id, localeCopy: localeCopy}}" />
+              <publication-rule-details wx:if="{{!publicationAccess.update}}" item="{{item}}" merit="{{false}}" expanded="{{expandedPublicationRuleId === item.id}}" locale-copy="{{localeCopy}}" publication-nature-copy="{{publicationNatureCopy}}" publication-target-kind="{{publicationTargetKind}}" data-id="{{item.id}}" bindtoggle="togglePublicationRuleDetails" />
             </view>
             <view class="rule-empty small-empty" wx:if="{{!publicationLoadFailed && !pubViewRuleListView.length}}">{{localeCopy.copy_efd3ffe3d3}}</view>
           </scroll-view>
@@ -2322,18 +2324,18 @@
 
         <!-- ═══ 评优名单指定权 ─── 类别 + 条款 ─── -->
         <view id="scoring-merit-rule-editor" class="rule-panel rule-panel--spaced" wx:if="{{!publicationLoadFailed && publicationAccess.update}}">
-          <view class="rule-panel-head"><view class="rule-panel-title">{{publicationTargetKind === 'object' ? scoringExtension.objectAwardList : localeCopy.copy_09bf239b61}}</view></view>
-          <view class="scoring-guidance">{{localeCopy.copy_10eaadc5f1}}</view>
+          <view class="rule-panel-head"><view class="rule-panel-title">{{publicationTargetKind === 'object' ? localeCopy.publicationObjectRulesTitle : localeCopy.copy_09bf239b61}}</view></view>
+          <view class="scoring-guidance publication-guidance"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationPrerequisiteLabel}}</view><view class="scoring-guidance-value">{{localeCopy.copy_10eaadc5f1}}</view></view></view>
           <view class="field"><view class="field-label">{{publicationNatureCopy.meritDesignatorNatures}}</view><view wx:if="{{pubMeritRuleForm.legacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.natureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.meritDesignatorDepartments}}</view><picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, pubMeritRuleForm.granteeDepartmentId)}}" bindchange="onPubMeritRuleDeptChange"><view class="picker-value">{{pubMeritRuleForm.granteeDepartment || localeCopy.copy_eada426deb}}</view></picker></view>
           <view class="field"><view class="field-label">{{localeCopy.meritDesignatorIdentity}}</view><picker disabled="{{!pubMeritRuleForm.natureIds.length}}" range="{{pubMeritRuleForm.applicableIdentities}}" range-key="name" value="{{pk.idx(pubMeritRuleForm.applicableIdentities, pubMeritRuleForm.granteeIdentityId)}}" bindchange="onPubMeritRuleIdentChange"><view class="picker-value">{{pubMeritRuleForm.natureIds.length ? (pubMeritRuleForm.granteeIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
-          <view class="button-row">
+          <view class="button-row publication-action-grid">
             <button class="primary-btn ui-motion-button" disabled="{{loadingMap.savePubMeritRule}}" bindtap="savePubMeritRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.savePubMeritRule}}" />{{localeCopy.saveMeritDesignationRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="startNewPubMeritRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.newMeritDesignationRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="batchSavePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.applySelectedMeritRules}}</button>
             <button class="secondary-btn ui-motion-button" disabled="{{loadingMap.generatePubMeritRules}}" bindtap="generatePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.generateMeritRules}}</button>
           </view>
-          <view class="scoring-guidance" wx:if="{{publicationTargetKind !== 'object'}}">{{localeCopy.generateMeritRulesHelp}}</view>
+          <view class="scoring-guidance publication-guidance" wx:if="{{publicationTargetKind !== 'object'}}"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationGenerateLabel}}</view><view class="scoring-guidance-value">{{localeCopy.generateMeritRulesHelp}}</view></view></view>
         </view>
 
         <view class="rule-panel" wx:if="{{pubMeritRuleForm.granteeDepartmentId && pubMeritRuleForm.granteeIdentityId}}">
@@ -2347,29 +2349,30 @@
         <view class="rule-empty" wx:elif="{{pubMeritRuleForm.granteeDepartmentId || pubMeritRuleForm.granteeIdentityId}}">{{localeCopy.copy_df3af9a329}}</view>
 
         <view id="scoring-merit-clause-editor" class="rule-panel" wx:if="{{pubMeritRuleForm.granteeDepartmentId && pubMeritRuleForm.granteeIdentityId && pubMeritRuleForm.isClauseEditorVisible}}">
-          <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_efa712e243}}</view><view class="rule-panel-subtitle">{{pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_6e9de47ad4 : localeCopy.copy_7844b14771}}</view></view>
+          <view class="rule-panel-head"><view class="rule-panel-title">{{localeCopy.copy_efa712e243}}</view><view class="publication-editor-status status-chip">{{pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_6e9de47ad4 : localeCopy.copy_7844b14771}}</view></view>
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{publicationNatureCopy.meritTargetNatures}}</view><view wx:if="{{pubMeritRuleForm.clauseLegacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.clauseNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-clause="true" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
-          <view class="field"><view class="field-label">{{localeCopy.meritTargetScopeTitle}}</view><picker range="{{meritScopeOptions}}" range-key="label" value="{{pk.idx(meritScopeOptions, pubMeritRuleForm.clauseScopeType)}}" bindchange="onPubMeritClauseScopeChange"><view class="picker-value">{{pubMeritRuleForm.clauseScopeLabel || localeCopy.meritScopeUnknown}}</view></picker><view class="scoring-guidance" wx:if="{{publicationTargetKind !== 'object'}}">{{localeCopy.meritScopeHelp}}</view></view>
+          <view class="field"><view class="field-label">{{publicationTargetKind === 'object' ? localeCopy.publicationObjectScopeTitle : localeCopy.meritTargetScopeTitle}}</view><picker range="{{meritScopeOptions}}" range-key="label" value="{{pk.idx(meritScopeOptions, pubMeritRuleForm.clauseScopeType)}}" bindchange="onPubMeritClauseScopeChange"><view class="picker-value">{{pubMeritRuleForm.clauseScopeLabel || localeCopy.meritScopeUnknown}}</view></picker><view class="scoring-guidance publication-guidance" wx:if="{{publicationTargetKind !== 'object'}}"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationReferenceLabel}}</view><view class="scoring-guidance-value">{{localeCopy.meritScopeHelp}}</view></view></view></view>
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{localeCopy.copy_31e8aaf67d}}</view><picker disabled="{{!pubMeritRuleForm.clauseNatureIds.length}}" range="{{pubMeritRuleForm.clauseApplicableIdentities}}" range-key="name" value="{{pk.idx(pubMeritRuleForm.clauseApplicableIdentities, pubMeritRuleForm.clauseTargetIdentityId)}}" bindchange="onPubMeritClauseTargetIdentChange"><view class="picker-value">{{pubMeritRuleForm.clauseNatureIds.length ? (pubMeritRuleForm.clauseTargetIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
           <view class="field" wx:if="{{publicationTargetKind === 'object' && pubMeritRuleForm.clauseScopeType === 'object_groups'}}"><view class="field-label">{{scoringExtension.chooseObjectGroups}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.clauseGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-name="{{item.name}}" aria-checked="{{item.selected}}" catchtap="togglePublicationObjectGroup">{{item.name}}</view></view></view>
           <view class="field" wx:if="{{publicationTargetKind === 'object' && pubMeritRuleForm.clauseScopeType === 'specific_objects'}}"><view class="field-label">{{scoringExtension.specifiedObjects}}</view><view class="rule-tag-row"><text class="rule-tag tag-target" wx:for="{{pubMeritRuleForm.clauseSelectedObjects}}" wx:key="id">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" data-form="pubMeritRuleForm" bindtap="openPublicationObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
           <view class="field"><view class="field-label">{{localeCopy.copy_f1dc48a65c}}</view><input class="field-input" type="number" value="{{pubMeritRuleForm.clauseQuotaLimit}}" bindinput="onPubMeritClauseQuotaInput" placeholder="{{localeCopy.copy_cd42443afc}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
-          <view class="rule-switch-row"><view><view class="field-label">{{publicationTargetKind === 'object' ? scoringExtension.objectAwardList : localeCopy.copy_fa66c182e7}}</view><view class="rule-panel-subtitle">{{publicationTargetKind === 'object' ? pubMeritRuleForm.clauseObjectQuotaText : localeCopy.copy_063079dbec}}</view></view><switch checked="{{pubMeritRuleForm.clauseRequireExactQuota}}" color="#2563eb" bindchange="onPubMeritClauseExactToggle"/></view>
+          <view class="rule-switch-row publication-switch-row"><view class="field-label">{{localeCopy.copy_fa66c182e7}}</view><switch checked="{{pubMeritRuleForm.clauseRequireExactQuota}}" color="#2563eb" bindchange="onPubMeritClauseExactToggle"/></view>
+          <view class="scoring-guidance publication-guidance"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationQuotaLabel}}</view><view class="scoring-guidance-value">{{localeCopy.publicationQuotaHelp}}</view></view></view>
           <view class="button-row compact-row"><button class="secondary-btn ui-motion-button" bindtap="addPubMeritClause" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_31b3c65645 : localeCopy.copy_0bc13740e4}}</button><button class="secondary-btn ui-motion-button" bindtap="cancelPubMeritClauseEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_02a9c01344}}</button></view>
         </view>
 
         <view class="list-card rule-list-card">
-          <view class="rule-list-toolbar"><view><view class="list-title">{{publicationTargetKind === 'object' ? scoringExtension.objectAwardList : localeCopy.copy_09bf239b61}}</view></view><view class="rule-list-count">{{pubMeritRuleListView.length}} / {{pubMeritRuleList.length}}</view></view>
+          <view class="rule-list-toolbar"><view><view class="list-title">{{publicationTargetKind === 'object' ? localeCopy.publicationObjectRulesTitle : localeCopy.copy_09bf239b61}}</view></view><view class="rule-list-count">{{pubMeritRuleListView.length}} / {{pubMeritRuleList.length}}</view></view>
           <view class="ui-list-filter ui-list-filter-stack">
             <list-filter-row label="{{localeCopy.copy_02419589be}}" range="{{pubMeritRuleFilterOptions.departments}}" value="{{pk.idx(pubMeritRuleFilterOptions.departments, pubMeritRuleFilters.department)}}" data-field="department" bindchange="onPubMeritRuleFilterChange" />
             <list-filter-row label="{{localeCopy.copy_c1965e0690}}" range="{{pubMeritRuleFilterOptions.identities}}" value="{{pk.idx(pubMeritRuleFilterOptions.identities, pubMeritRuleFilters.identity)}}" data-field="identity" bindchange="onPubMeritRuleFilterChange" />
           </view>
-          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row compact-row"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b5c6b6df78}}</button></view>
+          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row compact-row publication-action-grid"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b5c6b6df78}}</button></view>
           <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" scroll-y class="target-scroll target-scroll--limited">
             <view class="list-item rule-list-item selection-rule-card selection-option-card {{pubMeritRuleSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="togglePubMeritRuleSelection" aria-role="{{publicationAccess.update || publicationAccess.delete ? 'checkbox' : ''}}" aria-checked="{{!!pubMeritRuleSelectedIds[item.id]}}" hover-class="{{publicationAccess.update || publicationAccess.delete ? 'ui-press-card' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{pubMeritRuleListView}}" wx:key="id">
               <view class="selection-rule-summary"><view class="list-main"><view class="rule-list-info"><view class="rule-list-main-line"><text class="rule-info-text">{{item.granteeDepartment}} / {{item.granteeIdentity}}</text></view><view class="rule-list-meta"><text class="rule-tag tag-scope">{{item.clauseCount || item.clauses.length || 0}} {{localeCopy.copy_219552c39c}}</text></view></view></view></view>
               <view wx:if="{{!publicationLoadFailed}}" class="inline-actions rule-list-inline-actions card-actions" catchtap="noop"><text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{publicationAccess.update}}" bindtap="editPubMeritRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text><text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{publicationAccess.delete}}" bindtap="deletePubMeritRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text></view>
-              <template wx:if="{{!publicationAccess.update}}" is="publicationRuleReadOnly" data="{{item: item, merit: true, expanded: expandedPublicationRuleId === item.id, localeCopy: localeCopy}}" />
+              <publication-rule-details wx:if="{{!publicationAccess.update}}" item="{{item}}" merit="{{true}}" expanded="{{expandedPublicationRuleId === item.id}}" locale-copy="{{localeCopy}}" publication-nature-copy="{{publicationNatureCopy}}" publication-target-kind="{{publicationTargetKind}}" data-id="{{item.id}}" bindtoggle="togglePublicationRuleDetails" />
             </view>
             <view class="rule-empty small-empty" wx:if="{{!publicationLoadFailed && !pubMeritRuleListView.length}}">{{localeCopy.copy_d6bea542aa}}</view>
           </scroll-view>

@@ -41,14 +41,15 @@ async function resolvePersonByLegacyHrId(legacyHrId, connection, includeFormer =
   return rows[0] || null;
 }
 
-async function listPersonIdentityData(legacyHrId, readableOrganizationIds, editableOrganizationIds) {
+async function listPersonIdentityData(legacyHrId, readableOrganizationIds, editableOrganizationIds, connection) {
+  const db = connection || pool;
   const organizationIds = uniqueIds(readableOrganizationIds);
   if (!organizationIds.length) return null;
-  const person = await resolvePersonByLegacyHrId(legacyHrId, null, true);
+  const person = await resolvePersonByLegacyHrId(legacyHrId, db, true);
   if (!person) return null;
   const orgSql = placeholders(organizationIds);
   const [membershipRows, assignmentRows, grantRows] = await Promise.all([
-    pool.query(
+    db.query(
       `SELECT om.id AS membership_id, o.id AS org_id, om.legacy_hr_id, o.name AS organization_name,
               om.status AS membership_status, om.created_at AS joined_at,
               CASE WHEN om.status = 'left' THEN om.updated_at ELSE NULL END AS left_at
@@ -67,7 +68,7 @@ async function listPersonIdentityData(legacyHrId, readableOrganizationIds, edita
         ORDER BY o.created_at DESC, o.name ASC`,
       [person.id, ...organizationIds, person.id]
     ).then((result) => result[0]),
-    pool.query(
+    db.query(
       `SELECT ma.id, ma.membership_id, ma.org_id, ma.assignment_kind, ma.title,
               om.status AS membership_status,
               ma.department_id, ma.identity_id, ma.work_group_id,
@@ -88,7 +89,7 @@ async function listPersonIdentityData(legacyHrId, readableOrganizationIds, edita
         ORDER BY ma.created_at ASC, ma.id ASC`,
       [person.id, ...organizationIds]
     ).then((result) => result[0]),
-    pool.query(
+    db.query(
       `SELECT ag.id, ag.person_id, ag.org_id, ag.admin_level, ag.legacy_admin_id,
               ai.name, ai.student_id, ai.bind_status,
               a.status AS account_status,
@@ -129,7 +130,7 @@ async function listPersonIdentityData(legacyHrId, readableOrganizationIds, edita
     ]);
     const decoratedIdentities = [];
     for (const organizationId of editableIds) {
-      decoratedIdentities.push(...await require('./identityNature').decorate(pool, organizationId,
+      decoratedIdentities.push(...await require('./identityNature').decorate(db, organizationId,
         identities.filter(row => row.org_id === organizationId)));
     }
     dictionaries = { departments, identities: decoratedIdentities, workGroups, assignmentNatures };

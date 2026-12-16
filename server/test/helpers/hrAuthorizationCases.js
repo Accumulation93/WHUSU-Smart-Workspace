@@ -323,6 +323,7 @@ UPDATE auth_sessions SET role='user',context_type='assignment',context_subject_i
     managementContext = false;
     assert.equal((await call('applyPersonIdentityCorrection', { ...correctionInput, version: correctionPreview.data.preview.version })).code, 403);
     await verifyAssignmentMigration();
+    await verifyCrossOrganizationPersonIdentities();
   } finally {
     if (previousTransition) {
       await db.query('UPDATE authorization_runtime_transition SET phase=?,minimum_protocol=? WHERE id=1',
@@ -391,5 +392,65 @@ UPDATE auth_sessions SET role='user',context_type='assignment',context_subject_i
     assert.equal(approved.data.status,'success',JSON.stringify(approved));
     const [[stored]] = await db.query('SELECT status FROM org_hr_profile_migrations WHERE id=?',[saved.data.id]);
     assert.equal(stored.status,'executed');
+  }
+
+  async function verifyCrossOrganizationPersonIdentities() {
+    await db.query(`UPDATE auth_sessions SET status='active',role='user',context_type='assignment',
+        context_subject_id='hr-job',organization_id='hr-auth' WHERE id='hr-session';
+      UPDATE membership_assignments SET status='active' WHERE id IN ('hr-job','hr-source-assignment');
+      INSERT IGNORE INTO identity_nature_links(org_id,identity_id,nature_id)
+        VALUES ('hr-source','hr-source-identity','staff');
+      INSERT INTO membership_assignments(id,membership_id,org_id,assignment_kind,department_id,identity_id)
+        VALUES ('hr-source-target-assignment','hr-source-member','hr-source','staff',
+          'hr-source-department','hr-source-identity');
+      UPDATE authorization_organizations SET mode='enforced' WHERE org_id IN ('hr-auth','hr-source')`);
+    const orgPolicy = (id, organizationId, assignmentId) => ({ id, organizationId, effect: 'allow', enabled: true,
+      subjects: [{ kind: 'assignments', ids: [assignmentId] }],
+      capabilities: ['hr.people.read'],
+      scopes: [{ kind: 'organization' }],
+      fields: ['name', 'studentId', 'assignments', 'membershipStatus'] });
+    const sourceReader = orgPolicy('hr-cross-source-reader', 'hr-source', 'hr-source-assignment');
+    const homeReader = orgPolicy('hr-cross-home-reader', 'hr-auth', 'hr-job');
+    await db.query('INSERT INTO authorization_rules(id,org_id,name,policy_json) VALUES (?,?,?,?),(?,?,?,?)',
+      [homeReader.id, homeReader.organizationId, '跨组织主组织成员读取', JSON.stringify(homeReader),
+        sourceReader.id, sourceReader.organizationId, '跨组织来源成员读取', JSON.stringify(sourceReader)]);
+    sourceContext = false;
+    managementContext = false;
+
+    const crossOrganization = await call('listPersonIdentities', { hrId: 'hr-target-row' });
+    assert.equal(crossOrganization.data.status, 'success', JSON.stringify(crossOrganization));
+    assert.deepEqual(crossOrganization.data.organizations.map(item => item.organizationId).sort(),
+      ['hr-auth', 'hr-source']);
+    assert.deepEqual(crossOrganization.data.organizations
+      .find(item => item.organizationId === 'hr-source').assignments.map(item => item.id),
+    ['hr-source-target-assignment']);
+
+    await db.query("UPDATE authorization_rules SET policy_json=JSON_SET(policy_json,'$.enabled',false) WHERE id=?",
+      [sourceReader.id]);
+    const withoutSourceAccess = await call('listPersonIdentities', { hrId: 'hr-target-row' });
+    assert.equal(withoutSourceAccess.data.status, 'success', JSON.stringify(withoutSourceAccess));
+    assert.deepEqual(withoutSourceAccess.data.organizations.map(item => item.organizationId), ['hr-auth']);
+    assert(!JSON.stringify(withoutSourceAccess.data).includes('hr-source-target-assignment'));
+    assert(!JSON.stringify(withoutSourceAccess.data).includes('来源组织'));
+    await db.query("UPDATE authorization_rules SET policy_json=JSON_SET(policy_json,'$.enabled',true) WHERE id=?",
+      [sourceReader.id]);
+
+    await db.query(`INSERT INTO admin_grants(id,person_id,org_id,admin_level)
+        VALUES ('hr-cross-super','hr-actor','','super_admin');
+      UPDATE auth_sessions SET role='admin',context_type='admin',context_subject_id='hr-cross-super',
+        organization_id='hr-auth' WHERE id='hr-session'`);
+    managementContext = true;
+    const superView = await call('listPersonIdentities', { hrId: 'hr-target-row' });
+    assert.equal(superView.data.status, 'success', JSON.stringify(superView));
+    assert.deepEqual(superView.data.organizations.map(item => item.organizationId).sort(),
+      ['hr-auth', 'hr-source']);
+    assert.deepEqual(superView.data.organizations
+      .find(item => item.organizationId === 'hr-source').assignments.map(item => item.id),
+    ['hr-source-target-assignment']);
+
+    await db.query(`UPDATE auth_sessions SET role='user',context_type='assignment',context_subject_id='hr-job'
+        WHERE id='hr-session'; DELETE FROM admin_grants WHERE id='hr-cross-super';
+      DELETE FROM authorization_rules WHERE id IN ('hr-cross-home-reader','hr-cross-source-reader')`);
+    managementContext = false;
   }
 };

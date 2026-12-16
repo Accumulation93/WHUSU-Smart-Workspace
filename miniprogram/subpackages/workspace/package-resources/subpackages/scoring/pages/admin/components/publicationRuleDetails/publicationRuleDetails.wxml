@@ -1,0 +1,20 @@
+<view wx:if="{{item.clauses.length}}" class="publication-detail-actions">
+  <button class="secondary-btn publication-detail-toggle ui-motion-button" aria-expanded="{{expanded}}" catchtap="toggleDetails" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{expanded ? localeCopy.copy_5fd0089e2a : localeCopy.copy_0addb950ff}}</button>
+</view>
+<view wx:if="{{expanded}}" class="publication-readonly-details">
+  <view class="publication-detail-table"><view class="publication-detail-row"><view class="publication-detail-label">{{merit ? publicationNatureCopy.meritDesignatorNatures : publicationNatureCopy.resultViewerNatures}}</view><view class="publication-detail-value">{{item.natureLabel}}</view></view></view>
+  <view wx:for="{{item.clauses}}" wx:for-item="clause" wx:key="id" class="publication-detail-table">
+    <view class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationScopeLabel}}</view><view class="publication-detail-value">{{clause.scopeLabel}}</view></view>
+    <view wx:if="{{publicationTargetKind !== 'object' && clause.targetIdentity}}" class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationTargetIdentityLabel}}</view><view class="publication-detail-value">{{clause.targetIdentity}}</view></view>
+    <view wx:if="{{publicationTargetKind !== 'object'}}" class="publication-detail-row"><view class="publication-detail-label">{{merit ? publicationNatureCopy.meritTargetNatures : publicationNatureCopy.resultTargetNatures}}</view><view class="publication-detail-value">{{clause.natureLabel}}</view></view>
+    <block wx:if="{{merit}}">
+      <view class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.copy_f1dc48a65c}}</view><view class="publication-detail-value">{{clause.quotaLimit || localeCopy.copy_62676bc383}}</view></view>
+      <view class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationQuotaLabel}}</view><view class="publication-detail-value"><view class="publication-detail-tag">{{clause.requireExactQuota ? localeCopy.copy_6583057f67 : localeCopy.quotaMaximumOnlyLabel}}</view></view></view>
+    </block>
+    <block wx:else>
+      <view class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationDisplayLabel}}</view><view class="publication-detail-value">{{clause.displayMode === 'grade' ? localeCopy.copy_23eefbcaad : localeCopy.copy_8a8b68c027}}</view></view>
+      <block wx:if="{{clause.displayMode === 'grade'}}"><view wx:for="{{clause.gradeBands}}" wx:for-item="band" wx:key="id" class="publication-detail-row"><view class="publication-detail-label">{{band.gradeName}}</view><view class="publication-detail-value">{{band.minScore}}–{{band.maxScore}}</view></view></block>
+      <view wx:if="{{clause.scopeType === 'same_work_group_all' || clause.scopeType === 'same_work_group_identity' || clause.scopeType === 'same_department_all' || clause.scopeType === 'same_department_identity'}}" class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationReferenceLabel}}</view><view class="publication-detail-value"><view>{{localeCopy.resultScopeReferenceHelp}}</view><view wx:if="{{clause.scopeType === 'same_work_group_all' || clause.scopeType === 'same_work_group_identity'}}" class="publication-guidance-followup">{{localeCopy.sameWorkGroupScopeHelp}}</view></view></view>
+    </block>
+  </view>
+</view>

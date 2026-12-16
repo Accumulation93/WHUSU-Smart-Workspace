@@ -6,8 +6,10 @@
   <view class="section-stack">
     <view class="card">
       <scoring-activity-select activities="{{activities}}" value="{{activityId}}" disabled="{{activityLoading || loading || activityBusy || pendingPopupVisible}}" bindchange="onActivityChange" />
-      <view wx:if="{{activityError}}">{{activityError}}</view>
-      <button wx:if="{{activityError}}" class="secondary-btn ui-motion-button" disabled="{{activityLoading}}" bindtap="loadActivities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_8029e5c326}}</button>
+      <view wx:if="{{activityError}}" class="task-activity-error">
+        <view class="task-activity-error-text">{{activityError}}</view>
+        <button class="secondary-btn task-activity-retry ui-motion-button" disabled="{{activityLoading}}" bindtap="loadActivities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_8029e5c326}}</button>
+      </view>
     </view>
     <view class="stats-grid scorer-stats-grid">
       <view class="stat-card stat-card-accent">

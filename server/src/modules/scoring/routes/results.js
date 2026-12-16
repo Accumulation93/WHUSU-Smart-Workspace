@@ -34,6 +34,11 @@ const {
   computeActivityScoreMap,
   listScoreCalculationGroups
 } = require('../utils/scoreCalc');
+const {
+  QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
+  UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
+} = require('../utils/calculationSnapshotSchema');
+const scoreOptionsTool = require('../utils/scoringScoreOptions');
 
 const DEFAULT_WORK_GROUP = '';
 const EXPORT_MAX_ROWS = 50000; // Safety cap to prevent OOM from excessive export data
@@ -60,7 +65,10 @@ function skippedReasonText(reason) {
     answer_count_mismatch: scoringCopy.skippedReasonAnswerMismatch,
     answer_snapshot_mismatch: scoringCopy.skippedReasonAnswerMismatch,
     required_targets_incomplete: scoringCopy.skippedReasonIncomplete,
-    self_assessment_snapshot_violation: scoringCopy.skippedReasonSelfAssessment
+    self_assessment_snapshot_violation: scoringCopy.skippedReasonSelfAssessment,
+    invalid_question_weight: scoringCopy.skippedReasonSignature,
+    invalid_unknown_ratio_limit: scoringCopy.skippedReasonSignature,
+    unknown_ratio_exceeded: scoringCopy.skippedReasonIncomplete
   };
   return map[safeString(reason)] || scoringCopy.skippedReasonUnknown;
 }
@@ -218,7 +226,8 @@ async function fetchOrgLookups(explicitOrgId) {
       questions: (questionsByTemplate.get(t.id) || []).map((q) => ({
         question: q.question, scoreLabel: q.score_label,
         minValue: Number(q.min_value), startValue: Number(q.start_value),
-        maxValue: Number(q.max_value), stepValue: Number(q.step_value)
+        maxValue: Number(q.max_value), stepValue: Number(q.step_value),
+        scoreOptions: scoreOptionsTool.storedScoreOptions(q.score_options_json)
       }))
     });
   });
@@ -887,8 +896,13 @@ function getRecordTemplateScores(record) {
   const answerByIndex = new Map();
   answers.forEach((item, index) => {
     const raw = item.questionIndex != null ? item.questionIndex : index;
-    answerByIndex.set(String(raw), toNumber(item.score, 0));
+    answerByIndex.set(String(raw), {
+      score: toNumber(item.score, 0),
+      isUnknown: item.isUnknown === true || item.is_unknown === true
+    });
   });
+  const snapshotVersion = Number(snapshot.version);
+  const weightedQuestions = snapshotVersion >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
   return (Array.isArray(snapshot.templates) ? snapshot.templates : [])
     .map((template) => ({
       templateId: safeString(template.templateId),
@@ -898,6 +912,16 @@ function getRecordTemplateScores(record) {
       calculationMethod: safeString(template.calculationMethod) || 'weighted_average',
       trimHighCount: Number(template.trimHighCount || 0),
       trimLowCount: Number(template.trimLowCount || 0),
+      unknownRatioRules: snapshotVersion >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
+        ? (snapshot.rule.unknownRatioPolicies || [])
+          .filter(policy => (policy.templateIds || []).includes(template.templateId))
+          .map(policy => ({
+            policyId: policy.policyId,
+            scopeType: policy.scopeType,
+            maxPercent: policy.maxPercent,
+            templateIds: policy.templateIds
+          }))
+        : (Array.isArray(template.unknownRatioRules) ? template.unknownRatioRules : []),
       questionCount: Array.isArray(template.questions) ? template.questions.length : 0,
       questions: Array.isArray(template.questions) ? template.questions : []
     }))
@@ -905,12 +929,164 @@ function getRecordTemplateScores(record) {
     .sort((left, right) => left.sortOrder - right.sortOrder)
     .map((config) => {
       let score = 0;
+      let unknownCount = 0;
+      let unknownEligibleCount = 0;
       config.questions.forEach((question) => {
         const raw = question.globalQuestionIndex != null ? question.globalQuestionIndex : question.questionIndex;
-        score += toNumber(answerByIndex.get(String(raw)), 0);
+        const answer = answerByIndex.get(String(raw)) || { score: 0, isUnknown: false };
+        const allowUnknown = weightedQuestions && question.allowUnknown === true;
+        if (allowUnknown) unknownEligibleCount += 1;
+        if (weightedQuestions && answer.isUnknown) {
+          if (allowUnknown) unknownCount += 1;
+          return;
+        }
+        score += answer.score * (weightedQuestions ? toNumber(question.weight, 1) : 1);
       });
-      return Object.assign({}, config, { score: roundScore(score) });
+      return Object.assign({}, config, {
+        score: roundScore(score),
+        unknownCount,
+        unknownEligibleCount,
+        unknownPercent: unknownEligibleCount
+          ? roundScore(unknownCount / unknownEligibleCount * 100)
+          : 0
+      });
     });
+}
+
+function buildUnknownRatioSummary(records) {
+  const templates = new Map();
+  const categories = new Map();
+  const policies = new Map();
+  const ensureTemplate = (template) => {
+    const templateId = safeString(template.templateId);
+    const rules = template.unknownRatioRules || [];
+    const summaryKey = templateId + '::' + JSON.stringify(rules);
+    if (!templates.has(summaryKey)) {
+      templates.set(summaryKey, {
+        summaryKey,
+        templateId,
+        templateName: safeString(template.templateName),
+        unknownRatioRules: rules,
+        hasScorerCategoryRule: rules.some(rule => ['scorer_category', 'scorer_total'].includes(rule.scopeType)),
+        recordCount: 0,
+        unknownCount: 0,
+        unknownEligibleCount: 0,
+        recordsWithUnknown: 0,
+        recordsAboveRecordLimit: 0
+      });
+    }
+    return templates.get(summaryKey);
+  };
+
+  for (const record of records || []) {
+    const snapshot = record.calculationSnapshot || {};
+    if (Number(snapshot.version) < QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) continue;
+    const scorerContext = snapshot.scorer && snapshot.scorer.context || {};
+    const categoryKey = safeString(scorerContext.departmentId)
+      + '::' + safeString(scorerContext.identityCategoryId);
+    const recordTemplates = getRecordTemplateScores(record);
+    for (const template of recordTemplates) {
+      const summary = ensureTemplate(template);
+      summary.recordCount += 1;
+      summary.unknownCount += Number(template.unknownCount || 0);
+      summary.unknownEligibleCount += Number(template.unknownEligibleCount || 0);
+      if (template.unknownCount > 0) summary.recordsWithUnknown += 1;
+      const recordRule = (template.unknownRatioRules || []).find(rule => rule.scopeType === 'record');
+      if (recordRule && template.unknownEligibleCount
+        && template.unknownCount / template.unknownEligibleCount * 100 > Number(recordRule.maxPercent) + 1e-8) {
+        summary.recordsAboveRecordLimit += 1;
+      }
+
+      const categoryId = categoryKey + '::' + summary.summaryKey;
+      if (!categories.has(categoryId)) {
+        categories.set(categoryId, {
+          templateId: template.templateId,
+          summaryKey: summary.summaryKey,
+          templateName: template.templateName,
+          scorerCategoryKey: categoryKey,
+          scorerDepartment: safeString(scorerContext.department),
+          scorerIdentity: safeString(scorerContext.identityCategory),
+          recordCount: 0,
+          unknownCount: 0,
+          unknownEligibleCount: 0
+        });
+      }
+      const category = categories.get(categoryId);
+      category.recordCount += 1;
+      category.unknownCount += Number(template.unknownCount || 0);
+      category.unknownEligibleCount += Number(template.unknownEligibleCount || 0);
+    }
+    for (const policy of snapshot.rule && Array.isArray(snapshot.rule.unknownRatioPolicies)
+      ? snapshot.rule.unknownRatioPolicies : []) {
+      const policyKey = safeString(policy.policyId) + '::' + safeString(policy.scopeType)
+        + '::' + safeString(policy.clauseId);
+      if (!policies.has(policyKey)) {
+        policies.set(policyKey, {
+          policyId: safeString(policy.policyId),
+          scopeType: safeString(policy.scopeType),
+          clauseId: safeString(policy.clauseId),
+          templateIds: Array.isArray(policy.templateIds) ? policy.templateIds : [],
+          maxPercent: Number(policy.maxPercent),
+          ruleId: safeString(snapshot.rule.id),
+          unknownCount: 0,
+          unknownEligibleCount: 0,
+          recordCount: 0,
+          recordsAboveLimit: 0
+        });
+      }
+      const summary = policies.get(policyKey);
+      const selected = new Set(policy.templateIds || []);
+      let recordUnknown = 0;
+      let recordEligible = 0;
+      for (const template of recordTemplates) {
+        if (!selected.has(safeString(template.templateId))) continue;
+        recordUnknown += Number(template.unknownCount || 0);
+        recordEligible += Number(template.unknownEligibleCount || 0);
+      }
+      summary.unknownCount += recordUnknown;
+      summary.unknownEligibleCount += recordEligible;
+      summary.recordCount += 1;
+      if (recordEligible && recordUnknown / recordEligible * 100 > summary.maxPercent + 1e-8) {
+        summary.recordsAboveLimit += 1;
+      }
+    }
+  }
+
+  const ratio = item => item.unknownEligibleCount
+    ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
+    : 0;
+  return {
+    policies: [...policies.values()].map(item => ({
+      ...item,
+      unknownPercent: ratio(item),
+      exceeded: item.scopeType === 'scorer_total'
+        && item.unknownEligibleCount
+        && ratio(item) > item.maxPercent + 1e-8
+    })),
+    templates: [...templates.values()].map(item => ({
+      ...item,
+      unknownPercent: ratio(item),
+      scopes: (item.unknownRatioRules || []).map(rule => ({
+        ...rule,
+        actualCount: item.unknownCount,
+        actualEligibleCount: item.unknownEligibleCount,
+        actualPercent: ratio(item),
+        exceeded: ['all_scorers', 'scorer_total'].includes(rule.scopeType)
+          && item.unknownEligibleCount
+          && ratio(item) > Number(rule.maxPercent) + 1e-8
+      }))
+    })),
+    scorerCategories: [...categories.values()]
+      .filter(item => {
+        const template = templates.get(item.summaryKey);
+        return (template && template.unknownRatioRules || [])
+          .some(rule => ['scorer_category', 'scorer_total'].includes(rule.scopeType));
+      })
+      .map(item => ({
+        ...item,
+        unknownPercent: ratio(item)
+      }))
+  };
 }
 
 function addSnapshotDiagnostic(diagnostics, recordId, reason) {
@@ -1134,7 +1310,12 @@ async function enrichRecordsWithAnswers(records) {
   const answersByRecord = new Map();
   answers.forEach((a) => {
     if (!answersByRecord.has(a.record_id)) answersByRecord.set(a.record_id, []);
-    answersByRecord.get(a.record_id).push({ questionIndex: a.question_index, score: Number(a.score), templateId: '' });
+    answersByRecord.get(a.record_id).push({
+      questionIndex: a.question_index,
+      score: Number(a.score),
+      isUnknown: a.is_unknown === true || Number(a.is_unknown) === 1,
+      templateId: ''
+    });
   });
   return records.map((r) => ({ ...r, answers: answersByRecord.get(r.id) || [] }));
 }
@@ -1299,6 +1480,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         expectedByCount,
         scorerExpectedCount,
         targetSnapshots,
+        unknownRatioSummary,
         diagnostics
       } = await computeActivityScoreMap(activityId, orgId, { includeCounts: true, diagnosticRecordIds: access?.diagnosticRecordIds });
       // 整场都算不出来时才明确失败；只要还有可用记录，就照常出结果并标出被跳过的条目。
@@ -1331,6 +1513,10 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           department: member.department, identity: member.identity,
           workGroup: member.workGroup || DEFAULT_WORK_GROUP,
           finalScore: roundScore(finalScore),
+          unknownCount: scoreData ? Number(scoreData.unknownCount || 0) : 0,
+          unknownEligibleCount: scoreData ? Number(scoreData.unknownEligibleCount || 0) : 0,
+          unknownPercent: scoreData ? roundScore(scoreData.unknownPercent || 0) : 0,
+          unknownRecordCount: scoreData ? Number(scoreData.unknownRecordCount || 0) : 0,
           expectedScorerCount: expCount,
           submittedScorerCount: submittedCount,
           pendingScorerCount: Math.max(expCount - submittedCount, 0),
@@ -1392,7 +1578,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         totalMembers: filteredRows.length,
         scoredMembers: filteredRows.filter(function (r) { return scoredIds.has(safeString(r.targetId || r.id)); }).length,
         recordCount: recCount,
-        completedMembers: completed
+        completedMembers: completed,
+        unknownRatio: unknownRatioSummary
       };
 
       const skippedRecords = buildSkippedRecordsReport(diagnostics,
@@ -1438,6 +1625,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         answers: answerRows.map((item) => ({
           questionIndex: item.question_index,
           score: Number(item.score),
+          isUnknown: item.is_unknown === true || Number(item.is_unknown) === 1,
           templateId: ''
         }))
       })], [], detailGranularity)[0];
@@ -1460,7 +1648,10 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       const ansArr = Array.isArray(record.answers) ? record.answers : [];
       const answerByIndex = new Map(ansArr.map((item, index) => [
         String(item.questionIndex != null ? item.questionIndex : index + 1),
-        toNumber(item.score, 0)
+        {
+          score: toNumber(item.score, 0),
+          isUnknown: item.isUnknown === true
+        }
       ]));
       const answerGroups = templates.map((tpl) => ({
         templateId: tpl.templateId,
@@ -1468,16 +1659,25 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         weight: tpl.weight,
         score: roundScore(tpl.score),
         weightedScore: roundScore(tpl.weightedScore),
+        unknownRatioRules: tpl.unknownRatioRules || [],
+        unknownCount: tpl.unknownCount,
+        unknownEligibleCount: tpl.unknownEligibleCount,
+        unknownPercent: tpl.unknownPercent,
         questions: (tpl.questions || []).map((question, qi) => {
           const raw = question.globalQuestionIndex != null ? question.globalQuestionIndex : question.questionIndex;
+          const answer = answerByIndex.get(String(raw)) || { score: 0, isUnknown: false };
           return {
             questionIndex: qi + 1,
             question: safeString(question.question),
             scoreLabel: safeString(question.scoreLabel),
+            weight: toNumber(question.weight, 1),
+            allowUnknown: question.allowUnknown === true,
             minValue: toNumber(question.minValue, 0),
             maxValue: toNumber(question.maxValue, 0),
             stepValue: toNumber(question.stepValue, 0),
-            score: toNumber(answerByIndex.get(String(raw)), 0)
+            scoreOptions: scoreOptionsTool.storedScoreOptions(question.scoreOptions),
+            score: answer.score,
+            isUnknown: answer.isUnknown
           };
         })
       }));
@@ -1500,7 +1700,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           templates: answerGroups,
           rawAnswers: ansArr.map((item, index) => ({
             questionIndex: item.questionIndex != null ? item.questionIndex : index + 1,
-            score: toNumber(item.score, 0)
+            score: toNumber(item.score, 0),
+            isUnknown: item.isUnknown === true
           })),
           historicalRuleUnavailable: false,
           immutableSnapshot: true
@@ -1645,7 +1846,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       totalMembers: members.length,
       scoredMembers: members.filter((m) => scoredTargetIds.has(safeString(m.id))).length,
       recordCount: records.length,
-      completedMembers: taskData.scorerTaskRows.filter((s) => toNumber(s.pendingCount, 0) === 0).length
+      completedMembers: taskData.scorerTaskRows.filter((s) => toNumber(s.pendingCount, 0) === 0).length,
+      unknownRatio: buildUnknownRatioSummary(records)
     };
 
     if (dataType === 'scorerTargets') {
@@ -1807,6 +2009,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           answersByRecordId.get(key).push({
             questionIndex: answer.question_index,
             score: Number(answer.score),
+            isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1,
             templateId: ''
           });
         });
@@ -1820,12 +2023,23 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             templateName: template.templateName,
             weight: toNumber(template.weight, 0),
             score: roundScore(toNumber(template.score, 0)),
-            weightedScore: roundScore(toNumber(template.score, 0) * toNumber(template.weight, 0))
+            weightedScore: roundScore(toNumber(template.score, 0) * toNumber(template.weight, 0)),
+            unknownRatioRules: template.unknownRatioRules || [],
+            unknownCount: template.unknownCount,
+            unknownEligibleCount: template.unknownEligibleCount,
+            unknownPercent: template.unknownPercent
           }));
           const scoredTotal = roundScore(templates.reduce((sum, item) => sum + item.weightedScore, 0));
+          const unknownCount = templates.reduce((sum, item) => sum + Number(item.unknownCount || 0), 0);
+          const unknownEligibleCount = templates.reduce((sum, item) => sum + Number(item.unknownEligibleCount || 0), 0);
           scoreByRecordId.set(id, {
             hasScore: templates.length > 0,
             scoredTotal,
+            unknownCount,
+            unknownEligibleCount,
+            unknownPercent: unknownEligibleCount
+              ? roundScore(unknownCount / unknownEligibleCount * 100)
+              : 0,
             templateScores: templates
           });
         });
@@ -1834,6 +2048,9 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         const scored = scoreByRecordId.get(safeString(row.recordId));
         row.hasScore = Boolean(scored && scored.hasScore);
         row.scoredTotal = scored ? scored.scoredTotal : 0;
+        row.unknownCount = scored ? scored.unknownCount : 0;
+        row.unknownEligibleCount = scored ? scored.unknownEligibleCount : 0;
+        row.unknownPercent = scored ? scored.unknownPercent : 0;
         row.templateScores = scored ? scored.templateScores : [];
       });
 
@@ -2001,6 +2218,10 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           trimLow: toNumber(group.trimLow, 0),
           recordCount: Number(group.recordCount || 0),
           sumScore: toNumber(group.sumScore, 0),
+          unknownCount: toNumber(group.unknownCount, 0),
+          unknownEligibleCount: toNumber(group.unknownEligibleCount, 0),
+          unknownRecordCount: toNumber(group.unknownRecordCount, 0),
+          unknownPercent: toNumber(group.unknownPercent, 0),
           averageScore: toNumber(group.averageScore, 0),
           contributionScore: toNumber(group.contributionScore, 0)
         });
@@ -2183,28 +2404,72 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
           name: m.name, groupName: m.groupName, description: m.description, sourceType: m.sourceType, studentId: m.studentId, department: m.department,
           identity: m.identity, workGroup: m.workGroup || '',
           finalScore: roundScore(finalScore),
+          unknownCount: scoreData ? Number(scoreData.unknownCount || 0) : 0,
+          unknownEligibleCount: scoreData ? Number(scoreData.unknownEligibleCount || 0) : 0,
+          unknownPercent: scoreData ? roundScore(scoreData.unknownPercent || 0) : 0,
+          unknownRecordCount: scoreData ? Number(scoreData.unknownRecordCount || 0) : 0,
           expectedScorerCount: expCount, submittedScorerCount: sub.size,
           completionRate: expCount ? Number(((sub.size / expCount) * 100).toFixed(2)) : 0
         };
       });
       fileName = activityName + localeCopy.copy_3747a7097d;
-      headers = [{ key: 'name', label: localeCopy.copy_3c946202ff }, { key: 'studentId', label: localeCopy.copy_cbb853db1b }, { key: 'department', label: localeCopy.copy_bc011e4e3b }, { key: 'identity', label: localeCopy.copy_474f638a6f }, { key: 'workGroup', label: localeCopy.copy_be736f763d }, { key: 'finalScore', label: localeCopy.copy_80528cd2d0 }, { key: 'submittedScorerCount', label: localeCopy.copy_b07e7eb09d }, { key: 'expectedScorerCount', label: localeCopy.copy_02b5a88c0f }, { key: 'completionRate', label: localeCopy.copy_cc6cc6ec7f }];
+      headers = [
+        { key: 'name', label: localeCopy.copy_3c946202ff },
+        { key: 'studentId', label: localeCopy.copy_cbb853db1b },
+        { key: 'department', label: localeCopy.copy_bc011e4e3b },
+        { key: 'identity', label: localeCopy.copy_474f638a6f },
+        { key: 'workGroup', label: localeCopy.copy_be736f763d },
+        { key: 'finalScore', label: localeCopy.copy_80528cd2d0 },
+        { key: 'unknownCount', label: extensionCopy.unknownRatio.results.unknownCount },
+        { key: 'unknownEligibleCount', label: extensionCopy.unknownRatio.results.eligibleCount },
+        { key: 'unknownPercent', label: extensionCopy.unknownRatio.results.percent },
+        { key: 'submittedScorerCount', label: localeCopy.copy_b07e7eb09d },
+        { key: 'expectedScorerCount', label: localeCopy.copy_02b5a88c0f },
+        { key: 'completionRate', label: localeCopy.copy_cc6cc6ec7f }
+      ];
     } else if (reportType === 'detail') {
       const systemConfig = await systemConfigModel.get();
       const timezone = systemConfig ? systemConfig.timezone : undefined;
-      headers = [{ key: 'scorerName', label: localeCopy.copy_b74f5017ad }, { key: 'scorerStudentId', label: localeCopy.copy_1a9dbccd72 }, { key: 'scorerDepartment', label: localeCopy.copy_1b48da3bfa }, { key: 'scorerIdentity', label: localeCopy.copy_98dbb06c03 }, { key: 'scorerWorkGroup', label: localeCopy.copy_92042b74b7 }, { key: 'targetName', label: localeCopy.copy_de4dcf6fb4 }, { key: 'targetStudentId', label: localeCopy.copy_ba70cb6582 }, { key: 'targetDepartment', label: localeCopy.copy_155d45cc30 }, { key: 'targetIdentity', label: localeCopy.copy_f15fa8cc75 }, { key: 'targetWorkGroup', label: localeCopy.copy_c5cab60297 }, { key: 'templateName', label: localeCopy.copy_fac1711a09 }, { key: 'question', label: localeCopy.copy_b66cf0dd1d }, { key: 'score', label: localeCopy.copy_011a01321b }, { key: 'maxValue', label: localeCopy.copy_8ca6566932 }, { key: 'weight', label: localeCopy.copy_e3cee0beef }, { key: 'submittedAt', label: localeCopy.copy_6a2da85cb7 }];
+      headers = [
+        { key: 'scorerName', label: localeCopy.copy_b74f5017ad },
+        { key: 'scorerStudentId', label: localeCopy.copy_1a9dbccd72 },
+        { key: 'scorerDepartment', label: localeCopy.copy_1b48da3bfa },
+        { key: 'scorerIdentity', label: localeCopy.copy_98dbb06c03 },
+        { key: 'scorerWorkGroup', label: localeCopy.copy_92042b74b7 },
+        { key: 'targetName', label: localeCopy.copy_de4dcf6fb4 },
+        { key: 'targetStudentId', label: localeCopy.copy_ba70cb6582 },
+        { key: 'targetDepartment', label: localeCopy.copy_155d45cc30 },
+        { key: 'targetIdentity', label: localeCopy.copy_f15fa8cc75 },
+        { key: 'targetWorkGroup', label: localeCopy.copy_c5cab60297 },
+        { key: 'templateName', label: localeCopy.copy_fac1711a09 },
+        { key: 'question', label: localeCopy.copy_b66cf0dd1d },
+        { key: 'score', label: localeCopy.copy_011a01321b },
+        { key: 'questionWeight', label: extensionCopy.unknownRatio.results.questionWeight },
+        { key: 'unknownAnswer', label: extensionCopy.unknownRatio.results.unknownAnswer },
+        { key: 'maxValue', label: localeCopy.copy_8ca6566932 },
+        { key: 'weight', label: localeCopy.copy_e3cee0beef },
+        { key: 'unknownCount', label: extensionCopy.unknownRatio.results.unknownCount },
+        { key: 'unknownEligibleCount', label: extensionCopy.unknownRatio.results.eligibleCount },
+        { key: 'unknownPercent', label: extensionCopy.unknownRatio.results.percent },
+        { key: 'recordUnknownRatioLimit', label: extensionCopy.unknownRatio.results.recordLimit },
+        { key: 'submittedAt', label: localeCopy.copy_6a2da85cb7 }
+      ];
       records.forEach((record) => {
         const answers = record.answers || [];
         const answerMap = new Map();
         answers.forEach((a, ai) => {
           const raw = a.questionIndex != null ? a.questionIndex : ai;
           const hasZero = answers.some(aa => aa.questionIndex === 0);
-          answerMap.set(String(hasZero ? raw + 1 : raw), toNumber(a.score, 0));
+          answerMap.set(String(hasZero ? raw + 1 : raw), {
+            score: toNumber(a.score, 0),
+            isUnknown: a.isUnknown === true
+          });
         });
         const templates = getRecordTemplateScores(record);
         let appended = false;
         templates.forEach((template) => {
           template.questions.forEach((question) => {
+            const answer = answerMap.get(String(question.globalQuestionIndex)) || { score: 0, isUnknown: false };
             appended = true;
             rows.push({
               scorerName: safeString(record.scorerName), scorerStudentId: safeString(record.scorerStudentId),
@@ -2216,9 +2481,19 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
               targetWorkGroup: safeString(record.targetWorkGroup || ''),
               templateName: safeString(template.templateName),
               question: safeString(question.question),
-              score: toNumber(answerMap.get(String(question.globalQuestionIndex)), 0),
+              score: answer.score,
+              questionWeight: toNumber(question.weight, 1),
+              unknownAnswer: answer.isUnknown ? extensionCopy.unknownRatio.results.unknownSelected : extensionCopy.unknownRatio.results.knownScore,
               maxValue: toNumber(question.maxValue, 0),
               weight: toNumber(template.weight, 0),
+              unknownCount: toNumber(template.unknownCount, 0),
+              unknownEligibleCount: toNumber(template.unknownEligibleCount, 0),
+              unknownPercent: toNumber(template.unknownPercent, 0),
+              recordUnknownRatioLimit: (() => {
+                const rule = (template.unknownRatioRules || [])
+                  .find(item => ['record', 'clause_all'].includes(item.scopeType));
+                return rule ? toNumber(rule.maxPercent, 0) : '';
+              })(),
               submittedAt: formatListTime(record.submittedAt, timezone)
             });
           });
@@ -2232,7 +2507,8 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
             targetGroupName: record.targetGroupName, targetSourceType: record.targetSourceType,
             targetDepartment: safeString(record.targetDepartment), targetIdentity: safeString(record.targetIdentity),
             targetWorkGroup: safeString(record.targetWorkGroup || ''),
-            templateName: '', question: '', score: '', maxValue: '', weight: '',
+            templateName: '', question: '', score: '', questionWeight: '', unknownAnswer: '', maxValue: '', weight: '',
+            unknownCount: '', unknownEligibleCount: '', unknownPercent: '', recordUnknownRatioLimit: '',
             submittedAt: formatListTime(record.submittedAt, timezone)
           });
         }

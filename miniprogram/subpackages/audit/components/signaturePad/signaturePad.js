@@ -4,7 +4,7 @@ const assets = require('../../../../utils/auditSigningAssets');
 const ink = require('../../../../utils/auditInk');
 const drafts = require('../../../../utils/auditSigningDrafts');
 const { signatureGeometry } = require('../../utils/auditSignatureGeometry');
-const previewFiles = require('../../package-resources/utils/auditPreviewFiles');
+const previewFiles = require('../../../../utils/auditPreviewFiles');
 
 function removePanelFrame(path) {
   if (path) wx.getFileSystemManager().unlink({ filePath: path, fail() {} });

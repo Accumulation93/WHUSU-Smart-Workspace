@@ -149,6 +149,7 @@ import ui from '@/locales/zh-CN/shared/authorization.js';
 import personnelText from '@/locales/zh-CN/shared/personnelPicker.js';
 import natureText from '@/locales/zh-CN/shared/identityNatureRelations.js';
 import scoringText from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/templateBehavior.js';
+import scoringExtension from '@/locales/zh-CN/shared/scoringExtension.js';
 import { callApi, requireSuccess, errorText, createRequestId, createLocalError } from '@/runtime/api.js';
 import { showToast } from '@/runtime/notify.js';
 import { session, roleLabelOf } from '@/runtime/session.js';
@@ -250,7 +251,7 @@ function startShare(item) {
   const rows = item ? [item] : items.value.filter(row => selectedKeys.value.includes(sourceKey(row)));
   if (!rows.length) { notice.value = batch.chooseItems; return; }
   if (rows.length > maxItems.value) { notice.value = batch.itemLimit(maxItems.value); return; }
-  composer.value = JSON.parse(JSON.stringify(rows)).map(row => ({ ...row, preview: describeConfiguration(row.kind, row.payload, ui, { nature: natureText, scoring: scoringText }) })); shareExpanded.value = {}; organizationSearch.value = ''; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
+  composer.value = JSON.parse(JSON.stringify(rows)).map(row => ({ ...row, preview: describeConfiguration(row.kind, row.payload, ui, { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions }) })); shareExpanded.value = {}; organizationSearch.value = ''; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
 }
 function current(id) { return !disposed && !document.hidden && id === generation && session.status === 'authenticated'; }
 function clear(keepShare = false) {
@@ -264,7 +265,7 @@ function clear(keepShare = false) {
 async function read(name, data) { const result = await callApi(name, data); requireSuccess(result); return result; }
 function decorateBatch(value) {
   const entries = (value.items || []).map(item => {
-    const preview = describeConfiguration(item.kind, item.activation?.payload || item.payload, ui, { nature: natureText, scoring: scoringText });
+    const preview = describeConfiguration(item.kind, item.activation?.payload || item.payload, ui, { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions });
     return { ...item, name: item.name || preview.name, preview, destination: copiedConfigurationDestination({ ...item, state: value.state }) };
   });
   const groups = new Map();
@@ -294,7 +295,7 @@ async function load() {
     if (tab.value !== 'source') received.sort((left, right) => String(right.createdAt || '').localeCompare(String(left.createdAt || '')) || String(right.id).localeCompare(String(left.id)));
     items.value = received.map(item => {
       if (tab.value !== 'source') return decorateBatch(item);
-      const preview = describeConfiguration(item.kind, item.payload, ui, { nature: natureText, scoring: scoringText });
+      const preview = describeConfiguration(item.kind, item.payload, ui, { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions });
       return { ...item, name: item.name || preview.name, preview };
     });
     organizations.value = sourceOrganizations; ready.value = true;

@@ -51,9 +51,9 @@
         <ScoringGuidance>{{ extension.location.centerHelp }}</ScoringGuidance>
         <section class="list-row stack activity-row activity-location">
           <strong class="section-title">{{ extension.location.place }}</strong>
-          <dl v-if="hasLocation" class="activity-location-fields"><dt>{{ extension.location.placeName }}</dt><dd>{{ form.locationPolicy.name || extension.location.unnamedPlace }}</dd><dt>{{ extension.location.placeAddress }}</dt><dd>{{ form.locationPolicy.address || extension.location.addressMissing }}</dd></dl>
-          <p v-else class="empty-state">{{ extension.location.notSelected }}</p>
-          <ScoringGuidance v-if="hasLocation && !form.locationPolicy.name && !form.locationPolicy.address">{{ extension.location.legacyPlaceHelp }}</ScoringGuidance>
+          <dl v-if="hasLocation && locationDisplay.primary" class="activity-location-fields"><dt>{{ locationDisplay.label }}</dt><dd>{{ locationDisplay.primary }}</dd><template v-if="locationDisplay.secondary"><dt>{{ extension.location.placeAddress }}</dt><dd>{{ locationDisplay.secondary }}</dd></template></dl>
+          <p v-if="!hasLocation" class="empty-state">{{ extension.location.notSelected }}</p>
+          <div v-if="hasLocation && !locationDisplay.primary" class="stack-tight"><div class="row row-wrap"><span class="chip chip-blue">{{ extension.location.unnamedPlace }}</span></div><ScoringGuidance>{{ extension.location.legacyPlaceHelp }}</ScoringGuidance></div>
           <ScoringGuidance>{{ extension.location.browserHelp }}</ScoringGuidance>
           <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="locate">{{ locating ? extension.location.locating : extension.location.useCurrent }}</button></div>
         </section>
@@ -74,9 +74,9 @@
         <article v-for="row in rows" :key="row.id" class="list-row activity-row">
           <div class="list-row-main stack-tight">
             <span class="list-row-title break-all">{{ row.name }}</span>
+            <span v-if="row.description" class="activity-list-description">{{ row.description }}</span>
             <div class="row row-wrap"><span v-if="row.isCurrent" class="chip chip-blue">{{ ui.copy_22123f353c }}</span><span v-if="row.isPaused" class="chip chip-orange">{{ ui.copy_82a3e85f96 }}</span><span class="chip chip-blue">{{ row.targetKind === 'object' ? extension.object : ui.copy_52e124d1bc }}</span></div>
-            <span v-if="row.description" class="muted break-all">{{ row.description }}</span>
-            <span v-if="row.startDate || row.endDate" class="muted">{{ row.startDate }} {{ row.endDate }}</span>
+            <dl v-if="row.startDate || row.endDate" class="activity-date-facts"><template v-if="row.startDate"><dt>{{ ui.copy_296051824f }}</dt><dd>{{ activityDates.formatDateTextOnly(row.startDate) }}</dd></template><template v-if="row.endDate"><dt>{{ ui.copy_932ce40cfb }}</dt><dd>{{ activityDates.formatDateTextOnly(row.endDate) }}</dd></template></dl>
           </div>
           <div class="card-actions">
             <button v-if="canUpdateRecord && !row.isCurrent" class="btn-quiet" type="button" :disabled="blocked" @click="act(row, 'current')">{{ extension.activityActions.current }}</button>
@@ -92,6 +92,9 @@
 
 <script setup>
 import ScoringGuidance from './ScoringGuidance.vue';
+import dateRules from '@/shared/hrProfileDate.js';
+import { getSystemTimezoneConfig } from '@/runtime/dateTime.js';
+const activityDates = dateRules.createHrProfileDate(getSystemTimezoneConfig);
 import ScoringVisibilityGroups from './ScoringVisibilityGroups.vue';
 import { useAdminCapability } from '@/runtime/adminCapabilities.js';
 const canDeleteRecord = useAdminCapability('scoring.activities.delete', 'scoring.activities.delete');
@@ -147,6 +150,11 @@ const visibilityPicker = ref(false);
 const visibilityDictionaries = ref({});
 const candidateNotice = ref('');
 const hasLocation = computed(() => validCoordinates(form.value.locationPolicy));
+const locationDisplay = computed(() => {
+  const name = String(form.value.locationPolicy?.name || '').trim();
+  const address = String(form.value.locationPolicy?.address || '').trim();
+  return { label: name ? extension.location.placeName : extension.location.placeAddress, primary: name || address, secondary: name && address && name !== address ? address : '' };
+});
 function validCoordinates(point) { return point && point.latitude !== null && point.longitude !== null && point.latitude !== '' && point.longitude !== '' && Number.isFinite(Number(point.latitude)) && Number.isFinite(Number(point.longitude)) && Math.abs(Number(point.latitude)) <= 90 && Math.abs(Number(point.longitude)) <= 180; }
 const visiblePeople = computed(() => (form.value.visibility?.assignmentIds || []).map(id => {
   const person = candidates.value.find(row => row.assignmentId === id);
@@ -161,7 +169,7 @@ async function locate() {
     const result=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,maximumAge:0,timeout:15000}));
     if(disposed || expected!==scope() || id!==form.value.id)return;
     if (!validCoordinates(result.coords)) { actionNotice.value=extension.location.placeInvalid; return; }
-    Object.assign(form.value.locationPolicy,{latitude:result.coords.latitude,longitude:result.coords.longitude,coordinateType:'wgs84',name:extension.location.currentPlace,address:''});
+    Object.assign(form.value.locationPolicy,{latitude:result.coords.latitude,longitude:result.coords.longitude,coordinateType:'wgs84',name:'',address:''});
     actionNotice.value='';
   }
   catch(error){if(!disposed && expected===scope())actionNotice.value=error.code===1?extension.location.setupPermissionDenied:error.code===3?extension.location.setupTimedOut:extension.location.setupUnavailable;}
@@ -286,6 +294,10 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 .activity-dates, .activity-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
 .activity-dates .field-input { width: 100%; min-width: 0; }
 .activity-row { flex-direction: column; align-items: stretch; }
+.activity-list-description { color: var(--ui-text-muted); font-size: var(--ui-type-body); line-height: var(--ui-leading-body); white-space: pre-wrap; overflow-wrap: anywhere; }
+.activity-date-facts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,3fr); gap: var(--ui-label-gap) var(--ui-inline-gap); margin: 0; padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-field-radius); background: var(--ui-field-bg); font-size: var(--ui-type-body); line-height: var(--ui-leading-body); }
+.activity-date-facts dt { color: var(--ui-text-muted); }
+.activity-date-facts dd { min-width: 0; margin: 0; color: var(--ui-text-body); overflow-wrap: anywhere; }
 .field > .chip { align-self: flex-start; justify-self: start; }
 form { scroll-margin-top: var(--ui-navbar-height); }
 .activity-location-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,3fr); gap: var(--ui-inline-gap); margin: 0; }

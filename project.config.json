@@ -39,7 +39,7 @@
     "localPlugins": false,
     "disableUseStrict": false,
     "useCompilerPlugins": false,
-    "condition": false,
+    "condition": true,
     "swc": false,
     "disableSWC": true
   },
@@ -781,6 +781,22 @@
       },
       {
         "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails.js"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails.json"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails.wxml"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails.wxss"
+      },
+      {
+        "type": "file",
         "value": "subpackages/scoring/pages/admin/components/scoreRecordDetailDialog/scoreRecordDetailDialog.js"
       },
       {
@@ -794,6 +810,38 @@
       {
         "type": "file",
         "value": "subpackages/scoring/pages/admin/components/scoreRecordDetailDialog/scoreRecordDetailDialog.wxss"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioRuleEditor/unknownRatioRuleEditor.js"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioRuleEditor/unknownRatioRuleEditor.json"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioRuleEditor/unknownRatioRuleEditor.wxml"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioRuleEditor/unknownRatioRuleEditor.wxss"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioSummary/unknownRatioSummary.js"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioSummary/unknownRatioSummary.json"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioSummary/unknownRatioSummary.wxml"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/unknownRatioSummary/unknownRatioSummary.wxss"
       },
       {
         "type": "file",
@@ -909,10 +957,6 @@
       },
       {
         "type": "file",
-        "value": "utils/auditPreviewFiles.js"
-      },
-      {
-        "type": "file",
         "value": "utils/auditVerification.js"
       },
       {
@@ -1001,6 +1045,10 @@
       },
       {
         "type": "file",
+        "value": "utils/scoringScoreOptions.js"
+      },
+      {
+        "type": "file",
         "value": "utils/tableFile.js"
       }
     ],
@@ -1010,5 +1058,8 @@
     "tabIndent": "insertSpaces",
     "tabSize": 2
   },
-  "simulatorPluginLibVersion": {}
+  "simulatorPluginLibVersion": {
+    "wxext14566970e7e9f62": "2.27.3"
+  },
+  "projectArchitecture": "multiPlatform"
 }

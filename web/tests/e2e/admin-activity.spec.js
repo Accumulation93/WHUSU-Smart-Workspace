@@ -160,6 +160,13 @@ test('activity saves native parameters, rereads results and keeps an unfinished 
   await expect(page.getByLabel(ui.copy_a782814703)).toHaveValue('Activity');
   await page.getByRole('button', { name: ui.copy_189d8358eb }).click();
   await expect(page.locator('.activity-row')).toContainText('Activity');
+  await expect(page.locator('.activity-date-facts dt')).toHaveText([ui.copy_296051824f, ui.copy_932ce40cfb]);
+  await expect(page.locator('.activity-date-facts dd')).toHaveText(['2026.10.09', '2026.10.10']);
+  const activityHierarchy = await page.locator('.activity-row .list-row-main').evaluate(node => ({
+    name: node.firstElementChild.textContent,
+    description: node.firstElementChild.nextElementSibling.textContent
+  }));
+  expect(activityHierarchy).toEqual({ name: 'Activity', description: 'Description' });
   await expect(page.getByLabel(ui.copy_a782814703)).toHaveValue('');
   expect(writes).toBe(2);
   await page.locator('.activity-row').getByRole('button', { name: extension.activityActions.edit }).click();

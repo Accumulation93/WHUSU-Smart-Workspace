@@ -4,7 +4,7 @@
     <template v-else>
       <div class="keyboard-row keyboard-navigation">
         <button type="button" class="btn btn-secondary" :disabled="disabled || index <= 0" @click="$emit('navigate', -1)">◀ {{ ui.copy_e00c90cadd }}</button>
-        <output class="keyboard-value">{{ value === '' ? ui.copy_ef8b7ffa9b + ' ' + (index + 1) + ' ' + ui.copy_32ff7fb805 : value + ' ' + ui.copy_717083eab1 }}</output>
+        <output class="keyboard-value">{{ unknown ? extension.unknownRatio.fill.selected : value === '' ? ui.copy_ef8b7ffa9b + ' ' + (index + 1) + ' ' + ui.copy_32ff7fb805 : value + ' ' + ui.copy_717083eab1 }}</output>
         <button type="button" class="btn btn-primary" :disabled="disabled || index >= count - 1" @click="$emit('navigate', 1)">{{ ui.copy_2699b9317a }} ▶</button>
       </div>
       <div class="keyboard-row keyboard-actions">
@@ -28,8 +28,9 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import { quickScores } from '@/runtime/scoringInput.js';
-const props = defineProps({ question: { type: Object, required: true }, value: { type: String, default: '' }, index: Number, count: Number, collapsed: Boolean, disabled: Boolean });
+const props = defineProps({ question: { type: Object, required: true }, value: { type: String, default: '' }, index: Number, count: Number, collapsed: Boolean, disabled: Boolean, unknown: Boolean });
 const emit = defineEmits(['navigate', 'submit', 'collapse', 'expand', 'quick', 'input', 'height']);
 const surface = ref(null);
 const mode = ref('quick');

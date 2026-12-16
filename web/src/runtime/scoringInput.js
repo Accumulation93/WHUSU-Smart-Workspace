@@ -1,4 +1,8 @@
+import scoreOptionsTool from '@/shared/scoringScoreOptions.js';
+
 export function quickScores(question) {
+  const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
+  if (scoreOptions.length) return scoreOptions.map(value => String(value));
   const min = Number(question.minValue);
   const max = Number(question.maxValue);
   const start = Number(question.startValue);

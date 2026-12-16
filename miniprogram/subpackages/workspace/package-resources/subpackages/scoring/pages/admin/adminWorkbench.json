@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
+    "publication-rule-details": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails",
     "scoring-admin-activity-panel": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/activityPanel/activityPanel",
     "readonly-person-table": "/subpackages/workspace/package-resources/components/readonly-person-table/readonly-person-table",
     "list-filter-row": "/subpackages/workspace/package-resources/components/list-filter-row/list-filter-row",
@@ -22,6 +23,8 @@
     "dictionary-usage-dialog": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/dictionaryUsageDialog/dictionaryUsageDialog",
     "hr-import-issue-list": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/hrImportIssueList/hrImportIssueList",
     "score-record-detail-dialog": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/scoreRecordDetailDialog/scoreRecordDetailDialog",
+    "unknown-ratio-summary": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/unknownRatioSummary/unknownRatioSummary",
+    "unknown-ratio-rule-editor": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/unknownRatioRuleEditor/unknownRatioRuleEditor",
     "audit-verification-matches": "/subpackages/workspace/package-resources/components/audit-verification-matches/audit-verification-matches",
     "ui-navbar": "/components/ui-navbar/ui-navbar",
     "person-link": "/subpackages/workspace/package-resources/components/person-link/person-link",

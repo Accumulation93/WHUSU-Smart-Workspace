@@ -7,7 +7,7 @@ const { format: localeFormat } = require('../../../../../locales/runtime');
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
 const { revealScoringEditor } = require('./editorNavigation');
-const { RULE_SCOPE_OPTIONS, emptyRuleForm, emptyRuleFilters, buildRuleListItem, buildRuleFilterOptions, markSelectedRules, filterRuleList, normalizeRuleFilters, createSelectedRuleIdMap, getScopeLabel, buildRuleClausesForBatchApply, buildRuleClausesForSave, normalizeClauseForEdit, moveItem, refreshTemplateConfigSortOrder } = utils;
+const { RULE_SCOPE_OPTIONS, emptyRuleForm, emptyRuleFilters, buildRuleListItem, buildRuleFilterOptions, markSelectedRules, filterRuleList, normalizeRuleFilters, createSelectedRuleIdMap, getScopeLabel, buildRuleClausesForBatchApply, buildRuleClausesForSave, normalizeClauseForEdit, moveItem, refreshTemplateConfigSortOrder, buildScorerUnknownRatioPolicy } = utils;
 const orgSession = require('../../../../../utils/orgSession');
 const { createResultError } = require('../../../../../utils/api');
 const { navigateToTrustedRoute } = require('../../../../../utils/trustedNavigation');
@@ -235,6 +235,37 @@ module.exports = Behavior({
       });
     },
 
+    onUnknownRatioRuleEditorUpdate(e) {
+      if (this.data.loadingMap.saveRule) return;
+      const detail = e.detail || {};
+      if (detail.field === 'clauseAll') {
+        this.setData({
+          ruleForm: {
+            ...this.data.ruleForm,
+            clauseUnknownRatioMaxPercent: String(detail.value || '').trim()
+          }
+        });
+        return;
+      }
+      if (detail.field === 'scorerTotal') {
+        this.setData({
+          ruleForm: {
+            ...this.data.ruleForm,
+            scorerUnknownRatioMaxPercent: String(detail.value || '').trim()
+          }
+        });
+        return;
+      }
+      if (detail.field === 'policies' && Array.isArray(detail.value)) {
+        this.setData({
+          ruleForm: {
+            ...this.data.ruleForm,
+            clauseUnknownRatioSubsetPolicies: detail.value
+          }
+        });
+      }
+    },
+
     onClauseScopeChange(e) {
       const options=this.data.currentActivityTargetKind==='object'?OBJECT_SCOPES:RULE_SCOPE_OPTIONS;
       const clauseScope = options[e.detail.value].value;
@@ -297,6 +328,8 @@ module.exports = Behavior({
           clauseTargetIdentityId: '',
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
+          clauseUnknownRatioMaxPercent: '',
+          clauseUnknownRatioSubsetPolicies: [],
           clauseTemplateId: '',
           clauseTemplateName: '',
           clauseTemplateWeight: '1',
@@ -478,7 +511,6 @@ module.exports = Behavior({
         });
         return;
       }
-
       this.setLoading('batchSaveRules', true);
       wx.showLoading({ title: localeCopy.copy_20c9187fe4, mask: true });
       try {
@@ -632,6 +664,9 @@ module.exports = Behavior({
 
     removeClauseTemplateConfig(e) {
       const index = Number(e.currentTarget.dataset.index);
+      const removedTemplateId = String(
+        (this.data.ruleForm.clauseTemplateConfigs[index] || {}).templateId || ''
+      );
       const nextConfigs = this.data.ruleForm.clauseTemplateConfigs.filter((_, configIndex) => configIndex !== index);
       const nextEditingIndex = this.data.ruleForm.clauseTemplateConfigEditingIndex === index
         ? -1
@@ -643,6 +678,12 @@ module.exports = Behavior({
         ruleForm: {
           ...this.data.ruleForm,
           clauseTemplateConfigs: refreshTemplateConfigSortOrder(nextConfigs),
+          clauseUnknownRatioSubsetPolicies: (this.data.ruleForm.clauseUnknownRatioSubsetPolicies || [])
+            .map(policy => ({
+              ...policy,
+              templateIds: (policy.templateIds || []).filter(id => id !== removedTemplateId)
+            }))
+            .filter(policy => policy.templateIds.length),
           clauseTemplateConfigEditingIndex: nextEditingIndex,
         }
       });
@@ -831,6 +872,8 @@ module.exports = Behavior({
           clauseTargetIdentityId: '',
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
+          clauseUnknownRatioMaxPercent: '',
+          clauseUnknownRatioSubsetPolicies: [],
           clauseTemplateId: '',
           clauseTemplateName: '',
           clauseTemplateWeight: '1',
@@ -876,6 +919,9 @@ module.exports = Behavior({
       if (!targetClause) {
         return;
       }
+      const normalizedClause = normalizeClauseForEdit(targetClause);
+      const clauseRatioPolicies = normalizedClause.unknownRatioPolicies || [];
+      const clauseAllPolicy = clauseRatioPolicies.find(policy => policy.scopeType === 'clause_all');
 
       this.setData({
         ruleForm: {
@@ -886,12 +932,19 @@ module.exports = Behavior({
           clauseTargetIdentityId: targetClause.targetIdentityId || '',
           clauseTargetIdentity: targetClause.targetIdentity || '',
           clauseRequireAllComplete: targetClause.requireAllComplete === true,
+          clauseUnknownRatioMaxPercent: clauseAllPolicy ? String(clauseAllPolicy.maxPercent) : '',
+          clauseUnknownRatioSubsetPolicies: clauseRatioPolicies
+            .filter(policy => policy.scopeType === 'clause_templates')
+            .map(policy => ({
+              maxPercent: String(policy.maxPercent),
+              templateIds: (policy.templateIds || []).slice()
+            })),
           clauseTemplateId: '',
           clauseTemplateName: '',
           clauseTemplateWeight: '1',
           clauseTemplateOrder: '',
           clauseTemplateConfigEditingIndex: -1,
-          clauseTemplateConfigs: refreshTemplateConfigSortOrder(normalizeClauseForEdit(targetClause).templateConfigs),
+          clauseTemplateConfigs: refreshTemplateConfigSortOrder(normalizedClause.templateConfigs),
           clauseEditingIndex: index,
           isRuleClauseEditorVisible: true,
           isTemplateConfigEditorVisible: false
@@ -912,6 +965,8 @@ module.exports = Behavior({
           clauseTargetIdentityId: '',
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
+          clauseUnknownRatioMaxPercent: '',
+          clauseUnknownRatioSubsetPolicies: [],
           clauseTemplateId: '',
           clauseTemplateName: '',
           clauseTemplateWeight: '1',
@@ -947,10 +1002,15 @@ module.exports = Behavior({
           scorerIdentityId: target.scorerIdentityId || '',
           scorerIdentity: target.scorerIdentity || '',
           allowSelfAssessment: target.allowSelfAssessment !== false,
+          scorerUnknownRatioMaxPercent: target.scorerUnknownRatioPolicy
+            ? String(target.scorerUnknownRatioPolicy.maxPercent)
+            : '',
           clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':RULE_SCOPE_OPTIONS[0].value,clauseObjectIds:[],clauseGroupNames:[],
           clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:RULE_SCOPE_OPTIONS[0].label,
           clauseTargetIdentity: '',
           clauseRequireAllComplete: false,
+          clauseUnknownRatioMaxPercent: '',
+          clauseUnknownRatioSubsetPolicies: [],
           clauseTemplateId: '',
           clauseTemplateName: '',
           clauseTemplateWeight: '1',
@@ -1002,6 +1062,11 @@ module.exports = Behavior({
         });
         return;
       }
+      const scorerRatioResult = buildScorerUnknownRatioPolicy(this.data.ruleForm.scorerUnknownRatioMaxPercent);
+      if (!scorerRatioResult.ok) {
+        wx.showToast({ title: scorerRatioResult.message, icon: 'none' });
+        return;
+      }
 
       this.setLoading('saveRule', true);
       try {
@@ -1013,6 +1078,7 @@ module.exports = Behavior({
           scorerDepartmentId,
           scorerIdentityId,
           allowSelfAssessment: this.data.ruleForm.allowSelfAssessment,
+          scorerUnknownRatioPolicy: scorerRatioResult.policy,
           clauses
         });
         if (result.status !== 'success') {
@@ -1227,6 +1293,11 @@ module.exports = Behavior({
         });
         return;
       }
+      const scorerRatioResult = buildScorerUnknownRatioPolicy(this.data.ruleForm.scorerUnknownRatioMaxPercent);
+      if (!scorerRatioResult.ok) {
+        wx.showToast({ title: scorerRatioResult.message, icon: 'none' });
+        return;
+      }
 
       this.setLoading('saveRule', true);
       try {
@@ -1238,6 +1309,7 @@ module.exports = Behavior({
           scorerDepartmentId,
           scorerIdentityId,
           allowSelfAssessment: this.data.ruleForm.allowSelfAssessment,
+          scorerUnknownRatioPolicy: scorerRatioResult.policy,
           clauses
         });
         if (result.status !== 'success') {

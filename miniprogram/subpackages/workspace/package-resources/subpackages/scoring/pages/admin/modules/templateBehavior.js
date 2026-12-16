@@ -2,8 +2,10 @@ const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/s
 // Behavior: template tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
+const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const { revealScoringEditor } = require('./editorNavigation');
-const { TEMPLATE_CSV_FIELDS, emptyTemplateForm, createEmptyQuestion, normalizeTemplateQuestionForForm, moveItem, refreshTemplateConfigSortOrder } = utils;
+const { TEMPLATE_CSV_FIELDS, emptyTemplateForm, createEmptyQuestion, normalizeTemplateQuestionForForm,
+  applyTemplateQuestionScoreInput, moveItem, refreshTemplateConfigSortOrder } = utils;
 const { chooseTableFile, buildCsv, saveAndShareFile } = require('../../../../../utils/tableFile');
 const orgSession = require('../../../../../../../../utils/orgSession');
 
@@ -66,10 +68,14 @@ module.exports = Behavior({
       const questionIndex = Number(index);
       let inputValues = this.data.questionInputValues;
       if (!inputValues[questionIndex] || inputValues[questionIndex][field] === undefined) return;
-      let value = inputValues[questionIndex][field];
-      // Sync the cached value back to the real question data on blur
+      this._flushQuestionInputs();
+    },
+
+    onTemplateQuestionAllowUnknownChange(e) {
+      const questionIndex = Number(e.currentTarget.dataset.index);
+      if (!this.data.templateForm.questions[questionIndex]) return;
       this.setData({
-        [`templateForm.questions[${questionIndex}].${field}`]: value
+        [`templateForm.questions[${questionIndex}].allowUnknown`]: e.detail.value === true
       });
     },
 
@@ -89,9 +95,22 @@ module.exports = Behavior({
       let inputCache = this.data.questionInputValues;
       if (!inputCache || !Object.keys(inputCache).length) return;
       let updates = {};
+      const questions = this.data.templateForm.questions || [];
       for (let qi in inputCache) {
+        let nextQuestion = Object.assign({}, questions[Number(qi)] || {}, inputCache[qi]);
         for (let f in inputCache[qi]) {
           updates['templateForm.questions[' + qi + '].' + f] = inputCache[qi][f];
+        }
+        if (inputCache[qi].scoreInput !== undefined) {
+          const parsed = applyTemplateQuestionScoreInput(nextQuestion, inputCache[qi].scoreInput);
+          for (const field of ['scoreInput', 'scoreOptions', 'scoreOptionsText', 'scoreOptionsPreview', 'scoreSummaryText', 'scoreMode']) {
+            updates['templateForm.questions[' + qi + '].' + field] = nextQuestion[field];
+          }
+          if (parsed.ok) {
+            for (const field of ['minValue', 'startValue', 'maxValue', 'stepValue']) {
+              updates['templateForm.questions[' + qi + '].' + field] = nextQuestion[field];
+            }
+          }
         }
       }
       this.setData(updates);
@@ -327,12 +346,7 @@ module.exports = Behavior({
       };
       // When collapsing, flush any pending input values to the question data
       if (isExpanded) {
-        let inputCache = this.data.questionInputValues;
-        if (inputCache[index]) {
-          for (let f in inputCache[index]) {
-            updates['templateForm.questions[' + index + '].' + f] = inputCache[index][f];
-          }
-        }
+        this._flushQuestionInputs();
       }
       this.setData(updates);
     },
@@ -356,12 +370,10 @@ module.exports = Behavior({
       let form = this.data.templateForm || emptyTemplateForm();
       let name = String(form.name || '').trim();
       let description = String(form.description || '');
-
       if (!name) {
         wx.showToast({ title: localeCopy.copy_9a51765619, icon: 'none' });
         return;
       }
-
       // Validate each question
       let validationErrors = {};
       let firstInvalidIndex = -1;
@@ -369,36 +381,42 @@ module.exports = Behavior({
       let questions = [];
       for (let qi = 0; qi < rawQuestions.length; qi++) {
         let question = rawQuestions[qi];
-        let q = {
-          question: String(question.question || '').trim(),
-          scoreLabel: String(question.scoreLabel || ''),
-          minValue: String(question.minValue == null ? '0' : question.minValue).trim(),
-          startValue: String(question.startValue == null || question.startValue === '' ? '0' : question.startValue).trim(),
-          maxValue: String(question.maxValue == null ? '' : question.maxValue).trim(),
-          stepValue: String(question.stepValue == null || question.stepValue === '' ? '0.5' : question.stepValue).trim()
-        };
+        let q = normalizeTemplateQuestionForForm(question);
+        q.question = String(question.question || '').trim();
+        q.weight = String(question.weight == null || question.weight === '' ? '1' : question.weight).trim();
+        q.allowUnknown = question.allowUnknown === true;
+        q.scoreLabel = String(question.scoreLabel || '');
+        q.scoreInput = String(question.scoreInput == null ? q.stepValue : question.scoreInput);
+        const scoreInput = applyTemplateQuestionScoreInput(q, q.scoreInput);
 
         if (!q.question) {
           validationErrors[qi] = { field: 'question', msg: localeCopy.copy_e6653bb300 };
           if (firstInvalidIndex === -1) firstInvalidIndex = qi;
         }
-        let min = parseFloat(q.minValue);
-        let max = parseFloat(q.maxValue);
-        let step = parseFloat(q.stepValue);
-        if (isNaN(max) || max <= 0) {
+        let questionWeight = parseFloat(q.weight);
+        if (!scoreInput.ok) {
           if (!validationErrors[qi]) {
-            validationErrors[qi] = { field: 'maxValue', msg: localeCopy.copy_17bbfdd98a };
+            validationErrors[qi] = { field: 'scoreInput', msg: extension.scoreOptions.template.invalid };
             if (firstInvalidIndex === -1) firstInvalidIndex = qi;
           }
-        } else if (isNaN(min) || min >= max) {
-          if (!validationErrors[qi]) {
-            validationErrors[qi] = { field: 'minValue', msg: localeCopy.copy_232398a03b };
-            if (firstInvalidIndex === -1) firstInvalidIndex = qi;
+        } else if (scoreInput.mode === 'continuous') {
+          let min = parseFloat(q.minValue);
+          let max = parseFloat(q.maxValue);
+          if (isNaN(max) || max <= 0) {
+            if (!validationErrors[qi]) {
+              validationErrors[qi] = { field: 'maxValue', msg: localeCopy.copy_17bbfdd98a };
+              if (firstInvalidIndex === -1) firstInvalidIndex = qi;
+            }
+          } else if (isNaN(min) || min >= max) {
+            if (!validationErrors[qi]) {
+              validationErrors[qi] = { field: 'minValue', msg: localeCopy.copy_232398a03b };
+              if (firstInvalidIndex === -1) firstInvalidIndex = qi;
+            }
           }
         }
-        if (isNaN(step) || step <= 0) {
+        if (isNaN(questionWeight) || questionWeight <= 0) {
           if (!validationErrors[qi]) {
-            validationErrors[qi] = { field: 'stepValue', msg: localeCopy.copy_5746413c3a };
+            validationErrors[qi] = { field: 'weight', msg: extension.unknownRatio.template.questionWeightInvalid };
             if (firstInvalidIndex === -1) firstInvalidIndex = qi;
           }
         }
@@ -460,7 +478,6 @@ module.exports = Behavior({
       const questions = (item.questions || []).length
         ? (item.questions || []).map((question) => normalizeTemplateQuestionForForm(question))
         : [createEmptyQuestion()];
-
       this.setData({
         templateForm: {
           id: item.id,
@@ -715,6 +732,8 @@ module.exports = Behavior({
       }
 
       const DEFAULT_VALUES = {
+        weight: '1',
+        allowUnknown: false,
         scoreLabel: '',
         minValue: '0',
         startValue: '0',
@@ -741,6 +760,14 @@ module.exports = Behavior({
             q[fk] = DEFAULT_VALUES[fk];
           }
         }
+        const weightCol = fieldToCol.weight;
+        q.weight = weightCol == null ? DEFAULT_VALUES.weight : String(row[weightCol] || '').trim() || DEFAULT_VALUES.weight;
+        const allowUnknownCol = fieldToCol.allowUnknown;
+        const allowUnknownRaw = allowUnknownCol == null ? '' : String(row[allowUnknownCol] || '').trim().toLowerCase();
+        q.allowUnknown = ['1', 'true', 'yes', extension.unknownRatio.template.csvYes].includes(allowUnknownRaw);
+        q.scoreInput = q.stepValue || '1';
+        q.scoreOptions = [];
+        applyTemplateQuestionScoreInput(q, q.scoreInput);
         newQuestions.push(q);
       }
 
@@ -791,6 +818,7 @@ module.exports = Behavior({
     },
 
     exportTemplate() {
+      this._flushQuestionInputs();
       const questions = this.data.templateForm.questions || [];
       if (!questions.length) {
         wx.showToast({ title: localeCopy.copy_f35362f117, icon: 'none' });
@@ -804,6 +832,8 @@ module.exports = Behavior({
           const headers = [
             { key: 'question', label: localeCopy.copy_1af596e2ba },
             { key: 'scoreLabel', label: localeCopy.copy_fd0da10351 },
+            { key: 'weight', label: extension.unknownRatio.template.questionWeight },
+            { key: 'allowUnknown', label: extension.unknownRatio.template.allowUnknown },
             { key: 'minValue', label: localeCopy.copy_e24b33ba5f },
             { key: 'startValue', label: localeCopy.copy_4366ed3bb6 },
             { key: 'maxValue', label: localeCopy.copy_8ca6566932 },
@@ -813,10 +843,13 @@ module.exports = Behavior({
             return {
               question: q.question || '',
               scoreLabel: q.scoreLabel || '',
+              weight: q.weight || '1',
+              allowUnknown: q.allowUnknown === true ? extension.unknownRatio.template.csvYes : extension.unknownRatio.template.csvNo,
               minValue: q.minValue || '0',
               startValue: q.startValue || '0',
               maxValue: q.maxValue || '10',
-              stepValue: q.stepValue || '1'
+              stepValue: q.scoreMode === 'invalid' ? q.scoreInput
+                : (q.scoreOptions && q.scoreOptions.length ? q.scoreOptions.join(',') : (q.stepValue || '1'))
             };
           });
           if (format === 'excel') {

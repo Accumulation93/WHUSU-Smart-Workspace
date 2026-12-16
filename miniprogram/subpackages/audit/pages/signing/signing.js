@@ -8,7 +8,7 @@ const orgSession = require('../../../../utils/orgSession');
 const { callFunction, createResultError, getErrorText } = require('../../../../utils/api');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { signingStepCurrent } = require('../../utils/auditStepView');
-const previewFiles = require('../../package-resources/utils/auditPreviewFiles');
+const previewFiles = require('../../../../utils/auditPreviewFiles');
 
 Page({
   data: { copy, common, navigationTitle: copy.title, navTopPx: 0, workspaceOrientation: 'auto', fileName: '', fileImage: '', fileId: '',

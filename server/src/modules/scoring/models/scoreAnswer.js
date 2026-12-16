@@ -24,18 +24,20 @@ async function getByRecordIds(recordIds) {
 async function getCalculationScores(recordIds, orgId, connection = pool) {
   if (!recordIds.length) return [];
   const [rows] = await connection.query(
-    `SELECT record_id, question_index, score FROM score_answers
+    `SELECT record_id, question_index, score, is_unknown FROM score_answers
       WHERE record_id IN (${recordIds.map(() => '?').join(',')}) AND org_id = ?`,
     [...recordIds, orgId]
   );
   return rows;
 }
 
-async function create(id, recordId, questionIndex, score) {
+async function create(id, recordId, questionIndex, score, isUnknown = false) {
   const orgId = await getCurrentOrgId();
   await pool.query(
-    'INSERT INTO score_answers (id, record_id, question_index, score, org_id) VALUES (?, ?, ?, ?, ?)',
-    [id, recordId, questionIndex, score, orgId]
+    `INSERT INTO score_answers
+       (id, record_id, question_index, score, is_unknown, org_id)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [id, recordId, questionIndex, score, isUnknown ? 1 : 0, orgId]
   );
 }
 
@@ -47,10 +49,15 @@ async function removeByRecordId(recordId) {
 async function createMany(answers) {
   if (!answers.length) return;
   const orgId = await getCurrentOrgId();
-  const placeholders = answers.map(() => '(?, ?, ?, ?, ?)').join(', ');
-  const values = answers.flatMap(a => [a.id, a.recordId, a.questionIndex, a.score, orgId]);
+  const placeholders = answers.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+  const values = answers.flatMap(a => [
+    a.id, a.recordId, a.questionIndex, a.score,
+    (a.isUnknown || a.is_unknown) ? 1 : 0, orgId
+  ]);
   await pool.query(
-    `INSERT INTO score_answers (id, record_id, question_index, score, org_id) VALUES ${placeholders}`,
+    `INSERT INTO score_answers
+       (id, record_id, question_index, score, is_unknown, org_id)
+     VALUES ${placeholders}`,
     values
   );
 }

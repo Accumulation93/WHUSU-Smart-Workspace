@@ -2,6 +2,13 @@
 'use strict';
 
 const sharedModule = Object.freeze({
+  questionDescription: '分值说明',
+  scoreRange: '评分范围',
+  startValue: '起始分',
+  stepValue: '分值间隔',
+  department: '部门',
+  identity: '身份类别',
+  workGroup: '职能组',
   assignmentNatureStaff: '本会工作角色',
   assignmentNatureLiaison: '学院对接工作角色',
   assignmentNatureOther: '其他工作角色',
@@ -23,7 +30,7 @@ const sharedModule = Object.freeze({
   workContextTitle: '需要切换工作角色',
   copy_0c1a3a9fd9: "考核评分",
   copy_0e293b9410: '超出评分范围',
-  copy_0e686e89bb: "最低分：",
+  copy_0e686e89bb: '起始分：',
   copy_0f2366ca9b: '请重新选择任务',
   copy_12cd162fda: "被评分人",
   copy_1f4d77229c: "填写评分",

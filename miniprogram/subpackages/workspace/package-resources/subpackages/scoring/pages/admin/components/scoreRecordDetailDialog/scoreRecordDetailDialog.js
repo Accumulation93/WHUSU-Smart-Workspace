@@ -1,3 +1,5 @@
+const scoringExtension = require('../../../../../../locales/zh-CN/scoringExtension');
+
 Component({
   options: {
     styleIsolation: 'apply-shared'
@@ -9,6 +11,8 @@ Component({
     recordDetail: Object,
     canRevoke: Boolean
   },
+
+  data: { scoringExtension },
 
   methods: {
     emitClose() {

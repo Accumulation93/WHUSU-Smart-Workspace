@@ -2,10 +2,14 @@
 
 const { buildCalculationPolicySignature } = require('./calculationSnapshotSignature');
 const natureRulePolicy = require('../../../core/services/natureRulePolicy');
+const scoreOptionsTool = require('./scoringScoreOptions');
 
 const CALCULATION_SNAPSHOT_VERSION = 2;
 const NATURE_CALCULATION_SNAPSHOT_VERSION = 3;
 const LEGACY_CALCULATION_SNAPSHOT_VERSION = 1;
+const QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION = 5;
+const SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION = 6;
+const UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION = 7;
 
 function text(value) {
   return value === null || value === undefined ? '' : String(value).trim();
@@ -65,10 +69,10 @@ function canonicalParticipant(source) {
   });
 }
 
-function canonicalQuestion(source, fallbackIndex) {
+function canonicalQuestion(source, fallbackIndex, version) {
   const item = source || {};
   const questionIndex = integer(item.questionIndex, fallbackIndex);
-  return {
+  const canonical = {
     id: text(item.id),
     questionIndex,
     globalQuestionIndex: integer(item.globalQuestionIndex, questionIndex),
@@ -79,11 +83,19 @@ function canonicalQuestion(source, fallbackIndex) {
     maxValue: number(item.maxValue),
     stepValue: number(item.stepValue, 1)
   };
+  if (Number(version) >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) {
+    canonical.weight = number(item.weight, 1);
+    canonical.allowUnknown = bool(item.allowUnknown);
+  }
+  if (Number(version) >= SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION) {
+    canonical.scoreOptions = scoreOptionsTool.storedScoreOptions(item.scoreOptions);
+  }
+  return canonical;
 }
 
-function canonicalTemplate(source, fallbackSortOrder) {
+function canonicalTemplate(source, fallbackSortOrder, version) {
   const item = source || {};
-  return {
+  const canonical = {
     templateId: text(item.templateId),
     templateName: text(item.templateName),
     weight: number(item.weight, 1),
@@ -92,14 +104,28 @@ function canonicalTemplate(source, fallbackSortOrder) {
     trimHighCount: integer(item.trimHighCount),
     trimLowCount: integer(item.trimLowCount),
     questions: (Array.isArray(item.questions) ? item.questions : [])
-      .map((question, index) => canonicalQuestion(question, index + 1))
+      .map((question, index) => canonicalQuestion(question, index + 1, version))
   };
+  if (Number(version) >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) {
+    const scopeOrder = { record: 1, scorer_category: 2, all_scorers: 3, clause_all: 4, clause_templates: 5, scorer_total: 6 };
+    canonical.unknownRatioRules = Number(version) >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
+      ? []
+      : (Array.isArray(item.unknownRatioRules) ? item.unknownRatioRules : [])
+        .map(rule => ({
+          scopeType: text(rule && rule.scopeType),
+          maxPercent: number(rule && rule.maxPercent)
+        }))
+        .sort((left, right) => (scopeOrder[left.scopeType] || 99) - (scopeOrder[right.scopeType] || 99)
+          || left.scopeType.localeCompare(right.scopeType));
+  }
+  return canonical;
 }
 
 function canonicalizeCalculationSnapshot(source) {
   const snapshot = source || {};
   const rule = snapshot.rule || {};
   const clause = snapshot.clause || {};
+  const sourceVersion = Number(snapshot.version) || CALCULATION_SNAPSHOT_VERSION;
   const canonical = {
     version: CALCULATION_SNAPSHOT_VERSION,
     capturedAt: text(snapshot.capturedAt),
@@ -123,8 +149,7 @@ function canonicalizeCalculationSnapshot(source) {
       requiredTargets: (Array.isArray(clause.requiredTargets) ? clause.requiredTargets : [])
         .map(canonicalParticipantEvidence)
     },
-    templates: (Array.isArray(snapshot.templates) ? snapshot.templates : [])
-      .map((template, index) => canonicalTemplate(template, index + 1))
+    templates: []
   };
   if (snapshot.target?.context?.targetKind === 'object' || Number(snapshot.version) === 4 || Number(snapshot.version) === NATURE_CALCULATION_SNAPSHOT_VERSION
     || rule.natureIds != null || clause.natureIds != null) {
@@ -132,7 +157,9 @@ function canonicalizeCalculationSnapshot(source) {
     canonical.rule.natureIds = natureRulePolicy.normalize(rule.natureIds);
     canonical.clause.natureIds = natureRulePolicy.normalize(clause.natureIds);
   }
-  if (Number(snapshot.version) === 4 || snapshot.target?.context?.targetKind === 'object') {
+  if (Number(snapshot.version) === 4
+    || sourceVersion >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION
+    || snapshot.target?.context?.targetKind === 'object') {
     canonical.version = 4;
     canonical.rule.scorerSelection = rule.scorerSelection || 'conditions';
     canonical.rule.scorerAssignmentIds = Array.isArray(rule.scorerAssignmentIds) ? rule.scorerAssignmentIds.map(text) : [];
@@ -144,6 +171,30 @@ function canonicalizeCalculationSnapshot(source) {
       canonical.target.assignmentId = '';
     }
   }
+  if (sourceVersion === QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) {
+    canonical.version = QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
+  } else if (sourceVersion === SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION) {
+    canonical.version = SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION;
+  } else if (sourceVersion >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION) {
+    canonical.version = UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION;
+  }
+  if (canonical.version >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION) {
+    const scopeOrder = { clause_all: 1, clause_templates: 2, scorer_total: 3 };
+    canonical.rule.unknownRatioPolicies = (Array.isArray(rule.unknownRatioPolicies) ? rule.unknownRatioPolicies : [])
+      .map(item => ({
+        policyId: text(item && item.policyId),
+        scopeType: text(item && item.scopeType),
+        clauseId: text(item && item.clauseId),
+        templateIds: [...new Set((Array.isArray(item && item.templateIds) ? item.templateIds : [])
+          .map(text).filter(Boolean))].sort(),
+        maxPercent: number(item && item.maxPercent)
+      }))
+      .sort((left, right) => (scopeOrder[left.scopeType] || 99) - (scopeOrder[right.scopeType] || 99)
+        || left.clauseId.localeCompare(right.clauseId)
+        || left.policyId.localeCompare(right.policyId));
+  }
+  canonical.templates = (Array.isArray(snapshot.templates) ? snapshot.templates : [])
+    .map((template, index) => canonicalTemplate(template, index + 1, canonical.version));
   canonical.calculationPolicySignature = buildCalculationPolicySignature(canonical, canonical.version);
   return canonical;
 }
@@ -171,7 +222,14 @@ function sameCanonicalValue(value, canonical) {
 
 function isCanonicalCalculationSnapshot(snapshot) {
   try {
-    return [CALCULATION_SNAPSHOT_VERSION, NATURE_CALCULATION_SNAPSHOT_VERSION, 4].includes(Number(snapshot && snapshot.version))
+    return [
+      CALCULATION_SNAPSHOT_VERSION,
+      NATURE_CALCULATION_SNAPSHOT_VERSION,
+      4,
+      QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
+      SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION,
+      UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
+    ].includes(Number(snapshot && snapshot.version))
       && sameCanonicalValue(snapshot, canonicalizeCalculationSnapshot(snapshot));
   } catch (_) {
     return false;
@@ -181,13 +239,19 @@ function isCanonicalCalculationSnapshot(snapshot) {
 function isSupportedCalculationSnapshotVersion(value) {
   const version = Number(value);
   return version === 4 || version === LEGACY_CALCULATION_SNAPSHOT_VERSION || version === CALCULATION_SNAPSHOT_VERSION
-    || version === NATURE_CALCULATION_SNAPSHOT_VERSION;
+    || version === NATURE_CALCULATION_SNAPSHOT_VERSION
+    || version === QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION
+    || version === SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION
+    || version === UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION;
 }
 
 module.exports = {
   CALCULATION_SNAPSHOT_VERSION,
   NATURE_CALCULATION_SNAPSHOT_VERSION,
   LEGACY_CALCULATION_SNAPSHOT_VERSION,
+  QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
+  SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION,
+  UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION,
   canonicalizeCalculationSnapshot,
   isCanonicalCalculationSnapshot,
   isSupportedCalculationSnapshotVersion,

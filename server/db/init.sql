@@ -210,17 +210,36 @@ CREATE TABLE IF NOT EXISTS score_question_templates (
     REFERENCES organizations(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS score_unknown_ratio_rules (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  template_id VARCHAR(64) NOT NULL,
+  scope_type VARCHAR(32) NOT NULL,
+  max_percent DECIMAL(5,2) NOT NULL,
+  org_id VARCHAR(64) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE INDEX uk_surr_template_scope (template_id, scope_type),
+  INDEX idx_surr_org (org_id),
+  CONSTRAINT fk_surr_template FOREIGN KEY (template_id)
+    REFERENCES score_question_templates(id) ON DELETE CASCADE,
+  CONSTRAINT fk_surr_org FOREIGN KEY (org_id)
+    REFERENCES organizations(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- 从 templates.questions JSON 拆出，有顺序
 CREATE TABLE IF NOT EXISTS score_questions (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   template_id VARCHAR(64) NOT NULL,
   sort_order INT NOT NULL DEFAULT 1,
   question TEXT,
+  weight DECIMAL(10,4) NOT NULL DEFAULT 1.0000,
+  allow_unknown TINYINT(1) NOT NULL DEFAULT 0,
   score_label TEXT,
   min_value DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   start_value DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   max_value DECIMAL(10,2) NOT NULL DEFAULT 5.00,
   step_value DECIMAL(10,2) NOT NULL DEFAULT 1.00,
+  score_options_json JSON NULL,
   INDEX idx_sq_template (template_id),
   CONSTRAINT fk_sq_template FOREIGN KEY (template_id)
     REFERENCES score_question_templates(id) ON DELETE CASCADE
@@ -289,6 +308,27 @@ CREATE TABLE IF NOT EXISTS clause_template_configs (
     REFERENCES score_question_templates(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS score_unknown_ratio_policies (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  policy_key VARCHAR(128) NOT NULL,
+  rule_id VARCHAR(64) NOT NULL,
+  clause_id VARCHAR(64) DEFAULT NULL,
+  scope_type VARCHAR(32) NOT NULL,
+  template_ids_json JSON NOT NULL,
+  max_percent DECIMAL(5,2) NOT NULL,
+  org_id VARCHAR(64) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE INDEX uk_surp_rule_policy (rule_id, policy_key),
+  INDEX idx_surp_rule (rule_id),
+  INDEX idx_surp_clause (clause_id),
+  INDEX idx_surp_org (org_id),
+  CONSTRAINT fk_surp_rule FOREIGN KEY (rule_id)
+    REFERENCES rate_target_rules(id) ON DELETE CASCADE,
+  CONSTRAINT fk_surp_org FOREIGN KEY (org_id)
+    REFERENCES organizations(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS score_template_order (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   activity_id VARCHAR(64) NOT NULL,
@@ -343,6 +383,7 @@ CREATE TABLE IF NOT EXISTS score_answers (
   record_id VARCHAR(64) NOT NULL,
   question_index INT NOT NULL DEFAULT 1,
   score DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+  is_unknown TINYINT(1) NOT NULL DEFAULT 0,
   org_id VARCHAR(64) NOT NULL DEFAULT '',
   INDEX idx_sa_record (record_id),
   INDEX idx_sa_org (org_id),

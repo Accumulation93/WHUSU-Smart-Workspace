@@ -14,7 +14,9 @@ function selectLocation(page, map) {
     success(result){
       if(!current())return;
       if(!Number.isFinite(result.latitude)||Math.abs(result.latitude)>90||!Number.isFinite(result.longitude)||Math.abs(result.longitude)>180){wx.showModal({title:copy.title,content:copy.placeInvalid,showCancel:false});return;}
-      page.setData({'activityForm.locationPolicy':Object.assign({},page.data.activityForm.locationPolicy,{latitude:result.latitude,longitude:result.longitude,coordinateType:map?'gcj02':'wgs84',name:map?(result.name || ''):copy.currentPlace,address:map?(result.address || ''):''})});
+      const name=typeof result.name==='string'?result.name.trim():'';
+      const address=typeof result.address==='string'?result.address.trim():'';
+      page.setData({'activityForm.locationPolicy':Object.assign({},page.data.activityForm.locationPolicy,{latitude:result.latitude,longitude:result.longitude,coordinateType:map?'gcj02':'wgs84',name:map?name:'',address:map?address:''})});
     },
     fail(error){
       if(!current())return;

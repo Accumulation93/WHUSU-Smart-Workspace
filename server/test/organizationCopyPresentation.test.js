@@ -5,7 +5,12 @@ const { describeConfiguration } = require('../../shared/organizationCopyPresenta
 const { copiedConfigurationDestination } = require('../../shared/organizationCopyPresentation');
 const ui = require('../../shared/locales/zh-CN/authorization');
 const text = ui.configurationCopy;
-const detailText = { nature: require('../../shared/locales/zh-CN/identityNatureRelations'), scoring: require('../../shared/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior') };
+const detailText = {
+  nature: require('../../shared/locales/zh-CN/identityNatureRelations'),
+  scoring: require('../../shared/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior'),
+  unknownRatio: require('../../shared/locales/zh-CN/scoringExtension').unknownRatio,
+  scoreOptions: require('../../shared/locales/zh-CN/scoringExtension').scoreOptions
+};
 const render = (kind, value) => describeConfiguration(kind, value, ui, detailText);
 const structuredRows = value => value.sections.flatMap(section => section.rows.concat(section.groups.flatMap(group => group.rows)));
 const lines = value => value.sections.flatMap(section => section.lines).join('\n');
@@ -80,6 +85,22 @@ test('字典、事由、题目、权限方案各自保留内容和正确的生�
   assert.ok(lines(render('venue.purposes', { text: '会议', sortOrder: 3 })).includes(text.summaryRow(text.sortOrder, 3)));
   assert.ok(lines(render('scoring.templates', { questions: [{ question: '题目', scoreLabel: '标准', minValue: 0, startValue: 5, maxValue: 10, stepValue: 0.5 }] }))
     .includes(text.scoreRange(0, 5, 10, 0.5)));
+  const scoringTemplate = render('scoring.templates', {
+    unknownRatioRules: [{ scopeType: 'record', maxPercent: 25 }],
+    questions: [{ question: '题目', scoreLabel: '标准', weight: 2, allowUnknown: true, minValue: 0, startValue: 5, maxValue: 10, stepValue: 0.5 }]
+  });
+  const rows = structuredRows(scoringTemplate);
+  assert.ok(rows.some(row => row.key === 'weight' && row.values[0] === '2'));
+  assert.ok(rows.some(row => row.key === 'allowUnknown' && row.values[0] === detailText.unknownRatio.template.allowUnknownEnabled));
+  assert.ok(rows.some(row => row.key === 'unknownRatio-record' && row.values[0] === '25%'));
+  const discrete = render('scoring.templates', {
+    questions: [{ question: '离散题目', scoreLabel: '', minValue: 0, startValue: 0, maxValue: 8, stepValue: 1,
+      scoreOptions: [0, 2, 3, 5, 8], weight: 1, allowUnknown: false }]
+  });
+  assert.ok(lines(discrete).includes('可选分数：0、2、3、5、8'));
+  assert.ok(structuredRows(discrete).some(row => row.key === 'scoreOptions'
+    && row.label === '可选分数' && row.values.join(',') === '0,2,3,5,8'));
+  assert.equal(structuredRows(discrete).some(row => row.key === 'stepValue'), false);
   const scheme = render('authorization.schemes', { capabilities: ['venue.bookings.read'] });
   assert.equal(scheme.notice, text.schemeNotice);
   assert.ok(lines(scheme).includes(ui.capabilityLabel(ui.resources['venue.bookings'], ui.actions.read)));
@@ -166,7 +187,7 @@ test('通讯录与日程的性质和同性质关系分别使用真实语义', ()
 test('评分分值独立成行，零值及小数不丢失或被摘要替代', () => {
   const value = render('scoring.templates', adapterFixtures()['scoring.templates']);
   const question = value.sections.find(section => section.title === text.question(1));
-  assert.equal(question.rows.length, 6);
+  assert.equal(question.rows.length, 7);
   assert.deepEqual(question.rows.find(row => row.key === 'minValue').values, ['0']);
   assert.deepEqual(question.rows.find(row => row.key === 'startValue').values, ['0']);
   assert.deepEqual(question.rows.find(row => row.key === 'stepValue').values, ['0.25']);

@@ -9,7 +9,7 @@ function normalizeScore(value) {
 
 function createScoreSignature(questionList) {
   return (Array.isArray(questionList) ? questionList : []).map(function (question) {
-    return normalizeScore(question && question.score);
+    return (question && question.isUnknown === true ? 'unknown' : normalizeScore(question && question.score));
   }).join('\u001f');
 }
 

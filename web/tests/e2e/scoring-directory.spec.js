@@ -19,6 +19,12 @@ test('directory uses grouped whole cards, three counts and only necessary assign
   await setup(page);
   await page.goto('/web/scoring/tasks?activityId=activity');
   await expect(page.getByText(activity.description)).toBeVisible();
+  const descriptionWithinActivity = await page.getByText(activity.description).evaluate(node => {
+    const card = node.closest('.card');
+    const selector = card.querySelector('.scoring-activity-select');
+    return !!selector && selector.getBoundingClientRect().bottom <= node.getBoundingClientRect().top;
+  });
+  expect(descriptionWithinActivity).toBe(true);
   const selector = page.locator('.scoring-activity-select');
   const selectorLayout = await selector.evaluate(node => {
     const title = node.querySelector('.section-title');

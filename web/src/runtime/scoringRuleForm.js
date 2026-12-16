@@ -20,6 +20,7 @@ function emptyRuleForm() {
     natureIds: [],
     legacyNature: false,
     allowSelfAssessment: true,
+    scorerUnknownRatioMaxPercent: '',
     clauseScope: RULE_SCOPE_OPTIONS[0].value,
     clauseScopeLabel: RULE_SCOPE_OPTIONS[0].label,
     clauseObjectIds:[],clauseGroupNames:[],
@@ -27,6 +28,8 @@ function emptyRuleForm() {
     clauseTargetIdentity: '',
     clauseNatureIds: [],
     clauseRequireAllComplete: false,
+    clauseUnknownRatioMaxPercent: '',
+    clauseUnknownRatioSubsetPolicies: [],
     clauseTemplateId: '',
     clauseTemplateName: '',
     clauseTemplateWeight: '1',
@@ -68,6 +71,13 @@ function normalizeClauseForEdit(clause = {}) {
     natureIds: Array.isArray(clause.natureIds) ? clause.natureIds.slice() : null,
     targetIdentity: String(clause.targetIdentity || '').trim(),
     requireAllComplete: clause.requireAllComplete === true,
+    unknownRatioPolicies: Array.isArray(clause.unknownRatioPolicies)
+      ? clause.unknownRatioPolicies.map(policy => ({
+        scopeType: policy.scopeType,
+        templateIds: Array.isArray(policy.templateIds) ? policy.templateIds.slice() : [],
+        maxPercent: Number(policy.maxPercent)
+      }))
+      : [],
     templateConfigs
   };
 }
@@ -221,8 +231,51 @@ function buildRuleClausesForSave(form = {}) {
     targetIdentityId,
     targetIdentity,
     requireAllComplete: form.clauseRequireAllComplete === true,
+    unknownRatioPolicies: [],
     templateConfigs: mergedConfigResult.templateConfigs
   };
+  const allTemplateIds = nextClause.templateConfigs.map(config => config.templateId).sort();
+  const allPercentText = String(form.clauseUnknownRatioMaxPercent == null ? '' : form.clauseUnknownRatioMaxPercent).trim();
+  if (allPercentText) {
+    const allPercent = Number(allPercentText);
+    if (!/^\d+(\.\d{1,2})?$/.test(allPercentText)
+      || !Number.isFinite(allPercent) || allPercent < 0 || allPercent > 100) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.invalidPercent };
+    }
+    nextClause.unknownRatioPolicies.push({
+      scopeType: 'clause_all',
+      templateIds: allTemplateIds,
+      maxPercent: Math.round(allPercent * 100) / 100
+    });
+  }
+  const seenPolicyKeys = new Set(nextClause.unknownRatioPolicies.map(policy => policy.scopeType + '::' + policy.templateIds.slice().sort().join('|')));
+  for (const sourcePolicy of Array.isArray(form.clauseUnknownRatioSubsetPolicies) ? form.clauseUnknownRatioSubsetPolicies : []) {
+    const percentText = String(sourcePolicy.maxPercent == null ? '' : sourcePolicy.maxPercent).trim();
+    const selectedIds = [...new Set(Array.isArray(sourcePolicy.templateIds) ? sourcePolicy.templateIds : [])].sort();
+    if (!percentText && !selectedIds.length) continue;
+    const percent = Number(percentText);
+    if (!percentText || !/^\d+(\.\d{1,2})?$/.test(percentText)
+      || !Number.isFinite(percent) || percent < 0 || percent > 100) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.invalidPercent };
+    }
+    if (!selectedIds.length) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.templateRequired };
+    }
+    if (selectedIds.some(id => !allTemplateIds.includes(id))) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.removeTemplateBlocked };
+    }
+    const scopeType = selectedIds.length === allTemplateIds.length ? 'clause_all' : 'clause_templates';
+    const key = scopeType + '::' + selectedIds.join('|');
+    if (seenPolicyKeys.has(key)) {
+      return { ok: false, clauses, message: extension.unknownRatio.policy.validation.duplicate };
+    }
+    seenPolicyKeys.add(key);
+    nextClause.unknownRatioPolicies.push({
+      scopeType,
+      templateIds: selectedIds,
+      maxPercent: Math.round(percent * 100) / 100
+    });
+  }
   const editingIndex = Number(form.clauseEditingIndex);
   if (editingIndex >= 0 && clauses[editingIndex]) {
     clauses[editingIndex] = nextClause;
@@ -247,6 +300,17 @@ function buildRuleClausesForSave(form = {}) {
   };
 }
 
+function buildScorerUnknownRatioPolicy(maxPercentValue) {
+  const raw = String(maxPercentValue == null ? '' : maxPercentValue).trim();
+  if (!raw) return { ok: true, policy: null };
+  const maxPercent = Number(raw);
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)
+    || !Number.isFinite(maxPercent) || maxPercent < 0 || maxPercent > 100) {
+    return { ok: false, policy: null, message: extension.unknownRatio.policy.validation.invalidPercent };
+  }
+  return { ok: true, policy: { scopeType: 'scorer_total', maxPercent: Math.round(maxPercent * 100) / 100 } };
+}
+
 function buildRuleClausesForBatchApply(form = {}) {
   const clauses = Array.isArray(form.clauses)
     ? form.clauses.map((item) => normalizeClauseForEdit(item))
@@ -258,4 +322,4 @@ function buildRuleClausesForBatchApply(form = {}) {
   };
 }
 
-export { RULE_SCOPE_OPTIONS, emptyRuleForm, createTemplateConfig, normalizeClauseForEdit, refreshTemplateConfigSortOrder, getScopeLabel, normalizeTemplateConfigsForSave, buildPendingTemplateConfigForSave, mergePendingTemplateConfig, buildRuleClausesForSave, buildRuleClausesForBatchApply };
+export { RULE_SCOPE_OPTIONS, emptyRuleForm, createTemplateConfig, normalizeClauseForEdit, refreshTemplateConfigSortOrder, getScopeLabel, normalizeTemplateConfigsForSave, buildPendingTemplateConfigForSave, mergePendingTemplateConfig, buildRuleClausesForSave, buildRuleClausesForBatchApply, buildScorerUnknownRatioPolicy };

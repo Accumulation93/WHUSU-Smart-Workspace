@@ -362,6 +362,36 @@
     "event": "DELETE"
   },
   {
+    "name": "cv_scoring_unknown_ratio_rules_i",
+    "table": "score_unknown_ratio_rules",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_scoring_unknown_ratio_rules_u",
+    "table": "score_unknown_ratio_rules",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_scoring_unknown_ratio_rules_d",
+    "table": "score_unknown_ratio_rules",
+    "event": "DELETE"
+  },
+  {
+    "name": "cv_scoring_unknown_ratio_policies_i",
+    "table": "score_unknown_ratio_policies",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_scoring_unknown_ratio_policies_u",
+    "table": "score_unknown_ratio_policies",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_scoring_unknown_ratio_policies_d",
+    "table": "score_unknown_ratio_policies",
+    "event": "DELETE"
+  },
+  {
     "name": "cv_score_questions_i",
     "table": "score_questions",
     "event": "INSERT"

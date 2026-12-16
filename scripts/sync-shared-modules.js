@@ -21,6 +21,11 @@ const MANIFEST = [
   { source: 'shared/hrImportIssueView.js', targets: [{ path: 'miniprogram/utils/hrImportIssueView.js' }, { path: 'web/src/shared/hrImportIssueView.js', format: 'esm' }] },
   { source: 'shared/messageFactsView.js', targets: [{ path: 'miniprogram/utils/messageFactsView.js' }, { path: 'web/src/shared/messageFactsView.js', format: 'esm' }] },
   { source: 'shared/scoringPublicationView.js', targets: [{ path: 'miniprogram/utils/scoringPublicationView.js' }, { path: 'web/src/shared/scoringPublicationView.js', format: 'esm' }] },
+  { source: 'shared/scoringScoreOptions.js', targets: [
+    { path: 'miniprogram/utils/scoringScoreOptions.js' },
+    { path: 'web/src/shared/scoringScoreOptions.js', format: 'esm' },
+    { path: 'server/src/modules/scoring/utils/scoringScoreOptions.js' }
+  ] },
   { source: 'shared/hrProfileStatusView.js', targets: [{ path: 'miniprogram/utils/hrProfileStatusView.js' }, { path: 'web/src/shared/hrProfileStatusView.js', format: 'esm' }] },
   { source: 'shared/auditConditionView.js', targets: [{ path: 'miniprogram/utils/auditConditionView.js' }, { path: 'web/src/shared/auditConditionView.js', format: 'esm' }] },
   { source: 'shared/hrValueValidation.js', targets: [{ path: 'miniprogram/utils/hrValueValidation.js' }, { path: 'web/src/shared/hrValueValidation.js', format: 'esm' }] },

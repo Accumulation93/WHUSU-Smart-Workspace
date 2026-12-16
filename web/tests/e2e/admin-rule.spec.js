@@ -8,6 +8,7 @@ import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import responseMessages from '../../src/locales/zh-CN/shared/responseMessages.js';
 import utilityCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/adminUtils.js';
 import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 const config=(id='t1',name='Template A')=>({templateId:id,templateName:name,weight:1,sortOrder:1,calculationMethod:'weighted_average',trimHighCount:0,trimLowCount:0});
 const clause=()=>({natureIds:['staff'],scopeType:'all_people',targetIdentityId:'',targetIdentity:'',requireAllComplete:false,templateConfigs:[config()]});
 const rule=(id='r1',department='Department A',allow=false)=>({id,natureIds:['staff'],activityId:'a1',activityName:'Activity A',scorerDepartmentId:id==='r1'?'d1':'d2',scorerDepartment:department,scorerIdentityId:'i1',scorerIdentity:'Identity A',allowSelfAssessment:allow,clauses:[clause()]});
@@ -50,6 +51,27 @@ test('rule editing and save reread preserve disabled self assessment through an 
 test('new category includes pending clause and template drafts with native weight and trim fields',async({page})=>{
  const state=await setup(page);await open(page);await page.getByLabel(ui.copy_2c2a412327,{exact:true}).selectOption('d2');await page.getByLabel(ui.copy_bf4cf396ad,{exact:true}).selectOption('i1');await newClause(page);await page.getByLabel(ui.copy_30e235fb56,{exact:true}).fill('2.5');await page.getByLabel(ui.copy_02151fbb6a,{exact:true}).selectOption('trim_extremes');await page.getByLabel(ui.copy_413624a39e,{exact:true}).fill('1');await page.getByLabel(ui.copy_061e85a1bb,{exact:true}).fill('2');await saveCategory(page).click();await expect.poll(()=>state.reads).toBe(2);
  expect(state.writes[0].body.clauses[0]).toMatchObject({scopeType:'all_people',targetIdentityId:'',requireAllComplete:false,templateConfigs:[{templateId:'t1',weight:'2.5',sortOrder:'1',calculationMethod:'trim_extremes',trimHighCount:1,trimLowCount:2}]});expect(JSON.stringify(state.writes[0].body)).not.toContain('"key"');
+});
+
+test('unknown ratio limits belong to scorer rules and clause template sets',async({page})=>{
+ const state=await setup(page);await open(page);
+ await page.getByLabel(ui.copy_2c2a412327,{exact:true}).selectOption('d2');await page.getByLabel(ui.copy_bf4cf396ad,{exact:true}).selectOption('i1');
+ await page.getByLabel(extension.unknownRatio.policy.scorerTotal.label,{exact:true}).fill('30');
+ await newClause(page);await storeConfig(page);
+ await page.getByRole('button',{name:ui.copy_104a8f33bb,exact:true}).click();await page.locator('.template-editor').getByLabel(ui.copy_5a49161fd7,{exact:true}).selectOption('t2');await storeConfig(page);
+ const ratioSection=page.locator('section.list-row').filter({hasText:extension.unknownRatio.policy.title});
+ await ratioSection.getByLabel(extension.unknownRatio.policy.clauseAll.label,{exact:true}).fill('20');
+ await ratioSection.getByRole('button',{name:extension.unknownRatio.policy.partial.add,exact:true}).click();
+ await ratioSection.getByRole('button',{name:'Template A',exact:true}).click();
+ await ratioSection.locator('article input').fill('10');
+ await page.getByRole('button',{name:ui.copy_8d32562588,exact:true}).click();
+ await saveCategory(page).click();
+ await expect.poll(()=>state.reads).toBe(2);
+ expect(state.writes[0].body.scorerUnknownRatioPolicy).toEqual({scopeType:'scorer_total',maxPercent:30});
+ expect(state.writes[0].body.clauses[0].unknownRatioPolicies).toEqual([
+   {scopeType:'clause_all',templateIds:['t1','t2'],maxPercent:20},
+   {scopeType:'clause_templates',templateIds:['t1'],maxPercent:10}
+ ]);
 });
 
 test('clause editor validates scope and weights, confirms explicitly and cancels without changing saved clauses',async({page})=>{

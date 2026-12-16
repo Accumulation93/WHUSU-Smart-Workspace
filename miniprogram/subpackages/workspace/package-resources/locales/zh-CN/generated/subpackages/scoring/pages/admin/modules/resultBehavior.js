@@ -10,7 +10,7 @@ module.exports = Object.freeze({
   copy_31d4595959: '全部',
   copy_40fc2b38e6: '全部职能组',
   copy_4b213fd88a: '取消',
-  copy_4e36c10a9e: '请先设置当前评分活动',
+  copy_4e36c10a9e: '请选择评分活动',
   copy_5327cd39d0: '请先选择所属部门',
   copy_5503123f4c: 'Excel 格式 (.xlsx)',
   copy_55780718f9: '全部身份类别',

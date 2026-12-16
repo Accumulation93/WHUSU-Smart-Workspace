@@ -1,0 +1,27 @@
+<view class="edit-box" wx:if="{{summary && (summary.templates.length || summary.policies.length)}}">
+  <view class="list-title">{{scoringExtension.unknownRatio.results.title}}</view>
+  <view class="list-item list-item-stacked" wx:for="{{summary.policies}}" wx:key="policyId">
+    <view class="list-main">
+      <view class="list-name">{{scoringExtension.unknownRatio.scopes[item.scopeType]}}</view>
+      <view class="list-desc">{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}} · {{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}} · {{scoringExtension.unknownRatio.results.percent}} {{item.unknownPercent}}%</view>
+      <view class="rule-tag-row">
+        <text class="rule-tag tag-weight">{{scoringExtension.unknownRatio.fill.limit}} {{item.maxPercent}}%</text>
+        <text class="rule-tag tag-required" wx:if="{{item.recordsAboveLimit}}">{{scoringExtension.unknownRatio.results.recordViolationLabel}} {{item.recordsAboveLimit}}</text>
+      </view>
+    </view>
+  </view>
+  <view class="list-item list-item-stacked" wx:for="{{summary.templates}}" wx:key="summaryKey">
+    <view class="list-main">
+      <view class="list-name">{{item.templateName}}</view>
+      <view class="list-desc">{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}} · {{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}} · {{scoringExtension.unknownRatio.results.percent}} {{item.unknownPercent}}%</view>
+      <view class="rule-tag-row">
+        <text class="rule-tag tag-weight" wx:for="{{item.scopes}}" wx:for-item="rule" wx:key="scopeType">{{scoringExtension.unknownRatio.scopes[rule.scopeType]}} {{rule.maxPercent}}%</text>
+        <text class="rule-tag tag-required" wx:if="{{item.recordsAboveRecordLimit}}">{{scoringExtension.unknownRatio.results.recordViolationLabel}} {{item.recordsAboveRecordLimit}}</text>
+      </view>
+      <view class="list-desc" wx:if="{{item.hasScorerCategoryRule && summary.scorerCategories && summary.scorerCategories.length}}">{{scoringExtension.unknownRatio.results.categoryTitle}}</view>
+      <view class="list-desc" wx:for="{{summary.scorerCategories}}" wx:for-item="category" wx:key="scorerCategoryKey" wx:if="{{category.summaryKey === item.summaryKey}}">
+        {{category.scorerDepartment}}{{category.scorerIdentity ? ' / ' + category.scorerIdentity : ''}} · {{scoringExtension.unknownRatio.results.unknownCount}} {{category.unknownCount}} · {{scoringExtension.unknownRatio.results.eligibleCount}} {{category.unknownEligibleCount}} · {{scoringExtension.unknownRatio.results.percent}} {{category.unknownPercent}}%
+      </view>
+    </view>
+  </view>
+</view>

@@ -120,7 +120,8 @@ async function run() {
   const evaluate = vm.runInNewContext(helper + '; getRecordTemplateScores;', {
     safeString: value => String(value || ''),
     toNumber: (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback,
-    roundScore: value => Math.round(Number(value || 0) * 1000) / 1000
+    roundScore: value => Math.round(Number(value || 0) * 1000) / 1000,
+    QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION: 5
   });
   for (const size of [1000, 2000, 4000]) {
     let scans = 0;

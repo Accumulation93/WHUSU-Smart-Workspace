@@ -193,9 +193,9 @@ const sharedModule = Object.freeze({
     placeName: '地点名称',
     placeAddress: '地址',
     notSelected: '尚未选择地点',
-    unnamedPlace: '已设置地点（未命名）',
+    unnamedPlace: '已选位置',
     addressMissing: '未记录地址',
-    legacyPlaceHelp: '这项活动已保存评分地点，但未记录名称和地址。可以继续使用，也可重新选择。',
+    legacyPlaceHelp: '此位置未提供名称和地址，可重新选择。',
     choosePlace: '选择地点',
     reselectPlace: '重新选择',
     viewPlace: '查看地点',
@@ -229,6 +229,120 @@ const sharedModule = Object.freeze({
     placeInvalid: '未能获取有效地点，请重新选择。本次未更改评分地点。',
     viewFailed: '暂时无法显示这个地点，请稍后重试。',
     openSettings: '前往设置'
+  }),
+  unknownRatio: Object.freeze({
+    scopes: Object.freeze({
+      record: '单次评分表',
+      scorer_category: '同类别累计',
+      all_scorers: '全体累计',
+      clause_all: '整条条款单次',
+      clause_templates: '部分模板单次',
+      scorer_total: '该类评分人累计'
+    }),
+    template: Object.freeze({
+      questionWeight: '题目权重',
+      questionWeightPlaceholder: '例如 1',
+      questionWeightInvalid: '题目权重必须是大于 0 的数字。',
+      allowUnknown: '提供“不了解”选项',
+      allowUnknownEnabled: '提供“不了解”',
+      allowUnknownDisabled: '不提供“不了解”',
+      csvYes: '是',
+      csvNo: '否',
+      title: '“不了解”比例限制',
+      help: '留空表示不限制。填写 0 到 100 的百分比，可以同时启用多项。比例只统计提供“不了解”选项的题目。',
+      placeholder: '例如 25',
+      invalid: '“不了解”比例必须是 0 到 100 之间的数字。',
+      recordLimit: '单次评分表上限',
+      scorerCategoryLimit: '同类别累计上限',
+      allScorersLimit: '全体累计上限'
+    }),
+    policy: Object.freeze({
+      title: '“不了解”比例限制',
+      help: '这些限制属于当前评分人规则，可以同时设置多项。保存评分时，每项都会分别检查；比例只统计提供“不了解”选项的题目。',
+      scorerTotal: Object.freeze({
+        label: '该类评分人累计上限',
+        help: '留空表示不限制。这里统计当前评分人规则适用的全部评分记录，计算规则内所有模板中提供“不了解”选项的题目。'
+      }),
+      clauseAll: Object.freeze({
+        label: '整条条款单次上限',
+        help: '留空表示不限制。统计本次评分中，当前被评分人范围条款全部模板里提供“不了解”选项的题目。'
+      }),
+      partial: Object.freeze({
+        title: '部分模板单次上限',
+        help: '每条限制选择一个或多个模板，只统计本次评分中所选模板里提供“不了解”选项的题目。多项限制可以同时生效，模板范围可以重叠。',
+        empty: '暂未设置部分模板限制。',
+        add: '添加部分模板限制',
+        remove: '删除限制',
+        templateSelection: '选择适用模板',
+        templateHelp: '可以多选，至少选择一个模板。'
+      }),
+      noClauseTemplates: '请先为当前条款添加模板，再设置单次上限。',
+      percentPlaceholder: '例如 25',
+      validation: Object.freeze({
+        invalidPercent: '“不了解”比例应为 0 到 100 之间、最多两位小数的数字。',
+        templateRequired: '请至少选择一个模板。',
+        duplicate: '相同的模板集合已经设置过上限，请修改或删除其中一项。',
+        removeTemplateBlocked: '部分模板限制中的模板已不在当前条款内。请重新选择模板，或删除这条限制后再保存。',
+        tooMany: (facts = {}) => '每条被评分人范围条款最多可以设置 ' + facts.maxCount + ' 条部分模板限制。'
+      }),
+      summary: Object.freeze({
+        clauseAll: (facts = {}) => '整条条款单次 ≤ ' + facts.maxPercent + '%',
+        partial: (facts = {}) => '部分模板（' + facts.templateNames + '）单次 ≤ ' + facts.maxPercent + '%',
+        scorerTotal: (facts = {}) => '该类评分人累计 ≤ ' + facts.maxPercent + '%'
+      })
+    }),
+    fill: Object.freeze({
+      select: '选择“不了解”',
+      cancel: '取消“不了解”',
+      selected: '不了解',
+      scoreHelp: '选择“不了解”后，本题按 0 分计入总分，同时计入“不了解”比例。',
+      questionWeight: '题目权重',
+      ratio: '本次评分表的“不了解”比例',
+      limit: '上限',
+      recordExceeded: '本次评分表选择了“不了解”，超过单次评分表上限。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+      exceeded: Object.freeze({
+        record: (facts = {}) => '本次评分表有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过“' + facts.templateName + '”的单次评分表上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        scorer_category: (facts = {}) => '本次提交后，“' + facts.templateName + '”在部门和身份类别相同的评分中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过同类别累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        all_scorers: (facts = {}) => '本次提交后，“' + facts.templateName + '”由全体评分人累计产生 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过全体累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        clause_all: (facts = {}) => '本次评分表在该条款的全部模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过整条条款单次上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        clause_templates: (facts = {}) => '本次评分表在所选模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过部分模板单次上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        scorer_total: (facts = {}) => '本次提交后，当前评分人规则适用的全部评分记录中，规则内模板累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过该类评分人累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。'
+      })
+    }),
+    results: Object.freeze({
+      title: '“不了解”比例统计',
+      categoryTitle: '按评分部门与身份类别统计',
+      questionWeight: '题目权重',
+      unknownSelected: '不了解',
+      noUnknownOption: '这份评分提交时没有提供“不了解”选项。',
+      unknownCount: '不了解题数',
+      eligibleCount: '可选“不了解”题数',
+      percent: '不了解比例',
+      recordViolationLabel: '超过单次上限的记录',
+      knownScore: '已评分',
+      unknownAnswer: '是否选择“不了解”',
+      recordLimit: '单次评分表上限',
+      applicableLimitsTitle: '本次评分适用的“不了解”比例限制'
+    }),
+    messages: Object.freeze({
+      exceeded: '本次评分尚未保存，填写内容超过“不了解”比例限制。请调整后重试。'
+    })
+  }),
+  scoreOptions: Object.freeze({
+    template: Object.freeze({
+      help: '填写一个大于 0 的数字，评分人可按这个间隔填写分数；填写多个用逗号分隔的分数时，评分人只能从这些分数中选择。可选分数需为 2 到 50 个不同的数字，每个最多保留两位小数。',
+      placeholder: '例如 1 或 0,2,3,5,8',
+      invalid: '分值间隔设置不正确。请填写大于 0 的数字，或填写 2 到 50 个不同分数并用逗号分隔；每个分数最多保留两位小数。',
+      importHelp: '“分值间隔”列填写单个大于 0 的数字时，按固定间隔评分；填写 0,2,3,5,8 这样的逗号分隔列表时，评分人只能从这些分数中选择。导出时会按相同格式写回“分值间隔”列。',
+      legacyColumnAlias: '分数间隔',
+      preview: (facts = {}) => '可选分数：' + facts.scores
+    }),
+    fill: Object.freeze({
+      label: '可选分数',
+      help: '本题只能从这些分数中选择。',
+      invalid: '请选择本题提供的可选分数。'
+    }),
+    invalidSubmission: '本题所选分数不在可选分数中，本次评分尚未提交。请重新选择后再提交。'
   }),
   errors: Object.freeze({
     activityUnavailable: '这项评分活动已不存在，或当前工作角色无权查看。',

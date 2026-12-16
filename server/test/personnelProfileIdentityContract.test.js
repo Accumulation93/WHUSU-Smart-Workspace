@@ -17,6 +17,10 @@ const governanceModel = fs.readFileSync(
   path.resolve(__dirname, '../src/core/models/personGovernance.js'),
   'utf8'
 );
+const hrAuthorizationModel = fs.readFileSync(
+  path.resolve(__dirname, '../src/core/models/hrAuthorization.js'),
+  'utf8'
+);
 
 test('资料审核以不可变成员记录 ID 为主键并保留学号兼容入口', () => {
   const start = profileRoute.indexOf("router.post('/reviewHrProfileChange'");
@@ -60,4 +64,16 @@ test('姓名纠错同步资料记录显示名且人员合并去除重复在职�
   assert.match(governanceModel, /revokeDuplicateAssignmentsBeforeMembershipMerge/);
   assert.match(governanceModel, /target_assignment\.assignment_kind = source_assignment\.assignment_kind/);
   assert.match(governanceModel, /target_assignment\.work_group_id <=> source_assignment\.work_group_id/);
+});
+
+test('成员详情按操作者实际管理组织读取全部任职信息', () => {
+  const start = hrAuthorizationModel.indexOf('async function managementActorContexts');
+  const end = hrAuthorizationModel.indexOf('async function exportTable', start);
+  const source = hrAuthorizationModel.slice(start, end);
+  assert.match(source, /listContexts\(reference\.accountId, connection\)/);
+  assert.match(source, /SELECT id FROM organizations/);
+  assert.match(source, /authorization_identity_assignment_links/);
+  assert.match(source, /listPersonIdentityData\(\s*hrId, readableOrganizationIds, editableOrganizationIds, connection/);
+  assert.match(source, /for \(const \[organizationId, access\] of accessByOrganization\)/);
+  assert.doesNotMatch(source, /listPersonIdentityData\(hrId, \[reference\.organizationId\], \[reference\.organizationId\]\)/);
 });

@@ -11,6 +11,7 @@ const templateModel = require('../models/scoreTemplate');
 const questionModel = require('../models/scoreQuestion');
 const pool = require('../../../config/db');
 const { requireOperation } = require('../models/scoreTemplateAuthorization');
+const scoreOptionsTool = require('../utils/scoringScoreOptions');
 
 function normalizeQuestion(item) {
   const source = item || {};
@@ -19,14 +20,29 @@ function normalizeQuestion(item) {
     if (source[key] === null || String(source[key]).trim() === '') return Number.NaN;
     return Number(source[key]);
   }
-  return {
+  const normalized = {
     question: safeString(source.question),
+    weight: numberValue(Object.prototype.hasOwnProperty.call(source, 'weight') ? 'weight' : 'questionWeight', 1),
+    allowUnknown: source.allowUnknown === true || source.allowUnknown === 'true' || source.allowUnknown === 1,
     scoreLabel: safeString(source.scoreLabel),
     minValue: numberValue('minValue', 0),
     startValue: numberValue('startValue', 0),
     maxValue: numberValue('maxValue', 0),
-    stepValue: numberValue('stepValue', 0.5)
+    stepValue: numberValue('stepValue', 0.5),
+    scoreOptions: undefined
   };
+  if (Object.prototype.hasOwnProperty.call(source, 'scoreOptions')) {
+    if (source.scoreOptions == null || source.scoreOptions === ''
+      || (Array.isArray(source.scoreOptions) && !source.scoreOptions.length)) normalized.scoreOptions = [];
+    else {
+      const parsed = scoreOptionsTool.parseOptionList(source.scoreOptions);
+      normalized.scoreOptions = parsed.ok ? parsed.options : null;
+    }
+  }
+  if (Array.isArray(normalized.scoreOptions) && normalized.scoreOptions.length) {
+    Object.assign(normalized, scoreOptionsTool.deriveScoreRange(normalized.scoreOptions));
+  }
+  return normalized;
 }
 
 function isValidQuestion(item) {
@@ -35,17 +51,25 @@ function isValidQuestion(item) {
     && Number.isFinite(item.startValue)
     && Number.isFinite(item.maxValue)
     && Number.isFinite(item.stepValue)
+    && Number.isFinite(item.weight)
+    && item.weight > 0
+    && item.weight <= 999999.9999
     && item.stepValue > 0
     && item.minValue <= item.maxValue
     && item.startValue >= item.minValue
-    && item.startValue <= item.maxValue;
+    && item.startValue <= item.maxValue
+    && (item.scoreOptions === undefined || (Array.isArray(item.scoreOptions)
+      && (item.scoreOptions.length === 0 || scoreOptionsTool.parseOptionList(item.scoreOptions).ok)));
 }
 
-function buildTemplateConfigSignature(questions) {
+function buildTemplateConfigSignature(questions, unknownRatioRules = []) {
   return questions
     .map((item, index) => [index + 1, item.question || '', item.scoreLabel || '',
-      Number(item.minValue), Number(item.startValue), Number(item.maxValue), Number(item.stepValue)].join(':'))
-    .join('|');
+      Number(item.weight), item.allowUnknown === true ? 1 : 0,
+      Number(item.minValue), Number(item.startValue), Number(item.maxValue), Number(item.stepValue),
+      Array.isArray(item.scoreOptions) ? item.scoreOptions.join(',') : ''].join(':'))
+    .join('|')
+    + '||' + unknownRatioRules.map(rule => rule.scopeType + ':' + rule.maxPercent).join(',');
 }
 
 // listScoreTemplates
@@ -54,7 +78,9 @@ router.post('/listScoreTemplates', async (req, res) => {
     if (req.unifiedAuthorization) {
       const authorized = await require('../models/scoreTemplateAuthorization').list(req.unifiedAuthorization.reference);
       const list = authorized.map(item => Array.isArray(item.questions) ? { ...item,
-        questionCount: item.questions.length, configSignature: buildTemplateConfigSignature(item.questions) } : item)
+        questionCount: item.questions.length,
+        configSignature: buildTemplateConfigSignature(item.questions, item.unknownRatioRules || [])
+      } : item)
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'));
       return res.json({ status: 'success', list });
     }
@@ -82,24 +108,27 @@ router.post('/listScoreTemplates', async (req, res) => {
       if (!questionsByTemplate.has(q.template_id)) questionsByTemplate.set(q.template_id, []);
       questionsByTemplate.get(q.template_id).push(q);
     });
-
     const list = templates.map((item) => {
       const qs = questionsByTemplate.get(item.id) || [];
       const mappedQs = qs.map((q) => ({
         question: q.question || '',
+        weight: Number(q.weight == null ? 1 : q.weight),
+        allowUnknown: Number(q.allow_unknown || 0) === 1,
         scoreLabel: q.score_label || '',
         minValue: Number(q.min_value),
         startValue: Number(q.start_value),
         maxValue: Number(q.max_value),
-        stepValue: Number(q.step_value)
+        stepValue: Number(q.step_value),
+        scoreOptions: scoreOptionsTool.storedScoreOptions(q.score_options_json)
       }));
       return {
         id: item.id,
         name: item.name || '',
         description: item.description || '',
+        unknownRatioRules: [],
         questions: mappedQs,
         questionCount: mappedQs.length,
-        configSignature: buildTemplateConfigSignature(mappedQs)
+        configSignature: buildTemplateConfigSignature(mappedQs, [])
       };
     }).sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN'));
 
@@ -126,10 +155,7 @@ router.post('/saveScoreTemplate', async (req, res) => {
 
     if (!name) return res.json({ status: 'invalid_params', code: 'scoring_template_name_required', message: localeCopy.copy_9a51765619 });
 
-    const normalizedQs = questions.map(normalizeQuestion);
-    if (!normalizedQs.length || normalizedQs.some((item) => !isValidQuestion(item))) {
-      return res.json({ status: 'invalid_params', code: 'scoring_template_questions_invalid', message: scoringCopy.templateQuestionsInvalid });
-    }
+    let normalizedQs = questions.map(normalizeQuestion);
 
     const nowUtc = nowMysqlUtc();
     const newTemplateId = id || generateId();
@@ -148,6 +174,7 @@ router.post('/saveScoreTemplate', async (req, res) => {
       }
 
       let templateId = id;
+      let existingQuestions = [];
       if (id) {
         const existing = await templateModel.getById(id, orgId, connection);
         if (!existing) {
@@ -158,6 +185,7 @@ router.post('/saveScoreTemplate', async (req, res) => {
         await templateModel.update(id, orgId, {
           name, description, updatedBy: operatorId, updatedAt: nowUtc
         }, connection);
+        existingQuestions = await questionModel.getByTemplateId(id, connection);
         await questionModel.removeByTemplateId(id, connection);
       } else {
         templateId = newTemplateId;
@@ -166,12 +194,28 @@ router.post('/saveScoreTemplate', async (req, res) => {
         }, connection);
       }
 
+      // 旧客户端不认识可选分数：保存既有模板时按唯一题面或原位置保留离散设置。
+      normalizedQs = normalizedQs.map((item, index) => {
+        if (item.scoreOptions !== undefined) return item;
+        const sameText = existingQuestions.filter(existing => safeString(existing.question) === item.question);
+        const source = sameText.length === 1 ? sameText[0] : existingQuestions[index] || null;
+        const options = source ? scoreOptionsTool.storedScoreOptions(source.score_options_json) : [];
+        if (!options.length) return { ...item, scoreOptions: [] };
+        return { ...item, scoreOptions: options, ...scoreOptionsTool.deriveScoreRange(options) };
+      });
+      if (!normalizedQs.length || normalizedQs.some((item) => !isValidQuestion(item))) {
+        const error = new Error(scoringCopy.templateQuestionsInvalid);
+        error.code = 'invalid_params';
+        throw error;
+      }
+
       for (let i = 0; i < normalizedQs.length; i++) {
         const q = normalizedQs[i];
         await questionModel.create(generateId(), templateId, i + 1, {
-          question: q.question, scoreLabel: q.scoreLabel,
+          question: q.question, weight: q.weight, allowUnknown: q.allowUnknown,
+          scoreLabel: q.scoreLabel,
           minValue: q.minValue, startValue: q.startValue,
-          maxValue: q.maxValue, stepValue: q.stepValue
+          maxValue: q.maxValue, stepValue: q.stepValue, scoreOptions: q.scoreOptions
         }, connection);
       }
       return templateId;
@@ -181,6 +225,9 @@ router.post('/saveScoreTemplate', async (req, res) => {
     res.json({ status: 'success', id: targetTemplateId, removedRecordCount: 0 });
   } catch (e) {
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
+    if (e.code === 'invalid_params') {
+      return res.json({ status: 'invalid_params', code: 'scoring_template_questions_invalid', message: scoringCopy.templateQuestionsInvalid });
+    }
     if (e && (e.code === 'duplicate' || e.code === 'ER_DUP_ENTRY' || e.code === 'not_found')) {
       const status = e.code === 'ER_DUP_ENTRY' ? 'duplicate' : e.code;
       return res.json({
@@ -281,9 +328,11 @@ router.post('/duplicateScoreTemplate', async (req, res) => {
       for (let i = 0; i < questions.length; i++) {
         const q = questions[i];
         await questionModel.create(generateId(), duplicateId, i + 1, {
-          question: q.question, scoreLabel: q.score_label,
+          question: q.question, weight: Number(q.weight == null ? 1 : q.weight),
+          allowUnknown: Number(q.allow_unknown || 0) === 1, scoreLabel: q.score_label,
           minValue: q.min_value, startValue: q.start_value,
-          maxValue: q.max_value, stepValue: q.step_value
+          maxValue: q.max_value, stepValue: q.step_value,
+          scoreOptions: scoreOptionsTool.storedScoreOptions(q.score_options_json)
         }, connection);
       }
       return duplicateId;

@@ -1,5 +1,6 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/rules');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
+const scoringExtension = require('../../../locales/zh-CN/scoringExtension');
 const { format: localeFormat } = require('../../../locales/runtime');
 const express = require('express');
 const router = express.Router();
@@ -8,6 +9,7 @@ const { nowMysqlUtc } = require('../../../utils/dateTime');
 const { resolveRequestAdmin: ensureAdmin } = require('../../../core/services/adminRequestContext');
 const rateRuleClauseModel = require('../models/rateRuleClause');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
+const unknownRatioPolicyModel = require('../models/unknownRatioPolicy');
 const departmentModel = require('../../../core/models/department');
 const identityModel = require('../../../core/models/identity');
 const activityModel = require('../models/scoreActivity');
@@ -35,6 +37,7 @@ const VALID_SCOPES = ['same_department_identity', 'same_department_all', 'same_w
 const IDENTITY_REQUIRED_SCOPES = ['same_department_identity', 'same_work_group_identity', 'identity_only'];
 const VALID_CALCULATION_METHODS = ['weighted_average', 'trim_extremes'];
 const MAX_BATCH_RULES = 200;
+const MAX_UNKNOWN_RATIO_POLICIES_PER_CLAUSE = 20;
 
 class RateRuleRequestError extends Error {
   constructor(status, message) {
@@ -63,6 +66,96 @@ async function loadRateRuleReference(connection, sql, params, message, status = 
   const [rows] = await connection.query(sql, params);
   if (!rows[0]) rejectRateRule(status, message);
   return rows[0];
+}
+
+function normalizeUnknownRatioPercent(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const percent = Number(value);
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100
+    || Math.abs(percent * 100 - Math.round(percent * 100)) > 1e-8) {
+    rejectRateRule('invalid_params', scoringExtension.unknownRatio.policy.validation.invalidPercent);
+  }
+  return percent;
+}
+
+function normalizeClauseUnknownRatioPolicies(clause, templateIds) {
+  const sourcePolicies = Array.isArray(clause.unknownRatioPolicies) ? clause.unknownRatioPolicies : [];
+  const partialPolicyCount = sourcePolicies
+    .filter(policy => safeString(policy && policy.scopeType) === 'clause_templates')
+    .length;
+  if (partialPolicyCount > MAX_UNKNOWN_RATIO_POLICIES_PER_CLAUSE) {
+    const validation = scoringExtension.unknownRatio.policy.validation;
+    rejectRateRule('invalid_params', validation.tooMany({ maxCount: MAX_UNKNOWN_RATIO_POLICIES_PER_CLAUSE }));
+  }
+  const normalized = [];
+  const seenKeys = new Set();
+  const allTemplateIds = templateIds.slice().sort();
+  for (const sourcePolicy of sourcePolicies) {
+    const scopeType = safeString(sourcePolicy && sourcePolicy.scopeType);
+    const maxPercent = normalizeUnknownRatioPercent(sourcePolicy && sourcePolicy.maxPercent);
+    if (maxPercent === null || !['clause_all', 'clause_templates'].includes(scopeType)) {
+      rejectRateRule('invalid_params', scoringCopy.scoringRuleConfigInvalid);
+    }
+    let selectedTemplateIds = scopeType === 'clause_all'
+      ? allTemplateIds.slice()
+      : unknownRatioPolicyModel.uniqueTextList(sourcePolicy.templateIds);
+    if (!selectedTemplateIds.length) {
+      rejectRateRule('invalid_params', scoringExtension.unknownRatio.policy.validation.templateRequired);
+    }
+    if (selectedTemplateIds.some(id => !templateIds.includes(id))) {
+      rejectRateRule('invalid_params', scoringExtension.unknownRatio.policy.validation.removeTemplateBlocked);
+    }
+    let normalizedScope = scopeType;
+    if (selectedTemplateIds.length === allTemplateIds.length) {
+      normalizedScope = 'clause_all';
+      selectedTemplateIds = allTemplateIds.slice();
+    }
+    const key = normalizedScope + '::' + selectedTemplateIds.join('|');
+    if (seenKeys.has(key)) {
+      rejectRateRule('invalid_params', scoringExtension.unknownRatio.policy.validation.duplicate);
+    }
+    seenKeys.add(key);
+    normalized.push({
+      scopeType: normalizedScope,
+      templateIds: selectedTemplateIds,
+      maxPercent
+    });
+  }
+  return normalized;
+}
+
+function parseJsonList(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+function rateClausePolicyKey(clause) {
+  return [
+    safeString(clause.scopeType || clause.scope_type),
+    safeString(clause.targetIdentityId || clause.target_identity_id),
+    JSON.stringify(natureRulePolicy.normalize(clause.natureIds != null ? clause.natureIds : clause.nature_ids)),
+    JSON.stringify(parseJsonList(clause.objectIds != null ? clause.objectIds : clause.object_ids)),
+    JSON.stringify(parseJsonList(clause.groupNames != null ? clause.groupNames : clause.group_names))
+  ].join('::');
+}
+
+function carryForwardClausePolicies(previousPolicies, templateIds) {
+  const allowed = new Set(templateIds);
+  return (previousPolicies || []).map(policy => {
+    const retained = unknownRatioPolicyModel.uniqueTextList(policy.templateIds)
+      .filter(templateId => allowed.has(templateId));
+    return {
+      scopeType: retained.length === allowed.size ? 'clause_all' : 'clause_templates',
+      templateIds: retained,
+      maxPercent: Number(policy.maxPercent)
+    };
+  }).filter(policy => policy.templateIds.length);
 }
 
 async function normalizeRateRuleInput(connection, orgId, body) {
@@ -115,6 +208,8 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     localeCopy.copy_c66dd9a783
   );
   let existingRule = null;
+  const previousClausePoliciesByKey = new Map();
+  let previousTotalPolicy = null;
   if (id) {
     existingRule = await loadRateRuleReference(
       connection,
@@ -132,6 +227,18 @@ async function normalizeRateRuleInput(connection, orgId, body) {
         || safeString(existingRule.scorer_department_id) !== scorerDepartmentId
         || safeString(existingRule.scorer_identity_id) !== scorerIdentityId)) {
       rejectRateRule('rule_identity_locked', scoringCopy.scoringRuleIdentityLocked);
+    }
+    const [previousClauses] = await connection.query(
+      'SELECT * FROM rate_rule_clauses WHERE rule_id = ? AND org_id = ?',
+      [id, orgId]
+    );
+    const previousPolicies = await unknownRatioPolicyModel.getByRuleIds([id], orgId, connection);
+    previousTotalPolicy = previousPolicies.find(policy => policy.scopeType === 'scorer_total') || null;
+    for (const previousClause of previousClauses) {
+      previousClausePoliciesByKey.set(
+        rateClausePolicyKey(previousClause),
+        previousPolicies.filter(policy => policy.clauseId === previousClause.id)
+      );
     }
   }
 
@@ -209,13 +316,21 @@ async function normalizeRateRuleInput(connection, orgId, body) {
       });
     }
     templateConfigs.sort((left, right) => left.sortOrder - right.sortOrder);
+    const clauseTemplateIds = templateConfigs.map(config => config.templateId);
+    const unknownRatioPolicies = Object.hasOwn(clause, 'unknownRatioPolicies')
+      ? normalizeClauseUnknownRatioPolicies(clause, clauseTemplateIds)
+      : carryForwardClausePolicies(
+        previousClausePoliciesByKey.get(rateClausePolicyKey(clause)),
+        clauseTemplateIds
+      );
     normalizedClauses.push({
       objectIds, groupNames,
       natureIds: natureRulePolicy.normalize(clause.natureIds),
       scopeType,
       targetIdentityId,
       requireAllComplete: clause.requireAllComplete === true,
-      templateConfigs
+      templateConfigs,
+      unknownRatioPolicies
     });
   }
 
@@ -255,6 +370,26 @@ async function normalizeRateRuleInput(connection, orgId, body) {
 
   const natureIds = await ruleNatures.prepare(connection, orgId,
     { id, activityId, scorerDepartmentId, scorerIdentityId, natureIds: source.natureIds }, dedupedClauses);
+  const hasScorerTotalInput = Object.hasOwn(source, 'scorerUnknownRatioPolicy')
+    || Object.hasOwn(source, 'scorerUnknownRatioMaxPercent');
+  const sourceTotalPolicy = source.scorerUnknownRatioPolicy && typeof source.scorerUnknownRatioPolicy === 'object'
+    ? source.scorerUnknownRatioPolicy
+    : { maxPercent: Object.hasOwn(source, 'scorerUnknownRatioMaxPercent')
+      ? source.scorerUnknownRatioMaxPercent
+      : source.scorerUnknownRatioPolicy };
+  const scorerTotalMaxPercent = hasScorerTotalInput
+    ? normalizeUnknownRatioPercent(sourceTotalPolicy.maxPercent)
+    : (previousTotalPolicy ? Number(previousTotalPolicy.maxPercent) : null);
+  const allRuleTemplateIds = unknownRatioPolicyModel.uniqueTextList(
+    dedupedClauses.flatMap(clause => clause.templateConfigs.map(config => config.templateId))
+  );
+  const scorerUnknownRatioPolicy = scorerTotalMaxPercent === null
+    ? null
+    : {
+      scopeType: 'scorer_total',
+      templateIds: allRuleTemplateIds,
+      maxPercent: scorerTotalMaxPercent
+    };
   return {
     id,
     natureIds,
@@ -267,6 +402,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     scorerKey,scorerSelection,scorerAssignmentIds,
     allowSelfAssessment,
     clauses: dedupedClauses,
+    scorerUnknownRatioPolicy,
     mode
   };
 }
@@ -330,8 +466,11 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
 
   await connection.query('UPDATE rate_target_rules SET scorer_selection=?,scorer_assignment_ids=? WHERE id=? AND org_id=?',[input.scorerSelection,JSON.stringify(input.scorerAssignmentIds),ruleId,orgId]);
   await ruleNatures.persist(connection, orgId, ruleId, input.natureIds);
+  const policiesToSave = [];
+  const savedClauseIds = [];
   for (const clause of input.clauses) {
     const clauseId = generateId();
+    savedClauseIds.push(clauseId);
     await connection.query(
       'INSERT INTO rate_rule_clauses (id, rule_id, scope_type, target_identity_id, require_all_complete, org_id, nature_ids, object_ids, group_names) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [clauseId, ruleId, clause.scopeType, clause.targetIdentityId || null, clause.requireAllComplete ? 1 : 0, orgId,
@@ -344,7 +483,14 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
         [generateId(), clauseId, index + 1, config.templateId, config.weight, config.calculationMethod, config.trimHighCount || 0, config.trimLowCount || 0, orgId]
       );
     }
+    for (const policy of clause.unknownRatioPolicies || []) {
+      policiesToSave.push({ ...policy, clauseId });
+    }
   }
+  if (input.scorerUnknownRatioPolicy) {
+    policiesToSave.push({ ...input.scorerUnknownRatioPolicy, clauseId: '' });
+  }
+  await unknownRatioPolicyModel.replaceForRule(connection, orgId, ruleId, policiesToSave);
 
   return {
     id: ruleId,
@@ -359,7 +505,12 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
       scorerIdentityId: input.scorerIdentityId,
       scorerIdentity: input.scorerIdentityName,
       allowSelfAssessment: input.allowSelfAssessment,
-      clauses: input.clauses.map((clause) => ({ ...clause, targetIdentity: '' }))
+      scorerUnknownRatioPolicy: input.scorerUnknownRatioPolicy,
+      clauses: input.clauses.map((clause, index) => ({
+        ...clause,
+        id: savedClauseIds[index],
+        targetIdentity: ''
+      }))
     }
   };
 }
@@ -410,6 +561,11 @@ function normalizeClause(clause, lookups) {
     targetIdentityId,
     targetIdentity: targetIdentityId ? safeString(lookups.identitiesById.get(targetIdentityId)) : '',
     requireAllComplete: clause.requireAllComplete === true,
+    unknownRatioPolicies: (Array.isArray(clause.unknownRatioPolicies) ? clause.unknownRatioPolicies : []).map(policy => ({
+      scopeType: safeString(policy.scopeType),
+      templateIds: unknownRatioPolicyModel.uniqueTextList(policy.templateIds),
+      maxPercent: Number(policy.maxPercent)
+    })),
     templateConfigs: templateConfigs.map((item) => ({
       templateId: safeString(item.templateId),
       templateName: safeString(lookups.templatesById.get(safeString(item.templateId))),
@@ -455,6 +611,9 @@ router.post('/listRateRules', async (req, res) => {
     const allClauses = ruleIds.length ? await rateRuleClauseModel.getByRuleIds(ruleIds) : [];
     const clauseIds = allClauses.map((c) => c.id);
     const allConfigs = clauseIds.length ? await clauseTemplateConfigModel.getByClauseIds(clauseIds) : [];
+    const allUnknownRatioPolicies = ruleIds.length
+      ? await unknownRatioPolicyModel.getByRuleIds(ruleIds, orgId)
+      : [];
 
     const clausesByRule = new Map();
     allClauses.forEach((c) => {
@@ -466,8 +625,14 @@ router.post('/listRateRules', async (req, res) => {
       if (!configsByClause.has(cfg.clause_id)) configsByClause.set(cfg.clause_id, []);
       configsByClause.get(cfg.clause_id).push(cfg);
     });
+    const ratioPoliciesByRule = new Map();
+    allUnknownRatioPolicies.forEach((policy) => {
+      if (!ratioPoliciesByRule.has(policy.ruleId)) ratioPoliciesByRule.set(policy.ruleId, []);
+      ratioPoliciesByRule.get(policy.ruleId).push(policy);
+    });
 
     const result = rules.map((item) => {
+      const ratioPolicies = ratioPoliciesByRule.get(item.id) || [];
       const rawClauses = (clausesByRule.get(item.id) || []).map((c) => {
         const configs = (configsByClause.get(c.id) || []).map((cfg) => ({
           templateId: cfg.template_id,
@@ -478,7 +643,16 @@ router.post('/listRateRules', async (req, res) => {
           trimHighCount: Number(cfg.trim_high_count || 0),
           trimLowCount: Number(cfg.trim_low_count || 0)
         })).sort((a, b) => a.sortOrder - b.sortOrder);
-        return { objectIds: typeof c.object_ids === 'string' ? JSON.parse(c.object_ids) : c.object_ids||[],groupNames:typeof c.group_names === 'string' ? JSON.parse(c.group_names) : c.group_names||[],scopeType: c.scope_type, targetIdentityId: c.target_identity_id, natureIds: natureRulePolicy.normalize(c.nature_ids), requireAllComplete: !!c.require_all_complete, templateConfigs: configs };
+        return {
+          objectIds: typeof c.object_ids === 'string' ? JSON.parse(c.object_ids) : c.object_ids||[],
+          groupNames: typeof c.group_names === 'string' ? JSON.parse(c.group_names) : c.group_names||[],
+          scopeType: c.scope_type,
+          targetIdentityId: c.target_identity_id,
+          natureIds: natureRulePolicy.normalize(c.nature_ids),
+          requireAllComplete: !!c.require_all_complete,
+          templateConfigs: configs,
+          unknownRatioPolicies: ratioPolicies.filter(policy => policy.clauseId === c.id)
+        };
       });
 
       const clauses = rawClauses.map((clause) => normalizeClause(clause, lookups));
@@ -493,6 +667,7 @@ router.post('/listRateRules', async (req, res) => {
         natureIds: natureRulePolicy.normalize(item.nature_ids),
         scorerIdentity: safeString(lookups.identitiesById.get(item.scorer_identity_id)),
         allowSelfAssessment: item.allow_self_assessment !== 0,
+        scorerUnknownRatioPolicy: ratioPolicies.find(policy => policy.scopeType === 'scorer_total') || null,
         clauses,
         clausesText: clauses.length ? clauses.map((c) => buildClauseText(c)).join(' | ') : scoringCopy.ruleClauseNoScope
       };

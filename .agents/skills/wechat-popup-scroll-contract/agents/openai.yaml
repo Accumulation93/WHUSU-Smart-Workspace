@@ -1,4 +1,4 @@
 interface:
-  display_name: "Î¢ĞÅµ¯´°¹ö¶¯ÆõÔ¼"
-  short_description: "Éó¼Æ²¢ĞŞ¸´Î¢ĞÅĞ¡³ÌĞòµ¯´°¶¨Î»¡¢ÄÚÍâ²ã¹ö¶¯ºÍ±³¾°´¥Ãş¸ôÀë"
+  display_name: "å¾®ä¿¡å¼¹çª—æ»šåŠ¨å¥‘çº¦"
+  short_description: "å®¡è®¡å¹¶ä¿®å¤å¾®ä¿¡å°ç¨‹åºå¼¹çª—å®šä½ã€å†…å¤–å±‚æ»šåŠ¨å’ŒèƒŒæ™¯è§¦æ‘¸éš”ç¦»"
   default_prompt: "Use $wechat-popup-scroll-contract to audit and repair popup positioning, internal scrolling, nested scrolling, and background touch isolation in this mini program."
