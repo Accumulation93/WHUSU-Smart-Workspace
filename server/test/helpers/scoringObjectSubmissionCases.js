@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION } = require('../../src/modules/scoring/utils/calculationSnapshotSchema');
 module.exports = async function({pool,post,grant,revoke,reference}) {
   const capabilities = ['scoring.activities.create','scoring.activities.update','scoring.activities.read','scoring.rules.create','scoring.rules.read','scoring.rules.delete','scoring.templates.read','hr.departments.read','scoring.results.read','scoring.results.export'];
   let permission = await grant('对象评分集成维护', capabilities);
@@ -51,7 +52,7 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     const saved = await post('submitScoreRecord',{...payload,location});
     assert.equal(saved.status,'success',JSON.stringify(saved));
     const [[record]] = await pool.query('SELECT * FROM score_records WHERE id=?',[saved.recordId]);
-    assert.equal(record.target_assignment_id,null);assert.equal(record.calculation_context_snapshot.version,4);
+    assert.equal(record.target_assignment_id,null);assert.equal(record.calculation_context_snapshot.version,UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION);
     const reread = await post('getScoreFormData',{activityId:activity.id,targetId:object.id});
     assert.equal(reread.status,'success',JSON.stringify(reread));
     const result = await require('../../src/modules/scoring/utils/scoreCalc').computeValidScoreMap(activity.id,reference.organizationId,{connection:pool});
