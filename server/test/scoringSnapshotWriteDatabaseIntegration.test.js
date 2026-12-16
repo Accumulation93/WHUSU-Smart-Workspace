@@ -67,6 +67,8 @@ async function main() {
         natureCondition: require('../src/modules/scoring/utils/natureCondition'),
         scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
         SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION: 6,
+        UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION: 7,
+        unknownRatioPolicyModel: { uniqueTextList: values => [...new Set((values || []).map(String).filter(Boolean))].sort() },
         canonicalizeCalculationSnapshot: require('../src/modules/scoring/utils/calculationSnapshotSchema').canonicalizeCalculationSnapshot }
     );
     const clause = { id: 'score-clause', scopeType: 'all_people', requireAllComplete: false,
@@ -81,7 +83,8 @@ async function main() {
       rule: { id: 'rule', allow_self_assessment: 0 }, clause, templatesById: templates,
       templateConfigSignature: templateSignature, requiredTargetRecords: [target],
       scorer: { departmentId: 'department', identityId: 'identity' }, scorerRecord: scorer, targetRecord: target,
-      scorerSubjectKey: 'assignment:assignment-scorer', targetSubjectKey: 'assignment:assignment-target', contextId: 'context-scorer'
+      scorerSubjectKey: 'assignment:assignment-scorer', targetSubjectKey: 'assignment:assignment-target', contextId: 'context-scorer',
+      unknownRatioPolicies: []
     });
     const start = source.indexOf('await withTransaction(async (conn) => {', source.indexOf("router.post('/submitScoreRecord'"));
     const end = source.indexOf('\n    if (concurrentSubmissionResponse)', start);
@@ -113,6 +116,7 @@ async function main() {
       scorer: { departmentId: 'department', identityId: 'identity' },
       questionBundle: calculation.templates[0].questions,
       enforceAggregateUnknownRatios: async () => null,
+      submittedUnknownRatioPolicies: [],
       orgId: 'org', activityId: 'activity', scorerRecord: scorer, targetRecord: target,
       scorerSubjectKey: 'assignment:assignment-scorer', targetSubjectKey: 'assignment:assignment-target',
       clientRequestId: '', actorResult: { actor: { contextId: 'context-scorer' } },
@@ -134,8 +138,8 @@ async function main() {
     assert.deepEqual(before.record.scorer_context_snapshot, before.record.calculation_context_snapshot.scorer.context);
     assert.deepEqual(before.record.target_context_snapshot, before.record.calculation_context_snapshot.target.context);
     assert.equal(Number(before.answers[0].score), 3);
-    assert.equal(before.record.calculation_context_snapshot.version, 6);
-    assert.match(before.record.calculation_context_snapshot.calculationPolicySignature, /^v6:/);
+    assert.equal(before.record.calculation_context_snapshot.version, 7);
+    assert.match(before.record.calculation_context_snapshot.calculationPolicySignature, /^v7:/);
     assert.deepEqual(before.record.calculation_context_snapshot.templates[0].questions[0].scoreOptions, [0, 2, 3, 5, 8]);
     await root.query("UPDATE departments SET name='改名后的部门' WHERE id='department'");
     const second = await execute({ ...base, normalizedAnswers: [{ questionIndex: 1, score: 2 }],
@@ -161,7 +165,7 @@ async function main() {
     assert.equal(saved.designated_by_context_snapshot.organizationName, '测试组织');
     assert.equal(saved.designated_by_context_snapshot.adminGrantId, 'grant');
     assert.deepEqual(saved.target_context_snapshot, targetSnapshot);
-    console.log('真实隔离 MySQL：评分首次写入回读与 v6 离散选项快照、首次提交竞态不覆盖、管理身份指定保存回读共3组通过（非HTTP）');
+    console.log('真实隔离 MySQL：评分首次写入回读与 v7 离散选项及规则政策快照、首次提交竞态不覆盖、管理身份指定保存回读共3组通过（非HTTP）');
   } finally {
     if (pool) await pool.end();
     await root.query('DROP DATABASE IF EXISTS ??', [database]);
