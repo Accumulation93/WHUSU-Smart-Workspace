@@ -25,10 +25,10 @@ CREATE TABLE IF NOT EXISTS score_unknown_ratio_policies (
 INSERT IGNORE INTO score_unknown_ratio_policies
   (id, policy_key, rule_id, clause_id, scope_type, template_ids_json, max_percent, org_id)
 SELECT
-  CONCAT('legacy_surp_', MD5(CONCAT(clause_row.rule_id, ':', clause_row.clause_id, ':', config_row.template_id))),
-  CONCAT('c:', clause_row.clause_id, ':legacy:', config_row.template_id),
+  CONCAT('legacy_surp_', MD5(CONCAT(clause_row.rule_id, ':', clause_row.id, ':', config_row.template_id))),
+  CONCAT('c:', clause_row.id, ':legacy:', config_row.template_id),
   clause_row.rule_id,
-  clause_row.clause_id,
+  clause_row.id,
   'clause_templates',
   JSON_ARRAY(config_row.template_id),
   legacy_rule.max_percent,
