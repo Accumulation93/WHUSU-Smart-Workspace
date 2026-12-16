@@ -121,7 +121,8 @@ async function run() {
     safeString: value => String(value || ''),
     toNumber: (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback,
     roundScore: value => Math.round(Number(value || 0) * 1000) / 1000,
-    QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION: 5
+    QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION: 5,
+    UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION: 7
   });
   for (const size of [1000, 2000, 4000]) {
     let scans = 0;
