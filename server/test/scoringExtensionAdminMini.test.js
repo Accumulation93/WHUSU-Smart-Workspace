@@ -34,7 +34,11 @@ test('failed source load never opens picker or erases current objects',async()=>
 
 test('activity component forwards original input datasets and saves through the existing behavior',async()=>{
  const filename=path.resolve(__dirname,'../../miniprogram/subpackages/scoring/pages/admin/components/activityPanel/activityPanel.js');let component;
- vm.runInNewContext(fs.readFileSync(filename,'utf8'),{Component:value=>{component=value;}},{filename});
+ vm.runInNewContext(fs.readFileSync(filename,'utf8'),{Component:value=>{component=value;},require(name){
+   if(name.includes('/locales/zh-CN/'))return require(path.resolve(__dirname,'../../miniprogram/locales/zh-CN',name.split('/locales/zh-CN/')[1]));
+   if(name.includes('/utils/hrProfileDate'))return require(path.resolve(__dirname,'../../miniprogram/utils/hrProfileDate'));
+   return {};
+ }},{filename});
  const h=harness('activityBehavior');let emitted;const view={triggerEvent(name,detail){assert.equal(name,'action');emitted=detail;}};
  component.methods.onActivityFieldInput.call(view,{currentTarget:{dataset:{field:'name'}},detail:{value:'New activity'}});
  h.page.onActivityPanelAction({detail:emitted});assert.equal(h.page.data.activityForm.name,'New activity');

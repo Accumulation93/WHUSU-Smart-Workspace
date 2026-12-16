@@ -84,6 +84,10 @@ const mocks = {
       return [{ clause_id: 'clause-1', template_id: 'template-1', weight: 1, sort_order: 1 }];
     }
   },
+  '../models/unknownRatioPolicy': {
+    async getByRuleIds() { return []; },
+    uniqueTextList(values) { return [...new Set((values || []).map(String).filter(Boolean))].sort(); }
+  },
   '../models/scoreRecord': {
     async getByScorerParticipant(participant) {
       scorerParticipant = participant;

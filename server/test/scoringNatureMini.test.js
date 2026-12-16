@@ -15,7 +15,8 @@ function harness() {
     require(name) {
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
       if (name.endsWith('/adminUtils')) return { emptyRuleForm: () => ({ natureIds: [], clauses: [] }),
-        buildRuleClausesForSave: form => ({ ok: true, clauses: form.clauses }) };
+        buildRuleClausesForSave: form => ({ ok: true, clauses: form.clauses }),
+        buildScorerUnknownRatioPolicy: () => ({ ok: true, policy: null }) };
       if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};

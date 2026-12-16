@@ -14,6 +14,8 @@ const db = { async query(sql, values = []) {
   queries.push(text);
   if (text.startsWith('SELECT id FROM organizations WHERE id=? FOR UPDATE')) return [[{ id: values[0] }]];
   if (text.startsWith('INSERT IGNORE INTO authorization_organizations')) return [{ affectedRows: 0 }];
+  if (text.startsWith('INSERT IGNORE INTO organization_dictionary_locks')) return [{ affectedRows: 1 }];
+  if (text.startsWith('SELECT org_id FROM organization_dictionary_locks')) return [[{ org_id: values[0] }]];
   if (text.startsWith('SELECT mode FROM authorization_organizations')) return [[{ mode: 'shadow' }]];
   if (text.startsWith('SELECT id,name,description,group_name,source_type,source_id FROM score_activity_objects')) return [[]];
   if (text.startsWith('UPDATE score_activities SET target_kind=')) {
@@ -77,7 +79,8 @@ async function invoke(route, body) {
   for (let i = 0; i < variants.length; i++) {
     const body = { name: '兼容活动' + i, description: '测试', startDate: '2026-10-18', endDate: '2026-10-19' };
     if (variants[i] !== undefined) body.participantGranularity = variants[i];
-    assert.strictEqual((await invoke('/saveScoreActivity', body)).status, 'success');
+    const saved = await invoke('/saveScoreActivity', body);
+    assert.strictEqual(saved.status, 'success', JSON.stringify(saved));
     const row = [...stored.values()].find(item => item.name === body.name);
     assert(row && !Object.hasOwn(row, 'participant_granularity'));
     assert.strictEqual((await invoke('/saveScoreActivity', { ...body, id: row.id, name: body.name + '修改' })).status, 'success');
