@@ -33,6 +33,7 @@ async function main() {
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261213110000_scoring_unknown_answers.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261215100000_scoring_discrete_score_options.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261216103000_scoring_unknown_ratio_policies.sql'), 'utf8'));
+    await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261217120000_scoring_activity_unknown_ratio_policies.sql'), 'utf8'));
     const migration = fs.readFileSync(path.join(__dirname,'../db/deploy/20261019200000_notification_person_dismissals.sql'),'utf8');
     await admin.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261019210000_unified_calendar.sql'),'utf8'));
     // 按迁移的客户端分隔符逐段执行，触发器正文保持完整。

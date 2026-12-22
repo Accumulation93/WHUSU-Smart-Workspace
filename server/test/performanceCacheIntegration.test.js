@@ -59,7 +59,9 @@ async function run() {
       Buffer.from('\n'),
       fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261215100000_scoring_discrete_score_options.sql')),
       Buffer.from('\n'),
-      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261216103000_scoring_unknown_ratio_policies.sql'))
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261216103000_scoring_unknown_ratio_policies.sql')),
+      Buffer.from('\n'),
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261217120000_scoring_activity_unknown_ratio_policies.sql'))
     ]);
     for (let index = 0; index < 2; index += 1) {
       const applied = spawnSync(process.env.MYSQL_BIN || 'mysql', ['--protocol=TCP', '--host=' + adminOptions.host,
