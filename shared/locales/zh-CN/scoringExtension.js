@@ -309,6 +309,7 @@ module.exports = Object.freeze({
       select: '选择“不了解”',
       cancel: '取消“不了解”',
       selected: '不了解',
+      notScored: '不计分',
       scoreHelp: '选择“不了解”只计入“不了解”比例，不参与本题平均分的计算。如果所有评分人都选了“不了解”，该对象的这道题就不计分，也不会用其他对象的分数补算。',
       questionWeight: '题目权重',
       ratio: '本次评分表的“不了解”比例',

@@ -68,7 +68,7 @@
                 </span>
               </div>
               <div class="score-value-row">
-                <span v-if="unknownAnswers[question.id]" class="chip chip-sky">{{ extension.unknownRatio.fill.selected }}</span>
+                <span v-if="!form.readOnly && unknownAnswers[question.id]" class="chip chip-sky">{{ extension.unknownRatio.fill.selected }}</span>
                 <div v-if="question.isDiscrete && !form.readOnly" class="discrete-score-options">
                   <button v-for="option in question.scoreOptions" :key="option" type="button" class="btn btn-secondary discrete-score-option" :class="{ 'discrete-score-selected': !unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option) }" :disabled="submitting" :aria-pressed="!unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option)" @click.stop="chooseDiscrete(question, scoreOptionsTool.formatScoreNumber(option))">{{ scoreOptionsTool.formatScoreNumber(option) }}</button>
                 </div>
@@ -103,7 +103,7 @@
               <p v-if="answerErrors[question.id]" class="score-answer-error" role="alert">{{ answerErrors[question.id] }}</p>
             </div>
           </div>
-          <div class="panel-head"><span class="muted">{{ scoreCopy.copy_3e5a801039 }}</span><strong>{{ sumScores(group.questions) }} / {{ sumMax(group.questions) }} {{ scoreCopy.copy_717083eab1 }}</strong></div>
+          <div class="panel-head"><span class="muted">{{ scoreCopy.copy_3e5a801039 }}</span><strong>{{ scoreSummary(group.questions) }}</strong></div>
           <div v-if="unknownSummary(group).eligible" class="panel-head unknown-ratio-line"><span class="muted">{{ extension.unknownRatio.fill.ratio }}</span><strong>{{ unknownSummary(group).count }} / {{ unknownSummary(group).eligible }}（{{ unknownSummary(group).percent }}%）<template v-if="group.unknownRatioRules.length"> · {{ group.unknownRatioRules.map(rule => extension.unknownRatio.scopes[rule.scopeType] + ' ' + rule.maxPercent + '%').join(' · ') }}</template></strong></div>
         </div>
       </section>
@@ -111,9 +111,9 @@
       <section v-if="questions.length" class="card stack">
         <span class="section-title">{{ scoreCopy.copy_b3cbc0c509 }}</span>
         <div v-if="questionGroups.length > 1" class="stack-tight">
-          <div v-for="group in questionGroups" :key="group.templateId" class="panel-head"><span class="break-all">{{ group.templateName }}</span><strong>{{ sumScores(group.questions) }} / {{ sumMax(group.questions) }} {{ scoreCopy.copy_717083eab1 }}</strong></div>
+          <div v-for="group in questionGroups" :key="group.templateId" class="panel-head"><span class="break-all">{{ group.templateName }}</span><strong>{{ scoreSummary(group.questions) }}</strong></div>
         </div>
-        <div class="panel-head"><span>{{ scoreCopy.copy_75113404bc }}</span><strong>{{ totalScore }} / {{ sumMax(questions) }} {{ scoreCopy.copy_717083eab1 }}</strong></div>
+        <div class="panel-head"><span>{{ scoreCopy.copy_75113404bc }}</span><strong>{{ scoreSummary(questions) }}</strong></div>
       </section>
 
       <button v-if="!form.readOnly && questions.length" type="button" class="btn btn-primary" :disabled="submitting" @click="submit">
@@ -220,15 +220,18 @@ const questionGroups = computed(() => {
   return groups;
 });
 
-function sumScores(items) {
-  return Math.round(items.reduce((sum, question) => {
-    if (unknownAnswers.value[question.id]) return sum;
+function scoreSummary(items) {
+  const included = items.filter(question => !unknownAnswers.value[question.id]);
+  if (items.length && !included.length) return extension.unknownRatio.fill.notScored;
+  let score = 0;
+  let maximum = 0;
+  for (const question of included) {
     const weight = Number(question.questionWeight || 1);
-    return sum + (Number.isFinite(Number(answers.value[question.id])) ? Number(answers.value[question.id]) * weight : 0);
-  }, 0) * 1000) / 1000;
-}
-function sumMax(items) {
-  return Math.round(items.reduce((sum, question) => sum + (Number(question.maxValue) || 0) * Number(question.questionWeight || 1), 0) * 1000) / 1000;
+    const value = Number(answers.value[question.id]);
+    if (Number.isFinite(value)) score += value * weight;
+    maximum += (Number(question.maxValue) || 0) * weight;
+  }
+  return Math.round(score * 1000) / 1000 + ' / ' + Math.round(maximum * 1000) / 1000 + ' ' + scoreCopy.copy_717083eab1;
 }
 function unknownSummary(group) {
   const eligible = group.questions.filter(question => question.allowUnknown === true);
@@ -239,7 +242,6 @@ function unknownSummary(group) {
     percent: eligible.length ? Math.round(count / eligible.length * 100000) / 1000 : 0
   };
 }
-const totalScore = computed(() => sumScores(questions.value));
 
 async function focusQuestion(question, scroll = true) {
   if (form.value?.readOnly || submitting.value) return;
@@ -357,7 +359,7 @@ async function load() {
     const seeded = {};
     const seededUnknown = {};
     questions.forEach((question) => {
-      seeded[question.id] = question.score === undefined || question.score === null || question.score === ''
+      seeded[question.id] = question.isUnknown === true || question.score === undefined || question.score === null || question.score === ''
         ? ''
         : String(question.score);
       seededUnknown[question.id] = question.isUnknown === true;

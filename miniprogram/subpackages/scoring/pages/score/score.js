@@ -176,7 +176,7 @@ function normalizeQuestion(item) {
     stepValue: Number(item.stepValue),
     scoreOptions,
     isDiscrete: scoreOptions.length > 0,
-    score: item.score != null ? item.score : '',
+    score: item.isUnknown !== true && item.score != null ? item.score : '',
     isUnknown: item.isUnknown === true,
     quickScores: scoreOptions.length
       ? scoreOptions.map(scoreOptionsTool.formatScoreNumber)
@@ -212,6 +212,7 @@ function computeSummaries(questionList) {
         templateSortOrder: q.templateSortOrder,
         totalScore: 0,
         totalMax: 0,
+        allUnknown: true,
         unknownCount: 0,
         unknownEligibleCount: 0,
         unknownRatioRules: q.templateUnknownRatioRules || [],
@@ -230,7 +231,10 @@ function computeSummaries(questionList) {
     if (q.isUnknown !== true && !Number.isNaN(s) && String(q.score).trim() !== '') {
       templateMap[tid].totalScore += alignScoreValue(s * questionWeight);
     }
-    templateMap[tid].totalMax += q.maxValue * questionWeight;
+    if (q.isUnknown !== true) {
+      templateMap[tid].allUnknown = false;
+      templateMap[tid].totalMax += q.maxValue * questionWeight;
+    }
     templateMap[tid].lastIndex = i;
   }
 
@@ -243,6 +247,7 @@ function computeSummaries(questionList) {
       newQ[keys[k]] = q[keys[k]];
     }
     newQ.showTemplateFooter = false;
+    newQ.templateFooterAllUnknown = false;
     newQ.templateFooterScore = 0;
     newQ.templateFooterMax = 0;
     newList.push(newQ);
@@ -254,7 +259,10 @@ function computeSummaries(questionList) {
 
   for (let t = 0; t < templateOrder.length; t++) {
     let info = templateMap[templateOrder[t]];
+    info.totalScore = alignScoreValue(info.totalScore);
+    info.totalMax = alignScoreValue(info.totalMax);
     if (info.lastIndex >= 0) {
+      newList[info.lastIndex].templateFooterAllUnknown = info.allUnknown;
       newList[info.lastIndex].showTemplateFooter = true;
       newList[info.lastIndex].templateFooterScore = info.totalScore;
       newList[info.lastIndex].templateFooterMax = info.totalMax;
@@ -271,6 +279,7 @@ function computeSummaries(questionList) {
       templateId: info.templateId,
       templateName: info.templateName,
       templateSortOrder: info.templateSortOrder,
+      allUnknown: info.allUnknown,
       totalScore: info.totalScore,
       totalMax: info.totalMax,
       unknownCount: info.unknownCount,
@@ -287,6 +296,7 @@ function computeSummaries(questionList) {
   return {
     questionList: newList,
     templateSummaries: templateSummaries,
+    pageAllUnknown: templateSummaries.length > 0 && templateSummaries.every(item => item.allUnknown),
     pageTotalScore: alignScoreValue(pageTotalScore),
     pageTotalMax: alignScoreValue(pageTotalMax)
   };
@@ -332,6 +342,7 @@ Page({
     existingRecordText: '',
     readOnly: false,
     templateSummaries: [],
+    pageAllUnknown: false,
     pageTotalScore: 0,
     pageTotalMax: 0,
     physicalInputValue: '',
@@ -672,6 +683,7 @@ Page({
             ? result.rule.unknownRatioPolicies
             : [],
           templateSummaries: summaries.templateSummaries,
+          pageAllUnknown: summaries.pageAllUnknown,
           pageTotalScore: summaries.pageTotalScore,
           pageTotalMax: summaries.pageTotalMax,
           loading: false,
@@ -726,6 +738,7 @@ Page({
     let data = {
       questionList: summaries.questionList,
       templateSummaries: summaries.templateSummaries,
+      pageAllUnknown: summaries.pageAllUnknown,
       pageTotalScore: summaries.pageTotalScore,
       pageTotalMax: summaries.pageTotalMax
     };
@@ -1028,35 +1041,7 @@ Page({
       let item = nextQuestions[i];
       let validation = validateQuestion(item);
       nextQuestions[i] = {
-        id: item.id,
-        index: item.index,
-        templateId: item.templateId,
-        templateName: item.templateName,
-        templateWeight: item.templateWeight,
-        templateUnknownRatioRules: item.templateUnknownRatioRules,
-        templateUnknownRatioRules: item.templateUnknownRatioRules,
-        templateSortOrder: item.templateSortOrder,
-        showTemplateHeader: item.showTemplateHeader,
-        showTemplateFooter: item.showTemplateFooter,
-        templateFooterScore: item.templateFooterScore,
-        templateFooterMax: item.templateFooterMax,
-        templateFooterUnknownCount: item.templateFooterUnknownCount,
-        templateFooterUnknownEligibleCount: item.templateFooterUnknownEligibleCount,
-        templateFooterUnknownPercent: item.templateFooterUnknownPercent,
-        templateFooterUnknownRatioLimit: item.templateFooterUnknownRatioLimit,
-        question: item.question,
-        questionWeight: item.questionWeight,
-        allowUnknown: item.allowUnknown,
-        scoreLabel: item.scoreLabel,
-        minValue: item.minValue,
-        startValue: item.startValue,
-        maxValue: item.maxValue,
-        stepValue: item.stepValue,
-        scoreOptions: item.scoreOptions,
-        isDiscrete: item.isDiscrete,
-        score: item.score,
-        isUnknown: item.isUnknown === true,
-        quickScores: item.quickScores,
+        ...item,
         errorText: validation.errorText,
         touched: true
       };

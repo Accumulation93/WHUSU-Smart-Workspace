@@ -34,6 +34,8 @@
 | --- | --- | --- |
 | `unknownRatio.fill.scoreHelp` | 选择“不了解”只计入“不了解”比例，不参与本题平均分的计算。如果所有评分人都选了“不了解”，该对象的这道题就不计分，也不会用其他对象的分数补算。 | 固定文字，位于提供此选项的模板标题下方。区分个人选择与全员选择，说明比例限制仍然适用。 |
 
+2026-12-23 补审了第 8 项。设计和语言分别放行 `unknownRatio.fill.notScored` 的“不计分”。某份模板或整表非空且全部题目都选择“不了解”时，模板小计、汇总中的该模板、总计用这三个字替代整段分数。真实零分仍显示分值和满分。部分题目“不了解”时，从满分中扣除对应题目的加权分值。
+
 ## 核对进度
 
-已核对小程序的 `ruleBehavior.js`、`templateBehavior.js`、`adminUtils.js`、`adminWorkbenchContent.wxml` 和 `score.wxml`，以及网页的 `AdminRulePanel.vue`、`AdminTemplatePanel.vue`、`RuleTemplateEditor.vue`、`scoringRuleForm.js` 和 `ScoringFillView.vue`。本次放行覆盖上述 7 项定稿。实施后，前端设计和语言审核分别核对了 390、768、1180 像素宽的 15 张网页截图。涉及改题、换模板、权重输入与报错、“不了解”说明，含 17 条和 12 条记录两组动态提醒。小程序原生提示与三档实体设备仍未完成现场验证。
+已核对小程序的 `ruleBehavior.js`、`templateBehavior.js`、`adminUtils.js`、`adminWorkbenchContent.wxml` 和 `score.wxml`，以及网页的 `AdminRulePanel.vue`、`AdminTemplatePanel.vue`、`RuleTemplateEditor.vue`、`scoringRuleForm.js` 和 `ScoringFillView.vue`。本次放行覆盖上述 7 项定稿。实施后，前端设计和语言审核分别核对了 390、768、1180 像素宽的 15 张网页截图。涉及改题、换模板、权重输入与报错、“不了解”说明，含 17 条和 12 条记录两组动态提醒。微信开发者工具手机模拟器已实测 17 条记录的原生提醒、取消与模拟失败后重试，三档实体设备仍未完成现场验证。

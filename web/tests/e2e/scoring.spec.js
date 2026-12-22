@@ -262,6 +262,27 @@ test('离散评分题的“不了解”可以直接切换回可选分数', async
   expect(unknown.body.answers[0]).toEqual({ questionIndex: 1, score: 0, isUnknown: true });
 });
 
+test('unknown answers exclude their maximum and reopening never preselects a zero', async ({ page }) => {
+  const form = scoreForm();
+  const [first, second] = form.templateBundle.questions;
+  Object.assign(first, { allowUnknown: true, isUnknown: true, score: '0' });
+  Object.assign(second, { templateId: 'tpl-2', allowUnknown: true, questionWeight: 2, score: '0' });
+  await mockScoring(page, { form });
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  const totals = page.locator('.panel-head strong');
+  const absent = page.getByText(extension.unknownRatio.fill.notScored, { exact: true });
+  await expect(absent).toHaveCount(2);
+  await expect(totals.filter({ hasText: '0 / 20 ' + scoreCopy.copy_717083eab1 })).toHaveCount(3);
+  const questions = page.locator('.score-question');
+  await questions.last().locator('.unknown-answer-button').click();
+  await expect(absent).toHaveCount(5);
+  await questions.first().locator('.unknown-answer-button').click();
+  await expect(questions.first().locator('.score-input')).toHaveValue('');
+  await expect(absent).toHaveCount(2);
+  await expect(totals.filter({ hasText: '0 / 10 ' + scoreCopy.copy_717083eab1 })).toHaveCount(3);
+});
+
 test('评分页显示规则级比例并说明累计超限的适用范围', async ({ page }) => {
   const form = scoreForm();
   form.rule.unknownRatioPolicies = [

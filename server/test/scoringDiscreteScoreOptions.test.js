@@ -122,8 +122,8 @@ assert.match(miniScoreScript, /scoreMatchesOptions\(score, scoreOptions\)/);
 assert.match(miniScoreScript, /onDiscreteScoreTap/);
 assert.match(miniScoreScript, /currentQuestion\.isDiscrete/);
 const miniQuestionApi = vm.runInNewContext(
-  miniScoreScript.slice(miniScoreScript.indexOf('function isStepAligned'), miniScoreScript.indexOf('function unknownRatioExceededText'))
-    + '; ({ normalizeQuestion, validateQuestion })',
+  miniScoreScript.slice(miniScoreScript.indexOf('function isStepAligned'), miniScoreScript.indexOf('Page({'))
+    + '; ({ normalizeQuestion, validateQuestion, computeSummaries })',
   {
     scoreOptionsTool: scoreOptions,
     scoringExtension: require('../src/locales/zh-CN/scoringExtension'),
@@ -135,6 +135,23 @@ const miniQuestion = miniQuestionApi.normalizeQuestion({
   scoreOptions: [0, 2, 3, 5, 8], allowUnknown: true
 });
 assert.equal(miniQuestion.isDiscrete, true);
+const withheld = miniQuestionApi.normalizeQuestion({ ...miniQuestion, templateId: 'a', score: '0', isUnknown: true });
+assert.equal(withheld.score, '');
+const onlyUnknown = miniQuestionApi.computeSummaries([withheld]);
+assert.equal(onlyUnknown.pageAllUnknown, true);
+assert.equal(onlyUnknown.pageTotalMax, 0);
+assert.equal(onlyUnknown.questionList[0].templateFooterAllUnknown, true);
+const realZero = { ...miniQuestion, templateId: 'b', score: '0', questionWeight: 2 };
+const partial = miniQuestionApi.computeSummaries([withheld, realZero]);
+assert.equal(partial.pageAllUnknown, false);
+assert.equal(partial.pageTotalMax, 16);
+assert.equal(partial.pageTotalScore, 0);
+assert.equal(partial.templateSummaries[0].allUnknown, true);
+assert.equal(partial.templateSummaries[1].allUnknown, false);
+const unanswered = miniQuestionApi.computeSummaries([withheld, { ...realZero, templateId: 'a', score: '', allowUnknown: false }]);
+assert.equal(unanswered.pageAllUnknown, false);
+assert.equal(unanswered.questionList[1].templateFooterAllUnknown, false);
+assert.equal(unanswered.questionList[1].templateFooterMax, 16);
 assert.deepEqual(miniQuestion.quickScores, ['0', '2', '3', '5', '8']);
 assert.equal(miniQuestionApi.validateQuestion({ ...miniQuestion, score: '3' }).ok, true);
 assert.equal(miniQuestionApi.validateQuestion({ ...miniQuestion, score: '4' }).errorText,
