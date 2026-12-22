@@ -143,7 +143,13 @@ assert(sharedScoringExtension.includes('单个评分人累计')
   && sharedScoringExtension.includes('单个评分人对单个被评分人')
   && !sharedScoringExtension.includes('该类评分人累计'),
   '15%限制文案必须明确落到单个评分人，不能写成整类评分人');
-assert(sharedScoringExtension.includes('本题不计分')
+const fillCopy = require('../../shared/locales/zh-CN/scoringExtension').unknownRatio.fill;
+assert.strictEqual(fillCopy.notScored, '不计分');
+assert(fillCopy.scoreHelp.includes('只计入“不了解”比例')
+  && fillCopy.scoreHelp.includes('不参与本题平均分的计算')
+  && fillCopy.scoreHelp.includes('所有评分人都选了“不了解”，该对象的这道题就不计分')
+  && fillCopy.scoreHelp.includes('不会用其他对象的分数补算')
+  && !fillCopy.scoreHelp.includes('按 0 分计入')
   && !sharedScoringExtension.includes('本题按 0 分计入总分'),
   '“不了解”必须不计分，不能按0分计入');
 
