@@ -23,6 +23,7 @@ test('评分、审核与岗位字典的旧入口逐项保留，删除隐含读�
     '/deleteScoreTemplate': ['scoring.templates.delete'],
     '/listRateRules': ['scoring.rules.read'],
     '/saveRateRule': ['scoring.rules.create', 'scoring.rules.update'],
+    '/saveActivityUnknownRatioPolicy': ['scoring.rules.create', 'scoring.rules.update'],
     '/batchSaveRateRules': ['scoring.rules.create', 'scoring.rules.update'],
     '/generateRateTargetRules': ['scoring.rules.create'],
     '/deleteRateRule': ['scoring.rules.delete'],

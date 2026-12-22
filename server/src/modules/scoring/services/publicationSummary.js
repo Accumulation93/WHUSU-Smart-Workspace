@@ -6,6 +6,7 @@ const cacheVersions = require('../../../core/models/cacheVersions');
 const materializations = require('../models/publicationMaterialization');
 const { resolveHistoricalParticipant } = require('./participants');
 const { computeValidScoreMap } = require('../utils/scoreCalc');
+const scoreExpectations = require('./scoreExpectations');
 
 const pending = new Map();
 
@@ -37,15 +38,24 @@ async function calculateOnDemand(activityId, orgId) {
 
 async function calculate(connection, activityId, orgId) {
   const targets = new Map();
-  const computed = await computeValidScoreMap(activityId, orgId, { connection, onRecord(record) {
-    const person = resolveHistoricalParticipant(record, 'target', []);
-    const targetId = person.targetKind === 'object' ? person.objectId : person.assignmentId;
-    if (!targetId || person.historicalAssignmentUnavailable) return;
-    const { contextSnapshot, studentId, ...facts } = person;
-    targets.set(targetId, facts);
-  } });
+  const expectation = await scoreExpectations.loadExpectedTemplateWeights(activityId, orgId, null, connection);
+  const computed = await computeValidScoreMap(activityId, orgId, {
+    connection,
+    currentTemplateWeights: expectation.weights,
+    expectedTemplateWeightsByTarget: expectation.expectedByTarget,
+    onRecord(record) {
+      const person = resolveHistoricalParticipant(record, 'target', []);
+      const targetId = person.targetKind === 'object' ? person.objectId : person.assignmentId;
+      if (!targetId || person.historicalAssignmentUnavailable) return;
+      const { contextSnapshot, studentId, ...facts } = person;
+      targets.set(targetId, facts);
+    }
+  });
   return {
-    scores: Array.from(computed.finalScoreMap, ([id, row]) => [id, { finalScore: row.finalScore }]),
+    scores: Array.from(computed.finalScoreMap, ([id, row]) => [id, {
+      finalScore: row.finalScore,
+      hasFinalScore: row.hasFinalScore !== false && typeof row.finalScore === 'number'
+    }]),
     diagnostics: { ...computed.diagnostics, records: [] },
     historicalTargets: [...targets.values()]
   };

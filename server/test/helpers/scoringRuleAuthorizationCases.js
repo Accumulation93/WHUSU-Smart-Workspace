@@ -29,6 +29,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
   const routeRules = require('../../src/core/services/adminPermissions').ROUTE_RULES;
   routeRules.set('/unadaptedAuthorizationFixture', { anyOf: ['venue.approvals'], allowUserRole: true });
   app.post('/unadaptedAuthorizationFixture', (_req, res) => res.json({ status: 'unexpected_legacy_fallback' }));
+  app.use(require('../../src/modules/scoring/routes/templates'));
   app.use(require('../../src/modules/scoring/routes/rules'));
   app.use(require('../../src/modules/scoring/routes/activities'));
   app.use(require('../../src/modules/scoring/routes/publications'));
@@ -341,7 +342,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
         { countOnly, authorizationReference: reference });
       return todos.filter(item => item.category === 'scoring');
     });
-    await require('./scoringResultAuthorizationCases')({ pool, post, grant, revoke, scoringTodos });
+    await require('./scoringResultAuthorizationCases')({ pool, post, grant, revoke, scoringTodos, ruleForm: { ...form, id: first.id } });
     const second = await post('saveRateRule', { ...form, scorerDepartmentId: 'rule-other-department' });
     assert.equal(second.status, 'success', JSON.stringify(second));
     assert.equal((await post('saveRateRule', { ...form, mode: 'replace', allowSelfAssessment: false })).status, 'forbidden');
@@ -370,6 +371,25 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
       clauses: form.clauses.map(clause => ({ ...clause, natureIds: ['staff'] })) };
     const scopedSaved = await post('saveRateRule', scopedForm);
     assert.equal(scopedSaved.status, 'success', JSON.stringify(scopedSaved));
+    await pool.query("INSERT IGNORE INTO identity_nature_links(org_id,identity_id,nature_id) VALUES ('submit-a','audit-identity','liaison')");
+    const disjointNatureClauses = [
+      { ...scopedForm.clauses[0], natureIds: ['staff'] },
+      { ...scopedForm.clauses[0], natureIds: ['liaison'] }
+    ];
+    assert.equal((await post('saveRateRule', {
+      ...scopedForm, natureIds: ['staff', 'liaison'], clauses: disjointNatureClauses
+    })).status, 'success', '同一范围按互不重叠的岗位性质分设条款必须允许保存');
+    const overlapResult = await post('saveRateRule', {
+      ...scopedForm,
+      natureIds: ['staff', 'liaison'],
+      clauses: [
+        { ...scopedForm.clauses[0], natureIds: ['staff'] },
+        { ...scopedForm.clauses[0], natureIds: ['staff', 'liaison'] }
+      ]
+    });
+    assert.equal(overlapResult.status, 'duplicate_clause', '同一评分人命中两条评分条款时不能保存含糊配置');
+    assert.equal((await post('listRateRules', {})).rules.find(rule => rule.id === first.id).clauses.length, 2);
+    assert.equal((await post('saveRateRule', scopedForm)).status, 'success');
     const scopedReadBack = (await post('listRateRules', {})).rules[0];
     assert.deepEqual(scopedReadBack.natureIds, ['staff']);
     assert.deepEqual(scopedReadBack.clauses[0].natureIds, ['staff']);

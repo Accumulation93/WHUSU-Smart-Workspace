@@ -12,6 +12,7 @@ const questionModel = require('../models/scoreQuestion');
 const pool = require('../../../config/db');
 const { requireOperation } = require('../models/scoreTemplateAuthorization');
 const scoreOptionsTool = require('../utils/scoringScoreOptions');
+const rescoreImpact = require('../services/rescoreImpact');
 
 function normalizeQuestion(item) {
   const source = item || {};
@@ -159,7 +160,7 @@ router.post('/saveScoreTemplate', async (req, res) => {
 
     const nowUtc = nowMysqlUtc();
     const newTemplateId = id || generateId();
-    const targetTemplateId = await pool.withTransaction(async (connection) => {
+    const outcome = await pool.withTransaction(async (connection) => {
       await requireOperation(connection, orgId, reference, id ? 'update' : 'create', newTemplateId);
       const [duplicates] = await connection.query(
         `SELECT id FROM score_question_templates
@@ -176,22 +177,18 @@ router.post('/saveScoreTemplate', async (req, res) => {
       let templateId = id;
       let existingQuestions = [];
       if (id) {
-        const existing = await templateModel.getById(id, orgId, connection);
-        if (!existing) {
+        const [locked] = await connection.query(
+          'SELECT id FROM score_question_templates WHERE id = ? AND org_id = ? FOR UPDATE',
+          [id, orgId]
+        );
+        if (!locked[0]) {
           const error = new Error(localeCopy.copy_785b6d700c);
           error.code = 'not_found';
           throw error;
         }
-        await templateModel.update(id, orgId, {
-          name, description, updatedBy: operatorId, updatedAt: nowUtc
-        }, connection);
         existingQuestions = await questionModel.getByTemplateId(id, connection);
-        await questionModel.removeByTemplateId(id, connection);
       } else {
         templateId = newTemplateId;
-        await templateModel.create(templateId, orgId, {
-          name, description, createdBy: operatorId
-        }, connection);
       }
 
       // 旧客户端不认识可选分数：保存既有模板时按唯一题面或原位置保留离散设置。
@@ -209,6 +206,30 @@ router.post('/saveScoreTemplate', async (req, res) => {
         throw error;
       }
 
+      let impact = null;
+      if (id) {
+        impact = await rescoreImpact.inspectTemplateEdit(
+          connection, orgId, id, existingQuestions, normalizedQs
+        );
+        if (impact && !rescoreImpact.confirmedRescore(req.body, impact)) {
+          return { rescoreRequired: impact };
+        }
+        if (impact) await rescoreImpact.deleteRecords(connection, orgId, impact.recordIds);
+      }
+
+      if (id) {
+        await templateModel.update(id, orgId, {
+          name, description, updatedBy: operatorId, updatedAt: nowUtc
+        }, connection);
+        if (rescoreImpact.questionBasisSignature(existingQuestions) === rescoreImpact.questionBasisSignature(normalizedQs)) {
+          return { id, invalidatedRecordCount: 0 };
+        }
+        await questionModel.removeByTemplateId(id, connection);
+      } else {
+        await templateModel.create(templateId, orgId, {
+          name, description, createdBy: operatorId
+        }, connection);
+      }
       for (let i = 0; i < normalizedQs.length; i++) {
         const q = normalizedQs[i];
         await questionModel.create(generateId(), templateId, i + 1, {
@@ -218,11 +239,20 @@ router.post('/saveScoreTemplate', async (req, res) => {
           maxValue: q.maxValue, stepValue: q.stepValue, scoreOptions: q.scoreOptions
         }, connection);
       }
-      return templateId;
+      return { id: templateId, invalidatedRecordCount: impact ? impact.recordCount : 0 };
     });
 
-    // 已提交评分由自身不可变快照解释。编辑模板只影响后续评分，绝不删除历史成绩。
-    res.json({ status: 'success', id: targetTemplateId, removedRecordCount: 0 });
+    if (outcome.rescoreRequired) {
+      return res.json({
+        status: 'rescore_required',
+        impact: rescoreImpact.publicImpact(outcome.rescoreRequired)
+      });
+    }
+    res.json({
+      status: 'success',
+      id: outcome.id,
+      invalidatedRecordCount: outcome.invalidatedRecordCount
+    });
   } catch (e) {
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     if (e.code === 'invalid_params') {
@@ -235,7 +265,7 @@ router.post('/saveScoreTemplate', async (req, res) => {
         message: status === 'duplicate' ? localeCopy.copy_5f4fd990fc : safeString(e.message)
       });
     }
-    res.json({ status: 'error', message: safeString(e.message) });
+    res.json({ status: 'error' });
   }
 });
 

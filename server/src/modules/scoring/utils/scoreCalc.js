@@ -4,8 +4,11 @@
  */
 const crypto = require('crypto');
 const { safeString, toNumber, roundScore } = require('../../../utils/helpers');
+const { questionBasisSignature } = require('./questionBasis');
+const natureCondition = require('./natureCondition');
 const scoreRecord = require('../models/scoreRecord');
 const scoreAnswer = require('../models/scoreAnswer');
+const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const sharedCache = require('./sharedCache');
 const { logger } = require('../../../utils/logger');
 const { validateCalculationPolicySignature } = require('./calculationSnapshotSignature');
@@ -18,18 +21,36 @@ const {
 } = require('./calculationSnapshotSchema');
 
 function applyCalcMethod(scores, weight, method, trimH, trimL) {
-  if (!scores.length) return { averageScore: 0, contributionScore: 0 };
+  if (!scores.length) return { averageScore: 0, contributionScore: 0, hasScore: false };
   if (method === 'trim_extremes') {
     const totalTrim = (trimH || 0) + (trimL || 0);
-    if (scores.length < totalTrim) return { averageScore: 0, contributionScore: 0 };
+    if (scores.length <= totalTrim) return { averageScore: 0, contributionScore: 0, hasScore: false };
     const sorted = scores.slice().sort((a, b) => a - b);
     const trimmed = sorted.slice(trimL || 0, scores.length - (trimH || 0));
-    if (!trimmed.length) return { averageScore: 0, contributionScore: 0 };
+    if (!trimmed.length) return { averageScore: 0, contributionScore: 0, hasScore: false };
     const average = trimmed.reduce((sum, value) => sum + value, 0) / trimmed.length;
-    return { averageScore: roundScore(average), contributionScore: roundScore(average * weight) };
+    return { averageScore: roundScore(average), contributionScore: roundScore(average * weight), hasScore: true };
   }
   const average = scores.reduce((sum, value) => sum + value, 0) / scores.length;
-  return { averageScore: roundScore(average), contributionScore: roundScore(average * weight) };
+  return { averageScore: roundScore(average), contributionScore: roundScore(average * weight), hasScore: true };
+}
+
+function calculateGroupResult(item) {
+  if (item.mixedQuestions) return { averageScore: 0, contributionScore: 0, hasScore: false };
+  // 没有“不了解”时保留原来的整卷去极值。出现缺答时只能在每题有效分内去极值。
+  if (item.method === 'trim_extremes' && !item.unknownCount) {
+    return applyCalcMethod(item.scores, item.weight, item.method, item.trimHigh, item.trimLow);
+  }
+  let total = 0;
+  let hasScore = false;
+  for (const bucket of item.questionBuckets.values()) {
+    const result = applyCalcMethod(bucket.scores, 1, item.method, item.trimHigh, item.trimLow);
+    if (!result.hasScore) continue;
+    total += result.averageScore * bucket.weight;
+    hasScore = true;
+  }
+  const averageScore = roundScore(total);
+  return { averageScore, contributionScore: roundScore(averageScore * item.weight), hasScore };
 }
 
 function normalizeCalculationAnswer(value) {
@@ -42,6 +63,97 @@ function normalizeCalculationAnswer(value) {
   return { score: toNumber(value, 0), isUnknown: false };
 }
 
+function finiteAnswerScore(value) {
+  if (value === null || value === undefined || typeof value === 'boolean'
+    || (typeof value === 'string' && !value.trim())) return NaN;
+  const score = Number(value);
+  return Number.isFinite(score) ? score : NaN;
+}
+
+function answerScoreMatchesQuestion(question, score) {
+  if (!question || !Number.isFinite(score)) return false;
+  const options = Array.isArray(question.scoreOptions)
+    ? question.scoreOptions.map(Number).filter(Number.isFinite)
+    : [];
+  if (options.length) return options.some(option => Math.abs(option - score) < 1e-8);
+  const minValue = Number(question.minValue);
+  const maxValue = Number(question.maxValue);
+  if (Number.isFinite(minValue) && score < minValue - 1e-8) return false;
+  if (Number.isFinite(maxValue) && score > maxValue + 1e-8) return false;
+  const stepValue = Number(question.stepValue);
+  if (Number.isFinite(stepValue) && stepValue > 0) {
+    const startValue = Number(question.startValue);
+    const anchor = Number.isFinite(startValue) ? startValue : (Number.isFinite(minValue) ? minValue : 0);
+    const steps = (score - anchor) / stepValue;
+    if (Math.abs(steps - Math.round(steps)) > 1e-8) return false;
+  }
+  return true;
+}
+
+function validateCalculationAnswers(snapshot, source, expectedCount) {
+  const questionsByIndex = new Map();
+  (snapshot && Array.isArray(snapshot.templates) ? snapshot.templates : []).forEach((template) => {
+    (template.questions || []).forEach((question) => {
+      const index = Number(question.globalQuestionIndex || question.questionIndex);
+      if (Number.isInteger(index) && index > 0) questionsByIndex.set(index, question);
+    });
+  });
+  const questionCount = Number(expectedCount || questionsByIndex.size);
+  const answerMap = new Map();
+  let invalidShape = false;
+  if (source instanceof Map) {
+    source.forEach((item, rawIndex) => {
+      const index = Number(rawIndex);
+      if (!Number.isInteger(index) || index < 1 || answerMap.has(index)) {
+        invalidShape = true;
+        return;
+      }
+      const isUnknown = item && (item.isUnknown === true || Number(item.isUnknown) === 1);
+      answerMap.set(index, {
+        score: isUnknown ? 0 : finiteAnswerScore(item && item.score),
+        isUnknown
+      });
+    });
+  } else {
+    const rows = Array.isArray(source) ? source : [];
+    const hasZeroBased = rows.some(item => Number(item && item.questionIndex) === 0);
+    rows.forEach((item, position) => {
+      const rawIndex = item && item.questionIndex != null ? Number(item.questionIndex) : position + 1;
+      const index = hasZeroBased && item && item.questionIndex != null ? rawIndex + 1 : rawIndex;
+      if (!Number.isInteger(index) || index < 1 || answerMap.has(index)) {
+        invalidShape = true;
+        return;
+      }
+      const isUnknown = item && (item.isUnknown === true || Number(item.isUnknown) === 1
+        || item.is_unknown === true || Number(item.is_unknown) === 1);
+      answerMap.set(index, {
+        score: isUnknown ? 0 : finiteAnswerScore(item && item.score),
+        isUnknown
+      });
+    });
+  }
+  if (invalidShape || answerMap.size !== questionCount) {
+    return { ok: false, reason: 'answer_count_mismatch', answerMap };
+  }
+  for (let index = 1; index <= questionCount; index += 1) {
+    const question = questionsByIndex.get(index);
+    const answer = answerMap.get(index);
+    if (!question || !answer) {
+      return { ok: false, reason: 'answer_snapshot_mismatch', answerMap };
+    }
+    if (answer.isUnknown) {
+      if (question.allowUnknown !== true) {
+        return { ok: false, reason: 'answer_snapshot_mismatch', answerMap };
+      }
+      continue;
+    }
+    if (!answerScoreMatchesQuestion(question, answer.score)) {
+      return { ok: false, reason: 'answer_snapshot_mismatch', answerMap };
+    }
+  }
+  return { ok: true, answerMap };
+}
+
 function calculateTemplateAnswer(template, answers, snapshotVersion) {
   const weightedQuestions = Number(snapshotVersion) >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
   let score = 0;
@@ -50,12 +162,12 @@ function calculateTemplateAnswer(template, answers, snapshotVersion) {
   for (const question of template.questions || []) {
     const answer = normalizeCalculationAnswer(answers.get(Number(question.globalQuestionIndex)));
     const allowUnknown = weightedQuestions && question.allowUnknown === true;
+    const weight = weightedQuestions ? Number(question.weight) : 1;
     if (allowUnknown) unknownEligibleCount += 1;
-    if (weightedQuestions && answer.isUnknown) {
-      if (allowUnknown) unknownCount += 1;
+    if (allowUnknown && answer.isUnknown) {
+      unknownCount += 1;
       continue;
     }
-    const weight = weightedQuestions ? Number(question.weight) : 1;
     score += answer.score * weight;
   }
   const unknownPercent = unknownEligibleCount
@@ -111,10 +223,16 @@ function buildAggregationPolicySignature(snapshot) {
   const clause = Object.assign({}, snapshot && snapshot.clause);
   delete clause.requiredTargets;
   const rule = Object.assign({}, snapshot && snapshot.rule);
-  let templates = snapshot && snapshot.templates;
+  let templates = (snapshot && snapshot.templates || []).map(template => {
+    const scoringTemplate = Object.assign({}, template);
+    // 模板权重按当前活动规则实时覆盖，不能让“修改权重后新提交的记录”
+    // 与同一规则、同一模板的旧记录拆成两组合并后重复加权。
+    delete scoringTemplate.weight;
+    return scoringTemplate;
+  });
   if (Number(snapshot && snapshot.version) >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION) {
     delete rule.unknownRatioPolicies;
-    templates = (templates || []).map(template => {
+    templates = templates.map(template => {
       const scoringTemplate = Object.assign({}, template);
       delete scoringTemplate.unknownRatioRules;
       return scoringTemplate;
@@ -184,11 +302,13 @@ function validateCalculationSnapshot(record, activityId) {
       const scopeType = safeString(policy && policy.scopeType);
       const maxPercent = Number(policy && policy.maxPercent);
       const policyTemplateIds = Array.isArray(policy && policy.templateIds) ? policy.templateIds : [];
+      const isActivityTotal = scopeType === 'scorer_activity_total';
       if (!policyId || policyIds.has(policyId)
-        || !['clause_all', 'clause_templates', 'scorer_total'].includes(scopeType)
+        || !['clause_all', 'clause_templates', 'scorer_total', 'scorer_activity_total'].includes(scopeType)
         || !Number.isFinite(maxPercent) || maxPercent < 0 || maxPercent > 100
-        || !policyTemplateIds.length
-        || (scopeType !== 'scorer_total'
+        || (!isActivityTotal && !policyTemplateIds.length)
+        || (isActivityTotal && policyTemplateIds.length)
+        || (!isActivityTotal && scopeType !== 'scorer_total'
           && policyTemplateIds.some(templateId => !templateIds.has(templateId)))) {
         return { ok: false, reason: 'invalid_unknown_ratio_policies' };
       }
@@ -277,13 +397,107 @@ function getHistoricalSnapshotFailure(diagnostics) {
   };
 }
 
+function parsePolicyList(value) {
+  if (Array.isArray(value)) return value.map(item => safeString(item)).filter(Boolean);
+  if (!value) return [];
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed.map(item => safeString(item)).filter(Boolean) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  return [];
+}
+
+function policyValue(source, camelKey, snakeKey, fallback) {
+  if (!source) return fallback;
+  if (source[camelKey] !== undefined && source[camelKey] !== null) return source[camelKey];
+  if (source[snakeKey] !== undefined && source[snakeKey] !== null) return source[snakeKey];
+  return fallback;
+}
+
+function buildExpectedTemplateWeightsByTarget(planRows, targetSnapshots, currentTemplateWeights) {
+  const expectedByTarget = new Map();
+  if (!Array.isArray(planRows) || !planRows.length || !(targetSnapshots instanceof Map)) {
+    return expectedByTarget;
+  }
+  targetSnapshots.forEach((target, targetId) => {
+    const context = target && target.context || {};
+    const targetKind = safeString(policyValue(target, 'targetKind', 'target_kind', policyValue(context, 'targetKind', 'target_kind', 'person')));
+    const departmentId = safeString(context.departmentId);
+    const identityId = safeString(context.identityCategoryId || context.identityId);
+    const workGroupId = safeString(context.workGroupId);
+    const expected = new Map();
+    for (const plan of planRows) {
+      if (!plan) continue;
+      const scopeType = safeString(policyValue(plan, 'scopeType', 'scope_type', ''));
+      const expectedTargetIdentityId = safeString(policyValue(plan, 'targetIdentityId', 'target_identity_id', ''));
+      let matches = false;
+      if (targetKind === 'object') {
+        const objectId = safeString(policyValue(context, 'objectId', 'object_id', targetId));
+        if (scopeType === 'all_objects') matches = true;
+        else if (scopeType === 'specific_objects') {
+          matches = parsePolicyList(policyValue(plan, 'objectIds', 'object_ids', [])).includes(objectId);
+        } else if (scopeType === 'object_groups') {
+          matches = parsePolicyList(policyValue(plan, 'groupNames', 'group_names', []))
+            .includes(safeString(policyValue(context, 'groupName', 'group_name', '')));
+        }
+      } else if (natureCondition.matches(policyValue(plan, 'clauseNatureIds', 'clause_nature_ids', null), context)) {
+        const scorerDepartmentId = safeString(policyValue(plan, 'scorerDepartmentId', 'scorer_department_id', ''));
+        if (scopeType === 'same_department_identity') {
+          matches = Boolean(departmentId && departmentId === scorerDepartmentId
+            && identityId === expectedTargetIdentityId);
+        } else if (scopeType === 'same_department_all') {
+          matches = Boolean(departmentId && departmentId === scorerDepartmentId);
+        } else if (scopeType === 'same_work_group_identity') {
+          matches = Boolean(departmentId && workGroupId && departmentId === scorerDepartmentId
+            && identityId === expectedTargetIdentityId);
+        } else if (scopeType === 'same_work_group_all') {
+          matches = Boolean(departmentId && workGroupId && departmentId === scorerDepartmentId);
+        } else if (scopeType === 'identity_only') {
+          matches = Boolean(identityId && identityId === expectedTargetIdentityId);
+        } else if (scopeType === 'all_people') {
+          matches = true;
+        }
+      }
+      if (!matches) continue;
+      const row = plan;
+      const key = safeString(policyValue(row, 'ruleId', 'rule_id', '')) + '::'
+        + safeString(policyValue(row, 'templateId', 'template_id', ''));
+      const currentWeight = currentTemplateWeights.get(key);
+      expected.set(key, currentWeight === undefined ? Number(row.weight) : Number(currentWeight));
+    }
+    if (expected.size) expectedByTarget.set(safeString(targetId), expected);
+  });
+  return expectedByTarget;
+}
+
 const pendingComputations = new Map();
 
 async function computeValidScoreMap(activityId, orgId, options = {}) {
   if (options.connection || options.onRecord) return calculateScoreMap(activityId, orgId, options);
+  const expectedSignature = options.expectedTemplateWeightsByTarget instanceof Map
+    ? Array.from(options.expectedTemplateWeightsByTarget.entries()).map(([targetId, weights]) => [
+      safeString(targetId),
+      Array.from(weights.entries()).sort(([left], [right]) => left.localeCompare(right))
+    ]).sort(([left], [right]) => left.localeCompare(right))
+    : null;
+  const weightSignature = options.currentTemplateWeights instanceof Map
+    ? Array.from(options.currentTemplateWeights.entries())
+      .filter(([, value]) => Number.isFinite(Number(value)))
+      .map(([key, value]) => [safeString(key), Number(value)])
+      .sort(([left], [right]) => left.localeCompare(right))
+    : null;
   const scope = JSON.stringify([activityId, orgId, !!options.includeCounts,
     options.visibleTargetIds ? Array.from(options.visibleTargetIds).sort() : null,
-    options.diagnosticRecordIds ? Array.from(options.diagnosticRecordIds).sort() : null]);
+    options.diagnosticRecordIds ? Array.from(options.diagnosticRecordIds).sort() : null,
+    expectedSignature,
+    weightSignature,
+    options.activityUnknownRatioPolicy
+      ? [options.activityUnknownRatioPolicy.id, Number(options.activityUnknownRatioPolicy.maxPercent)]
+      : null]);
   const key = await sharedCache.versionedKey('scoreCalculation:' + crypto.createHash('sha256').update(scope).digest('hex'), orgId);
   if (pendingComputations.has(key)) {
     const result = structuredClone(await pendingComputations.get(key));
@@ -301,6 +515,17 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
   const visibleTargetIds = options.visibleTargetIds;
   // 诊断范围只裁剪错误说明及计数，绝不删减参与最终分计算的输入。
   const diagnosticRecordIds = options.diagnosticRecordIds;
+  // 权重是活动内可调整的现行规则。已提交记录保留原题目、选项和答案，
+  // 但在活动内重新计算成绩时使用当前规则中同一模板的权重。
+  const currentTemplateWeights = options.currentTemplateWeights instanceof Map
+    ? options.currentTemplateWeights
+    : await clauseTemplateConfigModel.getActiveWeightMapByActivity(
+      activityId, orgId, options.connection
+    );
+  const activeTemplatePlan = currentTemplateWeights instanceof Map
+    && Array.isArray(currentTemplateWeights.planRows)
+    ? currentTemplateWeights.planRows
+    : [];
   const diagnostics = {
     totalRecords: 0,
     acceptedRecords: 0,
@@ -311,7 +536,9 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
   const candidates = [];
   const completionBuckets = new Map();
   const targetSnapshots = new Map();
-  const policySignatures = new Map();
+  const questionSignatures = new Map();
+  const ruleQuestions = new Map();
+  const mixedQuestions = new Set();
   const batchSize = 256;
   let cursor = null;
   while (true) {
@@ -324,7 +551,7 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
     for (const answer of answerRows) {
       if (!answerMap.has(answer.record_id)) answerMap.set(answer.record_id, new Map());
       answerMap.get(answer.record_id).set(Number(answer.question_index), {
-        score: toNumber(answer.score, 0),
+        score: finiteAnswerScore(answer.score),
         isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1
       });
     }
@@ -344,7 +571,19 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       addDiagnostic(diagnostics, record.id, validation.reason, diagnosticRecordIds);
       return;
     }
-    const snapshot = validation.snapshot;
+    let snapshot = validation.snapshot;
+    if (currentTemplateWeights.size) {
+      const ruleId = safeString(snapshot.rule.id);
+      const templates = snapshot.templates.map(template => {
+        const currentWeight = currentTemplateWeights.get(ruleId + '::' + safeString(template.templateId));
+        return currentWeight === undefined
+          ? template
+          : Object.assign({}, template, { weight: currentWeight });
+      });
+      if (templates.some((template, index) => template !== snapshot.templates[index])) {
+        snapshot = Object.assign({}, snapshot, { templates });
+      }
+    }
     const snapshotVersion = Number(snapshot.version);
     const targetId = safeString(snapshot.target.participantId);
     if (visibleTargetIds && !visibleTargetIds.has(targetId)) return;
@@ -354,18 +593,12 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       addDiagnostic(diagnostics, record.id, 'self_assessment_snapshot_violation', diagnosticRecordIds);
       return;
     }
-    if (answers.size !== validation.questionCount) {
-      addDiagnostic(diagnostics, record.id, 'answer_count_mismatch', diagnosticRecordIds);
+    const answerValidation = validateCalculationAnswers(snapshot, answers, validation.questionCount);
+    if (!answerValidation.ok) {
+      addDiagnostic(diagnostics, record.id, answerValidation.reason, diagnosticRecordIds);
       return;
     }
-    for (let index = 1; index <= validation.questionCount; index += 1) {
-      const answer = answers.get(index);
-      if (!answer || !Number.isFinite(answer.score)
-        || (answer.isUnknown && snapshotVersion < QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION)) {
-        addDiagnostic(diagnostics, record.id, 'answer_snapshot_mismatch', diagnosticRecordIds);
-        return;
-      }
-    }
+    answers = answerValidation.answerMap;
 
     if (!targetSnapshots.has(targetId)) targetSnapshots.set(targetId, snapshot.target);
     const requireAll = snapshot.clause.requireAllComplete === true;
@@ -385,13 +618,18 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       completion = completionBuckets.get(key);
       completion.completed.add(safeString(snapshot.target.subjectKey));
     }
+    // 题目只比较内容、顺序与计分条件。改名、重建题目 ID 或换展示顺序均不影响计分。
     const signedPolicy = snapshot.calculationPolicySignature;
-    let policySignature = Number(snapshot.version) >= CALCULATION_SNAPSHOT_VERSION
-      ? policySignatures.get(signedPolicy) : '';
-    if (!policySignature) {
-      policySignature = buildAggregationPolicySignature(snapshot);
-      if (Number(snapshot.version) >= CALCULATION_SNAPSHOT_VERSION) policySignatures.set(signedPolicy, policySignature);
+    let signatures = questionSignatures.get(signedPolicy);
+    if (!signatures) {
+      signatures = snapshot.templates.map(template => sha256Json(questionBasisSignature(template.questions)));
+      if (signedPolicy) questionSignatures.set(signedPolicy, signatures);
     }
+    snapshot.templates.forEach((template, index) => {
+      const key = snapshot.rule.id + '::' + template.templateId;
+      if (ruleQuestions.has(key) && ruleQuestions.get(key) !== signatures[index]) mixedQuestions.add(key);
+      ruleQuestions.set(key, signatures[index]);
+    });
     const scorerCategoryKey = safeString(snapshot.rule.scorerDepartmentId)
       + '::' + safeString(snapshot.rule.scorerIdentityCategoryId);
     const scorerContext = snapshot.scorer.context || {};
@@ -400,6 +638,17 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
     const templates = [];
     for (const template of snapshot.templates) {
       const calculation = calculateTemplateAnswer(template, answers, snapshotVersion);
+      const weightedQuestions = snapshotVersion >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
+      const questionAnswers = (template.questions || []).map((question, position) => {
+        const index = Number(question.globalQuestionIndex || question.questionIndex);
+        const answer = answers.get(index) || { score: 0, isUnknown: false };
+        return {
+          index: position + 1,
+          weight: weightedQuestions ? Number(question.weight || 1) : 1,
+          score: answer.score,
+          isUnknown: weightedQuestions && answer.isUnknown === true
+        };
+      });
       if (validateUnknownRatio(template, calculation)) {
         addDiagnostic(diagnostics, record.id, 'unknown_ratio_exceeded', diagnosticRecordIds);
         return;
@@ -427,6 +676,7 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
         trimHigh: Number(template.trimHighCount || 0),
         trimLow: Number(template.trimLowCount || 0),
         score: calculation.score,
+        questionAnswers,
         unknownCount: calculation.unknownCount,
         unknownEligibleCount: calculation.unknownEligibleCount,
         unknownPercent: calculation.unknownPercent,
@@ -434,16 +684,34 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
         unknownRatioRules: templateUnknownRatioRules
       });
     }
+    const snapshotPolicies = Array.isArray(snapshot.rule.unknownRatioPolicies)
+      ? snapshot.rule.unknownRatioPolicies
+      : [];
+    const useCurrentActivityPolicy = Object.prototype.hasOwnProperty.call(
+      options,
+      'activityUnknownRatioPolicy'
+    );
+    const candidatePolicies = useCurrentActivityPolicy
+      ? snapshotPolicies.filter(policy => safeString(policy && policy.scopeType) !== 'scorer_activity_total')
+      : snapshotPolicies.slice();
+    if (useCurrentActivityPolicy && options.activityUnknownRatioPolicy) {
+      candidatePolicies.push({
+        policyId: safeString(options.activityUnknownRatioPolicy.id),
+        scopeType: 'scorer_activity_total',
+        clauseId: '',
+        templateIds: [],
+        maxPercent: Number(options.activityUnknownRatioPolicy.maxPercent)
+      });
+    }
     candidates.push({
       recordId: record.id,
       scorerId: safeString(snapshot.scorer.participantId),
       targetId,
+      targetWorkGroupId: safeString(snapshot.target.context && snapshot.target.context.workGroupId),
       ruleId: safeString(snapshot.rule.id),
-      unknownRatioPolicies: Array.isArray(snapshot.rule.unknownRatioPolicies)
-        ? snapshot.rule.unknownRatioPolicies : [],
+      unknownRatioPolicies: candidatePolicies,
       requireAll,
       completion,
-      policySignature,
       scorerCategoryKey,
       unknownScorerCategoryKey,
       unknownScorerDepartment: safeString(scorerContext.department),
@@ -458,12 +726,13 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
 
   const calculationMap = new Map();
   const submittedByTarget = new Map();
+  const acceptedTargetIds = new Set();
   const expectedByCount = new Map();
   const scorerExpectedSets = new Map();
-  const unknownRatioPolicyStats = new Map();
+  const unknownRatioPolicyRows = [];
 
   for (const candidate of candidates) {
-    const { scorerId, targetId, completion, recordId, scorerCategoryKey, unknownScorerCategoryKey, policySignature } = candidate;
+    const { scorerId, targetId, completion, recordId, scorerCategoryKey, unknownScorerCategoryKey } = candidate;
     if (options.includeCounts) {
       if (!submittedByTarget.has(targetId)) submittedByTarget.set(targetId, new Set());
       submittedByTarget.get(targetId).add(scorerId);
@@ -480,41 +749,43 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       addDiagnostic(diagnostics, recordId, 'required_targets_incomplete', diagnosticRecordIds);
       continue;
     }
+    acceptedTargetIds.add(targetId);
     const candidateTemplatesById = new Map(candidate.templates.map(template => [template.templateId, template]));
     for (const policy of candidate.unknownRatioPolicies || []) {
-      const policyKey = safeString(policy.policyId) + '::' + policy.scopeType + '::' + safeString(policy.clauseId);
-      if (!unknownRatioPolicyStats.has(policyKey)) {
-        unknownRatioPolicyStats.set(policyKey, {
-          policyId: safeString(policy.policyId),
-          scopeType: safeString(policy.scopeType),
-          clauseId: safeString(policy.clauseId),
-          templateIds: Array.isArray(policy.templateIds) ? policy.templateIds.slice() : [],
-          maxPercent: Number(policy.maxPercent),
-          ruleId: safeString(candidate.ruleId),
-          unknownCount: 0,
-          unknownEligibleCount: 0,
-          recordCount: 0,
-          recordsAboveLimit: 0
-        });
-      }
-      const summary = unknownRatioPolicyStats.get(policyKey);
+      const scopeType = safeString(policy.scopeType);
+      const isScorerScoped = ['scorer_total', 'scorer_activity_total'].includes(scopeType);
       let recordUnknown = 0;
       let recordEligible = 0;
-      for (const templateId of policy.templateIds || []) {
+      const selectedTemplateIds = scopeType === 'scorer_activity_total'
+        ? candidate.templates.map(template => template.templateId)
+        : (policy.templateIds || []);
+      for (const templateId of selectedTemplateIds) {
         const template = candidateTemplatesById.get(templateId);
         if (!template) continue;
         recordUnknown += Number(template.unknownCount || 0);
         recordEligible += Number(template.unknownEligibleCount || 0);
       }
-      summary.unknownCount += recordUnknown;
-      summary.unknownEligibleCount += recordEligible;
-      summary.recordCount += 1;
-      if (recordEligible && recordUnknown / recordEligible * 100 > summary.maxPercent + 1e-8) {
-        summary.recordsAboveLimit += 1;
-      }
+      const maxPercent = Number(policy.maxPercent);
+      unknownRatioPolicyRows.push({
+        policyId: safeString(policy.policyId),
+        scopeType,
+        scorerId: isScorerScoped ? safeString(candidate.scorerId) : '',
+        clauseId: safeString(policy.clauseId),
+        templateIds: Array.isArray(policy.templateIds) ? policy.templateIds.slice() : [],
+        maxPercent,
+        ruleId: safeString(candidate.ruleId),
+        targetId,
+        unknownCount: recordUnknown,
+        unknownEligibleCount: recordEligible,
+        recordsAboveLimit: Boolean(recordEligible
+          && recordUnknown / recordEligible * 100 > maxPercent + 1e-8)
+      });
     }
     for (const template of candidate.templates) {
-      const groupKey = targetId + '||' + scorerCategoryKey + '||' + template.templateId + '||' + policySignature;
+      // 模板权重按“规则 + 模板”维护。同一模板出现在两条规则中时，
+      // 两份评价不能混进一组后套用其中一条规则的权重。
+      const groupKey = targetId + '||' + safeString(candidate.ruleId) + '||'
+        + template.templateId;
       if (!calculationMap.has(groupKey)) {
         calculationMap.set(groupKey, {
           targetId,
@@ -524,13 +795,16 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
           unknownScorerIdentity: candidate.unknownScorerIdentity,
           templateId: template.templateId,
           templateName: template.templateName,
-          policySignature,
+          ruleId: safeString(candidate.ruleId),
+          mixedQuestions: mixedQuestions.has(candidate.ruleId + '::' + template.templateId),
           weight: template.weight,
           method: template.method,
           trimHigh: template.trimHigh,
           trimLow: template.trimLow,
+          targetWorkGroupId: candidate.targetWorkGroupId,
           unknownRatioRules: template.unknownRatioRules || [],
           scores: [],
+          questionBuckets: new Map(),
           unknownCount: 0,
           unknownEligibleCount: 0,
           unknownRecordCount: 0,
@@ -539,6 +813,14 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       }
       const group = calculationMap.get(groupKey);
       group.scores.push(template.score);
+      for (const answer of template.questionAnswers || []) {
+        let bucket = group.questionBuckets.get(answer.index);
+        if (!bucket) {
+          bucket = { weight: answer.weight, scores: [] };
+          group.questionBuckets.set(answer.index, bucket);
+        }
+        if (!answer.isUnknown) bucket.scores.push(Number(answer.score || 0));
+      }
       group.unknownCount += template.unknownCount;
       group.unknownEligibleCount += template.unknownEligibleCount;
       if (template.unknownCount > 0) group.unknownRecordCount += 1;
@@ -547,12 +829,32 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
     if (!diagnosticRecordIds || diagnosticRecordIds.has(recordId)) diagnostics.acceptedRecords++;
   }
 
+  const expectedTemplateWeightsByTarget = options.expectedTemplateWeightsByTarget instanceof Map
+    ? options.expectedTemplateWeightsByTarget
+    : buildExpectedTemplateWeightsByTarget(activeTemplatePlan, targetSnapshots, currentTemplateWeights);
   const finalScoreMap = new Map();
+  const calculationGroups = [];
   calculationMap.forEach((item) => {
-    const result = applyCalcMethod(item.scores, item.weight, item.method, item.trimHigh, item.trimLow);
-    const current = finalScoreMap.get(item.targetId) || { finalScore: 0, contributorCount: 0 };
-    current.finalScore = roundScore(current.finalScore + result.contributionScore);
-    current.contributorCount += 1;
+    const { scores, questionBuckets, ...group } = item;
+    const result = calculateGroupResult(item);
+    const current = finalScoreMap.get(item.targetId) || {
+      finalScore: 0,
+      contributorCount: 0,
+      contributorWeight: 0,
+      contributedKeys: new Set()
+    };
+    if (result.hasScore) {
+      current.finalScore = roundScore(current.finalScore + result.contributionScore);
+      current.contributorCount += 1;
+      current.contributorWeight = roundScore(current.contributorWeight + item.weight);
+      current.contributedKeys.add(item.ruleId + '::' + item.templateId);
+    }
+    calculationGroups.push({
+      ...group, ...result, recordCount: scores.length,
+      sumScore: roundScore(result.averageScore * scores.length),
+      unknownPercent: item.unknownEligibleCount
+        ? roundScore(item.unknownCount / item.unknownEligibleCount * 100) : 0
+    });
     current.unknownCount = Number(current.unknownCount || 0) + item.unknownCount;
     current.unknownEligibleCount = Number(current.unknownEligibleCount || 0) + item.unknownEligibleCount;
     current.unknownRecordCount = Number(current.unknownRecordCount || 0) + item.unknownRecordCount;
@@ -561,32 +863,39 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       : 0;
     finalScoreMap.set(item.targetId, current);
   });
+  finalScoreMap.forEach((current, targetId) => {
+    const targetKey = safeString(targetId);
+    const expected = expectedTemplateWeightsByTarget.get(safeString(targetId));
+    const expectedKeys = expected ? [...expected.keys()] : [];
+    const missingKeys = expectedKeys.filter(key => !current.contributedKeys.has(key));
+    const expectedWeightTotal = expectedKeys.length
+      ? roundScore(expectedKeys.reduce((sum, key) => sum + Number(expected.get(key) || 0), 0))
+      : 0;
+    const hasAuthoritativeExpectation = options.expectedTemplateWeightsByTarget instanceof Map;
+    const hasCurrentTargetExpectation = hasAuthoritativeExpectation && expectedTemplateWeightsByTarget.has(targetKey);
+    const hasFinalScore = expectedKeys.length
+      ? missingKeys.length === 0 && current.contributorCount > 0
+      : (hasCurrentTargetExpectation ? false : current.contributorCount > 0);
+    if (!hasFinalScore) current.finalScore = null;
+    current.hasFinalScore = hasFinalScore;
+    current.expectedComponentCount = expectedKeys.length;
+    current.missingComponentCount = missingKeys.length;
+    current.expectedWeightTotal = expectedWeightTotal;
+    current.contributorWeight = expected && expectedKeys.length
+      ? expectedWeightTotal
+      : roundScore(current.contributorWeight);
+    delete current.contributedKeys;
+  });
 
   const scorerExpectedCount = new Map();
   scorerExpectedSets.forEach((targets, scorerId) => scorerExpectedCount.set(scorerId, targets.size));
   finalScoreMap.diagnostics = diagnostics;
-  // 分组明细（计分明细视图与总分速览共用同一批分组，保证两个页签数值一致）。
-  const calculationGroups = Array.from(calculationMap.values()).map((item) => Object.assign(
-    {
-      recordCount: item.scores.length,
-      sumScore: item.scores.reduce((sum, value) => sum + value, 0),
-      unknownPercent: item.unknownEligibleCount
-        ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
-        : 0
-    },
-    item,
-    applyCalcMethod(item.scores, item.weight, item.method, item.trimHigh, item.trimLow)
-  ));
-  const unknownRatioSummary = buildUnknownRatioSummary(calculationGroups);
-  unknownRatioSummary.policies = [...unknownRatioPolicyStats.values()].map((item) => ({
-    ...item,
-    unknownPercent: item.unknownEligibleCount
-      ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
-      : 0,
-    exceeded: item.scopeType === 'scorer_total'
-      && item.unknownEligibleCount
-      && item.unknownCount / item.unknownEligibleCount * 100 > item.maxPercent + 1e-8
-  }));
+  const unknownRatioSourceGroups = calculationGroups;
+  const unknownRatioSummary = buildUnknownRatioSummaryForTargets(
+    unknownRatioSourceGroups,
+    unknownRatioPolicyRows,
+    null
+  );
   logger.debug('computeValidScoreMap immutable snapshot stats', {
     activityId,
     orgId,
@@ -600,16 +909,26 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
   if (options.includeCounts) {
     return {
       finalScoreMap,
+      acceptedTargetIds,
       submittedByTarget,
       expectedByCount,
       scorerExpectedCount,
       targetSnapshots,
       calculationGroups,
       unknownRatioSummary,
+      unknownRatioPolicyRows,
       diagnostics
     };
   }
-  return { finalScoreMap, targetSnapshots, calculationGroups, unknownRatioSummary, diagnostics };
+  return {
+    finalScoreMap,
+    acceptedTargetIds,
+    targetSnapshots,
+    calculationGroups,
+    unknownRatioSummary,
+    unknownRatioPolicyRows,
+    diagnostics
+  };
 }
 
 function buildUnknownRatioSummary(groups) {
@@ -686,6 +1005,86 @@ function buildUnknownRatioSummary(groups) {
   };
 }
 
+function buildUnknownRatioPolicySummary(rows) {
+  const policies = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const policyId = safeString(row && row.policyId);
+    if (!policyId) continue;
+    if (!policies.has(policyId)) {
+      policies.set(policyId, {
+        policyId,
+        scopeType: safeString(row.scopeType),
+        clauseId: safeString(row.clauseId),
+        templateIds: Array.isArray(row.templateIds) ? row.templateIds.slice() : [],
+        maxPercent: Number(row.maxPercent),
+        ruleId: safeString(row.ruleId),
+        unknownCount: 0,
+        unknownEligibleCount: 0,
+        recordCount: 0,
+        recordsAboveLimit: 0,
+        scorerStats: new Map()
+      });
+    }
+    const policy = policies.get(policyId);
+    policy.unknownCount += Number(row.unknownCount || 0);
+    policy.unknownEligibleCount += Number(row.unknownEligibleCount || 0);
+    policy.recordCount += 1;
+    if (row.recordsAboveLimit) policy.recordsAboveLimit += 1;
+    if (['scorer_total', 'scorer_activity_total'].includes(policy.scopeType)) {
+      const scorerId = safeString(row.scorerId);
+      const stats = policy.scorerStats.get(scorerId) || { unknownCount: 0, unknownEligibleCount: 0 };
+      stats.unknownCount += Number(row.unknownCount || 0);
+      stats.unknownEligibleCount += Number(row.unknownEligibleCount || 0);
+      policy.scorerStats.set(scorerId, stats);
+    }
+  }
+  const ratio = item => item.unknownEligibleCount
+    ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
+    : 0;
+  return [...policies.values()].map((item) => {
+    const scorerStats = [...item.scorerStats.values()];
+    const violatingScorerCount = ['scorer_total', 'scorer_activity_total'].includes(item.scopeType)
+      ? scorerStats.filter(stats => stats.unknownEligibleCount
+        && stats.unknownCount / stats.unknownEligibleCount * 100 > item.maxPercent + 1e-8).length
+      : 0;
+    const exceeded = ['scorer_total', 'scorer_activity_total'].includes(item.scopeType)
+      ? violatingScorerCount > 0
+      : item.recordsAboveLimit > 0
+        || (['all_scorers', 'scorer_category'].includes(item.scopeType)
+          && item.unknownEligibleCount > 0
+          && ratio(item) > item.maxPercent + 1e-8);
+    return {
+      policyId: item.policyId,
+      scopeType: item.scopeType,
+      clauseId: item.clauseId,
+      templateIds: item.templateIds,
+      maxPercent: item.maxPercent,
+      ruleId: item.ruleId,
+      unknownCount: item.unknownCount,
+      unknownEligibleCount: item.unknownEligibleCount,
+      unknownPercent: ratio(item),
+      recordCount: item.recordCount,
+      recordsAboveLimit: item.recordsAboveLimit,
+      scorerCount: scorerStats.length,
+      violatingScorerCount,
+      exceeded
+    };
+  });
+}
+
+function buildUnknownRatioSummaryForTargets(groups, policyRows, targetIds) {
+  const allowed = targetIds ? new Set([...targetIds].map(safeString)) : null;
+  const filteredGroups = allowed
+    ? (Array.isArray(groups) ? groups : []).filter(group => allowed.has(safeString(group && group.targetId)))
+    : (Array.isArray(groups) ? groups : []);
+  const summary = buildUnknownRatioSummary(filteredGroups);
+  const filteredPolicyRows = allowed
+    ? (Array.isArray(policyRows) ? policyRows : []).filter(row => allowed.has(safeString(row && row.targetId)))
+    : (Array.isArray(policyRows) ? policyRows : []);
+  summary.policies = buildUnknownRatioPolicySummary(filteredPolicyRows);
+  return summary;
+}
+
 /**
  * 计分明细视图的统一入口：返回与总分速览同源的分组结果。
  * 结果页不得再自己实现一份加权/去极值，否则两个页签必然对不上。
@@ -702,6 +1101,8 @@ async function listScoreCalculationGroups(activityId, orgId, options = {}) {
 module.exports = {
   applyCalcMethod,
   calculateTemplateAnswer,
+  validateCalculationAnswers,
+  answerScoreMatchesQuestion,
   validateUnknownRatio,
   computeValidScoreMap,
   // 结果页统一入口：总分速览与计分明细都必须走这里，禁止再各写一份。
@@ -710,5 +1111,7 @@ module.exports = {
   validateCalculationSnapshot,
   getHistoricalSnapshotFailure,
   buildAggregationPolicySignature,
-  buildUnknownRatioSummary
+  buildUnknownRatioSummary,
+  buildUnknownRatioPolicySummary,
+  buildUnknownRatioSummaryForTargets
 };

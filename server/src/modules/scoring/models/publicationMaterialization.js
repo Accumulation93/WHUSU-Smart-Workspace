@@ -2,7 +2,7 @@
 
 const pool = require('../../../config/db');
 
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 3;
 const revisions = org => `LEFT JOIN cache_domain_versions org_version ON org_version.org_id = ${org} AND org_version.domain = 'scoring'
   LEFT JOIN cache_domain_versions global_version ON global_version.org_id = '*' AND global_version.domain = 'scoring'`;
 const current = `m.format_version = ? AND m.org_revision = COALESCE(org_version.version, 0)

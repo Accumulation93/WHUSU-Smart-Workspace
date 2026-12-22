@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 
-module.exports = async function scoringResultAuthorizationCases({ pool, post, grant, revoke, scoringTodos }) {
+module.exports = async function scoringResultAuthorizationCases({ pool, post, grant, revoke, scoringTodos, ruleForm }) {
   await pool.query("INSERT INTO score_questions(id,template_id,question,min_value,max_value,step_value) VALUES ('result-question','rule-template','专项评分',0,100,1)");
   await pool.query("UPDATE score_activities SET start_date='2020-01-01',end_date='2099-12-31',is_paused=0 WHERE id='rule-activity'");
   const form = await post('getScoreFormData', { targetId: 'audit-assignment' });
@@ -101,7 +101,66 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
     access.read = async (...args) => { const current = await originalRead(...args); await revoke(racingGrant); return current; };
     assert.equal((await post('getScoreResults', request)).status, 'forbidden');
   } finally { access.read = originalRead; }
-  await pool.query('DELETE FROM score_answers WHERE record_id=?', [saved.recordId]);
-  await pool.query('DELETE FROM score_records WHERE id=?', [saved.recordId]);
+  const update = await grant('调整评分规则与模板', ['scoring.rules.update', 'scoring.templates.update', 'scoring.results.read']);
+  const withWeight = { ...ruleForm, clauses: [{ ...ruleForm.clauses[0],
+    templateConfigs: [{ ...ruleForm.clauses[0].templateConfigs[0], weight: '2.5' }] }] };
+  const weighted = await post('saveRateRule', withWeight);
+  assert.equal(weighted.status, 'success', JSON.stringify(weighted));
+  assert.equal(weighted.invalidatedRecordCount, 0);
+  assert.equal((await post('getScoreResults', request)).overviewRows[0].finalScore, 200);
+  const template = { id: 'rule-template', name: '改名保留评分', description: '',
+    questions: [{ question: '专项评分', weight: 1, minValue: 0, maxValue: 100, startValue: 0, stepValue: 1 }] };
+  const renamed = await post('saveScoreTemplate', template);
+  assert.equal(renamed.status, 'success', JSON.stringify(renamed));
+  assert.equal(renamed.invalidatedRecordCount, 0);
+  template.questions[0].question = '改题后重新评分';
+  const preview = await post('saveScoreTemplate', template);
+  assert.equal(preview.status, 'rescore_required', JSON.stringify(preview));
+  const { rescoreToken, ...counts } = preview.impact;
+  assert.deepEqual(counts, { ruleCount: 1, recordCount: 1, scorerCount: 1, targetCount: 1 });
+  const confirmation = { ...template, confirmRescore: true, rescoreToken };
+  const revised = await post('submitScoreRecord', { ...submission, existingRecordId: saved.recordId,
+    answers: [{ questionIndex: 1, score: 90 }] });
+  assert.equal(revised.status, 'success', JSON.stringify(revised));
+  const renewed = await post('saveScoreTemplate', confirmation);
+  assert.equal(renewed.status, 'rescore_required');
+  assert.notEqual(renewed.impact.rescoreToken, rescoreToken);
+  assert.equal(Number((await pool.query('SELECT score FROM score_answers WHERE record_id=?', [saved.recordId]))[0][0].score), 90);
+  assert.equal((await pool.query('SELECT question FROM score_questions WHERE template_id=?', [template.id]))[0][0].question, '专项评分');
+  const questions = require('../../src/modules/scoring/models/scoreQuestion');
+  const originalCreate = questions.create;
+  try {
+    questions.create = async () => { throw new Error('模拟改题最后写入失败'); };
+    const failed = await post('saveScoreTemplate', { ...confirmation, rescoreToken: renewed.impact.rescoreToken });
+    assert.equal(failed.status, 'error');
+    assert.equal(Number((await pool.query('SELECT score FROM score_answers WHERE record_id=?', [saved.recordId]))[0][0].score), 90);
+    assert.equal((await pool.query('SELECT question FROM score_questions WHERE template_id=?', [template.id]))[0][0].question, '专项评分');
+  } finally { questions.create = originalCreate; }
+  const edited = await post('saveScoreTemplate', { ...confirmation, rescoreToken: renewed.impact.rescoreToken });
+  assert.equal(edited.invalidatedRecordCount, 1, JSON.stringify(edited));
+  assert.equal((await pool.query('SELECT id FROM score_answers WHERE record_id=?', [saved.recordId]))[0].length, 0);
+  assert.equal((await scoringTodos(true)).length, 1);
+  assert.equal((await post('submitScoreRecord', { ...submission, existingRecordId: saved.recordId })).status, 'score_revision_conflict');
+  assert.equal((await post('submitScoreRecord', submission)).status, 'template_mismatch');
+  const fresh = await post('getScoreFormData', { targetId: 'audit-assignment' });
+  assert.equal(Boolean(fresh.existingRecord), false);
+  const regraded = await post('submitScoreRecord', { ...submission, templateConfigSignature: fresh.rule.templateConfigSignature });
+  assert.equal(regraded.status, 'success', JSON.stringify(regraded));
+  await pool.query("INSERT INTO score_question_templates(id,name,org_id) VALUES ('other-template','换用模板','submit-a')");
+  const replaced = { ...ruleForm, clauses: [{ ...ruleForm.clauses[0],
+    templateConfigs: [{ ...ruleForm.clauses[0].templateConfigs[0], templateId: 'other-template' }] }] };
+  const warning = await post('saveRateRule', replaced);
+  assert.equal(warning.status, 'rescore_required', JSON.stringify(warning));
+  assert.equal(warning.impact.recordCount, 1);
+  const batch = { rules: [replaced] };
+  const batchWarning = await post('batchSaveRateRules', batch);
+  assert.equal(batchWarning.status, 'rescore_required');
+  assert.equal(batchWarning.impact.recordCount, 1);
+  const confirmed = await post('saveRateRule', { ...replaced, confirmRescore: true, rescoreToken: warning.impact.rescoreToken });
+  assert.equal(confirmed.invalidatedRecordCount, 1, JSON.stringify(confirmed));
+  assert.equal((await pool.query('SELECT id FROM score_records WHERE id=?', [regraded.recordId]))[0].length, 0);
+  assert.equal((await post('saveRateRule', ruleForm)).status, 'success');
+  await pool.query("DELETE FROM score_question_templates WHERE id='other-template'");
+  await revoke(update);
   console.log('评分结果与任务：真实HTTP评分保存回读、指定记录结果、独立任务范围、Excel及撤权通过');
 };

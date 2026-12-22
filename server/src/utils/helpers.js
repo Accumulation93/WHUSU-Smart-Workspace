@@ -30,7 +30,10 @@ function toNumber(value, fallback = 0) {
  * Round a score to 3 decimal places.
  */
 function roundScore(value) {
-  return Number(toNumber(value, 0).toFixed(3));
+  const number = toNumber(value, 0);
+  if (!Number.isFinite(number)) return 0;
+  // 评分统一四舍五入到三位小数，避免 toFixed 受二进制浮点误差影响把 21.9625 舍成 21.962。
+  return Math.round((number + Math.sign(number) * Number.EPSILON) * 1000) / 1000;
 }
 
 /**

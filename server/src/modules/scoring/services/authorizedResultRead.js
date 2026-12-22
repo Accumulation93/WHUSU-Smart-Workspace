@@ -22,7 +22,7 @@ function authorizedResultRead(action, handler) {
     } catch (error) {
       if (error.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: copy.copy_f048be09ae });
       req.logger?.error('Authorized scoring read failed', { error: error.code || error.message });
-      return res.status(500).json({ status: 'error', message: copy.copy_f048be09ae });
+      return res.status(500).json({ status: 'error', message: copy.copy_c59ab1ce4a });
     }
   };
 }

@@ -1,6 +1,14 @@
 <view class="ratio-policy-editor">
   <view class="list-title">{{scoringExtension.unknownRatio.policy.title}}</view>
   <view class="field-hint ratio-policy-intro">{{scoringExtension.unknownRatio.policy.help}}</view>
+  <view class="ratio-policy-section" wx:if="{{activityAllowed}}">
+    <view class="field-label">{{scoringExtension.unknownRatio.policy.activityTotal.label}}</view>
+    <view class="ratio-policy-activity-row">
+      <input class="field-input ui-inline-control" type="digit" value="{{activityTotalPercent}}" bindinput="onActivityTotalInput" placeholder="{{scoringExtension.unknownRatio.policy.percentPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
+      <button class="secondary-btn ratio-policy-save" disabled="{{activitySaving}}" bindtap="saveActivity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{scoringExtension.unknownRatio.policy.activityTotal.save}}</button>
+    </view>
+    <view class="field-hint">{{scoringExtension.unknownRatio.policy.activityTotal.help}}</view>
+  </view>
   <view class="ratio-policy-section">
     <view class="field-label">{{scoringExtension.unknownRatio.policy.scorerTotal.label}}</view>
     <input class="field-input ui-inline-control" type="digit" value="{{scorerTotalPercent}}" bindinput="onScorerTotalInput" placeholder="{{scoringExtension.unknownRatio.policy.percentPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />

@@ -1,0 +1,259 @@
+'use strict';
+
+const crypto = require('crypto');
+const { safeString } = require('../../../utils/helpers');
+const { questionBasisSignature } = require('../utils/questionBasis');
+const impactModel = require('../models/rescoreImpact');
+
+function parseJson(value, fallback) {
+  if (value && typeof value === 'object') return value;
+  if (!value || typeof value !== 'string') return fallback;
+  try {
+    return JSON.parse(value);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function stringList(value, keepEmpty = false) {
+  const source = parseJson(value, []);
+  return (Array.isArray(source) ? source : []).map(safeString).filter(item => keepEmpty || item).sort();
+}
+
+function natureList(value) {
+  if (value === null || value === undefined) return null;
+  const source = parseJson(value, value);
+  return Array.isArray(source) ? source.map(safeString).filter(Boolean).sort() : null;
+}
+
+function normalizePolicy(policy) {
+  return {
+    scopeType: safeString(policy && policy.scopeType),
+    templateIds: stringList(policy && policy.templateIds),
+    maxPercent: Number(policy && policy.maxPercent)
+  };
+}
+
+function sortPolicies(policies) {
+  return (Array.isArray(policies) ? policies : []).map(normalizePolicy)
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+}
+
+function clauseBasis(clause, policies = []) {
+  const configs = Array.isArray(clause.templateConfigs) ? clause.templateConfigs : [];
+  return {
+    scopeType: safeString(clause.scopeType),
+    targetIdentityId: safeString(clause.targetIdentityId),
+    natureIds: natureList(clause.natureIds),
+    objectIds: stringList(clause.objectIds),
+    groupNames: stringList(clause.groupNames, true),
+    requireAllComplete: clause.requireAllComplete === true || Number(clause.requireAllComplete) === 1,
+    templates: configs.map((config) => ({
+      templateId: safeString(config.templateId),
+      calculationMethod: safeString(config.calculationMethod) || 'weighted_average',
+      trimHighCount: Number(config.trimHighCount || 0),
+      trimLowCount: Number(config.trimLowCount || 0)
+    })).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+    unknownRatioPolicies: sortPolicies(policies)
+  };
+}
+
+function ruleBasisFromInput(input) {
+  const clauses = (Array.isArray(input.clauses) ? input.clauses : []).map(clause =>
+    clauseBasis(clause, clause.unknownRatioPolicies)
+  ).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+  return {
+    activityId: safeString(input.activityId),
+    scorerSelection: input.scorerSelection === 'assignments' ? 'assignments' : 'conditions',
+    scorerAssignmentIds: input.scorerSelection === 'assignments' ? stringList(input.scorerAssignmentIds) : [],
+    scorerDepartmentId: input.scorerSelection === 'assignments' ? '' : safeString(input.scorerDepartmentId),
+    scorerIdentityId: input.scorerSelection === 'assignments' ? '' : safeString(input.scorerIdentityId),
+    natureIds: input.scorerSelection === 'assignments' ? null : natureList(input.natureIds),
+    allowSelfAssessment: input.allowSelfAssessment === true || Number(input.allowSelfAssessment) === 1,
+    clauses,
+    scorerUnknownRatioPolicy: input.scorerUnknownRatioPolicy
+      ? sortPolicies([input.scorerUnknownRatioPolicy])[0]
+      : null
+  };
+}
+
+async function loadStoredRuleBasis(connection, orgId, ruleId) {
+  if (!ruleId) return null;
+  const { rule, clauses, configs, policies } = await impactModel.lockRuleBasis(connection, orgId, ruleId);
+  if (!rule[0]) return null;
+  const configsByClause = new Map();
+  configs.forEach((config) => {
+    const clauseId = safeString(config.clause_id);
+    if (!configsByClause.has(clauseId)) configsByClause.set(clauseId, []);
+    configsByClause.get(clauseId).push({
+      templateId: config.template_id,
+      calculationMethod: config.calculation_method || 'weighted_average',
+      trimHighCount: Number(config.trim_high_count || 0),
+      trimLowCount: Number(config.trim_low_count || 0)
+    });
+  });
+  const policiesByClause = new Map();
+  let scorerPolicy = null;
+  policies.forEach((policy) => {
+    const normalized = {
+      scopeType: policy.scope_type,
+      templateIds: parseJson(policy.template_ids_json, []),
+      maxPercent: Number(policy.max_percent)
+    };
+    if (!safeString(policy.clause_id) && normalized.scopeType === 'scorer_total') {
+      scorerPolicy = normalized;
+      return;
+    }
+    const clauseId = safeString(policy.clause_id);
+    if (!policiesByClause.has(clauseId)) policiesByClause.set(clauseId, []);
+    policiesByClause.get(clauseId).push(normalized);
+  });
+  return {
+    activityId: rule[0].activity_id,
+    scorerSelection: rule[0].scorer_selection === 'assignments' ? 'assignments' : 'conditions',
+    scorerAssignmentIds: rule[0].scorer_selection === 'assignments'
+      ? stringList(rule[0].scorer_assignment_ids) : [],
+    scorerDepartmentId: rule[0].scorer_selection === 'assignments' ? '' : rule[0].scorer_department_id,
+    scorerIdentityId: rule[0].scorer_selection === 'assignments' ? '' : rule[0].scorer_identity_id,
+    natureIds: rule[0].scorer_selection === 'assignments' ? null : natureList(rule[0].nature_ids),
+    allowSelfAssessment: Number(rule[0].allow_self_assessment) !== 0,
+    clauses: clauses.map((clause) => clauseBasis({
+      scopeType: clause.scope_type,
+      targetIdentityId: clause.target_identity_id,
+      natureIds: clause.nature_ids,
+      objectIds: clause.object_ids,
+      groupNames: clause.group_names,
+      requireAllComplete: Number(clause.require_all_complete) === 1,
+      templateConfigs: configsByClause.get(safeString(clause.id)) || []
+    }, policiesByClause.get(safeString(clause.id)) || []))
+      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+    scorerUnknownRatioPolicy: scorerPolicy ? sortPolicies([scorerPolicy])[0] : null
+  };
+}
+
+function recordUsesTemplate(record, templateId) {
+  const snapshot = parseJson(record.calculation_context_snapshot, null);
+  if (!snapshot || !Array.isArray(snapshot.templates)) return true;
+  return snapshot.templates.some(template => safeString(template && template.templateId) === templateId);
+}
+
+function impactFromRecords(records) {
+  const recordIds = [];
+  const ruleIds = new Set();
+  const scorers = new Set();
+  const targets = new Set();
+  (records || []).forEach((record) => {
+    const id = safeString(record.id);
+    if (!id) return;
+    recordIds.push(id);
+    ruleIds.add(safeString(record.rule_id));
+    scorers.add(record.scorer_person_id ? 'person:' + record.scorer_person_id : safeString(record.scorer_subject_key || record.scorer_id));
+    targets.add(safeString(record.target_subject_key || record.target_id));
+  });
+  recordIds.sort();
+  return {
+    recordIds,
+    ruleIds: [...ruleIds].filter(Boolean).sort(),
+    scorerKeys: [...scorers].filter(Boolean).sort(),
+    targetKeys: [...targets].filter(Boolean).sort(),
+    impact: {
+      ruleCount: [...ruleIds].filter(Boolean).length,
+      recordCount: recordIds.length,
+      scorerCount: [...scorers].filter(Boolean).length,
+      targetCount: [...targets].filter(Boolean).length
+    }
+  };
+}
+
+function confirmationToken(kind, entityId, beforeSignature, afterSignature, records) {
+  const recordIds = records.map(row => [row.id, Number(row.revision_number || 1)]);
+  return crypto.createHash('sha256')
+    .update(JSON.stringify([kind, safeString(entityId), beforeSignature, afterSignature, recordIds]))
+    .digest('hex');
+}
+
+async function inspectTemplateEdit(connection, orgId, templateId, beforeQuestions, afterQuestions) {
+  const beforeSignature = questionBasisSignature(beforeQuestions);
+  const afterSignature = questionBasisSignature(afterQuestions);
+  if (beforeSignature === afterSignature) return null;
+  const rows = await impactModel.lockTemplateRecords(connection, orgId, templateId);
+  const affected = rows.filter(record => recordUsesTemplate(record, templateId));
+  const result = impactFromRecords(affected);
+  if (!result.impact.recordCount) return null;
+  return {
+    ...result.impact,
+    rescoreToken: confirmationToken('template', templateId, beforeSignature, afterSignature, affected),
+    recordIds: result.recordIds,
+    ruleIds: result.ruleIds,
+    scorerKeys: result.scorerKeys,
+    targetKeys: result.targetKeys
+  };
+}
+
+async function inspectRuleEdit(connection, orgId, ruleId, afterBasis) {
+  if (!ruleId) return null;
+  const rows = await impactModel.lockRuleRecords(connection, orgId, ruleId);
+  if (!rows.length) return null;
+  const beforeBasis = await loadStoredRuleBasis(connection, orgId, ruleId);
+  if (!beforeBasis) return null;
+  const beforeSignature = JSON.stringify(beforeBasis);
+  const afterSignature = JSON.stringify(afterBasis);
+  if (beforeSignature === afterSignature) return null;
+  const result = impactFromRecords(rows);
+  return {
+    ...result.impact,
+    rescoreToken: confirmationToken('rule', ruleId, beforeSignature, afterSignature, rows),
+    recordIds: result.recordIds,
+    ruleIds: result.ruleIds,
+    scorerKeys: result.scorerKeys,
+    targetKeys: result.targetKeys
+  };
+}
+
+function combineImpacts(impacts) {
+  const list = (Array.isArray(impacts) ? impacts : []).filter(item => item && item.recordCount > 0);
+  if (!list.length) return null;
+  const recordIds = [...new Set(list.flatMap(item => item.recordIds || []))].sort();
+  const ruleIds = [...new Set(list.flatMap(item => item.ruleIds || []))].sort();
+  const scorerKeys = [...new Set(list.flatMap(item => item.scorerKeys || []))].sort();
+  const targetKeys = [...new Set(list.flatMap(item => item.targetKeys || []))].sort();
+  const token = crypto.createHash('sha256')
+    .update(JSON.stringify(['combined', list.map(item => item.rescoreToken).sort(), recordIds]))
+    .digest('hex');
+  return {
+    ruleCount: ruleIds.length,
+    recordCount: recordIds.length,
+    scorerCount: scorerKeys.length,
+    targetCount: targetKeys.length,
+    rescoreToken: token,
+    recordIds,
+    ruleIds,
+    scorerKeys,
+    targetKeys
+  };
+}
+
+function confirmedRescore(body, impact) {
+  return Boolean(impact
+    && body && body.confirmRescore === true
+    && safeString(body.rescoreToken) === safeString(impact.rescoreToken));
+}
+
+module.exports = {
+  questionBasisSignature,
+  ruleBasisFromInput,
+  inspectTemplateEdit,
+  inspectRuleEdit,
+  combineImpacts,
+  deleteRecords: impactModel.deleteRecords,
+  confirmedRescore,
+  publicImpact(impact) {
+    return {
+      ruleCount: Number(impact.ruleCount || 0),
+      recordCount: Number(impact.recordCount || 0),
+      scorerCount: Number(impact.scorerCount || 0),
+      targetCount: Number(impact.targetCount || 0),
+      rescoreToken: safeString(impact.rescoreToken)
+    };
+  }
+};

@@ -10,6 +10,8 @@ const { resolveRequestAdmin: ensureAdmin } = require('../../../core/services/adm
 const rateRuleClauseModel = require('../models/rateRuleClause');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const unknownRatioPolicyModel = require('../models/unknownRatioPolicy');
+const activityUnknownRatioPolicyModel = require('../models/activityUnknownRatioPolicy');
+const rescoreImpact = require('../services/rescoreImpact');
 const departmentModel = require('../../../core/models/department');
 const identityModel = require('../../../core/models/identity');
 const activityModel = require('../models/scoreActivity');
@@ -276,7 +278,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     const rawConfigs = Array.isArray(clause.templateConfigs)
       ? clause.templateConfigs
       : (clause.templateId
-        ? [{ templateId: clause.templateId, weight: clause.weight || 1, sortOrder: clause.sortOrder || 1 }]
+        ? [{ templateId: clause.templateId, weight: clause.weight ?? 1, sortOrder: clause.sortOrder || 1 }]
         : []);
     if (!rawConfigs.length) {
       rejectRateRule('invalid_params', scoringCopy.scoringRuleConfigInvalid);
@@ -299,12 +301,15 @@ async function normalizeRateRuleInput(connection, orgId, body) {
       const calculationMethod = safeString(item.calculationMethod) || 'weighted_average';
       const trimHighCount = Number(item.trimHighCount || 0);
       const trimLowCount = Number(item.trimLowCount || 0);
-      if (!Number.isFinite(weight) || weight <= 0 || !Number.isInteger(sortOrder) || sortOrder <= 0
+      if (!Number.isFinite(weight) || weight <= 0) {
+        rejectRateRule('invalid_params', scoringExtension.templateWeightInvalid);
+      }
+      if (!Number.isInteger(sortOrder) || sortOrder <= 0
         || !VALID_CALCULATION_METHODS.includes(calculationMethod)
         || !Number.isInteger(trimHighCount) || trimHighCount < 0
         || !Number.isInteger(trimLowCount) || trimLowCount < 0
         || (calculationMethod === 'weighted_average' && (trimHighCount !== 0 || trimLowCount !== 0))) {
-        rejectRateRule('invalid_params', localeCopy.copy_cd5cb36ed6);
+        rejectRateRule('invalid_params', scoringCopy.scoringRuleConfigInvalid);
       }
       templateConfigs.push({
         templateId,
@@ -334,21 +339,6 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     });
   }
 
-  const dedupedClauses = [];
-  const seenKeys = new Map();
-  for (const clause of normalizedClauses) {
-    const clauseKey = clause.scopeType + '::' + clause.targetIdentityId + '::' + JSON.stringify(clause.objectIds) + '::' + JSON.stringify(clause.groupNames);
-    const existingIndex = seenKeys.get(clauseKey);
-    if (existingIndex !== undefined) {
-      if (mode === 'replace') dedupedClauses[existingIndex] = clause;
-      else rejectRateRule('duplicate_clause', localeCopy.copy_7fab232951);
-    } else {
-      seenKeys.set(clauseKey, dedupedClauses.length);
-      dedupedClauses.push(clause);
-    }
-  }
-
-  if (activity.target_kind === 'object' && objectRows.some(target => dedupedClauses.filter(clause => require('../models/scoringTargets').matchesObjectClause(clause,target)).length > 1)) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
   await dictionaryUsage.assertDictionaryReferences({
     organizationId: orgId,
     departmentIds: [scorerDepartmentId],
@@ -369,7 +359,63 @@ async function normalizeRateRuleInput(connection, orgId, body) {
   }
 
   const natureIds = await ruleNatures.prepare(connection, orgId,
-    { id, activityId, scorerDepartmentId, scorerIdentityId, natureIds: source.natureIds }, dedupedClauses);
+    { id, activityId, scorerDepartmentId, scorerIdentityId, natureIds: source.natureIds }, normalizedClauses);
+  const dedupedClauses = [];
+  const clauseBaseKey = (clause) => [
+    clause.scopeType,
+    clause.targetIdentityId,
+    JSON.stringify(clause.objectIds),
+    JSON.stringify(clause.groupNames)
+  ].join('::');
+  const natureSetsOverlap = (left, right) => {
+    if (left == null || right == null) return true;
+    return left.some((id) => right.includes(id));
+  };
+  const personClausesOverlap = (left, right) => {
+    if (!natureSetsOverlap(left.natureIds, right.natureIds)) return false;
+    const leftIdentityId = safeString(left.targetIdentityId);
+    const rightIdentityId = safeString(right.targetIdentityId);
+    return !leftIdentityId || !rightIdentityId || leftIdentityId === rightIdentityId;
+  };
+  for (const clause of normalizedClauses) {
+    const key = clauseBaseKey(clause);
+    const overlappingIndexes = [];
+    dedupedClauses.forEach((existing, index) => {
+      const overlaps = activity.target_kind === 'object'
+        ? clauseBaseKey(existing) === key && natureSetsOverlap(existing.natureIds, clause.natureIds)
+        : personClausesOverlap(existing, clause);
+      if (overlaps) {
+        overlappingIndexes.push(index);
+      }
+    });
+    if (!overlappingIndexes.length) {
+      dedupedClauses.push(clause);
+    } else if (mode === 'replace' && overlappingIndexes.length === 1) {
+      dedupedClauses[overlappingIndexes[0]] = clause;
+    } else {
+      rejectRateRule('duplicate_clause', localeCopy.copy_7fab232951);
+    }
+  }
+  const sharedTemplateConfigs = new Map();
+  for (const clause of dedupedClauses) {
+    for (const config of clause.templateConfigs) {
+      const templateId = safeString(config.templateId);
+      const signature = JSON.stringify([
+        Number(config.weight),
+        safeString(config.calculationMethod),
+        Number(config.trimHighCount || 0),
+        Number(config.trimLowCount || 0)
+      ]);
+      const previousSignature = sharedTemplateConfigs.get(templateId);
+      if (previousSignature !== undefined && previousSignature !== signature) {
+        rejectRateRule('invalid_params', scoringCopy.scoringRuleConfigInvalid);
+      }
+      sharedTemplateConfigs.set(templateId, signature);
+    }
+  }
+  if (activity.target_kind === 'object' && objectRows.some(target => dedupedClauses.filter(clause => require('../models/scoringTargets').matchesObjectClause(clause, target)).length > 1)) {
+    throw Object.assign(new Error('scoring_rule_conflict'), { code: 'scoring_rule_conflict' });
+  }
   const hasScorerTotalInput = Object.hasOwn(source, 'scorerUnknownRatioPolicy')
     || Object.hasOwn(source, 'scorerUnknownRatioMaxPercent');
   const sourceTotalPolicy = source.scorerUnknownRatioPolicy && typeof source.scorerUnknownRatioPolicy === 'object'
@@ -614,6 +660,9 @@ router.post('/listRateRules', async (req, res) => {
     const allUnknownRatioPolicies = ruleIds.length
       ? await unknownRatioPolicyModel.getByRuleIds(ruleIds, orgId)
       : [];
+    const activityUnknownRatioPolicy = activityId
+      ? await activityUnknownRatioPolicyModel.getByActivity(orgId, activityId)
+      : null;
 
     const clausesByRule = new Map();
     allClauses.forEach((c) => {
@@ -677,7 +726,48 @@ router.post('/listRateRules', async (req, res) => {
     });
 
     const configurationCandidates = await ruleAuthorization.configurationCandidates(orgId, reference, activityId);
-    res.json({ status: 'success', rules: result, configurationCandidates });
+    res.json({
+      status: 'success',
+      rules: result,
+      activityUnknownRatioPolicy: activityUnknownRatioPolicy
+        ? {
+          id: activityUnknownRatioPolicy.id,
+          scopeType: activityUnknownRatioPolicy.scopeType,
+          maxPercent: activityUnknownRatioPolicy.maxPercent
+        }
+        : null,
+      configurationCandidates
+    });
+  } catch (e) {
+    respondRateRuleError(res, e);
+  }
+});
+
+// saveActivityUnknownRatioPolicy
+router.post('/saveActivityUnknownRatioPolicy', async (req, res) => {
+  try {
+    const reference = req.unifiedAuthorization?.reference;
+    if (!reference && !await ensureAdmin(req)) return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
+    const activityId = safeString(req.body.activityId);
+    if (!activityId) rejectRateRule('invalid_params', scoringCopy.scoringRuleConfigInvalid);
+    const maxPercent = normalizeUnknownRatioPercent(req.body.maxPercent);
+    const orgId = await getCurrentOrgId();
+    const result = await withTransaction(async (connection) => {
+      const session = await ruleAuthorization.begin(connection, orgId, reference);
+      await ruleAuthorization.requireActivityPolicySave(connection, session, orgId, activityId);
+      const [activities] = await connection.query(
+        'SELECT id FROM score_activities WHERE id = ? AND org_id = ? FOR UPDATE',
+        [activityId, orgId]
+      );
+      if (!activities[0]) rejectRateRule('activity_not_found', localeCopy.copy_4f0d449737);
+      return activityUnknownRatioPolicyModel.replaceForActivity(connection, orgId, activityId, maxPercent);
+    });
+    res.json({
+      status: 'success',
+      policy: result
+        ? { id: result.id, scopeType: result.scopeType, maxPercent: result.maxPercent }
+        : null
+    });
   } catch (e) {
     respondRateRuleError(res, e);
   }
@@ -693,9 +783,34 @@ router.post('/saveRateRule', async (req, res) => {
       const session = await ruleAuthorization.begin(connection, orgId, reference);
       const input = await normalizeRateRuleInput(connection, orgId, req.body);
       await ruleAuthorization.requireSave(connection, session, orgId, input);
-      return saveRateRuleWithConnection(connection, orgId, input);
+      let impactedRuleId = input.id;
+      if (!impactedRuleId && input.mode === 'replace') {
+        const [existingRows] = await connection.query(
+          'SELECT id FROM rate_target_rules WHERE activity_id = ? AND scorer_key = ? AND org_id = ? FOR UPDATE',
+          [input.activityId, input.scorerKey, orgId]
+        );
+        impactedRuleId = existingRows[0] ? existingRows[0].id : '';
+      }
+      const impact = await rescoreImpact.inspectRuleEdit(
+        connection,
+        orgId,
+        impactedRuleId,
+        rescoreImpact.ruleBasisFromInput(input)
+      );
+      if (impact && !rescoreImpact.confirmedRescore(req.body, impact)) {
+        return { rescoreRequired: impact };
+      }
+      if (impact) await rescoreImpact.deleteRecords(connection, orgId, impact.recordIds);
+      const saved = await saveRateRuleWithConnection(connection, orgId, input);
+      return { saved, invalidatedRecordCount: impact ? impact.recordCount : 0 };
     });
-    res.json({ status: 'success', id: result.id, rule: result.rule });
+    if (result.rescoreRequired) {
+      return res.json({
+        status: 'rescore_required',
+        impact: rescoreImpact.publicImpact(result.rescoreRequired)
+      });
+    }
+    res.json({ status: 'success', id: result.saved.id, rule: result.saved.rule, invalidatedRecordCount: result.invalidatedRecordCount });
   } catch (e) {
     respondRateRuleError(res, e);
   }
@@ -715,11 +830,45 @@ router.post('/batchSaveRateRules', async (req, res) => {
       for (const rule of rules) inputs.push(await normalizeRateRuleInput(connection, orgId, rule));
       assertUniqueRateRuleBatch(inputs);
       for (const input of inputs) await ruleAuthorization.requireSave(connection, session, orgId, input);
+      const impacts = [];
+      for (const input of inputs) {
+        let impactedRuleId = input.id;
+        if (!impactedRuleId && input.mode === 'replace') {
+          const [existingRows] = await connection.query(
+            'SELECT id FROM rate_target_rules WHERE activity_id = ? AND scorer_key = ? AND org_id = ? FOR UPDATE',
+            [input.activityId, input.scorerKey, orgId]
+          );
+          impactedRuleId = existingRows[0] ? existingRows[0].id : '';
+        }
+        const impact = await rescoreImpact.inspectRuleEdit(
+          connection,
+          orgId,
+          impactedRuleId,
+          rescoreImpact.ruleBasisFromInput(input)
+        );
+        if (impact) impacts.push(impact);
+      }
+      const combinedImpact = rescoreImpact.combineImpacts(impacts);
+      if (combinedImpact && !rescoreImpact.confirmedRescore(req.body, combinedImpact)) {
+        return { rescoreRequired: combinedImpact };
+      }
+      if (combinedImpact) await rescoreImpact.deleteRecords(connection, orgId, combinedImpact.recordIds);
       const saved = [];
       for (const input of inputs) saved.push(await saveRateRuleWithConnection(connection, orgId, input));
-      return saved;
+      return { saved, invalidatedRecordCount: combinedImpact ? combinedImpact.recordCount : 0 };
     });
-    res.json({ status: 'success', count: results.length, ids: results.map((item) => item.id) });
+    if (results.rescoreRequired) {
+      return res.json({
+        status: 'rescore_required',
+        impact: rescoreImpact.publicImpact(results.rescoreRequired)
+      });
+    }
+    res.json({
+      status: 'success',
+      count: results.saved.length,
+      invalidatedRecordCount: results.invalidatedRecordCount,
+      ids: results.saved.map((item) => item.id)
+    });
   } catch (e) {
     respondRateRuleError(res, e, scoringCopy.batchOperationFailed);
   }

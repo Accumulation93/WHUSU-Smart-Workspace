@@ -24,11 +24,18 @@ module.exports = Behavior({
         resultObjectSourceOptions: [localeCopy.copy_31d4595959].concat((result.filterOptions && result.filterOptions.sourceTypes || [...new Set(rows.map(row => row.sourceType || 'custom'))]).filter(Boolean)),
         resultObjectSourceLabels: [localeCopy.copy_31d4595959].concat((result.filterOptions && result.filterOptions.sourceTypes || [...new Set(rows.map(row => row.sourceType || 'custom'))]).filter(Boolean).map(type => scoringExtension.sourceTypes[type] || scoringExtension.customObjects)) });
     },
+    invalidateScoreResultsCache() {
+      this._scoreResultsLoadedKey = '';
+      this._scoreResultsLoadedAt = 0;
+    },
+
     clearScoreResultsState(extraState) {
       this._resultLoadSeq = Number(this._resultLoadSeq || 0) + 1;
       this.resultLoadToken = this._resultLoadSeq;
       this._scoreResultsLoadedKey = '';
       this._scoreResultsLoadedAt = 0;
+      this._overviewVisibleCount = 50;
+      this._overviewFilterSignature = '';
       this.targetRecordLoadToken = '';
       this.recordDetailLoadToken = '';
       this.departmentScorerToken = '';
@@ -43,7 +50,7 @@ module.exports = Behavior({
           stats: {}
         },
         scoreResultsView: {
-          overviewRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
+          overviewRows: [], overviewVisibleRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
           completionBoards: { departments: [], identities: [], workGroups: [] }
         },
         resultFilterOptions: { departments: [localeCopy.copy_31d4595959], identities: [localeCopy.copy_31d4595959], workGroups: [localeCopy.copy_31d4595959] },
@@ -168,6 +175,7 @@ module.exports = Behavior({
               workGroups: this.buildWorkGroupFilterOptions()
             }
           });
+          this._overviewVisibleCount = 50;
           this.applyScoreResultFilters();
           this._scoreResultsLoadedKey = resultRequestKey;
           this._scoreResultsLoadedAt = Date.now();
@@ -648,6 +656,14 @@ module.exports = Behavior({
 
     applyScoreResultFilters() {
       const filters = this.data.resultFilters || emptyResultFilters();
+      const filterSignature = JSON.stringify(filters);
+      if (this._overviewFilterSignature && this._overviewFilterSignature !== filterSignature) {
+        this._overviewVisibleCount = 50;
+      }
+      this._overviewFilterSignature = filterSignature;
+      if (!Number.isInteger(this._overviewVisibleCount) || this._overviewVisibleCount < 50) {
+        this._overviewVisibleCount = 50;
+      }
       const isAllValue = (value) => !value
         || value === localeCopy.copy_31d4595959
         || value === localeCopy.copy_68f7277730
@@ -684,22 +700,50 @@ module.exports = Behavior({
             const groupCompare = String(a.workGroup || '').localeCompare(String(b.workGroup || ''), 'zh-CN');
             return groupCompare || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
           }
+          if (scoreField === 'finalScore') {
+            const aHasScore = a.hasFinalScore !== false
+              && a.finalScore !== null && a.finalScore !== undefined
+              && Number.isFinite(Number(a.finalScore));
+            const bHasScore = b.hasFinalScore !== false
+              && b.finalScore !== null && b.finalScore !== undefined
+              && Number.isFinite(Number(b.finalScore));
+            if (aHasScore !== bHasScore) return aHasScore ? -1 : 1;
+          }
           return Number(b[scoreField] || 0) - Number(a[scoreField] || 0);
         });
         return nextRows;
       };
 
+      let scoredRank = 0;
       const overviewRows = sortRows((this.data.scoreResultsRaw.overviewRows || []).filter(matches), 'finalScore').map((row) => {
         const expected = Math.max(0, Math.floor(toNumber(row.expectedScorerCount, 0)));
         const submitted = Math.max(0, Math.floor(toNumber(row.submittedScorerCount, 0)));
         const safeSubmitted = expected ? Math.min(expected, submitted) : submitted;
         const rate = expected ? (safeSubmitted / expected) * 100 : 100;
         const percent = clampNumber(rate, 0, 100);
+        const hasFinalScore = row.hasFinalScore !== false
+          && row.finalScore !== null && row.finalScore !== undefined
+          && Number.isFinite(Number(row.finalScore));
+        const rank = hasFinalScore ? ++scoredRank : 0;
+        let noFinalScoreReason = '';
+        if (!hasFinalScore && row.finalScoreStatus === 'evaluations_incomplete') {
+          noFinalScoreReason = scoringExtension.unknownRatio.results.evaluationsIncomplete({
+            evaluationCount: Math.max(1, Math.floor(Number(row.missingComponentCount) || 1))
+          });
+        }
         return {
           ...row,
           targetKind: row.targetKind || this.data.resultTargetKind,
           sourceTypeLabel: scoringExtension.sourceTypes[row.sourceType] || scoringExtension.customObjects,
-          finalScoreDisplay: formatScoreFixed3(row.finalScore),
+          hasFinalScore,
+          noFinalScoreReason,
+          finalScoreDisplay: hasFinalScore
+            ? formatScoreFixed3(row.finalScore)
+            : scoringExtension.unknownRatio.results.noFinalScore,
+          rankDisplay: hasFinalScore
+            ? (rank === 1 ? adminCopy.rankMedalGold : (rank === 2 ? adminCopy.rankMedalSilver : (rank === 3 ? adminCopy.rankMedalBronze : rank)))
+            : '—',
+          rankTone: hasFinalScore ? (rank === 1 ? 'gold' : (rank === 2 ? 'silver' : (rank === 3 ? 'bronze' : 'normal'))) : 'normal',
           progressText: `${safeSubmitted}/${expected}`,
           progressPercentText: `${Math.round(percent)}%`,
           progressFillStyle: buildProgressFillStyle(percent)
@@ -726,10 +770,13 @@ module.exports = Behavior({
         if (rateDiff !== 0) return rateDiff;
         return String(a.groupName || '').localeCompare(String(b.groupName || ''), 'zh-CN');
       });
+      const overviewVisibleRows = overviewRows.slice(0, this._overviewVisibleCount);
 
       this.setData({
+        resultOverviewTotal: overviewRows.length,
+        resultOverviewRenderedCount: overviewVisibleRows.length,
         scoreResultsView: {
-          overviewRows,
+          overviewRows, overviewVisibleRows,
           calculationRows,
           detailRows,
           recordRows,
@@ -738,6 +785,17 @@ module.exports = Behavior({
             departments: completionBoards
           }
         }
+      });
+    },
+
+    loadMoreOverviewRows() {
+      const rows = this.data.scoreResultsView.overviewRows || [];
+      const visibleRows = this.data.scoreResultsView.overviewVisibleRows || [];
+      if (visibleRows.length >= rows.length) return;
+      this._overviewVisibleCount = Math.min(rows.length, visibleRows.length + 50);
+      this.setData({
+        resultOverviewRenderedCount: this._overviewVisibleCount,
+        'scoreResultsView.overviewVisibleRows': rows.slice(0, this._overviewVisibleCount)
       });
     },
 
@@ -971,6 +1029,16 @@ module.exports = Behavior({
           }
         });
 
+        if (result.status === 'too_large') {
+          wx.showModal({
+            content: scoringExtension.exportTooLarge({
+              rowCount: Math.max(0, Math.floor(Number(result.rowCount) || 0)),
+              maxAllowed: Math.max(0, Math.floor(Number(result.maxAllowed) || 0))
+            }),
+            showCancel: false
+          });
+          return;
+        }
         if (result.status !== 'success' || !result.fileContent || !result.fileName) {
           wx.showToast({ title: result.message || localeCopy.copy_2b61466286, icon: 'none' });
           return;

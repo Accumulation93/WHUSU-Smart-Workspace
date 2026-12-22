@@ -1209,7 +1209,14 @@ router.post('/getPublicResults', async (req, res) => {
       for (const member of allMembers) {
         if (!matchScope(member, clause)) continue;
         const scoreData = summary.finalScoreMap.get(member.id);
-        const rawScore = (scoreData && typeof scoreData.finalScore === 'number') ? scoreData.finalScore : 0;
+        const hasFinalScore = Boolean(scoreData
+          && scoreData.hasFinalScore !== false
+          && typeof scoreData.finalScore === 'number'
+          && Number.isFinite(scoreData.finalScore));
+        // 公示只展示已经形成完整最终成绩的对象。缺少任一评价部分时，
+        // 不能用剩余部分拼出一个不完整的低分，也不能按 0 分参与排名。
+        if (!hasFinalScore) continue;
+        const rawScore = scoreData.finalScore;
 
         const entry = {
           ...(scoringTargets.isObject(member) ? objectPresentation.project(member) : {}),
@@ -1223,10 +1230,14 @@ router.post('/getPublicResults', async (req, res) => {
             departmentName: safeString(member.department) || lookups.departmentsById.get(member.departmentId) || '',
             identityCategoryName: safeString(member.identity) || lookups.identitiesById.get(member.identityId) || '',
             workGroupName: safeString(member.workGroup) || lookups.workGroupsById.get(member.workGroupId) || '',
-            gradeName: clauseDisplayMode === 'grade' ? applyGradeBands(rawScore, clauseGradeBands, '') : ''
+            gradeName: clauseDisplayMode === 'grade' && hasFinalScore
+              ? applyGradeBands(rawScore, clauseGradeBands, '') : ''
           },
-          sortScore: rawScore,
-          finalScore: Number(rawScore).toFixed(3)
+          hasFinalScore,
+          sortScore: hasFinalScore ? rawScore : null,
+          finalScore: hasFinalScore
+            ? Number(rawScore).toFixed(3)
+            : extensionCopy.unknownRatio.results.noFinalScore
         };
         if (scoringTargets.isObject(member)) {
           delete entry.assignmentId; delete entry.personId; delete entry.department; delete entry.identity; delete entry.workGroup;
@@ -1239,7 +1250,7 @@ router.post('/getPublicResults', async (req, res) => {
 
         // Always map grade when in grade mode (fallback to '未评级' if no bands or no match)
         if (clauseDisplayMode === 'grade') {
-          entry.grade = applyGradeBands(rawScore, clauseGradeBands);
+          entry.grade = hasFinalScore ? applyGradeBands(rawScore, clauseGradeBands) : localeCopy.copy_201bb379be;
         }
 
         members.push(entry);

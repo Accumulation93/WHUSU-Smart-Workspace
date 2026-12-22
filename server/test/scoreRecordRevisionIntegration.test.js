@@ -65,6 +65,11 @@ const connection = {
       operations.push('lock-record');
       return [[Object.assign({}, record)]];
     }
+    if (/^SELECT id FROM score_activities WHERE id = \? AND org_id = \? FOR SHARE$/i.test(normalized)) {
+      assert.deepStrictEqual(params, ['activity-1', 'org-1']);
+      operations.push('lock-activity');
+      return [[{ id: 'activity-1' }]];
+    }
     if (/^INSERT INTO score_record_revisions/i.test(normalized)) {
       throw new Error('重新评分不得保存旧评分副本');
     }
@@ -106,6 +111,15 @@ const mocks = {
   '../models/scoreActivity': {
     async selectedForRequest() { return this.getById(); },
     async getById() { return { id: 'activity-1', name: '活动', is_paused: 1, participant_granularity: 'assignment' }; }
+  },
+  '../models/activityUnknownRatioPolicy': {
+    async getByActivity(orgId, activityId, options) {
+      assert.strictEqual(orgId, 'org-1');
+      assert.strictEqual(activityId, 'activity-1');
+      assert.strictEqual(options && options.connection, connection,
+        '修改评分必须在同一事务内读取活动级“不了解”比例');
+      return null;
+    }
   },
   '../models/scoreTemplate': { async getById() { throw new Error('覆盖不得读取当前模板'); } },
   '../models/scoringLocation': { async requireSubmissionActivity(actualConnection) {

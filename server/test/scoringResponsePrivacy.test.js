@@ -25,24 +25,25 @@ assert(adminWxml.includes('hrForm.studentId'),'本人及人事管理的合法输
 let organization='org-a';
 const activity={id:'activity-a',name:'活动 A',org_id:'org-a'};
 const cache={historicalIntegrityVerified:true,activity,overviewRows:[{id:'assignment-a',name:'成员 A',studentId:secret,nested:{targetStudentId:secret},finalScore:8}],stats:{totalMembers:1},filterOptions:{}};
-const participants=[{id:'assignment-a',person_id:'person-a',name:'成员 A',student_id:secret,department_id:'',identity_id:'',work_group_id:''}];
+const participants=[{id:'assignment-a',person_id:'person-a',name:'成员 A',student_id:secret,department_id:'',identity_id:'',work_group_id:''},{id:'assignment-b',person_id:'person-b',name:'成员 B',student_id:'SECOND_SECRET',department_id:'',identity_id:'',work_group_id:''}];
 const emptyModel={async getAll(){return [];}};
 const exportRecord={id:'record-a',submitted_at:now};
 const snapshot={scorer:{participantId:'assignment-a',subjectKey:'a',context:{name:'Member A'}},target:{participantId:'assignment-a',subjectKey:'a',context:{name:'Member A'}},rule:{id:'rule-a'},clause:{requiredTargets:[]},templates:[]};
 const exportAnswers=[];
-const computation={finalScoreMap:new Map([['assignment-a',{finalScore:8}]]),submittedByTarget:new Map(),expectedByCount:new Map(),scorerExpectedCount:new Map(),targetSnapshots:new Map(),diagnostics:{acceptedRecords:0,totalRecords:0,skippedRecords:0,reasons:{},records:[]}};
+const computation={finalScoreMap:new Map([['assignment-a',{finalScore:8,hasFinalScore:true}],['assignment-b',{finalScore:null,hasFinalScore:false}]]),submittedByTarget:new Map(),expectedByCount:new Map([['assignment-a',1],['assignment-b',1]]),scorerExpectedCount:new Map(),targetSnapshots:new Map(),diagnostics:{acceptedRecords:0,totalRecords:0,skippedRecords:0,reasons:{},records:[]}};
 const mocks={
  '../../../core/services/adminRequestContext':{async resolveRequestAdmin(req){return req.admin;}},
  '../../../utils/orgContext':{async getCurrentOrgId(){return organization;}},
  '../../../config/db':{},
  '../../../core/models/systemConfig':{async get(){return {timezone:5.5};}},
  '../models/scoreActivity':{async selectedForRequest(req){return this.getById(req.body.activityId);},async getById(id){return organization==='org-a' && id===activity.id?activity:null;}},
+ '../models/activityUnknownRatioPolicy':{async getByActivity(){return null;}},
  '../../../core/models/department':emptyModel,'../../../core/models/identity':emptyModel,'../../../core/models/workGroup':emptyModel,
- '../models/scoreTemplate':emptyModel,'../models/scoreQuestion':{},'../models/rateRule':{},'../models/rateRuleClause':{},'../models/clauseTemplateConfig':{},
+ '../models/scoreTemplate':emptyModel,'../models/scoreQuestion':{},'../models/rateRule':{async getByActivity(){return [];}},'../models/rateRuleClause':{async getByRuleIds(){return [];}},'../models/clauseTemplateConfig':{async getActiveWeightMapByActivity(){return new Map();},async getByClauseIds(){return [];}},
  '../models/scoreRecord':{async getByActivity(){return [exportRecord];}},'../models/scoreAnswer':{async getByRecordIds(){return exportAnswers;}},
  '../services/participants':{normalizeGranularity(){return 'assignment';},async listParticipants(){return participants;},buildAssignmentLabel(){return '';},resolveHistoricalParticipant(){return {};},participantRecordId(){return 'assignment-a';}},
  '../utils/sharedCache':{async versionedKey(key){return key;},async get(key){return key.startsWith('resultLookups:')?null:cache;},async set(){},async invalidateKey(){}},
- '../utils/scoreCalc':{validateCalculationSnapshot(){return {ok:true,snapshot,questionCount:exportAnswers.length};},getHistoricalSnapshotFailure(){return null;},async computeActivityScoreMap(){return computation;},async computeValidScoreMap(){return computation;},listScoreCalculationGroups(){return [];}}
+ '../utils/scoreCalc':{validateCalculationSnapshot(){return {ok:true,snapshot,questionCount:exportAnswers.length};},validateCalculationAnswers(){return {ok:true};},getHistoricalSnapshotFailure(){return null;},async computeActivityScoreMap(){return computation;},async computeValidScoreMap(){return computation;},listScoreCalculationGroups(){return [];}}
 };
 const originalLoad=Module._load;
 Module._load=function(request,parent,isMain){return Object.hasOwn(mocks,request)?mocks[request]:originalLoad.call(this,request,parent,isMain);};
@@ -63,11 +64,11 @@ async function request(endpoint,body,role='admin',org='org-a'){
  try{
   for(const role of ['admin','super_admin']){
    const response=await request('getScoreResults',{activityId:activity.id,dataType:'overview'},role);
-   assert.equal(response.status,'success');assert.equal(response.overviewRows[0].finalScore,8);assert(!JSON.stringify(response).includes(secret));assert(!Object.hasOwn(response.overviewRows[0],'studentId'));
+   assert.equal(response.status,'success');assert.equal(response.overviewRows[0].finalScore,8);assert.equal(response.overviewRows[1].finalScore,null);assert.equal(response.overviewRows[1].hasFinalScore,false);assert(!JSON.stringify(response).includes(secret));assert(!JSON.stringify(response).includes('SECOND_SECRET'));assert(!Object.hasOwn(response.overviewRows[0],'studentId'));
    for(const reportType of ['overview','detail','completion']){
     const exported=await request('exportScoreResults',{activityId:activity.id,reportType,format:'excel'},role);
     assert.equal(exported.status,'success',exported.message);const workbook=new ExcelJS.Workbook();await workbook.xlsx.load(Buffer.from(exported.fileContent,'base64'));
-    const rows=[];workbook.worksheets[0].eachRow(row=>rows.push(row.values));const text=JSON.stringify(rows);assert(!text.includes(secret));assert(!text.includes('学号'));if(reportType==='overview')assert(text.includes('成员 A'));
+    const rows=[];workbook.worksheets[0].eachRow(row=>rows.push(row.values));const text=JSON.stringify(rows);assert(!text.includes(secret));assert(!text.includes('SECOND_SECRET'));assert(!text.includes('学号'));if(reportType==='overview'){assert(text.includes('成员 A'));assert(text.includes('成员 B'));assert(text.includes('暂无有效成绩'));assert(!text.includes('0.000'));}
     if(reportType==='detail'){assert(text.includes('2026-10-13 06:32'));assert(!text.includes('06:32:03'));assert.equal(exportRecord.submitted_at.toISOString(),'2026-10-13T01:02:03.004Z');}
    }
   }

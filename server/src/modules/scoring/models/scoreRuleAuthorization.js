@@ -36,6 +36,28 @@ async function requireSave(connection, session, organizationId, input) {
   requireOperation(session, organizationId, id ? 'update' : 'create', id || '');
 }
 
+async function requireActivityPolicySave(connection, session, organizationId, activityId) {
+  if (!session) return;
+  const [rules] = await connection.query(
+    'SELECT id FROM rate_target_rules WHERE org_id = ? AND activity_id = ?',
+    [organizationId, activityId]
+  );
+  const allowed = rules.length
+    ? rules.every(rule => session.check({
+      capability: 'scoring.rules.update',
+      resource: { id: rule.id, type: 'scoring.rules', organizationId },
+      businessAllowed: true,
+      legacyAllowed: false
+    }).allowed)
+    : session.check({
+      capability: 'scoring.rules.create',
+      resource: { id: '', type: 'scoring.rules', organizationId },
+      businessAllowed: true,
+      legacyAllowed: false
+    }).allowed;
+  if (!allowed) throw authorizationError('authorization_forbidden');
+}
+
 async function list(organizationId, reference, activityId) {
   return pool.withTransaction(async connection => {
     const session = await begin(connection, organizationId, reference);
@@ -82,4 +104,4 @@ async function configurationCandidates(organizationId, reference, activityId) {
   });
 }
 
-module.exports = { begin, requireOperation, requireSave, list, configurationCandidates };
+module.exports = { begin, requireOperation, requireSave, requireActivityPolicySave, list, configurationCandidates };

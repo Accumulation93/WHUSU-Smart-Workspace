@@ -179,7 +179,7 @@ function canonicalizeCalculationSnapshot(source) {
     canonical.version = UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION;
   }
   if (canonical.version >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION) {
-    const scopeOrder = { clause_all: 1, clause_templates: 2, scorer_total: 3 };
+    const scopeOrder = { clause_all: 1, clause_templates: 2, scorer_total: 3, scorer_activity_total: 4 };
     canonical.rule.unknownRatioPolicies = (Array.isArray(rule.unknownRatioPolicies) ? rule.unknownRatioPolicies : [])
       .map(item => ({
         policyId: text(item && item.policyId),

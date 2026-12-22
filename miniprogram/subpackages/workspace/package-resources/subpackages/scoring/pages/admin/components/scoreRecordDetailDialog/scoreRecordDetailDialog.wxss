@@ -8,3 +8,15 @@
 .popup-mask.ui-overlay > .popup-card.ui-dialog-shell {
   --kb-height: 0px;
 }
+
+.detail-exclusion-note {
+  margin-top: var(--ui-label-gap);
+  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
+  color: #9a3412;
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+  background: var(--ui-chip-orange-bg);
+  border: 1rpx solid var(--ui-chip-orange-border);
+  border-radius: var(--ui-compact-radius);
+  overflow-wrap: anywhere;
+}

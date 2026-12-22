@@ -21,7 +21,8 @@ let state = {
   ],
   identities: [
     { id: 'identity-scorer', name: '评分身份', org_id: 'org-1' },
-    { id: 'identity-target', name: '被评分身份', org_id: 'org-1' }
+    { id: 'identity-target', name: '被评分身份', org_id: 'org-1' },
+    { id: 'identity-target-2', name: '另一被评分身份', org_id: 'org-1' }
   ],
   templates: [{ id: 'template-1' }],
   rules: [],
@@ -112,6 +113,9 @@ const connection = {
     if (normalized.startsWith('SELECT id, rule_id FROM score_records')) {
       const ids = Array.isArray(params[0]) ? params[0] : [params[0]];
       return [state.records.filter((row) => ids.includes(row.rule_id) && row.org_id === params[1])];
+    }
+    if (normalized.startsWith('SELECT id, rule_id, scorer_subject_key, target_subject_key, scorer_person_id, revision_number FROM score_records')) {
+      return [state.records.filter((row) => row.rule_id === params[1] && row.org_id === params[0])];
     }
     if (normalized.startsWith('INSERT INTO rate_target_rules')) {
       if (params[2] === failOnDepartment) throw new Error('模拟第二条写入失败');
@@ -310,6 +314,24 @@ function rateRule(departmentId, overrides = {}) {
   }));
   assert.strictEqual(result.status, 'invalid_params');
   assert.strictEqual(state.rules.length, 0, '非法计算方式不得进入评分规则');
+
+  result = await invoke('/saveRateRule', rateRule('department-1', {
+    clauses: [
+      {
+        scopeType: 'identity_only',
+        targetIdentityId: 'identity-target',
+        templateConfigs: [{ templateId: 'template-1', weight: 0.4, sortOrder: 1 }]
+      },
+      {
+        scopeType: 'identity_only',
+        targetIdentityId: 'identity-target-2',
+        templateConfigs: [{ templateId: 'template-1', weight: 0.6, sortOrder: 1 }]
+      }
+    ]
+  }));
+  assert.strictEqual(result.status, 'invalid_params');
+  assert.strictEqual(state.rules.length, 0,
+    '同一规则重复使用同一模板时，不能在不同条款保存不同权重');
 
   failOnDepartment = 'department-2';
   result = await invoke('/batchSaveRateRules', { rules: [rateRule('department-1'), rateRule('department-2')] });

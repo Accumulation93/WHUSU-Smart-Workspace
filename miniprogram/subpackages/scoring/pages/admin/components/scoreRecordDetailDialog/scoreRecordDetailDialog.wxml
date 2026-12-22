@@ -15,6 +15,7 @@
               <view class="detail-person-block"><view class="detail-person-label">{{recordDetail.target.targetKind === 'object' ? scoringExtension.targets : localeCopy.copy_12cd162fda}}</view><view class="detail-person-name">{{recordDetail.target.name}}</view></view>
             </view>
             <view class="list-desc">{{recordDetail.submittedAtText}}</view>
+            <view class="detail-exclusion-note" wx:if="{{recordDetail.excludedByRequireAll}}">{{scoringExtension.unknownRatio.results.excludedRecordNotice}}</view>
             <view class="detail-action-row"><button wx:if="{{canRevoke}}" class="secondary-btn compact-action-btn revoke-score-btn ui-motion-button" data-id="{{recordDetail.recordId}}" catchtap="emitRevoke" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_96380cec9a}}</button></view>
           </view>
         </view>

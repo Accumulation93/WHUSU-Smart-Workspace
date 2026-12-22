@@ -1030,24 +1030,38 @@ scroll-view {
 
 .rule-list-item {
   align-items: stretch;
-  padding: 20rpx;
+  padding: 16rpx 18rpx;
   border-color: rgba(191, 219, 254, 0.42);
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.94) 0%, rgba(248, 251, 255, 0.88) 100%);
 }
 
-.selection-rule-card {
+.list-item.selection-rule-card {
   display: block;
+  padding: 16rpx 18rpx;
 }
 
 .selection-rule-summary {
-  display: flex;
-  gap: 16rpx;
+  display: block;
   min-width: 0;
 }
 
-.selection-rule-card > .card-actions {
-  margin-top: 16rpx;
+.selection-rule-card > .rule-list-card-actions.card-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: flex-end !important;
+  gap: 10rpx;
+  width: 100%;
+  margin-top: 8rpx !important;
+  padding-top: 8rpx;
+}
+
+.rule-list-card-actions.card-actions > .link {
+  flex: 0 0 auto;
+  min-width: 72rpx;
+  min-height: 34rpx;
+  padding: 4rpx 12rpx;
+  white-space: nowrap;
 }
 
 .rule-list-toolbar {
@@ -1114,32 +1128,49 @@ scroll-view {
   border-radius: var(--ui-compact-radius, 18rpx);
 }
 
-.rule-list-inline-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 22rpx;
-  min-width: 150rpx;
-}
-
 .rule-list-info {
   display: grid;
-  gap: 10rpx;
+  gap: 8rpx;
+  width: 100%;
+  min-width: 0;
 }
 
 .rule-list-main-line {
-  display: flex;
-  align-items: center;
+  display: block;
+  width: 100%;
   min-width: 0;
 }
 
 .rule-info-text {
+  display: block;
+  width: 100%;
   min-width: 0;
   color: #0f172a;
   font-size: var(--ui-type-value);
   font-weight: 800;
   line-height: 1.45;
   word-break: break-word;
+}
+
+.rule-meta-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4rpx;
+  width: 100%;
+  min-width: 0;
+}
+
+.rule-meta-row > .rule-tag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 6rpx 8rpx;
+  min-height: 38rpx;
+  font-size: var(--ui-type-caption);
+  line-height: 1.35;
+  white-space: nowrap;
 }
 
 .inner-scroll {
@@ -3670,9 +3701,25 @@ scroll-view {
   letter-spacing: 0; white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.score-value-empty {
+  max-width: 180rpx;
+  color: #64748b;
+  font-size: var(--ui-type-meta);
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: right;
+}
 .score-label {
   color: #94a3b8; font-size: var(--ui-type-caption); font-weight: 500; line-height: 1.4;
   margin-top: 2rpx;
+}
+.result-no-score-reason {
+  margin-top: 6rpx;
+  color: #64748b;
+  font-size: var(--ui-type-caption);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 /* Inline progress bar (inside card) */

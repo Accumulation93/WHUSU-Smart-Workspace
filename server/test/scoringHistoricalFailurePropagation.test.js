@@ -44,10 +44,12 @@ assert((resultsSource.match(/inspectImmutableRecords\(enrichedRecords, activityI
   '管理端详情链和导出链都必须先校验不可变提交快照');
 assert((resultsSource.match(/loadRulesWithClauses\(activityId/g) || []).length === 1,
   '历史详情与导出不得调用当前评分规则；只允许保留未调用的兼容函数定义');
-assert((resultsSource.match(/buildTaskData\(members, rules, records\)/g) || []).length === 1,
-  '完成情况与目标记录不得由当前成员和规则重新生成');
-assert(resultsSource.includes('const templates = getRecordTemplateScores(record)')
+assert(resultsSource.includes('const currentTaskData = buildTaskData(scorerDirectory, activeRules, [], {')
+  && resultsSource.includes('currentRuleCompletion = summarizeScorerCompletionTaskData(currentTaskData)'),
+  '应评任务必须由当前成员和当前规则生成，历史评分只用于核对已经提交的对象');
+assert(resultsSource.includes('getRecordTemplateScores(record, currentTemplateWeights)')
+  && resultsSource.includes('currentWeight === undefined ? toNumber(template.weight, 0)')
   && resultsSource.includes('question.globalQuestionIndex'),
-  '记录详情和导出必须读取提交快照中的模板、题目、权重和全局题号');
+  '记录详情和导出必须读取当前活动规则权重，并在无当前配置时回退提交快照；题目和全局题号仍来自提交快照');
 
 console.log('评分历史快照缺失显式失败传播测试通过');

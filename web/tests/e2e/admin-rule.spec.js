@@ -48,6 +48,28 @@ test('rule editing and save reread preserve disabled self assessment through an 
  const state=await setup(page);await open(page);await row(page).getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();await expect(page.getByRole('switch',{name:ui.copy_b2c24eb575,exact:true})).not.toBeChecked();state.reject=true;await saveCategory(page).click();await expect(page.getByText(feedback.writeResultUnknown)).toBeVisible();await expect(page.getByText('Rule rejected')).toHaveCount(0);state.reject=false;await saveCategory(page).click();await expect.poll(()=>state.reads).toBe(2);expect(state.writes[1]).toMatchObject({name:'saveRateRule',body:{id:'r1',activityId:'a1',scorerDepartmentId:'d1',scorerIdentityId:'i1',allowSelfAssessment:false}});
 });
 
+test('rule changes warn with exact rescore counts before replacing submitted scores',async({page})=>{
+ const state=await setup(page);const requests=[];
+ await page.route('**/api/saveRateRule',route=>{
+   const body=route.request().postDataJSON();requests.push(body);
+   if(!body.confirmRescore)return route.fulfill({json:{status:'rescore_required',impact:{ruleCount:1,recordCount:12,scorerCount:3,targetCount:5,rescoreToken:'rule-rescore-token'}}});
+   return route.fulfill({json:{status:'success',id:body.id,rule:{...rule(),...body}}});
+ });
+ await open(page);await row(page).getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
+ await page.getByRole('switch',{name:ui.copy_b2c24eb575,exact:true}).click();
+ await saveCategory(page).click();
+ let dialog=page.getByRole('dialog',{name:extension.rescoreRequiredTitle});
+ await expect(dialog).toContainText(extension.rescoreRequiredBody({ruleCount:1,recordCount:12,scorerCount:3,targetCount:5}));
+ await dialog.getByRole('button',{name:copy.common.cancel,exact:true}).click();
+ expect(requests).toHaveLength(1);await expect(saveCategory(page)).toBeEnabled();
+ await saveCategory(page).click();dialog=page.getByRole('dialog',{name:extension.rescoreRequiredTitle});
+ await dialog.getByRole('button',{name:extension.rescoreRequiredConfirm,exact:true}).click();
+ await expect.poll(()=>requests.length).toBe(3);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[1].confirmRescore).toBeUndefined();
+ expect(requests[2]).toMatchObject({id:'r1',confirmRescore:true,rescoreToken:'rule-rescore-token'});
+});
+
 test('new category includes pending clause and template drafts with native weight and trim fields',async({page})=>{
  const state=await setup(page);await open(page);await page.getByLabel(ui.copy_2c2a412327,{exact:true}).selectOption('d2');await page.getByLabel(ui.copy_bf4cf396ad,{exact:true}).selectOption('i1');await newClause(page);await page.getByLabel(ui.copy_30e235fb56,{exact:true}).fill('2.5');await page.getByLabel(ui.copy_02151fbb6a,{exact:true}).selectOption('trim_extremes');await page.getByLabel(ui.copy_413624a39e,{exact:true}).fill('1');await page.getByLabel(ui.copy_061e85a1bb,{exact:true}).fill('2');await saveCategory(page).click();await expect.poll(()=>state.reads).toBe(2);
  expect(state.writes[0].body.clauses[0]).toMatchObject({scopeType:'all_people',targetIdentityId:'',requireAllComplete:false,templateConfigs:[{templateId:'t1',weight:'2.5',sortOrder:'1',calculationMethod:'trim_extremes',trimHighCount:1,trimLowCount:2}]});expect(JSON.stringify(state.writes[0].body)).not.toContain('"key"');
@@ -76,7 +98,7 @@ test('unknown ratio limits belong to scorer rules and clause template sets',asyn
 
 test('clause editor validates scope and weights, confirms explicitly and cancels without changing saved clauses',async({page})=>{
  await setup(page);await open(page);await page.getByRole('button',{name:ui.copy_80708ed559,exact:true}).click();await page.getByRole('button',{name:ui.copy_8d32562588,exact:true}).click();await expect(page.getByText(relations.selectNatureRequired)).toBeVisible();await page.getByRole('button',{name:'Nature A',exact:true}).last().click();await page.getByRole('button',{name:ui.copy_8d32562588,exact:true}).click();await expect(page.getByText(messages.copy_7151fd51a0)).toBeVisible();await page.getByRole('button',{name:ui.copy_6dd2900f2a,exact:true}).click();await expect(page.getByLabel(ui.copy_4a52d5ce73,{exact:true})).toHaveCount(0);
- await newClause(page);await page.getByLabel(ui.copy_30e235fb56,{exact:true}).fill('0');await storeConfig(page);await expect(page.getByText(utilityCopy.copy_ba359df757)).toBeVisible();await page.getByLabel(ui.copy_30e235fb56,{exact:true}).fill('1');await storeConfig(page);await page.getByRole('button',{name:ui.copy_8d32562588,exact:true}).click();await expect(page.getByLabel(ui.copy_4a52d5ce73,{exact:true})).toHaveCount(0);await expect(page.getByText('Template A',{exact:true})).toBeVisible();
+ await newClause(page);await page.getByLabel(ui.copy_30e235fb56,{exact:true}).fill('0');await storeConfig(page);await expect(page.getByText(extension.templateWeightInvalid)).toBeVisible();await page.getByLabel(ui.copy_30e235fb56,{exact:true}).fill('1');await storeConfig(page);await page.getByRole('button',{name:ui.copy_8d32562588,exact:true}).click();await expect(page.getByLabel(ui.copy_4a52d5ce73,{exact:true})).toHaveCount(0);await expect(page.getByText('Template A',{exact:true})).toBeVisible();
 });
 
 test('whole-card filtered selection batches one request while retaining each self assessment setting',async({page})=>{

@@ -13,10 +13,9 @@ function uniqueTextList(value) {
 
 function buildPolicyKey(ruleId, clauseId, scopeType, templateIds) {
   const target = scopeType === 'scorer_total' ? 'r:' + String(ruleId) : 'c:' + String(clauseId);
-  const digest = crypto.createHash('sha256')
-    .update(uniqueTextList(templateIds).join('|'))
+  return crypto.createHash('sha256')
+    .update(target + ':' + scopeType + ':' + uniqueTextList(templateIds).join('|'))
     .digest('hex');
-  return target + ':' + scopeType + ':' + digest;
 }
 
 function normalizeRow(row) {

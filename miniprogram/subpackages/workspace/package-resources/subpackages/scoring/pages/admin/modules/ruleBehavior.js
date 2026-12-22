@@ -19,7 +19,7 @@ function canChangeRule(page, action) {
 }
 
 module.exports = Behavior({
-  data: { ruleCommon, ruleScorerSelectionOptions:[extension.scorerByConditions,extension.scorerByAssignments],ruleScorerPicker:false,ruleObjectPicker:false,ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupOptions:[],ruleObjects:[], ruleRelations: relations, ruleNatureList: [], ruleScorerNatureOptions: [], ruleTargetNatureOptions: [], ruleScorerIdentities: [], ruleTargetIdentities: [] },
+  data: { ruleCommon, ruleActivityUnknownRatioMaxPercent:'', ruleScorerSelectionOptions:[extension.scorerByConditions,extension.scorerByAssignments],ruleScorerPicker:false,ruleObjectPicker:false,ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupOptions:[],ruleObjects:[], ruleRelations: relations, ruleNatureList: [], ruleScorerNatureOptions: [], ruleTargetNatureOptions: [], ruleScorerIdentities: [], ruleTargetIdentities: [] },
   methods: {
     onRuleScorerSelection(e){this.setData({'ruleForm.scorerSelection':Number(e.detail.value)===1?'assignments':'conditions'});this.refreshRuleNatureChoices();},
     openRuleScorerPicker(){if(this.data.loadingMap.saveRule)return;this.refreshRuleNatureChoices();this.setData({ruleScorerPicker:true,ruleScorerValue:this.data.ruleScorerPeople});},
@@ -135,7 +135,15 @@ module.exports = Behavior({
           throw createResultError(result, localeCopy.copy_58d149dfbb);
         }
         if (this.data.authorizationEnforced) this.setData({ departmentList: (result.configurationCandidates || {}).departments || [], identityList: (result.configurationCandidates || {}).identities || [], ruleTemplateList: (result.configurationCandidates || {}).templates || [] });
-        this.setData({ ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [],ruleObjects:(result.configurationCandidates || {}).objects || [],ruleAssignments:(result.configurationCandidates || {}).assignments || [] });
+        const activityRatioPolicy = result.activityUnknownRatioPolicy;
+        this.setData({
+          ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [],
+          ruleObjects: (result.configurationCandidates || {}).objects || [],
+          ruleAssignments: (result.configurationCandidates || {}).assignments || [],
+          ruleActivityUnknownRatioMaxPercent: activityRatioPolicy
+            ? String(activityRatioPolicy.maxPercent)
+            : ''
+        });
         this.refreshRuleNatureChoices();
         this.setRuleListState(result.rules || [], this.data.selectedRuleIds, this.data.ruleFilters);
       } catch (error) {
@@ -202,6 +210,7 @@ module.exports = Behavior({
     },
 
     async reloadRuleListAfterSave(savedRule) {
+      if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
       this.upsertRuleListItem(savedRule);
       const expectedId = String((savedRule && savedRule.id) || '').trim();
       const expectedDepartment = String((savedRule && savedRule.scorerDepartment) || '').trim();
@@ -253,6 +262,12 @@ module.exports = Behavior({
             ...this.data.ruleForm,
             scorerUnknownRatioMaxPercent: String(detail.value || '').trim()
           }
+        });
+        return;
+      }
+      if (detail.field === 'activityTotal') {
+        this.setData({
+          ruleActivityUnknownRatioMaxPercent: String(detail.value || '').trim()
         });
         return;
       }
@@ -525,7 +540,14 @@ module.exports = Behavior({
             clauses,
             mode: 'replace'
           }));
-        const result = await this.callCloud('batchSaveRateRules', { rules });
+        const result = await this.callRuleSaveWithRescore('batchSaveRateRules', { rules });
+        if (!result) {
+          wx.hideLoading();
+          return;
+        }
+        if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
+          this.invalidateScoreResultsCache();
+        }
         await this.loadRuleList({ silent: true });
         wx.hideLoading();
         wx.showToast({
@@ -582,7 +604,7 @@ module.exports = Behavior({
       const weight = Number(clauseTemplateWeight);
       if (!Number.isFinite(weight) || weight <= 0) {
         wx.showToast({
-          title: localeCopy.copy_ba359df757,
+          title: extension.templateWeightToast,
           icon: 'none'
         });
         return;
@@ -728,7 +750,7 @@ module.exports = Behavior({
 
       const weight = Number(clauseTemplateWeight);
       if (!Number.isFinite(weight) || weight <= 0) {
-        wx.showToast({ title: localeCopy.copy_ba359df757, icon: 'none' });
+        wx.showToast({ title: extension.templateWeightToast, icon: 'none' });
         return;
       }
 
@@ -1031,6 +1053,39 @@ module.exports = Behavior({
       revealScoringEditor(this, '#scoring-rule-editor');
     },
 
+    async callRuleSaveWithRescore(name, request) {
+      const session = orgSession.beginRequest(this, 'ruleSave');
+      let payload = request;
+      while (true) {
+        const result = await this.callCloud(name, payload);
+        if (!orgSession.isRequestCurrent(this, session)) return null;
+        if (result.status !== 'rescore_required') {
+          if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
+            this.invalidateScoreResultsCache();
+          }
+          return result;
+        }
+        wx.hideLoading();
+        const impact = result.impact || {};
+        const confirmed = await new Promise((resolve) => {
+          wx.showModal({
+            title: extension.rescoreRequiredTitle,
+            content: extension.rescoreRequiredBody(impact),
+            confirmText: extension.rescoreRequiredConfirm,
+            cancelText: ruleCommon.actions.cancel,
+            success: (modalResult) => resolve(!!modalResult.confirm),
+            fail: () => resolve(false)
+          });
+        });
+        if (!confirmed || !orgSession.isRequestCurrent(this, session)) return null;
+        payload = {
+          ...request,
+          confirmRescore: true,
+          rescoreToken: impact.rescoreToken
+        };
+      }
+    },
+
     async saveRuleCategory() {
       if (!canChangeRule(this, this.data.ruleForm.id ? 'update' : 'create')) return;
       const { id, scorerDepartmentId, scorerDepartment, scorerIdentityId, scorerIdentity } = this.data.ruleForm;
@@ -1070,7 +1125,7 @@ module.exports = Behavior({
 
       this.setLoading('saveRule', true);
       try {
-        const result = await this.callCloud('saveRateRule', {
+        const result = await this.callRuleSaveWithRescore('saveRateRule', {
           id,
           natureIds: this.data.ruleForm.scorerSelection==='assignments'?null:this.data.ruleForm.natureIds,scorerSelection:this.data.ruleForm.scorerSelection || 'conditions',scorerAssignmentIds:this.data.ruleForm.scorerAssignmentIds || [],
           activityId: this.data.currentActivityId,
@@ -1081,6 +1136,7 @@ module.exports = Behavior({
           scorerUnknownRatioPolicy: scorerRatioResult.policy,
           clauses
         });
+        if (!result) return;
         if (result.status !== 'success') {
           wx.showToast({
             title: result.message || localeCopy.copy_215e3c57da,
@@ -1113,6 +1169,39 @@ module.exports = Behavior({
       }
     },
 
+    async saveActivityUnknownRatioPolicy() {
+      if (!canChangeRule(this, 'update') && !canChangeRule(this, 'create')) return;
+      if (!this.data.currentActivityId || this.data.loadingMap.saveActivityUnknownRatioPolicy) return;
+      const ratio = buildScorerUnknownRatioPolicy(this.data.ruleActivityUnknownRatioMaxPercent);
+      if (!ratio.ok) {
+        wx.showToast({ title: ratio.message, icon: 'none' });
+        return;
+      }
+      this.setLoading('saveActivityUnknownRatioPolicy', true);
+      try {
+        const result = await this.callCloud('saveActivityUnknownRatioPolicy', {
+          activityId: this.data.currentActivityId,
+          maxPercent: ratio.policy ? ratio.policy.maxPercent : null
+        });
+        if (result.status !== 'success') {
+          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          return;
+        }
+        const policy = result.policy || null;
+        this.setData({
+          ruleActivityUnknownRatioMaxPercent: policy ? String(policy.maxPercent) : ''
+        });
+        if (typeof this.invalidateScoreResultsCache === 'function') {
+          this.invalidateScoreResultsCache();
+        }
+        wx.showToast({ title: localeCopy.copy_d2758f01a6, icon: 'success' });
+      } catch (error) {
+        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+      } finally {
+        this.setLoading('saveActivityUnknownRatioPolicy', false);
+      }
+    },
+
     async generateRuleCategories() {
       if (!canChangeRule(this, 'create')) return;
       if (!this.data.currentActivityId) {
@@ -1137,6 +1226,7 @@ module.exports = Behavior({
           return;
         }
 
+        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
         await this.reloadRuleListWithRetry(result.ruleCount || 0);
         wx.showToast({
           title: result.ruleCount ? localeCopy.copy_7ca6a5ec8a : localeCopy.copy_7ef5d3f1ee,
@@ -1176,6 +1266,7 @@ module.exports = Behavior({
           });
           return;
         }
+        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
 
         for (const delay of [0, 200, 500]) {
           if (delay > 0) {
@@ -1249,6 +1340,7 @@ module.exports = Behavior({
         this.setLoading('generateRules', false);
         return;
       }
+      if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
 
       for (const delay of [0, 200, 500]) {
         if (delay > 0) {
@@ -1301,7 +1393,7 @@ module.exports = Behavior({
 
       this.setLoading('saveRule', true);
       try {
-        const result = await this.callCloud('saveRateRule', {
+        const result = await this.callRuleSaveWithRescore('saveRateRule', {
           id,
           natureIds: this.data.ruleForm.scorerSelection==='assignments'?null:this.data.ruleForm.natureIds,scorerSelection:this.data.ruleForm.scorerSelection || 'conditions',scorerAssignmentIds:this.data.ruleForm.scorerAssignmentIds || [],
           activityId: this.data.currentActivityId,
@@ -1312,6 +1404,7 @@ module.exports = Behavior({
           scorerUnknownRatioPolicy: scorerRatioResult.policy,
           clauses
         });
+        if (!result) return;
         if (result.status !== 'success') {
           wx.showToast({
             title: result.message || localeCopy.copy_215e3c57da,
@@ -1350,6 +1443,7 @@ module.exports = Behavior({
           }
           try {
             await this.callCloud('deleteRateRule', { id });
+            if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
             await this.loadRuleList();
             wx.showToast({
               title: localeCopy.copy_5398fec054,
@@ -1380,6 +1474,9 @@ module.exports = Behavior({
         const result = await this.callCloud('generateRateTargetRules', {
           activityId: this.data.currentActivityId
         });
+        if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
+          this.invalidateScoreResultsCache();
+        }
         wx.showToast({
           title: result.ruleCount ? localeCopy.copy_7ca6a5ec8a : localeCopy.copy_7ef5d3f1ee,
           icon: 'none'

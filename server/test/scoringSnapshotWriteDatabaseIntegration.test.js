@@ -77,6 +77,8 @@ async function main() {
       { id: 'question', question: '测试题目', min_value: 0, max_value: 8, start_value: 0, step_value: 1,
         score_options_json: JSON.stringify([0, 2, 3, 5, 8]) }
     ] }]]);
+    await root.query("INSERT INTO score_question_templates(id,name,org_id) VALUES ('template','测试模板','org')");
+    await root.query("INSERT INTO score_questions(id,template_id,question) VALUES ('question','template','测试题目')");
     const templateSignature = snapshotBuilders.buildTemplateConfigSignature(clause.templateConfigs, templates);
     const calculation = snapshotBuilders.buildCalculationContextSnapshot({
       activityId: 'activity', granularity: 'assignment', capturedAt: '2026-10-30 00:00:00',
@@ -95,6 +97,8 @@ async function main() {
       activity: { id:'activity' }, targets,
       scoringLocation: require('../src/modules/scoring/models/scoringLocation'),
       async getActivityWindowState() { return 'open'; },
+      templatesById: templates,
+      scoreQuestionModel: require('../src/modules/scoring/models/scoreQuestion'),
       rateRuleModel: require('../src/modules/scoring/models/rateRule'),
       ruleFull: { clauses: [] },
       async loadRuleFull(currentRule) {
@@ -111,6 +115,18 @@ async function main() {
       require: name => require(path.join(__dirname, '../src/modules/scoring/routes', name)),
       withTransaction: pool.withTransaction, generateId: helpers.generateId, safeString: helpers.safeString,
       unifiedIdentityModel: identity, participantService: participants,
+      activityUnknownRatioPolicyModel: {
+        async getByActivity(orgId, activityId, options) {
+          assert.equal(orgId, 'org');
+          assert.equal(activityId, 'activity');
+          assert(options && options.connection, '创建评分必须在事务内复核活动级“不了解”比例');
+          return null;
+        }
+      },
+      activityUnknownRatioPolicy: null,
+      activityUnknownRatioPolicyStamp: policy => policy
+        ? safeString(policy.id) + ':' + String(policy.maxPercent)
+        : '',
       toNumber: helpers.toNumber,
       scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
       scorer: { departmentId: 'department', identityId: 'identity' },
@@ -127,6 +143,9 @@ async function main() {
     const execute = context => vm.runInNewContext('(async () => { let resultRecordId; let duplicateResponse; let concurrentSubmissionResponse;\n'
       + transaction + '\nreturn {resultRecordId, concurrentSubmissionResponse}; })()', context);
     // 两个首提请求的前置读取都为空，随后第一个提交，再执行第二个事务。
+    assert.equal((await root.query('SELECT id FROM score_records'))[0].length, 0);
+    const stale = await execute({ ...base, templatesById: new Map([['template', { questions: [{ id: 'old-question' }] }]]) });
+    assert.equal(stale.concurrentSubmissionResponse.status, 'template_mismatch');
     assert.equal((await root.query('SELECT id FROM score_records'))[0].length, 0);
     const first = await execute(base);
     const read = async () => {

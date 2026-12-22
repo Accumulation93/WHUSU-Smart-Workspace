@@ -73,6 +73,25 @@ async function getByScorerSubject(scorerSubjectKey, activityId) {
   return rows;
 }
 
+async function getByScorerSubjects(scorerSubjectKeys, activityId) {
+  const orgId = await getCurrentOrgId();
+  const keys = [...new Set((scorerSubjectKeys || []).map((key) => String(key || '').trim()).filter(Boolean))];
+  if (!keys.length) return [];
+  const rows = [];
+  for (let offset = 0; offset < keys.length; offset += 200) {
+    const batch = keys.slice(offset, offset + 200);
+    const [part] = await pool.query(
+      `SELECT id, scorer_subject_key, template_config_signature, calculation_context_snapshot
+         FROM score_records
+        WHERE org_id = ? AND activity_id = ?
+          AND scorer_subject_key IN (${batch.map(() => '?').join(',')})`,
+      [orgId, activityId, ...batch]
+    );
+    rows.push(...part);
+  }
+  return rows;
+}
+
 /**
  * 查找“同一评分人对同一被评分人”的记录，兼容两种岗位键口径：
  * 新建记录用 `assignment:<岗位ID>`，统一身份迁移后的历史记录可能是 `person:<自然人ID>`。
@@ -184,6 +203,36 @@ async function getCalculationBatch(activityId, orgId, cursor, limit, { connectio
   return rows;
 }
 
+async function getRuleCalculationBatch(activityId, orgId, ruleId, cursor, limit, { connection = pool } = {}) {
+  const boundary = cursor ? 'AND (submitted_at > ? OR (submitted_at = ? AND id > ?))' : '';
+  const params = cursor
+    ? [activityId, orgId, ruleId, cursor.submitted_at, cursor.submitted_at, cursor.id, limit]
+    : [activityId, orgId, ruleId, limit];
+  const [rows] = await connection.query(
+    `SELECT id, submitted_at, template_config_signature, calculation_context_snapshot
+       FROM score_records
+      WHERE activity_id = ? AND org_id = ? AND rule_id = ? ${boundary}
+      ORDER BY submitted_at, id LIMIT ?`,
+    params
+  );
+  return rows;
+}
+
+async function getScorerActivityCalculationBatch(activityId, orgId, scorerSubjectKey, cursor, limit, { connection = pool } = {}) {
+  const boundary = cursor ? 'AND (submitted_at > ? OR (submitted_at = ? AND id > ?))' : '';
+  const params = cursor
+    ? [activityId, orgId, scorerSubjectKey, cursor.submitted_at, cursor.submitted_at, cursor.id, limit]
+    : [activityId, orgId, scorerSubjectKey, limit];
+  const [rows] = await connection.query(
+    `SELECT id, submitted_at, template_config_signature, calculation_context_snapshot
+       FROM score_records
+      WHERE activity_id = ? AND org_id = ? AND scorer_subject_key = ? ${boundary}
+      ORDER BY submitted_at, id LIMIT ?`,
+    params
+  );
+  return rows;
+}
+
 async function getByParticipantPair(scorer, target, activityId) {
   const orgId = await getCurrentOrgId();
   const scorerAssignmentId = String(scorer && (scorer.assignment_id || scorer.assignmentId || scorer.id) || '');
@@ -267,6 +316,8 @@ module.exports = {
   getAll,
   getByActivity,
   getCalculationBatch,
+  getRuleCalculationBatch,
+  getScorerActivityCalculationBatch,
   getById,
   getByTarget,
   getByScorerTarget,
@@ -274,6 +325,7 @@ module.exports = {
   getBySubjectsOrPersons,
   getByScorer,
   getByScorerSubject,
+  getByScorerSubjects,
   getByScorerParticipant,
   getCompletionTargets,
   getByParticipantPair,

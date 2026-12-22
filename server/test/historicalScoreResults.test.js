@@ -51,6 +51,9 @@ const mocks = {
     async getById(id) { return id === activity.id ? activity : null; },
     async selectedForRequest(req) { return req.body.activityId === activity.id ? activity : null; }
   },
+  '../models/activityUnknownRatioPolicy': {
+    async getByActivity() { return null; }
+  },
   '../../../core/models/hrInfo': {
     async getAll() { return members; }
   },
@@ -73,7 +76,10 @@ const mocks = {
   '../models/rateRuleClause': {
     async getByRuleIds() { return []; }
   },
-  '../models/clauseTemplateConfig': {},
+  '../models/clauseTemplateConfig': {
+    async getByClauseIds() { return []; },
+    async getActiveWeightMapByActivity() { return new Map(); }
+  },
   '../models/scoreRecord': {
     async getByActivity() { return records; },
     async getByTarget() { return records; }

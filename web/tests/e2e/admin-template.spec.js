@@ -45,6 +45,29 @@ test('template editor only maintains questions and never submits old ratio field
   expect(state.writes[0]).not.toHaveProperty('unknownRatioRules');
 });
 
+test('template question changes warn with exact rescore counts and require confirmation',async({page})=>{
+  const {state}=await setup(page);const requests=[];
+  await page.route('**/api/saveScoreTemplate',route=>{
+    const body=route.request().postDataJSON();requests.push(body);
+    if(!body.confirmRescore)return route.fulfill({json:{status:'rescore_required',impact:{ruleCount:2,recordCount:17,scorerCount:4,targetCount:9,rescoreToken:'template-rescore-token'}}});
+    return route.fulfill({json:{status:'success',id:body.id||'t2',invalidatedRecordCount:17}});
+  });
+  await open(page);await edit(page);await page.getByLabel(ui.copy_f7736be7ba).fill('Changed question');
+  await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();
+  let dialog=page.getByRole('dialog',{name:extension.rescoreRequiredTitle});
+  await expect(dialog).toContainText(extension.rescoreRequiredBody({ruleCount:2,recordCount:17,scorerCount:4,targetCount:9}));
+  await dialog.getByRole('button',{name:copy.common.cancel,exact:true}).click();
+  expect(requests).toHaveLength(1);await expect(page.getByLabel(ui.copy_f7736be7ba)).toHaveValue('Changed question');
+  await page.getByRole('button',{name:ui.copy_7e4100d002,exact:true}).click();
+  dialog=page.getByRole('dialog',{name:extension.rescoreRequiredTitle});
+  await dialog.getByRole('button',{name:extension.rescoreRequiredConfirm,exact:true}).click();
+  await expect.poll(()=>requests.length).toBe(3);
+  expect(requests[1]).toEqual(requests[0]);
+  expect(requests[1].confirmRescore).toBeUndefined();
+  expect(requests[2]).toMatchObject({id:'t1',confirmRescore:true,rescoreToken:'template-rescore-token'});
+  await expect(page.getByLabel(ui.copy_a8f6e57e29,{exact:true})).toHaveValue('');
+});
+
 test('template edits preserve exact questions through rejection, tab switching and save reread',async({page})=>{
   const {state}=await setup(page);await open(page);await edit(page);
   await expect(page.getByLabel(ui.copy_6cc2ee6bc8,{exact:true})).toHaveValue('2');

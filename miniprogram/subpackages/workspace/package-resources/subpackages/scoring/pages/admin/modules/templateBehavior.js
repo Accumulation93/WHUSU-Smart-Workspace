@@ -3,6 +3,7 @@ const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/s
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const commonCopy = require('../../../../../../../../locales/zh-CN/common');
 const { revealScoringEditor } = require('./editorNavigation');
 const { TEMPLATE_CSV_FIELDS, emptyTemplateForm, createEmptyQuestion, normalizeTemplateQuestionForForm,
   applyTemplateQuestionScoreInput, moveItem, refreshTemplateConfigSortOrder } = utils;
@@ -441,18 +442,44 @@ module.exports = Behavior({
 
       this.setLoading('saveTemplate', true);
       try {
-        const result = await this.callCloud('saveScoreTemplate', {
+        const request = {
           id: form.id,
           name,
           description,
           questions
-        });
+        };
+        const session = orgSession.beginRequest(this, 'templateSave');
+        let payload = request;
+        let result = null;
+        while (true) {
+          result = await this.callCloud('saveScoreTemplate', payload);
+          if (!orgSession.isRequestCurrent(this, session)) return;
+          if (result.status !== 'rescore_required') break;
+          const impact = result.impact || {};
+          const confirmed = await new Promise((resolve) => {
+            wx.showModal({
+              title: extension.rescoreRequiredTitle,
+              content: extension.rescoreRequiredBody(impact),
+              confirmText: extension.rescoreRequiredConfirm,
+              cancelText: commonCopy.actions.cancel,
+              success: (modalResult) => resolve(!!modalResult.confirm),
+              fail: () => resolve(false)
+            });
+          });
+          if (!confirmed || !orgSession.isRequestCurrent(this, session)) return;
+          payload = {
+            ...request,
+            confirmRescore: true,
+            rescoreToken: impact.rescoreToken
+          };
+        }
 
         if (result.status !== 'success') {
           wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
 
+        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
         this.resetTemplateForm();
         await this.loadTemplateList();
         wx.showToast({ title: localeCopy.copy_743b13ea1b, icon: 'success' });

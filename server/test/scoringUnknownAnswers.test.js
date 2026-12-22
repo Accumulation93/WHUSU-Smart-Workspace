@@ -86,14 +86,15 @@ const policySnapshot = canonicalizeCalculationSnapshot({
     ...snapshot.rule,
     unknownRatioPolicies: [
       { policyId: 'policy-clause', scopeType: 'clause_all', clauseId: 'clause', templateIds: ['template-1'], maxPercent: 40 },
-      { policyId: 'policy-total', scopeType: 'scorer_total', clauseId: '', templateIds: ['template-1', 'template-other'], maxPercent: 25 }
+      { policyId: 'policy-total', scopeType: 'scorer_total', clauseId: '', templateIds: ['template-1', 'template-other'], maxPercent: 25 },
+      { policyId: 'policy-activity', scopeType: 'scorer_activity_total', clauseId: '', templateIds: [], maxPercent: 15 }
     ]
   }
 });
 assert.strictEqual(policySnapshot.version, UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION);
 assert.strictEqual(policySnapshot.templates[0].unknownRatioRules.length, 0,
   '新版快照的规则来源必须是评分规则，模板只保留题目');
-assert.strictEqual(policySnapshot.rule.unknownRatioPolicies.length, 2);
+assert.strictEqual(policySnapshot.rule.unknownRatioPolicies.length, 3);
 assert.strictEqual(isCanonicalCalculationSnapshot(policySnapshot), true);
 assert.strictEqual(validateCalculationPolicySignature(policySnapshot, policySnapshot.calculationPolicySignature), true);
 assert.strictEqual(
@@ -154,10 +155,18 @@ const scoringSource = fs.readFileSync(path.join(root, 'src/modules/scoring/route
 assert(scoringSource.includes('enforceAggregateUnknownRatios'));
 assert(scoringSource.includes('enforceScorerTotalUnknownRatios'));
 assert(scoringSource.includes("scopeType === 'scorer_total'"));
-assert(scoringSource.includes('currentStats.unknownCount <= previousRecordCount'),
+assert(scoringSource.includes('currentStats.unknownCount <= plan.previousRecordCount'),
   '规则收紧后应允许补充正常答案降低累计比例');
 assert(scoringSource.includes("SELECT id FROM rate_target_rules WHERE id = ? AND org_id = ? FOR UPDATE"),
   '累计比例检查前必须锁定评分人规则，避免并发提交共同超额');
+assert(scoringSource.includes('scoreRecordModel.getRuleCalculationBatch'),
+  '累计比例必须按小批次读取历史评分快照，避免单次大查询超时');
+assert(scoringSource.includes('const batchSize = 256'),
+  '历史累计统计的分批读取规模必须保持有界');
+assert(scoringSource.includes('safeString(validation.snapshot.scorer.subjectKey) !== safeString(scorerSubjectKey)'),
+  '单个评分人累计限制必须只统计当前评分人本人的历史记录，不能汇总整类评分人');
+assert(!scoringSource.includes('selectedInfoByCount'),
+  '不同模板不能仅按题目数量推断“不了解”可选题数');
 assert(!scoringSource.includes('unknownRatioRuleModel.getByTemplateIds'));
 assert(scoringSource.includes('policiesForClause(ruleFull'));
 const scoreCalcSource = fs.readFileSync(path.join(root, 'src/modules/scoring/utils/scoreCalc.js'), 'utf8');
@@ -191,6 +200,19 @@ const rulesRouteSource = fs.readFileSync(path.join(root, 'src/modules/scoring/ro
 assert(rulesRouteSource.includes('unknownRatioPolicyModel.replaceForRule'));
 assert(rulesRouteSource.includes('normalizeClauseUnknownRatioPolicies'));
 assert(rulesRouteSource.includes('scorerUnknownRatioPolicy'));
+assert(rulesRouteSource.includes("router.post('/saveActivityUnknownRatioPolicy'"));
+const unknownRatioPolicyModel = require('../src/modules/scoring/models/unknownRatioPolicy');
+const longPolicyKey = unknownRatioPolicyModel.buildPolicyKey(
+  'a'.repeat(64), '', 'scorer_total', ['b'.repeat(64), 'c'.repeat(64)]
+);
+assert.strictEqual(longPolicyKey.length, 64);
+assert.notStrictEqual(
+  longPolicyKey,
+  unknownRatioPolicyModel.buildPolicyKey(
+    'a'.repeat(64), '', 'scorer_total', ['b'.repeat(64)]
+  ),
+  '策略键必须同时区分规则、范围与模板集合'
+);
 const miniRuleUtils = require('../../miniprogram/subpackages/scoring/pages/admin/modules/adminUtils');
 const policyForm = {
   ...miniRuleUtils.emptyRuleForm(),

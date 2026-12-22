@@ -21,6 +21,57 @@ async function getByClauseIds(clauseIds) {
   return rows;
 }
 
+async function getActiveWeightMapByActivity(activityId, orgId, connection = pool) {
+  if (!activityId || !orgId) return new Map();
+  const [rows] = await connection.query(
+    `SELECT rule_row.id AS rule_id, rule_row.scorer_department_id,
+            rule_row.scorer_identity_id, rule_row.scorer_selection,
+            rule_row.scorer_assignment_ids, rule_row.nature_ids AS rule_nature_ids,
+            rule_row.allow_self_assessment,
+            clause_row.id AS clause_id, clause_row.scope_type,
+            clause_row.target_identity_id, clause_row.nature_ids AS clause_nature_ids,
+            clause_row.object_ids, clause_row.group_names,
+            config_row.template_id, config_row.weight
+       FROM rate_target_rules rule_row
+       JOIN rate_rule_clauses clause_row
+         ON clause_row.rule_id = rule_row.id AND clause_row.org_id = rule_row.org_id
+       JOIN clause_template_configs config_row
+         ON config_row.clause_id = clause_row.id AND config_row.org_id = clause_row.org_id
+      WHERE rule_row.activity_id = ? AND rule_row.org_id = ? AND rule_row.is_active = 1`,
+    [activityId, orgId]
+  );
+  const weights = new Map();
+  rows.forEach(row => {
+    weights.set(
+      String(row.rule_id || '') + '::' + String(row.template_id || ''),
+      Number(row.weight)
+    );
+  });
+  // Map 本身只供计分使用；附带的完整规则范围用于判断一份最终成绩是否缺少评价部分。
+  // 旧调用方和旧测试只读取 Map，不会受到额外字段影响。
+  Object.defineProperty(weights, 'planRows', {
+    value: rows.map(row => ({
+      ruleId: String(row.rule_id || ''),
+      scorerDepartmentId: String(row.scorer_department_id || ''),
+      scorerIdentityId: String(row.scorer_identity_id || ''),
+      scorerSelection: String(row.scorer_selection || 'conditions'),
+      scorerAssignmentIds: row.scorer_assignment_ids == null ? null : row.scorer_assignment_ids,
+      scorerNatureIds: row.rule_nature_ids == null ? null : row.rule_nature_ids,
+      allowSelfAssessment: Number(row.allow_self_assessment) !== 0,
+      clauseId: String(row.clause_id || ''),
+      scopeType: String(row.scope_type || ''),
+      targetIdentityId: String(row.target_identity_id || ''),
+      clauseNatureIds: row.clause_nature_ids == null ? null : row.clause_nature_ids,
+      objectIds: row.object_ids == null ? null : row.object_ids,
+      groupNames: row.group_names == null ? null : row.group_names,
+      templateId: String(row.template_id || ''),
+      weight: Number(row.weight)
+    })).filter(row => row.ruleId && row.templateId && row.scopeType),
+    enumerable: false
+  });
+  return weights;
+}
+
 async function create(id, clauseId, sortOrder, templateId, weight, calculationMethod, trimHighCount, trimLowCount) {
   const orgId = await getCurrentOrgId();
   await pool.query(
@@ -36,4 +87,10 @@ async function removeByClauseId(clauseId) {
   await pool.query('DELETE FROM clause_template_configs WHERE clause_id = ? AND org_id = ?', [clauseId, orgId]);
 }
 
-module.exports = { getByClauseId, getByClauseIds, create, removeByClauseId };
+module.exports = {
+  getByClauseId,
+  getByClauseIds,
+  getActiveWeightMapByActivity,
+  create,
+  removeByClauseId
+};

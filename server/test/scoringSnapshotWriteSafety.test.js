@@ -57,6 +57,7 @@ let writes = 0;
 const connection = {
   async query(sql) {
     if (String(sql).startsWith('SELECT * FROM rate_target_rules')) return [[{ id: 'rule-a', is_active: 1 }]];
+    if (String(sql).includes('SELECT id FROM score_activities')) return [[{ id: 'activity-a' }]];
     if (String(sql).trim().startsWith('SELECT id, submitted_at, template_config_signature')) return [[history]];
     writes += 1;
     throw new Error('首次提交竞态不得改写已保存记录或答案');
@@ -65,8 +66,11 @@ const connection = {
 const context = {
   req: {},
   activity: { id: 'activity-a' },
+  activityUnknownRatioPolicy: null,
   rule: { id: 'rule-a' },
   ruleFull: { clauses: [] },
+  templatesById: new Map(),
+  scoreQuestionModel: { async matchesLockedTemplates() { return true; } },
   rateRuleModel: { matchesScorer() { return true; } },
   async loadRuleFull() { return { clauses: [] }; },
   scoringLocation: { async requireSubmissionActivity() { return { id: 'activity-a', is_paused: 0 }; } },
@@ -88,6 +92,8 @@ const context = {
   async withTransaction(callback) { return callback(connection); },
   generateId() { return 'candidate-id'; }, safeString,
   unifiedIdentityModel: { async lockActiveBusinessSubjects() {} },
+  activityUnknownRatioPolicyModel: { async getByActivity() { return null; } },
+  activityUnknownRatioPolicyStamp() { return ''; },
   scorerRecord: assignment, targetRecord: { ...assignment, assignment_id: 'assignment-b' },
   orgId: 'org-a', activityId: 'activity-a', scorerSubjectKey: 'assignment:a', targetSubjectKey: 'assignment:b',
   clientRequestId: 'request-b', localeCopy: { scoreRevisionConflict: '请重新载入后提交' }

@@ -14,6 +14,9 @@ Component({
     styleIsolation: 'apply-shared'
   },
   properties: {
+    activityAllowed: { type: Boolean, value: true },
+    activityTotalPercent: { type: String, value: '' },
+    activitySaving: { type: Boolean, value: false },
     scorerTotalPercent: { type: String, value: '' },
     showClause: { type: Boolean, value: false },
     clauseAllPercent: { type: String, value: '' },
@@ -41,6 +44,13 @@ Component({
         }))
       }));
       this.setData({ displayPolicies });
+    },
+    onActivityTotalInput(e) {
+      this.triggerEvent('update', { field: 'activityTotal', value: String(e.detail.value || '').trim() });
+    },
+    saveActivity() {
+      if (this.data.activitySaving) return;
+      this.triggerEvent('saveactivity');
     },
     onClauseAllInput(e) {
       this.triggerEvent('update', { field: 'clauseAll', value: String(e.detail.value || '').trim() });

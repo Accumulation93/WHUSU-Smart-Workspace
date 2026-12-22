@@ -22,6 +22,13 @@ const sharedModule = Object.freeze({
   confirmSwitch: '继续切换',
   cancelSwitch: '暂不切换',
   targetKind: '评分对象类型',
+  templateWeightHelp: '权重可以大于 1。填 2 表示模板得分乘以 2，填 0.4 表示乘以 0.4。',
+  templateWeightInvalid: '请输入大于 0 的模板权重，例如 2。',
+  templateWeightToast: '权重必须大于 0',
+  exportTooLarge: (facts = {}) => '当前筛选结果有 ' + facts.rowCount + ' 行，超过每次最多导出 ' + facts.maxAllowed + ' 行的上限。请继续缩小筛选范围后再导出。',
+  rescoreRequiredTitle: '保存后评分记录将作废',
+  rescoreRequiredBody: (facts = {}) => '本次修改涉及 ' + facts.ruleCount + ' 条规则、' + facts.scorerCount + ' 名评分人和 ' + facts.targetCount + ' 个评分对象。保存后，' + facts.recordCount + ' 条已提交的评分记录将作废，全部需要重新评分。是否继续保存？',
+  rescoreRequiredConfirm: '确认保存',
   person: '人员',
   object: '非人员对象',
   objectKindHelp: '可选择部门、职能组、场地等系统对象，也可自定义项目、作品等评分对象。',
@@ -235,9 +242,10 @@ const sharedModule = Object.freeze({
       record: '单次评分表',
       scorer_category: '同类别累计',
       all_scorers: '全体累计',
-      clause_all: '整条条款单次',
+      clause_all: '单个评分人对单个被评分人',
       clause_templates: '部分模板单次',
-      scorer_total: '该类评分人累计'
+      scorer_total: '单个评分人累计',
+      scorer_activity_total: '跨全部评分规则累计'
     }),
     template: Object.freeze({
       questionWeight: '题目权重',
@@ -258,14 +266,19 @@ const sharedModule = Object.freeze({
     }),
     policy: Object.freeze({
       title: '“不了解”比例限制',
-      help: '这些限制属于当前评分人规则，可以同时设置多项。保存评分时，每项都会分别检查；比例只统计提供“不了解”选项的题目。',
+      help: '这些限制可以同时设置。累计上限按每一个评分人分别检查；单次上限按每个评分人提交的每一份评分表分别检查。比例只统计提供“不了解”选项的题目。',
+      activityTotal: Object.freeze({
+        label: '单个评分人跨本活动累计上限',
+        help: '留空表示不限制。按每一个评分人分别统计其在本活动全部评分规则中的评分记录；不同评分人不合并计算。',
+        save: '保存上限'
+      }),
       scorerTotal: Object.freeze({
-        label: '该类评分人累计上限',
-        help: '留空表示不限制。这里统计当前评分人规则适用的全部评分记录，计算规则内所有模板中提供“不了解”选项的题目。'
+        label: '单个评分人累计上限',
+        help: '留空表示不限制。按每一个评分人分别统计其在本条评分规则内全部已提交评分中的“不了解”比例，不把多个评分人合并计算。'
       }),
       clauseAll: Object.freeze({
-        label: '整条条款单次上限',
-        help: '留空表示不限制。统计本次评分中，当前被评分人范围条款全部模板里提供“不了解”选项的题目。'
+        label: '单个评分人对单个被评分人上限',
+        help: '留空表示不限制。对每名评分人提交的每一份评分表分别检查，统计本次评分表当前条款全部模板中提供“不了解”选项的题目。'
       }),
       partial: Object.freeze({
         title: '部分模板单次上限',
@@ -286,16 +299,17 @@ const sharedModule = Object.freeze({
         tooMany: (facts = {}) => '每条被评分人范围条款最多可以设置 ' + facts.maxCount + ' 条部分模板限制。'
       }),
       summary: Object.freeze({
-        clauseAll: (facts = {}) => '整条条款单次 ≤ ' + facts.maxPercent + '%',
+        clauseAll: (facts = {}) => '单个评分人对单个被评分人 ≤ ' + facts.maxPercent + '%',
         partial: (facts = {}) => '部分模板（' + facts.templateNames + '）单次 ≤ ' + facts.maxPercent + '%',
-        scorerTotal: (facts = {}) => '该类评分人累计 ≤ ' + facts.maxPercent + '%'
+        scorerTotal: (facts = {}) => '单个评分人累计 ≤ ' + facts.maxPercent + '%',
+        scorerActivityTotal: (facts = {}) => '跨全部评分规则累计 ≤ ' + facts.maxPercent + '%'
       })
     }),
     fill: Object.freeze({
       select: '选择“不了解”',
       cancel: '取消“不了解”',
       selected: '不了解',
-      scoreHelp: '选择“不了解”后，本题按 0 分计入总分，同时计入“不了解”比例。',
+      scoreHelp: '选择“不了解”只计入“不了解”比例，不参与本题平均分的计算。如果所有评分人都选了“不了解”，该对象的这道题就不计分，也不会用其他对象的分数补算。',
       questionWeight: '题目权重',
       ratio: '本次评分表的“不了解”比例',
       limit: '上限',
@@ -304,9 +318,10 @@ const sharedModule = Object.freeze({
         record: (facts = {}) => '本次评分表有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过“' + facts.templateName + '”的单次评分表上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
         scorer_category: (facts = {}) => '本次提交后，“' + facts.templateName + '”在部门和身份类别相同的评分中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过同类别累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
         all_scorers: (facts = {}) => '本次提交后，“' + facts.templateName + '”由全体评分人累计产生 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过全体累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        clause_all: (facts = {}) => '本次评分表在该条款的全部模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过整条条款单次上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        clause_all: (facts = {}) => '本次评分表在该条款的全部模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过单个评分人对单个被评分人的上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
         clause_templates: (facts = {}) => '本次评分表在所选模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过部分模板单次上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        scorer_total: (facts = {}) => '本次提交后，当前评分人规则适用的全部评分记录中，规则内模板累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过该类评分人累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。'
+        scorer_total: (facts = {}) => '本次提交后，该评分人在本条评分规则内的全部评分记录中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过单个评分人累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+        scorer_activity_total: (facts = {}) => '本次提交后，该评分人在本活动全部评分规则中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过跨全部评分规则累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。'
       })
     }),
     results: Object.freeze({
@@ -314,11 +329,17 @@ const sharedModule = Object.freeze({
       categoryTitle: '按评分部门与身份类别统计',
       questionWeight: '题目权重',
       unknownSelected: '不了解',
+      noFinalScore: '暂无有效成绩',
+      evaluationsIncomplete: (facts = {}) => '还有 ' + facts.evaluationCount + ' 份评价缺少有效评分。',
+      excludedRecordNotice: '这份评分未完成全部应评对象，记录保留但不计入最终成绩。',
       noUnknownOption: '这份评分提交时没有提供“不了解”选项。',
       unknownCount: '不了解题数',
       eligibleCount: '可选“不了解”题数',
       percent: '不了解比例',
+      violationLabel: '超限项数',
+      scorerViolationLabel: '超过上限的评分人数',
       recordViolationLabel: '超过单次上限的记录',
+      cumulativeViolationLabel: '超过累计上限的评分人',
       knownScore: '已评分',
       unknownAnswer: '是否选择“不了解”',
       recordLimit: '单次评分表上限',

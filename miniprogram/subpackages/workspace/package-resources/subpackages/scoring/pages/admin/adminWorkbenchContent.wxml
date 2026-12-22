@@ -102,7 +102,7 @@
                 <view class="preview-chip chip-min">{{templateForm.questions[draggingQuestionIndex].scoreSummaryText}}</view>
                 <view class="preview-chip chip-weight">{{scoringExtension.unknownRatio.template.questionWeight}} {{templateForm.questions[draggingQuestionIndex].weight || '1'}} · {{templateForm.questions[draggingQuestionIndex].allowUnknown ? scoringExtension.unknownRatio.template.allowUnknownEnabled : scoringExtension.unknownRatio.template.allowUnknownDisabled}}</view>
                 <view class="preview-chip chip-start" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_237b08549b}} {{templateForm.questions[draggingQuestionIndex].startValue || '0'}}</view>
-                <view class="preview-chip chip-max" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_97dcf751c6}} {{templateForm.questions[draggingQuestionIndex].maxValue || '10'}}</view>
+                <view class="preview-chip chip-max" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_ee368e39ca}} {{templateForm.questions[draggingQuestionIndex].maxValue || '10'}}</view>
                 <view class="preview-chip chip-step" wx:if="{{!templateForm.questions[draggingQuestionIndex].scoreOptions.length}}">{{localeCopy.copy_358c64db1a}} {{templateForm.questions[draggingQuestionIndex].stepValue || '1'}}</view>
               </view>
             </view>
@@ -145,7 +145,7 @@
                   <view class="preview-chip chip-min">{{item.scoreSummaryText}}</view>
                   <view class="preview-chip chip-weight">{{scoringExtension.unknownRatio.template.questionWeight}} {{item.weight || '1'}} · {{item.allowUnknown ? scoringExtension.unknownRatio.template.allowUnknownEnabled : scoringExtension.unknownRatio.template.allowUnknownDisabled}}</view>
                   <view class="preview-chip chip-start" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_237b08549b}} {{item.startValue || '0'}}</view>
-                  <view class="preview-chip chip-max" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_97dcf751c6}} {{item.maxValue || '10'}}</view>
+                  <view class="preview-chip chip-max" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_ee368e39ca}} {{item.maxValue || '10'}}</view>
                   <view class="preview-chip chip-step" wx:if="{{!item.scoreOptions.length}}">{{localeCopy.copy_358c64db1a}} {{item.stepValue || '1'}}</view>
                 </view>
               </view>
@@ -322,12 +322,16 @@
           <switch checked="{{ruleForm.allowSelfAssessment}}" color="#2563eb" bindchange="onAllowSelfAssessmentChange" />
         </view>
         <unknown-ratio-rule-editor
+          activity-allowed="{{!authorizationEnforced || actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']}}"
+          activity-total-percent="{{ruleActivityUnknownRatioMaxPercent}}"
+          activity-saving="{{loadingMap.saveActivityUnknownRatioPolicy}}"
           scorer-total-percent="{{ruleForm.scorerUnknownRatioMaxPercent}}"
           show-clause="{{ruleForm.isRuleClauseEditorVisible}}"
           clause-all-percent="{{ruleForm.clauseUnknownRatioMaxPercent}}"
           policies="{{ruleForm.clauseUnknownRatioSubsetPolicies}}"
           template-configs="{{ruleForm.clauseTemplateConfigs}}"
           bind:update="onUnknownRatioRuleEditorUpdate"
+          bind:saveactivity="saveActivityUnknownRatioPolicy"
         />
         </block>
       </view>
@@ -455,6 +459,7 @@
                     <view class="field field-half">
                       <view class="field-label">{{localeCopy.copy_30e235fb56}}</view>
                       <input class="field-input" data-field="clauseTemplateWeight" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTemplateWeight}}" placeholder="{{localeCopy.numericOnePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
+                      <view class="field-hint">{{scoringExtension.templateWeightHelp}}</view>
                     </view>
                   </view>
                   <view class="field">
@@ -494,6 +499,7 @@
               <view class="field field-half">
                 <view class="field-label">{{localeCopy.copy_30e235fb56}}</view>
                 <input class="field-input" data-field="clauseTemplateWeight" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTemplateWeight}}" placeholder="{{localeCopy.numericOnePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
+                <view class="field-hint">{{scoringExtension.templateWeightHelp}}</view>
               </view>
             </view>
             <view class="field">
@@ -548,20 +554,19 @@
           <block wx:else>
           <view class="list-item rule-list-item selection-rule-card selection-option-card {{selectedRuleIdMap[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="toggleRuleSelection" aria-role="checkbox" aria-checked="{{!!selectedRuleIdMap[item.id]}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{ruleListView}}" wx:key="id">
             <view class="selection-rule-summary">
-                <view class="list-main">
-                  <view class="rule-list-info">
-                    <view class="rule-tag-row"><text class="field-label">{{ruleRelations.nature}}</text><text wx:if="{{item.natureIds === null}}" class="rule-tag tag-scope">{{ruleRelations.legacyScope}}</text><text wx:for="{{item.natureIds}}" wx:for-item="natureId" wx:key="*this" class="rule-tag tag-scope">{{ruleNatureNameMap[natureId] || ruleRelations.natureMissing}}</text></view>
-                    <view class="rule-list-main-line">
-                      <text class="rule-info-text">{{item.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : (item.scorerDepartment || localeCopy.copy_0fe86822a1) + ' / ' + (item.scorerIdentity || localeCopy.copy_ad183b164d)}}</text>
-                    </view>
-                    <view class="rule-list-meta">
-                      <text class="rule-tag tag-scope">{{currentActivityTargetKind === 'object' ? item.objectRuleCountText : (item.ruleCount || 0) + ' ' + localeCopy.copy_7c4117217c}}</text>
-                    </view>
-                    <view class="rule-tag-row" wx:if="{{item.unknownRatioSummaries && item.unknownRatioSummaries.length}}"><text class="rule-tag tag-weight" wx:for="{{item.unknownRatioSummaries}}" wx:for-item="ratioSummary" wx:key="*this">{{ratioSummary}}</text></view>
-                  </view>
+              <view class="rule-list-info">
+                <view class="rule-list-main-line">
+                  <text class="rule-info-text">{{item.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : (item.scorerDepartment || localeCopy.copy_0fe86822a1) + ' / ' + (item.scorerIdentity || localeCopy.copy_ad183b164d)}}</text>
                 </view>
+                <view class="rule-meta-row">
+                  <text wx:if="{{item.natureIds === null}}" class="rule-tag tag-scope">{{ruleRelations.legacyScope}}</text>
+                  <text wx:for="{{item.natureIds}}" wx:for-item="natureId" wx:key="*this" class="rule-tag tag-scope">{{ruleNatureNameMap[natureId] || ruleRelations.natureMissing}}</text>
+                  <text class="rule-tag tag-scope">{{currentActivityTargetKind === 'object' ? item.objectRuleCountText : (item.ruleCount || 0) + ' ' + localeCopy.copy_7c4117217c}}</text>
+                  <text class="rule-tag tag-weight" wx:for="{{item.unknownRatioSummaries}}" wx:for-item="ratioSummary" wx:key="*this">{{ratioSummary}}</text>
+                </view>
+              </view>
             </view>
-            <view class="inline-actions rule-list-inline-actions card-actions" catchtap="noop">
+            <view class="rule-list-card-actions card-actions" catchtap="noop">
               <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.update'] : (isSuperAdmin || user.permissions['scoring.rules'])}}" bindtap="editRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
               <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.delete'] : (isSuperAdmin || user.permissions['scoring.rules.delete'])}}" bindtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
             </view>
@@ -644,6 +649,7 @@
         <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}"
           class="inner-scroll large-scroll"
           scroll-y
+          bindscrolltolower="loadMoreOverviewRows"
         >
           <view class="card-loading-overlay" wx:if="{{loadingMap.results}}">
             <app-loading compact="{{true}}" />
@@ -651,18 +657,14 @@
           <block wx:else>
             <!-- Card-based layout with staggered entrance animations (matches user-side style) -->
             <view class="ranked-list" wx:if="{{scoreResultsView.overviewRows.length}}">
-              <view class="rank-card rank-card-{{index === 0 ? 'gold' : (index === 1 ? 'silver' : (index === 2 ? 'bronze' : 'normal'))}} ui-motion-card"
-                wx:for="{{scoreResultsView.overviewRows}}" wx:key="id"
-                style="animation-delay: {{0.04 * index}}s;"
+              <view class="rank-card rank-card-{{item.rankTone}}"
+                wx:for="{{scoreResultsView.overviewVisibleRows}}" wx:key="id"
                 data-target-id="{{item.targetId || item.id}}"
                 bindtap="openTargetScoreRecords" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
 
                 <!-- Rank badge -->
-                <view class="rank-badge rank-badge-{{index === 0 ? 'gold' : (index === 1 ? 'silver' : (index === 2 ? 'bronze' : 'normal'))}}">
-                  <text wx:if="{{index === 0}}">{{localeCopy.rankMedalGold}}</text>
-                  <text wx:elif="{{index === 1}}">{{localeCopy.rankMedalSilver}}</text>
-                  <text wx:elif="{{index === 2}}">{{localeCopy.rankMedalBronze}}</text>
-                  <text wx:else>{{index + 1}}</text>
+                <view class="rank-badge rank-badge-{{item.rankTone}}">
+                  <text>{{item.rankDisplay}}</text>
                 </view>
 
                 <!-- Member info -->
@@ -678,11 +680,12 @@
                     </view>
                     <text class="progress-nums">{{item.progressText}} ({{item.progressPercentText}})</text>
                   </view>
+                  <view class="result-no-score-reason" wx:if="{{!item.hasFinalScore && item.noFinalScoreReason}}">{{item.noFinalScoreReason}}</view>
                 </view>
 
                 <!-- Score display -->
                 <view class="score-display">
-                  <view class="score-value">{{item.finalScoreDisplay}}</view>
+                  <view class="score-value {{item.hasFinalScore ? '' : 'score-value-empty'}}">{{item.finalScoreDisplay}}</view>
                   <view class="score-label">{{localeCopy.copy_7dce1d98a1}}</view>
                 </view>
               </view>
@@ -3156,7 +3159,7 @@
             <view class="result-col result-col-target-detail ui-data-cell">{{localeCopy.copy_4727505bbd}}</view>
             <view class="result-col result-col-popup-status ui-data-cell">{{localeCopy.copy_8aee737e64}}</view>
           </view>
-          <view class="result-table-row {{item.status === 'submitted' ? 'result-table-row-clickable' : ''}} ui-motion-chip ui-data-row" wx:for="{{scorerTargetPopupRows}}" wx:key="targetId" data-record-id="{{item.recordId}}" catchtap="openScorerTargetRecordDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+          <view class="result-table-row {{item.status === 'submitted' || item.status === 'inactive' ? 'result-table-row-clickable' : ''}} ui-motion-chip ui-data-row" wx:for="{{scorerTargetPopupRows}}" wx:key="targetId" data-record-id="{{item.recordId}}" catchtap="openScorerTargetRecordDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
             <view class="result-col result-col-target-name ui-data-cell ui-data-cell--primary">
               <text class="ui-data-cell-label">{{localeCopy.copy_00ed459adb}}</text>
               <view class="ui-data-cell-content"><view class="result-name">{{item.targetName}}</view></view>

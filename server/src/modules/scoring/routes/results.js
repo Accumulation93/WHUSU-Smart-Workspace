@@ -21,6 +21,7 @@ const rateRuleClauseModel = require('../models/rateRuleClause');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const scoreRecordModel = require('../models/scoreRecord');
 const scoreAnswerModel = require('../models/scoreAnswer');
+const activityUnknownRatioPolicyModel = require('../models/activityUnknownRatioPolicy');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const sharedCache = require('../utils/sharedCache');
 const { buildWorkbookBuffer } = require('../../../utils/excelFile');
@@ -30,9 +31,11 @@ const natureCondition = require('../utils/natureCondition');
 const { authorizedResultRead } = require('../services/authorizedResultRead');
 const {
   validateCalculationSnapshot,
+  validateCalculationAnswers,
   getHistoricalSnapshotFailure,
   computeActivityScoreMap,
-  listScoreCalculationGroups
+  listScoreCalculationGroups,
+  buildUnknownRatioSummaryForTargets
 } = require('../utils/scoreCalc');
 const {
   QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
@@ -41,6 +44,7 @@ const {
 const scoreOptionsTool = require('../utils/scoringScoreOptions');
 
 const DEFAULT_WORK_GROUP = '';
+const RESULT_OVERVIEW_SCHEMA_VERSION = 6;
 const EXPORT_MAX_ROWS = 50000; // Safety cap to prevent OOM from excessive export data
 const RESULT_PAGE_SIZE = 50;
 const RESULT_PAGE_SIZE_MAX = 100;
@@ -123,7 +127,18 @@ function sortResultRows(rows, sortMode, scoreField) {
     return list.sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
   }
   const field = safeString(scoreField) || 'finalScore';
-  return list.sort((a, b) => toNumber(b[field], 0) - toNumber(a[field], 0));
+  return list.sort((a, b) => {
+    if (field === 'finalScore') {
+      const aHasScore = a.hasFinalScore !== false
+        && a.finalScore !== null && a.finalScore !== undefined
+        && Number.isFinite(Number(a.finalScore));
+      const bHasScore = b.hasFinalScore !== false
+        && b.finalScore !== null && b.finalScore !== undefined
+        && Number.isFinite(Number(b.finalScore));
+      if (aHasScore !== bHasScore) return aHasScore ? -1 : 1;
+    }
+    return toNumber(b[field], 0) - toNumber(a[field], 0) || byName(a, b);
+  });
 }
 
 // 统一分页：筛选与排序先做，之后才切页；响应字节按页控制，不再整表估重。
@@ -382,11 +397,24 @@ function mergeHistoricalTargets(currentMembers, targetSnapshots) {
   return Array.from(merged.values());
 }
 
+function parseStoredList(value) {
+  if (Array.isArray(value)) return value.slice();
+  if (!value || typeof value !== 'string') return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
 function normalizeRuleClause(rawClause, orgLookups) {
   const targetIdentityId = safeString(rawClause.target_identity_id);
   return {
     scopeType: safeString(rawClause.scope_type),
     natureIds: natureCondition.normalize(rawClause.nature_ids),
+    objectIds: parseStoredList(rawClause.object_ids).map(safeString).filter(Boolean),
+    groupNames: parseStoredList(rawClause.group_names).map(safeString).filter(Boolean),
     targetIdentityId,
     targetIdentity: getLookupName(orgLookups.identitiesById, targetIdentityId),
     requireAllComplete: !!rawClause.require_all_complete,
@@ -426,6 +454,8 @@ async function loadRulesWithClauses(activityId, orgLookups) {
     return {
       _id: item.id, _raw: item,
       scorerKey: item.scorer_key,
+      scorerSelection: safeString(item.scorer_selection) || 'conditions',
+      scorerAssignmentIds: parseStoredList(item.scorer_assignment_ids).map(safeString).filter(Boolean),
       scorerDepartmentId: item.scorer_department_id,
       scorerIdentityId: item.scorer_identity_id,
       natureIds: natureCondition.normalize(item.nature_ids),
@@ -435,6 +465,12 @@ async function loadRulesWithClauses(activityId, orgLookups) {
       clauses
     };
   });
+}
+
+async function loadActiveRulesForResultCompletion(activityId, orgLookups) {
+  const load = loadRulesWithClauses;
+  return (await load(activityId, orgLookups))
+    .filter(rule => !rule._raw || Number(rule._raw.is_active) !== 0);
 }
 
 // ---------- Matching and scoring helpers ----------
@@ -449,6 +485,7 @@ function matchesTargetIdentity(target, clause) {
   return safeString(target.identityId) && safeString(target.identityId) === safeString(clause.targetIdentityId);
 }
 function matchesClauseTarget(target, scorer, clause) {
+  if (scoringTargets.isObject(target)) return scoringTargets.matchesObjectClause(clause, target);
   if (!natureCondition.matches(clause.natureIds, target)) return false;
   const st = safeString(clause.scopeType);
   if (st === 'same_department_identity') return sameDepartment(target, scorer) && matchesTargetIdentity(target, clause);
@@ -462,6 +499,15 @@ function matchesClauseTarget(target, scorer, clause) {
 
 function getMemberRuleKey(member) {
   return makeOrgRuleKey(member.departmentId, member.identityId);
+}
+
+function matchesRuleScorer(rule, member) {
+  if (!rule || !member || scoringTargets.isObject(member)) return false;
+  if (rule.scorerSelection === 'assignments') {
+    return rule.scorerAssignmentIds.includes(safeString(member.assignmentId || member.id));
+  }
+  return getMemberRuleKey(member) === makeOrgRuleKey(rule.scorerDepartmentId, rule.scorerIdentityId)
+    && natureCondition.matches(rule.natureIds, member);
 }
 
 function createScorerKeyResolver(members) {
@@ -480,66 +526,79 @@ function createScorerKeyResolver(members) {
   };
 }
 
-function buildTaskData(members, rules, records) {
+function buildTaskData(scorerMembers, rules, records, options = {}) {
+  const members = Array.isArray(scorerMembers) ? scorerMembers : [];
+  const targetMembers = Array.isArray(options.targetMembers) ? options.targetMembers : members;
+  const requestedScorerKey = safeString(options.scorerKey);
+  const requestedTargetId = safeString(options.targetId);
   const resolveScorerKey = createScorerKeyResolver(members);
-  const membersByRuleKey = new Map();
-  members.forEach((member) => {
-    const key = getMemberRuleKey(member);
-    if (!membersByRuleKey.has(key)) membersByRuleKey.set(key, []);
-    membersByRuleKey.get(key).push(member);
-  });
 
-  // Pre-index members by identity, department, and dept+workGroup for O(1) subset lookup
+  // 只为被评分对象建立范围索引。评分人、被评分对象在对象活动中是两套目录，
+  // 不能继续假设 members 同时承担两种身份。
   const membersByIdentity = new Map();
   const membersByDept = new Map();
   const membersByDeptWG = new Map();
-  members.forEach((m) => {
-    const identId = safeString(m.identityId);
-    const deptId = safeString(m.departmentId);
-    const wgKey = deptId + '::' + safeString(m.workGroupId);
-
+  const targetById = new Map();
+  targetMembers.forEach((target) => {
+    const targetId = safeString(target.id);
+    if (targetId) targetById.set(targetId, target);
+    if (scoringTargets.isObject(target)) return;
+    const identId = safeString(target.identityId);
+    const deptId = safeString(target.departmentId);
+    const wgKey = deptId + '::' + safeString(target.workGroupId);
     if (!membersByIdentity.has(identId)) membersByIdentity.set(identId, []);
-    membersByIdentity.get(identId).push(m);
-
+    membersByIdentity.get(identId).push(target);
     if (!membersByDept.has(deptId)) membersByDept.set(deptId, []);
-    membersByDept.get(deptId).push(m);
-
+    membersByDept.get(deptId).push(target);
     if (!membersByDeptWG.has(wgKey)) membersByDeptWG.set(wgKey, []);
-    membersByDeptWG.get(wgKey).push(m);
+    membersByDeptWG.get(wgKey).push(target);
   });
 
   const expectedPairs = new Map();
   const scorerTaskMap = new Map();
 
   rules.forEach((rule) => {
-    const ruleKey = makeOrgRuleKey(rule.scorerDepartmentId, rule.scorerIdentityId);
-    const scorers = (membersByRuleKey.get(ruleKey) || []).filter(member => natureCondition.matches(rule.natureIds, member));
+    const scorers = members.filter((member) =>
+      matchesRuleScorer(rule, member)
+      && (!requestedScorerKey || getScorerUniqueKey(member) === requestedScorerKey)
+    );
+    if (!scorers.length) return;
     rule.clauses.forEach((clause, clauseIndex) => {
       if (!clause.templateConfigs.length) return;
       const scopeType = safeString(clause.scopeType);
       scorers.forEach((scorer) => {
         const scorerKey = getScorerUniqueKey(scorer);
-        // Resolve target candidates based on scope type (equivalent to matchesClauseTarget)
         let candidates;
-        if (scopeType === 'same_department_identity') {
+        if (requestedTargetId) {
+          const target = targetById.get(requestedTargetId);
+          candidates = target ? [target] : [];
+        } else if (targetMembers.length && targetMembers.every(scoringTargets.isObject)) {
+          candidates = targetMembers;
+        } else if (scopeType === 'same_department_identity') {
           candidates = (membersByDept.get(safeString(scorer.departmentId)) || [])
-            .filter((t) => safeString(t.identityId) === safeString(clause.targetIdentityId));
+            .filter((target) => safeString(target.identityId) === safeString(clause.targetIdentityId));
         } else if (scopeType === 'same_department_all') {
           candidates = membersByDept.get(safeString(scorer.departmentId)) || [];
         } else if (scopeType === 'same_work_group_identity') {
+          if (!safeString(scorer.workGroupId)) return;
           candidates = (membersByDeptWG.get(safeString(scorer.departmentId) + '::' + safeString(scorer.workGroupId)) || [])
-            .filter((t) => safeString(t.identityId) === safeString(clause.targetIdentityId));
+            .filter((target) => safeString(target.identityId) === safeString(clause.targetIdentityId));
         } else if (scopeType === 'same_work_group_all') {
+          if (!safeString(scorer.workGroupId)) return;
           candidates = membersByDeptWG.get(safeString(scorer.departmentId) + '::' + safeString(scorer.workGroupId)) || [];
         } else if (scopeType === 'identity_only') {
           candidates = membersByIdentity.get(safeString(clause.targetIdentityId)) || [];
+        } else if (scopeType === 'all_people') {
+          candidates = targetMembers;
         } else {
-          candidates = members; // 'all_people' or unknown
+          candidates = [];
         }
 
         candidates.forEach((target) => {
-          if (!natureCondition.matches(clause.natureIds, target)) return;
-          if (!rule.allowSelfAssessment && participantService.isSameNaturalPerson(scorer, target)) return;
+          if (requestedTargetId && safeString(target.id) !== requestedTargetId) return;
+          if (!matchesClauseTarget(target, scorer, clause)) return;
+          if (!rule.allowSelfAssessment && !scoringTargets.isObject(target)
+            && participantService.isSameNaturalPerson(scorer, target)) return;
           const taskKey = `${safeString(rule._id)}::${clauseIndex}::${scorerKey}::${target.id}`;
           expectedPairs.set(taskKey, {
             taskKey, pairKey: `${scorerKey}::${target.id}`,
@@ -554,8 +613,10 @@ function buildTaskData(members, rules, records) {
             scorerDepartment: scorer.department, scorerIdentity: scorer.identity,
             scorerWorkGroup: scorer.workGroup || DEFAULT_WORK_GROUP,
             targetId: target.id, targetName: target.name,
-      targetKind: target.targetKind || 'person', targetObjectId: target.objectId || null,
-      targetGroupName: target.groupName, targetDescription: target.description, targetSourceType: target.sourceType, targetSourceId: target.sourceId, targetStudentId: target.studentId,
+            targetKind: target.targetKind || 'person', targetObjectId: target.objectId || null,
+            targetGroupName: target.groupName, targetDescription: target.description,
+            targetSourceType: target.sourceType, targetSourceId: target.sourceId,
+            targetStudentId: target.studentId,
             targetDepartment: target.department, targetIdentity: target.identity,
             targetWorkGroup: target.workGroup || DEFAULT_WORK_GROUP,
             templateConfigs: clause.templateConfigs
@@ -576,10 +637,12 @@ function buildTaskData(members, rules, records) {
         workGroupId: task.scorerWorkGroupId,
         department: task.scorerDepartment, identity: task.scorerIdentity,
         workGroup: task.scorerWorkGroup,
-        expectedTaskKeys: new Set(), submittedTaskKeys: new Set()
+        expectedTaskKeys: new Set(), submittedTaskKeys: new Set(),
+        expectedPairKeys: new Set(), submittedPairKeys: new Set()
       });
     }
     scorerTaskMap.get(task.scorerKey).expectedTaskKeys.add(task.taskKey);
+    scorerTaskMap.get(task.scorerKey).expectedPairKeys.add(task.pairKey);
   });
 
   const pairRecordsMap = new Map();
@@ -597,7 +660,10 @@ function buildTaskData(members, rules, records) {
     const hasRecord = taskRecords.some((r) => safeString(r.ruleId) === task.ruleId);
     if (!hasRecord) return;
     const scorerStat = scorerTaskMap.get(task.scorerKey);
-    if (scorerStat) scorerStat.submittedTaskKeys.add(task.taskKey);
+    if (scorerStat) {
+      scorerStat.submittedTaskKeys.add(task.taskKey);
+      scorerStat.submittedPairKeys.add(task.pairKey);
+    }
   });
 
   // Calculate invalidScorerClauseKeys for requireAllComplete clauses
@@ -624,264 +690,78 @@ function buildTaskData(members, rules, records) {
     departmentId: item.departmentId, identityId: item.identityId, workGroupId: item.workGroupId,
     department: item.department,
     identity: item.identity, workGroup: item.workGroup,
-    expectedCount: item.expectedTaskKeys.size, submittedCount: item.submittedTaskKeys.size,
-    pendingCount: Math.max(item.expectedTaskKeys.size - item.submittedTaskKeys.size, 0),
-    completionRate: item.expectedTaskKeys.size ? Number(((item.submittedTaskKeys.size / item.expectedTaskKeys.size) * 100).toFixed(2)) : 0
+    expectedCount: item.expectedPairKeys.size, submittedCount: item.submittedPairKeys.size,
+    pendingCount: Math.max(item.expectedPairKeys.size - item.submittedPairKeys.size, 0),
+    completionRate: item.expectedPairKeys.size ? Number(((item.submittedPairKeys.size / item.expectedPairKeys.size) * 100).toFixed(2)) : 0
   })).sort((a, b) => {
     if (a.pendingCount !== b.pendingCount) return b.pendingCount - a.pendingCount;
     return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
   });
 
-  return { scorerTaskRows, expectedPairs: Array.from(expectedPairs.values()), invalidScorerClauseKeys };
+  const submittedPairs = new Set();
+  scorerTaskMap.forEach((item) => item.submittedPairKeys.forEach((key) => submittedPairs.add(key)));
+  return {
+    scorerTaskRows,
+    expectedPairs: Array.from(expectedPairs.values()),
+    invalidScorerClauseKeys,
+    submittedPairs
+  };
 }
 
-// ── Lightweight scorer completion data using arithmetic counting ──
-// Replaces buildTaskData for the 'completion' dataType.
-// Uses the same arithmetic approach as computeValidScoreMap's includeCounts
-// section: O(targets + scorers) per clause instead of O(scorers × targets).
-function computeScorerCompletionData(members, rules, records) {
-  const resolveScorerKey = createScorerKeyResolver(members);
-
-  // Pre-index members by rule key for scorer lookup
-  const membersByRuleKey = new Map();
-  members.forEach(function (m) {
-    let key = getMemberRuleKey(m);
-    if (!membersByRuleKey.has(key)) membersByRuleKey.set(key, []);
-    membersByRuleKey.get(key).push(safeString(m.id));
+function summarizeScorerCompletionTaskData(taskData) {
+  const expectedByCount = new Map();
+  const scorerExpectedCount = new Map();
+  const submittedByTarget = new Map();
+  const countedExpectedPairs = new Set();
+  taskData.expectedPairs.forEach((task) => {
+    if (!countedExpectedPairs.has(task.pairKey)) {
+      countedExpectedPairs.add(task.pairKey);
+      expectedByCount.set(task.targetId, (expectedByCount.get(task.targetId) || 0) + 1);
+    }
   });
-
-  // Pre-index members by department, identity, and dept+workGroup
-  let membersByDept = new Map();
-  let membersByIdentity = new Map();
-  let hrByDeptWGMap = new Map();
-  members.forEach(function (m) {
-    let did = safeString(m.departmentId);
-    let iid = safeString(m.identityId);
-    let wid = safeString(m.workGroupId);
-
-    if (!membersByDept.has(did)) membersByDept.set(did, []);
-    membersByDept.get(did).push(safeString(m.id));
-
-    if (!membersByIdentity.has(iid)) membersByIdentity.set(iid, []);
-    membersByIdentity.get(iid).push(safeString(m.id));
-
-    // For WG scopes: dept → wgId → [memberIds]
-    if (!hrByDeptWGMap.has(did)) hrByDeptWGMap.set(did, new Map());
-    let inner = hrByDeptWGMap.get(did);
-    if (!inner.has(wid)) inner.set(wid, []);
-    inner.get(wid).push(safeString(m.id));
+  taskData.scorerTaskRows.forEach((row) => {
+    scorerExpectedCount.set(row.scorerKey, row.expectedCount);
   });
+  taskData.submittedPairs.forEach((pairKey) => {
+    const index = pairKey.indexOf('::');
+    if (index < 1) return;
+    const scorerKey = pairKey.slice(0, index);
+    const targetId = pairKey.slice(index + 2);
+    if (!submittedByTarget.has(targetId)) submittedByTarget.set(targetId, new Set());
+    submittedByTarget.get(targetId).add(scorerKey);
+  });
+  return {
+    scorerTaskRows: taskData.scorerTaskRows,
+    expectedByCount,
+    submittedByTarget,
+    scorerExpectedCount,
+    expectedPairs: taskData.expectedPairs,
+    invalidScorerClauseKeys: taskData.invalidScorerClauseKeys
+  };
+}
 
-  // memberId → member for fast lookup
-  let memberById = new Map(members.map(function (m) { return [safeString(m.id), m]; }));
-
-  // ── Arithmetic expected counts (same algorithm as computeValidScoreMap) ──
-  let scorerExpectedCount = new Map(); // scorerKey → number
-  let expectedByCount = new Map();     // targetId → number
-
-  rules.forEach(function (rule) {
-    let ruleKey = makeOrgRuleKey(rule.scorerDepartmentId, rule.scorerIdentityId);
-    let scorerIds = membersByRuleKey.get(ruleKey) || [];
-    if (!scorerIds.length) return;
-    let allowSelf = rule.allowSelfAssessment;
-
-    rule.clauses.forEach(function (clause) {
-      if (!clause.templateConfigs.length) return;
-      let st = safeString(clause.scopeType);
-      let targetIdentityId = safeString(clause.targetIdentityId);
-
-      // ── Work-group scopes: per-WG arithmetic ──
-      if (st === 'same_work_group_identity' || st === 'same_work_group_all') {
-        let wgInner = hrByDeptWGMap.get(safeString(rule.scorerDepartmentId));
-        if (!wgInner) return;
-        wgInner.forEach(function (wgMemberIds, wgId) {
-          let wgScorerIds = [];
-          scorerIds.forEach(function (sid) {
-            let m = memberById.get(sid);
-            if (m && safeString(m.workGroupId) === wgId) wgScorerIds.push(sid);
-          });
-          if (!wgScorerIds.length) return;
-
-          let wgTargetIds = wgMemberIds;
-          if (st === 'same_work_group_identity' && targetIdentityId) {
-            wgTargetIds = wgTargetIds.filter(function (tid) {
-              let m = memberById.get(tid);
-              return m && safeString(m.identityId) === targetIdentityId;
-            });
-          }
-          if (!wgTargetIds.length) return;
-
-          let scorerN = wgScorerIds.length;
-          let targetN = wgTargetIds.length;
-
-          wgTargetIds.forEach(function (tid) {
-            let cnt = scorerN;
-            if (!allowSelf) {
-              const target = memberById.get(tid);
-              cnt -= wgScorerIds.filter((sid) =>
-                participantService.isSameNaturalPerson(memberById.get(sid), target)
-              ).length;
-            }
-            expectedByCount.set(tid, (expectedByCount.get(tid) || 0) + cnt);
-          });
-          wgScorerIds.forEach(function (sid) {
-            let cnt = targetN;
-            if (!allowSelf) {
-              const scorer = memberById.get(sid);
-              cnt -= wgTargetIds.filter((tid) =>
-                participantService.isSameNaturalPerson(scorer, memberById.get(tid))
-              ).length;
-            }
-            scorerExpectedCount.set(sid, (scorerExpectedCount.get(sid) || 0) + cnt);
-          });
-        });
-        return;
-      }
-
-      // ── Non-work-group scopes: O(targets + scorers) ──
-      let targetIds;
-      if (st === 'all_people') {
-        targetIds = members.map(function (m) { return safeString(m.id); });
-      } else if (st === 'identity_only') {
-        targetIds = membersByIdentity.get(targetIdentityId) || [];
-      } else if (st === 'same_department_identity') {
-        targetIds = membersByDept.get(safeString(rule.scorerDepartmentId)) || [];
-        if (targetIdentityId) {
-          targetIds = targetIds.filter(function (tid) {
-            let m = memberById.get(tid);
-            return m && safeString(m.identityId) === targetIdentityId;
-          });
-        }
-      } else if (st === 'same_department_all') {
-        targetIds = membersByDept.get(safeString(rule.scorerDepartmentId)) || [];
-      } else {
-        return;
-      }
-
-      // Global targetIdentityId filter for scopes that don't pre-filter
-      if (targetIdentityId && (st === 'all_people' || st === 'same_department_all')) {
-        targetIds = targetIds.filter(function (tid) {
-          let m = memberById.get(tid);
-          return m && safeString(m.identityId) === targetIdentityId;
-        });
-      }
-
-      if (!targetIds.length) return;
-
-      let scorerN = scorerIds.length;
-      let targetN = targetIds.length;
-
-      // O(targets): per-target count = N_scorers (minus self)
-      targetIds.forEach(function (tid) {
-        let cnt = scorerN;
-        if (!allowSelf) {
-          const target = memberById.get(tid);
-          cnt -= scorerIds.filter((sid) =>
-            participantService.isSameNaturalPerson(memberById.get(sid), target)
-          ).length;
-        }
-        expectedByCount.set(tid, (expectedByCount.get(tid) || 0) + cnt);
-      });
-
-      // O(scorers): per-scorer count = N_targets (minus self)
-      scorerIds.forEach(function (sid) {
-        let cnt = targetN;
-        if (!allowSelf) {
-          const scorer = memberById.get(sid);
-          cnt -= targetIds.filter((tid) =>
-            participantService.isSameNaturalPerson(scorer, memberById.get(tid))
-          ).length;
-        }
-        scorerExpectedCount.set(sid, (scorerExpectedCount.get(sid) || 0) + cnt);
-      });
+function buildExpectedTemplateWeightsFromTasks(taskData, targetMembers, currentTemplateWeights) {
+  const expectedByTarget = new Map();
+  (targetMembers || []).forEach((target) => {
+    const targetId = safeString(target && target.id);
+    if (targetId) expectedByTarget.set(targetId, new Map());
+  });
+  ((taskData && taskData.expectedPairs) || []).forEach((task) => {
+    const targetId = safeString(task.targetId);
+    if (!targetId) return;
+    if (!expectedByTarget.has(targetId)) expectedByTarget.set(targetId, new Map());
+    const expected = expectedByTarget.get(targetId);
+    (task.templateConfigs || []).forEach((config) => {
+      const templateId = safeString(config.templateId);
+      if (!templateId) return;
+      const key = safeString(task.ruleId) + '::' + templateId;
+      const currentWeight = currentTemplateWeights instanceof Map
+        ? currentTemplateWeights.get(key)
+        : undefined;
+      expected.set(key, currentWeight === undefined ? Number(config.weight) : Number(currentWeight));
     });
   });
-
-  // ── Count submitted from records (unique scorer→target pairs) ──
-  let submittedByScorer = new Map();
-  let submittedByTarget = new Map();
-
-  records.forEach(function (record) {
-    let sk = resolveScorerKey(record);
-    let tid = safeString(record.targetId);
-    if (!sk || !tid) return;
-
-    if (!submittedByScorer.has(sk)) submittedByScorer.set(sk, new Set());
-    submittedByScorer.get(sk).add(tid);
-
-    if (!submittedByTarget.has(tid)) submittedByTarget.set(tid, new Set());
-    submittedByTarget.get(tid).add(sk);
-  });
-
-  // ── Build scorer task rows (O(M): direct member→row mapping, no .find()) ──
-  let scorerTaskRows = members.map(function (member) {
-    let sk = getScorerUniqueKey(member);
-    let exp = scorerExpectedCount.get(sk) || 0;
-    let subSet = submittedByScorer.get(sk) || new Set();
-    let sub = subSet.size;
-    return {
-      scorerKey: sk,
-      scorerId: member.id,
-      scorerName: member.name,
-      scorerStudentId: member.studentId,
-      personId: member.personId,
-      assignmentId: member.assignmentId,
-      assignmentKind: member.assignmentKind,
-      departmentId: member.departmentId,
-      identityId: member.identityId,
-      workGroupId: member.workGroupId,
-      department: member.department,
-      identity: member.identity,
-      workGroup: member.workGroup || DEFAULT_WORK_GROUP,
-      expectedCount: exp,
-      submittedCount: sub,
-      pendingCount: Math.max(exp - sub, 0),
-      completionRate: exp ? Number(((sub / exp) * 100).toFixed(2)) : 0
-    };
-  }).sort(function (a, b) {
-    if (a.pendingCount !== b.pendingCount) return b.pendingCount - a.pendingCount;
-    return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
-  });
-
-  return { scorerTaskRows, expectedByCount, submittedByTarget, scorerExpectedCount };
-}
-
-function findExpectedPairTask(record, scorerKey, expectedPairs) {
-  const ruleId = safeString(record.ruleId);
-  const targetId = safeString(record.targetId);
-  const aliases = [scorerKey, record.scorerId].map((v) => safeString(v)).filter(Boolean);
-  const taskAliases = (task) => [task.scorerKey, task.scorerId].map((v) => safeString(v)).filter(Boolean);
-  return (expectedPairs || []).find((item) =>
-    safeString(item.targetId) === targetId &&
-    safeString(item.ruleId) === ruleId &&
-    taskAliases(item).some((alias) => aliases.includes(alias))
-  ) || null;
-}
-
-function findCurrentTemplateConfig(rule, clauseIndex, templateId, fallback) {
-  const clauses = Array.isArray(rule.clauses) ? rule.clauses : [];
-  const normalizedTid = safeString(templateId);
-  const clause = clauses[toNumber(clauseIndex, 0)] || {};
-  const direct = (Array.isArray(clause.templateConfigs) ? clause.templateConfigs : [])
-    .find((item) => safeString(item.templateId) === normalizedTid);
-  if (direct) return direct;
-  for (const item of clauses) {
-    const cfg = (Array.isArray(item.templateConfigs) ? item.templateConfigs : [])
-      .find((c) => safeString(c.templateId) === normalizedTid);
-    if (cfg) return cfg;
-  }
-  return fallback || {};
-}
-
-function getCurrentTemplateWeight(rule, clauseIndex, templateId, fallback) {
-  const cfg = findCurrentTemplateConfig(rule, clauseIndex, templateId, fallback);
-  const weight = toNumber(cfg.weight, NaN);
-  // If weight from current config is valid, use it; otherwise fall back to the item's own weight
-  if (Number.isFinite(weight) && weight > 0) return weight;
-  const fallbackWeight = toNumber(fallback && fallback.weight, NaN);
-  if (Number.isFinite(fallbackWeight) && fallbackWeight > 0) return fallbackWeight;
-  // Default to 1 to match DB DEFAULT and public results behavior
-  return 1;
+  return expectedByTarget;
 }
 
 /**
@@ -890,8 +770,9 @@ function getCurrentTemplateWeight(rule, clauseIndex, templateId, fallback) {
  * 这里曾经用“游标 + 零基偏移”的方式累加，和历史答案的实际题号对不上，
  * 导致明细/导出与总分速览出现两套数；不要再改回游标算法。
  */
-function getRecordTemplateScores(record) {
+function getRecordTemplateScores(record, currentTemplateWeights) {
   const snapshot = record.calculationSnapshot || {};
+  const snapshotRuleId = safeString(snapshot.rule && snapshot.rule.id || record.ruleId);
   const answers = Array.isArray(record.answers) ? record.answers : [];
   const answerByIndex = new Map();
   answers.forEach((item, index) => {
@@ -904,10 +785,15 @@ function getRecordTemplateScores(record) {
   const snapshotVersion = Number(snapshot.version);
   const weightedQuestions = snapshotVersion >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
   return (Array.isArray(snapshot.templates) ? snapshot.templates : [])
-    .map((template) => ({
-      templateId: safeString(template.templateId),
+    .map((template) => {
+      const templateId = safeString(template.templateId);
+      const currentWeight = currentTemplateWeights instanceof Map && templateId
+        ? currentTemplateWeights.get(snapshotRuleId + '::' + templateId)
+        : undefined;
+      return {
+      templateId,
       templateName: safeString(template.templateName),
-      weight: toNumber(template.weight, 0),
+      weight: currentWeight === undefined ? toNumber(template.weight, 0) : Number(currentWeight),
       sortOrder: toNumber(template.sortOrder, 0),
       calculationMethod: safeString(template.calculationMethod) || 'weighted_average',
       trimHighCount: Number(template.trimHighCount || 0),
@@ -924,7 +810,8 @@ function getRecordTemplateScores(record) {
         : (Array.isArray(template.unknownRatioRules) ? template.unknownRatioRules : []),
       questionCount: Array.isArray(template.questions) ? template.questions.length : 0,
       questions: Array.isArray(template.questions) ? template.questions : []
-    }))
+      };
+    })
     .filter((item) => item.templateId)
     .sort((left, right) => left.sortOrder - right.sortOrder)
     .map((config) => {
@@ -935,12 +822,13 @@ function getRecordTemplateScores(record) {
         const raw = question.globalQuestionIndex != null ? question.globalQuestionIndex : question.questionIndex;
         const answer = answerByIndex.get(String(raw)) || { score: 0, isUnknown: false };
         const allowUnknown = weightedQuestions && question.allowUnknown === true;
+        const questionWeight = weightedQuestions ? toNumber(question.weight, 1) : 1;
         if (allowUnknown) unknownEligibleCount += 1;
-        if (weightedQuestions && answer.isUnknown) {
-          if (allowUnknown) unknownCount += 1;
+        if (allowUnknown && answer.isUnknown) {
+          unknownCount += 1;
           return;
         }
-        score += answer.score * (weightedQuestions ? toNumber(question.weight, 1) : 1);
+        score += answer.score * questionWeight;
       });
       return Object.assign({}, config, {
         score: roundScore(score),
@@ -953,7 +841,7 @@ function getRecordTemplateScores(record) {
     });
 }
 
-function buildUnknownRatioSummary(records) {
+function buildUnknownRatioSummary(records, activityPolicy) {
   const templates = new Map();
   const categories = new Map();
   const policies = new Map();
@@ -1016,14 +904,28 @@ function buildUnknownRatioSummary(records) {
       category.unknownCount += Number(template.unknownCount || 0);
       category.unknownEligibleCount += Number(template.unknownEligibleCount || 0);
     }
-    for (const policy of snapshot.rule && Array.isArray(snapshot.rule.unknownRatioPolicies)
-      ? snapshot.rule.unknownRatioPolicies : []) {
-      const policyKey = safeString(policy.policyId) + '::' + safeString(policy.scopeType)
-        + '::' + safeString(policy.clauseId);
-      if (!policies.has(policyKey)) {
-        policies.set(policyKey, {
-          policyId: safeString(policy.policyId),
-          scopeType: safeString(policy.scopeType),
+    const snapshotPolicies = snapshot.rule && Array.isArray(snapshot.rule.unknownRatioPolicies)
+      ? snapshot.rule.unknownRatioPolicies : [];
+    const effectivePolicies = snapshotPolicies
+      .filter(policy => safeString(policy && policy.scopeType) !== 'scorer_activity_total');
+    if (activityPolicy) {
+      effectivePolicies.push({
+        policyId: safeString(activityPolicy.id),
+        scopeType: 'scorer_activity_total',
+        clauseId: '',
+        templateIds: [],
+        maxPercent: Number(activityPolicy.maxPercent)
+      });
+    }
+    for (const policy of effectivePolicies) {
+      const policyId = safeString(policy.policyId);
+      const scopeType = safeString(policy.scopeType);
+      const isScorerScoped = ['scorer_total', 'scorer_activity_total'].includes(scopeType);
+      const scorerId = safeString(snapshot.scorer.participantId);
+      if (!policies.has(policyId)) {
+        policies.set(policyId, {
+          policyId,
+          scopeType,
           clauseId: safeString(policy.clauseId),
           templateIds: Array.isArray(policy.templateIds) ? policy.templateIds : [],
           maxPercent: Number(policy.maxPercent),
@@ -1031,22 +933,30 @@ function buildUnknownRatioSummary(records) {
           unknownCount: 0,
           unknownEligibleCount: 0,
           recordCount: 0,
-          recordsAboveLimit: 0
+          recordsAboveLimit: 0,
+          scorerStats: new Map()
         });
       }
-      const summary = policies.get(policyKey);
-      const selected = new Set(policy.templateIds || []);
+      const summary = policies.get(policyId);
+      const selected = scopeType === 'scorer_activity_total'
+        ? null
+        : new Set(policy.templateIds || []);
       let recordUnknown = 0;
       let recordEligible = 0;
       for (const template of recordTemplates) {
-        if (!selected.has(safeString(template.templateId))) continue;
+        if (selected && !selected.has(safeString(template.templateId))) continue;
         recordUnknown += Number(template.unknownCount || 0);
         recordEligible += Number(template.unknownEligibleCount || 0);
       }
       summary.unknownCount += recordUnknown;
       summary.unknownEligibleCount += recordEligible;
       summary.recordCount += 1;
-      if (recordEligible && recordUnknown / recordEligible * 100 > summary.maxPercent + 1e-8) {
+      if (isScorerScoped) {
+        const scorer = summary.scorerStats.get(scorerId) || { unknownCount: 0, unknownEligibleCount: 0 };
+        scorer.unknownCount += recordUnknown;
+        scorer.unknownEligibleCount += recordEligible;
+        summary.scorerStats.set(scorerId, scorer);
+      } else if (recordEligible && recordUnknown / recordEligible * 100 > summary.maxPercent + 1e-8) {
         summary.recordsAboveLimit += 1;
       }
     }
@@ -1056,13 +966,26 @@ function buildUnknownRatioSummary(records) {
     ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
     : 0;
   return {
-    policies: [...policies.values()].map(item => ({
-      ...item,
-      unknownPercent: ratio(item),
-      exceeded: item.scopeType === 'scorer_total'
-        && item.unknownEligibleCount
-        && ratio(item) > item.maxPercent + 1e-8
-    })),
+    policies: [...policies.values()].map(item => {
+      const scorerStats = [...item.scorerStats.values()];
+      const violatingScorerCount = ['scorer_total', 'scorer_activity_total'].includes(item.scopeType)
+        ? scorerStats.filter(stats => stats.unknownEligibleCount
+          && stats.unknownCount / stats.unknownEligibleCount * 100 > item.maxPercent + 1e-8).length
+        : 0;
+      const publicItem = { ...item };
+      delete publicItem.scorerStats;
+      return {
+        ...publicItem,
+        scorerCount: scorerStats.length,
+        violatingScorerCount,
+        exceeded: ['scorer_total', 'scorer_activity_total'].includes(item.scopeType)
+          ? violatingScorerCount > 0
+          : ['all_scorers', 'scorer_category'].includes(item.scopeType)
+            && item.unknownEligibleCount
+            && ratio(item) > item.maxPercent + 1e-8,
+        unknownPercent: ratio(item)
+      };
+    }),
     templates: [...templates.values()].map(item => ({
       ...item,
       unknownPercent: ratio(item),
@@ -1095,6 +1018,68 @@ function addSnapshotDiagnostic(diagnostics, recordId, reason) {
   if (diagnostics.records.length < 50) diagnostics.records.push({ recordId: safeString(recordId), reason });
 }
 
+async function isRecordExcludedByRequireAll(record, activityId) {
+  const snapshot = record && record.calculationSnapshot;
+  if (!snapshot || !snapshot.clause || snapshot.clause.requireAllComplete !== true) return false;
+  if (typeof scoreRecordModel.getByScorerSubject !== 'function') return false;
+  const requiredKeys = new Set((snapshot.clause.requiredTargets || [])
+    .map(target => safeString(target && target.subjectKey))
+    .filter(Boolean));
+  if (!requiredKeys.size) return false;
+  const policySignature = safeString(snapshot.calculationPolicySignature);
+  const scorerSubjectKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey);
+  const rows = await scoreRecordModel.getByScorerSubject(scorerSubjectKey, activityId);
+  const completedKeys = new Set();
+  for (const row of rows || []) {
+    const checked = validateCalculationSnapshot(row, activityId);
+    if (!checked.ok) continue;
+    if (safeString(checked.snapshot.scorer && checked.snapshot.scorer.subjectKey) !== scorerSubjectKey
+      || safeString(checked.snapshot.calculationPolicySignature) !== policySignature) continue;
+    completedKeys.add(safeString(checked.snapshot.target && checked.snapshot.target.subjectKey));
+  }
+  return [...requiredKeys].some(key => !completedKeys.has(key));
+}
+
+function collectRequireAllExcludedRecordIds(records, relatedRows, activityId) {
+  const requiredByBucket = new Map();
+  (records || []).forEach((record) => {
+    const snapshot = record && record.calculationSnapshot;
+    if (!snapshot || !snapshot.clause || snapshot.clause.requireAllComplete !== true) return;
+    const scorerSubjectKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey);
+    const policySignature = safeString(snapshot.calculationPolicySignature);
+    const bucketKey = scorerSubjectKey + '||' + policySignature;
+    if (!requiredByBucket.has(bucketKey)) {
+      requiredByBucket.set(bucketKey, {
+        required: new Set((snapshot.clause.requiredTargets || [])
+          .map((target) => safeString(target && target.subjectKey)).filter(Boolean)),
+        completed: new Set()
+      });
+    }
+  });
+  (relatedRows || []).forEach((row) => {
+    const validation = validateCalculationSnapshot(row, activityId);
+    if (!validation.ok) return;
+    const snapshot = validation.snapshot;
+    const bucketKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey) + '||'
+      + safeString(snapshot.calculationPolicySignature);
+    const bucket = requiredByBucket.get(bucketKey);
+    if (bucket) bucket.completed.add(safeString(snapshot.target && snapshot.target.subjectKey));
+  });
+  const excluded = new Set();
+  (records || []).forEach((record) => {
+    const snapshot = record && record.calculationSnapshot;
+    if (!snapshot || !snapshot.clause || snapshot.clause.requireAllComplete !== true) return;
+    const bucketKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey) + '||'
+      + safeString(snapshot.calculationPolicySignature);
+    const bucket = requiredByBucket.get(bucketKey);
+    if (!bucket) return;
+    if ([...bucket.required].some((key) => !bucket.completed.has(key))) {
+      excluded.add(safeString(record.id));
+    }
+  });
+  return excluded;
+}
+
 function inspectImmutableRecords(records, activityId, options) {
   const skipAnswerCheck = Boolean(options && options.skipAnswerCheck);
   const diagnostics = {
@@ -1113,21 +1098,11 @@ function inspectImmutableRecords(records, activityId, options) {
     }
     const answers = Array.isArray(record.answers) ? record.answers : [];
     if (!skipAnswerCheck) {
-    const hasZeroBasedAnswer = answers.some((item) => Number(item.questionIndex) === 0);
-    const answerIndexes = new Set(answers.map((item, index) => {
-      const raw = item.questionIndex != null ? Number(item.questionIndex) : index + 1;
-      return hasZeroBasedAnswer ? raw + 1 : raw;
-    }));
-    if (answerIndexes.size !== validation.questionCount) {
-      addSnapshotDiagnostic(diagnostics, record.id, 'answer_count_mismatch');
-      return;
-    }
-    for (let index = 1; index <= validation.questionCount; index += 1) {
-      if (!answerIndexes.has(index)) {
-        addSnapshotDiagnostic(diagnostics, record.id, 'answer_snapshot_mismatch');
+      const answerValidation = validateCalculationAnswers(validation.snapshot, answers, validation.questionCount);
+      if (!answerValidation.ok) {
+        addSnapshotDiagnostic(diagnostics, record.id, answerValidation.reason);
         return;
       }
-    }
     }
     const snapshot = validation.snapshot;
     const scorerContext = snapshot.scorer.context || {};
@@ -1290,19 +1265,6 @@ function buildImmutableTaskData(records) {
   return { completionBuckets, excludedRecordIds, expectedPairs, scorerTaskRows, submittedByTarget };
 }
 
-function findRecordScorerClauseKeyFromPairs(record, scorerKey, expectedPairs) {
-  const ruleId = safeString(record.ruleId);
-  const targetId = safeString(record.targetId);
-  const aliases = [scorerKey, record.scorerId].map((v) => safeString(v)).filter(Boolean);
-  const taskAliases = (task) => [task.scorerKey, task.scorerId].map((v) => safeString(v)).filter(Boolean);
-  const task = (expectedPairs || []).find((item) =>
-    safeString(item.targetId) === targetId &&
-    safeString(item.ruleId) === ruleId &&
-    taskAliases(item).some((alias) => aliases.includes(alias))
-  );
-  return `${ruleId}::${toNumber(task && task.clauseIndex, 0)}::${safeString(task ? task.scorerKey || scorerKey : scorerKey)}`;
-}
-
 async function enrichRecordsWithAnswers(records) {
   if (!records.length) return records.map((r) => ({ ...r, answers: [] }));
   const ids = records.map((r) => r.id);
@@ -1312,7 +1274,7 @@ async function enrichRecordsWithAnswers(records) {
     if (!answersByRecord.has(a.record_id)) answersByRecord.set(a.record_id, []);
     answersByRecord.get(a.record_id).push({
       questionIndex: a.question_index,
-      score: Number(a.score),
+      score: a.score === null || a.score === undefined || a.score === '' ? NaN : Number(a.score),
       isUnknown: a.is_unknown === true || Number(a.is_unknown) === 1,
       templateId: ''
     });
@@ -1448,7 +1410,9 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       const cacheKey = await sharedCache.versionedKey(getOverviewCacheKey(orgId, activityId, dataType, filters), orgId);
       if (nocache) await sharedCache.invalidateKey(cacheKey);
       const cached = access ? null : await getCachedOverview(cacheKey);
-      if (cached && cached.historicalIntegrityVerified === true) {
+      if (cached
+        && cached.historicalIntegrityVerified === true
+        && cached.resultSchemaVersion === RESULT_OVERVIEW_SCHEMA_VERSION) {
         const cachedRows = sortResultRows(cached.overviewRows || [], sortMode, 'finalScore');
         const cachedPage = paginateResultRows(cachedRows, offset, pageSize, { unlimited: !paginationRequested });
         return respondScoringResponse(res, {
@@ -1466,23 +1430,71 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       if (cached) await sharedCache.invalidateKey(cacheKey);
       // Cache miss — compute via unified scoring engine (same as user-side, millisecond-fast)
       const granularity = participantService.normalizeGranularity();
-      const [memRaw, orgLk] = await Promise.all([
+      const [memRaw, orgLk, activityUnknownRatioPolicy] = await Promise.all([
         scoringTargets.listTargets(orgId, scopedActivity),
-        fetchOrgLookups(orgId)
+        fetchOrgLookups(orgId),
+        activityUnknownRatioPolicyModel.getByActivity(orgId, activityId)
       ]);
 
       const mems = memRaw.map((item) => normalizeMember(item, orgLk));
       const actBrief = { id: scopedActivity.id, targetKind: scopedActivity.target_kind || 'person', name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
+      const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLk);
+      const scorerDirectoryRaw = scopedActivity.target_kind === 'object'
+        ? await participantService.listParticipants(orgId, granularity)
+        : memRaw;
+      const scorerDirectory = scopedActivity.target_kind === 'object'
+        ? scorerDirectoryRaw.map((item) => normalizeMember(item, orgLk))
+        : mems;
+      const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(activityId, orgId);
+      const currentTaskData = buildTaskData(scorerDirectory, activeRules, [], {
+        targetMembers: mems
+      });
+      const currentRuleCompletion = summarizeScorerCompletionTaskData(currentTaskData);
+      const expectedTemplateWeightsByTarget = buildExpectedTemplateWeightsFromTasks(
+        currentTaskData,
+        mems,
+        currentTemplateWeights
+      );
 
       const {
         finalScoreMap,
+        acceptedTargetIds,
         submittedByTarget,
-        expectedByCount,
-        scorerExpectedCount,
+        expectedByCount: snapshotExpectedByCount,
+        scorerExpectedCount: snapshotScorerExpectedCount,
         targetSnapshots,
+        calculationGroups,
+        unknownRatioPolicyRows,
         unknownRatioSummary,
         diagnostics
-      } = await computeActivityScoreMap(activityId, orgId, { includeCounts: true, diagnosticRecordIds: access?.diagnosticRecordIds });
+      } = await computeActivityScoreMap(activityId, orgId, {
+        includeCounts: true,
+        diagnosticRecordIds: access?.diagnosticRecordIds,
+        activityUnknownRatioPolicy,
+        currentTemplateWeights,
+        ...(activeRules.length ? { expectedTemplateWeightsByTarget } : {})
+      });
+      let expectedByCount = snapshotExpectedByCount || new Map();
+      let scorerExpectedCount = snapshotScorerExpectedCount || new Map();
+      if (activeRules.length) {
+        // 应评人数来自当前规则，而不是只从已经提交的记录倒推。
+        // 对仍在目录中的人，当前规则优先；旧提交时的宽范围不能继续抬高现行应评数。
+        const currentTargetIds = new Set(mems.map((member) => safeString(member.id)));
+        expectedByCount = new Map(currentRuleCompletion.expectedByCount || []);
+        scorerExpectedCount = new Map(currentRuleCompletion.scorerExpectedCount || []);
+        // 已调离、已失效的历史对象不在当前目录中，它们仍用原提交范围解释，
+        // 不能因为当前规则已经变化就丢掉历史记录。
+        (snapshotExpectedByCount || new Map()).forEach((count, targetId) => {
+          if (!currentTargetIds.has(safeString(targetId))) {
+            expectedByCount.set(targetId, Math.max(Number(expectedByCount.get(targetId) || 0), Number(count || 0)));
+          }
+        });
+        (snapshotScorerExpectedCount || new Map()).forEach((count, scorerId) => {
+          if (!currentTargetIds.has(safeString(scorerId))) {
+            scorerExpectedCount.set(scorerId, Math.max(Number(scorerExpectedCount.get(scorerId) || 0), Number(count || 0)));
+          }
+        });
+      }
       // 整场都算不出来时才明确失败；只要还有可用记录，就照常出结果并标出被跳过的条目。
       const historicalFailure = getHistoricalSnapshotFailure(diagnostics);
       if (historicalFailure && !diagnostics.acceptedRecords) {
@@ -1493,11 +1505,32 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         }));
       }
 
-      // 当前目录用于补充尚未产生评分的成员；已有历史评分必须保留提交时目标快照。
-      const overviewMembers = mergeHistoricalTargets(mems, targetSnapshots).filter(row => !access || access.target(row));
+      // 结果目录只包含被当前规则要求评价的对象，以及确有历史评分事实的旧对象。
+      // 部门负责人、主席团成员等只承担评分职责而不在考核对象范围时，不能以“无有效成绩”混入成员总数。
+      const resultTargetIds = new Set();
+      expectedByCount.forEach((_, targetId) => resultTargetIds.add(safeString(targetId)));
+      targetSnapshots.forEach((_, targetId) => resultTargetIds.add(safeString(targetId)));
+      finalScoreMap.forEach((_, targetId) => resultTargetIds.add(safeString(targetId)));
+      submittedByTarget.forEach((_, targetId) => resultTargetIds.add(safeString(targetId)));
+      const overviewMembers = mergeHistoricalTargets(mems, targetSnapshots).filter(row => {
+        if (scopedActivity.target_kind !== 'object' && !resultTargetIds.has(safeString(row.id))) return false;
+        return !access || access.target(row);
+      });
       const overviewRows = overviewMembers.map(function (member) {
         let scoreData = finalScoreMap.get(member.id);
-        let finalScore = scoreData ? scoreData.finalScore : 0;
+        const hasFinalScore = Boolean(scoreData
+          && scoreData.hasFinalScore !== false
+          && typeof scoreData.finalScore === 'number'
+          && Number.isFinite(scoreData.finalScore));
+        const expectedWeightTotal = scoreData ? Number(scoreData.expectedWeightTotal || 0) : 0;
+        const missingComponentCount = scoreData ? Number(scoreData.missingComponentCount || 0) : 0;
+        const expectedComponentCount = scoreData ? Number(scoreData.expectedComponentCount || 0) : 0;
+        const finalScoreStatus = hasFinalScore
+          ? 'complete'
+          : (scoreData && missingComponentCount > 0
+            ? 'evaluations_incomplete'
+            : 'unavailable');
+        let finalScore = hasFinalScore ? scoreData.finalScore : null;
         let expCount = expectedByCount.get(member.id) || 0;
         let sub = submittedByTarget.get(member.id) || new Set();
         let submittedCount = sub.size;
@@ -1512,7 +1545,12 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           name: member.name,
           department: member.department, identity: member.identity,
           workGroup: member.workGroup || DEFAULT_WORK_GROUP,
-          finalScore: roundScore(finalScore),
+          finalScore: hasFinalScore ? roundScore(finalScore) : null,
+          hasFinalScore,
+          finalScoreStatus,
+          expectedWeightTotal,
+          missingComponentCount,
+          expectedComponentCount,
           unknownCount: scoreData ? Number(scoreData.unknownCount || 0) : 0,
           unknownEligibleCount: scoreData ? Number(scoreData.unknownEligibleCount || 0) : 0,
           unknownPercent: scoreData ? roundScore(scoreData.unknownPercent || 0) : 0,
@@ -1548,8 +1586,10 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       };
 
       // Stats
-      let scoredIds = new Set();
-      submittedByTarget.forEach(function (scorers, tid) { if (scorers.size > 0) scoredIds.add(tid); });
+      let scoredIds = acceptedTargetIds instanceof Set ? acceptedTargetIds : new Set();
+      if (!(acceptedTargetIds instanceof Set)) {
+        submittedByTarget.forEach(function (scorers, tid) { if (scorers.size > 0) scoredIds.add(tid); });
+      }
       let recCount = 0;
       let midSet = new Set(overviewMembers.map(function (m) { return m.id; }));
       let memById = new Map(overviewMembers.map(function (m) { return [m.id, m]; }));
@@ -1568,18 +1608,41 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       });
       let completed = 0;
       const scorerMembers = scopedActivity.target_kind === 'object' ? await participantService.listParticipants(orgId, granularity) : mems;
-      const scorerById = new Map(scorerMembers.map(row => [row.assignment_id || row.id, row]));
+      const normalizedScorers = scopedActivity.target_kind === 'object'
+        ? scorerMembers.map(item => normalizeMember(item, orgLk))
+        : scorerMembers;
+      const scorerById = new Map(normalizedScorers.map(row => [safeString(row.id), row]));
+      const scorerFilterActive = !isAllFilter(filters.department)
+        || !isAllFilter(filters.identity)
+        || !isAllFilter(filters.workGroup);
       scorerExpectedCount.forEach(function (expCount, sk) {
         const scorer = scorerById.get(sk);
-        if ((!access || scorer && access.task(scorer)) && (scorerSub.get(sk) || 0) >= expCount) completed++;
+        const matchesScorer = scopedActivity.target_kind === 'object'
+          || !scorerFilterActive
+          || (scorer && matchFv({
+            ...scorer,
+            workGroup: scorer.workGroup || DEFAULT_WORK_GROUP
+          }));
+        if ((!access || scorer && access.task(scorer))
+          && matchesScorer
+          && Number(expCount || 0) > 0
+          && (scorerSub.get(sk) || 0) >= expCount) completed++;
       });
 
+      let scopedUnknownRatio = unknownRatioSummary;
+      if (typeof buildUnknownRatioSummaryForTargets === 'function') {
+        scopedUnknownRatio = buildUnknownRatioSummaryForTargets(
+          calculationGroups || [],
+          unknownRatioPolicyRows || [],
+          new Set(filteredRows.map(row => safeString(row.targetId || row.id)))
+        );
+      }
       let overviewStats = {
         totalMembers: filteredRows.length,
         scoredMembers: filteredRows.filter(function (r) { return scoredIds.has(safeString(r.targetId || r.id)); }).length,
         recordCount: recCount,
         completedMembers: completed,
-        unknownRatio: unknownRatioSummary
+        unknownRatio: scopedUnknownRatio
       };
 
       const skippedRecords = buildSkippedRecordsReport(diagnostics,
@@ -1588,6 +1651,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       // Cache and return
       if (!access) await setCachedOverview(cacheKey, {
         historicalIntegrityVerified: true,
+        resultSchemaVersion: RESULT_OVERVIEW_SCHEMA_VERSION,
         overviewRows: filteredRows,
         needsAssignmentDisambiguation: overviewPresentation.needsAssignmentDisambiguation,
         stats: overviewStats,
@@ -1612,6 +1676,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     }
 
     // ── Non-overview dataTypes: load full data ──
+    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(activityId, orgId);
     // 单条评分明细：只查这一条记录和它的答案，不再为了看一条记录全量重扫整个活动。
     if (dataType === 'recordDetail') {
       if (!recordId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_52a76c0da1 });
@@ -1640,12 +1705,13 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           message: skippedReasonText(reasons[0])
         });
       }
-      const templates = getRecordTemplateScores(record).map((template) => ({
+      const templates = getRecordTemplateScores(record, currentTemplateWeights).map((template) => ({
         ...template,
         templateName: safeString(template.templateName),
         weightedScore: template.score * template.weight
       }));
       const ansArr = Array.isArray(record.answers) ? record.answers : [];
+      const excludedByRequireAll = await isRecordExcludedByRequireAll(record, activityId);
       const answerByIndex = new Map(ansArr.map((item, index) => [
         String(item.questionIndex != null ? item.questionIndex : index + 1),
         {
@@ -1703,6 +1769,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             score: toNumber(item.score, 0),
             isUnknown: item.isUnknown === true
           })),
+          excludedByRequireAll,
           historicalRuleUnavailable: false,
           immutableSnapshot: true
         }
@@ -1713,45 +1780,83 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     // 所以点开一位同学是毫秒级；每题分数与总分只在点进单条明细时才计算。
     if (dataType === 'targetRecords') {
       if (!targetId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_aa47fc241f });
-      const allTargetRows = await scoreRecordModel.getByTarget(activityId, targetId);
+      const granularity = participantService.normalizeGranularity();
+      const [allTargetRows, targetDirectoryRaw, scorerDirectoryRaw, orgLookups] = await Promise.all([
+        scoreRecordModel.getByTarget(activityId, targetId),
+        scoringTargets.listTargets(orgId, scopedActivity),
+        scopedActivity.target_kind === 'object'
+          ? participantService.listParticipants(orgId, granularity)
+          : Promise.resolve(null),
+        fetchOrgLookups(orgId)
+      ]);
+      const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLookups);
       const targetRowsRaw = access ? access.records(allTargetRows) : allTargetRows;
       const targetDiagnostics = { totalRecords: targetRowsRaw.length, acceptedRecords: 0, skippedRecords: 0, reasons: {}, records: [] };
-      const targetRecordRows = targetRowsRaw
-        .map((row) => {
-          const validation = validateCalculationSnapshot(row, activityId);
-          if (!validation.ok) {
-            targetDiagnostics.skippedRecords += 1;
-            targetDiagnostics.reasons[validation.reason] = (targetDiagnostics.reasons[validation.reason] || 0) + 1;
-            if (targetDiagnostics.records.length < 50) {
-              targetDiagnostics.records.push({ recordId: safeString(row.id), reason: validation.reason });
-            }
-            return null;
+      const acceptedRows = [];
+      const acceptedRecordsForExclusion = [];
+      for (const row of targetRowsRaw) {
+        const validation = validateCalculationSnapshot(row, activityId);
+        if (!validation.ok) {
+          targetDiagnostics.skippedRecords += 1;
+          targetDiagnostics.reasons[validation.reason] = (targetDiagnostics.reasons[validation.reason] || 0) + 1;
+          if (targetDiagnostics.records.length < 50) {
+            targetDiagnostics.records.push({ recordId: safeString(row.id), reason: validation.reason });
           }
-          targetDiagnostics.acceptedRecords += 1;
-          const snapshot = validation.snapshot;
-          const scorerContext = snapshot.scorer.context || {};
-          const department = safeString(scorerContext.department);
-          const identity = safeString(scorerContext.identityCategory);
-          return {
-            recordId: safeString(row.id),
-            targetId: safeString(snapshot.target.participantId),
-            scorerKey: safeString(snapshot.scorer.participantId),
-            scorerId: safeString(snapshot.scorer.participantId),
-            scorerName: safeString(scorerContext.name),
-            scorerStudentId: safeString(scorerContext.studentId),
-            scorerDepartment: department,
-            scorerIdentity: identity,
-            scorerWorkGroup: safeString(scorerContext.workGroup),
-            scorerHistoricalAssignmentUnavailable: false,
-            scorerCategoryLabel: [department, identity].filter(Boolean).join(' / ') || localeCopy.copy_4c1e73aff1,
-            submittedAt: row.submitted_at || null,
-            status: 'completed',
-            statusText: scoringCopy.statusCompleted,
-            excludedByRequireAll: false
-          };
-        })
-        .filter(Boolean)
-        .sort((left, right) => String(right.submittedAt || '').localeCompare(String(left.submittedAt || '')));
+          continue;
+        }
+        targetDiagnostics.acceptedRecords += 1;
+        const snapshot = validation.snapshot;
+        const scorerContext = snapshot.scorer.context || {};
+        const department = safeString(scorerContext.department);
+        const identity = safeString(scorerContext.identityCategory);
+        const acceptedRow = {
+          recordId: safeString(row.id),
+          targetId: safeString(snapshot.target.participantId),
+          scorerKey: safeString(snapshot.scorer.participantId),
+          scorerId: safeString(snapshot.scorer.participantId),
+          scorerName: safeString(scorerContext.name),
+          scorerStudentId: safeString(scorerContext.studentId),
+          scorerDepartment: department,
+          scorerIdentity: identity,
+          scorerWorkGroup: safeString(scorerContext.workGroup),
+          scorerHistoricalAssignmentUnavailable: false,
+          scorerCategoryLabel: [department, identity].filter(Boolean).join(' / ') || localeCopy.copy_4c1e73aff1,
+          submittedAt: row.submitted_at || null,
+          status: 'completed',
+          statusText: scoringCopy.statusCompleted,
+          excludedByRequireAll: false
+        };
+        acceptedRows.push(acceptedRow);
+        acceptedRecordsForExclusion.push({
+          ...row,
+          calculationSnapshot: snapshot
+        });
+      }
+      let excludedTargetRecordIds;
+      if (typeof scoreRecordModel.getByScorerSubjects === 'function') {
+        const scorerSubjectKeys = acceptedRecordsForExclusion
+          .filter((record) => record.calculationSnapshot.clause.requireAllComplete === true)
+          .map((record) => safeString(record.calculationSnapshot.scorer && record.calculationSnapshot.scorer.subjectKey))
+          .filter(Boolean);
+        const relatedRows = await scoreRecordModel.getByScorerSubjects(scorerSubjectKeys, activityId);
+        excludedTargetRecordIds = collectRequireAllExcludedRecordIds(
+          acceptedRecordsForExclusion,
+          relatedRows,
+          activityId
+        );
+      } else {
+        excludedTargetRecordIds = new Set();
+        for (const record of acceptedRecordsForExclusion) {
+          if (await isRecordExcludedByRequireAll(record, activityId)) {
+            excludedTargetRecordIds.add(safeString(record.id));
+          }
+        }
+      }
+      acceptedRows.forEach((row) => {
+        row.excludedByRequireAll = excludedTargetRecordIds.has(safeString(row.recordId));
+        row.status = row.excludedByRequireAll ? 'inactive' : 'completed';
+        row.statusText = row.excludedByRequireAll ? scoringCopy.statusInactive : scoringCopy.statusCompleted;
+      });
       // 这位同学的记录都不可用时，明确说明依据缺失，而不是假装“没有评分记录”。
       const targetFailure = targetRowFailure(targetDiagnostics);
       if (targetFailure) {
@@ -1762,6 +1867,58 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             : localeCopy.historicalSnapshotInvalid
         }));
       }
+      const targetDirectory = targetDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
+      const scorerDirectory = (scorerDirectoryRaw || targetDirectoryRaw)
+        .map((item) => normalizeMember(item, orgLookups));
+      const currentTaskData = buildTaskData(scorerDirectory, activeRules, [], {
+        targetMembers: targetDirectory,
+        targetId
+      });
+      const resolveScorerKey = createScorerKeyResolver(scorerDirectory);
+      const recordByScorer = new Map();
+      acceptedRows.forEach((row) => {
+        const key = resolveScorerKey({ scorerId: row.scorerKey }) || row.scorerKey;
+        if (!recordByScorer.has(key)) recordByScorer.set(key, row);
+      });
+      const expectedByScorer = new Map();
+      currentTaskData.expectedPairs.forEach((task) => {
+        if (!expectedByScorer.has(task.scorerKey)) expectedByScorer.set(task.scorerKey, task);
+      });
+      const targetRecordRows = [];
+      expectedByScorer.forEach((task, scorerKey) => {
+        const recordRow = recordByScorer.get(scorerKey);
+        if (recordRow) {
+          targetRecordRows.push({ ...recordRow, historicalOnly: false });
+          return;
+        }
+        targetRecordRows.push({
+          recordId: '', targetId,
+          scorerKey: task.scorerKey, scorerId: task.scorerId, scorerName: task.scorerName,
+          scorerStudentId: task.scorerStudentId,
+          scorerDepartment: safeString(task.scorerDepartment),
+          scorerIdentity: safeString(task.scorerIdentity),
+          scorerWorkGroup: safeString(task.scorerWorkGroup),
+          scorerHistoricalAssignmentUnavailable: false,
+          scorerCategoryLabel: [safeString(task.scorerDepartment), safeString(task.scorerIdentity)]
+            .filter(Boolean).join(' / ') || localeCopy.copy_4c1e73aff1,
+          submittedAt: null,
+          status: 'pending',
+          statusText: localeCopy.copy_8d112a0e5f,
+          excludedByRequireAll: false,
+          historicalOnly: false
+        });
+      });
+      recordByScorer.forEach((recordRow, scorerKey) => {
+        if (expectedByScorer.has(scorerKey)) return;
+        targetRecordRows.push({ ...recordRow, historicalOnly: true });
+      });
+      targetRecordRows.sort((left, right) => {
+        if (left.status !== right.status) {
+          if (left.status === 'pending') return -1;
+          if (right.status === 'pending') return 1;
+        }
+        return String(left.scorerName || '').localeCompare(String(right.scorerName || ''), 'zh-CN');
+      });
       return respondScoringResponse(res, {
         status: 'success',
         dataType,
@@ -1771,7 +1928,11 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           description: safeString(scopedActivity.description)
         },
         targetRecordRows,
-        stats: { recordCount: targetRecordRows.length },
+        stats: {
+          recordCount: acceptedRows.length,
+          expectedScorerCount: expectedByScorer.size,
+          pendingScorerCount: targetRecordRows.filter((row) => row.status === 'pending').length
+        },
         pagination: {
           offset: 0,
           nextOffset: targetRecordRows.length,
@@ -1783,13 +1944,15 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     }
 
     const granularity = participantService.normalizeGranularity();
-    const [membersRaw, recordsRaw, orgLookups] = await Promise.all([
+    const [membersRaw, recordsRaw, orgLookups, activityUnknownRatioPolicy] = await Promise.all([
       scoringTargets.listTargets(orgId, scopedActivity),
       scoreRecordModel.getByActivity(activityId),
-      fetchOrgLookups(orgId)
+      fetchOrgLookups(orgId),
+      activityUnknownRatioPolicyModel.getByActivity(orgId, activityId)
     ]);
 
-    const members = membersRaw.map((item) => normalizeMember(item, orgLookups)).filter(row => !access || access.target(row));
+    const normalizedTargetDirectory = membersRaw.map((item) => normalizeMember(item, orgLookups));
+    const members = normalizedTargetDirectory.filter(row => !access || access.target(row));
     // “某人评分列表 / 评分人完成度”只看谁给谁评了分，不需要答案，省掉整活动的答案读取。
     const needsAnswers = dataType !== 'targetRecords' && dataType !== 'scorerTargets';
     const visibleRecords = access ? access.records(recordsRaw) : recordsRaw;
@@ -1811,21 +1974,31 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     const activityBrief = { id: scopedActivity.id, targetKind: scopedActivity.target_kind || 'person', name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
     const taskRecords = access ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity), activityId, { skipAnswerCheck: true }).records : records;
     const taskData = buildImmutableTaskData(taskRecords);
+    const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLookups);
+    const scorerDirectoryRaw = scopedActivity.target_kind === 'object'
+      ? await participantService.listParticipants(orgId, granularity)
+      : membersRaw;
+    const scorerDirectory = scorerDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
+    const currentTaskData = buildTaskData(scorerDirectory, activeRules, taskRecords, {
+      targetMembers: normalizedTargetDirectory
+    });
+    let completionData = currentTaskData.scorerTaskRows.length
+      ? Object.assign({}, currentTaskData, { excludedRecordIds: taskData.excludedRecordIds })
+      : taskData;
     if (access) {
-      taskData.scorerTaskRows = taskData.scorerTaskRows.filter(row => access.task(row));
-      const visibleScorers = new Set(taskData.scorerTaskRows.map(row => row.scorerKey));
-      taskData.expectedPairs = (taskData.expectedPairs || []).filter(row => visibleScorers.has(row.scorerKey));
+      completionData.scorerTaskRows = completionData.scorerTaskRows.filter(row => access.task(row));
+      const visibleScorers = new Set(completionData.scorerTaskRows.map(row => row.scorerKey));
+      completionData.expectedPairs = (completionData.expectedPairs || []).filter(row => visibleScorers.has(row.scorerKey));
     }
-    const completionData = taskData;
     const resolveScorerKey = (record) => safeString(
       record && record.calculationSnapshot && record.calculationSnapshot.scorer.participantId
     );
-    const memberByScorerKey = new Map(taskData.scorerTaskRows.map((row) => [safeString(row.scorerKey), row]));
+    const memberByScorerKey = new Map(completionData.scorerTaskRows.map((row) => [safeString(row.scorerKey), row]));
 
     // pairTaskByKey: "ruleId::targetId::scorerKey" → expectedPair (replaces findExpectedPairTask)
     let pairTaskByKey = new Map();
-    if (taskData.expectedPairs) {
-      taskData.expectedPairs.forEach(function (task) {
+    if (completionData.expectedPairs) {
+      completionData.expectedPairs.forEach(function (task) {
         pairTaskByKey.set(task.targetId + '::' + task.scorerKey, task);
       });
     }
@@ -1846,20 +2019,27 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       totalMembers: members.length,
       scoredMembers: members.filter((m) => scoredTargetIds.has(safeString(m.id))).length,
       recordCount: records.length,
-      completedMembers: taskData.scorerTaskRows.filter((s) => toNumber(s.pendingCount, 0) === 0).length,
-      unknownRatio: buildUnknownRatioSummary(records)
+      completedMembers: completionData.scorerTaskRows.filter((s) =>
+        toNumber(s.expectedCount, 0) > 0 && toNumber(s.pendingCount, 0) === 0
+      ).length
     };
 
     if (dataType === 'scorerTargets') {
       if (!scorerKey) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_66565f7cf6 });
       if (access && !memberByScorerKey.has(scorerKey)) return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
       const expectedTargets = new Map();
-      (taskData.expectedPairs || []).forEach((pair) => {
+      (completionData.expectedPairs || []).forEach((pair) => {
         if (pair.scorerKey !== scorerKey) return;
         if (!expectedTargets.has(pair.targetId)) expectedTargets.set(pair.targetId, {
           targetId: pair.targetId, targetName: pair.targetName, targetStudentId: pair.targetStudentId,
           targetDepartment: pair.targetDepartment, targetIdentity: pair.targetIdentity,
-          targetWorkGroup: pair.targetWorkGroup || DEFAULT_WORK_GROUP
+          targetWorkGroup: pair.targetWorkGroup || DEFAULT_WORK_GROUP,
+          targetKind: pair.targetKind || 'person',
+          targetObjectId: pair.targetObjectId || null,
+          targetGroupName: pair.targetGroupName || '',
+          targetSourceType: pair.targetSourceType || '',
+          targetSourceId: pair.targetSourceId || '',
+          targetHistoricalAssignmentUnavailable: false
         });
       });
       const submittedRecordMap = new Map();
@@ -1867,25 +2047,61 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         const recordScorerKey = resolveScorerKey(record);
         if (recordScorerKey !== scorerKey) return;
         const tid = safeString(record.targetId);
-        if (expectedTargets.has(tid) && !submittedRecordMap.has(tid)) {
-          submittedRecordMap.set(tid, safeString(record.id));
-        }
+        if (!submittedRecordMap.has(tid)) submittedRecordMap.set(tid, record);
       });
       const scorerMember = memberByScorerKey.get(scorerKey) || {};
       const scorerTargetRows = Array.from(expectedTargets.values()).map((target) => {
+        const submittedRecord = submittedRecordMap.get(target.targetId);
         const isSubmitted = submittedRecordMap.has(target.targetId);
+        const excludedByRequireAll = Boolean(isSubmitted && excludedRecordIds.has(safeString(submittedRecord.id)));
         return {
           targetId: target.targetId, targetName: target.targetName, targetStudentId: target.targetStudentId,
           targetDepartment: target.targetDepartment, targetIdentity: target.targetIdentity,
           targetWorkGroup: target.targetWorkGroup,
-          status: isSubmitted ? 'submitted' : 'pending',
-          statusText: isSubmitted ? localeCopy.copy_0274004bba : localeCopy.copy_6efdc6ebba,
-          statusClass: isSubmitted ? 'status-completed' : 'status-pending',
-          recordId: isSubmitted ? (submittedRecordMap.get(target.targetId) || '') : ''
+          targetKind: target.targetKind, targetObjectId: target.targetObjectId,
+          targetGroupName: target.targetGroupName,
+          targetSourceType: target.targetSourceType, targetSourceId: target.targetSourceId,
+          targetHistoricalAssignmentUnavailable: target.targetHistoricalAssignmentUnavailable,
+          status: isSubmitted ? (excludedByRequireAll ? 'inactive' : 'submitted') : 'pending',
+          statusText: isSubmitted
+            ? (excludedByRequireAll ? scoringCopy.statusInactive : localeCopy.copy_0274004bba)
+            : localeCopy.copy_6efdc6ebba,
+          statusClass: isSubmitted
+            ? (excludedByRequireAll ? 'status-inactive' : 'status-completed')
+            : 'status-pending',
+          excludedByRequireAll,
+          recordId: isSubmitted ? safeString(submittedRecord.id) : ''
         };
       }).sort((a, b) => {
         if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
         return String(a.targetName).localeCompare(String(b.targetName), 'zh-CN');
+      });
+      // 规则范围调整或岗位离任后，已经提交的记录仍要能从原评分人查看，
+      // 不能因当前任务已不存在就从历史列表中消失。
+      submittedRecordMap.forEach((record, targetId) => {
+        if (expectedTargets.has(targetId)) return;
+        const missingAssignment = record.targetHistoricalAssignmentUnavailable === true;
+        const excludedByRequireAll = excludedRecordIds.has(safeString(record.id));
+        scorerTargetRows.push({
+          targetId,
+          targetName: safeString(record.targetName),
+          targetStudentId: safeString(record.targetStudentId),
+          targetDepartment: safeString(record.targetDepartment),
+          targetIdentity: safeString(record.targetIdentityCategory || record.targetIdentity),
+          targetWorkGroup: safeString(record.targetWorkGroup),
+          targetKind: record.targetKind || 'person',
+          targetObjectId: record.targetObjectId || null,
+          targetGroupName: safeString(record.targetGroupName),
+          targetSourceType: safeString(record.targetSourceType),
+          targetSourceId: safeString(record.targetSourceId),
+          targetHistoricalAssignmentUnavailable: missingAssignment,
+          status: excludedByRequireAll ? 'inactive' : 'submitted',
+          statusText: excludedByRequireAll ? scoringCopy.statusInactive : localeCopy.copy_0274004bba,
+          statusClass: excludedByRequireAll ? 'status-inactive' : 'status-completed',
+          excludedByRequireAll,
+          historicalOnly: true,
+          recordId: safeString(record.id)
+        });
       });
       return respondScoringResponse(res, { status: 'success', activity: activityBrief, scorerName: scorerMember ? scorerMember.name : scorerKey, scorerTargetRows });
     }
@@ -1916,7 +2132,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         completedMembers: completionData.scorerTaskRows.filter((s) =>
           (isAllFilter(deptF) || safeString(s.department) === deptF) &&
           (isAllFilter(identF) || safeString(s.identity) === identF) &&
-          (isAllFilter(wgF) || safeString(s.workGroup || DEFAULT_WORK_GROUP) === wgF)
+          (isAllFilter(wgF) || safeString(s.workGroup || DEFAULT_WORK_GROUP) === wgF) &&
+          toNumber(s.expectedCount, 0) > 0
         ).filter((s) => toNumber(s.pendingCount, 0) === 0).length
       };
 
@@ -1940,126 +2157,6 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         stats,
         filterOptions
       });
-    }
-
-    if (dataType === 'targetRecords') {
-      if (!targetId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_aa47fc241f });
-      const targetRecords = records.filter((r) => safeString(r.targetId) === safeString(targetId));
-      const expectRow = {
-        targetId,
-        expectedScorers: taskData.expectedPairs.filter((pair) => safeString(pair.targetId) === safeString(targetId))
-      };
-
-      const recordRows = targetRecords.map((record) => {
-        const rsk = resolveScorerKey(record);
-        const task = lookupExpectedTask(record, rsk);
-        const sk = safeString((task && task.scorerKey) || rsk || record.scorerId);
-        return {
-          recordId: safeString(record.id), activityId, activityName: activityBrief.name,
-          scorerKey: sk, scorerId: safeString(record.scorerId), scorerName: safeString(record.scorerName),
-          scorerStudentId: safeString(record.scorerStudentId), scorerDepartment: safeString(record.scorerDepartment),
-          scorerIdentity: safeString(record.scorerIdentityCategory || record.scorerIdentity),
-          scorerWorkGroup: safeString(record.scorerWorkGroup),
-          scorerAssignmentLabel: safeString(record.scorerAssignmentLabel),
-          scorerHistoricalAssignmentUnavailable: record.scorerHistoricalAssignmentUnavailable === true,
-          scorerCategoryLabel: record.scorerHistoricalAssignmentUnavailable
-            ? ''
-            : ([safeString(record.scorerDepartment), safeString(record.scorerIdentityCategory || record.scorerIdentity)].filter(Boolean).join(' / ') || localeCopy.copy_4c1e73aff1),
-          targetId: safeString(record.targetId), submittedAt: record.submittedAt || null,
-          excludedByRequireAll: excludedRecordIds.has(safeString(record.id))
-        };
-      });
-
-      const targetRecordRows = [];
-      const recordMapByKey = new Map();
-      recordRows.forEach((r) => { recordMapByKey.set(r.scorerKey, r); });
-      const expectedByKey = new Map();
-      expectRow.expectedScorers.forEach((t) => { if (!expectedByKey.has(t.scorerKey)) expectedByKey.set(t.scorerKey, t); });
-      expectedByKey.forEach((task, sk) => {
-        const rec = recordMapByKey.get(sk);
-        targetRecordRows.push(rec ? {
-          ...rec,
-          status: rec.excludedByRequireAll ? 'inactive' : 'completed',
-          statusText: rec.excludedByRequireAll ? scoringCopy.statusInactive : scoringCopy.statusCompleted
-        } : { recordId: '', targetId, scorerKey: sk, scorerId: safeString(task.scorerId), scorerName: safeString(task.scorerName), scorerStudentId: safeString(task.scorerStudentId), scorerDepartment: safeString(task.scorerDepartment), scorerIdentity: safeString(task.scorerIdentity), scorerWorkGroup: safeString(task.scorerWorkGroup), status: 'pending', statusText: localeCopy.copy_8d112a0e5f, submittedAt: '', excludedByRequireAll: false });
-      });
-      // 当前规则变化或审批人离任后，已发生的评分事实仍须出现在历史中。
-      recordMapByKey.forEach((recordRow, sk) => {
-        if (expectedByKey.has(sk)) return;
-        targetRecordRows.push({
-          ...recordRow,
-          status: 'completed',
-          statusText: scoringCopy.statusCompleted,
-          historicalOnly: true
-        });
-      });
-
-      // 每位评分人对该成员的得分：只取这个成员的记录与答案，算法与总分速览同源。
-      const recordByIdForTarget = new Map(targetRecords.map((item) => [safeString(item.id), item]));
-      const scoredRecordIds = targetRecordRows
-        .map((row) => safeString(row.recordId))
-        .filter((id) => id && recordByIdForTarget.has(id));
-      const scoreByRecordId = new Map();
-      if (scoredRecordIds.length) {
-        const targetAnswerRows = await scoreAnswerModel.getByRecordIds(scoredRecordIds);
-        const answersByRecordId = new Map();
-        targetAnswerRows.forEach((answer) => {
-          const key = safeString(answer.record_id);
-          if (!answersByRecordId.has(key)) answersByRecordId.set(key, []);
-          answersByRecordId.get(key).push({
-            questionIndex: answer.question_index,
-            score: Number(answer.score),
-            isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1,
-            templateId: ''
-          });
-        });
-        scoredRecordIds.forEach((id) => {
-          const record = recordByIdForTarget.get(id);
-          if (!record) return;
-          const templates = getRecordTemplateScores(Object.assign({}, record, {
-            answers: answersByRecordId.get(id) || []
-          })).map((template) => ({
-            templateId: template.templateId,
-            templateName: template.templateName,
-            weight: toNumber(template.weight, 0),
-            score: roundScore(toNumber(template.score, 0)),
-            weightedScore: roundScore(toNumber(template.score, 0) * toNumber(template.weight, 0)),
-            unknownRatioRules: template.unknownRatioRules || [],
-            unknownCount: template.unknownCount,
-            unknownEligibleCount: template.unknownEligibleCount,
-            unknownPercent: template.unknownPercent
-          }));
-          const scoredTotal = roundScore(templates.reduce((sum, item) => sum + item.weightedScore, 0));
-          const unknownCount = templates.reduce((sum, item) => sum + Number(item.unknownCount || 0), 0);
-          const unknownEligibleCount = templates.reduce((sum, item) => sum + Number(item.unknownEligibleCount || 0), 0);
-          scoreByRecordId.set(id, {
-            hasScore: templates.length > 0,
-            scoredTotal,
-            unknownCount,
-            unknownEligibleCount,
-            unknownPercent: unknownEligibleCount
-              ? roundScore(unknownCount / unknownEligibleCount * 100)
-              : 0,
-            templateScores: templates
-          });
-        });
-      }
-      targetRecordRows.forEach((row) => {
-        const scored = scoreByRecordId.get(safeString(row.recordId));
-        row.hasScore = Boolean(scored && scored.hasScore);
-        row.scoredTotal = scored ? scored.scoredTotal : 0;
-        row.unknownCount = scored ? scored.unknownCount : 0;
-        row.unknownEligibleCount = scored ? scored.unknownEligibleCount : 0;
-        row.unknownPercent = scored ? scored.unknownPercent : 0;
-        row.templateScores = scored ? scored.templateScores : [];
-      });
-
-      respondScoringResponse(res, {
-        status: 'success', activity: activityBrief, targetRecordRows,
-        stats: { recordCount: targetRecordRows.length },
-        pagination: { offset, nextOffset: targetRecordRows.length, total: targetRecordRows.length, hasMore: false, returnedCount: targetRecordRows.length }
-      });
-      return;
     }
 
     // Standard data types: overview, calculation, detail, records
@@ -2110,7 +2207,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       const excludedByRequireAll = excludedRecordIds.has(safeString(record.id));
 
       if (needsRecords) {
-        const tplScores = getRecordTemplateScores(record);
+        const tplScores = getRecordTemplateScores(record, currentTemplateWeights);
         const tplSummary = tplScores.map((item) => (
           `${safeString(item.templateName)} × ${toNumber(item.weight, 0)}`
         )).filter(Boolean).join('；');
@@ -2118,7 +2215,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         return;
       }
 
-      const tplScores = getRecordTemplateScores(record);
+      const tplScores = getRecordTemplateScores(record, currentTemplateWeights);
       if (needsDetail && !tplScores.length) {
         detailRows.push({
           ...targetBase,
@@ -2204,7 +2301,18 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           }
         });
       });
-      const groupResult = await listScoreCalculationGroups(activityId, orgId, { includeCounts: true });
+      const calculationOptions = {
+        includeCounts: true,
+        currentTemplateWeights
+      };
+      if (activeRules.length) {
+        calculationOptions.expectedTemplateWeightsByTarget = buildExpectedTemplateWeightsFromTasks(
+          completionData,
+          normalizedTargetDirectory,
+          currentTemplateWeights
+        );
+      }
+      const groupResult = await listScoreCalculationGroups(activityId, orgId, calculationOptions);
       calculationRows = (groupResult.groups || []).filter(group => !access || access.target(targetMetaById.get(safeString(group.targetId)) || { id: group.targetId })).map((group) => {
         const targetMeta = targetMetaById.get(safeString(group.targetId)) || {};
         const scorerMeta = scorerMetaByKey.get(safeString(group.scorerGroupKey)) || {};
@@ -2264,7 +2372,10 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     const scoreFieldForSort = needsRecords ? 'submittedAt' : needsDetail ? 'weightedScore' : 'contributionScore';
     const defaultSort = needsRecords ? 'submitted_desc' : 'score_desc';
     const orderedRows = sortResultRows(sourceRows, safeString(sortMode) || defaultSort, scoreFieldForSort);
-    const basePayload = { status: 'success', activity: activityBrief, overviewRows: [], calculationRows, detailRows: needsDetail ? detailRows : [], recordRows: needsRecords ? recordRows : [], scorerCompletionRows: [], scorerTaskRows: taskData.scorerTaskRows, needsAssignmentDisambiguation: targetPresentation.needsAssignmentDisambiguation, completionBoards: { departments: [] }, stats: { totalMembers: sourceRows.length, scoredMembers, recordCount, calculationItemCount: needsCalculation ? calculationRows.length : 0, completedMembers }, filterOptions, pagination: { offset, nextOffset: offset, total: 0, hasMore: false, returnedCount: 0 } };
+    const filteredTargetCount = new Set(
+      sourceRows.map(row => safeString(row.targetId || row.id)).filter(Boolean)
+    ).size;
+    const basePayload = { status: 'success', activity: activityBrief, overviewRows: [], calculationRows, detailRows: needsDetail ? detailRows : [], recordRows: needsRecords ? recordRows : [], scorerCompletionRows: [], scorerTaskRows: completionData.scorerTaskRows, needsAssignmentDisambiguation: targetPresentation.needsAssignmentDisambiguation, completionBoards: { departments: [] }, stats: { totalMembers: filteredTargetCount, scoredMembers, recordCount, calculationItemCount: needsCalculation ? calculationRows.length : 0, completedMembers }, filterOptions, pagination: { offset, nextOffset: offset, total: 0, hasMore: false, returnedCount: 0 } };
 
     const filteredPayload = { ...basePayload };
     const rowField = needsRecords ? 'recordRows' : needsDetail ? 'detailRows' : needsCalculation ? 'calculationRows' : 'overviewRows';
@@ -2279,7 +2390,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     filteredPayload.skippedRecords = skippedRecords;
     filteredPayload.dataType = dataType;
     filteredPayload.sortMode = sortMode;
-    filteredPayload.stats.totalMembers = sourceRows.length;
+    filteredPayload.stats.totalMembers = filteredTargetCount;
     // Recompute stats after filtering to respect department/identity/workGroup view
     filteredPayload.stats.scoredMembers = new Set(
       sourceRows.map((r) => safeString(r.targetId || r.id)).filter((tid) => scoredTargetIds.has(tid))
@@ -2291,12 +2402,26 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       if (!isAllFilter(wgF) && safeString(r.targetWorkGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
       return true;
     }).length;
-    filteredPayload.stats.completedMembers = taskData.scorerTaskRows.filter((s) => {
+    filteredPayload.stats.completedMembers = completionData.scorerTaskRows.filter((s) => {
       if (!isAllFilter(deptF) && safeString(s.department) !== deptF) return false;
       if (!isAllFilter(identF) && safeString(s.identity) !== identF) return false;
       if (!isAllFilter(wgF) && safeString(s.workGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
-      return true;
+      return toNumber(s.expectedCount, 0) > 0;
     }).filter((s) => toNumber(s.pendingCount, 0) === 0).length;
+    const acceptedRecordsForFilteredTargets = records.filter((record) => {
+      if (excludedRecordIds.has(safeString(record.id))) return false;
+      if (scopedActivity.target_kind === 'object') {
+        return objectPresentation.matchesFilters(record, filters, isAllFilter);
+      }
+      if (!isAllFilter(deptF) && safeString(record.targetDepartment) !== deptF) return false;
+      if (!isAllFilter(identF) && safeString(record.targetIdentity) !== identF) return false;
+      if (!isAllFilter(wgF) && safeString(record.targetWorkGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
+      return true;
+    });
+    filteredPayload.stats.unknownRatio = buildUnknownRatioSummary(
+      acceptedRecordsForFilteredTargets,
+      activityUnknownRatioPolicy
+    );
 
     respondScoringResponse(res, filteredPayload);
   } catch (e) {
@@ -2350,6 +2475,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
     if (!activity) return respondScoringResponse(res, { status: 'activity_not_found', message: localeCopy.copy_939db6a08b });
     const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
+    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(activityId, orgId);
     const [membersRaw, recordsRaw, orgLookups] = await Promise.all([
       scoringTargets.listTargets(orgId, activity),
       scoreRecordModel.getByActivity(activityId),
@@ -2371,6 +2497,23 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
     const records = inspection.records;
     const taskRecords = access ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity), activityId, { skipAnswerCheck: true }).records : records;
     const taskData = buildImmutableTaskData(taskRecords);
+    const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLookups);
+    const scorerDirectoryRaw = activity.target_kind === 'object'
+      ? await participantService.listParticipants(orgId, granularity)
+      : membersRaw;
+    const scorerDirectory = scorerDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
+    const currentTaskData = buildTaskData(scorerDirectory, activeRules, taskRecords, {
+      targetMembers: members
+    });
+    let completionData = currentTaskData.scorerTaskRows.length
+      ? Object.assign({}, currentTaskData, { excludedRecordIds: taskData.excludedRecordIds })
+      : taskData;
+    if (access) {
+      completionData.scorerTaskRows = completionData.scorerTaskRows.filter(row => access.task(row));
+      const visibleScorers = new Set(completionData.scorerTaskRows.map(row => row.scorerKey));
+      completionData.expectedPairs = (completionData.expectedPairs || []).filter(row => visibleScorers.has(row.scorerKey));
+    }
+    const currentRuleCompletion = summarizeScorerCompletionTaskData(currentTaskData);
     const activityName = safeString(activity.name);
 
     let rows = []; let headers = []; let fileName = activityName;
@@ -2384,7 +2527,18 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         expectedByCount,
         targetSnapshots,
         diagnostics
-      } = await computeValidScoreMap(activityId, orgId, { includeCounts: true, diagnosticRecordIds: access?.diagnosticRecordIds });
+      } = await computeValidScoreMap(activityId, orgId, {
+        includeCounts: true,
+        diagnosticRecordIds: access?.diagnosticRecordIds,
+        currentTemplateWeights,
+        ...(activeRules.length ? {
+          expectedTemplateWeightsByTarget: buildExpectedTemplateWeightsFromTasks(
+            completionData,
+            members,
+            currentTemplateWeights
+          )
+        } : {})
+      });
       const historicalFailure = getHistoricalSnapshotFailure(diagnostics);
       if (historicalFailure) {
         return respondScoringResponse(res, Object.assign({}, historicalFailure, {
@@ -2394,16 +2548,45 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         }));
       }
 
-      rows = mergeHistoricalTargets(members, targetSnapshots).filter(row => !access || access.target(row)).map(function (m) {
+      const currentTargetIds = new Set(members.map((member) => safeString(member.id)));
+      const exportExpectedByCount = activeRules.length
+        ? new Map(currentRuleCompletion.expectedByCount || [])
+        : new Map(expectedByCount || []);
+      if (activeRules.length) {
+        (expectedByCount || new Map()).forEach((count, targetId) => {
+          if (!currentTargetIds.has(safeString(targetId))) {
+            exportExpectedByCount.set(targetId, Math.max(
+              Number(exportExpectedByCount.get(targetId) || 0),
+              Number(count || 0)
+            ));
+          }
+        });
+      }
+      const exportTargetIds = new Set();
+      exportExpectedByCount.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
+      targetSnapshots.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
+      finalScoreMap.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
+      submittedByTarget.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
+      rows = mergeHistoricalTargets(members, targetSnapshots).filter((row) =>
+        (activity.target_kind === 'object' || exportTargetIds.has(safeString(row.id)))
+        && (!access || access.target(row))
+      ).map(function (m) {
         let scoreData = finalScoreMap.get(m.id);
-        let finalScore = scoreData ? scoreData.finalScore : 0;
-        let expCount = expectedByCount.get(m.id) || 0;
+        const hasFinalScore = Boolean(scoreData
+          && scoreData.hasFinalScore !== false
+          && typeof scoreData.finalScore === 'number'
+          && Number.isFinite(scoreData.finalScore));
+        let finalScore = hasFinalScore ? scoreData.finalScore : null;
+        let expCount = exportExpectedByCount.get(m.id) || 0;
         let sub = submittedByTarget.get(m.id) || new Set();
         expCount = Math.max(expCount, sub.size);
         return {
           name: m.name, groupName: m.groupName, description: m.description, sourceType: m.sourceType, studentId: m.studentId, department: m.department,
           identity: m.identity, workGroup: m.workGroup || '',
-          finalScore: roundScore(finalScore),
+          finalScore: hasFinalScore
+            ? roundScore(finalScore)
+            : extensionCopy.unknownRatio.results.noFinalScore,
+          hasFinalScore,
           unknownCount: scoreData ? Number(scoreData.unknownCount || 0) : 0,
           unknownEligibleCount: scoreData ? Number(scoreData.unknownEligibleCount || 0) : 0,
           unknownPercent: scoreData ? roundScore(scoreData.unknownPercent || 0) : 0,
@@ -2455,6 +2638,8 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         { key: 'submittedAt', label: localeCopy.copy_6a2da85cb7 }
       ];
       records.forEach((record) => {
+        // 未完成必评对象的评分保留在记录管理中可查，但不能作为有效评分混入明细导出。
+        if (taskData.excludedRecordIds.has(safeString(record.id))) return;
         const answers = record.answers || [];
         const answerMap = new Map();
         answers.forEach((a, ai) => {
@@ -2465,7 +2650,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
             isUnknown: a.isUnknown === true
           });
         });
-        const templates = getRecordTemplateScores(record);
+        const templates = getRecordTemplateScores(record, currentTemplateWeights);
         let appended = false;
         templates.forEach((template) => {
           template.questions.forEach((question) => {
@@ -2515,7 +2700,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       });
       fileName = `${activityName}_${scoringCopy.exportScoreDetail}`;
     } else {
-      rows = taskData.scorerTaskRows.filter(row => !access || access.task(row));
+      rows = completionData.scorerTaskRows.filter(row => !access || access.task(row));
       fileName = `${activityName}_${scoringCopy.exportScorerCompletion}`;
       headers = [{ key: 'scorerName', label: localeCopy.copy_b74f5017ad }, { key: 'scorerStudentId', label: localeCopy.copy_1a9dbccd72 }, { key: 'department', label: localeCopy.copy_62f8e70200 }, { key: 'identity', label: localeCopy.copy_474f638a6f }, { key: 'workGroup', label: localeCopy.copy_be736f763d }, { key: 'expectedCount', label: localeCopy.copy_6c33883f9b }, { key: 'submittedCount', label: localeCopy.copy_4430825ac4 }, { key: 'pendingCount', label: localeCopy.copy_4e5e7abce7 }, { key: 'completionRate', label: localeCopy.copy_cc6cc6ec7f }];
     }

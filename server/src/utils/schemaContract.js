@@ -44,6 +44,11 @@ const REQUIRED_COLUMNS = [
   ,['score_unknown_ratio_policies', 'template_ids_json']
   ,['score_unknown_ratio_policies', 'max_percent']
   ,['score_unknown_ratio_policies', 'org_id']
+  ,['score_activity_unknown_ratio_policies', 'policy_key']
+  ,['score_activity_unknown_ratio_policies', 'activity_id']
+  ,['score_activity_unknown_ratio_policies', 'scope_type']
+  ,['score_activity_unknown_ratio_policies', 'max_percent']
+  ,['score_activity_unknown_ratio_policies', 'org_id']
   ,['score_records', 'scorer_person_id']
   ,['score_records', 'scorer_assignment_id']
   ,['score_records', 'scorer_subject_key']
@@ -141,6 +146,7 @@ const REQUIRED_TABLES = [
   ,'score_snapshot_backfill_audits'
   ,'score_unknown_ratio_rules'
   ,'score_unknown_ratio_policies'
+  ,'score_activity_unknown_ratio_policies'
 ];
 
 const REQUIRED_INDEXES = [
@@ -152,6 +158,9 @@ const REQUIRED_INDEXES = [
   ['score_unknown_ratio_policies', 'uk_surp_rule_policy'],
   ['score_unknown_ratio_policies', 'idx_surp_rule'],
   ['score_unknown_ratio_policies', 'idx_surp_org'],
+  ['score_activity_unknown_ratio_policies', 'uk_saurp_activity_scope'],
+  ['score_activity_unknown_ratio_policies', 'uk_saurp_activity_key'],
+  ['score_activity_unknown_ratio_policies', 'idx_saurp_org'],
   ['score_snapshot_backfill_audits', 'idx_score_snapshot_audit_status'],
   ['audit_read_cursors', 'uk_arc_org_hr_submission'],
   ['notifications', 'uk_notification_event'],

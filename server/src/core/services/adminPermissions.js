@@ -153,7 +153,8 @@ mapRoutes('scoring.activities', ['/saveScoreActivity', '/deleteScoreActivity', '
 mapAny(['/listScoreTemplates'], ['scoring.templates', 'scoring.rules']);
 mapRoutes('scoring.templates', ['/saveScoreTemplate', '/deleteScoreTemplate', '/duplicateScoreTemplate']);
 mapRoutes('scoring.rules', [
-  '/listRateRules', '/saveRateRule', '/batchSaveRateRules', '/deleteRateRule', '/generateRateTargetRules'
+  '/listRateRules', '/saveRateRule', '/batchSaveRateRules', '/deleteRateRule', '/generateRateTargetRules',
+  '/saveActivityUnknownRatioPolicy'
 ]);
 mapRoutes('scoring.results', ['/getScoreResults', '/getScorerTaskStatus']);
 mapRoutes('scoring.results_export', ['/exportScoreResults', '/exportScorerTaskStatus']);

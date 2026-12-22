@@ -329,6 +329,24 @@ CREATE TABLE IF NOT EXISTS score_unknown_ratio_policies (
     REFERENCES organizations(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS score_activity_unknown_ratio_policies (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  policy_key VARCHAR(128) NOT NULL,
+  activity_id VARCHAR(64) NOT NULL,
+  scope_type VARCHAR(32) NOT NULL,
+  max_percent DECIMAL(5,2) NOT NULL,
+  org_id VARCHAR(64) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  UNIQUE INDEX uk_saurp_activity_scope (activity_id, scope_type),
+  UNIQUE INDEX uk_saurp_activity_key (activity_id, policy_key),
+  INDEX idx_saurp_org (org_id),
+  CONSTRAINT fk_saurp_activity FOREIGN KEY (activity_id)
+    REFERENCES score_activities(id) ON DELETE CASCADE,
+  CONSTRAINT fk_saurp_org FOREIGN KEY (org_id)
+    REFERENCES organizations(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS score_template_order (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   activity_id VARCHAR(64) NOT NULL,

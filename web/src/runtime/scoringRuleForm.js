@@ -126,7 +126,7 @@ function buildPendingTemplateConfigForSave(form = {}) {
   if (!Number.isFinite(weight) || weight <= 0) {
     return {
       status: 'invalid',
-      message: localeCopy.copy_ba359df757
+      message: extension.templateWeightInvalid
     };
   }
 

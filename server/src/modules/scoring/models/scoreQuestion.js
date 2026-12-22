@@ -18,6 +18,28 @@ async function getByTemplateIds(templateIds, connection = pool) {
   return rows;
 }
 
+// 首次提交与模板保存使用相同的模板锁。锁内读当前题号，避免旧题在确认作废后插入。
+async function matchesLockedTemplates(connection, orgId, templatesById) {
+  const ids = [...templatesById.keys()].sort();
+  if (!ids.length) return false;
+  const [templates] = await connection.query(
+    'SELECT id FROM score_question_templates WHERE org_id = ? AND id IN (?) ORDER BY id FOR SHARE',
+    [orgId, ids]
+  );
+  if (templates.length !== ids.length) return false;
+  const [rows] = await connection.query(
+    'SELECT template_id, id FROM score_questions WHERE template_id IN (?) ORDER BY template_id, sort_order FOR SHARE',
+    [ids]
+  );
+  const offsets = new Map();
+  for (const row of rows) {
+    const offset = offsets.get(row.template_id) || 0;
+    if (templatesById.get(row.template_id)?.questions[offset]?.id !== row.id) return false;
+    offsets.set(row.template_id, offset + 1);
+  }
+  return ids.every(id => offsets.get(id) === templatesById.get(id).questions.length);
+}
+
 async function create(id, templateId, sortOrder, data, connection = pool) {
   const { question, weight, allowUnknown, scoreLabel, minValue, startValue, maxValue, stepValue, scoreOptions } = data;
   await connection.query(
@@ -36,4 +58,4 @@ async function removeByTemplateId(templateId, connection = pool) {
   await connection.query('DELETE FROM score_questions WHERE template_id = ?', [templateId]);
 }
 
-module.exports = { getByTemplateId, getByTemplateIds, create, removeByTemplateId };
+module.exports = { matchesLockedTemplates, getByTemplateId, getByTemplateIds, create, removeByTemplateId };

@@ -36,10 +36,14 @@ assert(templateUpdate >= 0 && questionRemoval > templateUpdate,
   '已有模板必须在同一事务中先更新时间版本，再替换后续评分使用的问题结构');
 assert(templatesSource.includes('pool.withTransaction(async (connection) => {'),
   '模板保存、复制和删除必须使用事务，禁止留下部分写入');
-assert(!/scoreRecordModel|scoreAnswerModel|DELETE FROM score_records|DELETE FROM score_answers/.test(templatesSource),
-  '编辑模板绝不能删除历史评分或答案；历史记录由不可变计算快照解释');
-assert(templatesSource.includes("removedRecordCount: 0"),
-  '兼容响应必须明确表示模板编辑不会移除评分记录');
+assert(templatesSource.includes("require('../services/rescoreImpact')")
+  && templatesSource.includes('inspectTemplateEdit(')
+  && templatesSource.includes('confirmedRescore(')
+  && templatesSource.includes('deleteRecords('),
+  '模板题目变化必须先计算影响并确认，确认后在同一事务内作废受影响评分');
+assert(templatesSource.includes("status: 'rescore_required'")
+  && templatesSource.includes('invalidatedRecordCount'),
+  '模板保存必须在未确认前返回重新评分提示，并在完成后报告作废数量');
 assert(templatesSource.includes('templateModel.getAll(orgId, connection)')
   && templatesSource.includes('WHERE t.org_id = ?'),
 '模板和题目目录必须按当前组织隔离');

@@ -14,7 +14,9 @@ function assertSingleAtomicCall(source, methodName, endpointName) {
   const nextMethod = source.indexOf('\n    async ', methodStart + 1);
   const methodSource = source.slice(methodStart, nextMethod >= 0 ? nextMethod : source.length);
   const endpointCalls = methodSource.match(new RegExp(`callCloud\\('${endpointName}'`, 'g')) || [];
-  assert.strictEqual(endpointCalls.length, 1, `${methodName} 必须且只能调用一次 ${endpointName}`);
+  const confirmationCalls = methodSource.match(new RegExp(`callRuleSaveWithRescore\\('${endpointName}'`, 'g')) || [];
+  assert.strictEqual(endpointCalls.length + confirmationCalls.length, 1,
+    `${methodName} 必须且只能调用一次 ${endpointName}`);
   assert(!/for\s*\([\s\S]*?callCloud\('(save|delete)/.test(methodSource), `${methodName} 不得循环调用单条写接口`);
 }
 

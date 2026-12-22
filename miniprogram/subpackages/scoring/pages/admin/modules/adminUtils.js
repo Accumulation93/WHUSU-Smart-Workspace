@@ -313,7 +313,7 @@ function createEmptyQuestion() {
     scoreOptions: [],
     scoreOptionsText: '',
     scoreOptionsPreview: '',
-    scoreSummaryText: localeCopy.copy_6c0ce64188 + ' 0',
+    scoreSummaryText: localeCopy.copy_e24b33ba5f + ' 0',
     scoreMode: 'continuous'
   };
 }
@@ -336,7 +336,7 @@ function normalizeTemplateQuestionForForm(question = {}) {
     scoreOptionsPreview: scoreOptions.length ? extension.scoreOptions.template.preview({ scores: scoreOptionsText }) : '',
     scoreSummaryText: scoreOptions.length
       ? extension.scoreOptions.template.preview({ scores: scoreOptionsText })
-      : localeCopy.copy_6c0ce64188 + ' ' + String(question.minValue == null ? 0 : question.minValue),
+      : localeCopy.copy_e24b33ba5f + ' ' + String(question.minValue == null ? 0 : question.minValue),
     scoreMode: scoreOptions.length ? 'options' : 'continuous'
   };
 }
@@ -349,7 +349,7 @@ function applyTemplateQuestionScoreInput(question, rawValue) {
     question.scoreOptions = [];
     question.scoreOptionsText = '';
     question.scoreOptionsPreview = '';
-    question.scoreSummaryText = localeCopy.copy_6c0ce64188 + ' ' + question.minValue;
+    question.scoreSummaryText = localeCopy.copy_e24b33ba5f + ' ' + question.minValue;
     question.scoreMode = 'invalid';
     return parsed;
   }
@@ -360,7 +360,7 @@ function applyTemplateQuestionScoreInput(question, rawValue) {
     ? extension.scoreOptions.template.preview({ scores: question.scoreOptionsText }) : '';
   question.scoreSummaryText = parsed.scoreOptions.length
     ? question.scoreOptionsPreview
-    : localeCopy.copy_6c0ce64188 + ' ' + question.minValue;
+    : localeCopy.copy_e24b33ba5f + ' ' + question.minValue;
   if (parsed.mode === 'options') {
     question.minValue = String(parsed.minValue);
     question.startValue = String(parsed.startValue);
@@ -470,7 +470,7 @@ function buildPendingTemplateConfigForSave(form = {}) {
   if (!Number.isFinite(weight) || weight <= 0) {
     return {
       status: 'invalid',
-      message: localeCopy.copy_ba359df757
+      message: extension.templateWeightInvalid
     };
   }
 

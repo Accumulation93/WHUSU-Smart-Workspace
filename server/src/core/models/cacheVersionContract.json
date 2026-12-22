@@ -392,6 +392,21 @@
     "event": "DELETE"
   },
   {
+    "name": "cv_scoring_activity_unknown_ratio_policies_i",
+    "table": "score_activity_unknown_ratio_policies",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_scoring_activity_unknown_ratio_policies_u",
+    "table": "score_activity_unknown_ratio_policies",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_scoring_activity_unknown_ratio_policies_d",
+    "table": "score_activity_unknown_ratio_policies",
+    "event": "DELETE"
+  },
+  {
     "name": "cv_score_questions_i",
     "table": "score_questions",
     "event": "INSERT"

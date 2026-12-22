@@ -11,7 +11,7 @@ const target = (id, name, score, department = 'Department A') => ({ id, targetId
 async function setup(page) {
   await page.addInitScript(()=>{window.showSaveFilePicker=undefined;});
   await mockApi(page, { activeContextId: 'ctx-admin' });
-  const state = { requests: [], writes: [], exports: [], fail: '', reject: false, current: 'a1', revoked: false, permissions: { 'scoring.results': true, 'scoring.results_export': true, 'scoring.results_revoke': true, 'scoring.activities': true }, gate: null, readGate: null, count: 2 };
+  const state = { requests: [], writes: [], exports: [], fail: '', reject: false, tooLarge: false, current: 'a1', revoked: false, permissions: { 'scoring.results': true, 'scoring.results_export': true, 'scoring.results_revoke': true, 'scoring.activities': true }, gate: null, readGate: null, count: 2 };
   const fulfill = (route, json) => route.fulfill({ json });
   await page.route('**/api/getMyAdminPermissions', route => fulfill(route, { status: 'success', organizationId: 'org-1', adminLevel: 'admin', permissions: state.permissions }));
   await page.route('**/api/getCurrentScoreActivity', route => fulfill(route, { status: 'success', activity: state.current ? { id: state.current, name: 'Activity ' + state.current } : null }));
@@ -23,7 +23,7 @@ async function setup(page) {
     const body = route.request().postDataJSON(); state.requests.push(body); if (state.readGate) await state.readGate;
     if (state.fail === body.dataType) return fulfill(route, { status: 'forbidden', message: 'Result read failed' });
     const stats = { totalMembers: 2, scoredMembers: state.revoked ? 0 : 1, recordCount: state.revoked ? 0 : 1, completedMembers: state.revoked ? 0 : 1 };
-    if (body.dataType === 'overview') return fulfill(route, { status: 'success', stats, overviewRows: Array.from({ length: state.count }, (_, index) => target('p' + (index + 1), index ? 'Alice ' + index : 'Zed', index ? 60 : state.revoked ? 0 : 90, index ? 'Department B' : 'Department A')) });
+    if (body.dataType === 'overview') return fulfill(route, { status: 'success', stats, overviewRows: state.rows || Array.from({ length: state.count }, (_, index) => target('p' + (index + 1), index ? 'Alice ' + index : 'Zed', index ? 60 : state.revoked ? 0 : 90, index ? 'Department B' : 'Department A')) });
     if (body.dataType === 'targetRecords') return fulfill(route, { status: 'success', targetRecordRows: [{ scorerKey: 's1', scorerName: 'Scorer One', recordId: state.revoked ? '' : 'r1', status: state.revoked ? 'pending' : 'completed', statusText: state.revoked ? messages.copy_8d112a0e5f : messages.copy_2220286f1c, scorerDepartment: 'Department A', scorerIdentityCategory: 'Identity A', scorerWorkGroup: 'Group A', submittedAt: state.revoked ? '' : '2026-01-02T03:04:05.000Z' }, { scorerKey: 's2', scorerName: 'Scorer Two', status: 'pending', statusText: messages.copy_8d112a0e5f, scorerHistoricalAssignmentUnavailable: true }] });
     if (body.dataType === 'completion') return fulfill(route, { status: 'success', stats, completionBoards: { departments: [{ groupName: 'Department A', memberCount: 2, completedCount: state.revoked ? 0 : 1 }, { groupName: 'Department B', memberCount: 0, completedCount: 0 }] }, scorerCompletionRows: [{ scorerKey: 's1', scorerName: 'Scorer One', identity: 'Identity A', workGroup: 'Group A', expectedCount: 1, submittedCount: state.revoked ? 0 : 1 }] });
     if (body.dataType === 'scorerTargets') return fulfill(route, { status: 'success', scorerTargetRows: [{ targetId: 'p1', targetName: 'Zed', targetDepartment: 'Department A', targetIdentityCategory: 'Identity A', targetWorkGroup: 'Group A', recordId: state.revoked ? '' : 'r1', status: state.revoked ? 'pending' : 'submitted', statusText: state.revoked ? messages.copy_8d112a0e5f : messages.copy_2220286f1c }] });
@@ -31,7 +31,7 @@ async function setup(page) {
     throw new Error('Unexpected result request');
   });
   await page.route('**/api/revokeScoreRecord', async route => { state.writes.push(route.request().postDataJSON()); if (state.gate) await state.gate; if (state.reject) return fulfill(route, { status: 'conflict', message: 'Revoke rejected' }); state.revoked = true; return fulfill(route, { status: 'success' }); });
-  await page.route('**/api/exportScoreResults', route => { state.exports.push(route.request().postDataJSON()); return fulfill(route, state.reject ? { status: 'conflict', message: 'Export rejected' } : { status: 'success', fileName: 'Results', fileContent: 'UEsDBAo=', extension: 'xlsx' }); });
+  await page.route('**/api/exportScoreResults', route => { state.exports.push(route.request().postDataJSON()); return fulfill(route, state.tooLarge ? { status: 'too_large', rowCount: 96082, maxAllowed: 50000 } : state.reject ? { status: 'conflict', message: 'Export rejected' } : { status: 'success', fileName: 'Results', fileContent: 'UEsDBAo=', extension: 'xlsx' }); });
   return state;
 }
 async function open(page) { await page.goto('/web/admin?subApp=scoring&tab=results'); await expect(page.locator('.result-rank-card').first()).toBeEnabled(); }
@@ -70,6 +70,23 @@ test('native result views, sorting and filters use original parameters and prese
   await page.getByLabel(ui.copy_303b7a8611).selectOption('Group A'); await expect.poll(() => state.requests.at(-1).filters.workGroup).toBe('Group A');
   await page.getByLabel(ui.copy_7ee1272d5b).selectOption('Department B'); await expect.poll(() => state.requests.at(-1).filters.workGroup).toBe(messages.copy_31d4595959);
   expect(await page.locator('.result-summary').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
+});
+
+test('no final score explains missing evaluations without treating a non-100 percent weight sum as an error', async ({ page }) => {
+  const state = await setup(page);
+  state.rows = [
+    target('p-score', 'Zed', 90),
+    { ...target('p-eval', 'Evaluation Missing', null), hasFinalScore: false, finalScore: null, finalScoreStatus: 'evaluations_incomplete', missingComponentCount: 1 }
+  ];
+  for (const width of [375, 768, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    const evaluationCard = page.locator('.result-rank-card').filter({ hasText: 'Evaluation Missing' });
+    await expect(evaluationCard).toContainText(extension.unknownRatio.results.evaluationsIncomplete({ evaluationCount: 1 }));
+    await expect(evaluationCard).not.toContainText('权重合计');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.locator('.result-no-score-reason').evaluateAll(elements => elements.every(element => element.scrollWidth <= element.clientWidth))).toBe(true);
+  }
 });
 
 test('target and record details retain historical information, minute precision, labels and full scroll reach', async ({ page }) => {
@@ -115,6 +132,16 @@ test('all three exports respect returned workbook extension and failed export ke
     await page.getByRole('button', { name: label, exact: true }).click(); if (reportType === 'overview') { state.reject = true; await page.getByRole('dialog').getByRole('button', { name: messages.copy_7ffcbc33aa }).click(); await expect(page.getByText(feedback.writeResultUnknown)).toBeVisible();await expect(page.getByText('Export rejected')).toHaveCount(0); state.reject = false; }
     const download = page.waitForEvent('download'); await page.getByRole('dialog').getByRole('button', { name: messages.copy_7ffcbc33aa }).click(); await page.getByRole('dialog',{name:fileIO.output}).getByRole('button',{name:fileIO.save,exact:true}).click();expect((await download).suggestedFilename()).toBe('Results.xlsx'); await expect(page.getByRole('dialog')).toHaveCount(0); expect(state.exports.at(-1)).toMatchObject({ activityId: 'a1', timezone: 8, reportType, format: 'csv' }); expect(state.exports.at(-1)).not.toHaveProperty('dataType');
   }
+});
+
+test('oversized score export explains the row limit and keeps the export chooser open', async ({ page }) => {
+  const state = await setup(page); state.tooLarge = true; await open(page);
+  await page.getByRole('button', { name: ui.copy_03f903662b, exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: messages.copy_5503123f4c }).click();
+  const notice = extension.exportTooLarge({ rowCount: 96082, maxAllowed: 50000 });
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(notice);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(state.exports).toHaveLength(1);
 });
 
 test('fine permissions independently hide export and revoke actions', async ({ page }) => {

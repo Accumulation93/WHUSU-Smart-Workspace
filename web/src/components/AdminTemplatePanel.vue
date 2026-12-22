@@ -130,7 +130,20 @@ async function save() {
   }
   const payload=questions.value.map(questionPayload);
   const expected=scope();busy.value=true;actionNotice.value='';
-  try{requireSuccess(await callApi('saveScoreTemplate',{id:form.value.id,name:form.value.name.trim(),description:form.value.description,questions:payload}));if(disposed || expected!==scope())return;props.state.resetAfterRead=true;await load();if(!disposed && expected===scope())showToast(messages.copy_743b13ea1b);}
+  try{
+    const request={id:form.value.id,name:form.value.name.trim(),description:form.value.description,questions:payload};
+    let current=request,result=null;
+    while(true){
+      result=await callApi('saveScoreTemplate',current);
+      if(result?.status!=='rescore_required')break;
+      const impact=result.impact||{};
+      const confirmed=await confirmAction({title:extension.rescoreRequiredTitle,body:extension.rescoreRequiredBody(impact),confirmText:extension.rescoreRequiredConfirm,cancelText:copy.common.cancel,danger:true});
+      if(!confirmed || disposed || expected!==scope())return;
+      current={...request,confirmRescore:true,rescoreToken:impact.rescoreToken};
+    }
+    requireSuccess(result);
+    if(disposed || expected!==scope())return;props.state.resetAfterRead=true;await load();if(!disposed && expected===scope())showToast(messages.copy_743b13ea1b);
+  }
   catch(error){if(!disposed && expected===scope())actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(!disposed && expected===scope())busy.value=false;}
 }
 async function act(row,action){

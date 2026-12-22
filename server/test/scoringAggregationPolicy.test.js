@@ -116,6 +116,7 @@ const pool = {
         { record_id: 'record-2', question_index: 1, score: 30 }
       ]];
     }
+    if (sql.includes('FROM rate_target_rules rule_row')) return [[]];
     throw new Error('出现非快照评分查询: ' + sql);
   }
 };
