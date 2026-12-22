@@ -398,12 +398,13 @@ function getHistoricalSnapshotFailure(diagnostics) {
 }
 
 function parsePolicyList(value) {
-  if (Array.isArray(value)) return value.map(item => safeString(item)).filter(Boolean);
+  const normalize = items => items.filter(item => typeof item === 'string').map(safeString);
+  if (Array.isArray(value)) return normalize(value);
   if (!value) return [];
   if (typeof value === 'string') {
     try {
       const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed.map(item => safeString(item)).filter(Boolean) : [];
+      return Array.isArray(parsed) ? normalize(parsed) : [];
     } catch (_) {
       return [];
     }

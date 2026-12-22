@@ -8,6 +8,8 @@
 
 检查包括 `scoringRescoreImpact.test.js`、`scoringRescoreConfirmationMini.test.js`、`scoringUnknownScoringRules.test.js`、`scoringResultCompleteness.test.js`、`scoringSnapshotWriteDatabaseIntegration.test.js`、`auditTemplateSaveIntegration.test.js` 及网页 `admin-rule.spec.js`、`admin-template.spec.js`。覆盖多岗位去重、确认失效、取消、改题、换模板、回滚、待办恢复和 2.5 倍权重。
 
+公示重算曾查询规则条款表中不存在的 `sort_order`，导致 MySQL 报错 1054。现与管理端共用同一事务内读出的规则、岗位和对象分组，保留未分组的空组名。评分明细导出原先会把“不了解”显示成 0，现分值留空，真实零分仍显示 0。`auditTemplateSaveIntegration.test.js` 用已提交的人员和对象评分校验公示结果，并回读 Excel 对比两类答案。网页题目缺少权重或分值标签时，`scoring.spec.js` 检查默认权重和分隔符。
+
 ## 2026-12-18：评分模板改版后重复加权、异常答案被当成 0 分、错误限制权重合计
 
 活动进行中修改评分模板后，旧答卷按提交时题目计算，新答卷按新题目计算，本来都正确；但汇总又把两个计算摘要当成两份独立评价，各自乘一次当前模板权重。例如模板当前权重是 40%，同一对象收到改版前后各一份 10 分答卷，最终分会被算成 8 分贡献而不是 4 分。计分明细也显示两条完整权重，导致明细相加与总分不一致。现按“对象 + 规则 + 模板”合并所有有效历史版本，按有效记录数合并模板平均分后只乘一次当前权重；总分与计分明细共用同一聚合结果。同一条规则在两个不重叠条款中重复选择同一模板时，权重和计算方式也必须一致，否则保存时直接拒绝，不能让后一项悄悄覆盖前一项。

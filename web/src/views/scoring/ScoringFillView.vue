@@ -61,10 +61,10 @@
                   {{ questions.indexOf(question) + 1 }}. {{ question.question }}
                 </span>
                 <span v-if="question.isDiscrete" class="soft">
-                  {{ question.scoreLabel }} · {{ scoreOptionsTool.formatScoreOptions(question.scoreOptions) ? extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) : '' }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ extension.scoreOptions.fill.help }}
+                  <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreOptionsTool.formatScoreOptions(question.scoreOptions) ? extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) : '' }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ extension.scoreOptions.fill.help }}
                 </span>
                 <span v-else class="soft">
-                  {{ question.scoreLabel }} · {{ scoreCopy.copy_c3ec61e536 }}{{ question.minValue }} - {{ question.maxValue }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ scoreCopy.copy_0e686e89bb }}{{ question.startValue }} · {{ scoreCopy.copy_8e8047cbd6 }}{{ question.stepValue }}
+                  <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreCopy.copy_c3ec61e536 }}{{ question.minValue }} - {{ question.maxValue }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ scoreCopy.copy_0e686e89bb }}{{ question.startValue }} · {{ scoreCopy.copy_8e8047cbd6 }}{{ question.stepValue }}
                 </span>
               </div>
               <div class="score-value-row">
@@ -351,6 +351,7 @@ async function load() {
     answerErrors.value = {};
     const questions = (result.templateBundle && result.templateBundle.questions) || [];
     questions.forEach(question => {
+      question.questionWeight = Number(question.questionWeight) || 1;
       question.isDiscrete = scoreOptionsTool.storedScoreOptions(question.scoreOptions).length > 0;
     });
     const seeded = {};

@@ -36,4 +36,4 @@
 
 ## 核对进度
 
-已核对小程序的 `ruleBehavior.js`、`templateBehavior.js`、`adminUtils.js`、`adminWorkbenchContent.wxml` 和 `score.wxml`，以及网页的 `AdminRulePanel.vue`、`AdminTemplatePanel.vue`、`RuleTemplateEditor.vue`、`scoringRuleForm.js` 和 `ScoringFillView.vue`。本次放行覆盖上述 7 项定稿。实施后还需核对引用、格式化参数和实际显示。
+已核对小程序的 `ruleBehavior.js`、`templateBehavior.js`、`adminUtils.js`、`adminWorkbenchContent.wxml` 和 `score.wxml`，以及网页的 `AdminRulePanel.vue`、`AdminTemplatePanel.vue`、`RuleTemplateEditor.vue`、`scoringRuleForm.js` 和 `ScoringFillView.vue`。本次放行覆盖上述 7 项定稿。实施后，前端设计和语言审核分别核对了 390、768、1180 像素宽的 15 张网页截图。涉及改题、换模板、权重输入与报错、“不了解”说明，含 17 条和 12 条记录两组动态提醒。小程序原生提示与三档实体设备仍未完成现场验证。

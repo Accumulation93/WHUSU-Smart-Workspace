@@ -101,19 +101,24 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
     access.read = async (...args) => { const current = await originalRead(...args); await revoke(racingGrant); return current; };
     assert.equal((await post('getScoreResults', request)).status, 'forbidden');
   } finally { access.read = originalRead; }
-  const update = await grant('调整评分规则与模板', ['scoring.rules.update', 'scoring.templates.update', 'scoring.results.read']);
+  const update = await grant('调整评分规则与模板', ['scoring.rules.update', 'scoring.templates.update', 'scoring.results.read', 'scoring.results.export']);
   const withWeight = { ...ruleForm, clauses: [{ ...ruleForm.clauses[0],
     templateConfigs: [{ ...ruleForm.clauses[0].templateConfigs[0], weight: '2.5' }] }] };
   const weighted = await post('saveRateRule', withWeight);
   assert.equal(weighted.status, 'success', JSON.stringify(weighted));
   assert.equal(weighted.invalidatedRecordCount, 0);
   assert.equal((await post('getScoreResults', request)).overviewRows[0].finalScore, 200);
+  const summary = require('../../src/modules/scoring/services/publicationSummary');
+  const published = await pool.withTransaction(connection => summary.calculate(connection, 'rule-activity', 'submit-a'));
+  assert.equal(new Map(published.scores).get('audit-assignment').finalScore, 200);
   const template = { id: 'rule-template', name: '改名保留评分', description: '',
     questions: [{ question: '专项评分', weight: 1, minValue: 0, maxValue: 100, startValue: 0, stepValue: 1 }] };
   const renamed = await post('saveScoreTemplate', template);
   assert.equal(renamed.status, 'success', JSON.stringify(renamed));
   assert.equal(renamed.invalidatedRecordCount, 0);
   template.questions[0].question = '改题后重新评分';
+  template.questions[0].allowUnknown = true;
+  template.questions.push({ ...template.questions[0], question: '有效零分' });
   const preview = await post('saveScoreTemplate', template);
   assert.equal(preview.status, 'rescore_required', JSON.stringify(preview));
   const { rescoreToken, ...counts } = preview.impact;
@@ -144,8 +149,20 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal((await post('submitScoreRecord', submission)).status, 'template_mismatch');
   const fresh = await post('getScoreFormData', { targetId: 'audit-assignment' });
   assert.equal(Boolean(fresh.existingRecord), false);
-  const regraded = await post('submitScoreRecord', { ...submission, templateConfigSignature: fresh.rule.templateConfigSignature });
+  const regraded = await post('submitScoreRecord', { ...submission, templateConfigSignature: fresh.rule.templateConfigSignature,
+    answers: [{ questionIndex: 1, score: 0, isUnknown: true }, { questionIndex: 2, score: 0, isUnknown: false }] });
   assert.equal(regraded.status, 'success', JSON.stringify(regraded));
+  const details = await post('exportScoreResults', { activityId: 'rule-activity', reportType: 'detail', format: 'excel' });
+  assert.equal(details.status, 'success', JSON.stringify(details));
+  const detailBook = new (require('exceljs').Workbook)();
+  await detailBook.xlsx.load(Buffer.from(details.fileContent, 'base64'));
+  const sheet = detailBook.worksheets[0];
+  const header = sheet.getRow(1).values;
+  assert.equal(header.includes('学号'), false);
+  const column = header.indexOf(require('../../src/locales/zh-CN/generated/modules/scoring/routes/results').copy_011a01321b);
+  assert(column > 0);
+  assert.equal(sheet.getRow(2).getCell(column).value ?? '', '');
+  assert.equal(sheet.getRow(3).getCell(column).value, '0');
   await pool.query("INSERT INTO score_question_templates(id,name,org_id) VALUES ('other-template','换用模板','submit-a')");
   const replaced = { ...ruleForm, clauses: [{ ...ruleForm.clauses[0],
     templateConfigs: [{ ...ruleForm.clauses[0].templateConfigs[0], templateId: 'other-template' }] }] };

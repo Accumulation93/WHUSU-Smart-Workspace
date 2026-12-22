@@ -64,6 +64,9 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert.equal(revisedRecord.revision_number,2);
     assert.deepEqual(revisedRecord.calculation_context_snapshot,record.calculation_context_snapshot);
     assert.equal((await require('../../src/modules/scoring/utils/scoreCalc').computeValidScoreMap(activity.id,reference.organizationId,{connection:pool})).finalScoreMap.get(object.id).finalScore,60);
+    const summary = require('../../src/modules/scoring/services/publicationSummary');
+    const published = await pool.withTransaction(connection => summary.calculate(connection, activity.id, reference.organizationId));
+    assert.equal(new Map(published.scores).get(object.id).finalScore, 60);
     const gcjCenter = require('../../src/modules/scoring/utils/mapCoordinates').wgs84ToGcj02(location.latitude,location.longitude);
     assert.equal((await post('saveScoreActivity',{...form,id:activity.id,objects:editableObjects,locationPolicy:{enabled:true,...gcjCenter,radiusMeters:50,coordinateType:'gcj02',name:'Map place',address:'Map address'}})).status,'success');
     const secondForm = await post('getScoreFormData',{activityId:activity.id,targetId:object.id},secondActor);

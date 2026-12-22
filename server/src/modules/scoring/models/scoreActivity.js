@@ -7,9 +7,9 @@ async function getAll(connection = pool, organizationId) {
   return rows;
 }
 
-async function getById(id) {
-  const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query('SELECT * FROM score_activities WHERE id = ? AND org_id = ?', [id, orgId]);
+async function getById(id, connection = pool, organizationId) {
+  const orgId = organizationId || await getCurrentOrgId();
+  const [rows] = await connection.query('SELECT * FROM score_activities WHERE id = ? AND org_id = ?', [id, orgId]);
   return rows[0] || null;
 }
 

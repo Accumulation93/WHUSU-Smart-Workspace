@@ -169,6 +169,8 @@ test('评分填写按题目校验并与服务端约定一致', async ({ page }) 
   await expect(page.getByRole('heading', { name: '张同学' })).toBeVisible();
   await expect(page.getByText('工作完成情况', { exact: false })).toBeVisible();
 
+  await expect(page.locator('.score-question .soft').first()).toContainText(extension.unknownRatio.fill.questionWeight + '1');
+
   // 未填写完整时不得提交
   await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).click();
   await expect(page.getByText(copy.scoring.questionRequired)).toBeVisible();
