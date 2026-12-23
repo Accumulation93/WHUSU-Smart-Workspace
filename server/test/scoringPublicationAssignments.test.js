@@ -185,7 +185,7 @@ const rulesSource = fs.readFileSync(
 );
 const rateGenerateStart = rulesSource.indexOf("router.post('/generateRateTargetRules'");
 const rateGenerateSource = rulesSource.slice(rateGenerateStart);
-assert.match(rateGenerateSource, /participantService\.listParticipants\(orgId, 'assignment'\)/);
+assert.match(rateGenerateSource, /participantService\.listParticipants\(orgId, 'assignment', connection\)/);
 assert.doesNotMatch(rateGenerateSource, /hrInfoModel|FROM\s+hr_info/i, '评分规则自动生成必须基于全部在职岗位');
 
 const generateStart = routeSource.indexOf("router.post('/generatePubViewRules'");

@@ -10,6 +10,7 @@ process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'test-only';
 
 let nextId = 1;
 let failOnDepartment = '';
+let assignments = [{ department_id: 'department-1', identity_id: 'identity-scorer', assignment_kind: 'staff' }];
 let state = {
   activities: [
     { id: 'activity-1', name: '活动一', org_id: 'org-1' },
@@ -43,6 +44,21 @@ function normalizeSql(sql) {
 const connection = {
   async query(sql, params = []) {
     const normalized = normalizeSql(sql);
+    if (normalized.startsWith('SELECT l.identity_id, l.nature_id FROM identity_nature_links')) {
+      assert.strictEqual(params[0], 'org-1');
+      assert.deepStrictEqual(params[1], ['identity-scorer']);
+      return [['staff', 'liaison'].map(nature_id => ({ identity_id: 'identity-scorer', nature_id }))];
+    }
+    if (normalized.startsWith('SELECT rule_id FROM rate_rule_clauses WHERE org_id')) {
+      return [state.clauses.filter(row => row.org_id === params[0] && params[1].includes(row.rule_id))];
+    }
+    if (normalized.startsWith('UPDATE rate_target_rules SET nature_ids = ?, updated_at')) {
+      const row = state.rules.find(item => item.id === params[2] && item.org_id === params[3]
+        && item.activity_id === params[4] && item.nature_ids == null && item.scorer_selection === 'conditions');
+      assert(row);
+      row.nature_ids = params[0];
+      return [{ affectedRows: 1 }];
+    }
     if (normalized.startsWith('SELECT * FROM rate_target_rules WHERE org_id=?')) {
       return [state.rules.filter(row => row.org_id === params[0] && row.activity_id === params[1] && row.id !== params[2])];
     }
@@ -119,12 +135,12 @@ const connection = {
     }
     if (normalized.startsWith('INSERT INTO rate_target_rules')) {
       if (params[2] === failOnDepartment) throw new Error('模拟第二条写入失败');
-      const generated = normalized.includes('VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)');
+      const generated = normalized.includes('nature_ids, is_active, allow_self_assessment');
       state.rules.push({
         id: params[0], activity_id: params[1], scorer_department_id: params[2],
         scorer_identity_id: params[3], scorer_key: params[4],
         allow_self_assessment: generated ? 1 : params[5],
-        org_id: generated ? params[5] : params[6]
+        scorer_selection: 'conditions', nature_ids: generated ? params[5] : null, org_id: params[6]
       });
       return [{ affectedRows: 1 }];
     }
@@ -221,8 +237,11 @@ const mocks = {
   '../models/scoreTemplate': {},
   '../models/scoreQuestion': {},
   '../services/participants': {
-    async listParticipants() {
-      return [{ department_id: 'department-1', identity_id: 'identity-scorer' }];
+    async listParticipants(orgId, granularity, tx) {
+      assert.strictEqual(orgId, 'org-1');
+      assert.strictEqual(granularity, 'assignment');
+      assert.strictEqual(tx, connection);
+      return assignments;
     }
   },
   '../../../config/db': database,
@@ -395,6 +414,43 @@ function rateRule(departmentId, overrides = {}) {
   const duplicateRepaired = await invoke('/generateRateTargetRules', { activityId: 'activity-1' });
   assert.strictEqual(duplicateRepaired.status, 'success');
   assert.deepStrictEqual(state.rules.map((row) => row.id), ['duplicate-a'], '必须保留已有历史评分的规则并删除无引用重复项');
+
+  const generate = () => invoke('/generateRateTargetRules', { activityId: 'activity-1' });
+  const firstAssignment = assignments[0];
+  assignments = [firstAssignment, { ...firstAssignment, assignment_kind: 'liaison' }, firstAssignment,
+    { ...firstAssignment, department_id: 'department-2' }];
+  state.rules[0].scorer_selection = 'conditions';
+  state.rules[0].nature_ids = null;
+  assert.strictEqual((await generate()).createdCount, 1);
+  assert.strictEqual(state.rules[0].nature_ids, null, '已有提交的类别不得自动收窄');
+  assert.deepStrictEqual(JSON.parse(state.rules[1].nature_ids), ['staff']);
+  state.records = [];
+  state.clauses = [{ rule_id: 'duplicate-a', org_id: 'org-1' }];
+  assert.strictEqual((await generate()).createdCount, 0);
+  assert.strictEqual(state.rules[0].nature_ids, null, '已配置但不限性质的类别原样保留');
+  state.clauses = [];
+  state.rules[0].scorer_selection = 'assignments';
+  assert.strictEqual((await generate()).createdCount, 0);
+  assert.strictEqual(state.rules[0].nature_ids, null, '不得修改指定岗位的规则');
+  state.rules[0].scorer_selection = 'conditions';
+  state.rules[0].allow_self_assessment = 0;
+  assert.strictEqual((await generate()).createdCount, 0);
+  assert.deepStrictEqual(JSON.parse(state.rules[0].nature_ids), ['liaison', 'staff']);
+  assert.strictEqual(state.rules[0].allow_self_assessment, 0);
+  assignments = [firstAssignment];
+  const unchanged = cloneState(state);
+  assert.strictEqual((await generate()).createdCount, 0);
+  assert.deepStrictEqual(state, unchanged, '已设性质不随当前岗位变化而重写');
+  state.rules = [];
+  assignments = [firstAssignment, { ...firstAssignment, department_id: 'department-2', assignment_kind: 'other-org' }];
+  assert.strictEqual((await generate()).status, 'identity_nature_mismatch');
+  assert.strictEqual(state.rules.length, 0);
+  assignments[1].assignment_kind = 'staff';
+  failOnDepartment = 'department-2';
+  assert.strictEqual((await generate()).status, 'error');
+  assert.strictEqual(state.rules.length, 0, '后续类别生成失败必须回滚全部写入');
+  failOnDepartment = '';
+  assert.strictEqual((await generate()).createdCount, 2);
 
   console.log('评分规则批量保存原子性、组织隔离、上限、重复项与幂等测试通过');
 })().catch((error) => {

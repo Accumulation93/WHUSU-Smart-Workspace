@@ -412,6 +412,39 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
     assert.equal(Number((await pool.query('SELECT COUNT(*) AS count FROM rate_rule_clauses WHERE rule_id=?', [first.id]))[0][0].count), 0);
     assert.equal(Number((await pool.query('SELECT COUNT(*) AS count FROM rate_target_rules WHERE id=?', [second.id]))[0][0].count), 1);
     await revoke(selected);
+    // 只有新增权时可以生成新类别，不能借重新生成改写既有类别。
+    const generateBody = { activityId: 'rule-activity' };
+    const generatedNew = await post('generateRateTargetRules', generateBody);
+    assert.equal(generatedNew.status, 'success', JSON.stringify(generatedNew));
+    assert.equal(generatedNew.createdCount, 1);
+    const [fresh] = (await pool.query("SELECT id,nature_ids FROM rate_target_rules WHERE org_id='submit-a' AND activity_id='rule-activity' AND scorer_key='audit-department::audit-identity'"))[0];
+    assert.deepEqual(fresh.nature_ids, ['staff']);
+    await pool.query("UPDATE rate_target_rules SET nature_ids=NULL,allow_self_assessment=0 WHERE id=? AND org_id='submit-a'", [fresh.id]);
+    assert.equal((await post('generateRateTargetRules', generateBody)).status, 'forbidden');
+    const maintain = await grant('维护生成的评分人类别', ['scoring.rules.read', 'scoring.rules.update', 'scoring.rules.delete'],
+      [{ kind: 'records', ids: [fresh.id] }]);
+    const readGenerated = async () => (await post('listRateRules', generateBody)).rules.find(row => row.id === fresh.id);
+    assert.equal((await readGenerated()).natureIds, null);
+    const repaired = await post('generateRateTargetRules', generateBody);
+    assert.equal(repaired.status, 'success', JSON.stringify(repaired));
+    assert.equal(repaired.createdCount, 0);
+    const empty = await readGenerated();
+    assert.deepEqual(empty.natureIds, ['staff']);
+    assert.equal(empty.allowSelfAssessment, false);
+    assert.deepEqual(empty.clauses, []);
+    const batch = await post('batchSaveRateRules', { rules: [{ ...form, id: empty.id, mode: 'replace',
+      scorerSelection: empty.scorerSelection, scorerAssignmentIds: empty.scorerAssignmentIds,
+      natureIds: empty.natureIds, allowSelfAssessment: empty.allowSelfAssessment,
+      clauses: form.clauses.map(clause => ({ ...clause, natureIds: ['staff'] })) }] });
+    assert.equal(batch.status, 'success', JSON.stringify(batch));
+    const configured = await readGenerated();
+    assert.deepEqual(configured.natureIds, ['staff']);
+    assert.equal(configured.allowSelfAssessment, false);
+    assert.deepEqual(configured.clauses[0].natureIds, ['staff']);
+    assert.equal((await post('generateRateTargetRules', generateBody)).createdCount, 0);
+    assert.deepEqual(await readGenerated(), configured);
+    assert.equal((await post('deleteRateRule', { id: fresh.id })).status, 'success');
+    await revoke(maintain);
     await revoke(create);
     assert.equal((await post('saveRateRule', form)).status, 'forbidden');
     console.log('评分规则5入口与公示管理15入口：真实HTTP/MySQL保存回读、岗位评优指定、指定范围、批量回滚、并发生成、发布通知失败回滚、汇总与Excel隐私及撤权通过');

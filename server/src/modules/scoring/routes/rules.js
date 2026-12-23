@@ -18,6 +18,7 @@ const activityModel = require('../models/scoreActivity');
 const templateModel = require('../models/scoreTemplate');
 const questionModel = require('../models/scoreQuestion');
 const participantService = require('../services/participants');
+const { collectRuleCategories } = require('../services/publicationAssignments');
 const pool = require('../../../config/db');
 const { withTransaction } = pool;
 const { getCurrentOrgId } = require('../../../utils/orgContext');
@@ -926,26 +927,6 @@ router.post('/generateRateTargetRules', async (req, res) => {
     if (!activity) return res.json({ status: 'invalid_params', message: localeCopy.copy_4f0d449737 });
 
     const orgId = await getCurrentOrgId();
-    const [assignmentRows, departments, identities] = await Promise.all([
-      participantService.listParticipants(orgId, 'assignment'),
-      departmentModel.getAll(),
-      identityModel.getAll()
-    ]);
-
-    const deptMap = buildNameMap(departments);
-    const identityMap = buildNameMap(identities);
-
-    const categories = new Map();
-    assignmentRows.forEach((item) => {
-      const depId = safeString(item.department_id);
-      const idId = safeString(item.identity_id);
-      if (!depId || !idId) return;
-      const scorerKey = depId + '::' + idId;
-      if (!categories.has(scorerKey)) {
-        categories.set(scorerKey, { activityId, scorerKey, scorerDepartmentId: depId, scorerIdentityId: idId, isActive: true });
-      }
-    });
-
     const outcome = await withTransaction(async (connection) => {
       const session = await ruleAuthorization.begin(connection, orgId, reference);
       ruleAuthorization.requireOperation(session, orgId, 'create', '');
@@ -955,6 +936,8 @@ router.post('/generateRateTargetRules', async (req, res) => {
         [activityId, orgId],
         localeCopy.copy_4f0d449737
       );
+      const assignments = await participantService.listParticipants(orgId, 'assignment', connection);
+      const categories = collectRuleCategories(assignments);
       const [existingRules] = await connection.query(
         `SELECT * FROM rate_target_rules
           WHERE activity_id = ? AND org_id = ?
@@ -1009,23 +992,39 @@ router.post('/generateRateTargetRules', async (req, res) => {
         );
       }
 
-      const rulesToAdd = [];
-      for (const rule of categories.values()) {
-        if (!survivorByKey.has(rule.scorerKey)) rulesToAdd.push(rule);
+      // 仅在管理员重新生成时补齐空类别。已有评分、已配范围或已选性质的规则保持原样。
+      const pending = [];
+      const emptyCandidates = [];
+      for (const [scorerKey, category] of categories) {
+        const previous = survivorByKey.get(scorerKey);
+        if (!previous) {
+          pending.push({ ...category, scorerKey, id: generateId() });
+        } else if (previous.nature_ids == null && previous.scorer_selection === 'conditions'
+          && previous.scorer_department_id === category.deptId && previous.scorer_identity_id === category.identId
+          && !referencedRuleIds.has(previous.id)) {
+          emptyCandidates.push({ ...category, scorerKey, existingId: previous.id });
+        }
+      }
+      const createdCount = pending.length;
+      const configured = await ruleNatures.configuredRuleIds(connection, orgId, emptyCandidates.map(row => row.existingId));
+      for (const category of emptyCandidates) {
+        if (configured.has(category.existingId)) continue;
+        ruleAuthorization.requireOperation(session, orgId, 'update', category.existingId);
+        pending.push(category);
+      }
+      if (pending.length) {
+        await dictionaryUsage.assertDictionaryReferences({
+          connection, organizationId: orgId, departmentIds: pending.map(item => item.deptId),
+          identityCategoryIds: pending.map(item => item.identId)
+        });
+        await ruleNatures.validateGenerated(connection, orgId, pending);
       }
       const nowUtc = nowMysqlUtc();
-      for (const rule of rulesToAdd) {
-        await connection.query(
-          `INSERT INTO rate_target_rules
-            (id, activity_id, scorer_department_id, scorer_identity_id, scorer_key,
-             is_active, allow_self_assessment, org_id, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
-          [generateId(), activityId, rule.scorerDepartmentId, rule.scorerIdentityId,
-            rule.scorerKey, orgId, nowUtc, nowUtc]
-        );
+      for (const category of pending) {
+        await ruleNatures.writeGenerated(connection, orgId, activityId, category, nowUtc);
       }
       return {
-        createdCount: rulesToAdd.length,
+        ruleCount: categories.size, createdCount,
         removedDuplicateCount: removableRules.length
       };
     });
@@ -1033,12 +1032,13 @@ router.post('/generateRateTargetRules', async (req, res) => {
     res.json({
       status: 'success',
       collectionName: 'rate_target_rules',
-      ruleCount: categories.size,
+      ruleCount: outcome.ruleCount,
       createdCount: outcome.createdCount,
-      keptCount: categories.size - outcome.createdCount,
+      keptCount: outcome.ruleCount - outcome.createdCount,
       removedDuplicateCount: outcome.removedDuplicateCount,
-      departmentsResolved: Array.from(categories.values()).filter((r) => deptMap.has(r.scorerDepartmentId)).length,
-      identitiesResolved: Array.from(categories.values()).filter((r) => identityMap.has(r.scorerIdentityId)).length
+      // 岗位查询已按组织内连接部门和身份，未匹配的岗位不会进入类别。
+      departmentsResolved: outcome.ruleCount,
+      identitiesResolved: outcome.ruleCount
     });
   } catch (e) {
     respondRateRuleError(res, e);

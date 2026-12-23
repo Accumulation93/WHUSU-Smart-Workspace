@@ -2437,3 +2437,9 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 开发版微信登录失败不是线上接口故障，而是本地模拟测试期间曾将 `miniprogram/utils/api.js` 临时指向 `http://127.0.0.1:4192/api`，同时本地服务使用假的 `WECHAT_APPID=local-sim-appid`，真实微信 code 无法换取会话。现场操作后已恢复 `https://accumulation93.com/api` 和原私有项目配置，并重新用真实微信账号登录成功。以后临时切换本地 API 后必须单独恢复并验证微信登录，不能只用本地口令登录代表开发版可用。
 
 本轮再次出现 `WXML file not found: ./components/ui-icon/ui-icon.wxml`。核对 `miniprogram/components/ui-icon/` 四个文件均存在，`miniprogram-compat-audit.js` 通过 40 页、511 个 JS、145 个 WXML；原因是开发者工具编译缓存仍持有旧的组件依赖表。按既有规则执行官方 `cli.bat cache --clean compile` 并重新打开项目后，控制台编译错误消失，模拟器恢复页面。以后遇到“文件存在但编译报缺失”先核对实际路径、配置和兼容性审计，再只清理可重建的编译缓存，不修改登录数据或编译开关。
+
+## 2026-12-23 生成评分人类别漏写工作角色性质
+
+在职岗位已有性质，生成的类别却无法批量配置。原实现按部门和身份分组后丢失了岗位性质。生成时改为在同一事务内读取有效岗位，将每组实际出现的性质去重并逐项核对组织与身份。管理员再次生成时，仅有修改权限才可补齐未指定性质、没有范围和评分记录的条件类别。保留原编号、自评开关和已有规则，不在读取时修改数据。
+
+运行 `node --test server/test/scoringBatchRateRules.test.js server/test/scoringPublicationAssignments.test.js` 核对多性质、重复生成、跨组织、指定岗位、已评分规则和整批回滚。使用隔离 MySQL 运行 `node server/test/auditTemplateSaveIntegration.test.js`，验证生成、无修改权限拒绝、原位补齐、批量保存以及重新读取。
