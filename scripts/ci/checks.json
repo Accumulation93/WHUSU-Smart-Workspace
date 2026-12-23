@@ -23,6 +23,9 @@
       "scripts/copy-quality-audit-test.js"
     ],
     [
+      "scripts/locale-template-integrity-test.js"
+    ],
+    [
       "scripts/org-lifecycle-audit.js",
       "--strict",
       "--self-test"
@@ -44,6 +47,15 @@
     ],
     [
       "scripts/submission-reference-audit.js"
+    ],
+    [
+      "scripts/submission-feedback-audit.js"
+    ],
+    [
+      "scripts/submission-feedback-test.js"
+    ],
+    [
+      "scripts/loading-interface-audit.js"
     ],
     [
       "scripts/submission-reference-audit.js",
@@ -78,6 +90,15 @@
       "scripts/dialog-keyboard-audit.js"
     ],
     [
+      "scripts/dialog-focus-test.js"
+    ],
+    [
+      "scripts/draft-leave-test.js"
+    ],
+    [
+      "scripts/list-filter-row-test.js"
+    ],
+    [
       "scripts/user-visible-copy-audit.js",
       "--strict"
     ],
@@ -101,7 +122,8 @@
       "--strict-guidance"
     ],
     [
-      "scripts/copy-quality-audit.js"
+      "scripts/copy-quality-audit.js",
+      "--strict"
     ]
   ],
   "tests": [

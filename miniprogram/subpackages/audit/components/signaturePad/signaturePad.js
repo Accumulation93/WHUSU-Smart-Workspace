@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const copy = require('../../package-resources/locales/zh-CN/auditSigning');
 const common = require('../../../../locales/zh-CN/common');
 const assets = require('../../../../utils/auditSigningAssets');
@@ -12,6 +13,7 @@ function removePanelFrame(path) {
 
 // 连续画布只用于普通布局工作区，禁止放入 Portal 或祖先变换弹窗。
 Component({
+  behaviors: [require('../../../../utils/dialogFocus').dialogFocusBehavior],
   properties: {
     initialImage: { type: String, value: '' },
     fileImage: { type: String, value: '', observer(next, previous) {
@@ -403,16 +405,22 @@ Component({
     },
     setMode(event) { this.onTouchCancel(); const mode = event.currentTarget.dataset.mode; this.setData({ mode }); if (mode === 'browse') this.closeTools(); this.triggerEvent('modechange', { mode }); },
     setColor(event) { this._setColor(event.currentTarget.dataset.color); },
+    showPadError(content) {
+      if (!this._alive || this._hidden) return;
+      this.setData({ notice: content });
+      appToast.showModal({ content, showCancel: false });
+    },
     async recolorSelected() {
-      if (!this.data.ready || this._recoloring) return;
+      if (this._recoloring) return;
+      if (!this.data.ready) return this.showPadError(copy.failed);
       const id = this.properties.activeId;
       if (ink.recolorLayer(this._history, this._draft.materials, this.properties.page, id, this.data.color)) {
         this._syncHistory(); this._render(); return;
       }
       const material = this._draft.materials.find(item => item._idx === id);
-      if (!material || material.signatureType !== 'signature') return;
+      if (!material || material.signatureType !== 'signature') return this.showPadError(copy.signatureFailed);
       const source = this._materialSource(material), image = this._images[source];
-      if (!image) return;
+      if (!image) return this.showPadError(copy.signatureFailed);
       this._recoloring = true; this.setData({ recoloring: true }); this.triggerEvent('processing', { busy: true });
       let temporaryPath;
       const cursor = this._history.cursor, color = this.data.color;
@@ -429,7 +437,7 @@ Component({
         if (millimeters !== null) imageData = ink.withSignatureWidth(imageData, millimeters);
         if (imageData.length > Math.ceil(2 * 1024 * 1024 * 4 / 3) + 64) throw new Error('too_large');
         if (this._alive && !this._hidden && this._history.cursor === cursor && this._draft.materials.includes(material) && this._materialSource(material) === source) this.triggerEvent('recolor', { id, imageData });
-      } catch (_) { if (this._alive) this.setData({ notice: copy.exportFailed }); }
+      } catch (_) { this.showPadError(copy.exportFailed); }
       finally {
         if (temporaryPath) wx.getFileSystemManager().unlink({ filePath: temporaryPath, fail() {} });
         this._recoloring = false;
@@ -443,7 +451,7 @@ Component({
     toggleCustom() { this.setData({ custom: !this.data.custom }); },
     setHex(event) {
       const value = event.detail.value;
-      if (!/^#[0-9a-f]{6}$/i.test(value)) { this.setData({ notice: copy.colorInvalid }); return; }
+      if (!/^#[0-9a-f]{6}$/i.test(value)) return this.showPadError(copy.colorInvalid);
       this._setColor(value);
     },
     setChannel(event) {
@@ -460,7 +468,7 @@ Component({
       this.onTouchCancel(); const page = (forward ? ink.redo : ink.undo)(this._history, this._draft && this._draft.materials); this.triggerEvent('historychange'); this._syncHistory();
       if (page != null && page !== this.properties.page) this.triggerEvent('pagechange', { page }); else this._render();
     },
-    onClear() { wx.showModal({ title: this._blank ? copy.clearPadTitle : copy.clearTitle, content: this._blank ? copy.clearPadBody : copy.clearBody, success: result => {
+    onClear() { appToast.showModal({ title: this._blank ? copy.clearPadTitle : copy.clearTitle, content: this._blank ? copy.clearPadBody : copy.clearBody, success: result => {
       if (!this._alive || !result.confirm) return;
       ink.appendOperation(this._history, { page: this.properties.page, type: 'clear' }); this._syncHistory(); this._render();
     } }); },
@@ -494,8 +502,12 @@ Component({
         positionY: (region.top + bounds.top + bounds.height / 2) / size.height, page: this.properties.page };
     },
     async onConfirm() {
-      try { const exported = await this.exportPage(); if (!exported) { this.setData({ notice: copy.empty }); return; } this.triggerEvent('confirm', exported); }
-      catch (error) { this.setData({ notice: error.message === 'too_large' ? copy.tooLarge : copy.exportFailed }); }
+      try {
+        const exported = await this.exportPage();
+        if (!this._alive || this._hidden) return;
+        if (!exported) return this.showPadError(copy.empty);
+        this.triggerEvent('confirm', exported);
+      } catch (error) { this.showPadError(error.message === 'too_large' ? copy.tooLarge : copy.exportFailed); }
     }
   }
 });

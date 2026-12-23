@@ -13,7 +13,6 @@ function fixture(options = {}) {
   const calls = [];
   const modals = [];
   const scrolls = [];
-  const leaveGuards = [];
   const orgSession = {
     beginRequest(page, channel) {
       page._sequences = page._sequences || {};
@@ -34,11 +33,10 @@ function fixture(options = {}) {
       showToast() {},
       showModal(value) { modals.push(value); },
       pageScrollTo(value) { scrolls.push(value); },
-      getSystemInfoSync() { return { windowHeight: 700 }; },
-      enableAlertBeforeUnload(value) { leaveGuards.push(value); },
-      disableAlertBeforeUnload() { leaveGuards.push('off'); }
+      getSystemInfoSync() { return { windowHeight: 700 }; }
     },
     require(name) {
+      if (name.endsWith('/appToast')) return { showLoading() {}, hideLoading() {}, showToast() {}, showModal(value) { modals.push(value); } };
       if (name.endsWith('/orgSession')) return orgSession;
       if (name.includes('/locales/') || name.endsWith('/adminUtils') || name.endsWith('/hrTemplateSwitchDraft')
         || name.endsWith('/utils/hrFieldMatching') || name.endsWith('/utils/hrTemplateValidationView') || name.endsWith('/utils/api')) return localRequire(name);
@@ -86,7 +84,7 @@ function fixture(options = {}) {
       throw new Error('意外的持久化请求：' + name);
     }
   }, definition.methods);
-  return { page, calls, modals, scrolls, leaveGuards, switchContext() { context = 'org-b'; } };
+  return { page, calls, modals, scrolls, switchContext() { context = 'org-b'; } };
 }
 
 function turn() { return new Promise(resolve => setImmediate(resolve)); }
@@ -255,13 +253,14 @@ async function main() {
   f = fixture();
   f.page.onHrProfileTemplateInput({ currentTarget: { dataset: { field: 'name' } }, detail: { value: '改过的名字' } });
   assert.equal(f.page.data.hrTemplateDirty, true);
-  assert.equal(f.leaveGuards[f.leaveGuards.length - 1].message, '模板还有未保存的修改', '有改动时离开要提醒');
+  assert.ok(fs.readFileSync(path.join(__dirname, '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8')
+    .includes('<draft-leave-guard wx:if="{{showHrTemplateEditor && hrTemplateDirty}}"'), '有改动时离开要提醒');
   f.page.cancelHrProfileTemplateEditor();
   assert.equal(f.modals[0].content, '有未保存的修改，放弃后无法恢复。确定放弃吗？');
   assert.equal(f.page.data.showHrTemplateEditor, true, '未确认前不能关掉编辑器');
   f.modals[0].success({ confirm: true });
   assert.equal(f.page.data.showHrTemplateEditor, false);
-  assert.equal(f.leaveGuards[f.leaveGuards.length - 1], 'off');
+  assert.equal(f.page.data.hrTemplateDirty, false);
 
   f = fixture();
   f.page.data.hrProfileTemplateForm = { id: '', name: 'fixture', description: '', editMode: 'direct', fields: [

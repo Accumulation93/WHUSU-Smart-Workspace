@@ -3,3 +3,4 @@
   <workspace-hero tone="{{tone}}" app-name="{{common.brandName}}" page-name="{{ui.title}}" />
   <assignment-nature-editor id="assignment-nature-editor" copy-id="{{copyId}}" />
 </view>
+<app-toast />

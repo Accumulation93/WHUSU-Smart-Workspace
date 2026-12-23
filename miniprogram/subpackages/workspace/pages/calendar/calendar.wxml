@@ -11,7 +11,7 @@
   <view wx:if="{{notice}}" class="card calendar-stack"><text>{{notice}}</text><button class="ui-motion-button secondary-btn" bindtap="load" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.retry}}</button></view>
   <calendar-rules wx:if="{{activeTab === 'rules' && metadata.permissions.rules}}" options="{{rulesOptions}}" bindentryconsumed="consumeRulesEntry" bindstatechange="panelState" binddialogchange="panelDialog" />
   <calendar-system wx:if="{{activeTab === 'system'}}" bindstatechange="panelState" binddialogchange="panelDialog" />
-  <calendar-editor wx:if="{{editorOptions}}" options="{{editorOptions}}" bindcancel="closeEditor" bindsaved="closeEditor" binddialogchange="panelDialog" />
+  <calendar-editor wx:if="{{editorOptions}}" options="{{editorOptions}}" bindcancel="closeEditor" bindsaved="closeEditor" binddialogchange="panelDialog" bindstatechange="panelState" />
   <block wx:if="{{activeTab === 'calendar' && !editorOptions}}">
   <view class="section-control-card calendar-stack">
     <view class="calendar-panel-heading">
@@ -74,4 +74,4 @@
   </block>
 </view>
 <calendar-detail id="calendar-detail" wx:if="{{detailOptions}}" options="{{detailOptions}}" bindclose="closeDetail" bindchanged="detailChanged" bindedit="editDetail" />
-<app-toast />
+<app-toast loading="{{panelBusy}}" loading-text="{{copy.saving}}" />

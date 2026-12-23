@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const copy = require('../locales/zh-CN/fileIO');
 const session = require('../../../../utils/orgSession');
 const unavailable = new Set();
@@ -46,7 +47,7 @@ function invoke(name, options, key) {
 }
 async function choose(modes, title) {
   if (!modes.length) throw { unsupported: true };
-  const result = await invoke('showActionSheet', { alertText: title, itemList: modes.map(mode => copy[mode]) });
+  const result = await appToast.showActionSheet({ alertText: title, itemList: modes.map(mode => copy[mode]) });
   return modes[result.tapIndex];
 }
 function diskAvailable() {
@@ -68,7 +69,7 @@ function finish(options, result) {
 function failure(error, title) {
   const message = String(error && (error.errMsg || error.message));
   const status = /cancel/i.test(message) ? 'cancelled' : unsupported(error) ? 'unsupported' : 'failed';
-  if (status !== 'cancelled') wx.showModal({ title: title || copy.output, content: error && error.invalid ? copy.invalid : status === 'unsupported' ? copy.unavailable : copy.failed, showCancel: false });
+  if (status !== 'cancelled') appToast.showModal({ title: title || copy.output, content: error && error.invalid ? copy.invalid : status === 'unsupported' ? copy.unavailable : copy.failed, showCancel: false });
   return { status };
 }
 

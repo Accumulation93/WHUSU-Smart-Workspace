@@ -16,6 +16,9 @@ function fixture(throwAt) {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../miniprogram/utils/passwordBindingOffer.js'), 'utf8'), {
     module: target,
     require(name) {
+      if (name === './appToast') return {
+        showModal(options) { if (throwAt === 'modal') throw new Error('fixture'); modals.push(options); }
+      };
       if (name === './orgSession') return { getSnapshot: () => Object.assign({}, state) };
       if (name === './api') return { showShortToast: text => toasts.push(text),
         requestOptionalWechatBinding(options) {
@@ -29,8 +32,7 @@ function fixture(throwAt) {
     setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
     clearTimeout(id) { timers.delete(id); },
     wx: {
-      login(options) { if (throwAt === 'login') throw new Error('fixture'); logins.push(options); },
-      showModal(options) { if (throwAt === 'modal') throw new Error('fixture'); modals.push(options); }
+      login(options) { if (throwAt === 'login') throw new Error('fixture'); logins.push(options); }
     }
   });
   const api = target.exports;
@@ -101,6 +103,20 @@ for (const statusCode of [200, 409]) {
   assert.strictEqual(f.state.token, 'test-token', '绑定失败不能退出口令会话');
   assert.strictEqual(f.timers.size, 0);
 }
+for (const mode of ['fail', 'timeout', 'missing', 'hidden', 'switched']) {
+  const f = fixture(); f.begin(); f.code(); f.response({ status: 'success', available: true });
+  f.modals[0].success({ confirm: true });
+  if (mode === 'hidden') f.api.cancel(f.page);
+  if (mode === 'switched') f.state.contextId = 'other';
+  if (mode === 'timeout') f.tick();
+  else if (mode === 'missing') f.logins[1].success({});
+  else f.logins[1].fail();
+  f.code();
+  const expected = ['hidden', 'switched'].includes(mode) ? [] : [require('../miniprogram/locales/zh-CN/main').passwordBinding.failed];
+  assert.deepStrictEqual(f.toasts, expected);
+  assert.strictEqual(f.requests.length, 1, '失败后迟到的微信回调不能再发绑定请求');
+  assert.strictEqual(f.timers.size, 0);
+}
 console.log('登录后微信绑定资格、失败隔离、取消及身份切换测试通过');
 
 {
@@ -115,7 +131,7 @@ console.log('登录后微信绑定资格、失败隔离、取消及身份切换�
       if (name === './orgSession') return { getSnapshot: () => Object.assign({}, state) };
       if (name === './dateTime') return {};
       if (name === '../locales/zh-CN/generated/utils/api') return {};
-      if (name.startsWith('../locales/') || ['./responseFeedback', './apiContracts', './venueFactsView'].includes(name)) return require(path.resolve(__dirname, '../miniprogram/utils', name));
+      if (name.startsWith('../locales/') || ['./appToast', './responseFeedback', './apiContracts', './venueFactsView'].includes(name)) return require(path.resolve(__dirname, '../miniprogram/utils', name));
       throw new Error(name);
     },
     wx: { request(options) { requests.push(options); return { abort() {} }; } }

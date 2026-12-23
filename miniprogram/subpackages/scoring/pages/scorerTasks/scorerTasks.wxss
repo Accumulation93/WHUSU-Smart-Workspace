@@ -1,4 +1,4 @@
-@import "../../package-resources/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss";
+@import "../../../main/styles/package-resources/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss";
 
 .task-activity-error { display: flex; flex-direction: column; align-items: stretch; gap: 16rpx; margin-top: 20rpx; padding: 20rpx; border: 1px solid rgba(147,197,253,0.48); border-radius: var(--ui-field-radius); background: rgba(239,246,255,0.7); }
 .task-activity-error-text { color: #1e293b; font-size: var(--ui-type-body); line-height: 1.65; overflow-wrap: anywhere; }

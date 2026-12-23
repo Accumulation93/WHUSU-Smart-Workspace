@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const generatedLocaleCopy = require('../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const personnelLocaleCopy = require('../../../../locales/zh-CN/adminPersonnel');
 const controlLayoutCopy = require('../../../../locales/zh-CN/controlLayout');
@@ -70,7 +71,7 @@ module.exports = Behavior({
     directoryPickerVisible: false,
     directoryBusy: false,
     canManageDirectory: false,
-    navigationTitle: localeCopy.copy_33a502217d + localeCopy.copy_61386762d9,
+    navigationTitle: localeCopy.pageTitle(localeCopy.copy_33a502217d),
     navTopPx: 0,
     controlLayoutCopy,
     localeCopy,
@@ -131,7 +132,7 @@ module.exports = Behavior({
     adminLevelValues: ['admin'],
     adminCandidateKeyword: '',
     adminCandidateList: [],
-    activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
+    activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,
     activityList: [],
     currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
     currentActivityName: '',
@@ -569,7 +570,7 @@ module.exports = Behavior({
         activityList: [],
         currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
         currentActivityName: '',
-        activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,activityLocating:false,
+        activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,
         templateList: [],
         ruleTemplateList: [],
         templateForm: emptyTemplateForm(),
@@ -761,7 +762,6 @@ module.exports = Behavior({
   },
 
   workbenchUnload() {
-    this._activityLocationOperation=null;
     this._pageVisible = false;
     this.unbindDialogKeyboard();
     this.releaseDialogScrollLock();
@@ -836,7 +836,7 @@ module.exports = Behavior({
       ? String(e.currentTarget.dataset.value || '')
       : '';
     if (!value) return;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_651186ec82,
       content: value,
       showCancel: false,
@@ -859,7 +859,7 @@ module.exports = Behavior({
     const SUB_APP_LABELS = { scoring: localeCopy.copy_33a502217d, hr: localeCopy.copy_eb65126cfe, system: localeCopy.copy_5b4cf5d1bf, audit: localeCopy.copy_4f6ab0ccf7 };
     this._subAppLabel = SUB_APP_LABELS[subApp] || '';
     this.setData({
-      navigationTitle: (this._subAppLabel || localeCopy.copy_33a502217d) + localeCopy.copy_61386762d9,
+      navigationTitle: localeCopy.pageTitle(this._subAppLabel || localeCopy.copy_33a502217d),
       visibleTabs: this._visibleTabs,
       subAppLabel: this._subAppLabel,
       activeTab: requestedVisible
@@ -1020,8 +1020,14 @@ module.exports = Behavior({
     const canWriteAdmins = allowed(['system.admin_accounts.write'], ['system.adminAccounts.create', 'system.adminAccounts.update', 'system.adminAccounts.delete']);
     const canBrowseHrInfo = allowed(['hr.people', 'hr.people.delete', 'hr.profile_review'], ['hr.people.read', 'hr.profileReview.read']);
     const canManageDirectory = allowed(['hr.directory.manage'], ['hr.directoryRules.read', 'hr.directoryRules.create', 'hr.directoryRules.update', 'hr.directoryRules.delete']);
-    const canUseHrProfiles = allowed(['hr.people', 'hr.people.delete', 'hr.import', 'hr.profile_review', 'auth.identity.verify', 'auth.accounts.recover', 'auth.accounts.global_manage', 'auth.policy.manage'],
-      ['hr.people.read', 'hr.people.create', 'hr.people.update', 'hr.people.delete', 'hr.import.read', 'hr.profileReview.read', 'auth.identity.read', 'auth.identity.verify', 'auth.recovery.read', 'auth.recovery.update', 'auth.accounts.read', 'auth.accounts.update', 'auth.policy.read']);
+    const canReadAuthGovernance = allowed(['auth.identity.verify', 'auth.accounts.recover', 'auth.accounts.global_manage'], [
+      'auth.identity.read', 'auth.identity.verify', 'auth.recovery.read', 'auth.recovery.update',
+      'auth.accounts.read', 'auth.accounts.update', 'auth.accounts.freeze', 'auth.accounts.unbindWechat',
+      'auth.accounts.resetPassphrase', 'auth.accounts.revokePassphrase', 'auth.accounts.revokeSession',
+      'auth.accounts.manageRecoveryCode', 'auth.accounts.approveRecovery'
+    ]);
+    const canUseHrProfiles = canReadAuthGovernance || allowed(['hr.people', 'hr.people.delete', 'hr.import', 'hr.profile_review', 'auth.policy.manage'],
+      ['hr.people.read', 'hr.people.create', 'hr.people.update', 'hr.people.delete', 'hr.import.read', 'hr.profileReview.read', 'auth.policy.read']);
     const activeOrgId = activeSession.orgId || '';
     const bootstrapKey = [
       this._subApp || 'scoring',
@@ -1093,12 +1099,7 @@ module.exports = Behavior({
       canApproveProfileMigration: allowed(['hr.people', 'hr.profile_review'], ['hr.profileMigration.approve']),
       canExecuteProfileMigration: allowed([], ['hr.profileMigration.execute']),
       canVerifyIdentity: allowed(['auth.identity.verify'], ['auth.identity.verify']),
-      canReadAuthGovernance: allowed(['auth.identity.verify', 'auth.accounts.recover', 'auth.accounts.global_manage'], [
-        'auth.identity.read', 'auth.identity.verify', 'auth.recovery.read', 'auth.recovery.update',
-        'auth.accounts.read', 'auth.accounts.update', 'auth.accounts.freeze', 'auth.accounts.unbindWechat',
-        'auth.accounts.resetPassphrase', 'auth.accounts.revokePassphrase', 'auth.accounts.revokeSession',
-        'auth.accounts.manageRecoveryCode', 'auth.accounts.approveRecovery'
-      ]),
+      canReadAuthGovernance,
       canEditAuthPolicy: allowed(['auth.policy.manage'], ['auth.policy.update']),
       canRecoverAccounts: allowed(['auth.accounts.recover'], ['auth.recovery.update']),
       canGlobalAccountManage: allowed(['auth.accounts.global_manage'], ['auth.accounts.update']),
@@ -1152,7 +1153,6 @@ module.exports = Behavior({
         }
         const needsHrDirectory = visibleTabs.indexOf('hrInfo') >= 0;
         const canBrowseHr = canBrowseHrInfo;
-        const canGovernHr = allowed(['auth.identity.verify', 'auth.accounts.recover', 'auth.accounts.global_manage'], ['auth.identity.read', 'auth.recovery.read', 'auth.accounts.read']);
         if (needsHrDirectory && canBrowseHr) {
           await Promise.all([this.loadDepartmentList(), this.loadIdentityList()]);
           await this.loadWorkGroupList();
@@ -1161,7 +1161,7 @@ module.exports = Behavior({
         if (visibleTabs.indexOf('hrInfo') >= 0 && canBrowseHr && !this._csvImportActive && !this.data.showCsvMappingDialog && !this.data.showHrImportPreview) {
           await Promise.all([this.loadHrList(), this.loadHrProfileAdminData()]);
         }
-        if (visibleTabs.indexOf('hrInfo') >= 0 && !canBrowseHr && canGovernHr) {
+        if (needsHrDirectory && !canBrowseHr && canReadAuthGovernance) {
           await this.loadHrGovernanceDirectory();
         }
         if (visibleTabs.indexOf('hrTemplates') >= 0 && canUseTemplates) await this.loadHrProfileTemplates();
@@ -1279,7 +1279,7 @@ module.exports = Behavior({
   },
 
   switchTab(e) {
-    if (this.data.directoryBusy || this.data.activityLocating || this.data.activitySourceLoading || Object.values(this.data.loadingMap || {}).some(Boolean)) return;
+    if (this.data.directoryBusy || this.data.activitySourceLoading || Object.values(this.data.loadingMap || {}).some(Boolean)) return;
     const { tab } = e.currentTarget.dataset;
     if (TAB_LIST.indexOf(tab) === -1) {
       return;

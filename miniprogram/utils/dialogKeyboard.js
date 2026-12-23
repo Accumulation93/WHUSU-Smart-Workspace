@@ -8,8 +8,10 @@
 // 真机/开发者工具里 Behavior 是全局函数；Node 测试夹具可能没有注入全局 Behavior，
 // 这里做一个等价兜底，保证页面模块在测试里也能被 require。
 const defineBehavior = typeof Behavior === 'function' ? Behavior : (definition) => definition;
+const dialogFocus = require('./dialogFocus');
 
 const dialogKeyboardBehavior = defineBehavior({
+  behaviors: [dialogFocus.dialogFocusBehavior],
   data: {
     dialogKeyboardHeight: 0
   },
@@ -19,15 +21,20 @@ const dialogKeyboardBehavior = defineBehavior({
       if (this._dialogKeyboardBound) return;
       if (typeof wx.onKeyboardHeightChange !== 'function') return;
       this._dialogKeyboardBound = true;
-      this._dialogKeyboardHandler = (event) => {
-        const height = Math.max(0, Number(event && event.height) || 0);
+      const handler = (event) => {
+        if (this._dialogKeyboardHandler !== handler) return;
+        const value = Number(event && event.height);
+        const height = Number.isFinite(value) ? Math.max(0, value) : 0;
+        dialogFocus.schedule(this, height);
         if (height === Number(this.data.dialogKeyboardHeight || 0)) return;
         this.setData({ dialogKeyboardHeight: height });
       };
-      wx.onKeyboardHeightChange(this._dialogKeyboardHandler);
+      this._dialogKeyboardHandler = handler;
+      wx.onKeyboardHeightChange(handler);
     },
 
     unbindDialogKeyboard() {
+      dialogFocus.stop(this);
       if (!this._dialogKeyboardBound) return;
       this._dialogKeyboardBound = false;
       if (typeof wx.offKeyboardHeightChange === 'function' && this._dialogKeyboardHandler) {
@@ -38,6 +45,7 @@ const dialogKeyboardBehavior = defineBehavior({
 
     // 页面卸载或异常路径下强制复位弹窗标志位，避免页面被永久锁住。
     releaseDialogScrollLock() {
+      dialogFocus.stop(this);
       const keys = Array.isArray(this.data.dialogLockKeys) ? this.data.dialogLockKeys : [];
       const patch = {};
       keys.forEach((key) => {

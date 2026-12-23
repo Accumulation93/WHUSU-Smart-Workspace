@@ -2,7 +2,6 @@
 
 module.exports = Object.freeze({
   copy_1974dee798: "组织已创建",
-  copy_20ca49e5e7: "请先登录",
   copy_2c1bc34f7e: "请刷新组织列表",
   copy_53d5e0a0c8: "未切换，请重试",
   copy_58a0afcb2d: "请选择组织并填写名称",

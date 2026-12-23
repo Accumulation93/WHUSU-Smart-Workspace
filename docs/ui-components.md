@@ -31,6 +31,10 @@
 
 小程序筛选共用 `miniprogram/styles/list-filters.wxss`。标准选项行使用 `miniprogram/components/list-filter-row/`，传入标签、候选与选中位置。单选沿用原生 picker 的字符串索引事件，多选沿用 checkbox-group 的业务值数组。显式的数据筛选可以复用原有处理函数，消息中心等需要确认的选择继续由业务页面确认。
 
+横向筛选行的标签固定在左侧，`ui-list-filter-viewport` 只占标签与间距之外的剩余宽度。原生横向 `scroll-view` 必须按这个可见区域计算宽度。保留自定义选择逻辑的筛选行可让 `ui-list-filter-scroll` 直接作为 `ui-list-filter-row` 的子节点，同样由共享样式分配剩余宽度。禁止让它按含标签的整行宽度计算后再由外层裁切。选项不压缩，末项右侧的留白属于滚动内容。不能通过缩小字体、删减末项或在某个页面补固定宽度解决。
+
+左侧标签为六个汉字预留一行空间，更长的名称允许自然换行。运行 `node scripts/list-filter-row-test.js` 检查模板结构与选择事件，运行 `node scripts/ui-audit.js --strict` 检查各页面的筛选行。在微信开发者工具中打开考核评分的评分结果，核对“结果展示方式”完整同排，滑到排序行最右侧，比较末项完整矩形、原生滚动视口和筛选行的实际边界，点选末项后核对选中状态和排序值。还要检查短列表、长标签、多选、清除及横竖屏切换。手机与 Pad 两个方向的现场验证分别记录。
+
 | 组件 | 路径 | 用途 | 必须保留的差异 |
 | --- | --- | --- | --- |
 | `workspace-hero` | `miniprogram/components/workspace-hero/` | 品牌、姓名、身份、组织与切换入口 | 手机换行更自然，Pad 收紧内边距，横屏压缩高度 |

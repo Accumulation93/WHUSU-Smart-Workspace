@@ -513,6 +513,27 @@ function scanControlSurfaceContracts(file) {
       });
     }
 
+    const isFilterScroll = hasClass(className, 'ui-list-filter-scroll');
+    const parentIsRow = parent && hasClass(parent.className, 'ui-list-filter-row');
+    const parentIsViewport = parent && hasClass(parent.className, 'ui-list-filter-viewport');
+    if (isFilterScroll || (tag === 'scroll-view' && (parentIsRow || parentIsViewport))) {
+      const row = parentIsViewport ? stack[stack.length - 2] : parent;
+      if (!row || !hasClass(row.className, 'ui-list-filter-row') || !isFilterScroll ||
+          tag !== 'scroll-view' || !/\sscroll-x(?:\s*=|\s|$)/.test(attrs) ||
+          /(?:^|;)\s*(?:flex(?:-basis)?|width|min-width)\s*:/.test(attrValue(attrs, 'style'))) {
+        findings.push({
+          file: relative(file), line: lineAt(source, token.index),
+          message: '横向筛选必须使用共享行及剩余宽度样式，禁止原生滚动区以内联宽度盖住末项'
+        });
+      }
+    }
+    if (hasClass(className, 'ui-list-filter-track') && !(parent && hasClass(parent.className, 'ui-list-filter-scroll'))) {
+      findings.push({
+        file: relative(file), line: lineAt(source, token.index),
+        message: '筛选轨道必须完整放在原生横向滚动区中'
+      });
+    }
+
     if (hasClass(className, 'time-filter-row') && !hasClass(className, 'ui-inline-control-row')) {
       findings.push({
         file: relative(file),

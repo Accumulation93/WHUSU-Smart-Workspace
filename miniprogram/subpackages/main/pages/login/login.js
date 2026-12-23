@@ -222,6 +222,7 @@ function requestWechatSessionDirect(callbacks, preferredSelection) {
 }
 
 Page({
+  behaviors: [require('../../../../utils/dialogKeyboard').dialogKeyboardBehavior],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
@@ -265,6 +266,7 @@ Page({
   onLoad() {
     this.applyNavigationBarMetrics();
     this._active = true;
+    this._loginStarted = false;
     this._loginSubmitting = false;
     this._portalNavigating = false;
     this._preferredSelection = {};
@@ -278,7 +280,7 @@ Page({
     }
     readStorageValue('authLoginNotice').then((storedNotice) => {
       if (!this._active || !storedNotice) return;
-      if (!this.data.authNotice) this.setData({ authNotice: storedNotice });
+      if (!this._loginStarted && !this.data.authNotice) this.setData({ authNotice: storedNotice });
       try {
         if (typeof wx.removeStorage === 'function') wx.removeStorage({ key: 'authLoginNotice' });
       } catch (_) {}
@@ -293,6 +295,7 @@ Page({
       stage: 'login',
       name: '',
       studentId: '',
+      password: '',
       claimId: '',
       recoveryRequestId: '',
       verificationCode: '',
@@ -350,7 +353,9 @@ Page({
   },
 
   openPasswordLogin() {
+    this._loginStarted = true;
     this.setData({
+      authNotice: '',
       sheetClass: 'sheet sheet-show',
       stage: 'password',
       passwordStudentId: '',
@@ -360,7 +365,7 @@ Page({
   },
 
   async onPasswordLogin() {
-    if (this.data.loading) return;
+    if (this.data.loading || this._portalNavigating) return;
     const validationMessage = getPasswordRequiredMessage(
       this.data.passwordStudentId,
       this.data.password,
@@ -381,22 +386,29 @@ Page({
           requestBindingOffer: true
         }
       });
-      if (!result || result.status !== 'login_success') throw new Error(copy.messages.loginInvalid);
+      if (this._active === false) return;
+      if (!result || result.status !== 'login_success') return showShortToast(copy.messages.loginInvalid);
       authContext.applyAuthenticatedResult(result);
       passwordBindingOffer.queue(result.bindingOfferCheck === true || Boolean(result.bindingOffer));
       this.openPortal();
     } catch (error) {
-      showShortToast(getErrorText(error, copy.messages.loginInvalid));
+      if (this._active === false || (error && error.silent)) return;
+      // 登录入口尚未建立会话，凭据校验被拒不能沿用业务接口的过期提示。
+      const rejected = error && (error.statusCode === 401 || error.status === 'login_failed' || error.code === 'login_failed');
+      showShortToast(rejected ? copy.messages.loginInvalid : getErrorText(error, copy.messages.loginUnavailable));
     } finally {
-      this.setData({ loading: false });
+      if (this._active !== false) this.setData({ loading: false });
     }
   },
 
   onShow() {
+    this.bindDialogKeyboard();
     if (!this._portalNavigationTimer) this._portalNavigating = false;
   },
 
   onUnload() {
+    this.unbindDialogKeyboard();
+    this.releaseDialogScrollLock();
     this._active = false;
     if (this._wechatLoginCancel) this._wechatLoginCancel();
     if (this._portalNavigationTimer) {
@@ -406,6 +418,8 @@ Page({
   },
 
   onHide() {
+    this.unbindDialogKeyboard();
+    this.releaseDialogScrollLock();
     if (this._wechatLoginCancel) this._wechatLoginCancel();
     this._wechatLoginCancel = null;
     this._loginSubmitting = false;
@@ -445,6 +459,7 @@ Page({
       stage: 'login',
       name: '',
       studentId: '',
+      password: '',
       claimId: '',
       recoveryRequestId: '',
       verificationCode: '',
@@ -455,6 +470,7 @@ Page({
 
   onLogin() {
     if (this._loginSubmitting || this.data.loading) return;
+    this._loginStarted = true;
     this._loginSubmitting = true;
     this.setData({ loading: true, authNotice: '' });
     const page = this;

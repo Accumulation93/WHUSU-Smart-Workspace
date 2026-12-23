@@ -9,6 +9,8 @@ function fixture() {
   let definition;
   const calls = [];
   const context = { Page(value) { definition = value; }, getApp: () => ({}), wx: { showToast() {} }, require(name) {
+    if (name.endsWith('/appToast')) return context.wx;
+    if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
     if (name.endsWith('/api')) return { async callFunction(request) { calls.push(request); return { status: 'success' }; } };
     if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
     if (name.endsWith('/scoringPublicationView')) return require('../../shared/scoringPublicationView');

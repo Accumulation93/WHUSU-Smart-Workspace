@@ -1,3 +1,4 @@
+const appToast = require('../../../../../utils/appToast');
 const { outputFile } = require('../../utils/fileIO');
 const copy = require('../../locales/zh-CN/signingEvidence');
 const signing = require('../../locales/zh-CN/auditSigning');
@@ -91,20 +92,24 @@ Component({
         notice: fileOnly ? copy.fileOnlyNotice : '',
         source: copy.sources[result.verificationSource] || copy.noFiles, files } });
     },
-    openReport: function() { if (this._reportResult) reportTransfer.open(this._reportResult); },
+    openReport: function() {
+      if (!this._reportResult) return appToast.showModal({ title: copy.reportTitle, content: copy.reportExpired, showCancel: false });
+      reportTransfer.open(this._reportResult);
+    },
     exportCertificate: function(event) {
       if (this.data.exporting) return;
-      const file = this.data.view.files[Number(event.currentTarget.dataset.file)];
+      const file = this.data.view && this.data.view.files[Number(event.currentTarget.dataset.file)];
       const certificate = file && file.certificates[Number(event.currentTarget.dataset.certificate)];
-      if (!certificate) return;
-      const safeToken = String(certificate.fingerprint || '');
-      if (!/^[a-f0-9]{64}$/.test(safeToken)) return;
+      const safeToken = String(certificate && certificate.fingerprint || '');
+      if (!/^[a-f0-9]{64}$/.test(safeToken) || !certificate.derBase64) {
+        return appToast.showModal({ title: copy.certificateTitle, content: copy.exportWriteFailed, showCancel: false });
+      }
       let fs;
       try {
         fs = wx.getFileSystemManager();
         if (!fs || typeof fs.writeFile !== 'function' || !wx.env || !wx.env.USER_DATA_PATH) throw new Error('unavailable');
       } catch (_) {
-        wx.showModal({ title: copy.certificateTitle, content: copy.exportWriteFailed, showCancel: false }); return;
+        appToast.showModal({ title: copy.certificateTitle, content: copy.exportWriteFailed, showCancel: false }); return;
       }
       const request = orgSession.beginRequest(this, 'certificateExport');
       const fileName = 'WHUSU-' + safeToken + '.cer';
@@ -118,12 +123,12 @@ Component({
         if (orgSession.isRequestCurrent(this, request)) this.setData({ exporting: false });
       };
       const fail = message => {
-        if (orgSession.isRequestCurrent(this, request)) wx.showModal({ title: copy.certificateTitle, content: message, showCancel: false });
+        if (orgSession.isRequestCurrent(this, request)) appToast.showModal({ title: copy.certificateTitle, content: message, showCancel: false });
         finish();
       };
       const attempt = () => {
         if (!orgSession.isRequestCurrent(this, request)) { finish(); return; }
-        outputFile({ filePath, fileName, modes: ['share', 'save'] }).then(finish);
+        outputFile({ filePath, fileName, modes: ['share', 'save'] }).then(finish, () => fail(copy.exportFailed));
       };
       try {
         fs.writeFile({ filePath, data: certificate.derBase64, encoding: 'base64',
@@ -133,19 +138,21 @@ Component({
     copyCertificate: function(event) {
       const file = this.data.view && this.data.view.files[Number(event.currentTarget.dataset.file)];
       const certificate = file && file.certificates[Number(event.currentTarget.dataset.certificate)];
-      if (!certificate || typeof wx.setClipboardData !== 'function') return;
       // PEM 只重新编码已验证的公开 DER 证书，不生成或更换签署身份。
-      const lines = certificate.derBase64.match(/.{1,64}/g);
-      if (!lines) return;
+      const lines = certificate && certificate.derBase64 && certificate.derBase64.match(/.{1,64}/g);
+      if (!lines || typeof wx.setClipboardData !== 'function') {
+        return appToast.showModal({ title: copy.certificateTitle, content: copy.certificateCopyFailed, showCancel: false });
+      }
       const request = orgSession.beginRequest(this, 'certificateCopy');
       const data = '-----BEGIN CERTIFICATE-----\n' + lines.join('\n') + '\n-----END CERTIFICATE-----\n';
-      wx.setClipboardData({ data, success: () => {
-        if (orgSession.isRequestCurrent(this, request)) wx.showModal({ title: copy.certificateCopied,
-          content: copy.certificateTextGuide, showCancel: false });
-      }, fail: () => {
-        if (orgSession.isRequestCurrent(this, request)) wx.showModal({ title: copy.certificateTitle,
+      const fail = () => {
+        if (orgSession.isRequestCurrent(this, request)) appToast.showModal({ title: copy.certificateTitle,
           content: copy.certificateCopyFailed, showCancel: false });
-      } });
+      };
+      try { wx.setClipboardData({ data, success: () => {
+        if (orgSession.isRequestCurrent(this, request)) appToast.showModal({ title: copy.certificateCopied,
+          content: copy.certificateTextGuide, showCancel: false });
+      }, fail }); } catch (_) { fail(); }
     }
   }
 });

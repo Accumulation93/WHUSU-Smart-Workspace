@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/signatureManager/signatureManager');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
@@ -124,7 +125,7 @@ Page({
   async deleteSignature(e) {
     const id = e.currentTarget.dataset.id;
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_7f31eec657,
       content: localeCopy.copy_da92c43d07,
       success: async (modalRes) => {

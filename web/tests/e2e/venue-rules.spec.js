@@ -350,7 +350,12 @@ test('booking window retains independent modes, validates order and rereads the 
   });
   await ruleTab(page, ui.rulesTabWindow).click(); await expect(page.getByLabel(ui.copy_4c3db5642e)).toHaveValue('days');
   await page.screenshot({ path: info.outputPath('venue-window-hints.png'), fullPage: true, animations: 'disabled' });
-  const day = page.getByLabel(ui.durationDaysUnit, { exact: true }); await day.fill('0');
+  const day = page.getByLabel(ui.openAdvanceDays, { exact: true });
+  await expect(page.getByLabel(ui.deadlineAdvanceHours, { exact: true })).toHaveValue('1');
+  const minutes = page.getByLabel(ui.deadlineAdvanceMinutes, { exact: true });
+  await expect(minutes.locator('option').first()).toHaveText(ui.advanceMinuteOption('00'));
+  await expect(minutes.locator('option').last()).toHaveText(ui.advanceMinuteOption('59'));
+  await day.fill('0');
   await page.getByRole('button', { name: ui.copy_ac9827b75d, exact: true }).click(); await expect(page.getByRole('alert')).toHaveText(ui.copy_b1545efd70); expect(writes).toBe(0);
   await day.fill('2'); await page.getByRole('button', { name: ui.copy_ac9827b75d, exact: true }).click(); await expect(day).toHaveValue('2'); expect(writes).toBe(1);
 });
@@ -404,7 +409,7 @@ test('yearly date ranges and explicit open dates use native payloads and deletio
   await page.getByRole('button', { name: ui.copy_61960b0ff3, exact: true }).click(); await page.getByLabel(ui.copy_70ae057f15).fill('Annual hours'); await page.getByLabel(ui.copy_5c507fbab7).selectOption('yearly');
   await page.getByRole('button', { name: ui.copy_9aa3c3673c, exact: true }).click(); await save(page).click(); await expect(page.locator('.rule-row')).toContainText('Annual hours');
   await page.locator('.rule-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click(); await page.getByLabel(ui.copy_5c507fbab7).selectOption('range');
-  await page.getByLabel(ui.copy_1ede7526e5, { exact: true }).fill('2026-10-13'); await page.getByLabel(ui.copy_d862a02c58, { exact: true }).fill('2026-10-20'); await save(page).click();
+  await page.getByLabel(ui.copy_31b34bfc08, { exact: true }).fill('2026-10-13'); await page.getByLabel(ui.copy_9bec99c980, { exact: true }).fill('2026-10-20'); await save(page).click();
   await page.locator('.rule-row').getByRole('button', { name: ui.copy_acc985cabc, exact: true }).click(); await expect(page.getByRole('dialog').last()).toContainText('Annual hours'); await page.getByRole('dialog').last().getByRole('button', { name: copy.common.cancel, exact: true }).click(); expect(deletes).toBe(0);
   await page.locator('.rule-row').getByRole('button', { name: ui.copy_acc985cabc, exact: true }).click(); await page.getByRole('dialog').last().getByRole('button', { name: copy.common.confirm, exact: true }).click(); await expect(page.getByRole('alert')).toHaveText(feedback.forbidden); await expect(page.getByText('Deletion forbidden',{exact:true})).toHaveCount(0);
   await page.locator('.rule-row').getByRole('button', { name: ui.copy_acc985cabc, exact: true }).click(); await page.getByRole('dialog').last().getByRole('button', { name: copy.common.confirm, exact: true }).click(); await expect(page.locator('.rule-row')).toHaveCount(0); expect(deletes).toBe(2);

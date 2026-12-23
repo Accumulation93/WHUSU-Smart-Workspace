@@ -29,7 +29,7 @@
 }
 
 .ui-list-filter-label {
-  flex: 0 0 5em;
+  flex: 0 0 6.25em;
   max-width: 32%;
   color: var(--ui-text-muted, #64748b);
   font-size: var(--ui-type-caption, var(--ui-dialog-meta-size));
@@ -39,10 +39,17 @@
   overflow-wrap: anywhere;
 }
 
-.ui-list-filter-scroll {
-  flex: 1;
+/* 标签与间距之外的剩余宽度。直接放入行内的横滑区也要优先于弹窗通用的整行宽度。 */
+.ui-list-filter-row > .ui-list-filter-scroll,
+.ui-list-filter-viewport {
+  flex: 1 1 0%;
   width: 0;
   min-width: 0;
+}
+
+.ui-list-filter-scroll {
+  display: block;
+  width: 100%;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -51,7 +58,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--ui-label-gap);
-  padding: 2px 1px;
+  padding: 2px var(--ui-label-gap) 2px 1px;
 }
 
 .ui-list-filter-chip {

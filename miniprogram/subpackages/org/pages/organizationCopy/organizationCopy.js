@@ -1,6 +1,6 @@
 'use strict';
 const ui = require('../../../../locales/zh-CN/authorization');
-const personnelPickerText = require('../../package-resources/locales/zh-CN/personnelPicker');
+const personnelPickerText = require('../../../../locales/zh-CN/personnelPicker');
 const natureText = require('../../../../locales/zh-CN/identityNatureRelations');
 const scoringText = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
@@ -12,7 +12,7 @@ const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetr
 const { formatDetailTime } = require('../../../../utils/dateTime');
 const { describeConfiguration, copiedConfigurationDestination } = require('../../utils/organizationCopyPresentation');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
-const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
+const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const text = ui.configurationCopy, batchText = text.batch, detailText = { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions };
 function keyOf(item) { return item.kind + ':' + (item.sourceRecordId || item.id); }
 function requestId() { return 'mini-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2); }

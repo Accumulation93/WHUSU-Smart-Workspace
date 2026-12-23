@@ -27,7 +27,7 @@ async function setup(page) {
     if (body.dataType === 'targetRecords') return fulfill(route, { status: 'success', targetRecordRows: [{ scorerKey: 's1', scorerName: 'Scorer One', recordId: state.revoked ? '' : 'r1', status: state.revoked ? 'pending' : 'completed', statusText: state.revoked ? messages.copy_8d112a0e5f : messages.copy_2220286f1c, scorerDepartment: 'Department A', scorerIdentityCategory: 'Identity A', scorerWorkGroup: 'Group A', submittedAt: state.revoked ? '' : '2026-01-02T03:04:05.000Z' }, { scorerKey: 's2', scorerName: 'Scorer Two', status: 'pending', statusText: messages.copy_8d112a0e5f, scorerHistoricalAssignmentUnavailable: true }] });
     if (body.dataType === 'completion') return fulfill(route, { status: 'success', stats, completionBoards: { departments: [{ groupName: 'Department A', memberCount: 2, completedCount: state.revoked ? 0 : 1 }, { groupName: 'Department B', memberCount: 0, completedCount: 0 }] }, scorerCompletionRows: [{ scorerKey: 's1', scorerName: 'Scorer One', identity: 'Identity A', workGroup: 'Group A', expectedCount: 1, submittedCount: state.revoked ? 0 : 1 }] });
     if (body.dataType === 'scorerTargets') return fulfill(route, { status: 'success', scorerTargetRows: [{ targetId: 'p1', targetName: 'Zed', targetDepartment: 'Department A', targetIdentityCategory: 'Identity A', targetWorkGroup: 'Group A', recordId: state.revoked ? '' : 'r1', status: state.revoked ? 'pending' : 'submitted', statusText: state.revoked ? messages.copy_8d112a0e5f : messages.copy_2220286f1c }] });
-    if (body.dataType === 'recordDetail') return fulfill(route, { status: 'success', recordDetail: { recordId: 'r1', scorer: { name: 'Scorer One' }, target: { name: 'Zed' }, submittedAt: '2026-01-02T03:04:05.000Z', templates: [{ templateId: 't1', templateName: 'Template A', score: 90, weight: 2, weightedScore: 180, questions: Array.from({ length: 18 }, (_, index) => ({ questionIndex: index, question: 'Question ' + (index + 1), score: 5, maxValue: 10, scoreLabel: 'Description\nwith lines', expanded: false })) }] } });
+    if (body.dataType === 'recordDetail') return fulfill(route, { status: 'success', recordDetail: { recordId: 'r1', scorer: { name: 'Scorer One' }, target: { name: 'Zed' }, submittedAt: '2026-01-02T03:04:05.000Z', templates: [{ templateId: 't1', templateName: 'Template A', score: 90, weight: 2, weightedScore: 180, questions: Array.from({ length: 18 }, (_, index) => ({ questionIndex: index, question: 'Question ' + (index + 1), score: index === 0 ? 0 : index === 1 ? null : 5, isUnknown: index === 1, weight: 1, maxValue: 10, scoreLabel: 'Description\nwith lines', expanded: false })) }] } });
     throw new Error('Unexpected result request');
   });
   await page.route('**/api/revokeScoreRecord', async route => { state.writes.push(route.request().postDataJSON()); if (state.gate) await state.gate; if (state.reject) return fulfill(route, { status: 'conflict', message: 'Revoke rejected' }); state.revoked = true; return fulfill(route, { status: 'success' }); });
@@ -62,7 +62,8 @@ test('object results filter and export by source and group without person links'
 test('native result views, sorting and filters use original parameters and preserve statistics layout', async ({ page }) => {
   const state = await setup(page); await open(page);
   await expect(page.locator('.scoring-activity-select')).toHaveCount(1);
-  await expect(page.getByText(ui.copy_35fabd21a9, { exact: true })).toHaveCount(0);
+  await expect(page.locator('.scoring-activity-select .section-title')).toHaveText(extension.activitySelect);
+  await expect(page.getByText(ui.copy_22123f353c, { exact: true })).toHaveCount(0);
   expect(state.requests[0]).toEqual({ activityId: 'a1', timezone: 8, dataType: 'overview', nocache: true, filters: { department: messages.copy_31d4595959, identity: messages.copy_31d4595959, workGroup: messages.copy_31d4595959 } });
   await expect(page.getByLabel(ui.copy_27d5123777).locator('option')).toHaveCount(2);
   await page.getByLabel(ui.copy_caeab5d89c).selectOption('name_asc'); await expect(page.locator('.result-rank-card').first()).toContainText('Alice');
@@ -94,11 +95,20 @@ test('target and record details retain historical information, minute precision,
   expect(state.requests.find(row => row.dataType === 'targetRecords')).toEqual({ activityId: 'a1', timezone: 8, dataType: 'targetRecords', targetId: 'p1' });
   expect(state.requests.find(row => row.dataType === 'recordDetail')).toEqual({ activityId: 'a1', timezone: 8, dataType: 'recordDetail', recordId: 'r1' });
   await expect(recordDialog(page).getByText('2026-01-02 11:04', { exact: true })).toBeVisible();
+  await expect(recordDialog(page).locator('.record-metrics .chip')).toHaveCount(3);
+  const questions = recordDialog(page).locator('.detail-question');
+  await expect(questions.first().locator('.chip-blue')).toHaveText('0 / 10');
+  await expect(questions.nth(1).locator('.chip-orange')).toHaveText(extension.unknownRatio.results.unknownSelected);
+  await expect(questions.first().locator('.chip-sky')).toContainText(extension.unknownRatio.results.questionWeight);
+  expect(await questions.first().evaluate(el => getComputedStyle(el).backgroundImage)).toContain('gradient');
+  expect(await recordDialog(page).locator('.dialog-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   const controls = await recordDialog(page).evaluate(element => { const body = element.querySelector('.dialog-body').getBoundingClientRect(); const revoke = element.querySelector('.btn-secondary').getBoundingClientRect(); const label = element.querySelector('.detail-question button').getBoundingClientRect(); return { body: body.width, revoke: revoke.width, label: label.width }; }); expect(controls.revoke).toBeLessThan(controls.body * 0.8); expect(controls.label).toBeLessThan(controls.body * 0.8);
   await recordDialog(page).getByRole('button', { name: ui.copy_b66760c55a }).first().click(); await expect(recordDialog(page).getByText('Description\nwith lines', { exact: true })).toBeVisible();
   await recordDialog(page).getByText('Question 18', { exact: true }).scrollIntoViewIfNeeded(); await expect(recordDialog(page).getByText('Question 18', { exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByText(messages.historicalAssignmentUnavailable, { exact: true })).toBeVisible();
+  await expect(page.locator('.result-record').first().locator('.chip-green')).toBeVisible();
+  await expect(page.locator('.result-record').last().locator('.chip-orange')).toBeVisible();
   await expect(page.getByRole('button').filter({ hasText: 'Scorer Two' })).toBeDisabled();
   expect(await page.evaluate(() => document.body.style.overflow)).not.toBe('hidden');
 });

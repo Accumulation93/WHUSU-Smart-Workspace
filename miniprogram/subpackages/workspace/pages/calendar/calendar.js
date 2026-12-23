@@ -14,7 +14,7 @@ Page({
   onLoad:function(options){
     this._entryOptions=options||{};
     this._openRuleManagement=options&&(options.area==='management'||options.area==='rules');
-    this.setData({activeTab:options&&options.area==='system'?'system':'calendar',editorOptions:null,detailOptions:null,panelLocked:false,panelDialog:false,rulesOptions:options||{}});
+    this.setData({activeTab:options&&options.area==='system'?'system':'calendar',editorOptions:null,detailOptions:null,panelLocked:false,panelBusy:false,panelDialog:false,rulesOptions:options||{}});
     this.setData({navTopPx:getNavigationBarMetrics().totalHeight});
     this._contextChanged=()=>{if(orgSession.consume(this).changed){this._entryOptions=null;this._openRuleManagement=false;this.clear();if(this._visible)this.load();}};
     eventBus.on('auth:contextChanged',this._contextChanged);eventBus.on('auth:selectionChanged',this._contextChanged);eventBus.on('org:changed',this._contextChanged);
@@ -24,7 +24,7 @@ Page({
   onShow:function(){if(orgSession.consume(this).changed){if(this._hasShown){this._entryOptions=null;this._openRuleManagement=false;}this.clear();}this._hasShown=true;this._visible=true;this.load();},
   onHide:function(){this._visible=false;orgSession.invalidateRequests(this);if(this.data.loading)this.setData({loading:false});},
   onUnload:function(){this._visible=false;this.clear();eventBus.off('auth:contextChanged',this._contextChanged);eventBus.off('auth:selectionChanged',this._contextChanged);eventBus.off('org:changed',this._contextChanged);},
-  clear:function(){orgSession.invalidateRequests(this);this._items=[];this._listKey=null;this.setData({items:[],visibleItems:[],days:[],notice:'',loading:false,listReady:false,managed:false,activeTab:'calendar',editorOptions:null,detailOptions:null,rulesOptions:{},panelLocked:false,panelDialog:false,metadata:{permissions:{},timezoneOffset:480}});},
+  clear:function(){orgSession.invalidateRequests(this);this._items=[];this._listKey=null;this.setData({items:[],visibleItems:[],days:[],notice:'',loading:false,listReady:false,managed:false,activeTab:'calendar',editorOptions:null,detailOptions:null,rulesOptions:{},panelLocked:false,panelBusy:false,panelDialog:false,metadata:{permissions:{},timezoneOffset:480}});},
   async load(){
     const request=orgSession.beginRequest(this,'calendar');const current=()=>this._visible&&orgSession.isRequestCurrent(this,request);
     this.setData({loading:true,notice:'',listReady:false});
@@ -41,7 +41,7 @@ Page({
       if(openRuleManagement&&config.permissions&&config.permissions.rules){
         this.setData({activeTab:'rules',rulesOptions:this._entryOptions||{}});this._entryOptions=null;
       }
-      if(this.data.activeTab==='rules'&&!(config.permissions&&config.permissions.rules))this.setData({activeTab:'calendar',panelLocked:false,panelDialog:false});
+      if(this.data.activeTab==='rules'&&!(config.permissions&&config.permissions.rules))this.setData({activeTab:'calendar',panelLocked:false,panelBusy:false,panelDialog:false});
       if(this._entryOptions&&this._entryOptions.area==='edit'){const editorOptions=this._entryOptions;this._entryOptions=null;this.setData({activeTab:'calendar',editorOptions});}
       if(this._entryOptions&&this._entryOptions.area==='detail'){const detailOptions=this._entryOptions;this._entryOptions=null;this.setData({activeTab:'calendar',detailOptions});}
       if(this.data.activeTab!=='calendar'||this.data.editorOptions){this.setData({loading:false});return;}
@@ -85,10 +85,10 @@ Page({
     this.setData({activeTab:tab,panelDialog:false,notice:'',loading:false});
     if(tab==='calendar')this.load();
   },
-  panelState:function(e){this.setData({panelLocked:Boolean(e.detail.locked)});},
+  panelState:function(e){this.setData({panelLocked:Boolean(e.detail.locked),panelBusy:Boolean(e.detail.busy)});},
   consumeRulesEntry:function(){this.setData({rulesOptions:{}});},
   panelDialog:function(e){this.setData({panelDialog:Boolean(e.detail.visible)});},
-  closeEditor:function(){this.setData({editorOptions:null,panelLocked:false,panelDialog:false});this.load();},
+  closeEditor:function(){this.setData({editorOptions:null,panelLocked:false,panelBusy:false,panelDialog:false});this.load();},
   rules:function(){this.switchTab({currentTarget:{dataset:{tab:'rules'}}});},
   system:function(){this.switchTab({currentTarget:{dataset:{tab:'system'}}});}
 });

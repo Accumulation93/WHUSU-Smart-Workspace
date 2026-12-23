@@ -1,4 +1,5 @@
 Component({
+  behaviors: [require('../../../../../../utils/dialogFocus').dialogFocusBehavior],
   options: {
     styleIsolation: 'apply-shared'
   },

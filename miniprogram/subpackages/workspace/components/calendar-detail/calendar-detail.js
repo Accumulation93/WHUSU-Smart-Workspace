@@ -1,4 +1,5 @@
 'use strict';
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const copy = require('../../../../locales/zh-CN/calendar');
 const view = require('../../package-resources/utils/calendarView');
 const time = require('../../../../utils/dateTime');
@@ -66,8 +67,8 @@ Component({
     },
     confirm: function(e) {
       const item = this.data.detail, action = e.currentTarget.dataset.action;
-      if (this.data.busy || !item || !['leave', 'cancel'].includes(action)) return;
-      if (action === 'leave' ? !item.attending || item.visibility === 'private' : !item.canCancel) return;
+      if (this._visible === false || this.data.busy || !['leave', 'cancel'].includes(action)) return;
+      if (!item || (action === 'leave' ? !item.attending || item.visibility === 'private' : !item.canCancel)) return showActionIssue('changed');
       this._target = { id: item.id, version: item.version, occurrenceDate: item.occurrenceDate, action };
       this.setData({ confirmation: true, action, scopeIndex: 0, notice: '' });
     },
@@ -94,7 +95,8 @@ Component({
     },
     addPhone: function() {
       const item = this.data.detail;
-      if (!item || !this.data.canAdd || this.data.busy) return;
+      if (this.data.busy) return;
+      if (!item || !this.data.canAdd) return showActionIssue('unavailable');
       wx.addPhoneCalendar({ title: item.title, startTime: Math.floor(Date.parse(item.startAt) / 1000), endTime: String(Math.floor(Date.parse(item.endAt) / 1000)), allDay: item.allDay,
         description: item.description || '', location: item.location || '', alarm: (item.reminders || []).length > 0, alarmOffset: ((item.reminders || [])[0] || 0) * 60,
         success: () => { if (this._visible) this.setData({ notice: copy.added }); }, fail: () => { if (this._visible) this.setData({ notice: copy.unsupported }); } });

@@ -1,0 +1,25 @@
+// 只解析语言模板中的占位符。用户填写的名称、备注可能本身含有花括号。
+function format(template, first, second, third) {
+  if (!template) return '';
+  var values = [first, second, third];
+  var index = 0;
+  var start = 0;
+  var output = '';
+  while (index < values.length) {
+    var left = template.indexOf('{', start);
+    if (left < 0) break;
+    var right = template.indexOf('}', left + 1);
+    if (right < 0) break;
+    var value = values[index];
+    output += template.slice(start, left) + (value === null || value === undefined ? '' : value);
+    start = right + 1;
+    index++;
+  }
+  return output + template.slice(start);
+}
+
+function unit(template) {
+  return template ? template.slice(template.indexOf('}') + 1).trim() : '';
+}
+
+module.exports = { one: format, two: format, three: format, unit: unit };

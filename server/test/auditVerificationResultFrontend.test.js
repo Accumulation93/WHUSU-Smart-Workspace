@@ -17,8 +17,10 @@ function load(relative, register, overrides) {
   return { definition, context };
 }
 let openedReport = null;
+const dialogs = [];
 let outputOptions, resolveOutput;
 const { definition, context: componentContext } = load('miniprogram/components/audit-verification-result/audit-verification-result.js', 'Component', {
+  '../../utils/appToast': { showModal(options) { dialogs.push(options); } },
   '../../utils/fileIO': { outputFile(options) { outputOptions = options; return new Promise(resolve => { resolveOutput = resolve; }); } },
   '../../utils/dateTime': { formatDetailTime: () => '2026-09-06 08:00:00' },
   '../../utils/auditVerificationReport': { open: result => { openedReport = result; } },
@@ -105,7 +107,6 @@ for (const page of ['miniprogram/subpackages/audit/pages/verification/verificati
 (async () => {
 let written, removed;
 componentContext.wx = { env: { USER_DATA_PATH: '/tmp' },
-  showModal() {},
   getFileSystemManager: () => ({ writeFile: options => { written = options; options.success(); }, unlink: options => { removed = options.filePath; } }) };
 const certificate = { fingerprint: 'a'.repeat(64), derBase64: 'YWJj' };
 definition.methods.present.call(component, { verificationVersion: 2, overallStatus: 'passed', files: [{ overallStatus: 'passed', checks: verifiedChecks, certificates: [certificate] }] });
@@ -129,8 +130,17 @@ for (const status of ['success', 'cancelled', 'error']) {
   assert.equal(outputOptions, pending, '结束后不能自动切换其他输出方式');
 }
 let clipboard;
+definition.methods.copyCertificate.call(component, exportEvent);
+assert.equal(dialogs.at(-1).showCancel, false);
+componentContext.wx.setClipboardData = () => { throw new Error('clipboard unavailable'); };
+definition.methods.copyCertificate.call(component, exportEvent);
+assert.equal(dialogs.length, 2);
+assert.equal(dialogs[0].content, dialogs[1].content);
+assert.ok(!dialogs[0].content.includes(certificate.derBase64));
 componentContext.wx.setClipboardData = options => { clipboard = options.data; options.success(); };
 definition.methods.copyCertificate.call(component, exportEvent);
+assert.equal(dialogs.length, 3);
+assert.notEqual(dialogs[2].content, dialogs[0].content);
 assert(clipboard.startsWith('-----BEGIN CERTIFICATE-----\n'));
 assert(clipboard.endsWith('\n-----END CERTIFICATE-----\n'));
 assert.equal(Buffer.from(clipboard.split('\n').slice(1, -2).join(''), 'base64').toString('base64'), certificate.derBase64);

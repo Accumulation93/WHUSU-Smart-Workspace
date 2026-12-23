@@ -22,11 +22,10 @@ Component({
     activitySourceTypes: Array,
     activitySourceTypeIndex: Number,
     activitySourceLoading: Boolean,
-    activityLocating: Boolean,
     activityList: Array,
     loadingMap: Object
   },
-  data:{personnel,visibilityGroupRows:[],locationNameText:'',locationAddressText:'',activityDisplayList:[]},
+  data:{personnel,visibilityGroupRows:[],activityDisplayList:[]},
   observers:{
     'activityList.**':function(list){
       this.setData({activityDisplayList:(list || []).map(item=>Object.assign({},item,{
@@ -36,9 +35,6 @@ Component({
     },
     'activityForm.**, activityVisibilityDictionaries.**':function(form,dictionaries){
       const visibility=(form || {}).visibility;
-      const location=(form || {}).locationPolicy || {};
-      const locationNameText=typeof location.name==='string'?location.name.trim():'';
-      const locationAddressText=typeof location.address==='string'?location.address.trim():'';
       const dimensions=[['natureIds','natures',relations.nature],['departmentIds','departments',personnel.department],['identityCategoryIds','identities',personnel.identity],['workGroupIds','workGroups',personnel.workGroup]];
       const rows=((visibility || {}).conditionGroups || []).map((group,index)=>({
         index,title:extension.visibilityGroups.title.replace('{index}',String(index+1)),
@@ -49,7 +45,7 @@ Component({
           return {key,label,selectedCount:selected.length,options:available.concat(missing).map(item=>({id:item.id,name:item.name,selected:selected.includes(item.id)}))};
         })
       }));
-      this.setData({visibilityGroupRows:rows,locationNameText,locationAddressText});
+      this.setData({visibilityGroupRows:rows});
     }
   },
   methods: {
@@ -58,7 +54,6 @@ Component({
     removeActivityVisibilityGroup(e) { this.triggerEvent('action', { name: 'removeActivityVisibilityGroup', dataset: e.currentTarget.dataset, detail: e.detail }); },
     addActivityVisibilityGroup(e) { this.triggerEvent('action', { name: 'addActivityVisibilityGroup', dataset: e.currentTarget.dataset, detail: e.detail }); },
     loadActivityVisibilityDictionaries(e) { this.triggerEvent('action', { name: 'loadActivityVisibilityDictionaries', dataset: e.currentTarget.dataset, detail: e.detail }); },
-    chooseActivityLocation(e) { this.triggerEvent('action', { name: 'chooseActivityLocation', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityFieldInput(e) { this.triggerEvent('action', { name: 'onActivityFieldInput', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityDateChange(e) { this.triggerEvent('action', { name: 'onActivityDateChange', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityKind(e) { this.triggerEvent('action', { name: 'onActivityKind', dataset: e.currentTarget.dataset, detail: e.detail }); },
@@ -69,9 +64,6 @@ Component({
     addActivityObject(e) { this.triggerEvent('action', { name: 'addActivityObject', dataset: e.currentTarget.dataset, detail: e.detail }); },
     onActivityVisibilityMode(e) { this.triggerEvent('action', { name: 'onActivityVisibilityMode', dataset: e.currentTarget.dataset, detail: e.detail }); },
     openActivityVisibility(e) { this.triggerEvent('action', { name: 'openActivityVisibility', dataset: e.currentTarget.dataset, detail: e.detail }); },
-    onActivityLocationEnabled(e) { this.triggerEvent('action', { name: 'onActivityLocationEnabled', dataset: e.currentTarget.dataset, detail: e.detail }); },
-    onActivityLocationInput(e) { this.triggerEvent('action', { name: 'onActivityLocationInput', dataset: e.currentTarget.dataset, detail: e.detail }); },
-    locateActivity(e) { this.triggerEvent('action', { name: 'locateActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
     saveActivity(e) { this.triggerEvent('action', { name: 'saveActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
     startCreateActivity(e) { this.triggerEvent('action', { name: 'startCreateActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },
     setCurrentActivity(e) { this.triggerEvent('action', { name: 'setCurrentActivity', dataset: e.currentTarget.dataset, detail: e.detail }); },

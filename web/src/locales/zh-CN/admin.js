@@ -6,7 +6,6 @@ import src_contactDirectory from './shared/contactDirectory.js';
 import src_signaturePad from './shared/generated/subpackages/audit/components/signaturePad/signaturePad.js';
 import src_myApprovalHistory from './shared/generated/subpackages/audit/pages/myApprovalHistory/myApprovalHistory.js';
 import src_signatureManager from './shared/generated/subpackages/audit/pages/signatureManager/signatureManager.js';
-import src_submissionDetail from './shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
 import src_adminPermissions from './shared/generated/subpackages/org/pages/adminPermissions/adminPermissions.js';
 import src_identitySwitch from './shared/generated/subpackages/org/pages/identitySwitch/identitySwitch.js';
 import src_admin from './shared/generated/subpackages/scoring/pages/admin/admin.js';
@@ -29,7 +28,6 @@ export default Object.freeze({
   permissionsEmpty: src_adminPermissions.copy_6214a926a3,
   permissionsLoading: src_adminPermissions.copy_d576d9e120,
   permissionsClear: src_signaturePad.copy_2a0e50c5f6,
-  permissionsCountSuffix: src_submissionDetail.copy_2370e6144f,
   permissionsUnnamed: src_adminPermissions.copy_06e8d3a970,
   permissionsNotFilled: src_contactDirectory.unnamed,
   permissionsEnabled: src_authorization.enabled,
@@ -44,7 +42,6 @@ export default Object.freeze({
   memberSearchPlaceholder: src_adminPersonnel.memberSearchPlaceholder,
   memberEmpty: src_web.admin.memberEmpty,
   memberDetailTitle: src_web.admin.memberDetailTitle,
-  memberCountSuffix: src_submissionDetail.copy_2370e6144f,
   accountStatusLabel: src_admin.hrAccountStatus,
   accountDirectoryReadOnly: src_web.admin.accountDirectoryReadOnly,
   managementPageUnavailable: src_web.admin.managementPageUnavailable,

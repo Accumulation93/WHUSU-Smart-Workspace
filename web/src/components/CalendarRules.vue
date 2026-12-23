@@ -10,7 +10,7 @@
       </article>
       <p v-if="!loading && !notice && !metadata.rules?.length" class="empty-state">{{ copy.rulesEmpty }}</p>
       <div v-if="selected.length" class="row row-wrap">
-        <span class="muted">{{ controls.selected }} {{ selected.length }} {{ controls.items }}</span>
+        <span class="muted">{{ controls.selectedItems(selected.length) }}</span>
         <button type="button" class="btn btn-danger" :disabled="busy" @click="deletion=metadata.rules.filter(rule=>selected.includes(rule.id))">{{ copy.delete }}</button>
       </div>
     </div>

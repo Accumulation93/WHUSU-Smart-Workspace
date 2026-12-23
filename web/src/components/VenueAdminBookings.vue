@@ -4,7 +4,7 @@
     <div class="field"><span class="field-label">{{ ui.copy_c18d8cf657 }}</span>
       <div class="booking-dates">
         <label class="field-input date-surface"><span>{{ state.from || ui.copy_31b34bfc08 }}</span><input v-model="state.from" type="date" :aria-label="ui.copy_31b34bfc08" :disabled="busy || disabled" @change="load" /></label>
-        <span>{{ ui.copy_e8d9493a44 }}</span>
+        <span aria-hidden="true">{{ ui.dateFilterSeparator }}</span>
         <label class="field-input date-surface"><span>{{ state.to || ui.copy_9bec99c980 }}</span><input v-model="state.to" type="date" :aria-label="ui.copy_9bec99c980" :disabled="busy || disabled" @change="load" /></label>
         <button type="button" class="btn-quiet" :disabled="busy || disabled" @click="resetDates">{{ ui.copy_2a0e50c5f6 }}</button>
       </div>
@@ -27,7 +27,7 @@
       <span v-if="row.creatorSubmissionText" class="muted break-all">{{ row.creatorSubmissionText }}</span>
       <span class="muted">{{ venueTimeRange(row) }}</span>
       <span v-if="row.description" class="muted break-all">{{ row.description }}</span>
-      <span v-if="row.approvalComment" class="muted break-all">{{ ui.copy_3b3b392755 }}{{ row.approvalComment }}</span>
+      <span v-if="row.approvalComment" class="muted break-all"><strong class="comment-label">{{ ui.copy_3b3b392755 }}</strong>{{ row.approvalComment }}</span>
       <div v-if="canApprove && row.status === 'pending' && row.userCanApprove === true" class="booking-actions" @click.stop @keydown.stop>
         <button type="button" class="btn btn-primary" :disabled="blocked" @click="open(row, 'approve')">{{ ui.copy_1bb7eb3e1a }}</button>
         <button type="button" class="btn btn-danger" :disabled="blocked" @click="open(row, 'reject')">{{ ui.copy_0c90eb0204 }}</button>
@@ -161,6 +161,7 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); emit
 </script>
 <style scoped>
 .booking-row { flex-direction: column; align-items: stretch; cursor: pointer; }
+.comment-label { margin-inline-end: var(--ui-label-gap); }
 .booking-row > .chip { align-self: flex-start; }
 .booking-row .panel-head > .chip { flex: none; }
 .filter-scroll { display: flex; gap: var(--ui-inline-gap); overflow-x: auto; min-width: 0; }

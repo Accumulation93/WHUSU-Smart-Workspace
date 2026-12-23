@@ -32,6 +32,8 @@ function loadVenuePage(relativePath, responseFor) {
   };
 
   Module._load = function(request, parent, isMain) {
+    if (request.endsWith('/appToast')) return global.wx;
+    if (request.endsWith('/actionFeedback')) return reason => events.push({ name: 'issue', payload: reason });
     if (request.endsWith('/utils/api')) return apiStub;
     if (request.endsWith('/utils/flowTimeline')) {
       return { buildFlowTimeline: function() { return []; } };
@@ -156,6 +158,7 @@ async function assertManagePageRoute(target, action, expectedEndpoint) {
   const loaded = loadVenuePage('miniprogram/subpackages/venue/pages/venueManage/venueManage.js');
   const context = createPageContext(loaded.pageDefinition, {
     bookings: [target],
+    approvalPopupVisible: true,
     approvalPopupId: target.id,
     approvalPopupAction: action,
     approvalPopupComment: '测试意见',

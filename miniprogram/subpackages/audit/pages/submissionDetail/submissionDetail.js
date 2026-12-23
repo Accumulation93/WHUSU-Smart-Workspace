@@ -1,3 +1,6 @@
+const appToast = require('../../../../utils/appToast');
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
+const feedbackCopy = require('../../../../locales/zh-CN/requestFeedback');
 const { inputFile } = require('../../package-resources/utils/fileIO');
 const signingAssets = require('../../../../utils/auditSigningAssets');
 const inkHistory = require('../../../../utils/auditInk');
@@ -5,10 +8,9 @@ const localeCopy = require('../../package-resources/locales/zh-CN/generated/subp
 const { callFunction, getErrorText, showShortToast, formatAuditTime, formatAuditDetailTime } = require('../../../../utils/api');
 const { openAuditFile } = require('../../package-resources/utils/filePreview');
 const orgSession = require('../../../../utils/orgSession');
-const { formatAbsoluteDate } = require('../../../../utils/dateTime');
 const authContext = require('../../../../utils/authContext');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
-const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
+const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const workContextView = require('../../utils/workContextView');
 const { calculateWorkflowProgress } = require('../../utils/workflowProgress');
 const signingDrafts = require('../../../../utils/auditSigningDrafts');
@@ -208,8 +210,6 @@ Page({
     sigSourceFileId: '',
     sigSourceFileName: '',
     mySignatures: [],
-    sigSaveNew: false,
-    sigSaveName: '',
 
     // Placement / File Preview popup (positioning sig/stamp on file)
     placementVisible: false,
@@ -281,7 +281,7 @@ Page({
 
   showWorkContextGuide(message) {
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.workContextRequiredTitle,
       content: message || localeCopy.workContextRequiredDescription,
       confirmText: localeCopy.switchWorkContext,
@@ -445,12 +445,14 @@ Page({
   // ═══════════════════════════════════════════════
 
   async loadFlowTemplates() {
+    const request = orgSession.beginRequest(this, 'availableTemplates');
     try {
       const res = await callFunction({ name: 'listAvailableFlowTemplates', data: {} });
-      if (res.status === 'success') {
-        this.setData({ flowTemplates: (res.templates || []).map(item => Object.assign({}, item, { stepCountText: localeCopy.stepCount(item.stepCount || 0) })) });
-      }
+      if (this._pageActive === false || !orgSession.isRequestCurrent(this, request)) return;
+      if (res.status !== 'success' || !Array.isArray(res.templates)) return showShortToast(getErrorText(res, localeCopy.copy_fbc220bedd));
+      this.setData({ flowTemplates: res.templates.map(item => Object.assign({}, item, { stepCountText: localeCopy.stepCount(item.stepCount || 0) })) });
     } catch (e) {
+      if (this._pageActive === false || !orgSession.isRequestCurrent(this, request)) return;
       showShortToast(getErrorText(e, localeCopy.copy_fbc220bedd));
     }
   },
@@ -471,10 +473,14 @@ Page({
 
   // Load template steps preview for step-level person override
   async loadTemplatePreview(templateId, existingOverrides) {
+    const request = orgSession.beginRequest(this, 'templatePreview');
+    const current = () => this._pageActive !== false && orgSession.isRequestCurrent(this, request)
+      && templateId === (this.data.editMode ? this.data.editTemplateId : this.data.selectedTemplateId);
     try {
       let res = await callFunction({ name: 'previewTemplateSteps', data: { templateId: templateId } });
-      if (res.status === 'success') {
-        let steps = (res.steps || []).map(normalizeApprovalStepForView);
+      if (!current()) return;
+      if (res.status === 'success' && Array.isArray(res.steps)) {
+        let steps = res.steps.map(normalizeApprovalStepForView);
         // The submitter may only designate the first step when that step allows it.
         const previousOverrides = Array.isArray(existingOverrides) ? existingOverrides : [];
         let overrides = steps.filter(function(s) {
@@ -496,10 +502,34 @@ Page({
           templatePreviewStepCountText: localeCopy.stepCount(steps.length),
           templateStepOverrides: overrides
         });
+      } else {
+        showShortToast(getErrorText(res, localeCopy.copy_3a89b81529));
       }
     } catch (e) {
-      showShortToast(localeCopy.copy_3a89b81529);
+      if (current()) showShortToast(getErrorText(e, localeCopy.copy_3a89b81529));
     }
+  },
+
+  // 只处理仍打开的这一轮选择。目录加载失败时关闭选择窗，保留原步骤的选人结果。
+  async _loadEligibleApprovers(data, editing) {
+    const request = orgSession.beginRequest(this, 'eligibleApprovers');
+    const current = () => this._pageActive !== false && orgSession.isRequestCurrent(this, request)
+      && (editing ? this.data.editPersonPickerVisible : this.data.personPickerVisible);
+    let result;
+    try {
+      result = await callFunction({ name: 'listEligibleApprovers', data });
+      if (!current()) return null;
+      if (result && result.status === 'success' && Array.isArray(result.approvers)) {
+        return this._normalizeApproverList(result.approvers);
+      }
+    } catch (error) {
+      if (!current()) return null;
+      result = error;
+    }
+    if (editing) this.closeEditPersonPicker();
+    else this.closePersonPicker();
+    if (!this.handleWorkContextFailure(result)) showShortToast(getErrorText(result, feedbackCopy.readFailed));
+    return null;
   },
 
   // Open person picker for a specific template step override
@@ -530,23 +560,10 @@ Page({
     });
 
     // Load eligible approvers from server (stepIndex is 1-based in UI)
-    let eligibleList = [];
-    try {
-      let res = await callFunction({
-        name: 'listEligibleApprovers',
-        data: {
-          templateId: templateId,
-          stepIndex: stepIndex,
-          editSubmissionId: this.data.editMode ? this.data.submissionId : ''
-        }
-      });
-      if (res.status === 'success') {
-        eligibleList = this._normalizeApproverList(res.approvers || []);
-      } else {
-        this.handleWorkContextFailure(res);
-      }
-    } catch (err) {
-    }
+    const eligibleList = await this._loadEligibleApprovers({
+      templateId, stepIndex, editSubmissionId: this.data.editMode ? this.data.submissionId : ''
+    });
+    if (!eligibleList) return;
     this._updatePersonPickerOptions(eligibleList);
 
     // 预填必须使用岗位 ID；人员 ID 只作为岗位归属校验的伴随字段。
@@ -707,16 +724,8 @@ Page({
       personPickerStepActionType: 'pass'
     });
 
-    let eligibleList = [];
-    try {
-      const res = await callFunction({ name: 'listEligibleApprovers', data: { all: true } });
-      if (res.status === 'success') {
-        eligibleList = this._normalizeApproverList(res.approvers || []);
-      } else {
-        this.handleWorkContextFailure(res);
-      }
-    } catch (error) {
-    }
+    const eligibleList = await this._loadEligibleApprovers({ all: true });
+    if (!eligibleList) return;
     this._updatePersonPickerOptions(eligibleList);
     this.setData({
       personPickerEligibleList: eligibleList,
@@ -1047,52 +1056,49 @@ Page({
     });
   },
 
-  async uploadFiles(tempFiles) {
-    if (!tempFiles || !tempFiles.length) return;
-    this.setData({ uploading: true });
-    const that = this;
-    const uploaded = [...this.data.uploadedFiles];
-    let errorCount = 0;
-    let firstError = '';
+  uploadFiles(tempFiles) {
+    return this.addAuditAttachments(tempFiles, 'uploadedFiles', 'uploading');
+  },
 
-    // Use async readFile per file, handled sequentially
-    for (let i = 0; i < tempFiles.length; i++) {
-      const tf = tempFiles[i];
+  async addAuditAttachments(tempFiles, listKey, busyKey) {
+    if (!tempFiles || !tempFiles.length || this.data[busyKey]) return;
+    this.setData({ [busyKey]: true });
+    const added = [];
+    const failures = [];
+    for (const tf of tempFiles) {
       try {
         const base64 = await new Promise(function(resolve, reject) {
           wx.getFileSystemManager().readFile({
-            filePath: tf.path,
-            encoding: 'base64',
+            filePath: tf.path, encoding: 'base64',
             success: function(r) { resolve(r.data); },
-            fail: function(err) { reject(err); }
+            fail: reject
           });
         });
-        const fileId = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         const validation = this.validateAuditUploadFile(tf.name, tf.size || 0, base64);
         if (!validation.ok) {
-          throw new Error((tf.name || localeCopy.copy_afad9f1b56) + ': ' + validation.message);
+          failures.push(localeCopy.attachmentReason(tf.name, validation.message));
+          continue;
         }
-        uploaded.push({
-          fileId: fileId,
+        added.push({
+          fileId: 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
           fileName: tf.name || 'unknown',
           mimeType: validation.mimeType,
-          fileSize: tf.size || 0,
-          fileHash: '',
-          tmpPath: tf.path,
-          base64: base64
+          fileSize: tf.size || 0, fileHash: '', tmpPath: tf.path, base64
         });
-      } catch (e) {
-        errorCount++;
-        if (!firstError) firstError = getErrorText(e, localeCopy.copy_03d69a9d28);
+      } catch (error) {
+        failures.push(localeCopy.attachmentReason(tf.name, localeCopy.copy_e4882ec81b));
       }
     }
-
-    if (uploaded.length > this.data.uploadedFiles.length) {
-      this.setData({ uploadedFiles: uploaded });
-    } else if (errorCount > 0) {
-      showShortToast(firstError || localeCopy.copy_03d69a9d28);
+    const patch = { [busyKey]: false };
+    if (added.length) patch[listKey] = this.data[listKey].concat(added);
+    this.setData(patch);
+    if (failures.length) {
+      appToast.showModal({
+        title: localeCopy.attachmentFailureTitle,
+        content: localeCopy.attachmentFailure(added.length, failures.length, failures.join('\n\n')),
+        showCancel: false
+      });
     }
-    this.setData({ uploading: false });
   },
 
   removeUploadedFile(e) {
@@ -1585,21 +1591,21 @@ Page({
 
         if (submissionStatus === 'approved') {
           flowProgressPercent = 100;
-          flowProgressText = localeCopy.copy_73ad4b84ff + stepsPerRound + localeCopy.copy_d2dbf88099;
+          flowProgressText = localeCopy.allComplete(stepsPerRound);
         } else if (submissionStatus === 'rejected') {
           const rejectedStep = progressState.rejectedStep;
           flowProgressPercent = Math.round((currentRoundApproved / stepsPerRound) * 100);
-          flowProgressText = rejectedStep ? localeCopy.copy_93c50c01c0 + rejectedStep.sortOrder + '/' + stepsPerRound + localeCopy.copy_39bf6116f7 : localeCopy.copy_5d5af942c5;
+          flowProgressText = rejectedStep ? localeCopy.rejectedAt(rejectedStep.sortOrder, stepsPerRound) : localeCopy.copy_5d5af942c5;
         } else if (submissionStatus === 'pending') {
           flowProgressPercent = 0;
-          flowProgressText = localeCopy.copy_c387a19415 + stepsPerRound + localeCopy.copy_d2dbf88099;
+          flowProgressText = localeCopy.awaitingSubmission(stepsPerRound);
         } else if (submissionStatus === 'withdrawn') {
           flowProgressPercent = Math.round((currentRoundApproved / stepsPerRound) * 100);
-          flowProgressText = localeCopy.copy_4aa1a817a1 + stepsPerRound + localeCopy.copy_d2dbf88099;
+          flowProgressText = localeCopy.withdrawnProgress(stepsPerRound);
         } else {
           // in_progress
           flowProgressPercent = Math.round((currentRoundApproved / stepsPerRound) * 100);
-          flowProgressText = localeCopy.copy_93c50c01c0 + currentStepIndex + '/' + stepsPerRound + localeCopy.copy_500e30ed6d;
+          flowProgressText = localeCopy.pendingStep(currentStepIndex, stepsPerRound);
         }
 
         // Detect active step for inline approval UI
@@ -1813,9 +1819,7 @@ Page({
     this.setData({
       sigSourceFileId: fileId,
       sigSourceFileName: fileName,
-      sigSourcePickerVisible: true,
-      sigSaveNew: false,
-      sigSaveName: ''
+      sigSourcePickerVisible: true
     });
     this.loadMySignatures();
   },
@@ -1892,7 +1896,6 @@ Page({
       stepId, round: this.data.activeApprovalStep.round || 1, directApproval: !!this.data.directStepId,
       confirm: exports => {
         if (!orgSession.isCurrent(scope) || !this.data.activeApprovalStep || this.data.activeApprovalStep.id !== stepId || !exports.length) return;
-        this.setData({ sigSaveNew: false });
         this.onSignatureConfirm({ detail: { imageData: exports[0].imageData } });
       } });
     navigateToTrustedRoute('/subpackages/audit/pages/signing/signing');
@@ -1961,36 +1964,11 @@ Page({
     this.openSigningWorkspace(event.currentTarget.dataset.fileId, 'pen');
   },
 
-  // Toggle save-new-signature checkbox
-  onSigSaveToggle() {
-    this.setData({ sigSaveNew: !this.data.sigSaveNew });
-  },
-
-  // Input for new signature name
-  onSigSaveNameInput(e) {
-    this.setData({ sigSaveName: e.detail.value });
-  },
-
-  // Signature drawing confirmed — auto-open placement popup
+  // 是否保存到个人签名库已由签署页确认并等待结果，返回详情后只放置本次签名。
   onSignatureConfirm(e) {
     let that = this;
     let imageData = e.detail.imageData;
     let fileId = this.data.currentSignatureFileId;
-
-    // If user wants to save this signature to library
-    if (this.data.sigSaveNew) {
-      let saveName = this.data.sigSaveName || localeCopy.signatureDefaultName(formatAbsoluteDate(Date.now()));
-      callFunction({
-        name: 'saveSignature',
-        data: { id: '', name: saveName, imageData: imageData }
-      }).then(function(saveRes) {
-        if (saveRes.status === 'success') {
-          showShortToast(localeCopy.copy_082505816e);
-        }
-      }).catch(function() {
-        // Non-critical; signature still used for this approval
-      });
-    }
 
     let newIdx = '_sig_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     let sigs = this.signingMaterials();
@@ -2013,8 +1991,6 @@ Page({
     this.setSigningMaterials(sigs, {
       signaturePadVisible: false,
       sigSourcePickerVisible: false,
-      sigSaveNew: false,
-      sigSaveName: '',
       approvalWarning: ''
     });
     this.updateApprovalWarning();
@@ -2037,7 +2013,7 @@ Page({
   // autoOpened: true when auto-opened after creating a new signature (cancel removes it)
   _openPlacementForIdx(idx, autoOpened) {
     const selected = (this.data.pendingSignatures || [])[idx];
-    if (!selected) return;
+    if (!selected) return showActionIssue('changed');
     this.openSigningWorkspace(selected.fileId, String(selected._idx).startsWith('ink_') ? 'pen' : 'move', selected._idx, autoOpened);
   },
 
@@ -2156,16 +2132,8 @@ Page({
     });
 
     // Load eligible approvers from server
-    let eligibleList = [];
-    try {
-      let res = await callFunction({ name: 'listEligibleApprovers', data: { submissionId: this.data.submissionId } });
-      if (res.status === 'success') {
-        eligibleList = this._normalizeApproverList(res.approvers || []);
-      } else {
-        this.handleWorkContextFailure(res);
-      }
-    } catch (err) {
-    }
+    const eligibleList = await this._loadEligibleApprovers({ submissionId: this.data.submissionId });
+    if (!eligibleList) return;
     this._updatePersonPickerOptions(eligibleList);
 
     // Pre-populate with current designation
@@ -2211,6 +2179,10 @@ Page({
   },
 
   // Load stamps available to the current user
+  showStampError(message) {
+    this.setData({ stampNotice: message });
+    if (this._pageActive && this.data.stampPickerVisible) showShortToast(message);
+  },
   async loadAvailableStamps() {
     if (this.data.directStepId) return this.loadDirectApprovalStamps();
     if (this._stampRequest) return this._stampRequest;
@@ -2231,9 +2203,9 @@ Page({
         this._stampDirectoryAt = started;
         this.setData({ availableStamps: (res.stamps || []).map(item => ({ ...item, selectionId: item.id })) });
         signingAssets.warm(draft, [], res.stamps || []);
-      } else this.setData({ stampNotice: signingCopy.stampFailed });
+      } else this.showStampError(signingCopy.stampFailed);
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ stampNotice: signingCopy.stampFailed });
+      if (orgSession.isRequestCurrent(this, request)) this.showStampError(signingCopy.stampFailed);
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ stampLoading: false });
     }
@@ -2247,12 +2219,12 @@ Page({
     try {
       const res = await callFunction({ name: 'listDirectApprovalStamps', data: {} });
       if (!current()) return;
-      if (res.status !== 'success') { this.setData({ stampNotice: signingCopy.stampFailed }); return; }
+      if (res.status !== 'success') return this.showStampError(signingCopy.stampFailed);
       const existingStamp = this.data.directMaterialSteps.flatMap(step => materialsOfAuditDraft(this.openStepDraft(step, this.data.files, true)))
         .find(item => item.signatureType === 'stamp' && item.stampAssignmentId);
       this.setData({ availableStamps: directAuditStampChoices(res.sources, existingStamp && existingStamp.stampAssignmentId) });
     } catch (_) {
-      if (current()) this.setData({ stampNotice: signingCopy.stampFailed });
+      if (current()) this.showStampError(signingCopy.stampFailed);
     } finally { if (current()) this.setData({ stampLoading: false }); }
   },
 
@@ -2281,7 +2253,11 @@ Page({
       if (directStepId && response.stamp) response.imageData = response.stamp.imageData;
       if (response.status !== 'success' || !response.imageData) throw new Error('stamp_unavailable');
       stampImage = response.imageData;
-    } catch (_) { if (orgSession.isCurrent(stampScope) && this._pageActive) this.setData({ stampNotice: signingCopy.imageFailed }); return; }
+    } catch (_) {
+      if (orgSession.isCurrent(stampScope) && this._pageActive && selectedFileId === this.data.stampPickFileId
+          && directStepId === this.data.directStepId) this.showStampError(signingCopy.imageFailed);
+      return;
+    }
     finally { if (orgSession.isCurrent(stampScope) && this._pageActive) this.setData({ stampImageBusy: false }); }
     let fileId = this.data.stampPickFileId;
     let sigs = this.signingMaterials();
@@ -2336,13 +2312,21 @@ Page({
 
   // Load file preview (image or PDF page) from server
   async loadFilePreview(fileId, page) {
-    let that = this;
+    const request = orgSession.beginRequest(this, 'placementPreview');
+    const current = () => this._pageActive !== false && this.data.placementVisible
+      && fileId === this.data.placementFileId && orgSession.isRequestCurrent(this, request);
+    const showPreviewError = error => {
+      if (!current()) return;
+      this.setData({ placementLoading: false, placementFileImage: '' });
+      showShortToast(getErrorText(error, signingCopy.failed));
+    };
     try {
       let res = await callFunction({
         name: 'getAuditFilePreview',
         data: { fileId: fileId, page: page || 1 }
       });
-      if (res.status === 'success') {
+      if (!current()) return;
+      if (res.status === 'success' && res.data) {
         const pageFactsKnown = Number.isInteger(res.page) && Number.isInteger(res.totalPages) && res.page > 0 && res.totalPages >= res.page;
         let updateData = {
           placementTotalPages: res.totalPages || 1,
@@ -2350,44 +2334,33 @@ Page({
           placementPageText: pageFactsKnown ? localeCopy.pageNumber(res.page) : localeCopy.pagePositionUnknown,
           placementPagePosition: pageFactsKnown ? localeCopy.pagePosition(res.page, res.totalPages) : localeCopy.pagePositionUnknown,
           placementPageFactsKnown: pageFactsKnown,
-          placementFileMime: res.mimeType || that.data.placementFileMime,
+          placementFileMime: res.mimeType || this.data.placementFileMime,
           placementLoading: false
         };
-        if (res.data) {
-          let previewDataUrl = 'data:' + (res.previewMime || 'image/png') + ';base64,' + res.data;
-          try {
-            updateData.placementFileImage = await that._dataUrlToTempFile(previewDataUrl, 'audit_file_preview');
-          } catch (writeErr) {
-            updateData.placementFileImage = previewDataUrl;
-          }
-        } else if (res.fallback) {
-          // No preview available — show placeholder
-          updateData.placementFileImage = '';
-        }
-        that.setData(updateData);
+        const previewDataUrl = 'data:' + (res.previewMime || 'image/png') + ';base64,' + res.data;
+        updateData.placementFileImage = await this._dataUrlToTempFile(previewDataUrl, 'audit_file_preview').catch(() => previewDataUrl);
+        if (current()) this.setData(updateData);
       } else {
-        that.setData({ placementLoading: false });
+        showPreviewError(res);
       }
     } catch (e) {
+      if (!current() || (e && e.silent)) return;
       // Fall back to old method for images
       try {
         let fallbackRes = await callFunction({ name: 'getAuditFile', data: { fileId: fileId } });
-        if (fallbackRes.status === 'success' && fallbackRes.mimeType && fallbackRes.mimeType.indexOf('image/') === 0) {
+        if (!current()) return;
+        if (fallbackRes.status === 'success' && fallbackRes.data && fallbackRes.mimeType && fallbackRes.mimeType.indexOf('image/') === 0) {
           let fallbackDataUrl = 'data:' + fallbackRes.mimeType + ';base64,' + fallbackRes.data;
-          let fallbackSrc = fallbackDataUrl;
-          try {
-            fallbackSrc = await that._dataUrlToTempFile(fallbackDataUrl, 'audit_file_preview');
-          } catch (writeErr) {
-          }
-          that.setData({
+          const fallbackSrc = await this._dataUrlToTempFile(fallbackDataUrl, 'audit_file_preview').catch(() => fallbackDataUrl);
+          if (current()) this.setData({
             placementFileImage: fallbackSrc,
             placementLoading: false
           });
         } else {
-          that.setData({ placementLoading: false });
+          showPreviewError(fallbackRes);
         }
-      } catch (_) {
-        that.setData({ placementLoading: false });
+      } catch (error) {
+        showPreviewError(error);
       }
     }
   },
@@ -2410,20 +2383,6 @@ Page({
         placementLoading: true
       });
       this.loadFilePreview(this.data.placementFileId, newPage);
-    }
-  },
-
-  // Legacy: load file for placement (called from openPlacement)
-  async loadFileForPlacement(fileId) {
-    try {
-      let res = await callFunction({ name: 'getAuditFile', data: { fileId: fileId } });
-      if (res.status === 'success' && res.mimeType && res.mimeType.indexOf('image/') === 0) {
-        let dataUrl = 'data:' + res.mimeType + ';base64,' + res.data;
-        let src = await this._dataUrlToTempFile(dataUrl, 'audit_file_preview').catch(function() { return dataUrl; });
-        this.setData({ placementFileImage: src });
-      }
-    } catch (e) {
-      // Non-fatal; placement works without image preview
     }
   },
 
@@ -2757,7 +2716,7 @@ Page({
     const current = () => orgSession.isRequestCurrent(this, request);
     this.setData({ directApproving: true, directApprovalNotice: '' });
     try {
-      const answer = await new Promise(resolve => wx.showModal({ title: directApprovalCopy.directApproveAction,
+      const answer = await new Promise(resolve => appToast.showModal({ title: directApprovalCopy.directApproveAction,
         content: directApprovalCopy.audit.directApproveConfirm, confirmText: directApprovalCopy.directApproveAction,
         success: resolve, fail: () => resolve({ confirm: false }) }));
       if (!answer.confirm || !current()) return;
@@ -2949,7 +2908,7 @@ Page({
   },
 
   enterEditMode() {
-    if (!this.data.canUpdateSubmission) return;
+    if (!this.data.canUpdateSubmission) return showActionIssue('forbidden');
     let submission = this.data.submission;
     let files = this.data.files || [];
     let steps = this.data.steps || [];
@@ -3148,16 +3107,8 @@ Page({
       editPersonPickerSelectedList: [],
       editPersonPickerStepActionType: 'pass'
     });
-    let persons = [];
-    try {
-      const res = await callFunction({ name: 'listEligibleApprovers', data: { all: true } });
-      if (res.status === 'success') {
-        persons = this._normalizeApproverList(res.approvers || []);
-      } else {
-        this.handleWorkContextFailure(res);
-      }
-    } catch (error) {
-    }
+    const persons = await this._loadEligibleApprovers({ all: true }, true);
+    if (!persons) return;
     this._updatePersonPickerOptions(persons);
     this.setData({ allHrPersons: persons, editPersonPickerLoading: false });
     this.applyEditPersonPickerFilters();
@@ -3294,39 +3245,8 @@ Page({
     });
   },
 
-  async uploadEditFiles(tempFiles) {
-    if (!tempFiles || !tempFiles.length) return;
-    this.setData({ editUploading: true });
-    let newFiles = [...this.data.editNewFiles];
-    let firstError = '';
-    for (let i = 0; i < tempFiles.length; i++) {
-      let tf = tempFiles[i];
-      try {
-        let base64 = await new Promise(function(resolve, reject) {
-          wx.getFileSystemManager().readFile({
-            filePath: tf.path, encoding: 'base64',
-            success: function(r) { resolve(r.data); },
-            fail: function(err) { reject(err); }
-          });
-        });
-        let fileId = 'file_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-        let validation = this.validateAuditUploadFile(tf.name, tf.size || 0, base64);
-        if (!validation.ok) {
-          throw new Error((tf.name || localeCopy.copy_afad9f1b56) + ': ' + validation.message);
-        }
-        newFiles.push({
-          fileId: fileId, fileName: tf.name || 'unknown',
-          mimeType: validation.mimeType,
-          fileSize: tf.size || 0, fileHash: '', tmpPath: tf.path, base64: base64
-        });
-      } catch (e) {
-        if (!firstError) firstError = getErrorText(e, localeCopy.copy_03d69a9d28);
-      }
-    }
-    if (firstError && newFiles.length === this.data.editNewFiles.length) {
-      showShortToast(firstError);
-    }
-    this.setData({ editNewFiles: newFiles, editUploading: false });
+  uploadEditFiles(tempFiles) {
+    return this.addAuditAttachments(tempFiles, 'editNewFiles', 'editUploading');
   },
 
   removeEditFile(e) {
@@ -3449,7 +3369,7 @@ Page({
 
   // Resubmit after rejection
   async resubmit() {
-    if (!this.data.canUpdateSubmission) return;
+    if (!this.data.canUpdateSubmission) return showActionIssue('forbidden');
     if (!this.ensureActiveAssignment()) return;
     this.setData({ loading: true });
     try {
@@ -3492,10 +3412,10 @@ Page({
 
   // Withdraw
   async withdraw() {
-    if (!this.data.canWithdrawSubmission) return;
+    if (!this.data.canWithdrawSubmission) return showActionIssue('forbidden');
     if (!this.ensureActiveAssignment()) return;
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_9a766011a1,
       content: localeCopy.copy_68e750360c,
       success: async (modalRes) => {

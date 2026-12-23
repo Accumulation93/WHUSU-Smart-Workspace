@@ -140,6 +140,9 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
   };
   const sandbox = {
     require(request) {
+      if (request.endsWith('/appToast')) return wx;
+      if (request.endsWith('/requestFeedback')) return require('../../miniprogram/locales/zh-CN/requestFeedback');
+      if (request.endsWith('/actionFeedback')) return reason => toasts.push(reason);
       assert.ok(Object.prototype.hasOwnProperty.call(mocks, request), `未模拟依赖：${request}`);
       return mocks[request];
     },

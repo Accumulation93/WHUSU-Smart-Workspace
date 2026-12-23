@@ -18,11 +18,7 @@ const path = require('path');
 const { requires } = require('./miniprogram-package-resources');
 
 const ROOT = path.resolve(__dirname, '..', 'miniprogram');
-const INPUT_TAGS = new Set(['input', 'textarea']);
-const VOID_TAGS = new Set([
-  'input', 'image', 'icon', 'slot', 'wxs', 'import', 'include', 'checkbox', 'radio',
-  'switch', 'progress', 'canvas', 'web-view', 'page-meta', 'navigation-bar', 'match-media'
-]);
+const { dialogFields } = require('./dialog-fields');
 
 function walk(dir, suffix, output = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -31,26 +27,6 @@ function walk(dir, suffix, output = []) {
     else if (entry.name.endsWith(suffix)) output.push(full);
   }
   return output;
-}
-
-// 逐字符读取标签，尊重引号，避免把属性值里的 > 当成标签结束符。
-function readTag(source, start) {
-  let index = start;
-  let quote = '';
-  let text = '';
-  while (index < source.length) {
-    const char = source[index];
-    if (quote) {
-      if (char === quote) quote = '';
-    } else if (char === '"' || char === "'") {
-      quote = char;
-    } else if (char === '>') {
-      break;
-    }
-    text += char;
-    index += 1;
-  }
-  return { text, end: index };
 }
 
 function pageMetaExpression(source) {
@@ -81,48 +57,9 @@ require('node:assert/strict').equal(hasReset('this.setData({ picker: null });', 
 require('node:assert/strict').equal(hasReset('this.setData({ picker: nullish });', 'picker'), false);
 require('node:assert/strict').equal(hasReset('this.setData({ picker: { id: 1 } });', 'picker'), false);
 
-function dialogFields(source) {
-  const fields = [];
-  let depth = 0;
-  let dialogDepth = 0;
-  let index = 0;
-  while (index < source.length) {
-    const start = source.indexOf('<', index);
-    if (start < 0) break;
-    if (source.startsWith('<!--', start)) {
-      const end = source.indexOf('-->', start);
-      index = end < 0 ? source.length : end + 3;
-      continue;
-    }
-    const tag = readTag(source, start + 1);
-    const nameMatch = /^([a-zA-Z-]+)/.exec(tag.text);
-    if (!nameMatch) {
-      index = start + 1;
-      continue;
-    }
-    const name = nameMatch[1];
-    const closing = /^\//.test(tag.text);
-    const selfClose = /\/\s*$/.test(tag.text) || VOID_TAGS.has(name);
-    if (closing) {
-      depth -= 1;
-      if (dialogDepth > 0 && depth + 1 === dialogDepth) dialogDepth = 0;
-    } else {
-      if (/class="[^"]*ui-dialog-shell/.test(tag.text) && !dialogDepth) dialogDepth = depth + 1;
-      if (INPUT_TAGS.has(name) && dialogDepth > 0) {
-        fields.push({
-          line: source.slice(0, start).split('\n').length,
-          hasAdjustPosition: /adjust-position="\{\{false\}\}"/.test(tag.text),
-          hasCursorSpacing: /cursor-spacing="\d+"/.test(tag.text)
-        });
-      }
-      if (!selfClose) depth += 1;
-    }
-    index = tag.end + 1;
-  }
-  return fields;
-}
-
 const findings = [];
+let activeFields = 0;
+const scrollBodies = new Set();
 const wxmlFiles = walk(ROOT, '.wxml');
 for (const wxmlFile of wxmlFiles) {
   const source = fs.readFileSync(wxmlFile, 'utf8');
@@ -153,8 +90,25 @@ for (const wxmlFile of wxmlFiles) {
 
   const fields = dialogFields(source);
   fields.forEach((field) => {
-    if (!field.hasAdjustPosition || !field.hasCursorSpacing) {
+    const attrs = field.attrs;
+    const child = field.name === 'assignment-nature-create';
+    if (!child && (attrs['adjust-position'] !== '{{false}}' || !(Number(attrs['cursor-spacing']) > 0))) {
       findings.push(`${relative}:${field.line} 弹窗内输入控件必须同时带 adjust-position="{{false}}" 与 cursor-spacing`);
+    }
+    if (attrs.disabled === true || attrs.disabled === '{{true}}') return;
+    const key = attrs['data-kb'];
+    const body = field.body && field.body.attrs;
+    activeFields++;
+    scrollBodies.add(field.body);
+    if (!key || !attrs.id || !body || body.id !== 'kb-' + key ||
+        body['scroll-top'] !== '{{dialogFieldScroll.' + key + '}}' || body.enhanced !== '{{true}}' ||
+        attrs[child ? 'bind:fieldfocus' : 'bindfocus'] !== 'onDialogFieldFocus' ||
+        attrs[child ? 'bind:fieldblur' : 'bindblur'] !== 'onDialogFieldBlur' ||
+        (child && !attrs['data-kb-child']) || (field.name === 'textarea' && attrs.fixed !== '{{true}}')) {
+      findings.push(`${relative}:${field.line} 请将焦点、失焦和键盘定位绑定到所在的原生正文滚动区`);
+    }
+    if (attrs['data-kb-group'] && !field.ancestors.some(node => node.attrs.id === attrs['data-kb-group'])) {
+      findings.push(`${relative}:${field.line} 输入框和关联按钮必须属于同一个可测量区域`);
     }
   });
   if (fields.length && expression && !/dialogKeyboardHeight/.test(expression)) {
@@ -170,4 +124,4 @@ if (findings.length) {
   findings.forEach((item) => console.error('  - ' + item));
   process.exit(1);
 }
-console.log(`弹窗键盘契约审计通过：${wxmlFiles.length} 个页面模板，弹窗输入控件均禁用整页位移并接入键盘高度变量`);
+console.log(`弹窗键盘检查通过：${wxmlFiles.length} 个模板，${scrollBodies.size} 个可输入正文，${activeFields} 个输入位置（含分包副本）。`);

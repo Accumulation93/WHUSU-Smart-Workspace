@@ -1,12 +1,15 @@
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
 const { callFunction, showShortToast, getErrorText, createResultError, formatAuditTime, formatAuditDetailTime } = require('../../../../../utils/api');
 const authContext = require('../../../../../utils/authContext');
 const orgSession = require('../../../../../utils/orgSession');
+const appToast = require('../../../../../utils/appToast');
 const dateTime = require('../../../../../utils/dateTime');
 const { describeProfile } = require('../../../../../utils/hrProfileStatusView');
 const homeCopy = require('../../../../../locales/zh-CN/home').text;
 const authorizationCopy = require('../../../../../locales/zh-CN/authorization');
 const governanceCopy = authorizationCopy.unified;
+const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const { buildCsv, saveAndShareFile } = require('../../../../../utils/tableFile');
 
 const DIRECTORY_LIMIT = 2000;
@@ -295,6 +298,12 @@ module.exports = Behavior({
     authMemberConfirmDeviceRowKey: '',
     authMemberConfirmActionLabel: '',
     detailHrSecurity: null,
+    detailHrSecurityFailed: false,
+    detailSecurityFailureText: localeCopy.copy_e58fa637eb,
+    detailSecurityRetryText: authorizationCopy.retry,
+    detailResetPassphraseText: authorizationCopy.capabilityNames['auth.accounts.resetPassphrase'],
+    saveMemberProfileText: governanceCopy.saveMemberProfile,
+    detailPassphraseError: '',
     detailHrPassphraseInput: '',
     showDetailPassphraseForm: false
   },
@@ -531,7 +540,7 @@ module.exports = Behavior({
       this.patchHrGovernanceBatch([{ personId, patch, rowPatch }]);
     },
 
-    patchHrGovernanceBatch(entries) {
+    patchHrGovernanceBatch(entries, detailUpdates) {
       const patchByPerson = new Map();
       (entries || []).forEach((entry) => {
         const personId = String(entry && entry.personId || '');
@@ -557,8 +566,9 @@ module.exports = Behavior({
         this.data.selectedHrMemberIds || []
       );
       const detail = this.data.detailHrGovernance;
-      const updates = Object.assign({}, actionState, {
-        hrProfileRows: (this.data.hrProfileRows || []).map(apply)
+      const updates = Object.assign({}, actionState, detailUpdates);
+      (this.data.hrProfileRows || []).forEach((row, index) => {
+        if (patchByPerson.has(String(row.personId || ''))) updates['hrProfileRows[' + index + ']'] = apply(row);
       });
       if (detail && patchByPerson.has(String(detail.personId || ''))) {
         updates.detailHrGovernance = apply(detail);
@@ -569,7 +579,8 @@ module.exports = Behavior({
     async issueHrMemberVerificationCode(e) {
       const hrId = String(e.currentTarget.dataset.hrId || '');
       const row = (this._hrProfileRawRows || []).find((item) => String(item.id || '') === hrId);
-      if (!row || !row.personId || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!row || !row.personId) return showActionIssue('changed');
       this.setData({ authActionLoadingKey: 'member-verify-' + hrId });
       try {
         let issued;
@@ -602,7 +613,8 @@ module.exports = Behavior({
 
     async issueSelectedHrVerificationCodes() {
       const rows = this.getSelectedHrGovernanceRows().filter((item) => item.canIssueVerification);
-      if (!rows.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!rows.length) return showActionIssue('changed');
       const claimRows = rows.filter((item) => item.auth && item.auth.pendingClaimId);
       const inviteRows = rows.filter((item) => item.personId && item.auth && !item.auth.pendingClaimId && !item.auth.hasBindingHistory);
       if (!claimRows.length && !inviteRows.length) return showShortToast(localeCopy.copy_0bc2266433);
@@ -645,7 +657,7 @@ module.exports = Behavior({
             }
           });
         }
-        if (!issued.length) return;
+        if (!issued.length) return showActionIssue('unknown');
         this.patchHrGovernanceBatch(patches);
         this.setData(issuedCodesDialogData('verification', issued, { selectedHrMemberIds: [] }));
         this.refreshHrMemberSelection();
@@ -659,9 +671,10 @@ module.exports = Behavior({
     _openCredentialRevokeConfirm(kind, rows, isBatch) {
       const isVerification = kind === 'verification';
       if ((isVerification && !this.data.canVerifyIdentity)
-        || (!isVerification && !(isBatch ? this.data.canGlobalAccountManage : this.canOperateHrAccount('manageRecoveryCode')))) return;
+        || (!isVerification && !(isBatch ? this.data.canGlobalAccountManage : this.canOperateHrAccount('manageRecoveryCode')))) return showActionIssue('forbidden');
       const targets = freezeCredentialTargets(rows);
-      if (!targets.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!targets.length) return showActionIssue('changed');
       this._authMemberConfirmPayload = Object.freeze({
         action: isVerification ? 'verification-code-revoke' : 'recovery-code-revoke',
         isBatch: Boolean(isBatch),
@@ -688,15 +701,18 @@ module.exports = Behavior({
     },
 
     revokeHrMemberVerificationCode(e) {
-      if (!this.data.canVerifyIdentity) return;
+      if (!this.data.canVerifyIdentity) return showActionIssue('forbidden');
       const hrId = String(e.currentTarget.dataset.hrId || '');
       const row = (this._hrProfileRawRows || []).find((item) => String(item.id || '') === hrId);
-      if (!row || !row.personId || !row.canRevokeVerification || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!row || !row.personId || !row.canRevokeVerification) return showActionIssue('changed');
       this._openCredentialRevokeConfirm('verification', [row], false);
     },
 
     async _revokeHrVerificationTargets(targets, isBatch) {
-      if (!this.data.canVerifyIdentity || !targets || !targets.length || this.data.authActionLoadingKey) return;
+      if (!this.data.canVerifyIdentity) return showActionIssue('forbidden');
+      if (this.data.authActionLoadingKey) return;
+      if (!targets || !targets.length) return showActionIssue('changed');
       const loadingKey = isBatch ? 'member-verify-revoke-batch' : 'member-verify-revoke-' + targets[0].hrId;
       const batchRequest = this.beginAuthBatchOperation(loadingKey);
       try {
@@ -760,7 +776,7 @@ module.exports = Behavior({
     },
 
     revokeSelectedHrVerificationCodes() {
-      if (!this.data.canVerifyIdentity) return;
+      if (!this.data.canVerifyIdentity) return showActionIssue('forbidden');
       const rows = this.getSelectedHrGovernanceRows().filter((item) => item.canRevokeVerification);
       if (!rows.length || this.data.authActionLoadingKey) return showShortToast(localeCopy.copy_f250d102a5);
       this._openCredentialRevokeConfirm('verification', rows, true);
@@ -769,7 +785,8 @@ module.exports = Behavior({
     async issueHrMemberRecoveryCode(e) {
       const hrId = String(e.currentTarget.dataset.hrId || '');
       const row = (this._hrProfileRawRows || []).find((item) => String(item.id || '') === hrId);
-      if (!row || !this.canOperateHrAccount('manageRecoveryCode', row) || !row.accountId || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!row || !this.canOperateHrAccount('manageRecoveryCode', row) || !row.accountId) return showActionIssue('changed');
       this.setData({ authActionLoadingKey: 'member-recovery-' + hrId });
       try {
         const result = await callFunction({ name: 'admin/auth/recoveries', data: {
@@ -789,7 +806,7 @@ module.exports = Behavior({
     },
 
     async changeSelectedHrRecoveryCodes(revoke) {
-      if (!this.data.canGlobalAccountManage) return;
+      if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
       if (revoke) return this.revokeSelectedHrRecoveryCodes();
       const rows = this.getSelectedHrGovernanceRows().filter((item) => (
         item.canIssueRecovery
@@ -815,7 +832,7 @@ module.exports = Behavior({
             code: item.code
           };
         });
-        if (!issued.length) return;
+        if (!issued.length) return showActionIssue('unknown');
         this.setData(issuedCodesDialogData('recovery', issued));
         this.patchHrGovernanceBatch(patches);
         this.setData({ selectedHrMemberIds: [] });
@@ -832,23 +849,25 @@ module.exports = Behavior({
     },
 
     revokeSelectedHrRecoveryCodes() {
-      if (!this.data.canGlobalAccountManage) return;
+      if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
       const rows = this.getSelectedHrGovernanceRows().filter((item) => item.canRevokeRecovery);
       if (!rows.length || this.data.authActionLoadingKey) return showShortToast(localeCopy.copy_3947b0ede8);
       this._openCredentialRevokeConfirm('recovery', rows, true);
     },
 
     revokeHrMemberRecoveryCode(e) {
-      if (!this.canOperateHrAccount('manageRecoveryCode')) return;
+      if (!this.canOperateHrAccount('manageRecoveryCode')) return showActionIssue('forbidden');
       const hrId = String(e.currentTarget.dataset.hrId || '');
       const row = (this._hrProfileRawRows || []).find((item) => String(item.id || '') === hrId);
-      if (!row || !row.accountId || !row.canRevokeRecovery || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!row || !row.accountId || !row.canRevokeRecovery) return showActionIssue('changed');
       this._openCredentialRevokeConfirm('recovery', [row], false);
     },
 
     async _revokeHrRecoveryTargets(targets, isBatch) {
       if (!(isBatch ? this.data.canGlobalAccountManage : this.canOperateHrAccount('manageRecoveryCode'))
-        || !targets || !targets.length || this.data.authActionLoadingKey) return;
+        || !targets || !targets.length) return showActionIssue('changed');
+      if (this.data.authActionLoadingKey) return;
       const loadingKey = isBatch ? 'member-recovery-revoke' : 'member-recovery-revoke-' + targets[0].hrId;
       const batchRequest = this.beginAuthBatchOperation(loadingKey);
       try {
@@ -1109,7 +1128,8 @@ module.exports = Behavior({
     async issueAuthClaimCode(e) {
       const claimId = String(e.currentTarget.dataset.id || '');
       const name = String(e.currentTarget.dataset.name || '');
-      if (!claimId || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!claimId) return showActionIssue('changed');
       const claimRow = (this._authPendingClaimsRaw || []).find((item) => String(item.id || '') === claimId);
       this.setData({ authActionLoadingKey: 'claim-' + claimId });
       try {
@@ -1138,7 +1158,8 @@ module.exports = Behavior({
 
     async issueSelectedAuthClaimCodes() {
       const ids = this.data.selectedAuthClaimIds || [];
-      if (!ids.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!ids.length) return showActionIssue('changed');
       const claimRowsById = {};
       (this._authPendingClaimsRaw || []).forEach((item) => { claimRowsById[item.id] = item; });
       const batchRequest = this.beginAuthBatchOperation('claim-batch');
@@ -1169,7 +1190,8 @@ module.exports = Behavior({
 
     async issueSelectedInitialCodes() {
       const ids = this.data.selectedAuthEligiblePersonIds || [];
-      if (!ids.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!ids.length) return showActionIssue('changed');
       const batchRequest = this.beginAuthBatchOperation('invite-batch');
       try {
         const batchResult = await this.runBatchedAuthAction({
@@ -1202,7 +1224,8 @@ module.exports = Behavior({
 
     async revokeSelectedInitialCodes() {
       const ids = this.data.selectedAuthEligiblePersonIds || [];
-      if (!ids.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!ids.length) return showActionIssue('changed');
       const batchRequest = this.beginAuthBatchOperation('invite-revoke');
       try {
         const batchResult = await this.runBatchedAuthAction({
@@ -1225,7 +1248,7 @@ module.exports = Behavior({
     },
 
     openAuthRecoveryDialog(e) {
-      if (!this.canOperateHrAccount('approveRecovery')) return;
+      if (!this.canOperateHrAccount('approveRecovery')) return showActionIssue('forbidden');
       const id = String(e.currentTarget.dataset.id || '');
       const pending = (this._authRecoveryRequestsRaw || []).find((item) => item.id === id)
         || (() => {
@@ -1240,19 +1263,27 @@ module.exports = Behavior({
       this.setData({ showAuthRecoveryDialog: false, pendingAuthRecovery: null });
     },
 
+    retryDetailHrSecurity() {
+      const row = this.data.detailHrGovernance;
+      if (row && !this.data.detailHrReadOnly) return this.loadDetailHrSecurity(row.personId);
+    },
+
     async loadDetailHrSecurity(personId, detailRequestId) {
       if (!this.canLoadHrAccountSecurity(this.data.detailHrGovernance)) return;
-      if (!personId || this.data.authActionLoadingKey) return;
+      if (!personId) return;
       const expectedPersonId = String(personId);
       const expectedRequestId = Number(detailRequestId || this._hrPersonDetailRequestId || 0);
+      const request = orgSession.beginRequest(this, 'hrAccountSecurity');
+      const current = () => orgSession.isRequestCurrent(this, request)
+        && Number(this._hrPersonDetailRequestId || 0) === expectedRequestId
+        && String((this.data.detailHrGovernance || {}).personId || '') === expectedPersonId
+        && this.data.showHrPersonDetail;
+      if (this.data.detailHrSecurityFailed) this.setData({ detailHrSecurityFailed: false });
       try {
         const result = await callFunction({ name: 'admin/auth/security', data: { personId } });
-        const currentGovernance = this.data.detailHrGovernance || {};
-        if (Number(this._hrPersonDetailRequestId || 0) !== expectedRequestId
-          || String(currentGovernance.personId || '') !== expectedPersonId
-          || !this.data.showHrPersonDetail) return;
-        if (!result || result.status !== 'success') {
-          this.setData({ detailHrSecurity: null });
+        if (!current()) return;
+        if (!result || result.status !== 'success' || typeof result.passphraseSet !== 'boolean') {
+          this.setData({ detailHrSecurity: null, detailHrSecurityFailed: true });
           return;
         }
         const sessions = (result.sessions || []).map(function(item) {
@@ -1287,93 +1318,150 @@ module.exports = Behavior({
         });
         this.setData({
           detailHrSecurity: {
+            personId: expectedPersonId,
             account: result.account || null,
             accountExists: Boolean(result.accountExists),
             accountOperations: result.accountOperations || null,
             bindingStatus: result.bindingStatus || '',
-            passphraseSet: typeof result.passphraseSet === 'boolean' ? result.passphraseSet : null,
+            passphraseSet: result.passphraseSet,
             sessions,
             devices
           }
         });
       } catch (error) {
-        const currentGovernance = this.data.detailHrGovernance || {};
-        if (Number(this._hrPersonDetailRequestId || 0) !== expectedRequestId
-          || String(currentGovernance.personId || '') !== expectedPersonId
-          || !this.data.showHrPersonDetail) return;
-        this.setData({ detailHrSecurity: null });
+        if (current()) this.setData({ detailHrSecurity: null, detailHrSecurityFailed: true });
       }
     },
 
     toggleDetailPassphraseForm() {
-      if (!this.canOperateHrAccount('resetPassphrase')) return;
+      if (this.data.authActionLoadingKey || this.data.savingDetailHr) return;
+      if (!this.data.showDetailPassphraseForm && !this.canOperateHrAccount('resetPassphrase')) return this.showMemberPassphraseNotice(governanceCopy.passphraseForbidden);
       this.setData({
         showDetailPassphraseForm: !this.data.showDetailPassphraseForm,
+        detailPassphraseError: '',
         detailHrPassphraseInput: ''
       });
     },
 
     onDetailPassphraseInput(e) {
-      if (!this.canOperateHrAccount('resetPassphrase')) return;
-      this.setData({ detailHrPassphraseInput: String(e.detail.value || '') });
+      if (this.data.savingDetailHr || this.data.authActionLoadingKey || !this.data.showDetailPassphraseForm) return;
+      if (!this.canOperateHrAccount('resetPassphrase')) return this.rejectMemberPassphrase(governanceCopy.passphraseForbidden);
+      this.setData({ detailHrPassphraseInput: String(e.detail.value || ''), detailPassphraseError: '' });
+    },
+
+    showMemberPassphraseNotice(content, title = governanceCopy.passphraseNotSaved) {
+      appToast.showModal({ title, content, showCancel: false, confirmText: governanceCopy.passphraseDismiss });
+    },
+
+    rejectMemberPassphrase(message, keepDraft = false) {
+      if (keepDraft) {
+        this.setData({ detailPassphraseError: message });
+      } else {
+        this.setData({ detailHrSecurity: null, detailHrPassphraseInput: '', showDetailPassphraseForm: false, detailPassphraseError: '' });
+      }
+      // 未知结果可能已经写入，禁止展示原始异常信息或自动重放。
+      if (message) this.showMemberPassphraseNotice(message);
+      else this.showMemberPassphraseNotice(governanceCopy.passphraseUnknownHelp, governanceCopy.passphraseResultUnknown);
+      if (!keepDraft) return this.retryDetailHrSecurity();
+    },
+
+    memberPassphraseIssue() {
+      const row = this.data.detailHrGovernance;
+      const security = this.data.detailHrSecurity;
+      if (!row || !row.personId || this.data.detailHrReadOnly) return governanceCopy.passphraseMemberUnavailable;
+      if (!this.canOperateHrAccount('resetPassphrase')) return governanceCopy.passphraseForbidden;
+      if (!security || security.personId !== row.personId || typeof security.passphraseSet !== 'boolean') {
+        return governanceCopy.passphraseReadFailed;
+      }
+      return '';
     },
 
     saveDetailMemberPassphrase() {
-      if (!this.canOperateHrAccount('resetPassphrase') || this.data.authActionLoadingKey) return;
-      const row = this.data.detailHrGovernance || {};
-      if (!this.data.detailHrPassphraseInput) return showShortToast(localeCopy.copy_65d888be46);
+      if (!this.data.showHrPersonDetail || this.data.savingDetailHr || this.data.authActionLoadingKey || this.data.authMemberConfirmVisible) return;
+      const issue = this.memberPassphraseIssue();
+      if (issue) return this.rejectMemberPassphrase(issue);
+      const row = this.data.detailHrGovernance;
+      const reset = this.data.detailHrSecurity.passphraseSet;
+      const value = this.data.detailHrPassphraseInput.trim();
+      if (!value) return this.rejectMemberPassphrase(governanceCopy.passphraseEmpty, true);
+      const length = Array.from(value).length;
+      if (length < 12 || length > 128) return this.rejectMemberPassphrase(governanceCopy.passphraseLengthInvalid, true);
+      if (typeof wx.hideKeyboard === 'function') wx.hideKeyboard();
+      this._authMemberConfirmPayload = { action: 'passphrase-save', detailId: this._hrPersonDetailRequestId,
+        session: orgSession.getSnapshot(), expectedPassphraseSet: reset };
       this.setData({
         authMemberConfirmVisible: true,
-        authMemberConfirmAction: 'passphrase-reset',
-        authMemberConfirmActionLabel: authorizationCopy.capabilityNames['auth.accounts.resetPassphrase'],
-        authMemberConfirmTitle: authorizationCopy.capabilityNames['auth.accounts.resetPassphrase'],
-        authMemberConfirmMessage: governanceCopy.resetPassphraseConfirmation,
+        authMemberConfirmAction: 'passphrase-save',
+        authMemberConfirmActionLabel: reset ? governanceCopy.resetPassphraseAction : authorizationCopy.save,
+        authMemberConfirmTitle: reset ? authorizationCopy.capabilityNames['auth.accounts.resetPassphrase'] : adminCopy.copy_4a52a9d301,
+        authMemberConfirmMessage: reset ? governanceCopy.resetPassphraseConfirmation : governanceCopy.setPassphraseConfirmation,
         authMemberConfirmPersonId: String(row.personId || ''),
         authMemberConfirmHrId: String(this.data.detailHrId || ''),
         authMemberConfirmName: String(row.name || localeCopy.copy_b04a71edad)
       });
     },
 
-    async submitDetailMemberPassphrase() {
-      if (!this.canOperateHrAccount('resetPassphrase')) return;
-      const security = this.data.detailHrSecurity;
+    async submitDetailMemberPassphrase(personId, expectedPassphraseSet) {
       const value = this.data.detailHrPassphraseInput;
-      const personId = String(this.data.detailHrGovernance && this.data.detailHrGovernance.personId || '');
-      if (!security || !personId || this.data.authActionLoadingKey) return;
-      if (!value) {
-        showShortToast(localeCopy.copy_65d888be46);
-        return;
+      const row = this.data.detailHrGovernance;
+      if (!this.data.showHrPersonDetail || !row || row.personId !== personId || this.data.authActionLoadingKey || this.data.savingDetailHr) return;
+      const issue = this.memberPassphraseIssue();
+      if (issue) return this.rejectMemberPassphrase(issue);
+      if (this.data.detailHrSecurity.passphraseSet !== expectedPassphraseSet) {
+        return this.rejectMemberPassphrase(governanceCopy.passphraseChangedHelp);
       }
+      if (!value.trim()) return this.rejectMemberPassphrase(governanceCopy.passphraseEmpty, true);
       this.setData({ authActionLoadingKey: 'member-passphrase-save' });
+      const detailId = this._hrPersonDetailRequestId;
+      const request = orgSession.beginRequest(this, 'memberPassphraseSave');
+      const current = () => orgSession.isRequestCurrent(this, request) && this._hrPersonDetailRequestId === detailId && this.data.showHrPersonDetail
+        && (this.data.detailHrGovernance || {}).personId === personId;
       try {
-        const result = await callFunction({ name: 'admin/auth/security/passphrase', data: { personId, value } });
-        if (!result || result.status !== 'success') {
+        const result = await callFunction({ name: 'admin/auth/security/passphrase', data: { personId, value, expectedPassphraseSet } });
+        if (!current()) return;
+        if (!result || result.status !== 'success' || result.passphraseSet !== true) {
           throw createResultError(result);
         }
-        this.setData({
+        const patch = { hasPassphrase: true };
+        if (result.accountInitialized) patch.status = 'verified';
+        this.patchHrGovernanceBatch([{ personId, patch, rowPatch: { accountId: String(result.accountId || row.accountId || '') } }], {
           showDetailPassphraseForm: false,
           detailHrPassphraseInput: '',
           'detailHrSecurity.accountExists': true,
-          'detailHrSecurity.passphraseSet': true,
-          'detailHrGovernance.accountId': String(result.accountId || this.data.detailHrGovernance.accountId || ''),
-          'detailHrGovernance.auth.status': this.data.detailHrGovernance.auth.status || 'verified'
+          'detailHrSecurity.passphraseSet': true
         });
-        showShortToast(localeCopy.copy_cd01c4669c, 'success');
       } catch (error) {
-        showShortToast(getErrorText(error, localeCopy.copy_215e3c57da));
+        if (!current() || error.statusCode === 401 || error.status === 'org_context_required') return;
+        const code = error.code || error.status;
+        if (code === 'passphrase_length_invalid') return this.rejectMemberPassphrase(governanceCopy.passphraseLengthInvalid, true);
+        if (code === 'weak_passphrase') return this.rejectMemberPassphrase(governanceCopy.passphraseWeakHelp, true);
+        if (code === 'method_disabled') return this.rejectMemberPassphrase(governanceCopy.passphraseDisabledHelp);
+        if (code === 'passphrase_status_changed') return this.rejectMemberPassphrase(governanceCopy.passphraseChangedHelp);
+        if (code === 'member_not_found') return this.rejectMemberPassphrase(governanceCopy.passphraseMemberUnavailable);
+        if (error.statusCode === 403 || ['permission_denied', 'forbidden', 'authorization_forbidden'].includes(code)) {
+          return this.rejectMemberPassphrase(governanceCopy.passphraseForbidden);
+        }
+        return this.rejectMemberPassphrase();
       } finally {
-        this.setData({ authActionLoadingKey: '' });
+        if (orgSession.isRequestCurrent(this, request)) this.setData({ authActionLoadingKey: '' });
       }
+      await this.loadDetailHrSecurity(personId, detailId);
+      if (!current()) return;
+      if (this.data.detailHrSecurityFailed) {
+        return this.showMemberPassphraseNotice(governanceCopy.passphraseSavedReadFailed, governanceCopy.passphraseSaved);
+      }
+      showShortToast(localeCopy.copy_cd01c4669c, 'success');
     },
 
     requestMemberDeviceRevoke(e) {
-      if (!this.canOperateHrAccount('revokeSession')) return;
+      if (!this.canOperateHrAccount('revokeSession')) return showActionIssue('forbidden');
       const rowKey = String((e.currentTarget.dataset || {}).rowKey || '');
       const security = this.data.detailHrSecurity;
       const row = this.getHrGovernanceRow(this.data.detailHrId);
-      if (!rowKey || !security || !row || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!rowKey || !security || !row) return showActionIssue('changed');
       const device = (security.devices || []).find(function(item) { return item._rowKey === rowKey; });
-      if (!device) return;
+      if (!device) return showActionIssue('changed');
       this.setData({
         authMemberConfirmVisible: true,
         authMemberConfirmAction: 'device-revoke',
@@ -1389,9 +1477,12 @@ module.exports = Behavior({
     },
 
     requestMemberPassphraseClear() {
-      if (!this.canOperateHrAccount('revokePassphrase')) return;
+      if (!this.canOperateHrAccount('revokePassphrase')) return showActionIssue('forbidden');
       const row = this.getHrGovernanceRow(this.data.detailHrId);
-      if (!row || !this.data.detailHrSecurity || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      const security = this.data.detailHrSecurity;
+      if (!row || !security || !row.personId || security.personId !== row.personId
+        || security.passphraseSet !== true) return showActionIssue('changed');
       this.setData({
         authMemberConfirmVisible: true,
         authMemberConfirmAction: 'passphrase-clear',
@@ -1407,12 +1498,13 @@ module.exports = Behavior({
     },
 
     async revokeMemberDevice(rowKey) {
-      if (!this.canOperateHrAccount('revokeSession')) return;
+      if (!this.canOperateHrAccount('revokeSession')) return showActionIssue('forbidden');
       const row = this.getHrGovernanceRow(this.data.detailHrId);
       const personId = String(row && row.personId || '');
       const security = this.data.detailHrSecurity || {};
       const device = (security.devices || []).find(function(item) { return item._rowKey === rowKey; });
-      if (!device || !personId || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!device || !personId) return showActionIssue('changed');
       const targetSessionId = String(device.sessionId || '');
       this.setData({ authActionLoadingKey: 'member-device-revoke' });
       try {
@@ -1440,37 +1532,45 @@ module.exports = Behavior({
     },
 
     async clearMemberPassphrase() {
-      if (!this.canOperateHrAccount('revokePassphrase')) return;
+      if (!this.canOperateHrAccount('revokePassphrase')) return showActionIssue('forbidden');
       const row = this.getHrGovernanceRow(this.data.detailHrId);
       const personId = String(row && row.personId || '');
-      if (!personId || this.data.authActionLoadingKey) return;
+      const detailId = this._hrPersonDetailRequestId;
+      const current = () => this._hrPersonDetailRequestId === detailId && this.data.showHrPersonDetail
+        && (this.data.detailHrGovernance || {}).personId === personId;
+      if (this.data.authActionLoadingKey || !this.data.showHrPersonDetail) return;
+      if (!personId || !current() || !this.data.detailHrSecurity || this.data.detailHrSecurity.personId !== personId
+        || this.data.detailHrSecurity.passphraseSet !== true) return showActionIssue('changed');
       this.setData({ authActionLoadingKey: 'member-passphrase-clear' });
       try {
         const result = await callFunction({ name: 'admin/auth/security/passphrase/revoke', data: { personId } });
+        if (!current()) return;
         if (!result || result.status !== 'success') {
           throw createResultError(result);
         }
-        this.setData({ 'detailHrSecurity.passphraseSet': false });
+        this.patchHrGovernanceBatch([{ personId, patch: { hasPassphrase: false } }], { 'detailHrSecurity.passphraseSet': false });
         showShortToast(localeCopy.copy_8986ce443d, 'success');
       } catch (error) {
-        showShortToast(getErrorText(error, localeCopy.copy_bff49f783f));
+        if (current()) showShortToast(getErrorText(error, localeCopy.copy_bff49f783f));
       } finally {
         this.setData({ authActionLoadingKey: '' });
+        if (current()) await this.loadDetailHrSecurity(personId, detailId);
       }
     },
 
     requestAuthAccountFreeze(e) {
-      if (!this.canOperateHrAccount('freeze')) return;
+      if (!this.canOperateHrAccount('freeze')) return showActionIssue('forbidden');
       const personId = String(e.currentTarget.dataset.id || '');
       const frozen = e.currentTarget.dataset.frozen === true
         || e.currentTarget.dataset.frozen === 'true';
-      if (!personId || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!personId) return showActionIssue('changed');
       const row = this.getHrGovernanceRow(e.currentTarget.dataset.hrId);
       this.setData({
         authMemberConfirmVisible: true,
         authMemberConfirmAction: 'freeze',
-        authMemberConfirmActionLabel: frozen ? localeCopy.copy_b059d32042 : localeCopy.copy_b88a1260e3,
-        authMemberConfirmTitle: frozen ? localeCopy.copy_b059d32042 : localeCopy.copy_eb1ebe5d11,
+        authMemberConfirmActionLabel: frozen ? adminCopy.copy_b059d32042 : localeCopy.copy_b88a1260e3,
+        authMemberConfirmTitle: frozen ? adminCopy.copy_b059d32042 : localeCopy.copy_eb1ebe5d11,
         authMemberConfirmMessage: frozen ? governanceCopy.unfreezeAccountConfirmation : governanceCopy.freezeAccountConfirmation,
         authMemberConfirmPersonId: personId,
         authMemberConfirmHrId: String(e.currentTarget.dataset.hrId || ''),
@@ -1480,10 +1580,11 @@ module.exports = Behavior({
     },
 
     requestHrWechatUnbind(e) {
-      if (!this.canOperateHrAccount('unbindWechat')) return;
+      if (!this.canOperateHrAccount('unbindWechat')) return showActionIssue('forbidden');
       const hrId = String(e.currentTarget.dataset.hrId || this.data.detailHrId || '');
       const row = this.getHrGovernanceRow(hrId);
-      if (!row || !row.canUnbindWechat || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!row || !row.canUnbindWechat) return showActionIssue('changed');
       this.setData({
         authMemberConfirmVisible: true,
         authMemberConfirmAction: 'unbind',
@@ -1520,10 +1621,11 @@ module.exports = Behavior({
       const hrId = this.data.authMemberConfirmHrId;
       if (!action || this.data.authActionLoadingKey) return;
       const payload = this._authMemberConfirmPayload;
-      if (action === 'verification-code-revoke') {
-        if (!this.data.canVerifyIdentity || !payload || payload.action !== action) return;
-      } else if (action === 'recovery-code-revoke') {
-        if (!payload || payload.action !== action || !(payload.isBatch ? this.data.canGlobalAccountManage : this.canOperateHrAccount('manageRecoveryCode'))) return;
+      if (action === 'verification-code-revoke' || action === 'recovery-code-revoke') {
+        if (!payload || payload.action !== action) return showActionIssue('changed');
+        const allowed = action === 'verification-code-revoke' ? this.data.canVerifyIdentity
+          : payload.isBatch ? this.data.canGlobalAccountManage : this.canOperateHrAccount('manageRecoveryCode');
+        if (!allowed) return showActionIssue('forbidden');
       }
       this._authMemberConfirmPayload = null;
       this.setData({ authMemberConfirmVisible: false });
@@ -1535,10 +1637,11 @@ module.exports = Behavior({
         this.unbindHrWechat({ currentTarget: { dataset: { hrId } } });
       } else if (action === 'device-revoke') {
         this.revokeMemberDevice(this.data.authMemberConfirmDeviceRowKey);
-      } else if (action === 'passphrase-clear') {
-        this.clearMemberPassphrase();
-      } else if (action === 'passphrase-reset' && this.data.detailHrId === hrId) {
-        this.submitDetailMemberPassphrase();
+      } else if (action === 'passphrase-clear' && this.data.detailHrId === hrId && (this.data.detailHrGovernance || {}).personId === personId) {
+        return this.clearMemberPassphrase();
+      } else if (action === 'passphrase-save' && this.data.detailHrId === hrId && payload && payload.action === action
+        && payload.detailId === this._hrPersonDetailRequestId && orgSession.isCurrent(payload.session)) {
+        return this.submitDetailMemberPassphrase(personId, payload.expectedPassphraseSet);
       } else if (action === 'verification-code-revoke') {
         this._revokeHrVerificationTargets(payload.targets, payload.isBatch);
       } else if (action === 'recovery-code-revoke') {
@@ -1547,9 +1650,10 @@ module.exports = Behavior({
     },
 
     async approveAuthRecovery() {
-      if (!this.canOperateHrAccount('approveRecovery')) return;
+      if (!this.canOperateHrAccount('approveRecovery')) return showActionIssue('forbidden');
       const pending = this.data.pendingAuthRecovery;
-      if (!pending || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!pending) return showActionIssue('changed');
       this.setData({ authActionLoadingKey: 'recovery-' + pending.id });
       try {
         const result = await callFunction({ name: 'admin/auth/recoveries', data: {
@@ -1575,11 +1679,12 @@ module.exports = Behavior({
     },
 
     async toggleAuthAccountFrozen(e) {
-      if (!this.canOperateHrAccount('freeze')) return;
+      if (!this.canOperateHrAccount('freeze')) return showActionIssue('forbidden');
       const personId = String(e.currentTarget.dataset.id || '');
       const frozen = e.currentTarget.dataset.frozen === true
         || e.currentTarget.dataset.frozen === 'true';
-      if (!personId || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!personId) return showActionIssue('changed');
       this.setData({ authActionLoadingKey: 'freeze-' + personId });
       try {
         const result = await callFunction({ name: 'admin/auth/accounts', data: {
@@ -1613,9 +1718,10 @@ module.exports = Behavior({
     },
 
     async issueSelectedRecoveryCodes() {
-      if (!this.data.canGlobalAccountManage) return;
+      if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
       const ids = this.data.selectedAuthAccountIds || [];
-      if (!ids.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!ids.length) return showActionIssue('changed');
       const batchRequest = this.beginAuthBatchOperation('recovery-code');
       try {
         const batchResult = await this.runBatchedAuthAction({
@@ -1647,9 +1753,10 @@ module.exports = Behavior({
     },
 
     async revokeSelectedRecoveryCodes() {
-      if (!this.data.canGlobalAccountManage) return;
+      if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
       const ids = this.data.selectedAuthAccountIds || [];
-      if (!ids.length || this.data.authActionLoadingKey) return;
+      if (this.data.authActionLoadingKey) return;
+      if (!ids.length) return showActionIssue('changed');
       const batchRequest = this.beginAuthBatchOperation('recovery-code-revoke');
       try {
         const batchResult = await this.runBatchedAuthAction({
@@ -1680,7 +1787,7 @@ module.exports = Behavior({
       const rows = this.data.authIssuedCodes || [];
       const texts = issuedCodeTexts(this.data.authIssuedCodeKind);
       if (!rows.length) return showShortToast(texts.emptyText);
-      wx.showActionSheet({
+      appToast.showActionSheet({
         itemList: [localeCopy.credentialExportFormatExcel, localeCopy.credentialExportFormatCsv],
         success: (res) => {
           this._exportAuthIssuedCodes(res.tapIndex === 0 ? 'excel' : 'csv', rows, texts);
@@ -1728,7 +1835,7 @@ module.exports = Behavior({
     },
 
     onAuthPolicySwitch(e) {
-      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return;
+      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return showActionIssue('forbidden');
       const field = String(e.currentTarget.dataset.field || '');
       if (!field || !this.data.authPolicy) return;
       const authPolicy = Object.assign({}, this.data.authPolicy, { [field]: Boolean(e.detail.value) });
@@ -1736,7 +1843,7 @@ module.exports = Behavior({
     },
 
     onAuthPolicyValue(e) {
-      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return;
+      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return showActionIssue('forbidden');
       const field = String(e.currentTarget.dataset.field || '');
       if (!field || !this.data.authPolicy) return;
       const value = String(e.detail.value || '');
@@ -1744,7 +1851,7 @@ module.exports = Behavior({
     },
 
     clearAuthPolicyDate(e) {
-      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return;
+      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return showActionIssue('forbidden');
       const prefix = String(e.currentTarget.dataset.prefix || '');
       if (!prefix || !this.data.authPolicy) return;
       const authPolicy = Object.assign({}, this.data.authPolicy);
@@ -1754,9 +1861,10 @@ module.exports = Behavior({
     },
 
     async saveAuthPolicy() {
-      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return;
+      if (this.data.authActionLoadingKey) return;
+      if (this.data.authorizationEnforced && !this.data.canEditAuthPolicy) return showActionIssue('forbidden');
       const policy = this.data.authPolicy;
-      if (!policy || this.data.authActionLoadingKey) return;
+      if (!policy) return showActionIssue('unavailable');
       const request = orgSession.beginRequest(this, 'authPolicySave');
       this.setData({ authActionLoadingKey: 'policy-save' });
       try {

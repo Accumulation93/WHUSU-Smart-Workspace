@@ -46,19 +46,6 @@
         </section>
         <ScoringGuidance v-if="!form.visibility.assignmentIds.length && !form.visibility.conditionGroups?.length" warning>{{ extension.visibilityGroups.nobodyHelp }}</ScoringGuidance>
       </div>
-      <div class="switch-row"><div class="stack-tight"><span class="field-label">{{ extension.location.title }}</span><span class="muted">{{ extension.location.help }}</span></div><UiSwitch :checked="!!form.locationPolicy?.enabled" :disabled="blocked" :label="extension.location.enabled" @change="setLocationEnabled($event.target.checked)" /></div>
-      <div v-if="form.locationPolicy?.enabled" class="stack">
-        <ScoringGuidance>{{ extension.location.centerHelp }}</ScoringGuidance>
-        <section class="list-row stack activity-row activity-location">
-          <strong class="section-title">{{ extension.location.place }}</strong>
-          <dl v-if="hasLocation && locationDisplay.primary" class="activity-location-fields"><dt>{{ locationDisplay.label }}</dt><dd>{{ locationDisplay.primary }}</dd><template v-if="locationDisplay.secondary"><dt>{{ extension.location.placeAddress }}</dt><dd>{{ locationDisplay.secondary }}</dd></template></dl>
-          <p v-if="!hasLocation" class="empty-state">{{ extension.location.notSelected }}</p>
-          <div v-if="hasLocation && !locationDisplay.primary" class="stack-tight"><div class="row row-wrap"><span class="chip chip-blue">{{ extension.location.unnamedPlace }}</span></div><ScoringGuidance>{{ extension.location.legacyPlaceHelp }}</ScoringGuidance></div>
-          <ScoringGuidance>{{ extension.location.browserHelp }}</ScoringGuidance>
-          <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="locate">{{ locating ? extension.location.locating : extension.location.useCurrent }}</button></div>
-        </section>
-        <label class="field"><span class="field-label">{{ extension.location.radius }}</span><input v-model.number="form.locationPolicy.radiusMeters" class="field-input" type="number" min="50" max="10000" :disabled="blocked" /></label>
-      </div>
       <p v-if="actionNotice" class="notice-line" role="alert">{{ actionNotice }}</p>
       <div class="activity-actions">
         <button class="btn btn-primary" type="submit" :disabled="blocked"><AppLoading v-if="busy" compact />{{ ui.copy_189d8358eb }}</button>
@@ -106,7 +93,6 @@ import messages from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
-import UiSwitch from './UiSwitch.vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import copy from '@/locales/zh-CN/index.js';
@@ -143,38 +129,15 @@ const sourcesLoading=ref(false),sourcePicker=ref(false),sourceTypes=ref([]),sour
 async function loadSourceTypes(){if(blocked.value||sourcesLoading.value)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;try{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id || undefined}));if(disposed||expected!==scope()||id!==form.value.id)return;sourceTypes.value=result.types || [];if(!sourceTypes.value.length)actionNotice.value=extension.noSourceTypes;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}
 async function loadSourceObjects(type){if(blocked.value||sourcesLoading.value||!type)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;sourceType.value=type;try{let after='',rows=[];do{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id||undefined,sourceType:type,after}));if(disposed||expected!==scope()||id!==form.value.id)return;rows.push(...(result.items||[]));if(result.hasMore&&(!result.nextAfter||result.nextAfter===after))throw new Error();after=result.hasMore?result.nextAfter:'';}while(after);sourceObjects.value=rows.map(row=>({...row,id:row.sourceId}));sourcePicker.value=true;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}
 function addSystemObjects(ids){if(blocked.value)return;const existing=form.value.objects||[];form.value.objects=existing.concat(sourceObjects.value.filter(row=>ids.includes(row.id)&&!existing.some(old=>old.sourceType===row.sourceType&&old.sourceId===row.sourceId)).map(({sourceType,sourceId,name})=>({sourceType,sourceId,name,description:'',groupName:''})));sourcePicker.value=false;}
-const locating = ref(false);
 const candidates = ref([]);
 const candidatesLoading = ref(false);
 const visibilityPicker = ref(false);
 const visibilityDictionaries = ref({});
 const candidateNotice = ref('');
-const hasLocation = computed(() => validCoordinates(form.value.locationPolicy));
-const locationDisplay = computed(() => {
-  const name = String(form.value.locationPolicy?.name || '').trim();
-  const address = String(form.value.locationPolicy?.address || '').trim();
-  return { label: name ? extension.location.placeName : extension.location.placeAddress, primary: name || address, secondary: name && address && name !== address ? address : '' };
-});
-function validCoordinates(point) { return point && point.latitude !== null && point.longitude !== null && point.latitude !== '' && point.longitude !== '' && Number.isFinite(Number(point.latitude)) && Number.isFinite(Number(point.longitude)) && Math.abs(Number(point.latitude)) <= 90 && Math.abs(Number(point.longitude)) <= 180; }
 const visiblePeople = computed(() => (form.value.visibility?.assignmentIds || []).map(id => {
   const person = candidates.value.find(row => row.assignmentId === id);
   return person ? { ...person, positions: [{ identityCategory:person.identityCategory || person.identity, department:person.department, workGroup:person.workGroup }] } : { assignmentId:id, name:extension.unavailableAssignment };
 }));
-function setLocationEnabled(enabled) { if(!blocked.value) form.value.locationPolicy={latitude:null,longitude:null,radiusMeters:200,...form.value.locationPolicy,enabled}; }
-async function locate() {
-  if(blocked.value)return;
-  if(!navigator.geolocation){actionNotice.value=extension.location.setupUnsupported;return;}
-  const expected=scope(),id=form.value.id;locating.value=true;
-  try {
-    const result=await new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,maximumAge:0,timeout:15000}));
-    if(disposed || expected!==scope() || id!==form.value.id)return;
-    if (!validCoordinates(result.coords)) { actionNotice.value=extension.location.placeInvalid; return; }
-    Object.assign(form.value.locationPolicy,{latitude:result.coords.latitude,longitude:result.coords.longitude,coordinateType:'wgs84',name:'',address:''});
-    actionNotice.value='';
-  }
-  catch(error){if(!disposed && expected===scope())actionNotice.value=error.code===1?extension.location.setupPermissionDenied:error.code===3?extension.location.setupTimedOut:extension.location.setupUnavailable;}
-  finally{if(!disposed && expected===scope())locating.value=false;}
-}
 function setVisibility(mode) {
   if (blocked.value) return;
   form.value.visibility = { ...form.value.visibility, mode, assignmentIds: form.value.visibility?.assignmentIds || [], conditionGroups: form.value.visibility?.conditionGroups || [] };
@@ -203,13 +166,13 @@ const loading = ref(false);
 const busy = ref(false);
 const loadNotice = ref('');
 const actionNotice = ref('');
-const blocked = computed(() => props.disabled || loading.value || busy.value || locating.value || sourcesLoading.value || candidatesLoading.value || !!loadNotice.value);
+const blocked = computed(() => props.disabled || loading.value || busy.value || sourcesLoading.value || candidatesLoading.value || !!loadNotice.value);
 let generation = 0;
 let disposed = false;
 const scope = () => [session.context?.organizationId, session.context?.contextId].join('|');
 function reset() {
   expandedObjectIndexes.value=[];
-  Object.assign(form.value, { id: '', name: '', description: '', startDate: '', endDate: '', targetKind:'person', objects:[], visibility:{mode:'all',assignmentIds:[],conditionGroups:[]},locationPolicy:{enabled:false,latitude:null,longitude:null,radiusMeters:200} });
+  Object.assign(form.value, { id: '', name: '', description: '', startDate: '', endDate: '', targetKind:'person', objects:[], visibility:{mode:'all',assignmentIds:[],conditionGroups:[]} });
   candidateNotice.value='';visibilityDictionaries.value={};
   actionNotice.value = '';candidates.value=[];sourceTypes.value=[];sourceObjects.value=[];sourcePicker.value=false;visibilityPicker.value=false;
 }
@@ -217,7 +180,7 @@ async function edit(row) {
   if (blocked.value || !canUpdateRecord.value) return;
   const expected = scope();
   expandedObjectIndexes.value=[];
-  Object.assign(form.value, { id: row.id, name: row.name, description: row.description || '', startDate: row.startDate || '', endDate: row.endDate || '', targetKind:row.targetKind || 'person', objects:JSON.parse(JSON.stringify(row.objects || [])), locationPolicy:JSON.parse(JSON.stringify(row.locationPolicy || {enabled:false,latitude:null,longitude:null,radiusMeters:200})), visibility:JSON.parse(JSON.stringify(row.visibility || {mode:'all',assignmentIds:[]})) });
+  Object.assign(form.value, { id: row.id, name: row.name, description: row.description || '', startDate: row.startDate || '', endDate: row.endDate || '', targetKind:row.targetKind || 'person', objects:JSON.parse(JSON.stringify(row.objects || [])), visibility:JSON.parse(JSON.stringify(row.visibility || {mode:'all',assignmentIds:[]})) });
   actionNotice.value = '';
   candidateNotice.value='';visibilityDictionaries.value={};
   candidates.value = [];
@@ -249,9 +212,8 @@ async function save() {
   const visibility = form.value.visibility?.mode === 'specified' ? { ...form.value.visibility, conditionGroups: form.value.visibility.conditionGroups || [] } : { mode:'all', assignmentIds:[], conditionGroups:[] };
   const emptyGroup = (visibility.conditionGroups || []).findIndex(group => !['natureIds','departmentIds','identityCategoryIds','workGroupIds'].some(key => group[key]?.length));
   if (emptyGroup >= 0) { actionNotice.value=extension.visibilityGroups.emptyGroupError.replace('{index}',emptyGroup+1); return; }
-  if (form.value.locationPolicy?.enabled && (!hasLocation.value || !Number.isFinite(Number(form.value.locationPolicy.radiusMeters)) || Number(form.value.locationPolicy.radiusMeters)<50 || Number(form.value.locationPolicy.radiusMeters)>10000)) { actionNotice.value=extension.location.invalidSettings; return; }
   const { id, description, startDate, endDate } = form.value;
-  const payload = { id, name: form.value.name.trim(), description, startDate, endDate, targetKind:form.value.targetKind || 'person', objects:form.value.objects || [], visibility,locationPolicy:form.value.locationPolicy || {enabled:false} };
+  const payload = { id, name: form.value.name.trim(), description, startDate, endDate, targetKind:form.value.targetKind || 'person', objects:form.value.objects || [], visibility, locationPolicy: { enabled: false } };
   const expected = scope();
   busy.value = true; actionNotice.value = '';
   try {
@@ -285,7 +247,7 @@ async function act(row, action) {
   } catch (error) { if (current()) actionNotice.value = errorText(error, messages.copy_0531ed9e78); }
   finally { if (current()) busy.value = false; }
 }
-watch(() => busy.value || locating.value || visibilityPicker.value || sourcesLoading.value || sourcePicker.value, value => emit('busy', value), { flush: 'sync' });
+watch(() => busy.value || visibilityPicker.value || sourcesLoading.value || sourcePicker.value, value => emit('busy', value), { flush: 'sync' });
 watch(scope, () => {expandedObjectIndexes.value=[];candidates.value=[];visibilityDictionaries.value={};candidateNotice.value='';sourceTypes.value=[];sourceObjects.value=[];sourcePicker.value=false;visibilityPicker.value=false;load();}, { immediate: true });
 onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 </script>
@@ -300,9 +262,6 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 .activity-date-facts dd { min-width: 0; margin: 0; color: var(--ui-text-body); overflow-wrap: anywhere; }
 .field > .chip { align-self: flex-start; justify-self: start; }
 form { scroll-margin-top: var(--ui-navbar-height); }
-.activity-location-fields { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,3fr); gap: var(--ui-inline-gap); margin: 0; }
-.activity-location-fields dt { color: var(--ui-blue-800); font-weight: 600; }
-.activity-location-fields dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); }
 .switch-row > .stack-tight { min-width: 0; }
 .object-description-input { overflow-y: hidden; resize: none; }

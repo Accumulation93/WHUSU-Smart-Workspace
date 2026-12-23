@@ -1,5 +1,6 @@
 'use strict';
 
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const stampCopy = require('../../../../../locales/zh-CN/stampAuthorization');
 const orgSession = require('../../../../../utils/orgSession');
 const { showShortToast, getErrorText, createResultError } = require('../../../../../utils/api');
@@ -14,7 +15,7 @@ module.exports = Behavior({
       if (this.data.stampGrantSaving || this.data.stampLoadError) return;
       const id = event.currentTarget.dataset.id;
       const stamp = (this.data.stamps || []).find(item => item.id === id);
-      if (!this.canEditStampGrants(stamp)) return;
+      if (!this.canEditStampGrants(stamp)) return showActionIssue('changed');
       const people = stamp.assignedPeople;
       this.setData({
         stampGrantVisible: true, stampGrantId: id,
@@ -53,9 +54,9 @@ module.exports = Behavior({
     confirmStampGrants: async function(event) {
       if (!this.data.stampGrantVisible || this.data.stampGrantLoading || this.data.stampGrantSaving || this.data.stampGrantError) return;
       const stampId = this.data.stampGrantId;
-      if (!this.canEditStampGrants((this.data.stamps || []).find(item => item.id === stampId))) return;
-      const assignmentIds = event.detail.keys;
-      if (!Array.isArray(assignmentIds)) return;
+      if (!this.canEditStampGrants((this.data.stamps || []).find(item => item.id === stampId))) return showActionIssue('changed');
+      const assignmentIds = event.detail && event.detail.keys;
+      if (!Array.isArray(assignmentIds)) return showActionIssue('invalid');
       const request = orgSession.beginRequest(this, 'stampGrantSave');
       this.setData({ stampGrantSaving: true });
       try {

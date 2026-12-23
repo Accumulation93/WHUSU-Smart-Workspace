@@ -1,4 +1,5 @@
 'use strict';
+const appToast = require('../../../../utils/appToast');
 const ui = require('../../../../locales/zh-CN/authorization');
 const paginationCopy = require('../../package-resources/locales/zh-CN/auditSigning');
 const editor = require('../../utils/authorizationEditor');
@@ -187,7 +188,7 @@ Page({
     if (this.data.busy || !option || !option.id || (this._delegation && option.id === this._delegation.id)) return;
     const request = orgSession.beginRequest(this, 'authorizationDelegationChoice');
     if (this._delegation) {
-      const result = await wx.showModal({ title: ui.changeDelegationTitle, content: ui.changeDelegationNotice, confirmText: ui.confirmChangeDelegation, cancelText: ui.cancel });
+      const result = await appToast.showModal({ title: ui.changeDelegationTitle, content: ui.changeDelegationNotice, confirmText: ui.confirmChangeDelegation, cancelText: ui.cancel });
       if (!result.confirm) return;
     }
     if (!this._active || !orgSession.isRequestCurrent(this, request)) return;

@@ -40,7 +40,7 @@ require('./utils/tableFile.js');  // ⚠️ 绝对不能删除！
 
 - **滚动正文要有动态上限，短内容不能被撑高**：普通弹窗正文使用共享 `ui-dialog-scroll--natural`，以 `height:auto` 配合视口、安全区、标题、底栏及键盘计算的 `max-height`；内容未超过上限时自然收缩，超过后内部滚动。纵向内边距放到唯一的 `ui-dialog-scroll-content` 内容容器，不放在原生滚动宿主上，防止实际滚动视口与可见正文高度不一致而遮住末字段。禁止 `height:0` 等待选择器恢复、固定普通正文高度或 `max-height:none`。页面内分页列表仍必须注册 `onReachBottom`；表格、时间表和文件定位等专业工作区独立审查，不套普通正文布局。必须跑的检查：`scripts/dialog-scroll-contract-audit.js`、`scripts/hr-profile-layout-test.js`，并在微信里实际滚到末字段与点击底栏，不能只测外壳矩形。
 - **弹窗的开关必须能关回去**：`page-meta page-style` 里每个用来禁止页面滚动的开关，都要能在页面脚本里写回 `false`；带输入框的弹窗页面要声明 `dialogLockKeys`，并在页面卸载时调用 `releaseDialogScrollLock()`。必须跑的检查：`scripts/dialog-keyboard-audit.js`。
-- **弹窗里的输入框不能让整页上移**：一律写 `adjust-position="{{false}}"` 并带 `cursor-spacing`；键盘高度写进 `page-style` 的 `--kb-height`，由 `app.wxss` 让弹窗缩到键盘上方，被挡住的字段靠弹窗正文自己滚动看到。必须跑的检查：`scripts/dialog-keyboard-audit.js`。
+- **弹窗输入只调整窗内滚动。** 所有弹窗内的 `input`、`textarea` 都写 `adjust-position="{{false}}"` 和 `cursor-spacing`。页面与 `viewport-portal` 都要提供 `--kb-height`。键盘弹出时主动让焦点字段进入可见正文，不能等用户自行拖动。详见第 3.4 节，运行 `scripts/dialog-keyboard-audit.js`。
 - **控件不能被切掉**：不写死高度把内容裁掉、不用一行文字冒充完整的选择框、不让最后一项贴边或被遮住，按钮文字要居中。必须跑的检查：`scripts/ui-control-completeness-test.js`、`scripts/ui-audit.js --strict`、`scripts/button-alignment-test.js`。
 - **日期只显示日期**：日期字段显示成 `2004.08.31`，不带时间也不带时区；日期时间只显示到分钟。解析统一用 `utils/hrProfileDate.js`，不许用设备本地时区；显示精度不改变原始提交值。
 
@@ -104,11 +104,19 @@ module.exports = { hour: hour };
 
 ### 3.4 `popup-mask` + flexbox 居中 → 子元素位置异常
 
-弹窗使用 `.ui-overlay`、`.ui-overlay-blocker`、`.ui-dialog-shell` 三层契约：遮罩和阻断层固定覆盖 `100vw × 100vh`，窗口固定在 `50vw / 50vh` 并平移居中。阻断层和窗口必须是同级元素，阻断层在前、窗口在后。**`catchtouchmove="noop"` 只能放在独立阻断层，不能放在普通遮罩、窗口外壳、正文或滚动区祖先上。**
+弹窗使用 `.ui-overlay`、`.ui-overlay-blocker`、`.ui-dialog-shell`。遮罩和阻断层固定覆盖 `100vw × 100vh`，居中窗口由 `app.wxss` 在扣除顶栏、安全区和键盘后的可用区域内定位，禁止直接写 `top: 50vh`。阻断层和窗口必须是同级元素，阻断层在前、窗口在后。**`catchtouchmove="noop"` 只能放在独立阻断层，不能放在普通遮罩、窗口外壳、正文或滚动区祖先上。**
 
 `ui-dialog-shell--complex` 不代表满屏高度。普通原生滚动正文禁止依赖Flex收缩，实测会出现外部正文与内部滚动视口错配、末按钮滚不到。严格标题/正文/底栏三段使用共享 `--grid`，标题/正文两段用 `--grid-body`，正文/底栏两段用 `--grid-actions`；complex和compact都适用。四段窗口按业务把页签等归入实际标题区，不插空控件凑轨道。外壳与正文随展开收起自然增减，保留 `height:auto` 和共享动态上限；禁止固定普通正文高度、置零等待测量或页面重复计算视口。只有表格、时间表等专业工作区保留 `--viewport` 或 `--wide` 的独立尺寸。纵向滚动区启用 `enhanced`、`scroll-y`、`nested-scroll-enabled`；内层列表使用 `ui-dialog-scroll--pane` 并单独核对滚到末项和手势归属。验收真正滚到底，比较最后字段或按钮的完整矩形与正文可见边界，再操作底栏，不能仅量外框。签名板、拖拽手柄等专用触摸区才允许使用 `ui-dialog-touch-lock`。
 
 普通 `compact`、`complex` 和符合三段结构的 `grid` 滚动正文均采用上述自然高度；`grid` 仅组织行结构，不规定满屏正文。宿主添加 `ui-dialog-scroll--natural`，已有单内容容器添加 `ui-dialog-scroll-content`；多块内容逐处手写包入一个内容容器，保留条件链、事件、滚动目标和嵌套列表。不得用脚本批量套用。`wide/viewport` 专业工作区继续保留独立的可用高度及键盘缩减，禁止为了短表单修复而取消其稳定工作区。浏览器几何检查和手机尺寸模拟器均不等于实体手机、Pad竖屏、Pad横屏验收。
+
+#### 弹窗内的焦点、键盘与叠层
+
+1. 宿主页面以 `page-meta page-style` 发布 `dialogKeyboardHeight`。每个 `viewport-portal` 在 `root-portal` 内的 `.ui-portal-surface` 上独立写入 `--kb-height`，不能假设页面变量能穿过原生层。键盘与安全区只在共享布局中扣除一次，不再额外平移页面或弹窗。
+2. 聚焦、同一键盘下切换字段、键盘高度变化、旋转或表单重新排版后，核对当前焦点与可见正文的实际边界。字段被遮挡时只滚动所属的 `scroll-view`，以刚好露出输入框为准。嵌套时先处理内层，必要时再调整外层正文。多行输入超过可见高度时保证编辑行和光标可见。不得折叠分区、压缩输入框或靠固定像素偏移、整页滚动、清空正文来避让。
+3. 标题、底栏与可见正文各占独立空间。底栏不得盖住输入内容、口令掩码或其他控件。进入确认、错误提示或上层选择器前先让当前输入框失焦并收键盘。上层显示期间，底层原生输入不得穿透、抢焦点或响应点击。一次点击只处理原动作，不得因收键盘而吞掉保存、取消或再次提交。
+4. 键盘收起时清除让位量并保留草稿与有效滚动位置。取消上层窗口后恢复下层操作，最后一层关闭后才释放页面滚动锁。监听只注册一次，隐藏或销毁时仅解除自身监听并清理定时器。切换字段、关闭或重开后，旧测量结果与迟到的键盘事件不得影响新窗口。
+5. 实体手机、Pad 竖屏与横屏按 `docs/ui-kit.md` 的“小程序弹窗与软键盘”逐项核对。记录可见正文、输入框、底栏和键盘的相对位置及点击结果。模拟高度事件只能验证布局响应，不能代替真实键盘、触摸与旋转操作。
 
 ### 3.5 setData 批处理 — 必须一次调用
 
@@ -135,9 +143,12 @@ this.setData({ _kbField: 'min', _kbGray: gray, _kbSelected: true });
 
 `position: fixed` 元素（ghost card、拖拽手柄）**必须用 `clientY`**。
 
-### 3.8 `showToast` 限制 7 个中文字符
+### 3.8 所有业务消息与确认均使用项目自定义弹框
 
-`wx.showToast({ title })` 超 7 个中文字符会被截断。**用 `showShortToast()`（已内置自动截断+省略号）。**
+1. 主包、分包、组件和共享工具统一使用项目自定义消息弹框与确认弹框。禁止调用微信自带的消息、确认及提示框，禁止通过别名、异常分支或组件尚未挂载时回退到原生实现。加载指示与可见进度不能替代最终反馈。
+2. 从用户触发的操作逐个追踪提前返回、前置检查、权限、请求错误、异常响应、超时、保存后刷新及部分成功。失败必须弹框说明已知原因和可采取的下一步，不能只写日志、改变按钮状态、显示行内错误或短暂闪现后消失。保留用户主动取消的语义，重复点击时应能看见当前任务的进度。
+3. 已确认未提交或被拒绝时才提示未完成。无法确认写入结果时引导核对，禁止提示失败后直接重试或自动重放。写入成功但刷新失败时保留成功事实。优先复用对应业务语料，禁止展示原始异常、内部码和凭据。
+4. 消息由用户主动关闭。确认与取消必须分别验证，取消、返回和关闭绝不能触发确认。切换窗口后旧回调不得误操作新对象。检查键盘打开、嵌套窗口、长消息、连续操作、加载结束与页面重新进入，确保消息可读可关、没有被覆盖或重复提交。
 
 ### 3.9 `picker mode="date"` start 属性不可靠
 
@@ -276,7 +287,7 @@ Page({
 - ❌ `<input>` 上设置 `display: flex` → 用 `display: block` + `line-height`
 - ❌ `popup-mask` 内放 `position: fixed; bottom: 0` 元素
 - ❌ 多次 `setData()` 不合并
-- ❌ `wx.showToast` title 超 7 中文字符
+- ❌ 微信原生提示、消息或确认框，静默失败，截断原因或用短暂提示替代错误弹框
 - ❌ 在没有全页影响面审计时修改共享样式文件
 - ❌ 拖拽 touchmove 不节流 `createSelectorQuery`
 - ❌ `onUnload` 中忘记 `eventBus.off`

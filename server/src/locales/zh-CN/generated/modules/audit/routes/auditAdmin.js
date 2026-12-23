@@ -2,7 +2,6 @@
 
 module.exports = Object.freeze({
   workflowConfigurationInvalid: "审批流程设置不完整，请检查后重试",
-  copy_03d69a9d28: "请重新选择文件",
   copy_10d3269bb4: "请重新选择工作角色",
   copy_161855b67c: "印章已更新",
   copy_20ef4f329b: "：已选择按身份类别审批，但尚未选择具体身份类别",
@@ -31,7 +30,6 @@ module.exports = Object.freeze({
   copy_c2eabcfd63: "文件签名验证权限已撤销",
   copy_c4dc113412: "：指定了部门范围但未选择具体部门",
   copy_c9695bb971: "审批",
-  copy_cb20eb18bc: "印章分配已更新",
   copy_cf05c2ba56: "请输入模板名称",
   copy_d0348010eb: '由 同职能组 ',
   copy_d1856227b6: "请选择身份类别",

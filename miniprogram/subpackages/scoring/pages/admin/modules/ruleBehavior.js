@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const ruleCommon = require('../../../../../locales/zh-CN/common');
 const OBJECT_SCOPES=[{value:'all_objects',label:extension.allObjects},{value:'object_groups',label:extension.objectGroups},{value:'specific_objects',label:extension.specifiedObjects}];
@@ -63,8 +65,10 @@ module.exports = Behavior({
       const chosen = (this.data.identityList || []).find(item => item.id === this.data.ruleForm[identityField]);
       const patch = { ['ruleForm.' + field]: next };
       if (chosen && !(chosen.natureIds || []).some(value => next.indexOf(value) >= 0)) {
-        const result = await wx.showModal({ title: relations.incompatibleSelectionTitle,
-          content: [relations.incompatibleSelectionHelp, chosen.name].join('\n'), confirmText: relations.clearIncompatibleSelection });
+        const result = await appToast.showModal({
+          title: relations.incompatibleSelectionTitle,
+          content: [relations.incompatibleSelectionHelp, chosen.name].join('\n')
+        });
         if (!result.confirm || !orgSession.isRequestCurrent(this, request) || baseline !== JSON.stringify(this.data.ruleForm)) return;
         patch['ruleForm.' + identityField] = ''; patch['ruleForm.' + nameField] = '';
       }
@@ -74,15 +78,16 @@ module.exports = Behavior({
     async confirmRuleNatureScope(values) {
       const request = orgSession.beginRequest(this, 'ruleNatureConfirmation');
       const baseline = JSON.stringify(this.data.ruleForm);
-      const result = await wx.showModal({ title: relations.legacyScopeChangeTitle,
-        content: relations.legacyScopeChangeHelp((this.data.ruleNatureList || []).filter(item => values.indexOf(item.id) >= 0).map(item => item.name)),
-        confirmText: relations.confirmScopeChange });
+      const result = await appToast.showModal({
+        title: relations.legacyScopeChangeTitle,
+        content: relations.legacyScopeChangeHelp((this.data.ruleNatureList || []).filter(item => values.indexOf(item.id) >= 0).map(item => item.name))
+      });
       return result.confirm && orgSession.isRequestCurrent(this, request) && baseline === JSON.stringify(this.data.ruleForm);
     },
     async validateRuleNatures(clauses) {
       const form = this.data.ruleForm;
       if ((form.scorerSelection!=='assignments'&&(!form.natureIds || !form.natureIds.length)) || (this.data.currentActivityTargetKind!=='object'&&clauses.some(clause => !clause.natureIds || !clause.natureIds.length))) {
-        wx.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return false;
+        appToast.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return false;
       }
       if (form.scorerSelection!=='assignments' && form.legacyNature && !await this.confirmRuleNatureScope(form.natureIds)) return false;
       const previous = form.clauseEditingIndex >= 0 && form.clauses[form.clauseEditingIndex];
@@ -131,7 +136,7 @@ module.exports = Behavior({
           activityId: this.data.currentActivityId
         });
         if (!orgSession.isRequestCurrent(this, request)) return;
-        if (result.status && result.status !== 'success') {
+        if (!result || (result.status && result.status !== 'success') || !Array.isArray(result.rules)) {
           throw createResultError(result, localeCopy.copy_58d149dfbb);
         }
         if (this.data.authorizationEnforced) this.setData({ departmentList: (result.configurationCandidates || {}).departments || [], identityList: (result.configurationCandidates || {}).identities || [], ruleTemplateList: (result.configurationCandidates || {}).templates || [] });
@@ -145,15 +150,17 @@ module.exports = Behavior({
             : ''
         });
         this.refreshRuleNatureChoices();
-        this.setRuleListState(result.rules || [], this.data.selectedRuleIds, this.data.ruleFilters);
+        this.setRuleListState(result.rules, this.data.selectedRuleIds, this.data.ruleFilters);
+        return true;
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
         if (!silent) {
-          wx.showToast({
+          appToast.showToast({
             title: localeCopy.copy_58d149dfbb,
             icon: 'none'
           });
         }
+        return false;
       } finally {
         if (!silent && orgSession.isRequestCurrent(this, request)) {
           this.setLoading('rules', false);
@@ -161,18 +168,15 @@ module.exports = Behavior({
       }
     },
 
-    async reloadRuleListWithRetry(expectedMinimum = 0) {
-      const retryDelays = [0, 200, 500];
-      for (let i = 0; i < retryDelays.length; i += 1) {
-        if (retryDelays[i] > 0) {
-          await this.wait(retryDelays[i]);
-        }
-
-        await this.loadRuleList();
-        if ((this.data.ruleList || []).length >= expectedMinimum) {
-          return;
-        }
+    // 只重试读取。失败期间保留旧列表，不以旧行数判断本次是否加载成功。
+    async reloadRuleListWithRetry(current) {
+      for (const delay of [0, 200, 500]) {
+        if (delay) await this.wait(delay);
+        if (!current()) return null;
+        const loaded = await this.loadRuleList({ silent: true });
+        if (loaded !== false) return loaded;
       }
+      return false;
     },
 
     upsertRuleListItem(rule) {
@@ -295,7 +299,7 @@ module.exports = Behavior({
 
     openScorerTaskPage() {
       if (!this.data.currentActivityId) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_4e36c10a9e,
           icon: 'none'
         });
@@ -493,18 +497,18 @@ module.exports = Behavior({
     },
 
     async applyClausesToSelectedRules() {
-      if (!canChangeRule(this, 'update')) return;
+      if (!canChangeRule(this, 'update')) return showActionIssue('forbidden');
       const selectedRules = (this.data.ruleList || []).filter((item) => (this.data.selectedRuleIds || []).includes(item.id));
       const clauseResult = buildRuleClausesForBatchApply(this.data.ruleForm);
       const clauses = clauseResult.clauses || [];
       if (selectedRules.some(rule => rule.scorerSelection!=='assignments'&&(!rule.natureIds || !rule.natureIds.length))
         || (this.data.currentActivityTargetKind!=='object'&&clauses.some(clause => !clause.natureIds || !clause.natureIds.length))) {
-        wx.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return;
+        appToast.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return;
       }
       const currentActivity = (this.data.activityList || []).find((item) => item.id === this.data.currentActivityId);
 
       if (!this.data.currentActivityId || !currentActivity) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_4e36c10a9e,
           icon: 'none'
         });
@@ -512,7 +516,7 @@ module.exports = Behavior({
       }
 
       if (!selectedRules.length) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_78e3986a7f,
           icon: 'none'
         });
@@ -520,14 +524,14 @@ module.exports = Behavior({
       }
 
       if (!clauseResult.ok) {
-        wx.showToast({
+        appToast.showToast({
           title: clauseResult.message || localeCopy.copy_30a324d851,
           icon: 'none'
         });
         return;
       }
       this.setLoading('batchSaveRules', true);
-      wx.showLoading({ title: localeCopy.copy_20c9187fe4, mask: true });
+      appToast.showLoading({ title: localeCopy.copy_20c9187fe4, mask: true });
       try {
         const rules = selectedRules.map((rule) => ({
             id: rule.id,
@@ -542,15 +546,15 @@ module.exports = Behavior({
           }));
         const result = await this.callRuleSaveWithRescore('batchSaveRateRules', { rules });
         if (!result) {
-          wx.hideLoading();
+          appToast.hideLoading();
           return;
         }
         if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
           this.invalidateScoreResultsCache();
         }
         await this.loadRuleList({ silent: true });
-        wx.hideLoading();
-        wx.showToast({
+        appToast.hideLoading();
+        appToast.showToast({
           title: result.status === 'success'
             ? localeCopy.copy_3bf6e80d99
             : (result.message || localeCopy.copy_78ad9dc82c),
@@ -558,8 +562,8 @@ module.exports = Behavior({
         });
       } catch (error) {
         await this.loadRuleList({ silent: true });
-        wx.hideLoading();
-        wx.showToast({
+        appToast.hideLoading();
+        appToast.showToast({
           title: localeCopy.copy_78ad9dc82c,
           icon: 'none'
         });
@@ -594,7 +598,7 @@ module.exports = Behavior({
     } = this.data.ruleForm;
 
       if (!clauseTemplateId) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_0752b95158,
           icon: 'none'
         });
@@ -603,7 +607,7 @@ module.exports = Behavior({
 
       const weight = Number(clauseTemplateWeight);
       if (!Number.isFinite(weight) || weight <= 0) {
-        wx.showToast({
+        appToast.showToast({
           title: extension.templateWeightToast,
           icon: 'none'
         });
@@ -630,7 +634,7 @@ module.exports = Behavior({
       ));
 
       if (exists) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_6a36edd369,
           icon: 'none'
         });
@@ -744,13 +748,13 @@ module.exports = Behavior({
       const editIndex = this.data.clauseTemplateInlineEditIndex;
 
       if (!clauseTemplateId) {
-        wx.showToast({ title: localeCopy.copy_0752b95158, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_0752b95158, icon: 'none' });
         return;
       }
 
       const weight = Number(clauseTemplateWeight);
       if (!Number.isFinite(weight) || weight <= 0) {
-        wx.showToast({ title: extension.templateWeightToast, icon: 'none' });
+        appToast.showToast({ title: extension.templateWeightToast, icon: 'none' });
         return;
       }
 
@@ -774,7 +778,7 @@ module.exports = Behavior({
       ));
 
       if (exists) {
-        wx.showToast({ title: localeCopy.copy_6a36edd369, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_6a36edd369, icon: 'none' });
         return;
       }
 
@@ -834,21 +838,21 @@ module.exports = Behavior({
         clauses
       } = this.data.ruleForm;
       if (this.data.currentActivityTargetKind!=='object'&&(!this.data.ruleForm.clauseNatureIds || !this.data.ruleForm.clauseNatureIds.length)) {
-        wx.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return;
+        appToast.showToast({ title: relations.selectNatureRequired, icon: 'none' }); return;
       }
       if (this.data.currentActivityTargetKind!=='object'&&clauseEditingIndex >= 0 && clauses[clauseEditingIndex].natureIds == null
         && !await this.confirmRuleNatureScope(this.data.ruleForm.clauseNatureIds)) return;
       if (this.data.currentActivityTargetKind!=='object'&&clauseScope !== 'all_people' && !clauseTargetIdentityId && clauseScope.indexOf('_all') === -1) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_7151fd51a0,
           icon: 'none'
         });
         return;
       }
 
-      if(clauseScope==='specific_objects'&&!(this.data.ruleForm.clauseObjectIds || []).length){wx.showToast({title:extension.objectsRequired,icon:'none'});return;}
-      if(clauseScope==='object_groups'&&!(this.data.ruleForm.clauseGroupNames || []).length){wx.showToast({title:extension.objectGroupsRequired,icon:'none'});return;}
-      if(!clauseTemplateConfigs.length){wx.showToast({title:localeCopy.copy_0752b95158,icon:'none'});return;}
+      if(clauseScope==='specific_objects'&&!(this.data.ruleForm.clauseObjectIds || []).length){appToast.showToast({title:extension.objectsRequired,icon:'none'});return;}
+      if(clauseScope==='object_groups'&&!(this.data.ruleForm.clauseGroupNames || []).length){appToast.showToast({title:extension.objectGroupsRequired,icon:'none'});return;}
+      if(!clauseTemplateConfigs.length){appToast.showToast({title:localeCopy.copy_0752b95158,icon:'none'});return;}
       const nextClause = {
         objectIds:clauseScope==='specific_objects'?(this.data.ruleForm.clauseObjectIds || []).slice():[],groupNames:clauseScope==='object_groups'?(this.data.ruleForm.clauseGroupNames || []).slice():[],
         natureIds: this.data.currentActivityTargetKind==='object'?null:this.data.ruleForm.clauseNatureIds.slice(),
@@ -869,7 +873,7 @@ module.exports = Behavior({
       ));
 
       if (exists) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_7aed7111ba,
           icon: 'none'
         });
@@ -1003,7 +1007,7 @@ module.exports = Behavior({
     },
 
     editRule(e) {
-      if (!canChangeRule(this, 'update')) return;
+      if (!canChangeRule(this, 'update')) return showActionIssue('forbidden');
       const { id, index } = e.currentTarget.dataset;
       const targetId = String(id || '').trim();
       const target = targetId
@@ -1065,10 +1069,10 @@ module.exports = Behavior({
           }
           return result;
         }
-        wx.hideLoading();
+        appToast.hideLoading();
         const impact = result.impact || {};
         const confirmed = await new Promise((resolve) => {
-          wx.showModal({
+          appToast.showModal({
             title: extension.rescoreRequiredTitle,
             content: extension.rescoreRequiredBody(impact),
             confirmText: extension.rescoreRequiredConfirm,
@@ -1087,23 +1091,23 @@ module.exports = Behavior({
     },
 
     async saveRuleCategory() {
-      if (!canChangeRule(this, this.data.ruleForm.id ? 'update' : 'create')) return;
+      if (!canChangeRule(this, this.data.ruleForm.id ? 'update' : 'create')) return showActionIssue('forbidden');
       const { id, scorerDepartmentId, scorerDepartment, scorerIdentityId, scorerIdentity } = this.data.ruleForm;
       const clauseResult = buildRuleClausesForSave(this.data.ruleForm);
       const clauses = clauseResult.clauses || [];
       if (!await this.validateRuleNatures(clauses)) return;
       const currentActivity = (this.data.activityList || []).find((item) => item.id === this.data.currentActivityId);
       if (!this.data.currentActivityId || !currentActivity) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_4e36c10a9e,
           icon: 'none'
         });
         return;
       }
 
-      if(this.data.ruleForm.scorerSelection==='assignments'&&!(this.data.ruleForm.scorerAssignmentIds || []).length){wx.showToast({title:extension.scorersRequired,icon:'none'});return;}
+      if(this.data.ruleForm.scorerSelection==='assignments'&&!(this.data.ruleForm.scorerAssignmentIds || []).length){appToast.showToast({title:extension.scorersRequired,icon:'none'});return;}
       if (this.data.ruleForm.scorerSelection!=='assignments'&&(!scorerDepartmentId || !scorerIdentityId)) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_f6ace868f2,
           icon: 'none'
         });
@@ -1111,7 +1115,7 @@ module.exports = Behavior({
       }
 
       if (!clauseResult.ok) {
-        wx.showToast({
+        appToast.showToast({
           title: clauseResult.message || localeCopy.copy_b9e48da987,
           icon: 'none'
         });
@@ -1119,7 +1123,7 @@ module.exports = Behavior({
       }
       const scorerRatioResult = buildScorerUnknownRatioPolicy(this.data.ruleForm.scorerUnknownRatioMaxPercent);
       if (!scorerRatioResult.ok) {
-        wx.showToast({ title: scorerRatioResult.message, icon: 'none' });
+        appToast.showToast({ title: scorerRatioResult.message, icon: 'none' });
         return;
       }
 
@@ -1138,7 +1142,7 @@ module.exports = Behavior({
         });
         if (!result) return;
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_215e3c57da,
             icon: 'none'
           });
@@ -1155,12 +1159,12 @@ module.exports = Behavior({
         });
         this.setData({ ruleForm: emptyRuleForm() });
         this.refreshRuleNatureChoices();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_d2758f01a6,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_215e3c57da,
           icon: 'none'
         });
@@ -1170,11 +1174,12 @@ module.exports = Behavior({
     },
 
     async saveActivityUnknownRatioPolicy() {
-      if (!canChangeRule(this, 'update') && !canChangeRule(this, 'create')) return;
-      if (!this.data.currentActivityId || this.data.loadingMap.saveActivityUnknownRatioPolicy) return;
+      if (this.data.loadingMap.saveActivityUnknownRatioPolicy) return;
+      if (!canChangeRule(this, 'update') && !canChangeRule(this, 'create')) return showActionIssue('forbidden');
+      if (!this.data.currentActivityId) return showActionIssue('changed');
       const ratio = buildScorerUnknownRatioPolicy(this.data.ruleActivityUnknownRatioMaxPercent);
       if (!ratio.ok) {
-        wx.showToast({ title: ratio.message, icon: 'none' });
+        appToast.showToast({ title: ratio.message, icon: 'none' });
         return;
       }
       this.setLoading('saveActivityUnknownRatioPolicy', true);
@@ -1184,7 +1189,7 @@ module.exports = Behavior({
           maxPercent: ratio.policy ? ratio.policy.maxPercent : null
         });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
         const policy = result.policy || null;
@@ -1194,192 +1199,72 @@ module.exports = Behavior({
         if (typeof this.invalidateScoreResultsCache === 'function') {
           this.invalidateScoreResultsCache();
         }
-        wx.showToast({ title: localeCopy.copy_d2758f01a6, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_d2758f01a6, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
         this.setLoading('saveActivityUnknownRatioPolicy', false);
       }
     },
 
-    async generateRuleCategories() {
-      if (!canChangeRule(this, 'create')) return;
-      if (!this.data.currentActivityId) {
-        wx.showToast({
-          title: localeCopy.copy_4e36c10a9e,
-          icon: 'none'
-        });
-        return;
-      }
-
-      this.setLoading('generateRules', true);
-      try {
-        const result = await this.callCloud('generateRateTargetRules', {
-          activityId: this.data.currentActivityId
-        });
-
-        if (result.status !== 'success') {
-          wx.showToast({
-            title: result.message || localeCopy.copy_9662ceba48,
-            icon: 'none'
-          });
-          return;
-        }
-
-        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
-        await this.reloadRuleListWithRetry(result.ruleCount || 0);
-        wx.showToast({
-          title: result.ruleCount ? localeCopy.copy_7ca6a5ec8a : localeCopy.copy_7ef5d3f1ee,
-          icon: 'success'
-        });
-      } catch (error) {
-        wx.showToast({
-          title: localeCopy.copy_9662ceba48,
-          icon: 'none'
-        });
-      } finally {
-        this.setLoading('generateRules', false);
-      }
+    generateRuleCategories() {
+      return this.generateRuleCategoriesFinal();
     },
 
-    async generateRuleCategoriesSafe() {
-      if (!canChangeRule(this, 'create')) return;
-      if (!this.data.currentActivityId) {
-        wx.showToast({
-          title: localeCopy.copy_4e36c10a9e,
-          icon: 'none'
-        });
-        return;
-      }
-
-      this.setLoading('generateRules', true);
-      let result = null;
-      try {
-        result = await this.callCloud('generateRateTargetRules', {
-          activityId: this.data.currentActivityId
-        });
-
-        if (!result || result.status !== 'success') {
-          wx.showToast({
-            title: (result && result.message) || localeCopy.copy_9662ceba48,
-            icon: 'none'
-          });
-          return;
-        }
-        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
-
-        for (const delay of [0, 200, 500]) {
-          if (delay > 0) {
-            await this.wait(delay);
-          }
-          try {
-            const listResult = await this.callCloud('listRateRules', {
-              activityId: this.data.currentActivityId
-            });
-            this.setRuleListState(listResult.rules || [], this.data.selectedRuleIds, this.data.ruleFilters);
-            break;
-          } catch (refreshError) {}
-        }
-
-        wx.showToast({
-          title: localeCopy.copy_7ca6a5ec8a,
-          icon: 'success'
-        });
-        return;
-      } catch (error) {
-        if (result && result.status === 'success') {
-          wx.showToast({
-            title: localeCopy.copy_7ca6a5ec8a,
-            icon: 'success'
-          });
-          return;
-        }
-
-        wx.showToast({
-          title: localeCopy.copy_9662ceba48,
-          icon: 'none'
-        });
-      } finally {
-        this.setLoading('generateRules', false);
-      }
+    generateRuleCategoriesSafe() {
+      return this.generateRuleCategoriesFinal();
     },
 
     async generateRuleCategoriesFinal() {
-      if (!canChangeRule(this, 'create')) return;
-      if (!this.data.currentActivityId) {
-        wx.showToast({
-          title: localeCopy.copy_4e36c10a9e,
-          icon: 'none'
-        });
-        return;
-      }
-
+      if (!canChangeRule(this, 'create')) return showActionIssue('forbidden');
+      if ((this.data.loadingMap || {}).generateRules) return;
+      const activityId = this.data.currentActivityId;
+      if (!activityId) return appToast.showToast({ title: localeCopy.copy_4e36c10a9e, icon: 'none' });
+      const request = orgSession.beginRequest(this, 'generateRules');
+      const current = () => orgSession.isRequestCurrent(this, request) && this.data.currentActivityId === activityId;
       this.setLoading('generateRules', true);
-      wx.showLoading({ title: localeCopy.copy_bb6f1ef281, mask: true });
-      let result = null;
+      appToast.showLoading({ title: localeCopy.copy_bb6f1ef281, mask: true });
+      let generated = '';
       try {
-        result = await this.callCloud('generateRateTargetRules', {
-          activityId: this.data.currentActivityId
-        });
-      } catch (error) {
-        wx.hideLoading();
-        wx.showToast({
-          title: localeCopy.copy_9662ceba48,
-          icon: 'none'
-        });
-        this.setLoading('generateRules', false);
-        return;
-      }
-
-      if (!result || result.status !== 'success') {
-        wx.hideLoading();
-        wx.showToast({
-          title: (result && result.message) || localeCopy.copy_9662ceba48,
-          icon: 'none'
-        });
-        this.setLoading('generateRules', false);
-        return;
-      }
-      if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
-
-      for (const delay of [0, 200, 500]) {
-        if (delay > 0) {
-          await this.wait(delay);
+        const result = await this.callCloud('generateRateTargetRules', { activityId });
+        if (!current()) return;
+        if (!result || result.status !== 'success') {
+          if (!result || !result.status) return showActionIssue('unknown');
+          return appToast.showModal({ content: result.message || localeCopy.copy_9662ceba48, showCancel: false });
         }
-
-        try {
-          const listResult = await this.callCloud('listRateRules', {
-            activityId: this.data.currentActivityId
-          });
-          this.setRuleListState(listResult.rules || [], this.data.selectedRuleIds, this.data.ruleFilters);
-          break;
-        } catch (refreshError) {}
+        generated = localeFormat(localeCopy.copy_2143a01760, [result.ruleCount || 0]);
+        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
+        const loaded = await this.reloadRuleListWithRetry(current);
+        if (!current() || loaded == null) return;
+        if (loaded) appToast.showToast({ title: generated, icon: 'success' });
+        else appToast.showModal({ title: generated, content: localeCopy.copy_58d149dfbb, showCancel: false });
+      } catch (error) {
+        if (!current() || (error && error.silent)) return;
+        if (generated) appToast.showModal({ title: generated, content: localeCopy.copy_58d149dfbb, showCancel: false });
+        else showActionIssue('unknown');
+      } finally {
+        if (orgSession.isRequestCurrent(this, request)) {
+          appToast.hideLoading();
+          this.setLoading('generateRules', false);
+        }
       }
-
-      wx.hideLoading();
-      this.setLoading('generateRules', false);
-      wx.showToast({
-        title: localeFormat(localeCopy.copy_2143a01760, [result.ruleCount || 0]),
-        icon: 'none',
-        duration: 2000
-      });
     },
 
     async saveRule() {
-      if (!canChangeRule(this, this.data.ruleForm.id ? 'update' : 'create')) return;
+      if (!canChangeRule(this, this.data.ruleForm.id ? 'update' : 'create')) return showActionIssue('forbidden');
       const { id, scorerDepartmentId, scorerDepartment, scorerIdentityId, scorerIdentity, clauses } = this.data.ruleForm;
       if (!await this.validateRuleNatures(clauses)) return;
       const currentActivity = (this.data.activityList || []).find((item) => item.id === this.data.currentActivityId);
       if (!this.data.currentActivityId || !currentActivity) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_4e36c10a9e,
           icon: 'none'
         });
         return;
       }
-      if(this.data.ruleForm.scorerSelection==='assignments'&&!(this.data.ruleForm.scorerAssignmentIds || []).length){wx.showToast({title:extension.scorersRequired,icon:'none'});return;}
+      if(this.data.ruleForm.scorerSelection==='assignments'&&!(this.data.ruleForm.scorerAssignmentIds || []).length){appToast.showToast({title:extension.scorersRequired,icon:'none'});return;}
       if (this.data.ruleForm.scorerSelection!=='assignments'&&(!scorerDepartmentId || !scorerIdentityId)) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_aee0e7df2d,
           icon: 'none'
         });
@@ -1387,7 +1272,7 @@ module.exports = Behavior({
       }
       const scorerRatioResult = buildScorerUnknownRatioPolicy(this.data.ruleForm.scorerUnknownRatioMaxPercent);
       if (!scorerRatioResult.ok) {
-        wx.showToast({ title: scorerRatioResult.message, icon: 'none' });
+        appToast.showToast({ title: scorerRatioResult.message, icon: 'none' });
         return;
       }
 
@@ -1406,7 +1291,7 @@ module.exports = Behavior({
         });
         if (!result) return;
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_215e3c57da,
             icon: 'none'
           });
@@ -1416,12 +1301,12 @@ module.exports = Behavior({
         this.setData({ ruleForm: emptyRuleForm() });
         this.refreshRuleNatureChoices();
         await this.loadRuleList();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_d2758f01a6,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_215e3c57da,
           icon: 'none'
         });
@@ -1431,26 +1316,25 @@ module.exports = Behavior({
     },
 
     deleteRule(e) {
-      if (!canChangeRule(this, 'delete')) return;
+      if (!canChangeRule(this, 'delete')) return showActionIssue('forbidden');
       const { id } = e.currentTarget.dataset;
       const request = orgSession.beginRequest(this, 'deleteRuleConfirmation');
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_492761e445,
         content: localeCopy.copy_06219d4706,
         success: async (res) => {
-          if (!res.confirm || !orgSession.isRequestCurrent(this, request) || !canChangeRule(this, 'delete')) {
-            return;
-          }
+          if (!res.confirm || !orgSession.isRequestCurrent(this, request)) return;
+          if (!canChangeRule(this, 'delete')) return showActionIssue('forbidden');
           try {
             await this.callCloud('deleteRateRule', { id });
             if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
             await this.loadRuleList();
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_5398fec054,
               icon: 'success'
             });
           } catch (error) {
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_076bb5d383,
               icon: 'none'
             });
@@ -1459,37 +1343,8 @@ module.exports = Behavior({
       });
     },
 
-    async generateDefaultRules() {
-      if (!canChangeRule(this, 'create')) return;
-      if (!this.data.currentActivityId) {
-        wx.showToast({
-          title: localeCopy.copy_4e36c10a9e,
-          icon: 'none'
-        });
-        return;
-      }
-
-      this.setLoading('generateRules', true);
-      try {
-        const result = await this.callCloud('generateRateTargetRules', {
-          activityId: this.data.currentActivityId
-        });
-        if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
-          this.invalidateScoreResultsCache();
-        }
-        wx.showToast({
-          title: result.ruleCount ? localeCopy.copy_7ca6a5ec8a : localeCopy.copy_7ef5d3f1ee,
-          icon: 'none'
-        });
-        await this.loadRuleList();
-      } catch (error) {
-        wx.showToast({
-          title: localeCopy.copy_9662ceba48,
-          icon: 'none'
-        });
-      } finally {
-        this.setLoading('generateRules', false);
-      }
+    generateDefaultRules() {
+      return this.generateRuleCategoriesFinal();
     }
   }
 });

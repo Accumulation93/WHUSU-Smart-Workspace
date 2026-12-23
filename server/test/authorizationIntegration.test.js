@@ -25,6 +25,7 @@ async function run() {
     await admin.query("GRANT ALL PRIVILEGES ON ??.* TO ?@'%'", [database, username]);
     await admin.query('USE ??', [database]);
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/init.sql'), 'utf8'));
+    await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261018120000_auth_session_legacy_hash_default.sql'), 'utf8'));
     await allowLegacyAdminFixture(admin);
     await admin.query(`CREATE TABLE cache_domain_versions (org_id VARCHAR(64), domain VARCHAR(32), version BIGINT UNSIGNED NOT NULL,
         PRIMARY KEY (org_id, domain));
@@ -1390,7 +1391,7 @@ async function run() {
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261019120000_identity_cards.sql'), 'utf8'));
     await require('./helpers/identityCardAuthorizationCases')(admin);
     await require('./helpers/unifiedPermissionIntegrationCases')(admin, post);
-    console.log('统一授权隔离数据库与 HTTP：规则保存回读、方案发布/恢复、委托撤销、岗位性质、组织隔离、回滚及版本更新通过；配置复制另验同人双组织不合并授权、独立接收/创建、撤权与shadow拒绝。登录会话为隔离夹具，未覆盖真实登录和前端。');
+    console.log('统一授权隔离数据库与 HTTP 检查通过，覆盖规则、方案、委托、岗位、组织隔离、回滚、版本和配置复制。成员口令用例覆盖未绑定微信的口令登录和会话校验，管理操作使用隔离身份。');
   } finally {
     if (httpServer) await new Promise(resolve => httpServer.close(resolve));
     if (pool) await pool.end();

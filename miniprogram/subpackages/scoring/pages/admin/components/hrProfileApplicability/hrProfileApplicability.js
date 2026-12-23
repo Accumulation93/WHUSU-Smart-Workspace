@@ -1,4 +1,6 @@
 'use strict';
+const showActionIssue = require('../../../../../../utils/actionFeedback');
+const appToast = require('../../../../../../utils/appToast');
 
 const copy = require('../../../../../../locales/zh-CN/hrProfileApplicability');
 const authCopy = require('../../../../../../locales/zh-CN/authorization');
@@ -47,9 +49,15 @@ Component({
     },
     isCurrent(request) { return this._active && orgSession.isRequestCurrent(this, request); },
     canEdit() { return this.properties.canEdit && !this.data.saving && !this.data.loading && !this.data.reloadRequired; },
+    requireEdit() {
+      if (!this._active || this.data.saving || this.data.loading || this.data.reloadRequired) return false;
+      if (this.properties.canEdit) return true;
+      showActionIssue('forbidden');
+      return false;
+    },
     canDiscard() {
       if (!this.data.dirty || this.data.savedAwaitingRead) return Promise.resolve(true);
-      return new Promise(resolve => wx.showModal({ title: copy.discardTitle, content: copy.discardBody,
+      return new Promise(resolve => appToast.showModal({ title: copy.discardTitle, content: copy.discardBody,
         confirmText: copy.discard, cancelText: copy.cancel, success: result => resolve(result.confirm), fail: () => resolve(false) }));
     },
     select(fieldIndex) {
@@ -140,7 +148,7 @@ Component({
       this.render(this.data.groupIndex);
     },
     toggleOption(event) {
-      if (!this.canEdit()) return;
+      if (!this.requireEdit()) return;
       const id = event.currentTarget.dataset.id;
       const rule = this._rules[this.data.groupIndex];
       const key = dimensions[this.data.dimensionIndex].key;
@@ -152,20 +160,24 @@ Component({
       this.render(this.data.groupIndex);
     },
     addGroup() {
-      if (!this.canEdit() || this._rules.length >= 32) return;
+      if (!this.requireEdit()) return;
+      if (this._rules.length >= 32) return showActionIssue('invalid');
       this._rules.push({});
       this.setData({ dimensionIndex: 0 });
       this.render(this._rules.length - 1);
     },
     removeGroup(event) {
       const index = Number(event.currentTarget.dataset.index);
-      if (!this.canEdit() || !this._rules[index]) return;
+      if (!this.requireEdit()) return;
+      if (!this._rules[index]) return showActionIssue('changed');
       this._rules.splice(index, 1);
       this.render(-1);
     },
     async save() {
       const field = this._snapshot && this._snapshot.fields[this.data.fieldIndex];
-      if (!this.canEdit() || !this.data.dirty || !field) return;
+      if (this._active === false || !this.data.dirty || this.data.loading || this.data.saving || this.data.reloadRequired) return;
+      if (!this.canEdit()) return showActionIssue('forbidden');
+      if (!field) return showActionIssue('changed');
       if (this._rules.some(rule => !Object.keys(rule).length)) { this.setData({ notice: copy.invalidGroup }); return; }
       const request = orgSession.beginRequest(this, 'applicabilityWrite');
       this.setData({ saving: true, notice: '' });

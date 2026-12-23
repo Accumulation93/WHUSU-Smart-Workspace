@@ -16,6 +16,8 @@ function harness() {
     const filename = path.join(root, file);
     const context = { module: { exports: {} }, Behavior: value => value, Component: value => value, wx,
       require(name) {
+        if (name.endsWith('/appToast')) return wx;
+        if (name.endsWith('/actionFeedback')) return reason => notices.push(reason);
         if (name === './editorNavigation') return load('modules/editorNavigation.js');
         if (name.endsWith('/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 64 }) };
         if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true, isCurrent: () => true };

@@ -101,20 +101,12 @@
     "navigationBarBackgroundColor": "#ffffff"
   },
   "usingComponents": {
+    "draft-leave-guard": "/components/draft-leave-guard/draft-leave-guard",
     "app-loading": "/components/app-loading/app-loading",
     "workspace-hero": "/components/workspace-hero/workspace-hero",
     "viewport-portal": "/components/viewport-portal/viewport-portal",
     "app-toast": "/components/app-toast/app-toast"
   },
   "style": "v2",
-  "lazyCodeLoading": "requiredComponents",
-  "permission": {
-    "scope.userLocation": {
-      "desc": "用于设置现场评分地点，并确认提交评分时的位置是否符合要求。"
-    }
-  },
-  "requiredPrivateInfos": [
-    "getLocation",
-    "chooseLocation"
-  ]
+  "lazyCodeLoading": "requiredComponents"
 }

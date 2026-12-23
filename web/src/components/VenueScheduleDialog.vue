@@ -27,7 +27,7 @@
     <template #footer><div class="row row-wrap schedule-legend"><span class="chip chip-green">{{ ui.copy_eb3a2a30a8 }}</span><span class="chip chip-orange">{{ ui.copy_1c5bbf664c }}</span><span class="chip chip-sky">{{ ui.copy_310d71700e }}</span><span class="chip chip-blue">{{ ui.copy_49eedaa56d }}</span><span class="chip">{{ ui.copy_6a72419c84 }}</span></div></template>
   </GlassDialog>
   <GlassDialog v-if="detail" :title="ui.copy_40d594ac66" @close="detail = null"><VenueBookingDetail :booking="detail" /></GlassDialog>
-  <GlassDialog v-if="occupied" compact :title="ui.copy_a1f843d887" @close="occupied = null"><p>{{ occupied.timeStart }} {{ ui.copy_e8d9493a44 }} {{ occupied.timeEnd }}</p><p>{{ ui.copy_c46b04a9c5 }}</p></GlassDialog>
+  <GlassDialog v-if="occupied" compact :title="ui.copy_a1f843d887" @close="occupied = null"><p>{{ occupied.timeStart && occupied.timeEnd ? factsCopy.timeRange(occupied.timeStart, occupied.timeEnd) : factsCopy.timeRangeMissing }}</p><p>{{ ui.copy_c46b04a9c5 }}</p></GlassDialog>
   <GlassDialog v-if="activity" :title="ui.copy_c4df6642e3" @close="activity = null">
     <VenueActivityDetail :source-id="activity.ruleId" :occurrence-date="activity.date" :name="activity.activity?.name || activity.ruleName" :venue="venue.name" :occurrence="activityTimeRange()" :cycle="cycleLabel(activity.activity?.cycleType, activity.activity?.cycleValues)" :period="activityCycle(activity.activity)" :note="ui.copy_c1ce05d451" />
   </GlassDialog>

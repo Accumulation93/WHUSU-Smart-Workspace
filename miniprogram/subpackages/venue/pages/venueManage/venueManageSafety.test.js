@@ -25,7 +25,7 @@ test('两个事由删除入口共用一次确认且取消不请求', () => {
   const executorStart = manageJs.indexOf('async _deletePurposeTarget(target)', handlerStart);
   const handlerSource = manageJs.slice(handlerStart, executorStart);
   assert.match(handlerSource, /Object\.freeze\(\{ id:/);
-  assert.match(handlerSource, /wx\.showModal\(/);
+  assert.match(handlerSource, /appToast\.showModal\(/);
   assert.match(handlerSource, /if \(!modalResult\.confirm\) return;/);
   assert.doesNotMatch(handlerSource, /callFunction/);
   assert.match(manageJs.slice(executorStart), /name: 'deleteVenueBookingPurpose'/);

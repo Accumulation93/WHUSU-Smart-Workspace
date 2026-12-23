@@ -69,6 +69,7 @@ async function main() {
     revokeSessionsByDeviceKey: async (...args) => { deviceRevoke = args; return 2; }
   };
   load('server/src/core/routes/unifiedAuth.js', {
+    '../../locales/zh-CN/authorization': require('../shared/locales/zh-CN/authorization'),
     express: { Router: () => ({ post: (url, handler) => { handlers[url] = handler; }, all: (url, handler) => { handlers[url] = handler; }, get: (url, handler) => { handlers[url] = handler; } }) },
     '../../utils/helpers': { safeString: value => String(value || '') },
     '../models/unifiedIdentity': identityModelStub,

@@ -86,6 +86,9 @@ In phone portrait, Pad portrait, and Pad landscape:
 
 ## Inputs and keyboard inside dialogs
 
+- 必须把焦点和失焦事件接入 `dialogFocus`。每个输入控件使用稳定且唯一的 id，用 `data-kb` 指向本弹窗的原生正文，正文声明对应的 `id="kb-…"` 和 `scroll-top="{{dialogFieldScroll.…}}"`。组件内部的输入要传递焦点和高度，禁止传递口令内容。键盘高度变化后按真实可见边界校正正文滚动，禁止移动底页、挤扁控件、遮挡当前输入或让输入文字与固定底栏重叠。空间足够时，关联操作与输入框一同完整露出。切换焦点、关闭和离页后，旧测量结果不得重新移动正文。
+- 验收时先在长正文的中部和底部聚焦，测量输入框、关联按钮、正文可见区、底栏及键盘上沿，再切换到不同位置的输入框。检查失焦、收起、重开、拒绝后重试和切页。在手机和 Pad 的竖横屏上滚到底并点击末项。运行 `node scripts/dialog-focus-test.js`。
+
 - Every `input`/`textarea` inside a dialog shell must carry `adjust-position="{{false}}"` and `cursor-spacing`. With the default `adjust-position`, WeChat scrolls the page while a `position: fixed` shell stays put, which is what produced the "dialog misaligned with keyboard / bottom buttons unreachable" reports.
 - `viewport-portal` must publish `--kb-height` on its own `view.ui-portal-surface` inside `root-portal`. Page-level `page-meta` variables do not reliably cross the native RootPortal boundary: writing `dialogKeyboardHeight` on the page alone does not prove the dialog can shrink. Keep the page keyboard behavior for page state and scroll-lock cleanup, but do not use it as a substitute for the Portal-layer variable.
 - The shared component listens directly to `wx.onKeyboardHeightChange`. Attach/show binds once; hide unregisters only its own listener and resets the height; detach unregisters without writing rendering data. A late callback from a previous binding must be ignored, including after the component is shown again. Multiple visible Portals must not remove one another's listeners. Do not inspect a parent Page's private data or overwrite navigation and body geometry.

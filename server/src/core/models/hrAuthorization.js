@@ -292,6 +292,10 @@ async function governanceDirectory(reference, requestedOrganizationId) {
       const authWrite = item.membership_status === 'active' && (accountOperations
         ? Object.entries(accountOperations).some(([action, allowed]) => action !== 'read' && allowed)
         : currentActor?.role === 'admin' && session.check({ capability: 'auth.accounts.update', resource, businessAllowed: true }).allowed);
+      // 单项操作可进入成员详情，但不能据此向旧客户端声明拥有完整账号管理权。
+      const canGlobalAccountManage = authWrite && (!accountOperations ||
+        (session.hasExplicitEntry('auth.accounts.update') &&
+          accountGovernance.targetAllowed(session, 'auth.accounts.update', currentActor, target, record)));
       const governanceResource = { organizationId: reference.organizationId, ownerPersonId: item.person_id };
       const identityResource = { ...governanceResource, type: 'auth.identity' };
       const recoveryResource = { ...governanceResource, type: 'auth.recovery' };
@@ -309,7 +313,7 @@ async function governanceDirectory(reference, requestedOrganizationId) {
       if (!member && !authRead && !showIdentity && !showRecovery && !authWrite) continue;
       const result = member ? basics(member) : { id: item.id, name: item.name, membershipStatus: item.membership_status };
       Object.assign(result, { hrId: item.id, organizationId: reference.organizationId, organizationName: item.organization_name,
-        canGlobalAccountManage: authWrite, canVerifyIdentity, canRecoverAccount });
+        canGlobalAccountManage, canVerifyIdentity, canRecoverAccount });
       if (accountOperations) result.accountOperations = accountOperations;
       if (authRead || authWrite || showIdentity || showRecovery) {
         const status = ['verified','frozen','recovery_required'].includes(item.account_status) ? item.account_status : 'pending_verification';

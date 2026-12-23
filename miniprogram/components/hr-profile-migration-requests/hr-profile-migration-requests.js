@@ -1,3 +1,4 @@
+const showActionIssue = require('../../utils/actionFeedback');
 Component({
   properties: {
     copy: { type: Object, value: {} },
@@ -8,22 +9,22 @@ Component({
   },
   methods: {
     onOpen() {
-      if (!this.data.canRequest) return;
+      if (!this.data.canRequest) return showActionIssue('forbidden');
       this.triggerEvent('open');
     },
     onLoad() {
       this.triggerEvent('load');
     },
     onApprove(e) {
-      if (!this.data.canApprove) return;
+      if (!this.data.canApprove) return showActionIssue('forbidden');
       this.triggerEvent('approve', { id: e.currentTarget.dataset.id });
     },
     onReject(e) {
-      if (!this.data.canApprove) return;
+      if (!this.data.canApprove) return showActionIssue('forbidden');
       this.triggerEvent('reject', { id: e.currentTarget.dataset.id });
     },
     onCancel(e) {
-      if (!this.data.canRequest) return;
+      if (!this.data.canRequest) return showActionIssue('forbidden');
       this.triggerEvent('cancel', { id: e.currentTarget.dataset.id });
     }
   }

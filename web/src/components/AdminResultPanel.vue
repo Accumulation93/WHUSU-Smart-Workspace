@@ -22,7 +22,7 @@
         <span v-if="policy.scorerCount" class="muted">{{ extension.unknownRatio.results.scorerViolationLabel }} {{ policy.violatingScorerCount }} / {{ policy.scorerCount }}</span>
       </article>
       <article v-for="row in unknownSummary.rows" :key="row.templateId" class="list-row stack-tight">
-        <div class="panel-head"><strong>{{ row.templateName || ui.copy_fac1711a09 }}</strong><strong class="unknown-summary-percent" :class="`tone-${row.progressTone}`">{{ row.unknownPercent }}%</strong></div>
+        <div class="panel-head"><strong>{{ row.templateName || ui.copy_5a49161fd7 }}</strong><strong class="unknown-summary-percent" :class="`tone-${row.progressTone}`">{{ row.unknownPercent }}%</strong></div>
         <div class="unknown-summary-track"><div class="unknown-summary-fill" :class="`tone-${row.progressTone}`" :style="{ width: row.progressPercent + '%' }"></div></div>
         <div class="row row-wrap"><span class="muted">{{ extension.unknownRatio.results.unknownCount }} {{ row.unknownCount }} · {{ extension.unknownRatio.results.eligibleCount }} {{ row.unknownEligibleCount }}</span><span v-if="row.limitText" class="chip chip-blue">{{ row.limitText }}</span></div>
       </article>
@@ -50,12 +50,25 @@
       </div>
     </section>
     <section v-if="filters.viewMode === 'overview' && state.target" ref="targetPanel" class="card stack">
-      <div class="panel-head"><strong>{{ ui.targetScoresTitle(state.target.name) }} <span class="chip">{{ targetRows.length }}</span></strong><button type="button" class="btn-quiet" :disabled="busy" @click="closeTarget">{{ ui.copy_8ec888d575 }}</button></div>
+      <div class="panel-head"><strong>{{ ui.targetScoresTitle(state.target.name) }} <span v-if="!loading.target && !notice.target" class="chip chip-blue">{{ targetRows.length }}</span></strong><button type="button" class="btn-quiet" :disabled="busy" @click="closeTarget">{{ ui.copy_8ec888d575 }}</button></div>
       <div v-if="notice.target" class="stack-tight" role="alert"><span class="notice-line">{{ notice.target }}</span><button type="button" class="btn-quiet" :disabled="loading.target || busy" @click="retry('target')">{{ personnel.dictionaryRetry }}</button></div>
       <span v-if="loading.target" class="muted"><AppLoading :text="ui.copy_80c4bdb2f5" /></span>
       <div class="result-scroll list">
         <div v-for="row in targetRows" :key="row.scorerKey" role="button" class="list-row result-record" :aria-disabled="blocked || loading.target || !!notice.target || !canView(row)" tabindex="0" @keydown.enter.self.prevent="$event.currentTarget.click()" @keydown.space.self.prevent="$event.currentTarget.click()" @click="!(blocked || loading.target || !!notice.target || !canView(row)) && (openDetail(row.recordId))">
-          <UiIcon name="user" /><span class="list-row-main stack-tight"><span class="panel-head"><strong><PersonLink :name="row.scorerName" :assignment-id="row.scorerAssignmentId || row.assignmentId" :person-id="row.scorerPersonId || row.personId" /></strong><span class="chip" :class="statusClass(row)">{{ row.statusText }}</span></span><span class="row row-wrap"><span v-if="row.departmentText" class="chip chip-blue">{{ row.departmentText }}</span><span v-if="row.identityText" class="chip chip-sky">{{ row.identityText }}</span><span v-if="row.workGroupText" class="chip chip-orange">{{ row.workGroupText }}</span><span v-if="row.unknownEligibleCount" class="chip chip-sky">{{ extension.unknownRatio.results.percent }} {{ row.unknownPercent }}%</span></span><span v-if="row.submittedAt" class="muted">{{ formatListTime(row.submittedAt, row.submittedAtReviewStatus) }}</span></span><UiIcon v-if="canView(row)" name="chevron-right" />
+          <span class="list-row-main stack-tight">
+            <span class="panel-head">
+              <strong><PersonLink :name="row.scorerName" :assignment-id="row.scorerAssignmentId || row.assignmentId" :person-id="row.scorerPersonId || row.personId" /></strong>
+              <span class="chip" :class="statusClass(row)">{{ row.statusText }}</span>
+            </span>
+            <span class="row row-wrap">
+              <span v-if="row.departmentText" class="chip chip-blue">{{ row.departmentText }}</span>
+              <span v-if="row.identityText" class="chip chip-sky">{{ row.identityText }}</span>
+              <span v-if="row.workGroupText" class="chip chip-orange">{{ row.workGroupText }}</span>
+              <span v-if="canView(row) && row.unknownEligibleCount > 0" class="chip chip-sky">{{ extension.unknownRatio.results.percent }} {{ row.unknownPercent }}%</span>
+            </span>
+            <span v-if="canView(row) && row.submittedAt" class="muted">{{ formatListTime(row.submittedAt, row.submittedAtReviewStatus) }}</span>
+          </span>
+          <UiIcon v-if="canView(row)" name="chevron-right" />
         </div>
         <span v-if="!loading.target && !notice.target && !targetRows.length" class="empty-state">{{ ui.copy_600dad22eb }}</span>
       </div>
@@ -89,8 +102,44 @@
         <div v-if="notice.detail" class="stack-tight" role="alert"><span class="notice-line">{{ notice.detail }}</span><button type="button" class="btn-quiet" :disabled="loading.detail || busy" @click="readDetail">{{ personnel.dictionaryRetry }}</button></div>
         <span v-if="loading.detail" class="muted"><AppLoading :text="copy.common.loading" /></span>
         <template v-if="detail">
-          <section class="list-row stack"><div class="result-fields"><div class="stack-tight"><span class="muted">{{ ui.copy_b9b9929aee }}</span><strong><PersonLink :name="detail.scorer.name" :assignment-id="detail.scorer.assignmentId" :person-id="detail.scorer.personId" /></strong></div><div class="stack-tight"><span class="muted">{{ objectMode ? extension.objectName : ui.copy_12cd162fda }}</span><strong><span v-if="objectMode || detail.target.targetKind === 'object'">{{ detail.target.name }}</span><PersonLink v-else :name="detail.target.name" :assignment-id="detail.target.assignmentId" :person-id="detail.target.personId" /></strong></div></div><span class="muted">{{ formatDetailTime(detail.submittedAt, detail.submittedAtReviewStatus) }}</span><span v-if="detail.excludedByRequireAll" class="notice-line" role="status">{{ extension.unknownRatio.results.excludedRecordNotice }}</span><button v-if="canRevoke" type="button" class="btn btn-secondary" :disabled="blocked || loading.detail || !!notice.detail" @click="revoke">{{ ui.copy_96380cec9a }}</button><span v-if="actionNotice" class="notice-line" role="alert">{{ actionNotice }}</span></section>
-          <section v-for="template in detail.templates" :key="template.templateId" class="list-row stack"><strong>{{ template.templateName }}</strong><div class="row row-wrap"><span class="chip chip-blue">{{ ui.copy_4675a7e226 }} {{ template.score }}</span><span class="chip chip-sky">{{ ui.copy_30e235fb56 }} {{ template.weight }}</span><span class="chip chip-green">{{ ui.copy_01fb465b6e }} {{ template.weightedScore }}</span></div><div v-if="template.unknownEligibleCount" class="row row-wrap"><span class="chip chip-sky">{{ extension.unknownRatio.results.unknownCount }} {{ template.unknownCount }} · {{ extension.unknownRatio.results.eligibleCount }} {{ template.unknownEligibleCount }} · {{ extension.unknownRatio.results.percent }} {{ template.unknownPercent }}%</span><span v-for="rule in template.unknownRatioRules || []" :key="rule.scopeType" class="chip chip-blue">{{ extension.unknownRatio.scopes[rule.scopeType] }} {{ rule.maxPercent }}%</span></div><article v-for="question in template.questions" :key="question.questionIndex" class="detail-question stack-tight"><div class="panel-head"><strong>{{ question.question }}</strong><span>{{ question.isUnknown ? extension.unknownRatio.results.unknownSelected : question.score }} / {{ question.maxValue }}</span></div><span class="muted">{{ extension.unknownRatio.results.questionWeight }} {{ question.weight }}</span><button v-if="question.scoreLabel" type="button" class="btn-quiet" :disabled="busy" :aria-expanded="question.expanded" @click="question.expanded = !question.expanded">{{ question.expanded ? ui.copy_1e28fe0260 : ui.copy_b66760c55a }}</button><span v-if="question.scoreLabel && question.expanded" class="score-label-box preserve-lines">{{ question.scoreLabel }}</span></article></section>
+          <section class="list-row stack record-summary">
+            <div class="result-fields">
+              <div class="stack-tight"><span class="muted">{{ ui.copy_b9b9929aee }}</span><strong><PersonLink :name="detail.scorer.name" :assignment-id="detail.scorer.assignmentId" :person-id="detail.scorer.personId" /></strong></div>
+              <div class="stack-tight"><span class="muted">{{ objectMode || detail.target.targetKind === 'object' ? extension.objectName : ui.copy_12cd162fda }}</span><strong><span v-if="objectMode || detail.target.targetKind === 'object'">{{ detail.target.name }}</span><PersonLink v-else :name="detail.target.name" :assignment-id="detail.target.assignmentId" :person-id="detail.target.personId" /></strong></div>
+            </div>
+            <div class="panel-head row-wrap">
+              <span class="muted">{{ formatDetailTime(detail.submittedAt, detail.submittedAtReviewStatus) }}</span>
+              <button v-if="canRevoke" type="button" class="btn btn-secondary" :disabled="blocked || loading.detail || !!notice.detail" @click="revoke">{{ ui.copy_96380cec9a }}</button>
+            </div>
+            <span v-if="detail.excludedByRequireAll" class="notice-line" role="status">{{ extension.unknownRatio.results.excludedRecordNotice }}</span>
+            <span v-if="actionNotice" class="notice-line" role="alert">{{ actionNotice }}</span>
+          </section>
+          <section v-for="template in detail.templates" :key="template.templateId" class="list-row stack record-template">
+            <strong>{{ template.templateName }}</strong>
+            <div class="record-metrics">
+              <span class="chip chip-blue">{{ ui.copy_4675a7e226 }}<strong>{{ template.score }}</strong></span>
+              <span class="chip chip-sky">{{ ui.copy_30e235fb56 }}<strong>{{ template.weight }}</strong></span>
+              <span class="chip chip-green">{{ ui.copy_01fb465b6e }}<strong>{{ template.weightedScore }}</strong></span>
+            </div>
+            <div v-if="template.unknownEligibleCount" class="row row-wrap">
+              <span class="chip chip-sky">{{ extension.unknownRatio.results.unknownCount }} {{ template.unknownCount }}</span>
+              <span class="chip chip-sky">{{ extension.unknownRatio.results.eligibleCount }} {{ template.unknownEligibleCount }}</span>
+              <span class="chip chip-sky">{{ extension.unknownRatio.results.percent }} {{ template.unknownPercent }}%</span>
+              <span v-for="rule in template.unknownRatioRules || []" :key="rule.scopeType" class="chip chip-blue">{{ extension.unknownRatio.scopes[rule.scopeType] }} ≤ {{ rule.maxPercent }}%</span>
+            </div>
+            <article v-for="question in template.questions" :key="question.questionIndex" class="detail-question stack-tight">
+              <div class="panel-head">
+                <strong>{{ question.question }}</strong>
+                <span v-if="question.isUnknown" class="chip chip-orange">{{ extension.unknownRatio.results.unknownSelected }}</span>
+                <span v-else class="chip chip-blue">{{ question.score }} / {{ question.maxValue }}</span>
+              </div>
+              <div class="panel-head row-wrap">
+                <span v-if="question.weight != null" class="chip chip-sky">{{ extension.unknownRatio.results.questionWeight }} {{ question.weight }}</span>
+                <button v-if="question.scoreLabel" type="button" class="btn-quiet" :disabled="busy" :aria-expanded="question.expanded" @click="question.expanded = !question.expanded">{{ question.expanded ? ui.copy_1e28fe0260 : ui.copy_b66760c55a }}</button>
+              </div>
+              <span v-if="question.scoreLabel && question.expanded" class="score-label-box preserve-lines">{{ question.scoreLabel }}</span>
+            </article>
+          </section>
         </template>
       </div>
     </GlassDialog>
@@ -415,7 +464,9 @@ onBeforeUnmount(() => { disposed = true; for (const channel of Object.keys(seq))
 .stat-value { font-size: var(--ui-type-dialog); color: var(--ui-blue-700); }
 .result-scroll { max-height: var(--ui-result-list-max-height); overflow-y: auto; overscroll-behavior: contain; }
 .result-record, .result-board, .result-data-row { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.result-record:disabled, .result-data-row:disabled { cursor: default; }
+.result-record[aria-disabled="true"], .result-data-row[aria-disabled="true"] { cursor: default; }
+.result-record { align-items: center; border-color: var(--ui-line-blue); background: var(--ui-card-bg); }
+.result-record[aria-disabled="false"]:is(:hover, :focus-visible) { background: var(--ui-option-selected-bg); border-color: var(--ui-blue-400); }
 .result-board { flex-direction: column; align-items: stretch; }
 .selected { border-color: var(--ui-line-blue); background: var(--ui-filter-bg); }
 .panel-head { gap: var(--ui-inline-gap); margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -428,13 +479,20 @@ onBeforeUnmount(() => { disposed = true; for (const channel of Object.keys(seq))
 .result-data-row .chip { justify-self: end; align-self: flex-start; }
 .cell-label { font-size: var(--ui-type-caption); color: var(--ui-text-muted); }
 .result-no-score-reason { color: var(--ui-text-muted); font-size: var(--ui-type-caption); line-height: var(--ui-leading-relaxed); overflow-wrap: anywhere; }
-.detail-question { width: 100%; border-top: var(--ui-list-border); padding-top: var(--ui-field-gap); }
+.record-summary, .record-template { overflow-wrap: anywhere; background: var(--ui-card-bg); border-color: var(--ui-line-blue); }
+.record-summary .result-fields > div, .detail-question { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-radius: var(--ui-list-radius); border: var(--ui-field-border); background: var(--ui-field-bg); }
+.record-summary .result-fields > div { background: var(--ui-option-selected-bg); color: var(--ui-blue-800); }
+.record-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
+.record-metrics strong { font-size: var(--ui-type-value); font-variant-numeric: tabular-nums; }
+.record-metrics .chip { flex-direction: column; gap: var(--ui-label-gap); text-align: center; }
+.record-template .chip, .result-record .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.detail-question .panel-head > strong, .result-record .panel-head > strong { min-width: 0; }
+.detail-question .panel-head > .chip, .result-record .panel-head > .chip { flex-shrink: 0; max-width: 55%; }
 .preserve-lines { white-space: pre-wrap; }
 .score-label-box { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-radius: var(--ui-compact-radius); color: var(--ui-text-body); background: var(--ui-result-label-bg); border: var(--ui-result-label-border); font-size: var(--ui-type-meta); line-height: var(--ui-leading-relaxed); }
 .list-row.stack { align-items: stretch; }
-.list-row.stack > .btn-secondary { align-self: flex-end; width: auto; min-width: var(--ui-result-revoke-min-width); min-height: var(--ui-compact-height); padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); border-radius: var(--ui-compact-radius); font-size: var(--ui-type-meta); color: var(--ui-result-revoke-text); background: var(--ui-result-revoke-bg); border: var(--ui-result-revoke-border); box-shadow: var(--ui-result-revoke-shadow); }
-.detail-question > .btn-quiet { align-self: flex-start; width: auto; font-size: var(--ui-type-caption); }
-.detail-question .panel-head > span { flex: none; padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); border: var(--ui-field-border); color: var(--ui-blue-700); font-weight: 800; }
+.record-summary .btn-secondary { width: auto; min-width: var(--ui-result-revoke-min-width); min-height: var(--ui-compact-height); padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); border-radius: var(--ui-compact-radius); font-size: var(--ui-type-meta); color: var(--ui-result-revoke-text); background: var(--ui-result-revoke-bg); border: var(--ui-result-revoke-border); box-shadow: var(--ui-result-revoke-shadow); }
+.detail-question .btn-quiet { width: auto; font-size: var(--ui-type-caption); }
 .result-record .list-row-main { min-width: 0; overflow-wrap: anywhere; }
 .result-fields .field-input { min-width: 0; width: 100%; }
 section { scroll-margin-top: var(--ui-navbar-height); }

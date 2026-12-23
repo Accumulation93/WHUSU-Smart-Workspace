@@ -1,3 +1,4 @@
+const appToast = require('./appToast');
 const localeCopy = require('../locales/zh-CN/generated/utils/api');
 const feedbackCopy = require('../locales/zh-CN/requestFeedback');
 const responseFeedback = require('./responseFeedback');
@@ -15,7 +16,7 @@ function feedbackText(result, options) {
 }
 const API_BASE = 'https://accumulation93.com/api';
 // 客户端版本用于服务端区分小程序包是否已更新到修复版；改动上传、认证等链路时同步递增。
-const CLIENT_VERSION = '1.2.1-security';
+const CLIENT_VERSION = '1.2.2-security';
 const orgSession = require('./orgSession');
 const dateTime = require('./dateTime');
 const IDEMPOTENT_WRITE_APIS = {
@@ -129,13 +130,14 @@ let orgPromptVisible = false;
 function notifyOrgContextRequired(result) {
   if (!result || result.status !== 'org_context_required' || orgPromptVisible) return;
   orgPromptVisible = true;
-  wx.showModal({
+  appToast.showModal({
     title: localeCopy.copy_c6070950c1,
     content: feedbackCopy.roleUnavailable,
     showCancel: false,
     confirmText: localeCopy.copy_d869b80f50,
-    complete: function() {
+    complete: function(answer) {
       orgPromptVisible = false;
+      if (!answer || !answer.confirm) return;
       require('./trustedNavigation').navigateToTrustedRoute(
         '/subpackages/org/pages/identitySwitch/identitySwitch',
         { fail: function() { wx.reLaunch({ url: '/subpackages/main/pages/portal/portal' }); } }
@@ -200,7 +202,7 @@ function redirectToLogin(error) {
       wx.setStorageSync('authLoginNotice', message);
     }
   } catch (_) {}
-  wx.showToast({ title: message, icon: 'none', duration: 1800 });
+  appToast.showToast({ title: message, icon: 'none', duration: 1800 });
   wx.reLaunch({ url: '/subpackages/main/pages/login/login?reason=expired' });
 }
 
@@ -393,7 +395,7 @@ function showShortToast(title, icon) {
   if (!icon) icon = 'none';
   const t = String(title || '');
   if (!t) return;
-  wx.showToast({ title: t, icon: icon });
+  appToast.showToast({ title: t, icon: icon });
 }
 
 function getErrorText(error, fallback) {

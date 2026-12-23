@@ -68,7 +68,7 @@ test('object options remain full selection cards and object fields align while l
   expect(geometry.textarea.content).toBeLessThanOrEqual(geometry.textarea.height+1);
 });
 
-test('object activity saves custom and system targets, selected visibility and location then rereads',async({page},testInfo)=>{
+test('object activity saves custom and system targets, selected visibility without location then rereads',async({page},testInfo)=>{
   const state=await setup(page,'activity');
   await page.goto('/web/admin?subApp=scoring');
   await page.getByLabel(ui.copy_a782814703,{exact:true}).fill('Object activity');
@@ -88,20 +88,16 @@ test('object activity saves custom and system targets, selected visibility and l
   await page.getByRole('button',{name:extension.visibilityGroups.chooseAssignments,exact:true}).click();
   await page.getByRole('dialog').locator('.personnel-option').click();
   await page.getByRole('dialog').getByRole('button',{name:picker.confirm,exact:true}).click();
-  await page.getByRole('switch',{name:extension.location.enabled,exact:true}).check();
-  await page.context().grantPermissions(['geolocation']);
-  await page.context().setGeolocation({ latitude: 30, longitude: 114, accuracy: 10 });
-  await page.getByRole('button',{name:extension.location.useCurrent,exact:true}).click();
-  await page.getByLabel(extension.location.radius,{exact:true}).fill('250');
+  await expect(page.getByRole('switch',{name:extension.location.enabled,exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:ui.copy_189d8358eb,exact:true}).click();
   await expect(page.locator('.activity-row').filter({has:page.getByRole('button',{name:extension.activityActions.edit,exact:true})})).toContainText('Object activity');
   expect(state.writes).toHaveLength(1);
-  expect(state.writes[0]).toMatchObject({targetKind:'object',objects:[{name:'Custom exhibit',groupName:'Exhibits'},{name:'Source department',sourceType:'hr.departments',sourceId:'department-1'}],visibility:{mode:'specified',assignmentIds:['assignment-1']},locationPolicy:{enabled:true,latitude:30,longitude:114,radiusMeters:250}});
+  expect(state.writes[0]).toMatchObject({targetKind:'object',objects:[{name:'Custom exhibit',groupName:'Exhibits'},{name:'Source department',sourceType:'hr.departments',sourceId:'department-1'}],visibility:{mode:'specified',assignmentIds:['assignment-1']},locationPolicy:{enabled:false}});
   await page.locator('.activity-row').getByRole('button',{name:extension.activityActions.edit,exact:true}).click();
   await expect(page.locator('.activity-object-fields')).toHaveCount(0);
   await page.locator('.activity-object-card').first().getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
   await expect(page.getByLabel(extension.objectName,{exact:true}).first()).toHaveValue('Custom exhibit');
-  await expect(page.getByLabel(extension.location.radius,{exact:true})).toHaveValue('250');
+  await expect(page.getByLabel(extension.location.radius,{exact:true})).toHaveCount(0);
   await expect(page.getByRole('combobox',{name:extension.visibility,exact:true})).toHaveValue('specified');
   await expect(page.locator('.readonly-person-table')).toContainText('Scorer One');
   await expect(page.locator('.readonly-person-table')).toContainText('Member');

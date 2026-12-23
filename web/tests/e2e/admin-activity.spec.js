@@ -34,8 +34,8 @@ test('activity guidance separates visibility from scoring rights and follows con
   await expect(page.locator('.scoring-guidance--warning')).toHaveText(extension.visibilityGroups.nobodyHelp);
   await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('all');
   await expect(page.locator('.scoring-guidance--warning')).toHaveCount(0);
-  await page.getByRole('switch', { name: extension.location.enabled }).check();
-  await expect(page.locator('.scoring-guidance').filter({ hasText: extension.location.centerHelp })).toBeVisible();
+  await expect(page.getByRole('switch', { name: extension.location.enabled })).toHaveCount(0);
+  await expect(page.getByText(extension.location.centerHelp)).toHaveCount(0);
   for (const help of await page.locator('.scoring-guidance').all()) {
     const layout = await help.evaluate(element => {
       const style = getComputedStyle(element);

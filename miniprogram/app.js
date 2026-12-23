@@ -20,7 +20,7 @@ App({
     updateManager.onUpdateReady(function () {
       const app = getApp();
       if (app) app._updateReady = true;
-      wx.showModal({
+      appToast.showModal({
         title: copy.updateReadyTitle,
         content: copy.updateReadyDescription,
         showCancel: false,
@@ -29,7 +29,7 @@ App({
       });
     });
     updateManager.onUpdateFailed(function () {
-      wx.showToast({ title: copy.updateFailed, icon: 'none' });
+      appToast.showToast({ title: copy.updateFailed, icon: 'none' });
     });
   },
 
@@ -106,17 +106,18 @@ App({
     this._upgradePromptVisible = true;
     const app = this;
     const updateManager = this._updateManager;
-    wx.showModal({
+    appToast.showModal({
       title: copy.upgradeRequiredTitle,
       content: message || copy.upgradeRequiredDescription,
       showCancel: false,
       confirmText: copy.restartToUpdate,
-      complete: function() {
+      complete: function(answer) {
         app._upgradePromptVisible = false;
+        if (!answer || !answer.confirm) return;
         if (updateManager && app._updateReady) {
           updateManager.applyUpdate();
         } else {
-          wx.showToast({ title: copy.reopenProgram, icon: 'none' });
+          appToast.showToast({ title: copy.reopenProgram, icon: 'none' });
         }
       }
     });

@@ -273,14 +273,14 @@ test('unknown answers exclude their maximum and reopening never preselects a zer
   const totals = page.locator('.panel-head strong');
   const absent = page.getByText(extension.unknownRatio.fill.notScored, { exact: true });
   await expect(absent).toHaveCount(2);
-  await expect(totals.filter({ hasText: '0 / 20 ' + scoreCopy.copy_717083eab1 })).toHaveCount(3);
+  await expect(totals.filter({ hasText: scoreCopy.scoreRatio.replace('{value}', 0).replace('{max}', 20) })).toHaveCount(3);
   const questions = page.locator('.score-question');
   await questions.last().locator('.unknown-answer-button').click();
   await expect(absent).toHaveCount(5);
   await questions.first().locator('.unknown-answer-button').click();
   await expect(questions.first().locator('.score-input')).toHaveValue('');
   await expect(absent).toHaveCount(2);
-  await expect(totals.filter({ hasText: '0 / 10 ' + scoreCopy.copy_717083eab1 })).toHaveCount(3);
+  await expect(totals.filter({ hasText: scoreCopy.scoreRatio.replace('{value}', 0).replace('{max}', 10) })).toHaveCount(3);
 });
 
 test('评分页显示规则级比例并说明累计超限的适用范围', async ({ page }) => {

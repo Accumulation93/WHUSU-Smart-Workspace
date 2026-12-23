@@ -29,7 +29,9 @@ const context = {
   }),
   setData: function(patch) {
     Object.keys(patch || {}).forEach((key) => {
-      this.data[key] = patch[key];
+      const row = /^hrProfileRows\[(\d+)\]$/.exec(key);
+      if (row) this.data.hrProfileRows[Number(row[1])] = patch[key];
+      else this.data[key] = patch[key];
     });
   }
 };
@@ -203,7 +205,7 @@ assert.ok(claimsRouteStart >= 0
 const hrInfoBehavior = require('../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 
 (async function verifyGovernanceFailureIsolation() {
-  wx.showToast = function(options) {
+  require('../miniprogram/utils/appToast').showToast = function(options) {
     throw new Error('unexpected toast: ' + String(options && options.title || ''));
   };
   const isolated = {

@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminManagementBehavior');
 // Behavior: adminManagement tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -60,7 +62,7 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_6026566679,
           icon: 'none'
         });
@@ -121,14 +123,15 @@ module.exports = Behavior({
         }
       });
 
-      wx.showToast({
+      appToast.showToast({
         title: localeCopy.copy_87c8c6a02a,
         icon: 'none'
       });
     },
 
     async openAdminCandidatePicker() {
-      if (!this.data.authorizationEnforced || !this.data.canCreateAdmins || this.data.adminForm.id) return;
+      if (!this.data.authorizationEnforced || this.data.adminForm.id) return;
+      if (!this.data.canCreateAdmins) return showActionIssue('forbidden');
       const request = orgSession.beginRequest(this, 'adminAccountCandidates');
       this.setData({ adminCandidatePickerVisible: true, adminAccountCandidates: [], adminAccountCandidatesLoading: true,
         adminAccountCandidatesError: '', adminAccountCandidateValue: this.data.adminForm.hrId ? [this.data.adminForm.hrId] : [] });
@@ -150,7 +153,8 @@ module.exports = Behavior({
     },
 
     confirmAdminCandidatePicker(e) {
-      if (!this.data.canCreateAdmins || this.data.adminForm.id) return;
+      if (this.data.adminForm.id || !this.data.adminCandidatePickerVisible) return;
+      if (!this.data.canCreateAdmins) return showActionIssue('forbidden');
       const key = (e.detail.keys || [])[0];
       const item = (this.data.adminAccountCandidates || []).find(candidate => candidate.id === key);
       this.setData({ 'adminForm.hrId': item ? item.hrId : '', 'adminForm.name': item ? item.name : '', 'adminForm.studentId': '' });
@@ -158,15 +162,11 @@ module.exports = Behavior({
     },
 
     editAdmin(e) {
-      if (!this.data.canWriteAdmins) {
-        return;
-      }
+      if (!this.data.canWriteAdmins) return showActionIssue('forbidden');
 
       const index = Number(e.currentTarget.dataset.index);
       const item = this.data.adminList[index];
-      if (!item || !(this.data.authorizationEnforced ? item.canEdit : item.canManage)) {
-        return;
-      }
+      if (!item || !(this.data.authorizationEnforced ? item.canEdit : item.canManage)) return showActionIssue('changed');
 
       const adminLevel = item.adminLevel || 'admin';
       const adminLevelIndex = Math.max(0, this.data.adminLevelValues.indexOf(adminLevel));
@@ -196,25 +196,21 @@ module.exports = Behavior({
     },
 
     startCreateAdmin() {
-      if (!(this.data.authorizationEnforced ? this.data.canCreateAdmins : this.data.canWriteAdmins)) {
-        return;
-      }
+      if (!(this.data.authorizationEnforced ? this.data.canCreateAdmins : this.data.canWriteAdmins)) return showActionIssue('forbidden');
 
       this.resetAdminForm();
       this.setData({ activeTab: 'admins', adminFormVisible: true });
     },
 
     async saveAdmin() {
-      if (!this.data.canWriteAdmins) {
-        return;
-      }
+      if (!this.data.canWriteAdmins) return showActionIssue('forbidden');
 
       const form = this.data.adminForm;
       if (this.data.authorizationEnforced && (form.id
         ? !(this.data.adminList || []).some(item => item.id === form.id && item.canEdit)
-        : !this.data.canCreateAdmins)) return;
+        : !this.data.canCreateAdmins)) return showActionIssue('forbidden');
       if (!form.name || (!form.studentId && !(this.data.authorizationEnforced && (form.id || form.hrId)))) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_98d4171816,
           icon: 'none'
         });
@@ -227,7 +223,7 @@ module.exports = Behavior({
           ? { id: form.id, name: form.name, adminLevel: form.adminLevel } : form;
         const result = await this.callCloud('saveAdmin', payload);
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_215e3c57da,
             icon: 'none'
           });
@@ -236,12 +232,12 @@ module.exports = Behavior({
 
         this.resetAdminForm();
         await this.loadAdminList();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_99539c496e,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_215e3c57da,
           icon: 'none'
         });
@@ -251,15 +247,13 @@ module.exports = Behavior({
     },
 
     async exportAdmins() {
-      if (!(this.data.authorizationEnforced ? this.data.canExportAdmins : this.data.canReadAdmins)) {
-        return;
-      }
+      if (!(this.data.authorizationEnforced ? this.data.canExportAdmins : this.data.canReadAdmins)) return showActionIssue('forbidden');
 
       this.setLoading('exportAdmins', true);
       try {
         const result = await this.callCloud('exportAdmins');
         if (result.status !== 'success' || !result.csvContent) {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_2b61466286,
             icon: 'none'
           });
@@ -269,7 +263,7 @@ module.exports = Behavior({
         const filePath = `${wx.env.USER_DATA_PATH}/admin_info_export_${Date.now()}.csv`;
         writeAndOpen({ filePath, data: result.csvContent, encoding: 'utf8', fileType: 'csv' });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_2b61466286,
           icon: 'none'
         });
@@ -279,14 +273,12 @@ module.exports = Behavior({
     },
 
     deleteAdmin(e) {
-      if (!this.data.canWriteAdmins) {
-        return;
-      }
+      if (!this.data.canWriteAdmins) return showActionIssue('forbidden');
 
       const id = String(e.currentTarget.dataset.id || '');
       const target = (this.data.adminList || []).find((item) => String(item.id) === id);
       if (!id) return;
-      if (this.data.authorizationEnforced && !(target && target.canDelete)) return;
+      if (this.data.authorizationEnforced && !(target && target.canDelete)) return showActionIssue('changed');
       this.setData({
         adminDeleteConfirmVisible: true,
         adminDeleteConfirmId: id,
@@ -305,18 +297,18 @@ module.exports = Behavior({
     async confirmDeleteAdmin() {
       const id = this.data.adminDeleteConfirmId;
       if (!id) return;
-      if (this.data.authorizationEnforced && !(this.data.adminList || []).some(item => item.id === id && item.canDelete)) return;
+      if (this.data.authorizationEnforced && !(this.data.adminList || []).some(item => item.id === id && item.canDelete)) return showActionIssue('changed');
       this.closeAdminDeleteConfirm();
       try {
         const result = await this.callCloud('deleteAdmin', { id });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_076bb5d383, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_076bb5d383, icon: 'none' });
           return;
         }
         await this.loadAdminList();
-        wx.showToast({ title: localeCopy.copy_ab0b962d3e, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_ab0b962d3e, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_076bb5d383, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_076bb5d383, icon: 'none' });
       }
     },
 

@@ -1,3 +1,5 @@
+const showActionIssue = require('../../utils/actionFeedback');
+const appToast = require('../../utils/appToast');
 const ui = require('../../locales/zh-CN/assignmentNatures');
 const { callFunction, getErrorText } = require('../../utils/api');
 const session = require('../../utils/orgSession');
@@ -32,7 +34,10 @@ Component({
       catch (error) { if (this.current(request)) { const code = error.status || error.code; this.setData({ notice: code === 'assignment_nature_in_use' ? ui.inUse : code === 'assignment_nature_legacy_required' ? ui.deleteFailed : code === 'assignment_nature_description_invalid' ? ui.descriptionTooLong : getErrorText(error, name === 'saveAssignmentNature' ? ui.saveFailed : ui.deleteFailed) }); } }
       finally { if (this.current(request)) { this.setData({ busy: false }); this.triggerEvent('busychange', { busy: false }); } }
     },
-    save() { if (this.data.draft.id ? !this.data.rows.some(row => row.id === this.data.draft.id && row.canUpdate) : !this.data.canCreate) return; if (!this.data.draft.name.trim()) { this.setData({ notice: ui.nameRequired }); return; } if (Array.from(this.data.draft.description || '').length > 2000) { this.setData({ notice: ui.descriptionTooLong }); return; } return this.write('saveAssignmentNature', Object.assign({ description: '' }, this.data.draft)); },
-    remove(e) { if (this.data.busy || this.data.loading || this.data.failed || this.data.saved) return; const row = this.data.rows.find(item => item.id === e.currentTarget.dataset.id); if (!row || !row.canDelete) return; const request = session.beginRequest(this, 'natureConfirm'); const target = { id: row.id, version: Number(row.version) }; wx.showModal({ title: ui.removeTitle, content: ui.removeConfirm(row.name), confirmText: ui.remove, cancelText: ui.cancel, success: result => { if (result.confirm && this.current(request)) this.write('deleteAssignmentNature', target); } }); }
+    save() { if (this._visible === false || this.data.busy || this.data.loading || this.data.failed || this.data.saved) return;
+      if (this.data.draft.id ? !this.data.rows.some(row => row.id === this.data.draft.id && row.canUpdate) : !this.data.canCreate) return showActionIssue('forbidden'); if (!this.data.draft.name.trim()) { this.setData({ notice: ui.nameRequired }); return; } if (Array.from(this.data.draft.description || '').length > 2000) { this.setData({ notice: ui.descriptionTooLong }); return; } return this.write('saveAssignmentNature', Object.assign({ description: '' }, this.data.draft)); },
+    remove(e) { if (this._visible === false || this.data.busy || this.data.loading || this.data.failed || this.data.saved) return;
+      const row = this.data.rows.find(item => item.id === e.currentTarget.dataset.id);
+      if (!row || !row.canDelete) return showActionIssue('changed'); const request = session.beginRequest(this, 'natureConfirm'); const target = { id: row.id, version: Number(row.version) }; appToast.showModal({ title: ui.removeTitle, content: ui.removeConfirm(row.name), confirmText: ui.remove, cancelText: ui.cancel, success: result => { if (result.confirm && this.current(request)) this.write('deleteAssignmentNature', target); } }); }
   }
 });

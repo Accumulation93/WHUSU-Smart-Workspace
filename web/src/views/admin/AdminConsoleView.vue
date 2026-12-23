@@ -51,7 +51,7 @@
         <div class="stack-tight">
           <span class="section-title">{{ copy.admin.tabHr }}</span>
           <span class="panel-note">
-            {{ rows.length }} {{ copy.admin.memberCountSuffix }}
+            {{ webCopy.admin.memberCount(rows.length) }}
           </span>
         </div>
         <button v-if="loadNotice" type="button" class="btn-quiet" :disabled="loading" @click="load">{{ personnel.dictionaryRetry }}</button>
@@ -106,6 +106,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import ContactDirectoryAdmin from '@/components/ContactDirectoryAdmin.vue';
 import HrPersonDetail from '@/components/HrPersonDetail.vue';
+import webCopy from '@/locales/zh-CN/shared/web.js';
 import directoryCopy from '@/locales/zh-CN/shared/contactDirectory.js';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import AdminDictionaryPanel from '@/components/AdminDictionaryPanel.vue';
@@ -165,7 +166,7 @@ const canMigration = computed(() => hasAdminCapability(profile.value, 'hr.people
 const canReadAuthPolicy = computed(() => hasAdminCapability(profile.value, 'auth.policy.manage', 'auth.policy.read'));
 provideAdminCapabilities(profile);
 const actionBusy = ref(false);
-const activityState = reactive({ form: { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]},locationPolicy:{enabled:false,latitude:null,longitude:null,radiusMeters:200} }, resetAfterRead: false });
+const activityState = reactive({ form: { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }, resetAfterRead: false });
 const templateState = reactive({ form: emptyTemplateForm(), resetAfterRead: false, expanded: null });
 const settingsState = reactive({ timezone: 8, timezoneAccess: null, dirty: false, pending: false, closeAfterRead: false, form: null, created: null });
 const ruleState = reactive({form:emptyRuleForm(),activityId:'',configIndex:-1,filters:{department:'',identity:''},selected:[],pending:false,resetAfterRead:false});
@@ -293,7 +294,7 @@ async function loadPermissions() {
 function resetView() {
   permissionGeneration++;
   generation++; profile.value = null; activeTab.value = ''; rows.value = []; keyword.value = ''; loadNotice.value = '';
-  Object.assign(activityState.form, { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]},locationPolicy:{enabled:false,latitude:null,longitude:null,radiusMeters:200} }); activityState.resetAfterRead = false;
+  Object.assign(activityState.form, { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }); activityState.resetAfterRead = false;
   Object.assign(templateState.form, emptyTemplateForm()); templateState.resetAfterRead = false; templateState.expanded = null;
   Object.assign(settingsState, { timezone: 8, timezoneAccess: null, dirty: false, pending: false, closeAfterRead: false, form: null, created: null });
   Object.assign(ruleState, {form:emptyRuleForm(),activityId:'',configIndex:-1,filters:{department:'',identity:''},selected:[],pending:false,resetAfterRead:false});

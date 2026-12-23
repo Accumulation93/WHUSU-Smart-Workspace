@@ -4,6 +4,8 @@
     "accountDirectoryReadOnly": { "module": "zh-CN/web.js", "segments": ["admin", "accountDirectoryReadOnly"] },
     "managementPageUnavailable": { "module": "zh-CN/web.js", "segments": ["admin", "managementPageUnavailable"] },
     "permissionsStudentId": null,
+    "permissionsCountSuffix": null,
+    "memberCountSuffix": null,
     "memberSearchPlaceholder": { "module": "zh-CN/adminPersonnel.js", "segments": ["memberSearchPlaceholder"] }
   },
   "system.js": {
@@ -11,6 +13,8 @@
     "currentOrganizationLabel": { "module": "zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior.js", "segments": ["systemDefaultOrganization"] }
   },
   "portal.js": {
+    "totalPrefix": null,
+    "itemSuffix": null,
     "scanCopyAction": { "module": "zh-CN/portal.js", "segments": ["view", "scanCopyAction"] }
   },
   "scoring.js": {
@@ -19,6 +23,8 @@
   "hr.js": { "profileReadOnlyNote": null },
   "venue.js": {
     "adminNote": null,
+    "timeSeparator": null,
+    "approvalCommentLabel": null,
     "bookingAssignment": { "module": "zh-CN/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js", "segments": ["bookingAssignment"] }
   },
   "audit.js": { "signatureRequiredBody": null, "designateRequiredBody": null },
@@ -32,6 +38,9 @@
     "assignmentTitle": { "module": "zh-CN/generated/subpackages/org/pages/identitySwitch/identitySwitch.js", "segments": ["copy_5ccdea4fbf"] },
     "currentContextLabel": { "module": "zh-CN/generated/subpackages/org/pages/identitySwitch/identitySwitch.js", "segments": ["copy_58063dc31f"] },
     "selectRole": { "module": "zh-CN/generated/subpackages/org/pages/identitySwitch/identitySwitch.js", "segments": ["copy_e8b001bfef"] }
+  },
+  "verify.js": {
+    "fileReadFailed": { "module": "zh-CN/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js", "segments": ["copy_e4882ec81b"] }
   },
   "hero.js": {
     "appName": { "module": "zh-CN/common.js", "segments": ["brandName"] },

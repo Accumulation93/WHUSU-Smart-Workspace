@@ -18,6 +18,8 @@ function workbench(permissions) {
     module: { exports: {} }, Behavior: value => value,
     wx: { showToast() {} },
     require(name) {
+      if (name.endsWith('/appToast')) return sandbox.wx;
+      if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true, getSnapshot: () => ({ role: 'user' }) };
       return {};
     }

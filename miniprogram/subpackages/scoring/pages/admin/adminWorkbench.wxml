@@ -1,3 +1,4 @@
 <include src="./adminWorkbenchContent.wxml" />
 <wxs module="gradeBandWxs" src="./gradeBand.wxs"></wxs>
+<wxs module="fmt" src="../../../../utils/copyFormat.wxs"></wxs>
 <wxs module="pk" src="../../../../utils/pickerIndex.wxs"></wxs>

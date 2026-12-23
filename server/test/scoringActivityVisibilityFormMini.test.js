@@ -6,12 +6,30 @@ const test=require('node:test');
 function fixture(){
   let behavior;
   const notices=[];
-  const extension={visibilityGroups:{emptyGroupError:'{index}'}};
-  const sandbox={module:{exports:{}},Behavior(value){behavior=value;},require(name){if(name.endsWith('scoringExtension'))return extension;if(name.endsWith('orgSession'))return {beginRequest:()=>({}),isRequestCurrent:()=>true,invalidateRequests(){}};if(name.endsWith('adminUtils'))return {emptyRuleForm:()=>({})};return {};},wx:{showModal(value){notices.push(value);},showToast(){}}};
+  const extension={visibilityGroups:{emptyGroupError:'{index}'},visibilityLoadFailed:'failed'};
+  const sandbox={module:{exports:{}},Behavior(value){behavior=value;},require(name){
+    if (name.endsWith('/appToast')) return sandbox.wx;
+    if (name === './editorNavigation') return { revealScoringEditor() {} };
+    if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
+    if(name.endsWith('scoringExtension'))return extension;if(name.endsWith('orgSession'))return {beginRequest:()=>({}),isRequestCurrent:()=>true,invalidateRequests(){}};if(name.endsWith('adminUtils'))return {emptyRuleForm:()=>({})};return {};},wx:{showModal(value){notices.push(value);},showToast(){}}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../miniprogram/subpackages/scoring/pages/admin/modules/activityBehavior.js'),'utf8'),sandbox);
   const page={data:{activityForm:{name:'A',visibility:{mode:'specified',assignmentIds:['a'],conditionGroups:[{natureIds:['n'],departmentIds:[],identityCategoryIds:[],workGroupIds:[]}]}},loadingMap:{}},...behavior.methods,setData(values){for(const [key,value]of Object.entries(values)){const parts=key.split('.');let target=this.data;for(const part of parts.slice(0,-1))target=target[part];target[parts[parts.length-1]]=value;}},loadActivityVisibilityDictionaries(){},setLoading(){throw new Error('保存应在请求前阻止');}};
   return {page,notices,methods:behavior.methods};
 }
+test('活动人员读取被拒绝或异常时提醒并保留原选择，切换草稿后丢弃迟到异常', async () => {
+  for (const mode of ['rejected', 'exception', 'stale']) {
+    const { page, notices } = fixture();
+    page.data.activityList = [{ id: 'activity', visibility: { mode: 'specified', assignmentIds: ['seat'] } }];
+    page.callCloud = async () => {
+      if (mode === 'rejected') return { status: 'forbidden' };
+      if (mode === 'stale') page._activityDraftRevision++;
+      throw new Error('fixture');
+    };
+    await page.editActivity({ currentTarget: { dataset: { index: 0 } } });
+    assert.equal(page.data.activityForm.visibility.assignmentIds[0], 'seat');
+    assert.deepEqual(notices.map(item => item.content), mode === 'stale' ? [] : ['failed']);
+  }
+});
 test('指定工作角色确认保留条件组，条件选择保留指定岗位',()=>{
   const {page}=fixture();page.confirmActivityVisibility({detail:{items:[{assignmentId:'b'}]}});
   assert.equal(page.data.activityForm.visibility.conditionGroups[0].natureIds[0],'n');
@@ -44,8 +62,8 @@ test('所有工作角色保存发送合法空集合，切换时仍保留原条�
   assert.equal(JSON.stringify(payload.visibility),JSON.stringify({mode:'all',assignmentIds:[],conditionGroups:[]}));
   assert.equal(draft.assignmentIds.length,1);assert.equal(draft.conditionGroups.length,1);assert.equal(reset,true);assert.equal(loaded,true);
 });
-test('选点未结束时保存不发送请求',async()=>{
-  const {page}=fixture();page.data.activityLocating=true;page.callCloud=()=>{throw new Error('不得提交');};await page.saveActivity();
+test('加载评分对象时保存不发送请求',async()=>{
+  const {page}=fixture();page.data.activitySourceLoading=true;page.callCloud=()=>{throw new Error('不得提交');};await page.saveActivity();
 });
 test('相同新建ID换草稿后，旧人员候选成功和失败均不影响新草稿',async()=>{
   for(const failure of [false,true]){

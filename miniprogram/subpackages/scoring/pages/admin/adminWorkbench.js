@@ -7,7 +7,12 @@ Component({
   properties: { subApp: { type: String, value: 'scoring' } },
   lifetimes: {
     attached() { this.workbenchLoad({ subApp: this.data.subApp }); this._workbenchShowing = true; this.workbenchShow(); },
-    detached() { this._workbenchShowing = false; this.workbenchUnload(); this.triggerEvent('dialogchange', { visible: false, keyboardHeight: 0 }); }
+    detached() {
+      this._workbenchShowing = false;
+      this.workbenchUnload();
+      this.triggerEvent('dialogchange', { visible: false, keyboardHeight: 0 });
+      this.triggerEvent('directorybusychange', { text: '' });
+    }
   },
   pageLifetimes: {
     show() { if (!this._workbenchShowing) { this._workbenchShowing = true; this.workbenchShow(); } },
@@ -15,6 +20,9 @@ Component({
     resize() { this.applyNavigationBarMetrics(); }
   },
   observers: {
+    'directoryBusy': function (busy) {
+      this.triggerEvent('directorybusychange', { text: busy ? this.data.directoryCopy.saving : '' });
+    },
     'ruleScorerPicker,ruleObjectPicker,activitySourcePicker,activityVisibilityPicker,adminCandidatePickerVisible,directoryPickerVisible,dragActive,showTemplateCsvDialog,hrProfileExportVisible,hrTemplateSwitchVisible,hrTemplateSwitchBlockVisible,crossOrgMigrationVisible,showHrPersonDetail,hrPermanentDeletionVisible,profileRejectVisible,personCorrectionVisible,showCsvMappingDialog,showHrImportPreview,showValidationErrors,auditTemplateStepEditorVisible,auditStarterConditionEditorVisible,auditSubmissionDetailVisible,auditMultiPickerVisible,auditPersonnelPickerVisible,auditIdentityPickerVisible,showDesignationPicker,orgFormVisible,scorerTargetPopupVisible,recordDetailPopupVisible,contextSwitchGuardVisible,identityActionConfirmVisible,adminDeleteConfirmVisible,showAuthCodeDialog,showAuthRecoveryDialog,authMemberConfirmVisible,stampGrantVisible,dictionaryUsageDialog.visible,dialogKeyboardHeight': function () {
       const data = this.data;
       const visible = Boolean(data.ruleScorerPicker || data.ruleObjectPicker || data.activitySourcePicker || data.activityVisibilityPicker || data.adminCandidatePickerVisible || data.directoryPickerVisible || data.dragActive || data.showTemplateCsvDialog || data.hrProfileExportVisible

@@ -1,4 +1,6 @@
-const { callFunction, formatAuditTime, showShortToast, recordMessageRender } = require('../../../../utils/api');
+const appToast = require('../../../../utils/appToast');
+const { callFunction, formatAuditTime, getErrorText, showShortToast, recordMessageRender } = require('../../../../utils/api');
+const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const eventBus = require('../../../../utils/eventBus');
 const { describeMessage, messageCategory } = require('../../../../utils/messageFactsView');
 const messageFactsCopy = require('../../../../locales/zh-CN/messageFacts');
@@ -528,7 +530,7 @@ Page({
     const card = source.find(function(c) { return c.key === key; });
     if (!card) return;
     if (card.disabled) {
-      wx.showToast({ title: card.disabledReason || copy.messages.retryLater, icon: 'none' });
+      appToast.showToast({ title: card.disabledReason || copy.messages.retryLater, icon: 'none' });
       return;
     }
     if (card.action === 'scan') {
@@ -583,7 +585,7 @@ Page({
       return;
     }
     const looksExternal = /^https?:\/\//i.test(raw);
-    wx.showModal({
+    appToast.showModal({
       title: copy.scanResultTitle,
       content: looksExternal ? copy.scanExternalHint + '\n' + raw : raw,
       confirmText: copy.scanCopyAction,
@@ -823,7 +825,7 @@ Page({
     const id = e.currentTarget.dataset.id;
     const item = (this.data.todos || []).find(function(row) { return row.id === id; });
     if (!item) return;
-    if (item.canOpen === false) { wx.showToast({ title: messageFactsCopy.todoDetailUnavailable, icon: 'none' }); return; }
+    if (item.canOpen === false) { appToast.showToast({ title: messageFactsCopy.todoDetailUnavailable, icon: 'none' }); return; }
     const switchKind = this.messageSwitchKind(item);
     if (switchKind === 'organization') {
       this.openMessageSwitchDialog(item, 'todo');
@@ -841,7 +843,7 @@ Page({
     const id = e.currentTarget.dataset.id;
     const current = (this.data.notifications || []).find(function(item) { return item.id === id; });
     if (!current) return;
-    if (current.canOpen === false) { wx.showToast({ title: messageFactsCopy.notificationDetailUnavailable, icon: 'none' }); return; }
+    if (current.canOpen === false) { appToast.showToast({ title: messageFactsCopy.notificationDetailUnavailable, icon: 'none' }); return; }
     const switchKind = this.messageSwitchKind(current);
     if (switchKind === 'organization') {
       this.openMessageSwitchDialog(current, 'notification');
@@ -947,7 +949,7 @@ Page({
       if (!launched) notificationReceipt.clear(pending.item.id);
     } catch (error) {
       const denied = error && (error.status === 'org_access_denied' || error.status === 'not_found');
-      wx.showToast({ title: denied ? copy.messages.selectOrganization : copy.messages.switchFailed, icon: 'none' });
+      appToast.showToast({ title: denied ? copy.messages.selectOrganization : copy.messages.switchFailed, icon: 'none' });
       this._pendingMessageNavigation = null;
       this.setData({
         showMessageSwitchDialog: false,
@@ -1021,8 +1023,12 @@ Page({
     const id = e.currentTarget.dataset.id;
     if (!id) return;
     const previous = this.data.notifications;
-    this._messageRevision = (this._messageRevision || 0) + 1;
     const deleted = previous.find(function(item) { return item.id === id; });
+    if (!deleted) return;
+    const previousCount = this.data.notificationCount;
+    const revision = this._messageRevision = (this._messageRevision || 0) + 1;
+    const request = orgSession.beginRequest(this, 'deleteNotification');
+    const current = () => this._isPageVisible !== false && this._messageRevision === revision && orgSession.isRequestCurrent(this, request);
     const notifications = previous.filter(function(item) { return item.id !== id; });
     this.setData({
       notifications: notifications,
@@ -1033,12 +1039,19 @@ Page({
         name: 'deleteNotification',
         data: { id: id, organizationId: deleted && deleted.organizationId }
       });
-      if (result.status !== 'success') throw new Error(result.message || copy.messages.deleteFailed);
-      await this.loadMessageOverview(true);
+      if (!current()) return;
+      if (result.status !== 'success') throw result;
     } catch (err) {
-      this.setData({ notifications: previous });
+      if (!current()) return;
+      this.setData({ notifications: previous, notificationCount: previousCount });
+      const content = getErrorText(err, err.status ? copy.messages.deleteFailed : undefined);
+      if (content && err.status !== 'org_context_required') {
+        appToast.showModal({ title: content === feedback.writeResultUnknown ? feedback.unknownTitle : feedback.incompleteTitle, content, showCancel: false });
+      }
       this.loadMessageOverview();
+      return;
     }
+    await this.loadMessageOverview(true);
   },
 
   async markAllNotificationsRead() {

@@ -26,13 +26,13 @@ function getLabel(item, index, labelText) {
   if (name && (minS !== undefined && minS !== '' || maxS !== undefined && maxS !== '')) {
     return name
       + (text.rangeOpen || '')
-      + (minS || '?')
+      + (minS === undefined || minS === '' || minS === null ? '?' : minS)
       + (text.rangeSeparator || '-')
-      + (maxS || '?')
+      + (maxS === undefined || maxS === '' || maxS === null ? '?' : maxS)
       + (text.rangeClose || '');
   }
   if (name) return name;
-  return (text.fallbackPrefix || '') + (index + 1);
+  return (text.fallbackLabel || '').replace('{index}', '' + (index + 1));
 }
 
 module.exports = {

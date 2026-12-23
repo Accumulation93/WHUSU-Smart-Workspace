@@ -23,4 +23,3 @@
     <view class="calendar-actions"><button class="ui-motion-button secondary-btn" disabled="{{busy}}" bindtap="back" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.cancel}}</button><button class="ui-motion-button primary-btn" disabled="{{busy || saved}}" bindtap="save" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.save}}</button></view>
   </view>
 </view>
-<app-toast loading="{{busy}}" loading-text="{{copy.saving}}" />

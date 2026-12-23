@@ -1,92 +1,173 @@
 'use strict';
 
-/*
- * 统一状态提示标准件：渲染失败的实例不得被注销。
- *
- * 历史问题：某个页面的 app-toast 实例一旦渲染异常，控制器会把它从实例栈里摘掉，
- * 于是这次提示回退成微信原生弹框，之后该页面的提示也全部是原生的——
- * 表现为“HR 信息保存后的已更新还是微信原生件”。
- * 这里锁住修复后的行为：逐个尝试、成功后正常承接、失败不销毁实例。
- */
+// 使用真实控制器和组件。调用微信自带的反馈接口即记录失败，组件未挂载也不例外。
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+const { execFileSync } = require('node:child_process');
+const controller = path.resolve(__dirname, '../miniprogram/utils/appToast.js');
+const componentFile = path.resolve(__dirname, '../miniprogram/components/app-toast/app-toast.js');
+const nativeCalls = [];
+let currentPage;
+const wx = { hideKeyboard(options) { if (options.complete) options.complete(); } };
+for (const method of ['showToast', 'showLoading', 'hideToast', 'hideLoading', 'showModal', 'showActionSheet']) {
+  wx[method] = () => nativeCalls.push(method);
+}
+const original = { ...wx };
+const moduleState = { exports: {} };
+const errors = [];
+vm.runInNewContext(fs.readFileSync(controller, 'utf8'), {
+  module: moduleState, require: createRequire(controller), getCurrentPages: () => currentPage ? [currentPage] : [],
+  wx, setTimeout, clearTimeout, console: { error(value) { errors.push(value); } }
+}, { filename: controller });
+const appToast = moduleState.exports;
+appToast.installAppToast();
+assert.deepEqual(wx, original);
+let component;
+vm.runInNewContext(fs.readFileSync(componentFile, 'utf8'), {
+  Component(value) { component = value; },
+  require(name) { return name.endsWith('/appToast') ? appToast : createRequire(componentFile)(name); }
+}, { filename: componentFile });
 
-const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
-
-const root = path.resolve(__dirname, '..');
-const moduleFile = path.join(root, 'miniprogram/utils/appToast.js');
-
-function loadAppToast() {
-  const nativeCalls = [];
-  const sandbox = {
-    console,
-    module: { exports: {} },
-    setTimeout,
-    clearTimeout,
-    wx: {
-      showToast: (options) => nativeCalls.push(options),
-      showLoading: (options) => nativeCalls.push(options),
-      hideToast: () => {},
-      hideLoading: () => {}
+function mount() {
+  const host = {
+    properties: { loading: false, loadingText: '正在保存' },
+    data: { ...component.data },
+    ...component.methods,
+    setData(patch) { Object.assign(this.data, patch); },
+    tap(action, index, id = this.data.dialog.id) {
+      this.respond({ currentTarget: { dataset: { id: String(id), action, index } } });
+    },
+    loading(value) {
+      this.properties.loading = value;
+      component.observers['loading, loadingText'].call(this);
     }
   };
-  vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(moduleFile, 'utf8'), sandbox, { filename: moduleFile });
-  return { appToast: sandbox.module.exports, wx: sandbox.wx, nativeCalls };
+  component.lifetimes.attached.call(host);
+  return host;
 }
 
-const { appToast, wx, nativeCalls } = loadAppToast();
-appToast.installAppToast();
+async function main() {
+  const early = appToast.showModal({ title: '启动消息', showCancel: false });
+  currentPage = {};
+  const onLoad = appToast.showModal({ content: '加载消息', showCancel: false });
+  const host = mount();
+  const embedded = mount();
+  embedded.loading(true);
+  assert.equal(embedded.data.visible, false, '重复组件不能遮挡原页的确认');
+  assert.equal(embedded.data.dialog, null);
+  component.lifetimes.detached.call(embedded);
+  assert.equal(host.data.dialog.title, '启动消息');
+  const firstId = host.data.dialog.id;
+  host.tap('confirm');
+  assert.equal((await early).confirm, true);
+  host.tap('confirm', null, firstId);
+  assert.equal(host.data.dialog.content, '加载消息', '旧按钮不能关闭下一条消息');
+  host.tap('confirm');
+  await onLoad;
+  await appToast.showLoading({ title: '读取中', mask: true });
+  assert.equal(host.data.state, 'loading');
+  const long = '保留换行\n' + '字段'.repeat(600);
+  await appToast.showToast({ title: long, icon: 'none', image: '/test.png' });
+  const id = host.data.dialog.id;
+  await appToast.showToast({ title: long, icon: 'none' });
+  host.loading(true);
+  appToast.hideLoading();
+  appToast.hideToast();
+  assert.equal(host.data.visible, false);
+  assert.equal(host.data.dialog.id, id);
+  assert.equal(host.data.dialog.content, long);
+  host.tap('cancel');
+  assert.equal(host.data.dialog.id, id, '无取消按钮时不能伪造取消');
+  host.tap('confirm');
+  assert.equal(host.data.dialog, null, '相同消息只显示一次');
+  assert.equal(host.data.state, 'loading', '声明式加载仍然有效');
+  await appToast.showToast({ title: '保存成功', icon: 'success' });
+  assert.equal(host.data.state, 'success');
+  appToast.hideLoading();
+  assert.equal(host.data.state, 'success');
+  appToast.hideToast();
+  assert.equal(host.data.state, 'loading');
+  host.loading(false);
+  assert.equal(host.data.visible, false);
 
-const rendered = [];
-const broken = { render() { throw new Error('render failed'); } };
-const good = { render(payload) { rendered.push(payload); } };
-appToast.registerInstance(broken);
-appToast.registerInstance(good);
+  const events = [];
+  appToast.showModal({
+    title: '确认', success: result => events.push(result.confirm), fail: () => events.push('fail'),
+    complete: result => events.push(result.cancel)
+  });
+  const duplicate = appToast.showModal({ title: '确认' });
+  assert.equal((await duplicate).confirm, false);
+  host.tap('cancel');
+  await Promise.resolve();
+  assert.deepEqual(events, [false, true]);
+  const edit = appToast.showModal({ editable: true, placeholderText: '请填写事由' });
+  host.edit({ currentTarget: { dataset: { id: host.data.dialog.id } }, detail: { value: '保留完整事由' } });
+  host.tap('confirm');
+  assert.equal((await edit).content, '保留完整事由');
+  const selection = appToast.showActionSheet({ itemList: ['第一项', '第二项'] });
+  host.tap('choose', 2);
+  assert.ok(host.data.dialog);
+  host.tap('choose', '1');
+  assert.equal((await selection).tapIndex, 1);
+  const cancelled = appToast.showActionSheet({ itemList: ['选择'] });
+  host.tap('cancel');
+  await assert.rejects(cancelled, error => /cancel/.test(error.errMsg));
+  appToast.showActionSheet({ itemList: ['选择'], success: () => events.push('wrong'),
+    fail: () => events.push('fail'), complete: () => events.push('complete') });
+  host.tap('cancel');
+  await Promise.resolve();
+  assert.deepEqual(events.slice(2), ['fail', 'complete']);
 
-wx.showToast({ title: '已更新', icon: 'success' });
-assert.strictEqual(rendered.length, 1, '有可用实例时必须由自绘标准件承接提示');
-assert.strictEqual(rendered[0].text, '已更新');
-assert.strictEqual(rendered[0].state, 'success');
-assert.deepStrictEqual(nativeCalls, [], '标准件承接时不得回退微信原生提示');
+  let closeKeyboard;
+  wx.hideKeyboard = options => { closeKeyboard = options.complete; };
+  const stale = appToast.showModal({ title: '旧页面' });
+  const staleQueue = appToast.showModal({ title: '旧页面排队' });
+  const staleSelection = appToast.showActionSheet({ itemList: ['旧页面导出'] });
+  assert.equal(host.data.dialog, null, '先等待键盘收起');
+  component.pageLifetimes.hide.call(host);
+  assert.equal((await stale).cancel, true);
+  assert.equal((await staleQueue).cancel, true);
+  await assert.rejects(staleSelection, error => /cancel/.test(error.errMsg));
+  assert.equal((await appToast.showModal({ title: '迟到' })).cancel, true);
+  currentPage = {};
+  const redirected = appToast.showModal({ title: '重定向' });
+  currentPage = {};
+  appToast.showLoading('正在读取');
+  appToast.hideLoading();
+  const next = mount();
+  closeKeyboard();
+  assert.equal((await redirected).cancel, true);
+  assert.equal(next.data.dialog, null);
+  assert.equal(next.data.visible, false);
+  wx.hideKeyboard = original.hideKeyboard;
+  const savedRender = next.render;
+  next.render = () => { throw new Error('render'); };
+  const retry = appToast.showModal({ title: '重试' });
+  next.render = savedRender;
+  await new Promise(resolve => setTimeout(resolve, 130));
+  assert.equal(next.data.dialog.title, '重试');
+  next.tap('confirm');
+  assert.equal((await retry).confirm, true);
+  assert.equal(errors.length, 1);
+  const prior = appToast.showModal({ title: '已离开的弹窗' });
+  const priorId = next.data.dialog.id;
+  const standby = mount();
+  component.lifetimes.detached.call(next);
+  assert.equal((await prior).confirm, false, '卸载原组件时旧的确认必须作废');
+  const replacement = appToast.showModal({ title: '当前弹窗' });
+  next.tap('confirm', null, priorId);
+  assert.equal(standby.data.dialog.title, '当前弹窗');
+  standby.tap('cancel');
+  assert.equal((await replacement).cancel, true);
+  component.lifetimes.detached.call(standby);
+  component.lifetimes.detached.call(host);
+  assert.deepEqual(nativeCalls, []);
+  console.log('消息与确认组件检查通过，覆盖排队、取消、键盘、长文本、重复点击、加载冲突、离页与渲染重试。');
+  execFileSync(process.execPath, [path.join(__dirname, 'app-feedback-audit.js')], { stdio: 'inherit' });
+}
 
-// 渲染失败的实例仍在栈里（旧实现会在这里被摘掉），继续可用
-wx.showToast({ title: '第二次', icon: 'none' });
-assert.strictEqual(rendered.length, 2, '渲染失败不得注销实例，后续提示仍走标准件');
-assert.deepStrictEqual(nativeCalls, []);
-
-// 只有坏实例时才回退原生实现，且不抛异常
-const onlyBroken = loadAppToast();
-onlyBroken.appToast.installAppToast();
-onlyBroken.appToast.registerInstance({ render() { throw new Error('boom'); } });
-onlyBroken.wx.showToast({ title: '回退提示', icon: 'none' });
-assert.strictEqual(onlyBroken.nativeCalls.length, 1, '没有可用实例时必须回退微信原生提示');
-
-console.log('统一状态提示标准件回归通过：渲染失败不注销实例、无实例才回退原生。');
-
-const early = loadAppToast(); early.appToast.installAppToast();
-early.wx.showLoading({ title: '正在检查导入内容' });
-assert.equal(early.nativeCalls.length, 0, '组件未挂载也不能出现原生加载框');
-const pending = []; const instance = { render(value) { pending.push(value); } };
-early.appToast.registerInstance(instance);
-assert.equal(pending[0].state, 'loading');
-early.wx.hideLoading(); assert.equal(pending.at(-1).text, '');
-early.appToast.unregisterInstance(instance);
-early.wx.showLoading({ title: '正在读取' }); early.wx.hideLoading();
-early.appToast.registerInstance(instance);
-assert.equal(pending.at(-1).text, '', '已结束的挂载前加载不能重新显示');
-early.appToast.unregisterInstance(instance);
-
-let component;
-vm.runInNewContext(fs.readFileSync(path.join(root, 'miniprogram/components/app-toast/app-toast.js'), 'utf8'), {
-  Component(value) { component = value; }, require() { return early.appToast; }
-});
-const host = { properties: { loading: true, loadingText: '正在处理所选问题' }, data: {}, setData(value) { Object.assign(this.data, value); }, ...component.methods };
-host.render(null); assert.equal(host.data.visible, true); assert.equal(host.data.state, 'loading');
-host.render({ text: '', state: 'info' }); assert.equal(host.data.visible, true, '命令式hide不能提前结束声明式任务');
-host.properties.loading = false; component.observers['loading, loadingText'].call(host); assert.equal(host.data.visible, false);
-host.properties.loading = true; component.pageLifetimes.hide.call(host); assert.equal(host.data.visible, false);
-host.properties.loading = false; component.pageLifetimes.show.call(host); assert.equal(host.data.visible, false);
-component.lifetimes.detached.call(host);
-console.log('加载挂载前排队、结束取消、声明式状态与离页恢复检查通过');
+const watchdog = setTimeout(() => { throw new Error('消息回调未结束'); }, 10000);
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => clearTimeout(watchdog));

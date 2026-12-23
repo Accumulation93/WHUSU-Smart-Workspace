@@ -1,6 +1,6 @@
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
-const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
+const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 
 Page({
   behaviors: [dialogKeyboardBehavior],

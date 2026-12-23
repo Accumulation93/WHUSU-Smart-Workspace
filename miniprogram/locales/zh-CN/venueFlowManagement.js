@@ -21,8 +21,8 @@ module.exports = Object.freeze({
   occurrenceEnd: '单次活动结束',
   intervalValue: '间隔数量',
   intervalUnit: '间隔单位',
-  intervalDay: '天',
-  intervalWeek: '周',
+  intervalDay: '按天计算',
+  intervalWeek: '按周计算',
   intervalInvalid: '间隔数量须为 1 至 366 的整数，重复次数须为 1 至 1000 的整数。',
   unavailableReference: '原选项已失效，请重新选择',
   incomplete: '操作未完成，请刷新查看结果'

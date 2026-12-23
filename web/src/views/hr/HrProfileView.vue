@@ -20,7 +20,7 @@
         <span v-if="profileStatus.statusText && !loadNotice" class="chip chip-sky">{{ profileStatus.statusText }}</span>
         <span v-if="profileStatus.completenessText && !loadNotice" class="chip chip-sky">{{ profileStatus.completenessText }}</span>
         <p v-if="profileData?.auditStatus === 'pending' && !loadNotice" class="muted">{{ homeCopy.profilePending }}</p>
-        <p v-if="profileData?.rejectionReason" class="notice-line">{{ homeCopy.rejectionReasonPrefix }}{{ profileData.rejectionReason }}</p>
+        <p v-if="profileData?.rejectionReason" class="notice-line"><strong>{{ homeCopy.rejectionReasonLabel }}</strong> {{ profileData.rejectionReason }}</p>
       </template>
       <div v-if="fields.length" class="profile-fields">
         <div v-for="field in fields" :key="field.key" class="list-row" :class="{ 'profile-field-wide': !['name', 'studentId'].includes(field.key) }">

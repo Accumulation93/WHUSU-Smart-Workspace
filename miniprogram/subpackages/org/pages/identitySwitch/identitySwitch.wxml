@@ -1,4 +1,5 @@
 <ui-navbar title="{{navigationTitle}}" />
+<wxs module="fmt" src="../../../../utils/copyFormat.wxs"></wxs>
 <view class="page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" tone="{{heroTone}}" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{localeCopy.copy_c3e7d7fee4}}"></workspace-hero>
 
@@ -90,7 +91,7 @@
           hover-stay-time="160"
           hover-stop-propagation="{{true}}"
           aria-role="button"
-          aria-label="{{localeCopy.copy_ac7b734021}}{{item.name}}"
+          aria-label="{{fmt.one(item.current ? localeCopy.currentRole : localeCopy.switchRole, item.name)}}"
         >
           <view class="identity-item-icon"><ui-icon name="user" tone="primary" sizeRole="row-leading" ariaLabel="{{localeCopy.copy_5ccdea4fbf}}" /></view>
           <view class="identity-item-copy">
@@ -122,7 +123,7 @@
           hover-stay-time="160"
           hover-stop-propagation="{{true}}"
           aria-role="button"
-          aria-label="{{localeCopy.copy_ac7b734021}}{{item.name}}"
+          aria-label="{{fmt.one(item.current ? localeCopy.currentAdmin : localeCopy.switchAdmin, item.name)}}"
         >
           <view class="identity-item-icon"><ui-icon name="shield" tone="primary" sizeRole="row-leading" ariaLabel="{{localeCopy.copy_3704f9b212}}" /></view>
           <view class="identity-item-copy">

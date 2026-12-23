@@ -5,6 +5,7 @@ const relations = require('../../locales/zh-CN/identityNatureRelations');
 const model = require('./personnelPickerModel');
 
 Component({
+  behaviors: [require('../../utils/dialogFocus').dialogFocusBehavior],
   options: {
     multipleSlots: true,
     styleIsolation: 'apply-shared'

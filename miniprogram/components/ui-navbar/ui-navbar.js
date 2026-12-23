@@ -2,6 +2,7 @@
 
 const { getNavigationBarMetrics } = require('../../utils/navigationBarMetrics');
 const copy = require('../../locales/zh-CN/uiNavbar');
+const draftLeave = require('../../utils/draftLeave');
 
 // 顶栏标题一律带“ - WHUSU智慧工作台”后缀。语言系统里的页面标题本来就带后缀，
 // 这里只做兜底补齐，保证任何页面都不会只显示一个短标题。
@@ -187,6 +188,7 @@ Component({
 
     onBackTap() {
       if (!this.data.showBack) return;
+      if (draftLeave.intercept()) return;
       if (this.data.interceptBack) {
         this.triggerEvent('back');
         return;

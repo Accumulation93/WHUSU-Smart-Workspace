@@ -195,4 +195,6 @@ if (findings.length) {
 }
 
 if (process.argv.includes('--strict') && findings.length) process.exitCode = 1;
+// 缺失引用会直接产生空按钮或空标题，不跟随历史标点和未使用键的清理进度。
+if (findings.some(item => item.rule.startsWith('R9-'))) process.exitCode = 1;
 if (process.argv.includes('--json')) console.log(JSON.stringify({ findings, uncertainHashKeys: Array.from(references.uncertain) }));

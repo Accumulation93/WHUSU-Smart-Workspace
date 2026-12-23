@@ -20,11 +20,9 @@ module.exports = Object.freeze({
   copy_78e3986a7f: '请选择评分人类别',
   copy_7aed7111ba: '被评分人规则已存在',
   copy_7ca6a5ec8a: '默认评分人类别已生成',
-  copy_7ef5d3f1ee: '没有可生成的评分人类别',
   copy_9662ceba48: '生成失败，请重试',
   copy_aee0e7df2d: '请补齐评分人类别的条件和评分模板',
   copy_b9e48da987: '请先添加被评分人规则',
-  copy_ba359df757: '请输入大于 0 的评分模板权重',
   copy_bb6f1ef281: '正在生成默认评分人类别',
   copy_d2758f01a6: '评分人类别已保存',
   copy_f6ace868f2: '请补齐评分人类别的条件和评分模板'

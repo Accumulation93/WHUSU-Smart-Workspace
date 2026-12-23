@@ -1,4 +1,5 @@
 'use strict';
+const appToast = require('../../utils/appToast');
 const copy=require('../../locales/zh-CN/calendar');
 const relations=require('../../locales/zh-CN/identityNatureRelations');
 const directory=require('../../utils/contactDirectoryView');
@@ -50,7 +51,7 @@ Component({
       const {index,key,id}=e.currentTarget.dataset,source=this.properties.value[Number(index)];if(this.properties.disabled||!source)return;
       const values=source[key]||[],next=values.includes(id)?values.filter(value=>value!==id):values.concat(id);
       const invalid=key==='natureIds'?(this.properties.metadata.identities||[]).filter(item=>(source.identityCategoryIds||[]).includes(item.id)&&!(item.natureIds||[]).some(nature=>next.includes(nature))):[];
-      if(invalid.length){const result=await wx.showModal({title:relations.incompatibleSelectionTitle,content:[relations.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),confirmText:relations.clearIncompatibleSelection,cancelText:copy.cancel});if(!result.confirm||this.properties.value[Number(index)]!==source)return;}
+      if(invalid.length){const result=await appToast.showModal({title:relations.incompatibleSelectionTitle,content:[relations.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),confirmText:relations.clearIncompatibleSelection,cancelText:copy.cancel});if(!result.confirm||this.properties.value[Number(index)]!==source)return;}
       this.patch(Number(index),clause=>{clause[key]=next;if(key==='natureIds'){delete clause.sameNature;clause.identityCategoryIds=(clause.identityCategoryIds||[]).filter(value=>!invalid.some(item=>item.id===value));}});
     },
     same:function(e){const {index,key,same}=e.currentTarget.dataset;this.patch(Number(index),clause=>{clause[same]=Boolean(e.detail.value);clause[key]=[];});},

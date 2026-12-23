@@ -157,8 +157,27 @@ require.cache[navigationPath] = {
   exports: { navigateToTrustedRoute() {} }
 };
 
+require('../miniprogram/utils/appToast').showToast = global.wx.showToast;
 require(path.join(root, 'miniprogram', 'subpackages', 'workspace', 'pages', 'home', 'home.js'));
 assert(pageDefinition, '评分工作台页面应完成注册');
+
+const homeConfig = require('../miniprogram/subpackages/workspace/pages/home/home.json');
+assert.ok(homeConfig.usingComponents['admin-workbench'], '管理组件仍须注册');
+assert.equal(homeConfig.componentPlaceholder['admin-workbench'], 'view', '首页首次打开不应同步加载整个管理组件');
+const managementPage = createPage();
+managementPage.data.activeTab = 'management';
+let reached = 0;
+for (const component of [null, {}, { workbenchReachBottom() { reached += 1; } }]) {
+  managementPage.selectComponent = selector => {
+    assert.equal(selector, '#management-workbench');
+    return component;
+  };
+  managementPage.onReachBottom();
+}
+assert.equal(reached, 1, '只有真实管理组件就绪后才能处理触底');
+managementPage.data.activeTab = 'scoring';
+managementPage.onReachBottom();
+assert.equal(reached, 1, '评分页触底不得传给管理组件');
 
 function createPage() {
   const page = Object.assign({}, pageDefinition, {

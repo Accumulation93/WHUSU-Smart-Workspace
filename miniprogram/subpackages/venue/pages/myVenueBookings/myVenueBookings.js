@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings');
 const venueDetailCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/components/venueBookingDetail/venueBookingDetail');
 const { callFunction, createResultError, getErrorText, showShortToast } = require('../../../../utils/api');
@@ -193,7 +194,7 @@ Page({
       return;
     }
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_10bd4c9a19, content: localeCopy.copy_589d645596,
       success: async (r) => {
         if (!r.confirm) return;
@@ -229,7 +230,7 @@ Page({
       return;
     }
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.confirmEndTitle,
       content: localeCopy.confirmEndContent,
       success: async function(result) {

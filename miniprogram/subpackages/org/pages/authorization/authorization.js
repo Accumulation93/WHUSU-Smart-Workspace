@@ -1,4 +1,5 @@
 'use strict';
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const ui = require('../../../../locales/zh-CN/authorization');
 const editor = require('../../utils/authorizationEditor');
 const presentation = require('../../utils/authorizationPresentation');
@@ -130,7 +131,7 @@ Page({
     if (!this.data.selecting) return;
     const id = event.currentTarget.dataset.id;
     const visible = this.data.showRules ? this.data.cards : this.data.allocations;
-    if (!visible.some(item => item.id === id && item.canEdit !== false)) return;
+    if (!visible.some(item => item.id === id && item.canEdit !== false)) return showActionIssue('changed');
     const selected = Object.assign({}, this.data.selectedRules);
     if (selected[id]) delete selected[id]; else selected[id] = true;
     this.applySelection(selected);
@@ -200,7 +201,8 @@ Page({
   },
   openInspection: async function(event) {
     const role = event.currentTarget.dataset.role;
-    if (!this.data.canInspectOthers || !['user', 'admin'].includes(role) || this.data.candidateLoading) return;
+    if (this.data.candidateLoading || !['user', 'admin'].includes(role)) return;
+    if (!this.data.canInspectOthers) return showActionIssue('forbidden');
     const request = orgSession.beginRequest(this, 'authorizationInspectionCandidates');
     this.setData({ candidateLoading: true, notice: '' });
     try {

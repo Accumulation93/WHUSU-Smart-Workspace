@@ -1,1 +1,1 @@
-@import '../../package-resources/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss';
+@import '../../../main/styles/package-resources/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss';

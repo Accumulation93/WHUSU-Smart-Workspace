@@ -274,19 +274,6 @@ function syncLocaleMirror(write) {
 function syncAll(write) {
   MANIFEST.forEach(function (entry) { syncModule(entry.source, write); });
   syncLocaleMirror(write);
-  const appPath = path.join(ROOT, 'miniprogram/app.json');
-  const app = JSON.parse(fs.readFileSync(appPath, 'utf8'));
-  const locationDescription = require('../shared/locales/zh-CN/scoringExtension').location.permissionDescription;
-  if (typeof locationDescription !== 'string' || !locationDescription.trim() || [...locationDescription].length > 30) {
-    throw new Error('微信定位权限说明必须为 1 至 30 个字符');
-  }
-  if (write) {
-    app.permission = Object.assign({}, app.permission, { 'scope.userLocation': { desc: locationDescription } });
-    app.requiredPrivateInfos = [...new Set([...(app.requiredPrivateInfos || []), 'getLocation', 'chooseLocation'])];
-    fs.writeFileSync(appPath, JSON.stringify(app, null, 2) + '\n');
-  } else if (app.permission?.['scope.userLocation']?.desc !== locationDescription || !['getLocation', 'chooseLocation'].every(name => (app.requiredPrivateInfos || []).includes(name))) {
-    throw new Error('定位权限声明未与共享语言库同步');
-  }
   require('./miniprogram-package-resources').sync(ROOT, write);
   return MANIFEST.length;
 }

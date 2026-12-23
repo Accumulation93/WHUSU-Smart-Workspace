@@ -1,5 +1,66 @@
+/* 完整消息、长标题、选择列表共用可滚动正文，操作区独立保留。 */
+.app-feedback-overlay.ui-overlay {
+  z-index: 2700 !important;
+}
+
+.app-feedback-shell.popup-card {
+  background: linear-gradient(145deg, rgba(255,255,255,.99), rgba(239,246,255,.98));
+  border: 1px solid var(--ui-line-blue);
+  box-shadow: 0 14px 36px rgba(37,99,235,.14), inset 0 1px 0 rgba(255,255,255,.92);
+}
+
+.app-feedback-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-field-gap);
+}
+
+.app-feedback-title,
+.app-feedback-content {
+  color: var(--ui-text-body);
+  font-size: var(--ui-dialog-body-size);
+  line-height: var(--ui-leading-relaxed);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.app-feedback-title {
+  color: var(--ui-text);
+  font-size: var(--ui-dialog-title-size);
+  font-weight: 700;
+  line-height: var(--ui-leading-heading);
+}
+
+.app-feedback-input {
+  display: block;
+  width: 100%;
+  min-height: var(--ui-field-control-height);
+  padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
+  line-height: var(--ui-leading-control);
+  border: 1px solid var(--ui-line-blue);
+  border-radius: var(--ui-field-radius);
+  background: rgba(255,255,255,.96);
+  box-sizing: border-box;
+}
+
+.app-feedback-actions {
+  display: flex;
+  gap: var(--ui-action-gap);
+}
+
+.app-feedback-action,
+.app-feedback-item {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /*
- * 统一状态提示（替代微信自带 showToast / showLoading）。
+ * 加载与成功仍为短状态提示。
  *
  * 视觉对齐微信原生：纯黑半透明圆角块、状态图标在上、白色正文在下、整体居中。
  * 与原生唯一的差别是正文不再受字数限制——原生为了塞进固定方框只留极短一行，

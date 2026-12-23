@@ -14,7 +14,7 @@
         </view>
         <view class="ve-error-detail">
           <text class="ve-error-reason">{{err.errorReason}}</text>
-          <text class="ve-error-value" wx:if="{{err.errorValue}}">{{valuePrefix}}{{err.errorValue}}</text>
+          <text class="ve-error-value" wx:if="{{err.errorValue}}">{{valuePrefix}}　{{err.errorValue}}</text>
         </view>
       </view>
     </view>

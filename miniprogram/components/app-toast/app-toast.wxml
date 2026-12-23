@@ -1,4 +1,23 @@
-<viewport-portal wx:if="{{visible}}">
+<viewport-portal wx:if="{{dialog}}">
+  <view class="app-feedback-overlay ui-overlay">
+    <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
+    <view class="app-feedback-shell popup-card ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid-actions" catchtap="noop">
+      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y id="kb-feedback" scroll-top="{{dialogFieldScroll.feedback}}" class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+        <view class="app-feedback-stack ui-dialog-scroll-content">
+          <view wx:if="{{dialog.title}}" class="app-feedback-title">{{dialog.title}}</view>
+          <view wx:if="{{!dialog.editable && dialog.content}}" class="app-feedback-content" aria-role="alert">{{dialog.content}}</view>
+          <input wx:if="{{dialog.editable}}" id="feedback-input" class="field-input app-feedback-input" type="text" value="{{dialog.content}}" placeholder="{{dialog.placeholder}}" maxlength="-1" data-id="{{dialog.id}}" bindinput="edit" data-kb="feedback" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" adjust-position="{{false}}" cursor-spacing="20" />
+          <button wx:for="{{dialog.items}}" wx:key="index" class="app-feedback-item secondary-btn ui-motion-button" data-action="choose" data-id="{{dialog.id}}" data-index="{{index}}" catchtap="respond" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
+        </view>
+      </scroll-view>
+      <view class="app-feedback-actions ui-dialog-footer">
+        <button wx:if="{{dialog.cancel}}" class="app-feedback-action secondary-btn ui-motion-button" data-action="cancel" data-id="{{dialog.id}}" catchtap="respond" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{dialog.cancelText}}</button>
+        <button wx:if="{{!dialog.items}}" class="app-feedback-action {{dialog.danger ? 'danger-btn' : 'primary-btn'}} ui-motion-button" data-action="confirm" data-id="{{dialog.id}}" catchtap="respond" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{dialog.confirmText}}</button>
+      </view>
+    </view>
+  </view>
+</viewport-portal>
+<viewport-portal wx:if="{{visible && !dialog}}">
   <view class="app-toast-overlay {{blocking ? 'is-blocking' : ''}}">
     <view class="app-toast-blocker" wx:if="{{blocking}}" catchtouchmove="noop"></view>
     <view
@@ -8,7 +27,7 @@
     >
       <app-loading wx:if="{{state === 'loading'}}" toast="{{true}}" text="{{text}}" />
       <view wx:else class="app-toast-leading">
-        <ui-icon name="{{iconName}}" tone="white" size-role="toast-leading" />
+        <ui-icon name="toast-check" tone="white" size-role="toast-leading" />
       </view>
       <view wx:if="{{state !== 'loading'}}" class="app-toast-text">{{text}}</view>
     </view>

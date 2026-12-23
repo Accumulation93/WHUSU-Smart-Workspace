@@ -20,7 +20,7 @@
               <text class="history-status {{item._statusClass}}">{{item._statusLabel}}</text>
             </view>
             <view class="history-item-meta">{{item.venueName}}<text wx:if="{{item.venueLocation}}"> · {{item.venueLocation}}</text></view>
-            <view class="history-item-meta">{{localeCopy.copy_7d935d1225}}{{item.applicantName}}</view>
+            <view class="history-item-meta" wx:if="{{item.applicantName}}"><text class="flow-detail-label">{{localeCopy.copy_7d935d1225}}</text>{{item.applicantName}}</view>
             <view class="history-assignment-chip" wx:if="{{item.creatorSubmissionText}}">{{item.creatorSubmissionText}}</view>
             <view class="history-item-meta">{{item.timeRangeText}}</view>
             <view class="history-item-entry">{{localeCopy.copy_100eaafa28}} <text class="history-item-arrow">›</text></view>

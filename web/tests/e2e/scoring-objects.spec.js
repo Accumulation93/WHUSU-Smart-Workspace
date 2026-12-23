@@ -4,6 +4,7 @@ import scoreCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scor
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import personnelCopy from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import { sessionPayload } from './fixtures.js';
+import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 
 const activities = [{id:'people',name:'人员活动',isCurrent:true,targetKind:'person'}, {id:'objects',name:'场地评价',targetKind:'object'}];
 async function mock(page) {
@@ -39,23 +40,33 @@ test('活动切换只改变浏览活动，对象入口携带活动编号', async
   expect(calls.filter(call=>call.name==='getScoreFormData').at(-1).body.activityId).toBe('objects');
 });
 
-test('定位拒绝保留分数且不提交，成功定位随评分提交', async ({page}) => {
+test('旧活动不读取位置，拒绝时保留答案，重新提交不携带坐标', async ({page}, testInfo) => {
   const calls = await mock(page);
   await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'geolocation', {get(){ window.locationAttempt++; return undefined; }});
     window.locationAttempt = 0;
-    Object.defineProperty(navigator, 'geolocation', {value:{getCurrentPosition(success, fail){ if(window.locationAttempt++ === 0) fail({code:1}); else success({coords:{latitude:30,longitude:114,accuracy:8},timestamp:Date.now()}); }}});
   });
+  await page.route('**/api/submitScoreRecord', async route => {
+    calls.push({name:'submitScoreRecord',body:route.request().postDataJSON()});
+    await route.fulfill({json:{status:'scoring_location_required'}});
+  }, {times:1});
   await page.goto('/web/scoring/fill/object-1?activityId=objects');
   await page.locator('.score-input').fill('8');
   await page.getByRole('button',{name:scoreCopy.copy_4d39b37cc5,exact:true}).click();
-  await expect(page.getByText(extension.location.permissionDenied,{exact:true})).toBeVisible();
+  await expect(page.getByText(feedback.writeRejected,{exact:true})).toBeVisible();
+  await expect(page.getByText(extension.location.submitHelp)).toHaveCount(0);
+  await page.screenshot({path:testInfo.outputPath('score-without-location.png'),fullPage:true});
   await expect(page.locator('.score-input')).toHaveValue('8');
-  expect(calls.filter(call=>call.name==='submitScoreRecord')).toHaveLength(0);
+  expect(calls.filter(call=>call.name==='submitScoreRecord')).toHaveLength(1);
+  expect(await page.evaluate(()=>window.locationAttempt)).toBe(0);
   await page.getByRole('button',{name:scoreCopy.copy_4d39b37cc5,exact:true}).click();
-  await expect.poll(()=>calls.filter(call=>call.name==='submitScoreRecord').length).toBe(1);
-  const submitted = calls.find(call=>call.name==='submitScoreRecord').body;
+  await expect(page).toHaveURL(/scoring\/tasks/);
+  const attempts = calls.filter(call=>call.name==='submitScoreRecord');
+  expect(attempts).toHaveLength(2);
+  for (const {body} of attempts) expect(body).not.toHaveProperty('location');
+  expect(await page.evaluate(()=>window.locationAttempt)).toBe(0);
+  const submitted = attempts[1].body;
   expect(submitted.activityId).toBe('objects');
-  expect(submitted.location).toMatchObject({latitude:30,longitude:114,accuracy:8});
   expect(submitted.answers).toEqual([{questionIndex:1,score:8,isUnknown:false}]);
 });
 

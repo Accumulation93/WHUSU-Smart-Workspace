@@ -19,7 +19,6 @@ module.exports = Object.freeze({
   copy_aa4f0ed6cd: common.brandName,
   copy_bff094c480: "状态筛选",
   copy_c64e979552: "发起申请",
-  copy_e52119b17e: '请稍后重试',
   copy_f6afc42806: '草稿',
   copy_fb0dc97a1d: "我的申请",
   currentWorkContext: '当前工作角色',

@@ -78,10 +78,10 @@
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid">
       <view class="ui-dialog-header"><view class="ui-dialog-title">{{organizationPicker ? batchText.recipients : text.share}}</view></view>
-      <scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y scroll-into-view="{{shareScrollTarget}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{true}}">
+      <scroll-view id="kb-copy" scroll-top="{{dialogFieldScroll.copy}}" class="ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y scroll-into-view="{{shareScrollTarget}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{true}}">
         <view class="ui-dialog-scroll-content">
           <view wx:if="{{organizationPicker}}" class="copy-stack">
-            <view id="copy-organization-search" class="ui-list-filter-search"><ui-icon name="search" tone="muted" size-role="row-leading" /><input class="ui-list-filter-input" value="{{organizationQuery}}" disabled="{{busy || loading}}" bindinput="searchOrganizations" placeholder="{{batchText.searchOrganizations}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
+            <view id="copy-organization-search" class="ui-list-filter-search"><ui-icon name="search" tone="muted" size-role="row-leading" /><input id="field-copy-0" data-kb="copy" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="ui-list-filter-input" value="{{organizationQuery}}" disabled="{{busy || loading}}" bindinput="searchOrganizations" placeholder="{{batchText.searchOrganizations}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
             <view class="copy-toolbar"><button class="{{allOrganizationsSelected ? 'secondary-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy || loading || !visibleOrganizations.length}}" data-clear="{{allOrganizationsSelected}}" bindtap="selectOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{allOrganizationsSelected ? batchText.clearVisible : batchText.selectVisible}}</button><button class="secondary-btn ui-motion-button" disabled="{{busy || loading || !organizationDraftCount}}" bindtap="clearOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.clearSelection}}</button></view>
             <view class="copy-muted">{{organizationDraftText}}</view>
             <view wx:if="{{organizationQuery}}" class="copy-muted">{{batchText.visibleSelectionHelp}}</view>
@@ -112,7 +112,7 @@
       </scroll-view>
       <view class="ui-dialog-footer">
         <block wx:if="{{organizationPicker}}"><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="cancelOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="primary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="confirmOrganizations" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{personnelPickerText.confirm}}</button></block>
-        <block wx:else><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="cancelShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="primary-btn ui-motion-button" loading="{{busy}}" disabled="{{busy || loading || !targetCount || shareUnknown}}" bindtap="share" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{batchText.confirmShare}}</button></block>
+        <block wx:else><button class="secondary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="cancelShare" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="primary-btn ui-motion-button" disabled="{{busy || loading || !targetCount || shareUnknown}}" bindtap="share" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{busy}}" />{{batchText.confirmShare}}</button></block>
       </view>
     </view>
   </view>
@@ -135,7 +135,7 @@
           <view wx:if="{{confirmationDanger}}" class="ui-dialog-summary">{{batchText.revokeNotice}}</view>
         </view>
       </scroll-view>
-      <view class="ui-dialog-footer"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancelConfirmation" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="{{confirmationDanger ? 'danger-btn' : 'primary-btn'}} ui-motion-button" loading="{{busy}}" disabled="{{busy}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{confirmationText}}</button></view>
+      <view class="ui-dialog-footer"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancelConfirmation" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="{{confirmationDanger ? 'danger-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{busy}}" />{{confirmationText}}</button></view>
     </view>
   </view>
 </viewport-portal>

@@ -53,6 +53,16 @@
   },
   "compileType": "miniprogram",
   "srcMiniprogramRoot": "miniprogram/",
+  "watchOptions": {
+    "ignore": [
+      "tmp/**",
+      "server/node_modules/**",
+      "web/node_modules/**",
+      "web/dist/**",
+      "web/dist-root/**",
+      "web/test-results*/**"
+    ]
+  },
   "packOptions": {
     "ignore": [
       {
@@ -573,10 +583,6 @@
       },
       {
         "type": "file",
-        "value": "locales/zh-CN/personnelPicker.js"
-      },
-      {
-        "type": "file",
         "value": "locales/zh-CN/scoringExtension.js"
       },
       {
@@ -853,10 +859,6 @@
       },
       {
         "type": "file",
-        "value": "subpackages/scoring/pages/admin/modules/activityLocationSetup.js"
-      },
-      {
-        "type": "file",
         "value": "subpackages/scoring/pages/admin/modules/adminCandidateView.js"
       },
       {
@@ -953,6 +955,10 @@
       },
       {
         "type": "file",
+        "value": "utils/actionFeedback.js"
+      },
+      {
+        "type": "file",
         "value": "utils/auditConditionView.js"
       },
       {
@@ -982,10 +988,6 @@
       {
         "type": "file",
         "value": "utils/deletedPersonLabel.js"
-      },
-      {
-        "type": "file",
-        "value": "utils/dialogKeyboard.js"
       },
       {
         "type": "file",
@@ -1034,10 +1036,6 @@
       {
         "type": "file",
         "value": "utils/personLinks.js"
-      },
-      {
-        "type": "file",
-        "value": "utils/scoringLocation.js"
       },
       {
         "type": "file",

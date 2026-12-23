@@ -5,8 +5,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 const filename = path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior.js');
 const checked = [];
+const issues = [];
 const sandbox = { module: { exports: {} }, Behavior: value => value,
   require(name) {
+    if (name.endsWith('/actionFeedback')) return reason => issues.push(reason);
+    if (name.endsWith('/appToast')) return sandbox.wx;
+    if (name.endsWith('/personnelViewModel')) return require(path.resolve(path.dirname(filename), name));
     if (name === './adminUtils' || name === '../../../package-resources/subpackages/scoring/pages/admin/modules/adminUtils') {
       return { validateProfileField(field) { checked.push(field.id); return ''; } };
     }
@@ -33,10 +37,15 @@ async function run() {
   assert.deepEqual(checked, ['phone']);
   methods.onDetailProfileFieldInput.call(host, { currentTarget: { dataset: { field: 'private' } }, detail: { value: 'changed' } });
   assert.equal(host.data.detailHrValues.private, 'hidden');
+  assert.deepEqual(issues.splice(0), ['forbidden']);
+  host.data.canManageHrPeople = false;
+  methods.onDetailProfileFieldInput.call(host, { currentTarget: { dataset: { field: 'phone' } }, detail: { value: '456' } });
+  assert.equal(host.data['detailHrValues.phone'], '456');
   saved = null;
   host.data.detailCanManagePeople = false;
   await methods.saveHrPersonDetail.call(host);
   assert.equal(saved, null);
+  assert.deepEqual(issues, ['forbidden']);
   console.log('人事逐字段授权：仅发送获授列、无需姓名学号、只校验可写列、只读输入拒绝和撤权拒绝通过。');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

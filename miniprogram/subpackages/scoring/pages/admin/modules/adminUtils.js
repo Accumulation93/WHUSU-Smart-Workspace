@@ -1,3 +1,4 @@
+const appToast = require('../../../../../utils/appToast');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils');
 const { format: localeFormat } = require('../../../../../locales/runtime');
@@ -290,7 +291,7 @@ function emptyIdentityForm() {
 
 function emptyActivityForm() {
   return {
-    targetKind:'person', objects:[], visibility:{mode:'all',assignmentIds:[]}, locationPolicy:{enabled:false,latitude:null,longitude:null,radiusMeters:200},
+    targetKind:'person', objects:[], visibility:{mode:'all',assignmentIds:[]},
     id: '',
     name: '',
     description: '',
@@ -802,7 +803,7 @@ function buildResultFilterOptions(values = []) {
 }
 
 function showShortToast(title, icon = 'none') {
-  wx.showToast({
+  appToast.showToast({
     title,
     icon
   });

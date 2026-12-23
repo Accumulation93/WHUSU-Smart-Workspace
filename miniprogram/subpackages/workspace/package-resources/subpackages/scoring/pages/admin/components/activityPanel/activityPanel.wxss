@@ -99,8 +99,6 @@
 }
 .visibility-group .selection-option-card-selected { border-color: #2563eb; background: linear-gradient(135deg,rgba(219,234,254,0.96),rgba(191,219,254,0.9)); color: #2563eb; }
 .visibility-assignments { padding-top: 20rpx; border-top: 1px solid rgba(147,197,253,0.48); }
-.location-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16rpx; margin: 16rpx 0; }
-.location-actions .ui-motion-button { flex: 1 1 140px; margin: 0; }
 .visibility-editor .card-actions { display: flex; justify-content: flex-end; gap: 12rpx; margin-top: 16rpx; }
 .visibility-editor .secondary-btn { display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.5; }
 @media (min-width: 520px) {
@@ -109,6 +107,5 @@
   .visibility-group .selection-options-grid { gap: 8px; margin-top: 6px; }
   .visibility-group .selection-option-card { min-height: 36px; padding: 8px 12px; }
   .visibility-assignments { padding-top: 12px; }
-  .location-actions { gap: 10px; margin: 10px 0; }
   .visibility-editor .card-actions { gap: 8px; margin-top: 10px; }
 }

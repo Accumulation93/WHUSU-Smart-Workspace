@@ -122,6 +122,19 @@ test('未登录直接访问门户会进入登录页且不谎称登录过期', as
   await expect(page.getByText(copy.login.relogin)).toHaveCount(0);
 });
 
+test('rejected password login stays on the form without an expired session warning', async ({ page }) => {
+  await mockApi(page, { authenticated: false });
+  await page.goto(WEB_BASE + '/login?reason=expired');
+  await page.getByLabel(copy.login.studentId).fill(STORED_STUDENT_ID);
+  await page.getByLabel(copy.login.passphrase).fill('invalid-fixture');
+  await page.getByRole('button', { name: copy.login.loginAction }).click();
+  await expect(page.getByText(copy.login.loginInvalid, { exact: true })).toBeVisible();
+  await expect(page.getByText(copy.login.relogin)).toHaveCount(0);
+  await page.getByLabel(copy.login.passphrase).fill(STORED_PASSPHRASE);
+  await page.getByRole('button', { name: copy.login.loginAction }).click();
+  await expect(page).toHaveURL(new RegExp(WEB_BASE + '/portal$'));
+});
+
 test('口令登录后进入门户并展示当前工作角色', async ({ page }) => {
   const api = await mockApi(page, { authenticated: false });
   await login(page);

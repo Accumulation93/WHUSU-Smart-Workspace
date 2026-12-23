@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const signingCopy = require('../../package-resources/locales/zh-CN/auditSigning');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/pendingApprovals/pendingApprovals');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
@@ -127,6 +128,10 @@ Page({
         const current = this.data.activeWorkContext || {};
         let pending = (res.pending || []).map(function(item) {
           const row = workContextView.normalizePendingItem(item, current);
+          const action = { pass: localeCopy.copy_8e2f75159e, sign: localeCopy.copy_49cbf30d6b,
+            estamp: localeCopy.copy_7e6630535d, either: signingCopy.either }[row.actionType] || localeCopy.copy_a63d02480e;
+          row.stepSummary = localeCopy.stepSummary(row.sortOrder, action, row.round);
+          row.organizationLabel = row.requiredOrganizationName ? localeCopy.organizationLabel(row.requiredOrganizationName) : '';
           row.eligibleContextTexts = row.eligibleContextLabels.map(localeCopy.canProcessWithRole);
           return row;
         });
@@ -162,7 +167,7 @@ Page({
   },
 
   showWorkContextGuide(message) {
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.workContextRequiredTitle,
       content: message || localeCopy.workContextRequiredDescription,
       confirmText: localeCopy.switchWorkContext,

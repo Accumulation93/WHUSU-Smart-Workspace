@@ -10,7 +10,7 @@ Component({
   lifetimes:{attached:function(){this.initialize();this.resume();},detached:function(){this.dispose();}},
   pageLifetimes:{show:function(){if(!this._visible)this.resume();},hide:function(){this.suspend();}},
   observers:{
-    'busy':function(){this.triggerEvent('statechange',{locked:Boolean(this.data.busy)});},
+    'busy':function(){this.triggerEvent('statechange',{locked:Boolean(this.data.busy),busy:Boolean(this.data.busy)});},
     'confirmation':function(){this.triggerEvent('dialogchange',{visible:Boolean(this.data.confirmation)});}
   },
   data:{copy,common,navTopPx:0,navigationTitle:copy.systemCalendar+' - '+common.brandName,busy:false,notice:'',subscription:null,confirmation:false,action:'create'},

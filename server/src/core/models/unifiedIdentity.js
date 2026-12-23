@@ -2647,14 +2647,14 @@ async function ensureAccountForActiveMember(personId, orgId, connection) {
   });
 }
 
-async function getPassphraseStatus(accountId) {
-  const [rows] = await pool.query(
-    `SELECT 1 FROM account_recovery_credentials
-      WHERE account_id = ? AND method = 'passphrase' AND status = 'active'
-      LIMIT 1`,
+async function getPassphraseStatus(accountId, connection) {
+  // 保存时连已撤销的记录一起锁定，避免确认初设期间被其他操作重新启用。
+  const [rows] = await (connection || pool).query(
+    `SELECT status FROM account_recovery_credentials
+      WHERE account_id = ? AND method = 'passphrase'${connection ? ' FOR UPDATE' : ''}`,
     [safeString(accountId)]
   );
-  return rows.length > 0;
+  return rows.some(row => row.status === 'active');
 }
 
 async function revokeRecoveryCredential(accountId, method, connection) {

@@ -1,4 +1,5 @@
 <page-meta page-style="{{(showUserDesigPopup || managementDialogVisible ? 'overflow: hidden;' : '') + ' --kb-height: ' + managementKeyboardHeight + 'px; --ui-navbar-height: ' + navTopPx + 'px;'}}"></page-meta>
+<wxs module="fmt" src="../../../../utils/copyFormat.wxs"></wxs>
 <ui-navbar title="{{navigationTitle}}" />
 <view class="page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{copy.appName}}" page-name="{{heroSubtitle || copy.defaultPageName}}" tone="{{heroTone || 'blue'}}"></workspace-hero>
@@ -15,7 +16,7 @@
     </view>
   </view>
 
-  <admin-workbench id="management-workbench" wx:if="{{hasUser && !isAdminRole && canManageSubApp && activeTab === 'management'}}" sub-app="{{managementSubApp}}" binddialogchange="onManagementDialogChange" />
+  <admin-workbench id="management-workbench" wx:if="{{hasUser && !isAdminRole && canManageSubApp && activeTab === 'management'}}" sub-app="{{managementSubApp}}" binddialogchange="onManagementDialogChange" binddirectorybusychange="onManagementBusyChange" />
 
   <view class="card activity-card" wx:if="{{managementSubApp === 'scoring' && activeTab !== 'management'}}">
     <scoring-activity-select activities="{{scoringActivities}}" value="{{currentActivity.id || ''}}" disabled="{{scoringActivitiesLoading || showUserDesigPopup || publicationMeritPending}}" bindchange="onScoringActivityChange" />
@@ -107,7 +108,7 @@
     <view class="card results-panel-card" wx:if="{{hasPublication && publicationMemberCount}}">
       <view class="info-head">
         <view class="section-title">{{copy.scoringResults}}</view>
-        <view class="results-count-chip">{{publicationTargetKind === 'object' ? publicationCountText : copy.totalPrefix + ' ' + publicationMemberCount + ' ' + copy.personSuffix}}</view>
+        <view class="results-count-chip">{{publicationTargetKind === 'object' ? publicationCountText : fmt.one(copy.totalPeople, publicationMemberCount)}}</view>
       </view>
       <view class="stats-bar">
         <view class="stat-item">
@@ -128,7 +129,7 @@
         <scroll-view class="ui-list-filter-scroll" scroll-x enhanced show-scrollbar="{{false}}">
           <view class="ui-list-filter-track">
             <view class="ui-list-filter-chip {{resultFilterGrade === item.grade ? 'is-active' : ''}} ui-motion-chip" role="button" aria-pressed="{{resultFilterGrade === item.grade}}" wx:for="{{gradeDistribution}}" wx:key="grade" bindtap="onResultFilterGrade" data-value="{{item.grade}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              <text>{{item.grade}} · {{publicationTargetKind === 'object' ? item.objectCountText : item.count + copy.personSuffix}}</text>
+              <text>{{item.grade}} · {{publicationTargetKind === 'object' ? item.objectCountText : fmt.one(copy.peopleCount, item.count)}}</text>
             </view>
           </view>
         </scroll-view>
@@ -189,7 +190,7 @@
               <view class="result-group-mode-chip {{group.displayMode === 'grade' ? 'result-group-mode-grade' : 'result-group-mode-score'}}">{{group.displayMode === 'grade' ? copy.grade : copy.score}}</view>
             </view>
             <view class="result-group-head-right">
-              <view class="result-group-count">{{publicationTargetKind === 'object' ? group.objectCountText : group.memberCount + copy.personSuffix}}</view>
+              <view class="result-group-count">{{publicationTargetKind === 'object' ? group.objectCountText : fmt.one(copy.peopleCount, group.memberCount)}}</view>
               <text class="result-group-arrow">{{expandedResultGroupClauseId === group.clauseId ? '▲' : '▼'}}</text>
             </view>
           </view>
@@ -270,7 +271,7 @@
       <view class="section-control-card section-control-card--stacked">
         <view class="info-head">
           <view class="section-title section-title-icon"><ui-icon name="star" tone="primary" size="26" ariaLabel="{{copy.merit}}" /><text>{{meritTargetKind === 'object' ? scoringExtension.objectAwardList : copy.meritList}}</text></view>
-          <view class="results-count-chip">{{copy.totalPrefix}} {{meritRuleGroups.length}} {{copy.groupSuffix}}</view>
+          <view class="results-count-chip">{{fmt.one(copy.totalGroups, meritRuleGroups.length)}}</view>
         </view>
         <view class="stats-bar">
           <view class="stat-item">
@@ -326,7 +327,7 @@
         <view class="status-title">{{hrProfile.statusText}}</view>
         <view class="status-desc" wx:if="{{hrProfile.completenessText}}">{{hrProfile.completenessText}}</view>
         <view class="status-desc" wx:if="{{hrProfile.auditStatus === 'pending'}}">{{copy.profilePending}}</view>
-        <view class="status-desc" wx:if="{{hrProfile.auditStatus === 'rejected' && hrProfile.rejectionReason}}">{{copy.rejectionReasonPrefix}}{{hrProfile.rejectionReason}}</view>
+        <view class="status-desc" wx:if="{{hrProfile.auditStatus === 'rejected' && hrProfile.rejectionReason}}"><text class="flow-detail-label">{{copy.rejectionReasonLabel}}</text>{{hrProfile.rejectionReason}}</view>
       </view>
 
       <view class="field-grid">
@@ -517,7 +518,7 @@
           </view>
 
           <view class="profile-session-panel">
-            <view class="profile-session-head"><view><view class="profile-credential-title">{{accountSecurity.sessionMode ? copy.loginSessions : copy.loginDevices}}</view><view class="profile-credential-note">{{accountSecurity.sessionMode ? copy.loginSessionsDescription : copy.loginDevicesDescription}}</view></view><view class="profile-session-count">{{accountSecurity.devices.length}} {{accountSecurity.sessionMode ? copy.sessionSuffix : copy.deviceSuffix}}</view></view>
+            <view class="profile-session-head"><view><view class="profile-credential-title">{{accountSecurity.sessionMode ? copy.loginSessions : copy.loginDevices}}</view><view class="profile-credential-note">{{accountSecurity.sessionMode ? copy.loginSessionsDescription : copy.loginDevicesDescription}}</view></view><view class="profile-session-count">{{fmt.one(accountSecurity.sessionMode ? copy.sessionCount : copy.deviceCount, accountSecurity.devices.length)}}</view></view>
             <view class="profile-session-list">
               <view class="profile-session-row" wx:for="{{accountSecurity.devices}}" wx:key="_rowKey">
                 <view class="profile-session-copy">
@@ -604,5 +605,4 @@
   </scoring-object-picker>
 </view>
 
-<!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
-<app-toast />
+<app-toast loading="{{!!managementLoadingText}}" loading-text="{{managementLoadingText}}" />

@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const { callFunction, formatAuditTime, showShortToast, recordMessageRender } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
 const messageScope = require('../../../../utils/messageScope');
@@ -399,7 +400,7 @@ Page({
   async onTodoTap(e) {
     const item = this.findItem('todo', e.currentTarget.dataset.id);
     if (!item) return;
-    if (item.canOpen === false) { wx.showToast({ title: messageFactsCopy.todoDetailUnavailable, icon: 'none' }); return; }
+    if (item.canOpen === false) { appToast.showToast({ title: messageFactsCopy.todoDetailUnavailable, icon: 'none' }); return; }
     const switchKind = this.contextSwitchKind(item);
     if (switchKind === 'organization') {
       this.openSwitchDialog(item, 'todo');
@@ -448,7 +449,7 @@ Page({
   async onNotificationTap(e) {
     const item = this.findItem('notification', e.currentTarget.dataset.id);
     if (!item) return;
-    if (item.canOpen === false) { wx.showToast({ title: messageFactsCopy.notificationDetailUnavailable, icon: 'none' }); return; }
+    if (item.canOpen === false) { appToast.showToast({ title: messageFactsCopy.notificationDetailUnavailable, icon: 'none' }); return; }
     const switchKind = this.contextSwitchKind(item);
     if (switchKind === 'organization') {
       this.openSwitchDialog(item, 'notification');
@@ -580,7 +581,7 @@ Page({
 
   deleteAllNotifications() {
     if (!this.data.notificationTotal) return;
-    wx.showModal({
+    appToast.showModal({
       title: copy.messages.clearTitle,
       content: copy.messages.clearDescription,
       confirmText: copy.messages.clearConfirm,

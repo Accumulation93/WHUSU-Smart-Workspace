@@ -66,8 +66,6 @@ module.exports = Object.freeze({
     loadingHint: '加载提示',
     partialOrganizationLoading: '部分组织的内容暂未加载，请重试',
     todoTitle: '待办事项',
-    totalPrefix: '共',
-    itemSuffix: '条',
     viewAll: '查看全部',
     noTodos: '暂无待处理事项',
     todoType: '待办类型',

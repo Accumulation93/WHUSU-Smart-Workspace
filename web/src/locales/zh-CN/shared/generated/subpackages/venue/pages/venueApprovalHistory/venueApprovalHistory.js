@@ -11,7 +11,7 @@ const sharedModule = Object.freeze({
   copy_5d5af942c5: '已驳回',
   copy_638da8ae60: "武汉大学学生会",
   copy_7c80a228a6: '当前组织与工作角色',
-  copy_7d935d1225: "借用人：",
+  copy_7d935d1225: "借用人",
   copy_8650ae5bf6: "审批历史",
   copy_86accadcca: "暂无审批记录",
   copy_8f73640107: '待审批',
@@ -21,7 +21,6 @@ const sharedModule = Object.freeze({
   copy_ad310c8780: '使用中',
   copy_ce171a2581: '已通过',
   copy_e52119b17e: '审批记录未能加载，请重试',
-  copy_e8d9493a44: "至",
   copy_f3a46d24ad: "当前组织和工作角色下没有匹配的记录。",
   copy_fd4601c1f9: '已取消',
   navigationTitle: "审批历史 - WHUSU智慧工作台"

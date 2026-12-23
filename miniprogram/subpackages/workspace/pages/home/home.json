@@ -2,6 +2,9 @@
   "navigationBarTitleText": "",
   "navigationStyle": "custom",
   "onReachBottomDistance": 120,
+  "componentPlaceholder": {
+    "admin-workbench": "view"
+  },
   "usingComponents": {
     "scoring-activity-select": "/subpackages/workspace/package-resources/components/scoring-activity-select/scoring-activity-select",
     "readonly-person-table": "/subpackages/workspace/package-resources/components/readonly-person-table/readonly-person-table",

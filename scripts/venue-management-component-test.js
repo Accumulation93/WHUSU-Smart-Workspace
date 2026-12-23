@@ -16,12 +16,21 @@ const file = path.resolve(__dirname, '../miniprogram/subpackages/venue/pages/ven
 vm.runInNewContext(fs.readFileSync(file, 'utf8'), { require: () => ({}), Component(value) { component = value; } }, { filename: file });
 let shows = 0, keyboard = 0;
 const events = [];
-const host = { ...page, data: structuredClone(page.data),
+// 小程序视图层接收序列化的数据，不包含生成选项用的函数。
+const host = { ...page, data: JSON.parse(JSON.stringify(page.data)),
   setData(patch) { Object.assign(this.data, patch); },
   preparePermissionsAndLoad() { shows++; }, bindDialogKeyboard() { keyboard++; }, unbindDialogKeyboard() {},
   releaseDialogScrollLock() { for (const key of this.data.dialogLockKeys) this.data[key] = false; },
   triggerEvent(name, detail) { events.push({ name, detail }); }
 };
+const copy = page.data.localeCopy;
+assert.equal(host.data.advanceMinuteOptions.length, 60);
+assert.equal(host.data.advanceMinuteOptions[0], copy.advanceMinuteOption('00'));
+assert.equal(host.data.advanceMinuteOptions[59], copy.advanceMinuteOption('59'));
+assert.equal(host.data.yearlyMonths[0], copy.monthOption(1));
+assert.equal(host.data.yearlyMonths[11], copy.monthOption(12));
+assert.equal(host.data.yearlyDays[0], copy.dayOption(1));
+assert.equal(host.data.yearlyDays[30], copy.dayOption(31));
 component.lifetimes.attached.call(host);
 component.pageLifetimes.show.call(host);
 assert.equal(shows, 1, 'attached 和首次 show 不能重复加载');

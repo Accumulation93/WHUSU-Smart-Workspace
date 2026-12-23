@@ -8,8 +8,9 @@ const source = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/utils/
 function setup(platform = 'windows') {
   const calls = []; let current = true, selection = 0, failShare = false, cancel = false, confirm = true, diskError = null;
   let file = {path:'/tmp/original.pdf',name:'原件.pdf',size:12};
-  const wx = { showModal: options => {calls.push(['modal', options.content]);if(options.success)options.success({confirm});}, getDeviceInfo: () => ({platform}),
-    showActionSheet: options => { calls.push(['menu', options.itemList]); if (cancel) options.fail({errMsg:'cancel'}); else options.success({tapIndex:selection}); },
+  const appToast = { showModal: options => {calls.push(['modal', options.content]);if(options.success)options.success({confirm});},
+    showActionSheet: async options => { calls.push(['menu', options.itemList]); if (cancel) throw {errMsg:'showActionSheet:fail cancel'}; return {tapIndex:selection}; } };
+  const wx = { getDeviceInfo: () => ({platform}),
     chooseMessageFile: options => { calls.push(['chat',options.extension]); options.success({tempFiles:[file]}); },
     chooseImage: options => { calls.push(['image',options.sizeType,options.sourceType]); options.success({tempFiles:[{path:'/tmp/image.png',size:8}]}); },
     openDocument: options => {calls.push(['preview',options.filePath,options.fileType,options.showMenu]);options.success({});},
@@ -26,8 +27,8 @@ function setup(platform = 'windows') {
     copyFile: options => {stored.set(options.destPath,stored.get(options.srcPath)||'original bytes');calls.push(['copy',options.srcPath,options.destPath]);options.success({});}
   });
   const module = {exports:{}};
-  vm.runInNewContext(source,{module,wx,require:name=>name.includes('fileIO')?copy:{getSnapshot:()=>({}),isCurrent:()=>current}});
-  return {api:module.exports,wx,calls,stored,directories,setFile:value=>{file=value;},setConfirm:value=>{confirm=value;},diskError:value=>{diskError=value;},setSelection:value=>{selection=value;},cancel:()=>{cancel=true;},stale:()=>{current=false;},failShare:()=>{failShare=true;}};
+  vm.runInNewContext(source,{module,wx,require:name=>name.endsWith('/appToast')?appToast:name.includes('fileIO')?copy:{getSnapshot:()=>({}),isCurrent:()=>current}});
+  return {api:module.exports,wx,appToast,calls,stored,directories,setFile:value=>{file=value;},setConfirm:value=>{confirm=value;},diskError:value=>{diskError=value;},setSelection:value=>{selection=value;},cancel:()=>{cancel=true;},stale:()=>{current=false;},failShare:()=>{failShare=true;}};
 }
 async function main() {
   const s=setup();const selected=await s.api.inputFile({});assert.equal(selected.value.tempFiles[0].name,'原件.pdf');
@@ -54,7 +55,7 @@ async function main() {
   }
   const capability=setup();capability.wx.canIUse=name=>name!=='saveFileToDisk';
   await capability.api.outputFile({filePath:'/tmp/file.docx'});assert.deepEqual(Array.from(capability.calls[0][1]),[copy.preview,copy.share]);assert(!capability.calls.some(c=>c[0]==='save'));
-  const changed=setup();changed.wx.showActionSheet=options=>{changed.stale();options.success({tapIndex:0});};
+  const changed=setup();changed.appToast.showActionSheet=async()=>{changed.stale();return {tapIndex:0};};
   assert.equal((await changed.api.outputFile({filePath:'/tmp/file.pdf'})).status,'cancelled');assert(!changed.calls.some(c=>c[0]==='preview'));
   const input=setup();assert.equal((await input.api.inputFile({mode:'chat',extension:['docx']})).status,'failed');
   const noApi=setup();delete noApi.wx.saveFileToDisk;delete noApi.wx.openDocument;delete noApi.wx.shareFileMessage;

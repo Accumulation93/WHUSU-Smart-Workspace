@@ -9,14 +9,15 @@ let behavior = null;
 let modalOptions = null;
 let modalConfirm = false;
 global.Behavior = definition => { behavior = definition; return definition; };
-global.wx = {
-  getStorageSync() {},
+global.wx = { getStorageSync() {} };
+const appToast = require('../../miniprogram/utils/appToast');
+Object.assign(appToast, {
   hideLoading() {},
   showModal(options) {
     modalOptions = options;
     options.success({ confirm: modalConfirm, cancel: !modalConfirm });
   }
-};
+});
 require('../../miniprogram/subpackages/scoring/pages/admin/modules/ruleBehavior');
 delete global.Behavior;
 
@@ -59,7 +60,7 @@ const request = { rules: [{ id: 'r1' }, { id: 'r2' }] };
   }, '确认后必须携带当前影响清单的确认标识重新提交');
 
   calls.length = 0;
-  wx.showModal = options => {
+  appToast.showModal = options => {
     require('../../miniprogram/utils/orgSession').invalidateRequests(page);
     options.success({ confirm: true });
   };

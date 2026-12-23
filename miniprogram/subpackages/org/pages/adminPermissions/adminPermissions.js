@@ -1,3 +1,5 @@
+const appToast = require('../../../../utils/appToast');
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/org/pages/adminPermissions/adminPermissions');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const { callFunction, createResultError, getErrorText, showShortToast } = require('../../../../utils/api');
@@ -90,7 +92,7 @@ Page({
       const profile = await adminPermissions.refreshMyPermissions();
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (!adminPermissions.canAccessPermissionSystem(profile)) {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_58460e829b,
           content: localeCopy.copy_e3a7655873,
           showCancel: false,
@@ -159,7 +161,8 @@ Page({
   },
 
   onPermissionChange(e) {
-    if (this.data.readOnly || this.data.saving) return;
+    if (this.data.saving) return;
+    if (this.data.readOnly) return showActionIssue('forbidden');
     const groupIndex = Number(e.currentTarget.dataset.groupIndex);
     const permissionIndex = Number(e.currentTarget.dataset.permissionIndex);
     const groups = cloneGroups(this.data.permissionGroups);
@@ -177,7 +180,8 @@ Page({
   },
 
   onGroupChange(e) {
-    if (this.data.readOnly || this.data.saving) return;
+    if (this.data.saving) return;
+    if (this.data.readOnly) return showActionIssue('forbidden');
     const groupIndex = Number(e.currentTarget.dataset.groupIndex);
     const groups = cloneGroups(this.data.permissionGroups);
     if (!groups[groupIndex]) return;
@@ -190,7 +194,9 @@ Page({
   },
 
   async savePermissions() {
-    if (this.data.saving || this.data.readOnly || !this.data.selectedAdmin) return;
+    if (this.data.saving || this._active === false) return;
+    if (this.data.readOnly) return showActionIssue('forbidden');
+    if (!this.data.selectedAdmin) return showActionIssue('changed');
     const request = orgSession.beginRequest(this, 'permissionSave');
     const permissionMap = {};
     (this.data.permissionGroups || []).forEach(function(group) {

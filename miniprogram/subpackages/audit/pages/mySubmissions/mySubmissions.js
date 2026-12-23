@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/mySubmissions/mySubmissions');
 const { callFunction, getErrorText, showShortToast, formatAuditTime } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
@@ -133,7 +134,7 @@ Page({
 
   goCreate() {
     if (!this.data.hasActiveAssignment) {
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.noAssignmentTitle,
         content: localeCopy.noAssignmentActionDescription,
         confirmText: localeCopy.switchWorkContext,
@@ -149,7 +150,7 @@ Page({
 
   async markAllRead() {
     if (!this.data.hasActiveAssignment) return;
-    wx.showLoading({ title: localeCopy.copy_00a471585c });
+    appToast.showLoading({ title: localeCopy.copy_00a471585c });
     try {
       const res = await callFunction({ name: 'markAllSubmissionsRead', data: {} });
       if (res.status === 'success') {
@@ -161,7 +162,7 @@ Page({
     } catch (e) {
       showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
     } finally {
-      wx.hideLoading();
+      appToast.hideLoading();
     }
   }
 });

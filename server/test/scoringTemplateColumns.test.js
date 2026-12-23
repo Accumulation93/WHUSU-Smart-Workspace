@@ -36,7 +36,7 @@ const oldWx = global.wx;
 // 使用真实 Behavior 方法的宿主上下文，确认导出列回导时不会丢失起始分。
 const source = fs.readFileSync(path.join(base, 'templateBehavior.js'), 'utf8');
 vm.runInNewContext(source, { module: { exports: {} }, Behavior(value) { definition = value; return value; }, wx: { showToast() {} },
-  require(name) { if (name.endsWith('/adminUtils')) return utils; if (name.includes('/locales/') || name === './editorNavigation') return require(path.resolve(base, name)); return {}; }
+  require(name) { if (name.endsWith('/appToast')) return { showToast() {} }; if (name.endsWith('/adminUtils')) return utils; if (name.includes('/locales/') || name === './editorNavigation') return require(path.resolve(base, name)); return {}; }
 });
 definition.methods.confirmTemplateCsvImport.call(page);
 assert.strictEqual(data.templateForm.questions[0].minValue, '1');

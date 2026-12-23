@@ -42,6 +42,7 @@ function createPage(options) {
     setInterval,
     clearInterval,
     require: (name) => {
+      if (name.endsWith('/appToast')) return { showModal: value => calls.modal.push(value), showToast() {} };
       if (name.indexOf('/locales/') >= 0) return localRequire(name);
       if (name.endsWith('/utils/trustedNavigation')) {
         // 用真实的受信路由白名单，但导航动作只记录：真实实现依赖宿主 wx 与页面栈。

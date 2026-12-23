@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/publicationBehavior');
 const { format: localeFormat } = require('../../../../../locales/runtime');
@@ -32,7 +34,7 @@ function natureFields(page, form) {
   });
 }
 function confirmNatureChange(names) {
-  return new Promise(resolve => wx.showModal({ title: natureCopy.legacyScopeChangeTitle,
+  return new Promise(resolve => appToast.showModal({ title: natureCopy.legacyScopeChangeTitle,
     content: natureCopy.legacyScopeChangeHelp(names), success: result => resolve(Boolean(result.confirm)), fail: () => resolve(false) }));
 }
 const meritScopes = [
@@ -59,7 +61,7 @@ function presentRules(rows, merit, natures) {
   }));
 }
 function confirmReplaceRules(rows, merit) {
-  return new Promise(resolve => wx.showModal({
+  return new Promise(resolve => appToast.showModal({
     title: merit ? adminCopy.applySelectedMeritRules : adminCopy.applySelectedViewRules,
     content: [merit ? adminCopy.replaceMeritRuleClausesConfirm : adminCopy.replaceViewRuleClausesConfirm, ...rows.map(row => [row.granteeDepartment, row.granteeIdentity].filter(Boolean).join(' · '))].join('\n'),
     success: result => resolve(Boolean(result.confirm)), fail: () => resolve(false)
@@ -73,6 +75,16 @@ function canPublish(page, action) {
       && (action === 'create' ? page.data.publicationCanCreate === true : (page.data.publicationAccess || {})[action] === true);
   }
   return page.data.isSuperAdmin || (page.data.user && page.data.user.permissions || {})[action === 'delete' ? 'scoring.publications.delete' : 'scoring.publications'] === true;
+}
+
+function requirePublicationWrite(page, action) {
+  if (canPublish(page, action)) return true;
+  if (page._pageVisible !== false && orgSession.isCurrent(page._publicationLoadedSession)
+    && !(page.data.loadingMap || {}).publications) {
+    const changed = page.data.publicationLoadFailed || page._publicationLoadedActivity !== String((page.data.publicationForm || {}).activityId || '');
+    showActionIssue(changed ? 'changed' : 'forbidden');
+  }
+  return false;
 }
 
 function emptyMeritSummaryState() {
@@ -106,7 +118,7 @@ module.exports = Behavior({
       const selected = (this.data.identityList || []).find(item => item.id === original[field]);
       if (selected && !(selected.natureIds || []).some(value => ids.indexOf(value) >= 0)) {
         const session = orgSession.getSnapshot();
-        const confirmed = await new Promise(resolve => wx.showModal({ title: natureCopy.incompatibleSelectionTitle,
+        const confirmed = await new Promise(resolve => appToast.showModal({ title: natureCopy.incompatibleSelectionTitle,
           content: [natureCopy.incompatibleSelectionHelp, selected.name].join('\n'), success: result => resolve(Boolean(result.confirm)), fail: () => resolve(false) }));
         if (!confirmed || !orgSession.isCurrent(session) || this.data[name] !== original) return;
         next[field] = ''; next[label] = '';
@@ -115,9 +127,9 @@ module.exports = Behavior({
     },
     async confirmPublicationNatures(form) {
       const entries = isObject(this) ? [form] : [form].concat(form.clauses || []);
-      if (isObject(this) && (form.clauses || []).some(clause => clause.scopeType === 'specific_objects' && !(clause.objectIds || []).length || clause.scopeType === 'object_groups' && !(clause.groupNames || []).length)) { wx.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
+      if (isObject(this) && (form.clauses || []).some(clause => clause.scopeType === 'specific_objects' && !(clause.objectIds || []).length || clause.scopeType === 'object_groups' && !(clause.groupNames || []).length)) { appToast.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
       if (entries.some(item => !Array.isArray(item.natureIds) || !item.natureIds.length)) {
-        wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return false;
+        appToast.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return false;
       }
       const session = orgSession.getSnapshot();
       for (const entry of entries.filter(item => item.legacyNatureScope)) {
@@ -338,9 +350,9 @@ module.exports = Behavior({
     },
 
     async exportMeritListSummary() {
-      if (!canPublish(this, 'export')) return;
+      if (!requirePublicationWrite(this, 'export')) return;
       const activityId = this.data.publicationForm.activityId;
-      if (!activityId) { wx.showToast({ title: localeCopy.copy_c5ed87fa11, icon: 'none' }); return; }
+      if (!activityId) { appToast.showToast({ title: localeCopy.copy_c5ed87fa11, icon: 'none' }); return; }
       const expected = orgSession.getSnapshot();
       this.setLoading('exportMeritSummary', true);
       try {
@@ -352,15 +364,15 @@ module.exports = Behavior({
         });
         if (!orgSession.isCurrent(expected) || this.data.publicationForm.activityId !== activityId) return;
         if (result.status === 'success' && result.rowCount === 0 && !result.fileContent) {
-          wx.showToast({ title: adminCopy.copy_79b5b44e28, icon: 'none' });
+          appToast.showToast({ title: adminCopy.copy_79b5b44e28, icon: 'none' });
         } else if (result.status === 'success' && result.fileContent) {
           saveAndShareFile(result.fileContent, result.fileName || localeCopy.copy_08f97574f4, result.extension || 'xlsx');
-          wx.showToast({ title: localeFormat(localeCopy.copy_6b2200af27, [result.rowCount || 0]), icon: 'success' });
+          appToast.showToast({ title: localeFormat(localeCopy.copy_6b2200af27, [result.rowCount || 0]), icon: 'success' });
         } else {
-          wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_2b61466286), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_2b61466286), icon: 'none' });
         }
       } catch (e) {
-        if (orgSession.isCurrent(expected)) wx.showToast({ title: getErrorText(e, localeCopy.copy_2b61466286), icon: 'none' });
+        if (orgSession.isCurrent(expected)) appToast.showToast({ title: getErrorText(e, localeCopy.copy_2b61466286), icon: 'none' });
       } finally { this.setLoading('exportMeritSummary', false); }
     },
 
@@ -389,7 +401,7 @@ module.exports = Behavior({
       if (activity && activity.id !== this.data.publicationForm.activityId) {
         const expected = orgSession.getSnapshot();
         if (this._publicationDraftSignature && draftSignature(this) !== this._publicationDraftSignature) {
-          const confirmed = await new Promise(resolve => wx.showModal({ title: extension.switchActivityTitle, content: extension.switchActivityConfirm, confirmText: extension.confirmSwitch, cancelText: extension.cancelSwitch, success: result => resolve(!!result.confirm), fail: () => resolve(false) }));
+          const confirmed = await new Promise(resolve => appToast.showModal({ title: extension.switchActivityTitle, content: extension.switchActivityConfirm, confirmText: extension.confirmSwitch, cancelText: extension.cancelSwitch, success: result => resolve(!!result.confirm), fail: () => resolve(false) }));
           if (!confirmed || !orgSession.isCurrent(expected)) return;
         }
         const activityId = activity.id || '';
@@ -414,21 +426,21 @@ module.exports = Behavior({
     onPublicationToggle(e) { this.setData({ 'publicationForm.isPublished': !!e.detail.value }); },
 
     async savePublication() {
-      if (!canPublish(this, this.data.publicationForm.id ? 'update' : 'create')) return;
+      if (!requirePublicationWrite(this, this.data.publicationForm.id ? 'update' : 'create')) return;
       const form = this.data.publicationForm;
-      if (!form.activityId) { wx.showToast({ title: localeCopy.copy_21368b3e76, icon: 'none' }); return; }
+      if (!form.activityId) { appToast.showToast({ title: localeCopy.copy_21368b3e76, icon: 'none' }); return; }
       const expected = orgSession.getSnapshot();
       this.setLoading('savePublication', true);
       try {
         const result = await this.callCloud('saveResultPublication', { activityId: form.activityId, isPublished: form.isPublished });
         if (result.status === 'success') {
-          wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' });
+          appToast.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' });
           if (orgSession.isCurrent(expected) && this.data.publicationForm.activityId === form.activityId) {
             if (this.data.authorizationEnforced && !form.id) await this.loadPublicationActivityOptions();
             else await this.loadPublicationData(form.activityId);
           }
-        } else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
+        } else { appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
       this.setLoading('savePublication', false);
     },
 
@@ -481,13 +493,14 @@ module.exports = Behavior({
     // ─── View Rule Category CRUD ───,
 
     startNewPubViewRule() {
-      if (!canPublish(this, 'update') || !this.data.publicationForm.id) return;
+      if (!requirePublicationWrite(this, 'update')) return;
+      if (!this.data.publicationForm.id) return showActionIssue('changed');
       this.setData({ pubViewRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'own_results', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a4a6e8793, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseDisplayMode: 'score', clauseGradeBands: [], clauses: [] }) });
       revealScoringEditor(this, '#scoring-view-rule-editor');
     },
 
     editPubViewRule(e) {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const id = e.currentTarget.dataset.id;
       const rule = this.data.pubViewRuleList.find(r => r.id === id);
       if (!rule) return;
@@ -496,26 +509,26 @@ module.exports = Behavior({
     },
 
     async savePubViewRule() {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const f = this.data.pubViewRuleForm;
-      if (!await this.confirmPublicationNatures(f) || this.data.pubViewRuleForm !== f || !canPublish(this, 'update')) return;
-      if (!f.granteeDepartmentId || !f.granteeIdentityId) { wx.showToast({ title: localeCopy.viewerScopeRequired, icon: 'none' }); return; }
-      if (!f.publicationId || f.publicationId !== this.data.publicationForm.id) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
+      if (!await this.confirmPublicationNatures(f) || this.data.pubViewRuleForm !== f || !requirePublicationWrite(this, 'update')) return;
+      if (!f.granteeDepartmentId || !f.granteeIdentityId) { appToast.showToast({ title: localeCopy.viewerScopeRequired, icon: 'none' }); return; }
+      if (!f.publicationId || f.publicationId !== this.data.publicationForm.id) { appToast.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       this.setLoading('savePubViewRule', true);
       try {
         const result = await this.callCloud('savePubViewRule', { id: f.id, natureIds: f.natureIds, publicationId: f.publicationId, granteeDepartmentId: f.granteeDepartmentId, granteeIdentityId: f.granteeIdentityId, clauses: f.clauses.map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, displayMode: c.displayMode || 'score', gradeBands: c.displayMode === 'grade' ? (c.gradeBands || []) : [] })) });
-        if (result.status === 'success') { wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.startNewPubViewRule(); this.loadPublicationData(this.data.publicationForm.activityId); }
-        else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
+        if (result.status === 'success') { appToast.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.startNewPubViewRule(); this.loadPublicationData(this.data.publicationForm.activityId); }
+        else { appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
       this.setLoading('savePubViewRule', false);
     },
 
     async deletePubViewRule(e) {
-      if (!canPublish(this, 'delete')) return;
+      if (!requirePublicationWrite(this, 'delete')) return;
       const ruleId = e.currentTarget.dataset.id;
       if (!ruleId) return;
       const that = this;
-      wx.showModal({ title: localeCopy.copy_7f31eec657, content: localeCopy.copy_1c746ef3fb, success: async (res) => { if (!res.confirm) return; try { const r = await that.callCloud('deletePubViewRule', { ruleId }); if (r.status === 'success') { wx.showToast({ title: localeCopy.copy_5398fec054, icon: 'success' }); that.loadPublicationData(that.data.publicationForm.activityId); } else { wx.showToast({ title: getErrorText(createResultError(r), localeCopy.copy_076bb5d383), icon: 'none' }); } } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_076bb5d383), icon: 'none' }); } } });
+      appToast.showModal({ title: localeCopy.copy_7f31eec657, content: localeCopy.copy_1c746ef3fb, success: async (res) => { if (!res.confirm) return; try { const r = await that.callCloud('deletePubViewRule', { ruleId }); if (r.status === 'success') { appToast.showToast({ title: localeCopy.copy_5398fec054, icon: 'success' }); that.loadPublicationData(that.data.publicationForm.activityId); } else { appToast.showToast({ title: getErrorText(createResultError(r), localeCopy.copy_076bb5d383), icon: 'none' }); } } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_076bb5d383), icon: 'none' }); } } });
     },
 
     // ─── View Rule Clause Editor ───,
@@ -572,7 +585,7 @@ module.exports = Behavior({
 
     addPubViewClause() {
       const f = this.data.pubViewRuleForm;
-      if (!isObject(this) && !(f.clauseNatureIds || []).length) { wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
+      if (!isObject(this) && !(f.clauseNatureIds || []).length) { appToast.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
       if (isObject(this) && !this.validatePublicationObjectClause(f)) return;
       const clause = { ...objectClause(f), natureIds: isObject(this) ? null : f.clauseNatureIds.slice(), legacyNatureScope: f.clauseLegacyNatureScope, scopeType: f.clauseScopeType, scopeLabel: f.clauseScopeLabel, targetIdentityId: f.clauseTargetIdentityId, targetIdentity: f.clauseTargetIdentity, displayMode: f.clauseDisplayMode || 'score', gradeBands: f.clauseDisplayMode === 'grade' ? (f.clauseGradeBands || []).map(gb => ({ ...gb })) : [] };
       const clauses = [...f.clauses];
@@ -595,26 +608,26 @@ module.exports = Behavior({
     onPubViewRuleIdentChange(e) { const ident = this.data.pubViewRuleForm.applicableIdentities[parseInt(e.detail.value, 10)]; if (ident) this.setData({ 'pubViewRuleForm.granteeIdentityId': ident.id, 'pubViewRuleForm.granteeIdentity': ident.name }); },
 
     // ─── View Rule Category List batch ops ───
-    togglePubViewRuleSelection(e) { if (!canPublish(this, 'update') && !canPublish(this, 'delete')) return; const id = e.currentTarget.dataset.id; const map = { ...this.data.pubViewRuleSelectedIds }; map[id] = !map[id]; const allSel = this.data.pubViewRuleListView.every(r => map[r.id]); this.setData({ pubViewRuleSelectedIds: map, pubViewRuleAllSelected: allSel }); },
+    togglePubViewRuleSelection(e) { if (!canPublish(this, 'update') && !requirePublicationWrite(this, 'delete')) return; const id = e.currentTarget.dataset.id; const map = { ...this.data.pubViewRuleSelectedIds }; map[id] = !map[id]; const allSel = this.data.pubViewRuleListView.every(r => map[r.id]); this.setData({ pubViewRuleSelectedIds: map, pubViewRuleAllSelected: allSel }); },
     toggleSelectAllPubViewRules() { const allSel = !this.data.pubViewRuleAllSelected; const map = {}; if (allSel) this.data.pubViewRuleListView.forEach(r => { map[r.id] = true; }); this.setData({ pubViewRuleSelectedIds: map, pubViewRuleAllSelected: allSel }); },
     reverseSelectPubViewRules() { const map = {}; this.data.pubViewRuleListView.forEach(r => { map[r.id] = !this.data.pubViewRuleSelectedIds[r.id]; }); this.setData({ pubViewRuleSelectedIds: map, pubViewRuleAllSelected: this.data.pubViewRuleListView.every(r => map[r.id]) }); },
 
     async batchDeletePubViewRules() {
-      if (!canPublish(this, 'delete')) return;
+      if (!requirePublicationWrite(this, 'delete')) return;
       const ids = Object.keys(this.data.pubViewRuleSelectedIds).filter(id => this.data.pubViewRuleSelectedIds[id]);
-      if (!ids.length) { wx.showToast({ title: localeCopy.copy_fe25ffc934, icon: 'none' }); return; }
+      if (!ids.length) { appToast.showToast({ title: localeCopy.copy_fe25ffc934, icon: 'none' }); return; }
       const that = this;
-      wx.showModal({ title: localeCopy.copy_1338b7f36a, content: localeFormat(localeCopy.copy_80406a7947, [ids.length]), success: async (res) => {
+      appToast.showModal({ title: localeCopy.copy_1338b7f36a, content: localeFormat(localeCopy.copy_80406a7947, [ids.length]), success: async (res) => {
         if (!res.confirm) return;
         try {
           const result = await that.callCloud('batchDeletePubViewRules', { ruleIds: ids });
           if (result.status === 'success') {
-            wx.showToast({ title: localeFormat(localeCopy.copy_813300cf46, [result.count || ids.length]), icon: 'success' });
+            appToast.showToast({ title: localeFormat(localeCopy.copy_813300cf46, [result.count || ids.length]), icon: 'success' });
           } else {
-            wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_076bb5d383), icon: 'none' });
+            appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_076bb5d383), icon: 'none' });
           }
         } catch (error) {
-          wx.showToast({ title: getErrorText(error, localeCopy.copy_076bb5d383), icon: 'none' });
+          appToast.showToast({ title: getErrorText(error, localeCopy.copy_076bb5d383), icon: 'none' });
         }
         await that.loadPublicationData(that.data.publicationForm.activityId);
       } });
@@ -623,13 +636,14 @@ module.exports = Behavior({
     // ─── Merit Rule Category CRUD ───,
 
     startNewPubMeritRule() {
-      if (!canPublish(this, 'update') || !this.data.publicationForm.id) return;
+      if (!requirePublicationWrite(this, 'update')) return;
+      if (!this.data.publicationForm.id) return showActionIssue('changed');
       this.setData({ pubMeritRuleForm: natureFields(this, { id: '', publicationId: this.data.publicationForm.id || '', granteeDepartmentId: '', granteeDepartment: '', granteeIdentityId: '', granteeIdentity: '', isClauseEditorVisible: false, clauseEditingIndex: -1, clauseScopeType: isObject(this) ? 'all_objects' : 'all_people', clauseScopeLabel: isObject(this) ? extension.allObjects : localeCopy.copy_9a2854d17d, clauseObjectIds: [], clauseGroupNames: [], clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseQuotaLimit: 0, clauseRequireExactQuota: false, clauses: [] }) });
       revealScoringEditor(this, '#scoring-merit-rule-editor');
     },
 
     editPubMeritRule(e) {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const id = e.currentTarget.dataset.id;
       const rule = this.data.pubMeritRuleList.find(r => r.id === id);
       if (!rule) return;
@@ -638,26 +652,26 @@ module.exports = Behavior({
     },
 
     async savePubMeritRule() {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const f = this.data.pubMeritRuleForm;
-      if (!await this.confirmPublicationNatures(f) || this.data.pubMeritRuleForm !== f || !canPublish(this, 'update')) return;
-      if (!f.granteeDepartmentId || !f.granteeIdentityId) { wx.showToast({ title: localeCopy.meritDesignatorScopeRequired, icon: 'none' }); return; }
-      if (!f.publicationId || f.publicationId !== this.data.publicationForm.id) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
+      if (!await this.confirmPublicationNatures(f) || this.data.pubMeritRuleForm !== f || !requirePublicationWrite(this, 'update')) return;
+      if (!f.granteeDepartmentId || !f.granteeIdentityId) { appToast.showToast({ title: localeCopy.meritDesignatorScopeRequired, icon: 'none' }); return; }
+      if (!f.publicationId || f.publicationId !== this.data.publicationForm.id) { appToast.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       this.setLoading('savePubMeritRule', true);
       try {
         const result = await this.callCloud('savePubMeritRule', { id: f.id, natureIds: f.natureIds, publicationId: f.publicationId, granteeDepartmentId: f.granteeDepartmentId, granteeIdentityId: f.granteeIdentityId, clauses: f.clauses.map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, quotaLimit: c.quotaLimit, requireExactQuota: c.requireExactQuota })) });
-        if (result.status === 'success') { wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.startNewPubMeritRule(); this.loadPublicationData(this.data.publicationForm.activityId); }
-        else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
+        if (result.status === 'success') { appToast.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.startNewPubMeritRule(); this.loadPublicationData(this.data.publicationForm.activityId); }
+        else { appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
       this.setLoading('savePubMeritRule', false);
     },
 
     async deletePubMeritRule(e) {
-      if (!canPublish(this, 'delete')) return;
+      if (!requirePublicationWrite(this, 'delete')) return;
       const ruleId = e.currentTarget.dataset.id;
       if (!ruleId) return;
       const that = this;
-      wx.showModal({ title: localeCopy.copy_7f31eec657, content: localeCopy.copy_323c50bf75, success: async (res) => { if (!res.confirm) return; try { const r = await that.callCloud('deletePubMeritRule', { ruleId }); if (r.status === 'success') { wx.showToast({ title: localeCopy.copy_5398fec054, icon: 'success' }); that.loadPublicationData(that.data.publicationForm.activityId); } else { wx.showToast({ title: getErrorText(createResultError(r), localeCopy.copy_076bb5d383), icon: 'none' }); } } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_076bb5d383), icon: 'none' }); } } });
+      appToast.showModal({ title: localeCopy.copy_7f31eec657, content: localeCopy.copy_323c50bf75, success: async (res) => { if (!res.confirm) return; try { const r = await that.callCloud('deletePubMeritRule', { ruleId }); if (r.status === 'success') { appToast.showToast({ title: localeCopy.copy_5398fec054, icon: 'success' }); that.loadPublicationData(that.data.publicationForm.activityId); } else { appToast.showToast({ title: getErrorText(createResultError(r), localeCopy.copy_076bb5d383), icon: 'none' }); } } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_076bb5d383), icon: 'none' }); } } });
     },
 
     // ─── Merit Rule Clause Editor ───,
@@ -676,8 +690,8 @@ module.exports = Behavior({
 
     addPubMeritClause() {
       const f = this.data.pubMeritRuleForm;
-      if (!isObject(this) && !(f.clauseNatureIds || []).length) { wx.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
-      if (!isObject(this) && !f.clauseTargetIdentityId) { wx.showToast({ title: localeCopy.copy_5ece2c09c8, icon: 'none' }); return; }
+      if (!isObject(this) && !(f.clauseNatureIds || []).length) { appToast.showToast({ title: natureCopy.selectNatureRequired, icon: 'none' }); return; }
+      if (!isObject(this) && !f.clauseTargetIdentityId) { appToast.showToast({ title: localeCopy.copy_5ece2c09c8, icon: 'none' }); return; }
       if (isObject(this) && !this.validatePublicationObjectClause(f)) return;
       const clause = { ...objectClause(f), natureIds: isObject(this) ? null : f.clauseNatureIds.slice(), legacyNatureScope: f.clauseLegacyNatureScope, scopeType: f.clauseScopeType, scopeLabel: f.clauseScopeLabel, targetIdentityId: f.clauseTargetIdentityId, targetIdentity: f.clauseTargetIdentity, quotaLimit: f.clauseQuotaLimit, requireExactQuota: f.clauseRequireExactQuota };
       const clauses = [...f.clauses];
@@ -694,26 +708,26 @@ module.exports = Behavior({
     onPubMeritRuleIdentChange(e) { const ident = this.data.pubMeritRuleForm.applicableIdentities[parseInt(e.detail.value, 10)]; if (ident) this.setData({ 'pubMeritRuleForm.granteeIdentityId': ident.id, 'pubMeritRuleForm.granteeIdentity': ident.name }); },
 
     // ─── Merit Rule Category List batch ops ───
-    togglePubMeritRuleSelection(e) { if (!canPublish(this, 'update') && !canPublish(this, 'delete')) return; const id = e.currentTarget.dataset.id; const map = { ...this.data.pubMeritRuleSelectedIds }; map[id] = !map[id]; const allSel = this.data.pubMeritRuleListView.every(r => map[r.id]); this.setData({ pubMeritRuleSelectedIds: map, pubMeritRuleAllSelected: allSel }); },
+    togglePubMeritRuleSelection(e) { if (!canPublish(this, 'update') && !requirePublicationWrite(this, 'delete')) return; const id = e.currentTarget.dataset.id; const map = { ...this.data.pubMeritRuleSelectedIds }; map[id] = !map[id]; const allSel = this.data.pubMeritRuleListView.every(r => map[r.id]); this.setData({ pubMeritRuleSelectedIds: map, pubMeritRuleAllSelected: allSel }); },
     toggleSelectAllPubMeritRules() { const allSel = !this.data.pubMeritRuleAllSelected; const map = {}; if (allSel) this.data.pubMeritRuleListView.forEach(r => { map[r.id] = true; }); this.setData({ pubMeritRuleSelectedIds: map, pubMeritRuleAllSelected: allSel }); },
     reverseSelectPubMeritRules() { const map = {}; this.data.pubMeritRuleListView.forEach(r => { map[r.id] = !this.data.pubMeritRuleSelectedIds[r.id]; }); this.setData({ pubMeritRuleSelectedIds: map, pubMeritRuleAllSelected: this.data.pubMeritRuleListView.every(r => map[r.id]) }); },
 
     async batchDeletePubMeritRules() {
-      if (!canPublish(this, 'delete')) return;
+      if (!requirePublicationWrite(this, 'delete')) return;
       const ids = Object.keys(this.data.pubMeritRuleSelectedIds).filter(id => this.data.pubMeritRuleSelectedIds[id]);
-      if (!ids.length) { wx.showToast({ title: localeCopy.copy_fe25ffc934, icon: 'none' }); return; }
+      if (!ids.length) { appToast.showToast({ title: localeCopy.copy_fe25ffc934, icon: 'none' }); return; }
       const that = this;
-      wx.showModal({ title: localeCopy.copy_1338b7f36a, content: localeFormat(localeCopy.copy_80406a7947, [ids.length]), success: async (res) => {
+      appToast.showModal({ title: localeCopy.copy_1338b7f36a, content: localeFormat(localeCopy.copy_80406a7947, [ids.length]), success: async (res) => {
         if (!res.confirm) return;
         try {
           const result = await that.callCloud('batchDeletePubMeritRules', { ruleIds: ids });
           if (result.status === 'success') {
-            wx.showToast({ title: localeFormat(localeCopy.copy_813300cf46, [result.count || ids.length]), icon: 'success' });
+            appToast.showToast({ title: localeFormat(localeCopy.copy_813300cf46, [result.count || ids.length]), icon: 'success' });
           } else {
-            wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_076bb5d383), icon: 'none' });
+            appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_076bb5d383), icon: 'none' });
           }
         } catch (error) {
-          wx.showToast({ title: getErrorText(error, localeCopy.copy_076bb5d383), icon: 'none' });
+          appToast.showToast({ title: getErrorText(error, localeCopy.copy_076bb5d383), icon: 'none' });
         }
         await that.loadPublicationData(that.data.publicationForm.activityId);
       } });
@@ -722,9 +736,9 @@ module.exports = Behavior({
     // ─── Generate default categories ───,
 
     async generatePubViewRules() {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const pubId = this.data.publicationForm.id;
-      if (!pubId) { wx.showToast({ title: localeCopy.copy_477934f658, icon: 'none' }); return; }
+      if (!pubId) { appToast.showToast({ title: localeCopy.copy_477934f658, icon: 'none' }); return; }
       this.setLoading('generatePubViewRules', true);
       try {
         const result = await this.callCloud('generatePubViewRules', { publicationId: pubId });
@@ -733,19 +747,19 @@ module.exports = Behavior({
           if (result.createdCount > 0) parts.push(localeFormat(localeCopy.copy_d50cdab568, [result.createdCount]));
           if (result.skippedCount > 0) parts.push(localeFormat(localeCopy.copy_01ed9fb4f4, [result.skippedCount]));
           const msg = parts.length > 0 ? parts.join('，') : localeCopy.copy_2b3035d391;
-          wx.showToast({ title: msg, icon: 'success' });
+          appToast.showToast({ title: msg, icon: 'success' });
           this.loadPublicationData(this.data.publicationForm.activityId);
         } else {
-          wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_9662ceba48), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_9662ceba48), icon: 'none' });
         }
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_9662ceba48), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_9662ceba48), icon: 'none' }); }
       this.setLoading('generatePubViewRules', false);
     },
 
     async generatePubMeritRules() {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const pubId = this.data.publicationForm.id;
-      if (!pubId) { wx.showToast({ title: localeCopy.copy_477934f658, icon: 'none' }); return; }
+      if (!pubId) { appToast.showToast({ title: localeCopy.copy_477934f658, icon: 'none' }); return; }
       this.setLoading('generatePubMeritRules', true);
       try {
         const result = await this.callCloud('generatePubMeritRules', { publicationId: pubId });
@@ -754,22 +768,22 @@ module.exports = Behavior({
           if (result.createdCount > 0) parts.push(localeFormat(localeCopy.copy_d50cdab568, [result.createdCount]));
           if (result.skippedCount > 0) parts.push(localeFormat(localeCopy.copy_01ed9fb4f4, [result.skippedCount]));
           const msg = parts.length > 0 ? parts.join('，') : localeCopy.copy_2b3035d391;
-          wx.showToast({ title: msg, icon: 'success' });
+          appToast.showToast({ title: msg, icon: 'success' });
           this.loadPublicationData(this.data.publicationForm.activityId);
         } else {
-          wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_9662ceba48), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_9662ceba48), icon: 'none' });
         }
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_9662ceba48), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_9662ceba48), icon: 'none' }); }
       this.setLoading('generatePubMeritRules', false);
     },
 
     // ─── Designation Picker (uses clauseId) ───,
 
     async openDesignationPicker(e) {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const ds = e.currentTarget.dataset;
       const clauseId = ds.clauseId; const pubId = ds.pubId;
-      if (!clauseId || !pubId) { wx.showToast({ title: localeCopy.copy_157f5cd8f8, icon: 'none' }); return; }
+      if (!clauseId || !pubId) { appToast.showToast({ title: localeCopy.copy_157f5cd8f8, icon: 'none' }); return; }
 
       this.setData({ publicationObjectPickerMode: 'designation', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
       // Show popup immediately with loading state
@@ -790,7 +804,7 @@ module.exports = Behavior({
           }
         }
         const clause = allClauses.find(c => c.id === clauseId);
-        if (!clause) { wx.showToast({ title: localeCopy.copy_02e1583d4a, icon: 'none' }); this.setData({ showDesignationPicker: false }); return; }
+        if (!clause) { appToast.showToast({ title: localeCopy.copy_02e1583d4a, icon: 'none' }); this.setData({ showDesignationPicker: false }); return; }
 
         if (isObject(this)) {
           this.setData({ publicationObjectPickerOptions: (this.data.publicationObjectCandidates || []).filter(item => item.isAvailable !== false && objectMatches(clause, item)), publicationObjectPickerValue: (this.data.designationList || []).filter(item => item.clauseId === clauseId).map(item => item.targetObjectId || item.objectId) });
@@ -841,13 +855,13 @@ module.exports = Behavior({
           desigFilterIdentOptions: [localeCopy.copy_31d4595959, ...Array.from(idents).sort((a,b) => a.localeCompare(b, 'zh-CN'))],
           desigSearchKeyword: ''
         });
-      } catch (_) { wx.showToast({ title: localeCopy.copy_e52119b17e, icon: 'none' }); }
+      } catch (_) { appToast.showToast({ title: localeCopy.copy_e52119b17e, icon: 'none' }); }
     },
 
     closeDesignationPicker() { this.setData({ showDesignationPicker: false, publicationObjectPickerMode: '' }); },
 
     validatePublicationObjectClause(form) {
-      if (form.clauseScopeType === 'specific_objects' && !(form.clauseObjectIds || []).length || form.clauseScopeType === 'object_groups' && !(form.clauseGroupNames || []).length) { wx.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
+      if (form.clauseScopeType === 'specific_objects' && !(form.clauseObjectIds || []).length || form.clauseScopeType === 'object_groups' && !(form.clauseGroupNames || []).length) { appToast.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
       return true;
     },
     togglePublicationObjectGroup(e) {
@@ -858,7 +872,7 @@ module.exports = Behavior({
     },
     openPublicationObjectPicker(e) {
       const name = e.currentTarget.dataset.form, form = this.data[name];
-      if (!form || !canPublish(this, 'update')) return;
+      if (!form || !requirePublicationWrite(this, 'update')) return;
       this.setData({ showDesignationPicker: true, publicationObjectPickerMode: 'clause', publicationObjectPickerForm: name, publicationObjectPickerOptions: this.data.publicationObjectCandidates || [], publicationObjectPickerValue: (form.clauseObjectIds || []).slice() });
     },
     confirmPublicationObjectPicker(e) {
@@ -921,16 +935,16 @@ module.exports = Behavior({
     onDesigSearchInput(e) { const keyword = e.detail.value; this.setData({ desigSearchKeyword: keyword, designationPickerFilteredList: this.applyDesigFilters(null, { keyword }) }); },
 
     async saveDesignations() {
-      if (!canPublish(this, 'update')) return;
+      if (!requirePublicationWrite(this, 'update')) return;
       const clauseId = this.data.designationPickerClauseId;
       const pubId = this.data.designationPickerPubId;
       const assignmentIds = this.data.designationPickerSelectedIds;
       this.setLoading('saveDesignations', true);
       try {
         const result = await this.callCloud('saveMeritListDesignations', { clauseId, publicationId: pubId, ...(isObject(this) ? { designationObjectIds: assignmentIds } : { designationAssignmentIds: assignmentIds }) });
-        if (result.status === 'success') { wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.closeDesignationPicker(); this.loadPublicationData(this.data.publicationForm.activityId); }
-        else { wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
+        if (result.status === 'success') { appToast.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.closeDesignationPicker(); this.loadPublicationData(this.data.publicationForm.activityId); }
+        else { appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
       this.setLoading('saveDesignations', false);
     },
     // ─── Batch category creation (replaces old batch form) ───,
@@ -957,17 +971,17 @@ module.exports = Behavior({
     // Batch save: apply current view clauses to selected view rule categories,
 
     async batchSavePubViewRules() {
-      if (!canPublish(this, 'update')) return;
-      if (this.data.pubBatchRunning) { wx.showToast({ title: localeCopy.copy_f7dbdfa4c2, icon: 'none' }); return; }
+      if (!requirePublicationWrite(this, 'update')) return;
+      if (this.data.pubBatchRunning) { appToast.showToast({ title: localeCopy.copy_f7dbdfa4c2, icon: 'none' }); return; }
       const pubId = this.data.publicationForm.id;
-      if (!pubId) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
+      if (!pubId) { appToast.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       const form = this.data.pubViewRuleForm;
       const templateClauses = (form.clauses || []).map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, displayMode: c.displayMode || 'score', gradeBands: c.displayMode === 'grade' ? (c.gradeBands || []) : [] }));
       const selected = (this.data.pubViewRuleList || []).filter(item => this.data.pubViewRuleSelectedIds[item.id]);
-      if (!selected.length) { wx.showToast({ title: localeCopy.copy_78e3986a7f, icon: 'none' }); return; }
+      if (!selected.length) { appToast.showToast({ title: localeCopy.copy_78e3986a7f, icon: 'none' }); return; }
       const expected = orgSession.getSnapshot();
-      if (!await confirmReplaceRules(selected, false) || !orgSession.isCurrent(expected) || !canPublish(this, 'update') || this.data.publicationForm.id !== pubId || this.data.pubBatchRunning) return;
-      if (!await this.confirmPublicationBatchNatures(form, selected) || !orgSession.isCurrent(expected) || this.data.pubViewRuleForm !== form || !canPublish(this, 'update')) return;
+      if (!await confirmReplaceRules(selected, false) || !orgSession.isCurrent(expected) || this.data.publicationForm.id !== pubId || this.data.pubBatchRunning || !requirePublicationWrite(this, 'update')) return;
+      if (!await this.confirmPublicationBatchNatures(form, selected) || !orgSession.isCurrent(expected) || this.data.pubViewRuleForm !== form || !requirePublicationWrite(this, 'update')) return;
       this.setData({ pubBatchRunning: true });
       this.setLoading('batchSavePubViewRules', true);
       try {
@@ -981,12 +995,12 @@ module.exports = Behavior({
         }));
         const result = await this.callCloud('batchSavePubViewRules', { rules });
         if (result.status === 'success') {
-          wx.showToast({ title: localeFormat(localeCopy.copy_9d5c7b0e2b, [result.count || selected.length]), icon: 'success' });
+          appToast.showToast({ title: localeFormat(localeCopy.copy_9d5c7b0e2b, [result.count || selected.length]), icon: 'success' });
         } else {
-          wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_0531ed9e78), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_0531ed9e78), icon: 'none' });
         }
         await this.loadPublicationData(this.data.publicationForm.activityId);
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_0531ed9e78), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_0531ed9e78), icon: 'none' }); }
       finally {
         this.setLoading('batchSavePubViewRules', false);
         this.setData({ pubBatchRunning: false });
@@ -996,17 +1010,17 @@ module.exports = Behavior({
     // Batch save: apply current merit clauses to selected merit rule categories,
 
     async batchSavePubMeritRules() {
-      if (!canPublish(this, 'update')) return;
-      if (this.data.pubBatchRunning) { wx.showToast({ title: localeCopy.copy_f7dbdfa4c2, icon: 'none' }); return; }
+      if (!requirePublicationWrite(this, 'update')) return;
+      if (this.data.pubBatchRunning) { appToast.showToast({ title: localeCopy.copy_f7dbdfa4c2, icon: 'none' }); return; }
       const pubId = this.data.publicationForm.id;
-      if (!pubId) { wx.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
+      if (!pubId) { appToast.showToast({ title: localeCopy.copy_0dff72de43, icon: 'none' }); return; }
       const form = this.data.pubMeritRuleForm;
       const templateClauses = (form.clauses || []).map(c => ({ objectIds: c.objectIds || [], groupNames: c.groupNames || [], natureIds: c.natureIds, scopeType: c.scopeType, targetIdentityId: c.targetIdentityId, quotaLimit: c.quotaLimit || 0, requireExactQuota: c.requireExactQuota || false }));
       const selected = (this.data.pubMeritRuleList || []).filter(item => this.data.pubMeritRuleSelectedIds[item.id]);
-      if (!selected.length) { wx.showToast({ title: localeCopy.copy_78e3986a7f, icon: 'none' }); return; }
+      if (!selected.length) { appToast.showToast({ title: localeCopy.copy_78e3986a7f, icon: 'none' }); return; }
       const expected = orgSession.getSnapshot();
-      if (!await confirmReplaceRules(selected, true) || !orgSession.isCurrent(expected) || !canPublish(this, 'update') || this.data.publicationForm.id !== pubId || this.data.pubBatchRunning) return;
-      if (!await this.confirmPublicationBatchNatures(form, selected) || !orgSession.isCurrent(expected) || this.data.pubMeritRuleForm !== form || !canPublish(this, 'update')) return;
+      if (!await confirmReplaceRules(selected, true) || !orgSession.isCurrent(expected) || this.data.publicationForm.id !== pubId || this.data.pubBatchRunning || !requirePublicationWrite(this, 'update')) return;
+      if (!await this.confirmPublicationBatchNatures(form, selected) || !orgSession.isCurrent(expected) || this.data.pubMeritRuleForm !== form || !requirePublicationWrite(this, 'update')) return;
       this.setData({ pubBatchRunning: true });
       this.setLoading('batchSavePubMeritRules', true);
       try {
@@ -1020,12 +1034,12 @@ module.exports = Behavior({
         }));
         const result = await this.callCloud('batchSavePubMeritRules', { rules });
         if (result.status === 'success') {
-          wx.showToast({ title: localeFormat(localeCopy.copy_9d5c7b0e2b, [result.count || selected.length]), icon: 'success' });
+          appToast.showToast({ title: localeFormat(localeCopy.copy_9d5c7b0e2b, [result.count || selected.length]), icon: 'success' });
         } else {
-          wx.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_0531ed9e78), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_0531ed9e78), icon: 'none' });
         }
         await this.loadPublicationData(this.data.publicationForm.activityId);
-      } catch (e) { wx.showToast({ title: getErrorText(e, localeCopy.copy_0531ed9e78), icon: 'none' }); }
+      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_0531ed9e78), icon: 'none' }); }
       finally {
         this.setLoading('batchSavePubMeritRules', false);
         this.setData({ pubBatchRunning: false });

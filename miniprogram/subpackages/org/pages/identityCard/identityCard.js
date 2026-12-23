@@ -1,3 +1,4 @@
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const copy = require('../../../../locales/zh-CN/identityCard');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const common = require('../../../../locales/zh-CN/common');
@@ -86,13 +87,15 @@ Page({
   },
   changePolicy(event) {
     const key = event.currentTarget.dataset.key;
-    if (!this.data.canUpdatePolicy || this.data.policySaving || !['issueEnabled', 'publicVerificationEnabled'].includes(key)) return;
+    if (this.data.policySaving || !['issueEnabled', 'publicVerificationEnabled'].includes(key)) return;
+    if (!this.data.canUpdatePolicy) return showActionIssue('forbidden');
     const policy = Object.assign({}, this.data.policy, { [key]: event.detail.value === true });
     this.setData({ policy, policyDirty: policy.issueEnabled !== this._savedPolicy.issueEnabled
       || policy.publicVerificationEnabled !== this._savedPolicy.publicVerificationEnabled, policyNotice: '' });
   },
   async savePolicy() {
-    if (!this.data.canUpdatePolicy || !this.data.policyDirty || this.data.policySaving) return;
+    if (!this.data.policyDirty || this.data.policySaving) return;
+    if (!this.data.canUpdatePolicy) return showActionIssue('forbidden');
     const request = orgSession.beginRequest(this, 'identityCardPolicy');
     const current = () => orgSession.isRequestCurrent(this, request);
     const { version, issueEnabled, publicVerificationEnabled } = this.data.policy;

@@ -42,7 +42,7 @@
           <div class="list-row-main stack-tight">
             <span v-if="kind === 'identities' && relationEnabled" class="chip">{{ natureNames(row.natureIds) || relations.pending }}</span>
             <span class="list-row-title break-all">{{ row.name }}</span>
-            <span v-if="kind === 'workGroups'" class="muted break-all">{{ ui.copy_405f619b06 }}{{ row.departmentName }}</span>
+            <span v-if="kind === 'workGroups' && row.departmentName" class="muted break-all"><strong>{{ ui.copy_405f619b06 }}</strong> {{ row.departmentName }}</span>
             <span v-if="row.description" class="muted break-all">{{ row.description }}</span>
           </div>
           <div class="card-actions">

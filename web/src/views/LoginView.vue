@@ -11,7 +11,7 @@
         <div class="section-title">{{ copy.login.loginTitle }}</div>
         <p class="muted">{{ copy.login.passwordNote }}</p>
 
-        <div v-if="notice" class="notice-line">{{ notice }}</div>
+        <div v-if="notice && !failureText && !submitting" class="notice-line">{{ notice }}</div>
 
         <label class="field">
           <span class="field-label">{{ copy.login.studentId }}</span>
@@ -79,7 +79,7 @@ const notice = computed(() => {
 function failureReason(error) {
   const status = String((error && error.status) || '');
   if (status === 'account_frozen') return copy.portal.view.authFrozen;
-  if (status === 'login_failed' || status === 'auth_failed') return copy.login.loginInvalid;
+  if (error?.statusCode === 401 || status === 'login_failed' || status === 'auth_failed') return copy.login.loginInvalid;
   return errorText(error, copy.login.loginUnavailable);
 }
 

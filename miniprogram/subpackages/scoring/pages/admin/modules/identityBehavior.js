@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/identityBehavior');
 // Behavior: identity tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -88,7 +90,7 @@ module.exports = Behavior({
       if(!this.data.identityRelationEnabled)return;
       const index = Number(e.currentTarget.dataset.index);
       const item = (this.data.authorizationEnforced ? this.data.managedIdentityList || [] : this.data.identityList)[index];
-      if (this.data.authorizationEnforced && (!item || !item.canUpdate)) return;
+      if (this.data.authorizationEnforced && (!item || !item.canUpdate)) return showActionIssue('changed');
       if (!item) {
         return;
       }
@@ -110,7 +112,7 @@ module.exports = Behavior({
       if (this.data.loadingMap.saveIdentity) return;
       if (!form.id && !(form.natureIds || []).length) { this.setData({ identityActionNotice: relationCopy.selectNatureRequired }); return; }
       if (!form.name) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_f5b2fb24f1,
           icon: 'none'
         });
@@ -128,7 +130,7 @@ module.exports = Behavior({
         if (!orgSession.isRequestCurrent(this, request)) return;
 
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(createResultError(result, localeCopy.copy_215e3c57da)),
             icon: 'none'
           });
@@ -145,7 +147,7 @@ module.exports = Behavior({
         this.setData({ identityPreview: Object.assign({}, preview, { name: form.name, natureText: this._identityNatureNames(preview.natureIds), addedText: this._identityNatureNames(preview.addedNatureIds), mergeText: relationCopy.mergeHelp(form.name), forceText: relationCopy.forceHelp(this._identityNatureNames(preview.removedNatureIds), form.name), usages: (preview.usages || []).map(item => Object.assign({}, item, { label: ({ positions: relationCopy.affectedPositions, assignments: relationCopy.affectedPositions, approvals: relationCopy.affectedApprovals, stamps: relationCopy.affectedStamps, copyDrafts: relationCopy.affectedCopyDrafts })[item.kind] || personnelCopy.dictionaryUsageCategories[item.kind] || relationCopy.affectedRules })) }), identityDescriptionChoice: '', identityForceStage: false, identityActionNotice: '' });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        wx.showToast({
+        appToast.showToast({
           title: getErrorText(error),
           icon: 'none'
         });
@@ -157,7 +159,8 @@ module.exports = Behavior({
     chooseIdentityDescription(e) { if (!this.data.loadingMap.saveIdentity) this.setData({ identityDescriptionChoice: e.currentTarget.dataset.choice }); },
     async confirmIdentityPreview() {
       const preview = this.data.identityPreview;
-      if (!preview || !this._identityPendingPayload || this.data.loadingMap.saveIdentity) return;
+      if (!preview || this.data.loadingMap.saveIdentity) return;
+      if (!this._identityPendingPayload) return showActionIssue('changed');
       if (preview.descriptionConflict && !this.data.identityDescriptionChoice) { this.setData({ identityActionNotice: relationCopy.chooseDescription }); return; }
       if ((preview.removedNatureIds || []).length && (preview.usages || []).some(item => Number(item.count) > 0) && !this.data.identityForceStage) { this.setData({ identityForceStage: true }); return; }
       const request = orgSession.beginRequest(this, 'identitySave');
@@ -169,7 +172,7 @@ module.exports = Behavior({
         this._identityPendingPayload = null;
         this.setData({ identityForm: emptyIdentityForm(), identityNatureSelection: {}, identityPreview: null, identityActionNotice: '' });
         await this.loadIdentityList();
-        if (orgSession.isRequestCurrent(this, request)) wx.showToast({ title: relationCopy.saved, icon: 'success' });
+        if (orgSession.isRequestCurrent(this, request)) appToast.showToast({ title: relationCopy.saved, icon: 'success' });
       } catch (error) { if (orgSession.isRequestCurrent(this, request)) this.setData({ identityActionNotice: getErrorText(error) }); }
       finally { if (orgSession.isRequestCurrent(this, request)) this.setLoading('saveIdentity', false); }
     },
@@ -180,10 +183,10 @@ module.exports = Behavior({
         return;
       }
       const target = ((this.data.authorizationEnforced ? this.data.managedIdentityList : this.data.identityList) || []).find((item) => String(item.id) === String(id));
-      if (this.data.authorizationEnforced && (!target || !target.canDelete)) return;
+      if (this.data.authorizationEnforced && (!target || !target.canDelete)) return showActionIssue('changed');
 
       const confirm = await new Promise((resolve) => {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_9167d1395d,
           content: [target && target.name, localeCopy.copy_30267845ce].filter(Boolean).join('\n\n'),
           confirmText: localeCopy.copy_7f31eec657,
@@ -204,7 +207,7 @@ module.exports = Behavior({
             target && target.name,
             result.usages
           )) return;
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(createResultError(result, localeCopy.copy_076bb5d383)),
             icon: 'none'
           });
@@ -213,12 +216,12 @@ module.exports = Behavior({
 
         await this.loadIdentityList();
         this.updateHrFormOptions();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_e000ed06dd,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: getErrorText(error),
           icon: 'none'
         });

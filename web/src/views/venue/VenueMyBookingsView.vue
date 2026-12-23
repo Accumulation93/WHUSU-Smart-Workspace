@@ -28,7 +28,7 @@
             </span>
             <span class="muted">{{ booking.venueName }} · {{ timeRange(booking) }}</span>
             <span v-if="booking.description" class="muted break-all">{{ booking.description }}</span>
-            <span v-if="booking.approvalComment" class="muted break-all">{{ venueCopy.copy_3b3b392755 }}{{ booking.approvalComment }}</span>
+            <span v-if="booking.approvalComment" class="muted break-all"><strong class="comment-label">{{ venueCopy.copy_3b3b392755 }}</strong>{{ booking.approvalComment }}</span>
           </div>
           <div v-if="canCancel(booking) || canEnd(booking)" class="list-row-actions booking-actions">
             <button
@@ -209,5 +209,6 @@ onBeforeUnmount(() => { generation++; });
 
 <style scoped>
 .booking-card { flex-direction: column; align-items: stretch; }
+.comment-label { margin-inline-end: var(--ui-label-gap); }
 .booking-actions { justify-content: flex-end; }
 </style>

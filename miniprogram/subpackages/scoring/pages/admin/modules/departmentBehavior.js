@@ -1,3 +1,5 @@
+const showActionIssue = require('../../../../../utils/actionFeedback');
+const appToast = require('../../../../../utils/appToast');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/departmentBehavior');
 // Behavior: department tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -60,7 +62,7 @@ module.exports = Behavior({
     editDepartment(e) {
       const index = Number(e.currentTarget.dataset.index);
       const item = (this.data.authorizationEnforced ? this.data.managedDepartmentList || [] : this.data.departmentList)[index];
-      if (this.data.authorizationEnforced && (!item || !item.canUpdate)) return;
+      if (this.data.authorizationEnforced && (!item || !item.canUpdate)) return showActionIssue('changed');
       if (!item) {
         return;
       }
@@ -78,7 +80,7 @@ module.exports = Behavior({
     async saveDepartment() {
       const form = this.data.departmentForm;
       if (!form.name) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_2531b7527d,
           icon: 'none'
         });
@@ -94,7 +96,7 @@ module.exports = Behavior({
         });
 
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(createResultError(result, localeCopy.copy_215e3c57da)),
             icon: 'none'
           });
@@ -105,12 +107,12 @@ module.exports = Behavior({
         await this.loadDepartmentList();
         await this.loadWorkGroupList();
         this.updateHrFormOptions();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_89017791b3,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: getErrorText(error),
           icon: 'none'
         });
@@ -125,10 +127,10 @@ module.exports = Behavior({
         return;
       }
       const target = ((this.data.authorizationEnforced ? this.data.managedDepartmentList : this.data.departmentList) || []).find((item) => String(item.id) === String(id));
-      if (this.data.authorizationEnforced && (!target || !target.canDelete)) return;
+      if (this.data.authorizationEnforced && (!target || !target.canDelete)) return showActionIssue('changed');
 
       const confirm = await new Promise((resolve) => {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_21cc5de126,
           content: [target && target.name, localeCopy.copy_8fe7c4c171].filter(Boolean).join('\n\n'),
           confirmText: localeCopy.copy_7f31eec657,
@@ -149,7 +151,7 @@ module.exports = Behavior({
             target && target.name,
             result.usages
           )) return;
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(createResultError(result, localeCopy.copy_076bb5d383)),
             icon: 'none'
           });
@@ -159,12 +161,12 @@ module.exports = Behavior({
         await this.loadDepartmentList();
         await this.loadWorkGroupList();
         this.updateHrFormOptions();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_e7dcd6f241,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: getErrorText(error),
           icon: 'none'
         });

@@ -20,9 +20,9 @@
     <div v-if="value.cycleType === 'yearly'" class="field">
       <span class="field-label">{{ ui.copy_28ed0d6bf2 }}</span>
       <div v-for="side in ['start', 'end']" :key="side" class="row year-range">
-        <span>{{ side === 'start' ? ui.copy_1ede7526e5 : ui.copy_d862a02c58 }}</span>
-        <select v-model.number="range[side].month" class="field-input" :aria-label="(side === 'start' ? ui.copy_1ede7526e5 : ui.copy_d862a02c58) + ui.copy_c1392f7fda" :disabled="disabled"><option v-for="month in 12" :key="month" :value="month">{{ month }}{{ ui.copy_c1392f7fda }}</option></select>
-        <select v-model.number="range[side].day" class="field-input" :aria-label="(side === 'start' ? ui.copy_1ede7526e5 : ui.copy_d862a02c58) + ui.copy_a957bd837e" :disabled="disabled"><option v-for="day in 31" :key="day" :value="day">{{ day }}{{ ui.copy_a957bd837e }}</option></select>
+        <span>{{ side === 'start' ? ui.rangeStart : ui.rangeEnd }}</span>
+        <select v-model.number="range[side].month" class="field-input" :aria-label="side === 'start' ? ui.startMonthLabel : ui.endMonthLabel" :disabled="disabled"><option v-for="month in 12" :key="month" :value="month">{{ ui.monthOption(month) }}</option></select>
+        <select v-model.number="range[side].day" class="field-input" :aria-label="side === 'start' ? ui.startDayLabel : ui.endDayLabel" :disabled="disabled"><option v-for="day in 31" :key="day" :value="day">{{ ui.dayOption(day) }}</option></select>
       </div>
       <button type="button" class="btn-quiet" :disabled="disabled" @click="addRange">{{ ui.copy_9aa3c3673c }}</button>
       <div class="row row-wrap"><button v-for="(item, index) in values" :key="index" type="button" class="btn-quiet" :disabled="disabled" @click="values.splice(index, 1)">{{ item?.m && (item.dStart ?? item.d) && (item.dEnd ?? item.d) ? ui.monthlyDateRange(item.m, item.dStart ?? item.d, item.dEnd ?? item.d) : factsCopy.timeRangeMissing }} ×</button></div>
@@ -30,7 +30,7 @@
     </div>
     <div v-if="value.cycleType === 'range'" class="field">
       <span class="field-label">{{ ui.copy_4d7c82caea }}</span>
-      <label v-for="side in ['startDate', 'endDate']" :key="side" class="field"><span class="field-label">{{ side === 'startDate' ? ui.copy_1ede7526e5 : ui.copy_d862a02c58 }}</span><input v-model="value.cycleValues[side]" type="date" class="field-input" :disabled="disabled" /></label>
+      <label v-for="side in ['startDate', 'endDate']" :key="side" class="field"><span class="field-label">{{ side === 'startDate' ? ui.rangeStart : ui.rangeEnd }}</span><input v-model="value.cycleValues[side]" type="date" :aria-label="side === 'startDate' ? ui.copy_31b34bfc08 : ui.copy_9bec99c980" class="field-input" :disabled="disabled" /></label>
     </div>
     <template v-if="type === 'activity' && !value.legacyInterval">
       <div class="field"><span class="field-label">{{ ui.copy_c40bf9d8f0 }}</span>

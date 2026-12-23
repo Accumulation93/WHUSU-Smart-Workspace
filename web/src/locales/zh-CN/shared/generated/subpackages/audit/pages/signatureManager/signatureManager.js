@@ -12,7 +12,6 @@ const sharedModule = Object.freeze({
   copy_290f4e2426: "我的签名",
   copy_56d416c578: "审核",
   copy_638da8ae60: common.organizationName,
-  copy_66a2af4df9: '签名 ',
   copy_78ad9dc82c: '设置失败，请重试',
   copy_7f31eec657: '确认删除',
   copy_7f8fe1554d: "默认",

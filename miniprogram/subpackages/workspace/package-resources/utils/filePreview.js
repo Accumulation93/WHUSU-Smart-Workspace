@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const { outputFile } = require('./fileIO');
 const localeCopy = require('../locales/zh-CN/generated/utils/filePreview');
 /**
@@ -30,15 +31,15 @@ function getRequestHeaders() {
 }
 
 function showLoading() {
-  try { wx.showLoading({ title: localeCopy.copy_fc99c4cc7b, mask: true }); } catch (_) {}
+  try { appToast.showLoading({ title: localeCopy.copy_fc99c4cc7b, mask: true }); } catch (_) {}
 }
 
 function hideLoading() {
-  try { wx.hideLoading(); } catch (_) {}
+  try { appToast.hideLoading(); } catch (_) {}
 }
 
 function toast(title) {
-  try { wx.showToast({ title: String(title), icon: 'none' }); } catch (_) {}
+  try { appToast.showToast({ title: String(title), icon: 'none' }); } catch (_) {}
 }
 
 /**
@@ -137,7 +138,7 @@ function fallbackDownload(fileId, fileName, callback) {
             openLocalFile(altPath, result.fileName || fileName);
             if (callback) callback(null);
           } catch (syncErr) {
-            wx.showModal({
+            appToast.showModal({
               title: localeCopy.copy_fee4566726,
               content: localeCopy.fileWriteFailed(result.fileName || fileName || localeCopy.copy_0c28c344e7,
                 typeof result.fileSize === 'number' && Number.isFinite(result.fileSize) && result.fileSize >= 0
@@ -256,7 +257,7 @@ function writeAndOpen(options) {
         fs.writeFileSync(filePath, data, encoding);
         outputFile({ filePath, fileName, fileType });
       } catch (syncErr) {
-        wx.showToast({ title: localeCopy.copy_8807a41511, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_8807a41511, icon: 'none' });
       }
     }
   });

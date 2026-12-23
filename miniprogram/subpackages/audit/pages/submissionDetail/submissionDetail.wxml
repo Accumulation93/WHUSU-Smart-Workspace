@@ -121,11 +121,11 @@
       <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
       <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
         <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_7963fb24a5}} — {{localeCopy.copy_6cd86bd7ed}}</view><text class="popup-close ui-motion-chip" catchtap="closeAdHocStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
+        <scroll-view id="kb-adHoc" scroll-top="{{dialogFieldScroll.adHoc}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
           <view class="detail-popup-form ui-dialog-stack ui-dialog-scroll-content">
             <view class="field">
               <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-              <input class="field-input" value="{{adHocStepForm.name}}" data-field="name" bindinput="onAdHocStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <input id="field-adHoc-0" data-kb="adHoc" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{adHocStepForm.name}}" data-field="name" bindinput="onAdHocStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             <view class="field">
               <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
@@ -380,10 +380,10 @@
                   <view wx:if="{{node.comment}}" class="flow-detail-text flow-detail-comment-text">
                     <text class="flow-detail-label">{{node.event === 'approve' ? localeCopy.copy_4161e513f6 : (node.event === 'reject' ? localeCopy.copy_5564430f9c : localeCopy.copy_b141bec1f6)}}</text>{{node.comment}}
                   </view>
-                  <view wx:if="{{node.time}}" class="flow-detail-meta">{{localeCopy.copy_ca1c2400cc}}{{node.time}}</view>
+                  <view wx:if="{{node.time}}" class="flow-detail-meta"><text class="flow-detail-label">{{localeCopy.copy_ca1c2400cc}}</text>{{node.time}}</view>
                 </view>
                 <!-- Collapsed: show comment inline for approve/reject -->
-                <view wx:if="{{expandedNodeKey !== node._key && node.comment && (node.event === 'approve' || node.event === 'reject')}}" class="flow-collapsed-comment">{{node.event === 'approve' ? localeCopy.copy_4161e513f6 : localeCopy.copy_e1af2c13f5}}{{node.comment}}</view>
+                <view wx:if="{{expandedNodeKey !== node._key && node.comment && (node.event === 'approve' || node.event === 'reject')}}" class="flow-collapsed-comment"><text class="flow-detail-label">{{node.event === 'approve' ? localeCopy.copy_4161e513f6 : localeCopy.copy_e1af2c13f5}}</text>{{node.comment}}</view>
               </view>
             </view>
 
@@ -405,7 +405,7 @@
                 <!-- Always show approver name + time if processed -->
                 <view class="flow-step-meta" wx:if="{{node.directApproval || node.flowIcon === 'check' || node.flowIcon === 'cross'}}">
                   <text wx:if="{{node.directApproval}}">{{directApprovalCopy.directApprovalActor}} · </text>
-                  <person-link name="{{node.operatorName || signingCopy.actorUnknown}}" person-id="{{node.operatorPersonId}}" /> · {{node.processedAtText || ''}}
+                  <person-link name="{{node.operatorName || signingCopy.actorUnknown}}" person-id="{{node.operatorPersonId}}" /><text wx:if="{{node.processedAtText}}"> · {{node.processedAtText}}</text>
                 </view>
                 <!-- Expand indicator -->
                 <view class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
@@ -417,8 +417,8 @@
                     <text class="flow-detail-label">{{node.directApproval ? directApprovalCopy.directApprovalActor : localeCopy.copy_1fac292fcb}}</text><person-link name="{{node.operatorName || signingCopy.actorUnknown}}" person-id="{{node.operatorPersonId}}" />
                   </view>
                   <view wx:if="{{node.directApproval && node.originalApproversText}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{directApprovalCopy.audit.originalApprover}}</text>{{node.originalApproversText}}</view>
-                  <view wx:if="{{node.flowIcon === 'check' || node.flowIcon === 'cross'}}" class="flow-detail-processed-meta">
-                    {{localeCopy.copy_aa5c293ca5}}{{node.processedAtText || ''}}
+                  <view wx:if="{{node.processedAtText && (node.flowIcon === 'check' || node.flowIcon === 'cross')}}" class="flow-detail-processed-meta">
+                    <text class="flow-detail-label">{{localeCopy.copy_aa5c293ca5}}</text>{{node.processedAtText}}
                   </view>
                   <view wx:if="{{node.operatorName && !node.processedAssignmentView.isAdministrativeContext && (node.flowIcon === 'check' || node.flowIcon === 'cross')}}" class="flow-assignment-snapshot {{node.processedAssignmentView.assignmentLabel ? '' : 'assignment-snapshot-neutral'}}">
                     {{node.processedAssignmentText}}
@@ -608,11 +608,11 @@
         <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
         <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
           <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_7963fb24a5}} — {{localeCopy.copy_6cd86bd7ed}}</view><text class="popup-close ui-motion-chip" catchtap="closeEditStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-          <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
+          <scroll-view id="kb-editStep" scroll-top="{{dialogFieldScroll.editStep}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
             <view class="detail-popup-form ui-dialog-stack ui-dialog-scroll-content">
               <view class="field">
                 <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-                <input class="field-input" value="{{editStepForm.name}}" data-field="name" bindinput="onEditStepFieldInput" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+                <input id="field-editStep-1" data-kb="editStep" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{editStepForm.name}}" data-field="name" bindinput="onEditStepFieldInput" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
               </view>
               <view class="field">
                 <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
@@ -736,8 +736,7 @@
         <!-- Loading indicator -->
         <view wx:if="{{placementLoading}}"
               class="placement-loading">
-          <ui-icon name="clock" tone="muted" size="24" ariaLabel="{{localeCopy.copy_a31db08a14}}" />
-          <text>{{localeCopy.copy_d012f0d85e}}</text>
+          <app-loading text="{{localeCopy.copy_d012f0d85e}}" />
         </view>
         <!-- File preview (image or rendered PDF page) -->
         <block wx:elif="{{placementFileImage}}">
@@ -773,7 +772,7 @@
 
       <!-- Position info -->
       <view wx:if="{{placementPreviewX >= 0 && placementPosText}}" class="placement-pos-info">
-        {{localeCopy.copy_5d46d06a0e}}{{placementPosText}}
+        <text class="flow-detail-label">{{localeCopy.copy_5d46d06a0e}}</text>{{placementPosText}}
         <text wx:if="{{placementCurrentPage > 0 && placementTotalPages > 1}}"> · {{placementPageText}}</text>
       </view>
 
@@ -811,12 +810,12 @@
         <view class="popup-title">{{localeCopy.copy_b4432643e3}}</view>
         <text class="popup-close ui-motion-chip" catchtap="closeApproval" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
+      <scroll-view id="kb-reject" scroll-top="{{dialogFieldScroll.reject}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
         <view class="detail-popup-form ui-dialog-stack ui-dialog-scroll-content">
           <view>
             <view class="field">
               <view class="field-label">{{localeCopy.copy_47a12cc974}}</view>
-              <textarea class="field-textarea" auto-height maxlength="-1" value="{{rejectionReason}}" bindinput="onRejectionReasonInput" placeholder="{{localeCopy.copy_a2d2583699}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <textarea id="field-reject-2" data-kb="reject" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{rejectionReason}}" bindinput="onRejectionReasonInput" placeholder="{{localeCopy.copy_a2d2583699}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
           </view>
 
@@ -866,7 +865,7 @@
           </view>
 
           <!-- Divider -->
-          <view class="sig-source-divider">
+          <view wx:if="{{mySignatures.length}}" class="sig-source-divider">
             <view class="sig-source-divider-line"></view>
             <text class="sig-source-divider-text">{{localeCopy.copy_d7c8fd23a8}}</text>
             <view class="sig-source-divider-line"></view>

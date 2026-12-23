@@ -1,8 +1,9 @@
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals');
 const { callFunction, createResultError, getErrorText, showShortToast } = require('../../../../utils/api');
 const { buildFlowTimeline } = require('../../utils/flowTimeline');
 const eventBus = require('../../../../utils/eventBus');
-const personnelPickerCopy = require('../../package-resources/locales/zh-CN/personnelPicker');
+const personnelPickerCopy = require('../../../../locales/zh-CN/personnelPicker');
 const personnelPickerModel = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 const orgSession = require('../../../../utils/orgSession');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
@@ -39,6 +40,7 @@ function resolveVenueApprovalEndpoint(record, action) {
 }
 
 Component({
+  behaviors: [require('../../../../utils/dialogFocus').dialogFocusBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: {
     active: { type: Boolean, value: true, observer: '_syncActive' }
@@ -324,7 +326,7 @@ Component({
     const request = orgSession.beginRequest(this, 'pendingVenueCandidates');
     try {
       const target = this.data.approvalTarget;
-      if (!target || !this.data.canDesignateNext || this.data.approvalAction !== 'approve') return;
+      if (!target || !this.data.canDesignateNext || this.data.approvalAction !== 'approve') return showActionIssue('changed');
       const res = await callFunction({
         name: 'listVenueApproverCandidates',
         data: { bookingId: target.id, flowId: target.currentFlowId }
@@ -364,7 +366,11 @@ Component({
     let action = this.data.approvalAction;
     let comment = this.data.approvalComment;
 
-    if (!target || !action || !this._guardApprovalContext(target)) return;
+    if (!target || !action) {
+      if (this.data.approvalVisible) showActionIssue('changed');
+      return;
+    }
+    if (!this._guardApprovalContext(target)) return;
 
     let endpoint = resolveVenueApprovalEndpoint(target, action);
 

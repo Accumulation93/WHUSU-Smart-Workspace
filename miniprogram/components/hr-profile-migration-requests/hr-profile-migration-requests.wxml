@@ -1,3 +1,4 @@
+<wxs module="fmt" src="../../utils/copyFormat.wxs"></wxs>
 <view class="section-control-card">
   <view class="section-title">{{copy.requestSection}}</view>
   <view class="button-row">
@@ -9,7 +10,7 @@
       <view class="hr-template-card-name">{{item.sourceOrgName}} {{item.targetOrgName}}</view>
       <view class="status-chip none-chip">{{copy.statusPending}}</view>
     </view>
-    <view class="hr-template-meta">{{copy.peoplePrefix}}{{item.personCount}}{{copy.peopleSuffix}}</view>
+    <view class="hr-template-meta">{{fmt.one(copy.peopleCount, item.personCount)}}</view>
     <view wx:if="{{canApprove}}" class="button-row hr-template-switch-footer ui-dialog-footer">
       <button class="secondary-btn ui-motion-button" data-id="{{item.id}}" bindtap="onApprove" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.approve}}</button>
       <button class="danger-btn ui-motion-button" data-id="{{item.id}}" bindtap="onReject" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.reject}}</button>
@@ -20,7 +21,7 @@
       <view class="hr-template-card-name">{{item.sourceOrgName}} {{item.targetOrgName}}</view>
       <view class="status-chip none-chip">{{item.status === 'pending' ? copy.statusPending : item.status === 'executed' ? copy.statusExecuted : item.status === 'rejected' ? copy.statusRejected : item.status === 'cancelled' ? copy.statusCancelled : copy.statusUnknown}}</view>
     </view>
-    <view class="hr-template-meta">{{copy.peoplePrefix}}{{item.personCount}}{{copy.peopleSuffix}}</view>
+    <view class="hr-template-meta">{{fmt.one(copy.peopleCount, item.personCount)}}</view>
     <view class="hr-switch-delete-warning" wx:if="{{item.rejectReason}}">{{item.rejectReason}}</view>
     <view class="button-row hr-template-switch-footer ui-dialog-footer" wx:if="{{item.canCancel && canRequest}}">
       <button class="secondary-btn ui-motion-button" data-id="{{item.id}}" bindtap="onCancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.cancelRequest}}</button>

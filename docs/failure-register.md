@@ -2438,8 +2438,106 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 
 本轮再次出现 `WXML file not found: ./components/ui-icon/ui-icon.wxml`。核对 `miniprogram/components/ui-icon/` 四个文件均存在，`miniprogram-compat-audit.js` 通过 40 页、511 个 JS、145 个 WXML；原因是开发者工具编译缓存仍持有旧的组件依赖表。按既有规则执行官方 `cli.bat cache --clean compile` 并重新打开项目后，控制台编译错误消失，模拟器恢复页面。以后遇到“文件存在但编译报缺失”先核对实际路径、配置和兼容性审计，再只清理可重建的编译缓存，不修改登录数据或编译开关。
 
+## 2026-12-23 评分前端取消定位后仍可能声明位置权限
+
+仅移除现场评分控件时，旧活动仍可触发提交前定位，共享模块同步还会重新写入微信位置权限。此版同时移除选点、取位置、权限回填和相应分包脚本。小程序与网页新建、编辑活动均显式保存 `locationPolicy: { enabled: false }`，提交和重试均不带位置。旧活动若仍被服务端拒绝，保留答案并显示原有拒绝提示，不伪造坐标或成功状态。
+
+运行 `node scripts/sync-shared-modules.js` 后执行 `node --test server/test/scoringLocationMini.test.js server/test/scoringActivityLocationSetupMini.test.js server/test/scoringExtensionAdminMini.test.js`，检查权限、分包、失败保留及重试。网页回归覆盖 `admin-activity.spec.js`、`scoring-admin-objects.spec.js`、`scoring-activity-usability.spec.js` 和 `scoring-objects.spec.js`。本次清理微信编译缓存后主包与 6 个分包官方预览成功，实体手机和 Pad 未完成现场验证。
+
+## 2026-12-23 微信代码质量扫描提示包体超限和评分组件未使用
+
+旧评分管理页只负责跳转，却注册了对象选择和活动选择两个组件。工作台分包同时携带大模板、管理脚本和与评分进度页重复的样式。微信面板把大小问题列在“主包”下，实际还要逐包核对，压缩预览通过后手动扫描仍可能超限。
+
+移除跳转页的两个注册，保留管理页和工作台的实际依赖。由分包生成脚本将公共样式和管理模板各生成一份，两个宿主各自保留 WXS。仅对工作台脚本副本移除词法单元之间的行首缩进，保留源文件、注释、字符串内容和行号。
+
+运行 `node scripts/miniprogram-package-resources.js` 和 `node server/test/miniprogramPackageResources.test.js`，逐包核对排除清单后的文件大小、跳转页及管理页注册、多行字符串和注释。另运行 `node --test server/test/miniprogramStaticAssets.test.js` 检查模板依赖。在微信工具重新扫描代码质量，再预览并打开主包和全部分包，分别检查工作台内嵌管理与旧入口跳转。此次官方预览共 3796147 字节，最大分包为工作台的 1155971 字节。
+
+## 2026-12-23 工作台首次打开时模拟器报告 routeDone 找不到页面
+
+14:55:20 同一 webviewId 40 产生一条路由错误和一次系统异常上报。微信编译日志显示当时正在首次载入工作台首页，旧评分管理链接直到 14:55:32 才打开。首页在未选择管理页签时就同步处理了管理组件及其依赖。冷启动还有工具读取 app.json 报 EMFILE、误报已有 WXML 缺失的独立现象，不能据此断定 SDK 内部错误的唯一原因。
+
+工作台首页使用 componentPlaceholder 推迟管理组件加载，触底前确认组件方法可调用。微信工具的 watchOptions 排除临时目录、依赖、网页构建和测试产物，保留小程序源码监听与打包规则。编译日志显示首次加载的工作台页面和组件由 29 个降至 8 个，另 21 个在打开管理页签时加载。
+
+执行 `node scripts/scoring-home-lifecycle-test.js`、`node scripts/trusted-navigation-recovery-test.js` 和 `node scripts/miniprogram-page-registration-test.js`。微信工具清编译缓存后按场地、消息、评分、审核、组织、工作台顺序打开分包，再打开内嵌管理及旧管理链接。逐次对照路由开始、完成的页面编号与控制台错误，不能只检查最终页面存在或只监听自动化异常。
+
+15:10 冷启动复测的 11 次路由和 15:12 门户点击评分、进入管理后返回的 2 次路由，开始与完成编号全部匹配。控制台另有同步云代码列表时 TLS 连接中断，预览重试后主包和 6 个分包成功，共 3796240 字节。上述结果来自微信模拟器及官方预览，实体设备未完成现场验证。
+
+## 2026-12-23 评分人类别修改时微信确认弹窗打不开
+
+自动生成的评分人类别原先不限制工作角色性质。管理员选定性质后保存，微信开发者工具提示 `showModal:fail confirmText length should not larger than 4 Chinese characters`。同页清除不适用身份的按钮也超过四个汉字。两个弹窗改用原生按钮，保留范围说明、取消、确认和会话检查。
+
+执行 `node --test server/test/scoringNatureMini.test.js server/test/scoringRuleSelfAssessment.test.js`，检查按钮长度、取消不提交、切换角色后旧确认失效、关闭自评保存和回读。执行 `node scripts/miniprogram-package-resources.js` 检查工作台副本。现场复核需从评分人类别打开原先不限性质的记录，指定性质，确认后重新打开检查性质和自评开关。
+
 ## 2026-12-23 生成评分人类别漏写工作角色性质
 
 在职岗位已有性质，生成的类别却无法批量配置。原实现按部门和身份分组后丢失了岗位性质。生成时改为在同一事务内读取有效岗位，将每组实际出现的性质去重并逐项核对组织与身份。管理员再次生成时，仅有修改权限才可补齐未指定性质、没有范围和评分记录的条件类别。保留原编号、自评开关和已有规则，不在读取时修改数据。
 
 运行 `node --test server/test/scoringBatchRateRules.test.js server/test/scoringPublicationAssignments.test.js` 核对多性质、重复生成、跨组织、指定岗位、已评分规则和整批回滚。使用隔离 MySQL 运行 `node server/test/auditTemplateSaveIntegration.test.js`，验证生成、无修改权限拒绝、原位补齐、批量保存以及重新读取。
+
+## 2026-12-23 口令登录被拒时误报过期，首次设置也提示重置
+
+小程序把登录入口的 HTTP 401 当成已有会话失效，异步读取的旧提示也可能在打开口令表单后出现。两端管理页无条件使用重置确认，不能据此推断成员已有口令。小程序仅有账号治理权限时切换成员未先清空安全详情，保存后也没有重读。原测试只检查登录入口不会跳转、确认框存在及保存后赋值，没有核对用户看到的提示及下一次读取。
+
+登录被拒留在表单，已登录后的业务请求失效仍回登录页。成员详情只按明确的口令状态区分首次设置和重置，读取失败可重试。新客户端提交确认时的有无口令状态，服务端在事务中复查，不一致就拒绝并要求重新核对。旧客户端不传此字段仍可使用。微信模拟器还发现重置按钮超出两列布局，已将成员确认框按钮限制在各自列宽内。
+
+运行 `node scripts/api-auth-recovery-test.js`、`node scripts/login-binding-refresh-test.js` 和 `node --test miniprogram/subpackages/scoring/pages/admin/tests/memberPassphrase.test.js miniprogram/subpackages/scoring/pages/admin/tests/personnelUiContract.test.js`。在隔离 MySQL 运行 `node server/test/authorizationIntegration.test.js`，验证初设、回读、未绑定微信登录、重置、清除、状态冲突拒绝及旧请求兼容。网页运行 `portal.spec.js` 与 `authorization-business-entry.spec.js` 的口令用例。微信开发者工具以模拟响应实际点击首次设置与重置，核对两次回读及按钮完整边界。实体手机与平板横竖屏未完成现场验证。
+
+## 2026-12-23 单独授权重置口令后仍无法打开成员或读取口令状态
+
+小程序首次加载人事目录时只检查部分读取权限，漏掉了单独的口令重置授权。详情接口又要求账号查看权，导致获授权的管理员无法区分初设和重置。目录把任何单项操作都标为完整账号管理权，按账号记录授权时，写入又可能误用人员编号判断范围。
+
+小程序用同一组权限决定成员入口和首次加载。在统一授权下，只有重置权的岗位可读取指定成员的账号是否存在、口令是否已设及可执行操作，不能由此查看绑定、设备或会话。服务端按当前组织和真实账号复核，提交时在事务内再次检查。超级管理员和获授权的岗位都可重置，仍保留对超级管理员账号的保护。单项授权不再标为完整管理权。
+
+在隔离 MySQL 运行 `node server/test/authorizationIntegration.test.js`，覆盖超级管理员、指定人员、指定账号、旧授权、明确禁止、只读、授权变更、跨组织拒绝和新旧口令登录。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/memberPassphrase.test.js miniprogram/subpackages/scoring/pages/admin/tests/personnelUiContract.test.js` 及网页 `authorization-business-entry.spec.js` 的成员口令用例，验证回读、按钮及二次确认。
+
+## 2026-12-23 评分详情退化为纯文字，评分人列表层次缺失
+
+评分详情拆成独立组件后，布局和状态样式仍依赖外层工作台，组件内没有完整的题卡和标签样式。评分人列表将身份和状态挤在一起，读取失败时还会误显示空名单。
+
+详情组件自行定义双栏人物、模板得分、逐题分数和权重的样式，零分和“不了解”分开显示。评分人列表区分已完成、未生效和未完成，只有可查的记录能进入详情。读取失败可重新加载，失败和加载中都不显示人数。网页同步核对长题目、历史岗位和评分说明。
+
+运行 `node scripts/scoring-result-detail-test.js`、`node scripts/wechat-template-runtime-audit.js`、`node scripts/ui-audit.js --strict`、`node scripts/dialog-scroll-contract-audit.js` 和网页 `admin-results.spec.js`。分包同步后用微信开发者工具实际点击名单、详情、说明与关闭，检查末题完整进入滚动视口。实体手机和 Pad 横竖屏须另行现场验证。
+
+## 2026-12-24 软键盘遮住当前字段，密文与资料保存栏重叠
+
+原逻辑只让外壳随键盘高度变化。正文仍停在原滚动位置，底栏覆盖了聚焦输入框。旧检查没有正确处理结束标签，且无法判断输入框所属的滚动区。成员详情在 390 × 844 的模拟器上注入 328px 键盘高度后可复现。
+
+每个可编辑字段绑定所在正文和焦点事件。按原生正文、键盘上沿和字段矩形计算滚动量，能容纳时把关联按钮一起滚入正文。失焦、切换焦点和离页废弃迟到测量。登录抽屉、人员选择、签名颜色浮层和可编辑确认框也要覆盖。禁止挤压或折叠正文控件、整页上推以及输入内容与操作栏重叠。
+
+运行 `node scripts/dialog-keyboard-audit.js`、`node scripts/dialog-focus-test.js`、`node scripts/viewport-portal-keyboard-test.js`、`node scripts/dialog-scroll-contract-audit.js`、`node scripts/button-alignment-test.js`、`node scripts/ui-control-completeness-test.js` 和 `node scripts/ui-audit.js --strict`。模拟器中正文从 176px 滚到 256px，口令按钮底边 419.61px，资料保存顶边 439.43px。模拟焦点和高度只验证交互及布局，实体手机、Pad 竖横屏须现场验证键盘、滚动末项和底栏点击。
+
+## 2026-12-24 保存资料被误认作保存口令，部分操作失败没有消息
+
+资料与口令独立提交。旧页面未区分两个保存入口，部分权限变化和空消息分支直接返回。部分页面没有消息组件，内嵌工作台又可能重复挂载。口令草稿未提交时阻止保存资料并解释处理方法。校验拒绝、明确失败、结果未确认、写入成功但刷新失败分别提示，禁止暗中重复写入。离页失效和用户取消不能触发确认动作。
+
+业务调用统一使用 `utils/appToast`。每个页面只挂载一个自定义消息组件。禁止微信原生消息和确认框以及失败时切回原生接口。入口、权限、提交、导出、删除、回读和重试分别运行 `node scripts/app-toast-fallback-test.js`、`node scripts/app-feedback-audit.js`、`node scripts/submission-feedback-audit.js`、`node scripts/submission-feedback-test.js`、`node scripts/loading-interface-audit.js` 和 `node --test miniprogram/subpackages/scoring/pages/admin/tests/memberPassphrase.test.js server/test/authorizationScoringRuleMini.test.js`。检查请求次数、回读状态和弹框出现时的目标成员，禁止记录输入内容。
+
+## 2026-12-24 评分结果排序末项滑不到也点不到
+
+横向原生滚动区继承整行宽度，左侧标签又占去 63px。即使滚到底，最右项仍完全处于可见区之外。共享筛选模板现在由独立容器分配标签后的剩余宽度，内部滚动区充满容器，选项不收缩，末项保留边距。直接使用筛选样式的页面也要检查剩余宽度。
+
+运行 `node scripts/list-filter-row-test.js`、`node scripts/ui-audit.js --strict`，检查模板和自定义横向筛选。微信模拟器中末项“按职能组”位于 290–351px，滚动区右边界 354px。实际点击后排序值为 `workGroup_asc`。改动标签、选项或共享滚动样式后应重测长标签、最后一项及选中态，核对三档设备。
+
+## 2026-12-24 评分与人事模板的返回确认绕过自定义消息
+
+只检查常规消息接口会漏掉原生离页提醒。评分和人事模板按实际改动挂载 `draft-leave-guard`，顶栏和系统返回共用项目确认弹框。取消后保留草稿，恢复原值、保存或离页销毁后清除保护。返回时须等拦截容器关闭后再离开，过早调用返回可能仍停留在当前页面。
+
+运行 `node scripts/draft-leave-test.js`、`node scripts/ui-navbar-test.js`、`node scripts/native-navigation-test.js`、`node scripts/hr-template-save-continuation-test.js` 和 `node scripts/app-feedback-audit.js`。微信开发者工具分别修改分数和模板名称，点返回后取消，核对草稿，再确认并检查页面栈。系统侧滑与实体返回键须另做现场验证。
+
+评分成功后立即返回也可能被未卸载的拦截层消费，产生 `navigateBack intercepted`，随后错误进入工作台首页。正常提交应等拦截层的 `afterleave` 再导航。模拟器验证正常提交和超时后回读确认两条路径，均只写一次，页面栈由 2 层变为 1 层，再次打开可读到提交的 3 分。
+
+## 2026-12-24 引用错语言文件导致解冻确认标题和按钮为空
+
+人事模块从自身文案中读取管理工作台才有的“解除账号冻结”。网页评分明细也引用了错误的模板名称键。两处改为读取现有的正确语言条目。口令清除、设备撤销和批量凭据操作遇到无效目标时应明确提示，不能继续提交。
+
+运行 `node scripts/copy-quality-audit-test.js`、`node scripts/copy-quality-audit.js` 和 `node --test miniprogram/subpackages/scoring/pages/admin/tests/memberPassphrase.test.js`。缺失引用或无效语言值单独阻断，不受历史标点和未使用语料统计影响。解冻测试核对标题和按钮，清除口令测试在确认前切换账号并验证没有请求。
+
+## 2026-12-24 数值和状态靠片段拼接，同名模板覆盖现有函数
+
+旧的计数、步骤、评分和导入说明分散在标签与调用处，容易把记录数说成设备数，或者在已经部分导入后仍提示重新导入。迁移时还可能让同名字符串覆盖正在调用的函数。按 `docs/copy/quality-582-scenes.md`、`quality-582-retirement.md` 和 `quality-582-language.md` 逐一检查原路径、同名键及替代位置，保留姓名链接与历史事实。网页和小程序共用完整模板。
+
+运行 `node scripts/copy-quality-audit.js --strict`、`node scripts/locale-template-integrity-test.js`、`node scripts/locale-align-runtime-test.js` 和 `node scripts/wechat-template-runtime-audit.js`。检查 0 分、小数、条件组、空值、姓名中的花括号及状态分支。不得降低模板复杂度限制或按哈希跨模块删除。
+
+## 2026-12-24 申请附件部分添加失败时缺少说明
+
+新增和编辑原来都只在全部失败时提示。现在保留原文件和本次成功项，按文件显示读取、格式或大小错误。运行 `node server/test/auditSubmissionActionPage.test.js`，分别验证两处入口的部分失败、全部失败和重试成功。手机和两种方向的平板仍需实际验证长文件名和多项失败的弹框滚动。

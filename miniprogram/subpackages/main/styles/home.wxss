@@ -1982,6 +1982,7 @@ scroll-view {
   line-height: 1.6;
 }
 .flow-detail-label {
+  margin-right: 0.5em;
   color: #64748b;
   font-weight: 600;
 }

@@ -27,7 +27,7 @@
       <article v-for="(clause,index) in form.clauses" :key="index" class="list-row rule-row stack">
         <div v-if="!isObject" class="row row-wrap"><span class="field-label">{{ relations.nature }}</span><span v-if="clause.natureIds===null" class="chip chip-blue">{{ relations.legacyScope }}</span><span v-for="id in clause.natureIds" :key="id" class="chip chip-blue">{{ natures.find(item=>item.id===id)?.name || relations.natureMissing }}</span></div>
         <strong>{{ isObject ? scopeLabel(clause.scopeType) : (clause.targetIdentity || ui.copy_c2453e59bf) }}</strong><div class="row row-wrap"><span class="chip chip-blue">{{ scopeLabel(clause.scopeType) }}</span><span v-if="!isObject" class="chip chip-sky">{{ clause.targetIdentity || ui.copy_05686d877c }}</span><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
-        <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes'" class="chip chip-orange">{{ ui.copy_5dc621d7b8 }} {{ ui.copy_92b82a2c4b }}{{ config.trimHighCount }}{{ ui.copy_1e53bfa3db }}{{ config.trimLowCount }})</span></div></div>
+        <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes' && config.trimHighCount != null && config.trimLowCount != null" class="chip chip-orange">{{ trimLabel(config) }}</span></div></div>
         <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause(index)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeClause(index)">{{ ui.copy_acc985cabc }}</button></div>
       </article>
     </section>
@@ -92,6 +92,12 @@
   </div>
 </template>
 <script setup>
+function trimLabel({ trimHighCount: high, trimLowCount: low }) {
+  if (high > 0 && low > 0) return ui.trimSummary.replace('{high}', high).replace('{low}', low);
+  if (high > 0) return ui.trimHighest.replace('{high}', high);
+  if (low > 0) return ui.trimLowest.replace('{low}', low);
+  return ui.keepScores;
+}
 import ScoringGuidance from './ScoringGuidance.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import PersonnelPicker from './PersonnelPicker.vue';

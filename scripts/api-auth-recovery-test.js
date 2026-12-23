@@ -35,6 +35,29 @@ async function run() {
   const before = relaunches.length;
   await assert.rejects(api.callFunction({ name: 'auth/password/session' }), (error) => !error.silent);
   assert.strictEqual(relaunches.length, before, '登录入口自身失败应留在当前表单');
+  let login;
+  global.Page = definition => { login = definition; };
+  require('../miniprogram/subpackages/main/pages/login/login');
+  const messages = require('../shared/locales/zh-CN/login').messages;
+  const notices = [];
+  require('../miniprogram/utils/appToast').showToast = options => notices.push(options.title);
+  login.setData = patch => Object.assign(login.data, patch);
+  login.data.authNotice = messages.relogin;
+  login.openPasswordLogin();
+  assert.strictEqual(login.data.authNotice, '');
+  login.setData({ passwordStudentId: 'fixture', password: 'rejected-passphrase' });
+  for (const status of ['login_failed', 'auth_failed']) {
+    wx.request = options => {
+      assert(options.url.endsWith('/auth/password/session'));
+      options.success({ statusCode: 401, data: { status }, header: {} });
+    };
+    await login.onPasswordLogin();
+    assert.strictEqual(notices.pop(), messages.loginInvalid);
+    assert.strictEqual(login.data.stage, 'password');
+    assert.strictEqual(login.data.loading, false);
+    assert.strictEqual(relaunches.length, before);
+    assert.strictEqual(loginCalls, 0);
+  }
   console.log('两种登录过期均不自动换号、不重放业务操作测试通过');
 }
 run().catch((error) => { console.error(error); process.exitCode = 1; });

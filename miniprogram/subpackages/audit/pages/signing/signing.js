@@ -1,4 +1,5 @@
 const copy = require('../../package-resources/locales/zh-CN/auditSigning');
+const appToast = require('../../../../utils/appToast');
 const common = require('../../../../locales/zh-CN/common');
 const { signatureGeometry } = require('../../utils/auditSignatureGeometry');
 const assets = require('../../../../utils/auditSigningAssets');
@@ -43,12 +44,13 @@ Page({
     if (event.detail.expanded && this.data.layersExpanded) this.closeLayers();
   },
   onShow() {
+    this._hidden = false;
     const state = orgSession.consume(this);
     if (state.changed || this._scope && !orgSession.isCurrent(this._scope)) {
       orgSession.invalidateRequests(this); this._request = (this._request || 0) + 1; this.cancel();
     } else if (this._waiter) this.startCanvasTimer();
   },
-  onHide() { if (this._readyTimer) clearTimeout(this._readyTimer); this._readyTimer = null; },
+  onHide() { this._hidden = true; if (this._readyTimer) clearTimeout(this._readyTimer); this._readyTimer = null; },
   onResize() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); },
   onPageScroll() { const pad = this.selectComponent('#signingPad'); if (pad) pad.measure(); },
   onUnload() {
@@ -263,8 +265,14 @@ Page({
   openConfirmHelp() { if (this.data.hasStep) this.setData({ confirmHelp: true }); },
   closeConfirmHelp() { this.setData({ confirmHelp: false }); },
   noop() {},
+  showExportError(content) {
+    if (!content || !this._alive || this._hidden || !orgSession.isCurrent(this._scope)) return;
+    this.setData({ exportNotice: content });
+    appToast.showModal({ content, showCancel: false });
+  },
   async confirm() {
-    if (!this.data.ready || this.data.saving || this.data.processing || this.data.notice) return;
+    if (this.data.saving || this.data.processing) return;
+    if (!this.data.ready || this.data.notice) return this.showExportError(this.data.notice || copy.failed);
     this.setData({ saving: true, exportNotice: '' });
     let savingSignature = false;
     try {
@@ -279,7 +287,7 @@ Page({
         }
       }
       if (!this._alive || !orgSession.isCurrent(this._scope) || this._handoff.draft.locked) return;
-      if (this._handoff.pad && !exports.length) { this.setData({ exportNotice: copy.empty }); return; }
+      if (this._handoff.pad && !exports.length) return this.showExportError(copy.empty);
       if (this.data.allowSaveTemplate && this.data.saveTemplate && this._templateImageSaved !== exports[0].imageData) {
         savingSignature = true;
         const result = await callFunction({ name: 'saveSignature', data: { id: '', name: copy.signature, imageData: exports[0].imageData } });
@@ -294,7 +302,10 @@ Page({
         if (orgSession.isCurrent(this._scope) && !handoff.draft.locked && handoff.confirm) handoff.confirm(exports);
         resolve();
       }, error => { this._finished = false; reject(error); }));
-    } catch (error) { if (this._alive) this.setData({ exportNotice: savingSignature ? getErrorText(error) : error.message === 'too_large' ? copy.tooLarge : copy.exportFailed }); }
+    } catch (error) {
+      this.showExportError(savingSignature ? getErrorText(error, copy.signatureSaveFailed)
+        : error.message === 'too_large' ? copy.tooLarge : copy.exportFailed);
+    }
     finally { if (this._alive) this.setData({ saving: false }); }
   },
   leaveWorkspace(success, fail) {

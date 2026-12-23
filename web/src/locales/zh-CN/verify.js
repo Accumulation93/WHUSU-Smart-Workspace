@@ -21,7 +21,7 @@ export default Object.freeze({
   fileLabel: src_web.verify.fileLabel,
   filePlaceholder: src_fileIO.choose,
   fileTooLarge: src_web.verify.fileTooLarge,
-  fileReadFailed: src_submissionDetail.copy_03d69a9d28,
+  fileReadFailed: src_submissionDetail.copy_e4882ec81b,
   fileRequired: src_verification.copy_cbf65b3559,
   verifyAction: src_web.verify.verifyAction,
   verifying: src_web.verify.verifying,

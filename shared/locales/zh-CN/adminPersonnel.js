@@ -11,7 +11,6 @@ module.exports = Object.freeze({
   hrTemplateSwitchActionDelete: '删除现有资料',
   hrTemplateSwitchDuplicateTarget: '请为每个资料项选择不同的目标资料项。',
   hrTemplateSwitchIncompatibleReportTitle: '部分资料无法移入',
-  hrTemplateSwitchIncompatibleReportIntro: '以下资料项与目标资料项的格式不匹配，无法直接移入：',
   hrTemplateSwitchIncompatibleReportHint: '可将该项改为“隐藏保存”保留原资料，或选择“删除现有资料”；调整后重新检查。',
   hrTemplateSwitchIncompatibleReportDetailIntro: '以下资料内容不符合新资料项的格式。可返回修改；若选择清空不兼容内容后应用，下列内容将被清空。',
   hrTemplateSwitchIncompatibleBackToEdit: '返回修改',

@@ -130,6 +130,14 @@ function plan(root) {
 function targetFor(file, pkg, mapping) {
   if (!mapping.has(file)) return file;
   if (!mapping.get(file).includes(pkg)) throw new Error('资源归属缺失：' + pkg + ' -> ' + file);
+  // 管理页与评分进度页共同导入这份样式。跨分包只保留一份，组件自身的 WXSS 仍随组件走。
+  if (file === SHARED_WORKBENCH_ROOT + 'adminWorkbenchStyles.wxss' && mapping.get(file).length > 1) {
+    return 'subpackages/main/styles' + RESOURCE_DIR + file;
+  }
+  // 工作台页面和嵌入式管理组件共用静态模板，WXS 和组件注册仍分别由两个宿主管理。
+  if (file === SHARED_WORKBENCH_ROOT + 'adminWorkbenchContent.wxml') {
+    return 'subpackages/main/templates' + RESOURCE_DIR + file;
+  }
   return pkg + RESOURCE_DIR + file;
 }
 function rewrite(source, from, output, pkg, state) {
@@ -166,6 +174,21 @@ function rewrite(source, from, output, pkg, state) {
   }
   return source;
 }
+// 只移除生成副本中词法单元之间的行首缩进，保留调试行号、注释及多行字符串的实际内容。
+function compactIndentation(source) {
+  let result = '';
+  let end = 0;
+  function append(start, next) {
+    result += source.slice(end, start).replace(/\n[ \t]+/g, '\n') + source.slice(start, next);
+    end = next;
+  }
+  parserExports.parse(source, {
+    ecmaVersion: 'latest',
+    onToken: token => append(token.start, token.end),
+    onComment: (block, text, start, next) => append(start, next)
+  });
+  return result + source.slice(end);
+}
 function sync(root = ROOT, write = false) {
   const state = plan(root);
   const expected = new Map();
@@ -173,7 +196,9 @@ function sync(root = ROOT, write = false) {
     const content = fs.readFileSync(path.join(state.mini, source), 'utf8').replace(/\r\n/g, '\n');
     for (const pkg of packages) {
       const target = targetFor(source, pkg, state.mapping);
-      expected.set(target, rewrite(content, source, target, pkg, state));
+      const rewritten = rewrite(content, source, target, pkg, state);
+      const workbenchScript = source.startsWith(SHARED_WORKBENCH_ROOT) && source.endsWith('.js');
+      expected.set(target, workbenchScript ? compactIndentation(rewritten) : rewritten);
     }
   }
   const generated = walk(state.mini).map(file => slash(path.relative(state.mini, file))).filter(file => file.includes(RESOURCE_DIR));

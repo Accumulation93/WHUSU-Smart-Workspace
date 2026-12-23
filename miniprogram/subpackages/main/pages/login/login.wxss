@@ -225,7 +225,7 @@ page {
   position: fixed;
   left: 18rpx;
   right: 18rpx;
-  bottom: calc(18rpx + env(safe-area-inset-bottom));
+  bottom: calc(18rpx + max(env(safe-area-inset-bottom), var(--kb-height, 0px)));
   padding: var(--ui-dialog-padding);
   border-radius: 30rpx;
   background: linear-gradient(135deg, rgba(255,255,255,0.97), rgba(247,250,255,0.90));
@@ -239,7 +239,8 @@ page {
   -webkit-backdrop-filter: blur(28rpx);
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 36rpx - env(safe-area-inset-bottom));
+  max-height: var(--ui-dialog-available);
+  box-sizing: border-box;
   overflow-x: hidden;
   overflow-y: hidden;
   overscroll-behavior: contain;
@@ -391,7 +392,7 @@ page {
     right: auto;
     width: calc(100vw - 48px);
     width: min(520px, calc(100vw - 48px));
-    bottom: 24px;
+    bottom: calc(24px + max(env(safe-area-inset-bottom), var(--kb-height, 0px)));
     transform: translate(-50%, 112%);
   }
 

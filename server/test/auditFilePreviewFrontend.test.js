@@ -27,10 +27,13 @@ require.cache[orgSessionPath] = {
   }
 };
 
-global.wx = {
+const appToast = require('../../miniprogram/utils/appToast');
+Object.assign(appToast, {
   showLoading() {},
   hideLoading() {},
-  showToast(options) { toasts.push(options.title); },
+  showToast(options) { toasts.push(options.title); }
+});
+global.wx = {
   downloadFile(options) { options.success({ statusCode: 409, tempFilePath: '' }); },
   request() { fallbackRequests += 1; }
 };
@@ -47,7 +50,7 @@ assert.deepStrictEqual(toasts, [copy.fileIntegrityFailure]);
 // 文件未写入时，提示不能诱导用户打开一个并不存在的本地文件。
 const dialogs = [];
 global.wx.env = { USER_DATA_PATH: '/isolated' };
-global.wx.showModal = options => dialogs.push(options);
+appToast.showModal = options => dialogs.push(options);
 global.wx.getFileSystemManager = () => ({
   accessSync() { throw new Error('absent'); },
   writeFile(options) { options.fail(new Error('disk full')); },

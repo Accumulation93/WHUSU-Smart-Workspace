@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior');
 // Behavior: settings tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -51,7 +53,7 @@ module.exports = Behavior({
     },
 
     onTimezoneChange(e) {
-      if (!this.data.canEditSystemTimezone) return;
+      if (!this.data.canEditSystemTimezone) return showActionIssue('forbidden');
       const idx = Number(e.detail.value);
       const option = this.data.timezoneOptions[idx];
       if (option) {
@@ -63,7 +65,7 @@ module.exports = Behavior({
     },
 
     async saveSystemConfig() {
-      if (!this.data.canEditSystemTimezone) return;
+      if (!this.data.canEditSystemTimezone) return showActionIssue('forbidden');
       const request = orgSession.beginRequest(this, 'saveSystemConfig');
       this.setLoading('saveSystemConfig', true);
       try {
@@ -73,13 +75,13 @@ module.exports = Behavior({
         if (!orgSession.isRequestCurrent(this, request)) return;
         if (result.status === 'success') {
           dateTime.setSystemTimezoneConfig(result.systemTimezoneOffset, result.timezoneConfigVersion);
-          wx.showToast({ title: localeCopy.copy_c1add6c36e, icon: 'success' });
+          appToast.showToast({ title: localeCopy.copy_c1add6c36e, icon: 'success' });
         } else {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
         }
       } catch (e) {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('saveSystemConfig', false);
       }
@@ -119,7 +121,7 @@ module.exports = Behavior({
 
     openOrgForm(e) {
       const id = e && e.currentTarget && e.currentTarget.dataset.id;
-      if (!canRenameOrganization(this, id)) return;
+      if (!canRenameOrganization(this, id)) return showActionIssue('forbidden');
       if (id) {
         const org = this.data.organizationList.find(function (o) { return o.id === id; });
         if (!org) return;
@@ -140,9 +142,10 @@ module.exports = Behavior({
     },
 
     async saveOrganization() {
-      if (!canRenameOrganization(this, this.data.orgFormData.id) || this.data.loadingMap.saveOrganization) return;
+      if (this.data.loadingMap.saveOrganization) return;
+      if (!canRenameOrganization(this, this.data.orgFormData.id)) return showActionIssue('forbidden');
       if (!this.data.orgFormData.name) {
-        wx.showToast({ title: localeCopy.copy_a032183564, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_a032183564, icon: 'none' });
         return;
       }
       const request = orgSession.beginRequest(this, 'saveOrganization');
@@ -155,14 +158,14 @@ module.exports = Behavior({
           if (!this.data.canReadOrganizations && result.organization && result.organization.id === data.id && typeof result.organization.name === 'string') {
             this.setData({ organizationList: [result.organization] });
           }
-          wx.showToast({ title: localeCopy.copy_d41345ef29, icon: 'success' });
+          appToast.showToast({ title: localeCopy.copy_d41345ef29, icon: 'success' });
           this.closeOrgForm();
           await this.loadOrganizations();
         } else {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
         }
       } catch (e) {
-        if (orgSession.isRequestCurrent(this, request)) wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        if (orgSession.isRequestCurrent(this, request)) appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('saveOrganization', false);
       }
@@ -173,7 +176,7 @@ module.exports = Behavior({
       const organizationId = e.currentTarget.dataset.id;
       if (!organizationId) return;
       const confirm = await new Promise(function (resolve) {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_96a69f21ff,
           content: localeCopy.copy_c1360f875d,
           confirmText: localeCopy.copy_292043f789,
@@ -183,19 +186,19 @@ module.exports = Behavior({
       });
       if (!confirm) return;
       this.setLoading('deleteOrganization', true);
-      wx.showLoading({ title: localeCopy.copy_7946938ca9, mask: true });
+      appToast.showLoading({ title: localeCopy.copy_7946938ca9, mask: true });
       try {
         const result = await this.callCloud('deleteOrganization', { organizationId });
         if (result.status === 'success') {
-          wx.showToast({ title: localeCopy.copy_770ca6e54d, icon: 'success' });
+          appToast.showToast({ title: localeCopy.copy_770ca6e54d, icon: 'success' });
           await this.loadOrganizations();
         } else {
-          wx.showToast({ title: result.message || localeCopy.copy_076bb5d383, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_076bb5d383, icon: 'none' });
         }
       } catch (e) {
-        wx.showToast({ title: localeCopy.copy_076bb5d383, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_076bb5d383, icon: 'none' });
       }
-      wx.hideLoading();
+      appToast.hideLoading();
       this.setLoading('deleteOrganization', false);
     },
 
@@ -204,7 +207,7 @@ module.exports = Behavior({
       const { id, name } = e.currentTarget.dataset;
       if (!id || !name) return;
       const confirm = await new Promise(function (resolve) {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.setSystemDefaultOrganization,
           content: localeCopy.systemDefaultOrganizationHelp + '\n' + name,
           confirmText: localeCopy.copy_6616a4de3c,
@@ -215,7 +218,7 @@ module.exports = Behavior({
       if (!confirm) return;
 
       this.setLoading('switchOrganization', true);
-      wx.showLoading({ title: localeCopy.settingDefaultOrganization, mask: true });
+      appToast.showLoading({ title: localeCopy.settingDefaultOrganization, mask: true });
 
       try {
         const result = await this.callCloud('switchOrganization', {
@@ -223,27 +226,27 @@ module.exports = Behavior({
           organizationName: name
         });
         if (result.status === 'success') {
-          wx.showToast({ title: localeCopy.defaultOrganizationSaved(name), icon: 'success' });
+          appToast.showToast({ title: localeCopy.defaultOrganizationSaved(name), icon: 'success' });
           this.applySystemDefaultOrganization(id, name);
         } else {
-          wx.showToast({ title: getErrorText(createResultError(result, localeCopy.defaultOrganizationRejected)), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result, localeCopy.defaultOrganizationRejected)), icon: 'none' });
         }
       } catch (e) {
-        wx.showToast({ title: localeCopy.defaultOrganizationUnknown, icon: 'none' });
+        appToast.showToast({ title: localeCopy.defaultOrganizationUnknown, icon: 'none' });
       }
-      wx.hideLoading();
+      appToast.hideLoading();
       this.setLoading('switchOrganization', false);
     },
 
     async createAndSwitchOrganization() {
       if (!this.data.isSuperAdmin) return;
       if (!this.data.orgFormData.name) {
-        wx.showToast({ title: localeCopy.copy_a032183564, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_a032183564, icon: 'none' });
         return;
       }
       const organizationName = this.data.orgFormData.name;
       const confirm = await new Promise(function (resolve) {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.setSystemDefaultOrganization,
           content: localeCopy.systemDefaultOrganizationHelp + '\n' + organizationName,
           confirmText: localeCopy.copy_d5f0842283,
@@ -254,15 +257,15 @@ module.exports = Behavior({
       if (!confirm) return;
 
       this.setLoading('switchOrganization', true);
-      wx.showLoading({ title: localeCopy.copy_4706701186, mask: true });
+      appToast.showLoading({ title: localeCopy.copy_4706701186, mask: true });
 
       let createdOrganization = null;
       try {
         // 创建确认后立即保存已生成的编号，后续失败不能重复创建。
         const saveResult = await this.callCloud('saveOrganization', { name: organizationName });
         if (saveResult.status !== 'success') {
-          wx.hideLoading();
-          wx.showToast({ title: getErrorText(createResultError(saveResult)), icon: 'none' });
+          appToast.hideLoading();
+          appToast.showToast({ title: getErrorText(createResultError(saveResult)), icon: 'none' });
           this.setLoading('switchOrganization', false);
           return;
         }
@@ -276,16 +279,16 @@ module.exports = Behavior({
           organizationName
         });
         if (result.status === 'success') {
-          wx.showToast({ title: localeCopy.defaultOrganizationSaved(organizationName), icon: 'success' });
+          appToast.showToast({ title: localeCopy.defaultOrganizationSaved(organizationName), icon: 'success' });
           this.closeOrgForm();
           this.applySystemDefaultOrganization(saveResult.organization.id, organizationName);
         } else {
-          wx.showToast({ title: localeCopy.organizationCreatedDefaultRejected(organizationName), icon: 'none' });
+          appToast.showToast({ title: localeCopy.organizationCreatedDefaultRejected(organizationName), icon: 'none' });
         }
       } catch (e) {
-        wx.showToast({ title: createdOrganization ? localeCopy.organizationCreatedDefaultUnknown(organizationName) : getErrorText(e), icon: 'none' });
+        appToast.showToast({ title: createdOrganization ? localeCopy.organizationCreatedDefaultUnknown(organizationName) : getErrorText(e), icon: 'none' });
       }
-      wx.hideLoading();
+      appToast.hideLoading();
       this.setLoading('switchOrganization', false);
     }
   }

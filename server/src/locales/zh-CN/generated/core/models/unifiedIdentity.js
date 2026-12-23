@@ -17,7 +17,6 @@ module.exports = Object.freeze({
   copy_33dbab4037: '请重新提交账号恢复申请',
   copy_3e75d7ee9b: "账号安全状态已更新",
   copy_3e9f5046ae: '请刷新认证申请列表',
-  copy_4331db909f: "岗位",
   copy_485abf3ee5: '请稍后刷新认证设置',
   copy_4cc5002771: '请刷新账号列表',
   copy_518fa5022c: '微信绑定已失效',

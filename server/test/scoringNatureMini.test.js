@@ -11,8 +11,14 @@ function harness() {
   const calls = [], confirmations = [];
   let confirm = false, current = true;
   const context = { module: { exports: {} }, Behavior: value => value,
-    wx: { showModal: async options => { confirmations.push(options); return { confirm }; }, showToast() {} },
+    wx: { showModal: async options => {
+      assert.ok(Array.from(options.confirmText || '').length <= 4, '微信原生确认按钮不能超过四个汉字');
+      confirmations.push(options);
+      return { confirm };
+    }, showToast() {} },
     require(name) {
+      if (name.endsWith('/appToast')) return context.wx;
+      if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
       if (name.endsWith('/adminUtils')) return { emptyRuleForm: () => ({ natureIds: [], clauses: [] }),
         buildRuleClausesForSave: form => ({ ok: true, clauses: form.clauses }),
@@ -55,12 +61,15 @@ test('小程序评分性质按适用并集筛选，取消不清除身份，确�
 
 test('小程序评分保存提交双方性质并读取保存结果，旧范围确认取消不提交', async () => {
   const h = harness();h.page.data.ruleForm.legacyNature = true;
+  h.page.data.ruleForm.allowSelfAssessment = false;
   await h.page.saveRuleCategory();assert.equal(h.calls.length, 0);
+  assert.match(h.confirmations[0].content, /Staff/);
   h.setConfirm(true);await h.page.saveRuleCategory();
   assert.equal(h.calls[0].name, 'saveRateRule');
   assert.deepEqual(Array.from(h.calls[0].body.natureIds), ['staff']);
   assert.deepEqual(Array.from(h.calls[0].body.clauses[0].natureIds), ['staff']);
   assert.equal(h.calls[1].readBack.scorerIdentityId, 'i');
+  assert.equal(h.calls[1].readBack.allowSelfAssessment, false);
 });
 
 test('角色切换后确认失效，缺性质的新配置不发送请求', async () => {

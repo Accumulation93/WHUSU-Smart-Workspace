@@ -220,6 +220,45 @@ test('account read-only role inspects security without write controls or profile
   expect(profileReads).toBe(0);
 });
 
+test('member passphrase needs a confirmed status and distinguishes first setup from reset', async ({ page }) => {
+  await grant(page,['auth.accounts.resetPassphrase']);
+  const accountOperations={read:false,resetPassphrase:true};
+  let configured=false, reads=0;
+  const writes=[];
+  await page.route('**/api/listHrGovernance',route=>route.fulfill({json:{status:'success',rows:[{
+    id:'member',hrId:'member',personId:'person',name:'Member',accountOperations,auth:{status:'verified'}
+  }]}}));
+  await page.route('**/api/admin/auth/security',route=>route.fulfill({json:{status:'success',accountExists:true,
+    canGlobalManage:false,accountOperations,passphraseSet:++reads===1 ? null : configured}}));
+  await page.route('**/api/admin/auth/security/passphrase',route=>{
+    writes.push(route.request().postDataJSON());
+    configured=true;
+    return route.fulfill({json:{status:'success',passphraseSet:true}});
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const submit=page.getByRole('button',{name:adminUi.savePassphrase,exact:true});
+  await expect(submit).toHaveCount(0);
+  await page.getByRole('button',{name:authorization.retry,exact:true}).click();
+  const field=page.locator('input[autocomplete="new-password"]');
+  await field.fill('short');
+  await submit.click();
+  await expect(page.getByText(authorization.unified.passphraseLengthInvalid)).toBeVisible();
+  for (const reset of [false,true]) {
+    const value=reset?'updated-fixture-value':'initial-fixture-value';
+    await field.fill(value);
+    await submit.click();
+    const modal=page.getByRole('dialog',{name:reset?authorization.capabilityNames['auth.accounts.resetPassphrase']:adminUi.copy_4a52a9d301,exact:true});
+    await expect(modal).toContainText(reset?authorization.unified.resetPassphraseConfirmation:authorization.unified.setPassphraseConfirmation);
+    await modal.getByRole('button',{name:commonCopy.confirm,exact:true}).click();
+    await expect.poll(()=>writes.length).toBe(reset?2:1);
+    expect(writes.at(-1)).toEqual({personId:'person',value,expectedPassphraseSet:reset});
+    await expect(page.locator('.chip').filter({hasText:adminUi.copy_563acb4455})).toContainText(adminUi.copy_02a2beb65d);
+    await expect(page.getByRole('button',{name:adminUi.copy_b92f43fb29,exact:true})).toHaveCount(0);
+    await expect(field).toHaveValue('');
+  }
+  await expect.poll(()=>reads).toBeGreaterThanOrEqual(4);
+});
+
 test('policy reader sees current switches and cannot save', async ({ page }) => {
   await grant(page,['auth.policy.read']);
   await page.route('**/api/admin/auth/policy',route=>{expect(route.request().postDataJSON()).toEqual({action:'get'});return route.fulfill({json:{status:'success',policy:{initial_claim_enabled:true,allow_passphrase:true,allow_recovery_code:false}}});});

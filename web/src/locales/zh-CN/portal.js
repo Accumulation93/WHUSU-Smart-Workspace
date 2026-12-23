@@ -54,8 +54,6 @@ export default Object.freeze({
   workContextHint: src_main.portal.view.workContextHint,
   loadingHint: src_main.portal.view.loadingHint,
   todoTitle: src_main.portal.view.todoTitle,
-  totalPrefix: src_admin.copy_b4c3e73028,
-  itemSuffix: src_main.portal.view.itemSuffix,
   viewAll: src_main.portal.view.viewAll,
   noTodos: src_main.portal.view.noTodos,
   todoType: src_main.portal.view.todoType,

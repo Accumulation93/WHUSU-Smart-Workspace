@@ -8,11 +8,13 @@ const vm = require('node:vm');
 
 function harness(actions) {
   const filename = path.join(__dirname, '../../miniprogram/subpackages/scoring/pages/admin/modules/ruleBehavior.js');
-  const calls = [], confirmations = [];
+  const calls = [], confirmations = [], issues = [];
   let current = true;
   const context = { module: { exports: {} }, Behavior: value => value,
-    wx: { showModal: options => confirmations.push(options), showToast() {} },
+    wx: { showModal: options => confirmations.push(options), showToast() {}, showLoading() {}, hideLoading() {} },
     require(name) {
+      if (name.endsWith('/appToast')) return context.wx;
+      if (name.endsWith('/actionFeedback')) return reason => issues.push(reason);
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
       if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
@@ -24,13 +26,47 @@ function harness(actions) {
     data: { authorizationEnforced: true, ruleForm: { id: '' },
       actionCapabilities: Object.fromEntries(actions.map(action => ['scoring.rules.' + action, true])) },
     async callCloud(name, body) { calls.push({ name, body }); return { status: 'success' }; },
+    readRules: context.module.exports.methods.loadRuleList,
     async loadRuleList() {}
   };
-  return { page, calls, confirmations, invalidate: () => { current = false; } };
+  return { page, calls, confirmations, issues, invalidate: () => { current = false; } };
 }
 
+test('生成规则只写一次，回读失败保留旧列表并明确提示，业务拒绝不显示成功', async () => {
+  for (const mode of ['success', 'unreadable', 'forbidden']) {
+    const { page, confirmations } = harness(['create']);
+    let reads = 0, writes = 0;
+    page.data.currentActivityId = 'a';
+    page.data.ruleList = [{ id: 'old' }];
+    page.loadRuleList = page.readRules;
+    page.setLoading = (_, value) => { page.loading = value; };
+    page.wait = async () => {};
+    page.setData = patch => Object.assign(page.data, patch);
+    page.refreshRuleNatureChoices = () => {};
+    page.setRuleListState = rows => { page.data.ruleList = rows; };
+    page.callCloud = async (name, payload) => {
+      assert.equal(payload.activityId, 'a');
+      if (name === 'generateRateTargetRules') {
+        writes++;
+        return mode === 'forbidden' ? { status: 'forbidden', message: 'denied' } : { status: 'success', ruleCount: 1 };
+      }
+      assert.equal(name, 'listRateRules');
+      reads++;
+      return mode === 'unreadable' ? { status: 'error' } : { status: 'success', rules: [{ id: 'new' }] };
+    };
+    await page.generateRuleCategoriesFinal();
+    assert.equal(writes, 1);
+    assert.equal(reads, mode === 'forbidden' ? 0 : mode === 'success' ? 1 : 3);
+    assert.equal(page.loading, false);
+    assert.equal(page.data.ruleList[0].id, mode === 'success' ? 'new' : 'old');
+    assert.equal(confirmations.length, mode === 'success' ? 0 : 1);
+    if (mode === 'unreadable') assert.ok(confirmations[0].title && confirmations[0].content);
+    if (mode === 'forbidden') assert.equal(confirmations[0].content, 'denied');
+  }
+});
+
 test('评分规则只读不能通过事件调用新增、编辑、批量修改、生成或删除', async () => {
-  const { page, calls, confirmations } = harness(['read']);
+  const { page, calls, confirmations, issues } = harness(['read']);
   for (const method of ['saveRule', 'saveRuleCategory', 'applyClausesToSelectedRules',
     'generateRuleCategories', 'generateRuleCategoriesSafe', 'generateRuleCategoriesFinal', 'generateDefaultRules']) {
     await page[method]();
@@ -39,6 +75,7 @@ test('评分规则只读不能通过事件调用新增、编辑、批量修改�
   page.deleteRule({});
   assert.equal(calls.length, 0);
   assert.equal(confirmations.length, 0);
+  assert.ok(issues.includes('forbidden'));
 });
 
 test('新增和修改权限不互相代替', async () => {

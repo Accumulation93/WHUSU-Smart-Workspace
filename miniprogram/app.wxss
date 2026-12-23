@@ -120,7 +120,7 @@ page,
    */
   --ui-dialog-capsule-floor: 108px;
   --ui-dialog-top-reserve: calc(max(var(--ui-navbar-height, 0px), calc(env(safe-area-inset-top) + 44px), var(--ui-dialog-capsule-floor, 108px)) + var(--ui-dialog-edge, 36rpx));
-  --ui-dialog-bottom-reserve: calc(env(safe-area-inset-bottom) + var(--kb-height, 0px) + var(--ui-dialog-edge, 36rpx));
+  --ui-dialog-bottom-reserve: calc(max(env(safe-area-inset-bottom), var(--kb-height, 0px)) + var(--ui-dialog-edge, 36rpx));
   --ui-dialog-available: calc(100vh - var(--ui-dialog-top-reserve) - var(--ui-dialog-bottom-reserve));
   /* 外壳内固定块（标题、底栏与内外留白）的语义高度，用于推导正文确定高度。 */
   --ui-dialog-body-reserve: 220rpx;
@@ -1305,12 +1305,14 @@ scroll-view.ui-dialog-scroll--x {
 }
 
 .ui-dialog-footer {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   width: 100%;
   min-width: 0;
   padding-top: var(--ui-dialog-footer-gap, 20rpx);
   padding-bottom: 0;
-  background: linear-gradient(180deg, rgba(248,251,255,0.12), rgba(248,251,255,0.96) 26%);
+  background: linear-gradient(180deg, #f5f9ff, #f8fbff 26%);
   box-sizing: border-box;
 }
 

@@ -5,7 +5,7 @@
     <div class="dictionary-actions"><button type="button" class="btn btn-secondary" @click="selectAll">{{ ui.copy_00c8a8f256 }}</button><button type="button" class="btn btn-secondary" @click="deselectAll">{{ ui.copy_961862242a }}</button></div>
     <button v-for="item in filtered" :key="item.id" type="button" class="list-row dictionary-option" :class="{ selected: selected.includes(item.id) }" :aria-pressed="selected.includes(item.id)" @click="toggle(item.id)"><span class="stack-tight"><strong>{{ item.name }}</strong><span v-if="item.departmentName" class="muted">{{ item.departmentName }}</span></span></button>
     <p v-if="!filtered.length" class="muted">{{ ui.copy_cbbf92860a }}</p>
-    <template #footer><div class="dictionary-actions"><button type="button" class="btn btn-secondary" @click="$emit('cancel')">{{ ui.copy_06dbb49961 }}</button><button type="button" class="btn btn-primary" @click="$emit('confirm', selected)">{{ controls.confirmSelection }}</button></div><p class="muted dictionary-summary">{{ controls.selected }} {{ selected.length }} {{ controls.items }}</p></template>
+    <template #footer><div class="dictionary-actions"><button type="button" class="btn btn-secondary" @click="$emit('cancel')">{{ ui.copy_06dbb49961 }}</button><button type="button" class="btn btn-primary" @click="$emit('confirm', selected)">{{ controls.confirmSelection }}</button></div><p class="muted dictionary-summary">{{ controls.selectedItems(selected.length) }}</p></template>
   </GlassDialog>
 </template>
 <script setup>

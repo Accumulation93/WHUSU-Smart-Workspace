@@ -1,4 +1,5 @@
 'use strict';
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const ui = require('../../../../locales/zh-CN/authorization');
 const presentation = require('../../utils/authorizationPresentation');
 const { callFunction, getErrorText, showShortToast, createResultError, createLocalError } = require('../../../../utils/api');
@@ -99,7 +100,8 @@ Page({
     return true;
   },
   editBlockedScheme: function() {
-    if (this.data.busy || !this.data.schemeBlocked || !this.data.canEditScheme || !this._schemePayload) return;
+    if (this.data.busy || !this.data.schemeBlocked || !this._schemePayload) return;
+    if (!this.data.canEditScheme) return showActionIssue('forbidden');
     navigateToTrustedRoute('/subpackages/org/pages/authorizationEditor/authorizationEditor?kind=scheme&id=' + encodeURIComponent(this._schemePayload.id));
   },
   present: function(result) {

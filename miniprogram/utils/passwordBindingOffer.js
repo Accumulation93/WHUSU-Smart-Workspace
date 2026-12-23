@@ -1,3 +1,4 @@
+const appToast = require('./appToast');
 const { requestOptionalWechatBinding, showShortToast } = require('./api');
 const orgSession = require('./orgSession');
 const { passwordBinding: copy } = require('../locales/zh-CN/main');
@@ -50,29 +51,35 @@ function start(page) {
       fail: failed
     }); } catch (_) { failed(); }
   };
-  const wechatCode = function(done) {
-    if (!current() || typeof wx.login !== 'function') return finish();
+  const wechatCode = function(done, bindingRequested = false) {
     let settled = false;
-    work.timer = setTimeout(finish, 8000);
+    const failed = function() {
+      if (settled) return;
+      settled = true;
+      if (bindingRequested && current()) showShortToast(copy.failed);
+      finish();
+    };
+    if (!current() || typeof wx.login !== 'function') return failed();
+    work.timer = setTimeout(failed, 8000);
     try { wx.login({
       timeout: 8000,
       success(result) {
         if (settled) return;
+        if (!current() || !result || !result.code) return failed();
         settled = true;
         if (work.timer) clearTimeout(work.timer);
         work.timer = null;
-        if (!current() || !result || !result.code) return finish();
         done(result.code);
-      }, fail: finish
-    }); } catch (_) { finish(); }
+      }, fail: failed
+    }); } catch (_) { failed(); }
   };
   // 门户已进入后才启动；检查失败、离页及角色变化均静默放弃本次邀请。
   work.timer = setTimeout(function() {
     work.timer = null;
     wechatCode(function(code) {
       request('auth/security/wechat-binding-offer', code, function(result) {
-        if (result.available !== true || !current() || typeof wx.showModal !== 'function') return finish();
-        try { wx.showModal({
+        if (result.available !== true || !current() || typeof appToast.showModal !== 'function') return finish();
+        try { appToast.showModal({
           title: copy.title, content: copy.note,
           confirmText: copy.confirm, cancelText: copy.cancel,
           success(answer) {
@@ -80,10 +87,10 @@ function start(page) {
             // 检查用 code 不可复用；最终绑定必须重新校验双方是否仍未绑定。
             wechatCode(function(freshCode) {
               request('auth/security/bind-current-wechat', freshCode, function() {
-                if (current()) showShortToast(copy.success);
+                if (current()) showShortToast(copy.success, 'success');
                 finish();
               });
-            });
+            }, true);
           }, fail: finish
         }); } catch (_) { finish(); }
       });

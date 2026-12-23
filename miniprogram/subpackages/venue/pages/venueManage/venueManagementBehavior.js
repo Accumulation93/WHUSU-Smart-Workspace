@@ -1,3 +1,5 @@
+const appToast = require('../../../../utils/appToast');
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const calendarDateTime = require('../../../../utils/dateTime');
 const factsCopy = require('../../../../locales/zh-CN/venueFacts');
 const calendarCopy = require('../../../../locales/zh-CN/calendar');
@@ -21,7 +23,7 @@ const governanceCopy = require('../../package-resources/locales/zh-CN/adminGover
 const directApprovalCopy = require('../../package-resources/locales/zh-CN/approvalDirect');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const { buildBookingRuleDisplayList } = require('../../utils/venueRuleDisplay');
-const { dialogKeyboardBehavior } = require('../../package-resources/utils/dialogKeyboard');
+const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const flowManagementCopy = require('../../package-resources/locales/zh-CN/venueFlowManagement');
 const controlLayoutCopy = require('../../package-resources/locales/zh-CN/controlLayout');
 const adminTimeSelection = require('../../utils/adminTimeSelection');
@@ -45,6 +47,13 @@ function yearlyRangeLabels(value) {
   const rows = Array.isArray(value) ? value : value && Array.isArray(value.values) ? value.values : [];
   return rows.map(row => row && row.m && (row.dStart || row.d) && (row.dEnd || row.d)
     ? localeCopy.monthlyDateRange(row.m, row.dStart || row.d, row.dEnd || row.d) : factsCopy.timeRangeMissing);
+}
+
+function requireVenueWrite(page, resource, action) {
+  if (page._authorizationVisible === false) return false;
+  if (canOperate(page, resource, action)) return true;
+  showActionIssue('forbidden');
+  return false;
 }
 
 function canOperate(page, resource, action) {
@@ -395,7 +404,7 @@ module.exports = Behavior({
     condMultiPickerActiveDeptTab: '',
     bookingWindowForm: emptyBookingWindow(),
     advanceHourOptions: Array.from({ length: 721 }, (_, index) => String(index) + localeCopy.copy_7bbe7387fa),
-    advanceMinuteOptions: Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0') + localeCopy.copy_4f57bde8f7),
+    advanceMinuteOptions: Array.from({ length: 60 }, (_, index) => localeCopy.advanceMinuteOption(String(index).padStart(2, '0'))),
 
     // Rule editor
     ruleEditorVisible: false,
@@ -417,7 +426,8 @@ module.exports = Behavior({
     // Yearly date picker state
     yearlyPickMonth: 1,
     yearlyPickDay: 1,
-    yearlyDays: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31],
+    yearlyMonths: Array.from({ length: 12 }, (_, index) => localeCopy.monthOption(index + 1)),
+    yearlyDays: Array.from({ length: 31 }, (_, index) => localeCopy.dayOption(index + 1)),
 
     // Yearly range picker state
     yearlyRangeStartMonth: 1,
@@ -551,7 +561,7 @@ module.exports = Behavior({
     this._adminTimelineDrag = null;
     this._adminAvailabilityGeneration = (this._adminAvailabilityGeneration || 0) + 1;
     orgSession.invalidateRequests(this);
-    wx.hideLoading();
+    appToast.hideLoading();
   },
 
   managementUnload() {
@@ -731,13 +741,21 @@ module.exports = Behavior({
         callFunction({ name: 'listIdentities', data: {} }),
         callFunction({ name: 'listHrInfo', data: {} })
       ]);
-      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (!orgSession.isRequestCurrent(this, request) || this.data.authorizationEnforced) return;
+      if ([identRes, hrRes].some(result => result.status === 'org_context_required' || result.status === 'request_cancelled')) return;
+      const identitiesLoaded = identRes.status === 'success' && Array.isArray(identRes.identities);
+      const peopleLoaded = hrRes.status === 'success' && Array.isArray(hrRes.list);
       this.setData({
-        allIdentities: (identRes.status === 'success' ? identRes.identities : []) || [],
-        allNatures: identRes.natureOptions || [],
-        allHrPersons: (hrRes.status === 'success' ? hrRes.list : []) || []
+        allIdentities: identitiesLoaded ? identRes.identities : [],
+        allNatures: identitiesLoaded ? identRes.natureOptions || [] : [],
+        allHrPersons: peopleLoaded ? hrRes.list : []
       }, () => this._refreshRuleEditorRuleLabels());
-    } catch (_) {}
+      if (!identitiesLoaded || !peopleLoaded) showActionIssue('read');
+    } catch (error) {
+      if (!orgSession.isRequestCurrent(this, request) || this.data.authorizationEnforced || !getErrorText(error)) return;
+      this.setData({ allIdentities: [], allNatures: [], allHrPersons: [] }, () => this._refreshRuleEditorRuleLabels());
+      showActionIssue('read');
+    }
   },
 
   async loadVenues() {
@@ -773,12 +791,12 @@ module.exports = Behavior({
 
   // ── Venue CRUD ──
   startAdd() {
-    if (!canOperate(this, 'venue.resources', 'create')) return;
+    if (!requireVenueWrite(this, 'venue.resources', 'create')) return;
     this.setData({ editing: true, editId: '', editName: '', editLocation: '', editDesc: '' });
   },
 
   startEdit(e) {
-    if (!canOperate(this, 'venue.resources', 'update')) return;
+    if (!requireVenueWrite(this, 'venue.resources', 'update')) return;
     const v = this.data.venues.find(v => v.id === e.currentTarget.dataset.id);
     if (!v) return;
     this.setData({ editing: true, editId: v.id, editName: v.name, editLocation: v.location || '', editDesc: v.description || '' });
@@ -788,7 +806,7 @@ module.exports = Behavior({
 
   async saveVenue() {
     const { editId, editName, editLocation, editDesc } = this.data;
-    if (!canOperate(this, 'venue.resources', editId ? 'update' : 'create')) return;
+    if (!requireVenueWrite(this, 'venue.resources', editId ? 'update' : 'create')) return;
     if (!editName) { showShortToast(localeCopy.copy_4514e50856); return; }
     this.setData({ loading: true });
     try {
@@ -806,10 +824,10 @@ module.exports = Behavior({
   },
 
   async deleteVenue(e) {
-    if (!canOperate(this, 'venue.resources', 'delete')) return;
+    if (!requireVenueWrite(this, 'venue.resources', 'delete')) return;
     const id = e.currentTarget.dataset.id;
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_7f31eec657, content: localeCopy.copy_8ec6962e84,
       success: async (r) => {
         if (!r.confirm) return;
@@ -1008,7 +1026,7 @@ module.exports = Behavior({
     this._activityParticipantOriginal = '';
     const type = e.currentTarget.dataset.type; // 'open' | 'activity' | 'booking'
     const ruleId = e.currentTarget.dataset.id || '';
-    if (!canOperate(this, ruleResource(type, false), ruleId ? 'update' : 'create')) return;
+    if (!requireVenueWrite(this, ruleResource(type, false), ruleId ? 'update' : 'create')) return;
     let form = { name: '', cycleType: 'weekly', cycleValues: [], _cycleTypeIndex: type === 'activity' ? 1 : 1, timeStart: '09:00', timeEnd: '18:00', ruleType: 'admin', approverIdentityId: '', approverHrId: '', approverIdentityName: '', approverHrName: '', approverIdentityIndex: 0, approverHrIndex: 0 };
     if (type === 'activity') form.cycleValues = emptyActivityCycleValues();
     if (ruleId) {
@@ -1362,7 +1380,7 @@ module.exports = Behavior({
   async saveRule() {
     if (this.data.ruleSaving || this.data.ruleEditorType === 'activity' && this.data.activityParticipantState === 'loading') return;
     const flow = this.data.ruleEditorType === 'booking' && this.data.ruleForm.ruleType === 'flow';
-    if (!canOperate(this, ruleResource(this.data.ruleEditorType, flow), (flow ? this.data.selectedFlowId : this.data.ruleEditId) ? 'update' : 'create')) return;
+    if (!requireVenueWrite(this, ruleResource(this.data.ruleEditorType, flow), (flow ? this.data.selectedFlowId : this.data.ruleEditId) ? 'update' : 'create')) return;
     if (this.data.ruleEditorType === 'booking' && this.data.ruleForm.ruleType !== 'flow'
       && (this.data.bookingReferencesLoading || this.data.bookingReferencesError)) return;
     const { ruleEditId, ruleEditorType, ruleForm, rulesVenueId } = this.data;
@@ -1424,15 +1442,17 @@ module.exports = Behavior({
       && ((this.data.approvalFlows || []).some(function(flow) { return Number(flow.is_active) !== 0; })
         || (this.data.bookingRules || []).some(function(rule) { return rule.id !== ruleEditId && Number(rule.is_active) !== 0; }));
     if (disablesDirectRule || disablesOtherConfiguration) {
+      const snapshot = orgSession.getSnapshot();
       const confirmed = await new Promise(function(resolve) {
-        wx.showModal({
+        appToast.showModal({
           title: flowManagementCopy.switchTitle,
           content: disablesDirectRule ? flowManagementCopy.directToFlow : flowManagementCopy.flowToDirect,
           success: function(result) { resolve(Boolean(result.confirm)); },
           fail: function() { resolve(false); }
         });
       });
-      if (!confirmed || !canOperate(this, ruleResource(ruleEditorType, ruleForm.ruleType === 'flow'),
+      if (!confirmed || !orgSession.isCurrent(snapshot) || this.data.ruleForm !== ruleForm) return;
+      if (!requireVenueWrite(this, ruleResource(ruleEditorType, ruleForm.ruleType === 'flow'),
         (ruleForm.ruleType === 'flow' ? this.data.selectedFlowId : ruleEditId) ? 'update' : 'create')) return;
     }
     const saveRequest = orgSession.beginRequest(this, 'venueRuleSave');
@@ -1461,7 +1481,7 @@ module.exports = Behavior({
 
   async deleteRule(e) {
     const type = e.currentTarget.dataset.type;
-    if (!canOperate(this, ruleResource(type, false), 'delete')) return;
+    if (!requireVenueWrite(this, ruleResource(type, false), 'delete')) return;
     const id = e.currentTarget.dataset.id;
 
     const ep = type === 'open' ? 'deleteVenueOpenRule' : (type === 'activity' ? 'deleteVenueActivityRule' : 'deleteVenueBookingRule');
@@ -1530,7 +1550,7 @@ module.exports = Behavior({
     const request = orgSession.beginRequest(this, 'directApproveVenueBooking');
     this.setData({ directApprovingBooking: id });
     try {
-      const confirmation = await new Promise(resolve => wx.showModal({
+      const confirmation = await new Promise(resolve => appToast.showModal({
         title: directApprovalCopy.directApproveAction,
         content: directApprovalCopy.venue.directApproveConfirm,
         confirmText: directApprovalCopy.directApproveAction,
@@ -1554,7 +1574,8 @@ module.exports = Behavior({
   },
 
   async deleteVenueBooking(e) {
-    if (!this.data.canDeleteVenueBookings || this.data.deletingVenueBooking) return;
+    if (this.data.deletingVenueBooking || this._authorizationVisible === false) return;
+    if (!this.data.canDeleteVenueBookings) return showActionIssue('forbidden');
     const id = e.currentTarget.dataset.id;
     const request = orgSession.beginRequest(this, 'deleteVenueBooking');
     this.setData({ deletingVenueBooking: id });
@@ -1562,7 +1583,7 @@ module.exports = Behavior({
       const preview = await callFunction({ name: 'previewVenueBookingDeletion', data: { id } });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (preview.status !== 'success') throw new Error(preview.message || governanceCopy.failed);
-      const confirmation = await new Promise(resolve => wx.showModal({ title: governanceCopy.deleteTitle,
+      const confirmation = await new Promise(resolve => appToast.showModal({ title: governanceCopy.deleteTitle,
         content: governanceCopy.deleteBody.replace('{0}', preview.record.title),
         confirmText: governanceCopy.deleteConfirm, cancelText: governanceCopy.cancel,
         success: resolve, fail: () => resolve({ confirm: false }) }));
@@ -1575,7 +1596,7 @@ module.exports = Behavior({
       showShortToast(governanceCopy.deleted);
       await this.loadBookingsData();
     } catch (error) {
-      if (orgSession.isRequestCurrent(this, request) && !error.silent) wx.showModal({ title: governanceCopy.deleteTitle, content: getErrorText(error, governanceCopy.failed), showCancel: false });
+      if (orgSession.isRequestCurrent(this, request) && !error.silent) appToast.showModal({ title: governanceCopy.deleteTitle, content: getErrorText(error, governanceCopy.failed), showCancel: false });
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ deletingVenueBooking: '' });
     }
@@ -1715,11 +1736,12 @@ module.exports = Behavior({
 
   async submitApprovalAction() {
     const { approvalPopupId, approvalPopupAction, approvalPopupComment, approvalPopupTarget } = this.data;
-    if (!approvalPopupId || !approvalPopupAction) return;
+    if (this._authorizationVisible === false || !this.data.approvalPopupVisible) return;
+    if (!approvalPopupId || !approvalPopupAction) return showActionIssue('changed');
 
     const target = approvalPopupTarget
       || this.data.bookings.find(function(booking) { return booking.id === approvalPopupId; });
-    if (!target) return;
+    if (!target) return showActionIssue('changed');
 
     const endpoint = resolveVenueApprovalEndpoint(target, approvalPopupAction);
     const label = approvalPopupAction === 'approve'
@@ -1772,7 +1794,7 @@ module.exports = Behavior({
     const request = orgSession.beginRequest(this, 'manageTimetable');
     const { scheduleVenueId, scheduleWeekStart } = this.data;
     const dateTo = addDateDays(scheduleWeekStart, 6);
-    wx.showLoading({ title: localeCopy.copy_fc99c4cc7b });
+    appToast.showLoading({ title: localeCopy.copy_fc99c4cc7b });
     try {
       const res = await callFunction({
         name: 'getVenueSchedule',
@@ -1785,7 +1807,7 @@ module.exports = Behavior({
     } catch (e) {
       if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
     } finally {
-      if (orgSession.isRequestCurrent(this, request)) wx.hideLoading();
+      if (orgSession.isRequestCurrent(this, request)) appToast.hideLoading();
     }
   },
 
@@ -1948,7 +1970,7 @@ module.exports = Behavior({
   closeOccupiedPopup() { this.setData({ occupiedPopupVisible: false, occupiedPopupTime: '' }); },
 
   onTimeTargetTap(e) {
-    if (this.data.authorizationEnforced && !this.data.actionCapabilities['venue.bookings.createApproved']) return;
+    if (this.data.authorizationEnforced && !this.data.actionCapabilities['venue.bookings.createApproved']) return showActionIssue('forbidden');
     // Same pattern as date: data-date + data-time from DOM, no coordinate math
     const date = e.currentTarget.dataset.date;
     const time = e.currentTarget.dataset.time;
@@ -2004,7 +2026,7 @@ module.exports = Behavior({
   closeAdminBooking() {
     this._adminTimelineDrag = null;
     this._adminAvailabilityGeneration = (this._adminAvailabilityGeneration || 0) + 1;
-    wx.hideLoading();
+    appToast.hideLoading();
     this.setData({ adminBookingVisible: false });
   },
 
@@ -2028,7 +2050,7 @@ module.exports = Behavior({
     this._adminAvailabilityGeneration = generation;
     const request = orgSession.beginRequest(this, 'adminAvailability');
     this.setData({ adminTimelineBlocks: [], adminTimelineSelection: null, _adminDayData: null, adminStartHours: [], adminEndHours: [] });
-    wx.showLoading({ title: localeCopy.copy_96eaa4c0be });
+    appToast.showLoading({ title: localeCopy.copy_96eaa4c0be });
     try {
       const res = await callFunction({ name: 'getVenueSchedule',
         data: { venueId: this.data.scheduleVenueId, dateFrom: dateStr, dateTo: dateStr } });
@@ -2044,7 +2066,7 @@ module.exports = Behavior({
     } catch (e) {
       if (generation === this._adminAvailabilityGeneration && orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
     } finally {
-      if (generation === this._adminAvailabilityGeneration) wx.hideLoading();
+      if (generation === this._adminAvailabilityGeneration) appToast.hideLoading();
     }
   },
 
@@ -2151,7 +2173,7 @@ module.exports = Behavior({
   },
 
   async submitAdminBooking() {
-    if (this.data.authorizationEnforced && !this.data.actionCapabilities['venue.bookings.createApproved']) return;
+    if (!requireVenueWrite(this, 'venue.bookings', 'createApproved')) return;
     const { scheduleVenueId, adminBookingStartDate, adminBookingTitle, adminBookingTimeStart, adminBookingTimeEnd, adminBookingDesc, _adminDayData } = this.data;
     if (!scheduleVenueId || !adminBookingStartDate || !adminBookingTimeStart || !adminBookingTimeEnd) {
       showShortToast(localeCopy.copy_9dc5c7d79f); return;
@@ -2222,7 +2244,7 @@ module.exports = Behavior({
   },
 
   startEditPurpose(e) {
-    if (!canOperate(this, 'venue.purposes', 'update')) return;
+    if (!requireVenueWrite(this, 'venue.purposes', 'update')) return;
     const id = e.currentTarget.dataset.id;
     const p = this.data.purposes.find(p => p.id === id);
     if (p) this.setData({ purposeEditId: p.id, purposeEditText: p.text });
@@ -2234,7 +2256,7 @@ module.exports = Behavior({
 
   async savePurpose() {
     const { purposeEditId, purposeEditText } = this.data;
-    if (!canOperate(this, 'venue.purposes', purposeEditId ? 'update' : 'create')) return;
+    if (!requireVenueWrite(this, 'venue.purposes', purposeEditId ? 'update' : 'create')) return;
     const normalizedText = String(purposeEditText || '').trim();
     if (!normalizedText) { showShortToast(localeCopy.copy_fdb45fb38f); return; }
     if (unicodeLength(normalizedText) > BOOKING_PURPOSE_MAX_LENGTH) {
@@ -2255,13 +2277,13 @@ module.exports = Behavior({
   },
 
   deletePurpose(e) {
-    if (!canOperate(this, 'venue.purposes', 'delete')) return;
+    if (!requireVenueWrite(this, 'venue.purposes', 'delete')) return;
     const id = e.currentTarget.dataset.id;
     const purpose = (this.data.purposes || []).find((item) => String(item.id || '') === String(id || ''));
     if (!purpose) return;
     const target = Object.freeze({ id: String(purpose.id || ''), text: String(purpose.text || '') });
     const that = this;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_7f31eec657,
       content: localeCopy.bookingPurposeDelete(target.text),
       confirmText: localeCopy.copy_acc985cabc,
@@ -2274,7 +2296,7 @@ module.exports = Behavior({
   },
 
   async _deletePurposeTarget(target) {
-    if (!canOperate(this, 'venue.purposes', 'delete')) return;
+    if (!requireVenueWrite(this, 'venue.purposes', 'delete')) return;
     if (!target || !target.id) return;
     try {
       const res = await callFunction({ name: 'deleteVenueBookingPurpose', data: { id: target.id } });
@@ -2328,7 +2350,7 @@ module.exports = Behavior({
   },
 
   addApprovalFlow() {
-    if (!canOperate(this, 'venue.approvals', 'create')) return;
+    if (!requireVenueWrite(this, 'venue.approvals', 'create')) return;
     this._openApprovalFlowEditor({
       id: '',
       name: localeCopy.copy_9835b165c7,
@@ -2366,7 +2388,7 @@ module.exports = Behavior({
   },
 
   async saveBookingWindowSettings() {
-    if (!canOperate(this, 'venue.bookingWindows', 'create')) return;
+    if (!requireVenueWrite(this, 'venue.bookingWindows', 'create')) return;
     const windowForm = this.data.bookingWindowForm || emptyBookingWindow();
     const openMinutes = bookingWindowMinutes(windowForm.open);
     const deadlineMinutes = bookingWindowMinutes(windowForm.deadline);
@@ -2387,12 +2409,12 @@ module.exports = Behavior({
   },
 
   async toggleApprovalFlowFlag(e) {
-    if (!canOperate(this, 'venue.approvals', 'update')) return;
+    if (!requireVenueWrite(this, 'venue.approvals', 'update')) return;
     const id = String(e.currentTarget.dataset.id || '');
     const field = String(e.currentTarget.dataset.field || '');
     const value = Boolean(e.detail.value);
     const flow = (this.data.approvalFlows || []).find(function(item) { return item.id === id; });
-    if (!flow || !FLOW_FLAGS.includes(field) || (this.data.authorizationEnforced && !hasFlowMetadata(flow))) return;
+    if (!flow || !FLOW_FLAGS.includes(field) || (this.data.authorizationEnforced && !hasFlowMetadata(flow))) return showActionIssue('changed');
     const allowUserSelect = field === 'allow_user_select'
       ? value
       : Number(flow.allow_user_select) === 1;
@@ -2433,11 +2455,11 @@ module.exports = Behavior({
   },
 
   deleteApprovalFlow(e) {
-    if (!canOperate(this, 'venue.approvals', 'delete')) return;
+    if (!requireVenueWrite(this, 'venue.approvals', 'delete')) return;
     const id = String(e.currentTarget.dataset.id || '');
     const flow = (this.data.approvalFlows || []).find(function(item) { return item.id === id; });
     if (!flow) return;
-    wx.showModal({
+    appToast.showModal({
       title: localeCopy.copy_7f31eec657,
       content: localeCopy.copy_19aa0fdb46,
       success: async (r) => {
@@ -2455,7 +2477,7 @@ module.exports = Behavior({
   },
 
   openApprovalFlowStepEditor(e) {
-    if (!canOperate(this, 'venue.approvals', 'update')) return;
+    if (!requireVenueWrite(this, 'venue.approvals', 'update')) return;
     const id = String(e.currentTarget.dataset.id || '');
     const flow = (this.data.approvalFlows || []).find(function(item) { return item.id === id; });
     if (!flow) return;
@@ -2676,14 +2698,14 @@ module.exports = Behavior({
     const form=this.data.ruleForm._editingCondition,id=e.currentTarget.dataset.id,values=form.natureIds||[];
     const next=values.includes(id)?values.filter(value=>value!==id):values.concat(id);
     const invalid=(this.data.allIdentities||[]).filter(item=>(form.identIds||[]).includes(item.id)&&!(item.natureIds||[]).some(value=>next.includes(value)));
-    if(invalid.length){const answer=await new Promise(resolve=>wx.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||this.data.ruleForm._editingCondition!==form)return;}
+    if(invalid.length){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||this.data.ruleForm._editingCondition!==form)return;}
     this.setData({'ruleForm._editingCondition':this._decorateEditingCondition(Object.assign({},form,{natureIds:next,natureSelection:next.reduce((result,value)=>{result[value]=true;return result;},{}),identIds:(form.identIds||[]).filter(value=>!invalid.some(item=>item.id===value))}))});
   },
   async saveRuleFlowCondition() {
     const cond = this.data.ruleForm._editingCondition;
     if (!cond) return;
-    if(!(cond.natureIds||[]).length){wx.showModal({title:natureCopy.nature,content:natureCopy.selectNatureRequired,showCancel:false});return;}
-    if(cond.legacyNature){const answer=await new Promise(resolve=>wx.showModal({title:natureCopy.legacyScopeChangeTitle,content:natureCopy.legacyScopeChangeHelp((this.data.allNatures||[]).filter(item=>cond.natureIds.includes(item.id)).map(item=>item.name)),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||this.data.ruleForm._editingCondition!==cond)return;}
+    if(!(cond.natureIds||[]).length){appToast.showModal({title:natureCopy.nature,content:natureCopy.selectNatureRequired,showCancel:false});return;}
+    if(cond.legacyNature){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.legacyScopeChangeTitle,content:natureCopy.legacyScopeChangeHelp((this.data.allNatures||[]).filter(item=>cond.natureIds.includes(item.id)).map(item=>item.name)),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||this.data.ruleForm._editingCondition!==cond)return;}
     const rules = [...(this.data.ruleForm._editingStepRules || [])];
     const ruleData = {
       natureIds: cond.natureIds,
@@ -2932,7 +2954,7 @@ module.exports = Behavior({
           if (!tab.workGroups.length) continue;
           const hasSelection = tab.workGroups.some(wg => selected[String(wg.id)]);
           if (!hasSelection) {
-            wx.showToast({ title: localeCopy.departmentWorkGroupRequired(tab.deptName || localeCopy.copy_de00c3e48a), icon: 'none' });
+            appToast.showToast({ title: localeCopy.departmentWorkGroupRequired(tab.deptName || localeCopy.copy_de00c3e48a), icon: 'none' });
             return;
           }
         }

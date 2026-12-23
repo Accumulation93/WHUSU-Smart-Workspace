@@ -38,7 +38,7 @@
     </view>
 
 
-    <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'results'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
+    <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'results'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
     <scoring-admin-activity-panel id="scoring-activity-panel" wx:if="{{activeTab === 'activities'}}"
       locale-copy="{{localeCopy}}"
       scoring-extension="{{scoringExtension}}"
@@ -57,7 +57,6 @@
       activity-source-type-index="{{activitySourceTypeIndex}}"
       activity-source-loading="{{activitySourceLoading}}"
       activity-object-expanded-index="{{activityObjectExpandedIndex}}"
-      activity-locating="{{activityLocating}}"
       activity-list="{{activityList}}"
       loading-map="{{loadingMap}}"
       bindaction="onActivityPanelAction" />
@@ -217,7 +216,7 @@
             <view class="list-main">
               <view class="list-name">{{item.name}}</view>
               <view class="list-desc">{{item.description}}</view>
-              <view class="status-chip">{{localeCopy.copy_5b54c6c107}}{{item.questionCount}}</view>
+              <view wx:if="{{item.questionCount != null}}" class="status-chip">{{fmt.one(localeCopy.questionCountLabel, item.questionCount)}}</view>
               <view class="inline-actions list-actions-below card-actions">
                 <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.templates.create'] : (isSuperAdmin || user.permissions['scoring.templates'])}}" bindtap="duplicateTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_fbf1856932}}</text>
                 <text class="link ui-motion-chip" data-index="{{index}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.templates.update'] : (isSuperAdmin || user.permissions['scoring.templates'])}}" bindtap="editTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
@@ -294,7 +293,7 @@
         <view class="rule-panel-head">
           <view class="rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>
         </view>
-        <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{activityLocating || loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
+        <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
         <block wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
         <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : scoringExtension.scorerByConditions}}</view></picker></view>
         <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field"><readonly-person-table people="{{ruleScorerPeople}}" /><button class="secondary-btn ui-motion-button" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button></view>
@@ -360,7 +359,7 @@
               <view class="rule-template-tags">
                 <text class="rule-tag tag-weight">{{localeCopy.copy_30e235fb56}} {{template.weight}}</text>
                 <text class="rule-tag tag-order">{{localeCopy.copy_b06b169d19}} {{template.sortOrder}}</text>
-                <text class="rule-tag tag-method" wx:if="{{template.calculationMethod === 'trim_extremes'}}">{{localeCopy.copy_5dc621d7b8}} {{localeCopy.copy_92b82a2c4b}}{{template.trimHighCount}}{{localeCopy.copy_1e53bfa3db}}{{template.trimLowCount}})</text>
+                <text class="rule-tag tag-method" wx:if="{{template.calculationMethod === 'trim_extremes' && template.trimHighCount != null && template.trimLowCount != null}}">{{template.trimHighCount > 0 ? (template.trimLowCount > 0 ? fmt.two(localeCopy.trimSummary, template.trimHighCount, template.trimLowCount) : fmt.one(localeCopy.trimHighest, template.trimHighCount)) : (template.trimLowCount > 0 ? fmt.one(localeCopy.trimLowest, template.trimLowCount) : localeCopy.keepScores)}}</text>
               </view>
             </view>
           </view>
@@ -614,7 +613,7 @@
           <list-filter-row wx:if="{{resultTargetKind === 'object' && resultFilters.viewMode !== 'completion'}}" label="{{scoringExtension.objectGroup}}" range="{{resultObjectGroupOptions}}" value="{{pk.idx(resultObjectGroupOptions, resultFilters.groupName)}}" data-field="groupName" bindchange="onResultFilterChange" />
           <list-filter-row wx:if="{{resultTargetKind === 'object' && resultFilters.viewMode !== 'completion'}}" label="{{scoringExtension.objectSource}}" range="{{resultObjectSourceLabels}}" value="{{pk.idx(resultObjectSourceOptions, resultFilters.sourceType)}}" data-field="sourceType" bindchange="onResultFilterChange" />
           <list-filter-row label="{{localeCopy.copy_27d5123777}}" range="{{resultViewOptions}}" value="{{pk.idx(resultViewOptions, resultFilters.viewMode)}}" range-key="label" data-field="viewMode" bindchange="onResultFilterChange" />
-          <list-filter-row label="{{localeCopy.copy_caeab5d89c}}" range="{{resultSortOptions}}" value="{{pk.idx(resultSortOptions, resultFilters.sortMode)}}" range-key="label" data-field="sortMode" bindchange="onResultFilterChange" />
+          <list-filter-row id="result-sort-filter" label="{{localeCopy.copy_caeab5d89c}}" range="{{resultSortOptions}}" value="{{pk.idx(resultSortOptions, resultFilters.sortMode)}}" range-key="label" data-field="sortMode" bindchange="onResultFilterChange" />
         </view>
         <view class="button-row compact-row">
           <button class="secondary-btn ui-motion-button" disabled="{{loadingMap.results}}" bindtap="reloadScoreResults" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.results}}" />{{localeCopy.copy_e15d9ac2ee}}</button>
@@ -695,9 +694,9 @@
         </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
       </view>
 
-      <view class="list-card" wx:if="{{resultFilters.viewMode === 'overview' && selectedResultTarget}}">
+      <view class="list-card score-review-list" wx:if="{{resultFilters.viewMode === 'overview' && selectedResultTarget}}">
         <view class="popup-header result-drill-header ui-dialog-header">
-          <view class="list-title">{{selectedResultTarget.title}}<text class="result-drill-count">{{targetRecordRows.length}}</text></view>
+          <view class="list-title"><text>{{selectedResultTarget.title}}</text><view class="result-drill-count" wx:if="{{!targetRecordLoading && !targetRecordError}}">{{targetRecordCountText}}</view></view>
           <text class="popup-close ui-motion-chip" bindtap="closeTargetScoreRecords" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_8ec888d575}}</text>
         </view>
         <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}"
@@ -705,41 +704,41 @@
           scroll-y
         >
           <view
-            class="list-item scorer-result-card {{item.canViewDetail ? 'scorer-result-card-clickable' : ''}} ui-motion-card"
+            class="scorer-result-card {{item.canViewDetail ? 'scorer-result-card-clickable ui-motion-card' : ''}}"
             wx:for="{{targetRecordRows}}"
             wx:key="scorerKey"
-            data-record-id="{{item.recordId}}"
+            data-record-id="{{item.canViewDetail ? item.recordId : ''}}"
             bindtap="openScoreRecordDetail"
-            hover-class="ui-press-card"
+            hover-class="{{item.canViewDetail ? 'ui-press-card' : 'none'}}"
             hover-start-time="0"
             hover-stay-time="160"
-           hover-stop-propagation="{{true}}">
-            <view class="scorer-card-leading">
-              <ui-icon name="user" tone="primary" sizeRole="row-leading" ariaLabel="{{item.scorerName}}" />
+            hover-stop-propagation="{{true}}">
+            <view class="scorer-card-title">
+              <view class="scorer-card-leading">
+                <ui-icon name="user" tone="primary" sizeRole="row-leading" ariaLabel="{{item.scorerName}}" />
+              </view>
+              <view class="scorer-name"><person-link name="{{item.scorerName}}" assignment-id="{{item.scorerAssignmentId || item.assignmentId}}" person-id="{{item.scorerPersonId || item.personId}}" /></view>
+              <view class="status-chip scorer-inline-status {{item.statusClass}}">{{item.statusText}}</view>
+              <ui-icon wx:if="{{item.canViewDetail}}" name="chevron-right" tone="muted" sizeRole="context-trailing" ariaLabel="{{item.scorerName}}" />
             </view>
-            <view class="list-main">
-              <view class="scorer-card-title">
-                <view class="list-name scorer-name"><person-link name="{{item.scorerName}}" assignment-id="{{item.scorerAssignmentId || item.assignmentId}}" person-id="{{item.scorerPersonId || item.personId}}" /></view>
-                <view class="status-chip scorer-inline-status {{item.statusClass}}">{{item.statusText}}</view>
-              </view>
-              <view class="scorer-meta-lines">
-                <view class="result-meta-chip result-meta-chip-dept" wx:if="{{item.departmentText}}">{{item.departmentText}}</view>
-                <view class="result-meta-chip result-meta-chip-identity" wx:if="{{item.identityText}}">{{item.identityText}}</view>
-                <view class="result-meta-chip result-meta-chip-workgroup" wx:if="{{item.workGroupText}}">{{item.workGroupText}}</view>
-                <view class="result-meta-chip result-meta-chip-identity" wx:if="{{item.unknownEligibleCount}}">{{scoringExtension.unknownRatio.results.percent}} {{item.unknownPercent}}%</view>
-              </view>
-              <view class="list-desc submitted-text" wx:if="{{item.submittedAtText}}">
-                <ui-icon name="clock" tone="muted" sizeRole="context-trailing" ariaLabel="{{item.submittedAtText}}" />
-                <text class="submitted-text-value">{{item.submittedAtText}}</text>
-              </view>
+            <view class="scorer-meta-lines">
+              <view class="result-meta-chip result-meta-chip-dept" wx:if="{{item.departmentText}}">{{item.departmentText}}</view>
+              <view class="result-meta-chip result-meta-chip-identity" wx:if="{{item.identityText}}">{{item.identityText}}</view>
+              <view class="result-meta-chip result-meta-chip-workgroup" wx:if="{{item.workGroupText}}">{{item.workGroupText}}</view>
+              <view class="result-meta-chip result-meta-chip-unknown" wx:if="{{item.canViewDetail && item.unknownEligibleCount > 0}}">{{scoringExtension.unknownRatio.results.percent}} {{item.unknownPercent}}%</view>
             </view>
-            <view class="scorer-card-trailing" wx:if="{{item.canViewDetail}}">
-              <ui-icon name="chevron-right" tone="muted" sizeRole="context-trailing" ariaLabel="{{item.scorerName}}" />
+            <view class="submitted-text" wx:if="{{item.canViewDetail && item.submittedAtText}}">
+              <ui-icon name="clock" tone="muted" sizeRole="context-trailing" ariaLabel="{{item.submittedAtText}}" />
+              {{item.submittedAtText}}
             </view>
           </view>
           <view class="empty-inline" wx:if="{{targetRecordLoading}}"><app-loading text="{{localeCopy.copy_80c4bdb2f5}}" /></view>
-          <view class="empty-inline" wx:if="{{!targetRecordLoading && !targetRecordRows.length}}">{{localeCopy.copy_600dad22eb}}</view>
-        </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
+          <view class="empty-inline" wx:elif="{{targetRecordError}}">
+            {{targetRecordError}}
+            <button class="secondary-btn ui-motion-button" catchtap="retryTargetScoreRecords" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.dictionaryRetry}}</button>
+          </view>
+          <view class="empty-inline" wx:elif="{{!targetRecordRows.length}}">{{localeCopy.copy_600dad22eb}}</view>
+        </scroll-view>
       </view>
 
       <view class="list-card" wx:if="{{resultFilters.viewMode === 'completion'}}">
@@ -910,7 +909,7 @@
             <button class="primary-btn hr-template-add-btn ui-motion-button" disabled="{{showHrTemplateEditor}}" wx:if="{{canCreateHrProfileTemplates}}" bindtap="startCreateHrProfileTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_96187d380e}}</button>
           </view>
           <view class="hr-template-meta">{{hrTemplateCopy.libraryNote}}</view>
-          <hr-template-editor wx:if="{{showHrTemplateEditor && !hrProfileTemplateForm.id && canManageHrProfileTemplates}}" form="{{hrProfileTemplateForm}}" locale-copy="{{localeCopy}}" hr-template-copy="{{hrTemplateCopy}}" edit-mode-options="{{profileEditModeOptions}}" field-type-options="{{profileFieldTypeOptions}}" number-rule-options="{{numberRuleOptions}}" dirty="{{hrTemplateDirty}}" form-error="{{hrTemplateFormError}}" saving="{{loadingMap.saveProfileTemplate}}" importing="{{loadingMap.importTemplateFieldsCsv}}" bind:action="onHrTemplateEditorAction" />
+          <hr-template-editor id="new-template-editor" wx:if="{{showHrTemplateEditor && !hrProfileTemplateForm.id && canManageHrProfileTemplates}}" form="{{hrProfileTemplateForm}}" locale-copy="{{localeCopy}}" hr-template-copy="{{hrTemplateCopy}}" edit-mode-options="{{profileEditModeOptions}}" field-type-options="{{profileFieldTypeOptions}}" number-rule-options="{{numberRuleOptions}}" dirty="{{hrTemplateDirty}}" form-error="{{hrTemplateFormError}}" saving="{{loadingMap.saveProfileTemplate}}" importing="{{loadingMap.importTemplateFieldsCsv}}" bind:action="onHrTemplateEditorAction" />
           <view class="hr-template-card" wx:for="{{hrProfileTemplateList}}" wx:key="id">
             <view class="hr-template-card-head">
               <view>
@@ -1252,7 +1251,7 @@
       bindclose="closeCrossOrgMigration"
     />
 
-    <viewport-portal wx:if="{{showHrPersonDetail}}">
+    <viewport-portal id="member-portal" wx:if="{{showHrPersonDetail}}">
     <view class="modal-mask ui-overlay" wx:if="{{showHrPersonDetail}}" bindtap="closeHrPersonDetail">
       <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
       <view class="modal-card hr-person-editor-shell ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
@@ -1260,7 +1259,7 @@
           <view class="modal-title">{{localeCopy.copy_43992b550e}}<text wx:if="{{detailHrValues._name}}">·{{detailHrValues._name}}</text></view>
           <view class="modal-close ui-motion-chip" catchtap="closeHrPersonDetail" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</view>
         </view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="modal-body detail-body ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y scroll-into-view="{{detailScrollTarget}}">
+        <scroll-view id="kb-member" scroll-top="{{dialogFieldScroll.member}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="modal-body detail-body ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y scroll-into-view="{{detailScrollTarget}}">
           <view class="ui-dialog-scroll-content">
           <view class="detail-loading" wx:if="{{loadingDetailHr}}">
             <view class="detail-loading-line detail-loading-line-title"></view>
@@ -1273,11 +1272,11 @@
             <view class="detail-section-title">{{localeCopy.copy_66240d9d99}}</view>
             <view class="field">
               <view class="field-label">{{localeCopy.copy_7a4d5ab30f}}</view>
-              <input class="field-input" disabled="{{!canGlobalAccountManage || detailHrReadOnly}}" data-field="_name" bindinput="onDetailBasicFieldInput" value="{{detailHrValues._name}}" placeholder="{{localeCopy.copy_7a4d5ab30f}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <input id="field-member-0" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" disabled="{{!canGlobalAccountManage || detailHrReadOnly}}" data-field="_name" bindinput="onDetailBasicFieldInput" value="{{detailHrValues._name}}" placeholder="{{localeCopy.copy_7a4d5ab30f}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             <view class="field">
               <view class="field-label">{{localeCopy.copy_80fba348b7}}</view>
-              <input class="field-input" disabled="{{!canGlobalAccountManage || detailHrReadOnly}}" data-field="_studentId" bindinput="onDetailBasicFieldInput" value="{{detailHrValues._studentId}}" placeholder="{{localeCopy.copy_80fba348b7}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <input id="field-member-1" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" disabled="{{!canGlobalAccountManage || detailHrReadOnly}}" data-field="_studentId" bindinput="onDetailBasicFieldInput" value="{{detailHrValues._studentId}}" placeholder="{{localeCopy.copy_80fba348b7}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             <view class="hr-detail-summary" wx:if="{{detailHrGovernance}}">
               <view class="status-chip {{detailHrReadOnly ? 'former-chip' : 'current-chip'}}">{{detailHrReadOnly ? localeCopy.hrMembershipLeft : localeCopy.hrMembershipActive}}</view>
@@ -1291,7 +1290,7 @@
             <view class="field-hint" wx:if="{{detailHrMaintainedText}}">{{localeCopy.hrProfileMaintainedAt}} · {{detailHrMaintainedText}}</view>
             <view class="field-hint" wx:if="{{detailHrLastChangedText && !detailHrSelfSubmittedText && !detailHrMaintainedText}}">{{localeCopy.hrProfileLastChangedAt}} · {{detailHrLastChangedText}}</view>
             <view class="hr-former-readonly-callout" wx:if="{{detailHrReadOnly}}">{{localeCopy.hrFormerReadOnlyHint}}</view>
-            <view class="field-hint hr-global-account-hint" wx:if="{{detailHrGovernance && detailHrGovernance.accountId && !canGlobalAccountManage}}">{{localeCopy.hrGlobalAccountContact}}</view>
+            <view class="field-hint hr-global-account-hint" wx:if="{{detailHrGovernance && detailHrGovernance.accountId && !canGlobalAccountManage && !detailHrGovernance.accountOperations.resetPassphrase}}">{{localeCopy.hrGlobalAccountContact}}</view>
           </view>
           <view class="detail-section hr-account-detail-section" wx:if="{{detailHrGovernance && detailHrGovernance.governanceAvailable && (canVerifyIdentity || canGlobalAccountManage || detailHrGovernance.accountOperations)}}">
             <view class="detail-section-title">{{localeCopy.copy_caa7f1f1c1}}</view>
@@ -1306,12 +1305,16 @@
               </view>
               <view class="hr-account-fact" wx:if="{{(detailHrGovernance.accountOperations ? detailHrGovernance.accountOperations.read : canGlobalAccountManage) && detailHrGovernance.accountId}}">
                 <text class="hr-account-fact-label">{{localeCopy.copy_2e2585427a}}</text>
-                <text class="hr-account-fact-value">{{detailHrGovernance.auth.activeSessionCount}} {{localeCopy.copy_c0ad651b1f}}</text>
+                <text class="hr-account-fact-value">{{fmt.one(localeCopy.sessionCountLabel, detailHrGovernance.auth.activeSessionCount)}}</text>
               </view>
               <view class="hr-account-fact hr-account-fact-wide" wx:if="{{(detailHrGovernance.accountOperations ? detailHrGovernance.accountOperations.approveRecovery : canGlobalAccountManage) && detailHrGovernance.auth.pendingRecoveryId}}">
                 <text class="hr-account-fact-label">{{localeCopy.copy_e393c20270}}</text>
                 <text class="hr-account-fact-value">{{localeCopy.copy_a7cee696a3}}</text>
               </view>
+            </view>
+            <view class="hr-account-fact hr-account-fact-wide hr-account-security-card" wx:if="{{detailHrSecurityFailed}}">
+              <view class="field-hint">{{detailSecurityFailureText}}</view>
+              <button class="secondary-btn compact-action ui-motion-button" catchtap="retryDetailHrSecurity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{detailSecurityRetryText}}</button>
             </view>
             <view class="hr-account-fact hr-account-fact-wide hr-account-security-card" wx:if="{{detailHrSecurity && (detailHrSecurity.accountOperations ? (detailHrSecurity.accountOperations.read || detailHrSecurity.accountOperations.resetPassphrase || detailHrSecurity.accountOperations.revokePassphrase) : canGlobalAccountManage)}}">
               <view class="hr-account-security-head">
@@ -1319,13 +1322,14 @@
                 <view class="status-chip {{detailHrSecurity.passphraseSet ? 'current-chip' : 'none-chip'}}" wx:if="{{detailHrSecurity.passphraseSet !== null}}">{{detailHrSecurity.passphraseSet ? localeCopy.copy_02a2beb65d : localeCopy.copy_2b4df49497}}</view>
               </view>
               <view class="hr-account-security-actions" wx:if="{{!showDetailPassphraseForm && !detailHrReadOnly}}">
-                <button class="secondary-btn compact-action ui-motion-button" wx:if="{{detailHrSecurity.accountOperations ? detailHrSecurity.accountOperations.resetPassphrase : canGlobalAccountManage}}" catchtap="toggleDetailPassphraseForm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_4a52a9d301}}</button>
+                <button class="secondary-btn compact-action ui-motion-button" wx:if="{{detailHrSecurity.accountOperations ? detailHrSecurity.accountOperations.resetPassphrase : canGlobalAccountManage}}" catchtap="toggleDetailPassphraseForm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{detailHrSecurity.passphraseSet ? detailResetPassphraseText : localeCopy.copy_4a52a9d301}}</button>
                 <button class="secondary-btn compact-action ui-motion-button" wx:if="{{detailHrSecurity.passphraseSet && (detailHrSecurity.accountOperations ? detailHrSecurity.accountOperations.revokePassphrase : canGlobalAccountManage)}}" catchtap="requestMemberPassphraseClear" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_b92f43fb29}}</button>
               </view>
-              <view class="hr-account-security-form" wx:if="{{showDetailPassphraseForm}}">
-                <input class="field-input" password="{{true}}" value="{{detailHrPassphraseInput}}" bindinput="onDetailPassphraseInput" placeholder="{{localeCopy.copy_10c21cf3bc}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <view id="member-credential" class="hr-account-security-form" wx:if="{{showDetailPassphraseForm}}">
+                <input data-kb="member" data-kb-group="member-credential" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" id="member-passphrase" class="field-input" password="{{true}}" maxlength="-1" disabled="{{!!authActionLoadingKey || savingDetailHr}}" value="{{detailHrPassphraseInput}}" bindinput="onDetailPassphraseInput" placeholder="{{localeCopy.copy_10c21cf3bc}}" adjust-position="{{false}}" cursor-spacing="24" />
+                <view class="field-hint" wx:if="{{detailPassphraseError}}">{{detailPassphraseError}}</view>
                 <view class="button-row hr-account-security-form-actions">
-                  <button class="primary-btn ui-motion-button" disabled="{{authActionLoadingKey === 'member-passphrase-save'}}" catchtap="saveDetailMemberPassphrase" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-passphrase-save'}}" />{{localeCopy.savePassphrase}}</button>
+                  <button class="primary-btn ui-motion-button" disabled="{{!!authActionLoadingKey || savingDetailHr}}" catchtap="saveDetailMemberPassphrase" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-passphrase-save'}}" />{{localeCopy.savePassphrase}}</button>
                   <button class="secondary-btn ui-motion-button" catchtap="toggleDetailPassphraseForm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_06dbb49961}}</button>
                 </view>
               </view>
@@ -1454,7 +1458,7 @@
                 <picker range="{{assignmentKindOptions}}" value="{{membershipAssignmentForm.assignmentKindIndex < 0 ? 0 : membershipAssignmentForm.assignmentKindIndex}}" bindchange="onMembershipAssignmentKindChange">
                   <view class="picker-value">{{assignmentKindOptions[membershipAssignmentForm.assignmentKindIndex] || localeCopy.chooseAssignmentNature}}</view>
                 </picker>
-                <assignment-nature-create copy="{{localeCopy}}" allowed="{{assignmentNatureCanCreate}}" editing="{{assignmentNatureEditing}}" busy="{{assignmentNatureBusy}}" saved-id="{{assignmentNatureSavedId}}" name="{{assignmentNatureName}}" notice="{{assignmentNatureNotice}}" bind:toggle="editInlineAssignmentNature" bind:namechange="inputInlineAssignmentNature" bind:save="saveInlineAssignmentNature" />
+                <assignment-nature-create id="field-member-3" data-kb="member" data-kb-child="1" bind:fieldfocus="onDialogFieldFocus" bind:fieldblur="onDialogFieldBlur" copy="{{localeCopy}}" allowed="{{assignmentNatureCanCreate}}" editing="{{assignmentNatureEditing}}" busy="{{assignmentNatureBusy}}" saved-id="{{assignmentNatureSavedId}}" name="{{assignmentNatureName}}" notice="{{assignmentNatureNotice}}" bind:toggle="editInlineAssignmentNature" bind:namechange="inputInlineAssignmentNature" bind:save="saveInlineAssignmentNature" />
               </view>
                 <view class="field assignment-editor-field">
                   <view class="field-label">{{localeCopy.copy_7ee1272d5b}}</view>
@@ -1513,16 +1517,16 @@
                   </view>
                 </block>
                 <block wx:elif="{{item.type === 'number'}}">
-                  <input class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" type="digit" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_c952809d89}}" adjust-position="{{false}}" cursor-spacing="24" />
+                  <input id="field-member-4-{{index}}" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" type="digit" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_c952809d89}}" adjust-position="{{false}}" cursor-spacing="24" />
                 </block>
                 <block wx:elif="{{item.type === 'phone'}}">
-                  <input class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" type="number" maxlength="11" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_ba0ffa5386}}" adjust-position="{{false}}" cursor-spacing="24" />
+                  <input id="field-member-5-{{index}}" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" type="number" maxlength="11" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_ba0ffa5386}}" adjust-position="{{false}}" cursor-spacing="24" />
                 </block>
                 <block wx:elif="{{item.type === 'email'}}">
-                  <input class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_d7be99abe4}}" adjust-position="{{false}}" cursor-spacing="24" />
+                  <input id="field-member-6-{{index}}" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_d7be99abe4}}" adjust-position="{{false}}" cursor-spacing="24" />
                 </block>
                 <block wx:else>
-                  <input class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_fae2f8bfa5}}{{item.label}}" adjust-position="{{false}}" cursor-spacing="24" />
+                  <input id="field-member-7-{{index}}" data-kb="member" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" disabled="{{!item.writable || detailHrReadOnly}}" data-field="{{item.id}}" bindinput="onDetailProfileFieldInput" value="{{detailHrValues[item.id]}}" placeholder="{{localeCopy.copy_fae2f8bfa5}}{{item.label}}" adjust-position="{{false}}" cursor-spacing="24" />
                 </block>
                 <view class="field-hint" wx:if="{{item.hintText}}">{{item.hintText}}</view>
               </view>
@@ -1595,7 +1599,7 @@
           </view>
         </scroll-view>
         <view class="button-row detail-buttons ui-dialog-footer" wx:if="{{!loadingDetailHr}}">
-          <button class="primary-btn ui-motion-button" wx:if="{{detailCanManagePeople && !detailHrReadOnly}}" disabled="{{savingDetailHr}}" catchtap="saveHrPersonDetail" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{savingDetailHr}}" />{{localeCopy.copy_71db23a36b}}</button>
+          <button class="primary-btn ui-motion-button" wx:if="{{detailCanManagePeople && !detailHrReadOnly}}" disabled="{{savingDetailHr || !!authActionLoadingKey}}" catchtap="saveHrPersonDetail" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{savingDetailHr}}" />{{saveMemberProfileText}}</button>
           <button class="primary-btn ui-motion-button" wx:if="{{canManageHrPeople && detailHrReadOnly}}" data-hr-id="{{detailHrId}}" disabled="{{reactivatingHrId}}"  catchtap="reactivateHrMembership" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{reactivatingHrId === detailHrId}}" />{{localeCopy.hrReactivateMembershipInline}}</button>
           <button class="secondary-btn ui-motion-button" catchtap="closeHrPersonDetail" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
         </view>
@@ -1634,11 +1638,11 @@
             <view class="modal-title">{{localeCopy.hrRejectReasonTitle}}</view>
             <view class="modal-close ui-motion-chip" catchtap="closeProfileRejectDialog" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_09614cef6c}}</view>
           </view>
-          <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill hr-review-dialog-body ui-dialog-scroll--natural">
+          <scroll-view id="kb-profileReject" scroll-top="{{dialogFieldScroll.profileReject}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill hr-review-dialog-body ui-dialog-scroll--natural">
             <view class="ui-dialog-scroll-content">
             <view class="field">
               <view class="field-label">{{localeCopy.hrRejectReasonLabel}}</view>
-              <textarea class="field-textarea" maxlength="500" value="{{profileRejectReason}}" bindinput="onProfileRejectReasonInput" placeholder="{{localeCopy.hrRejectReasonPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <textarea id="field-profileReject-9" data-kb="profileReject" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" maxlength="500" value="{{profileRejectReason}}" bindinput="onProfileRejectReasonInput" placeholder="{{localeCopy.hrRejectReasonPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             </view>
           </scroll-view>
@@ -1888,7 +1892,7 @@
         </view>
         <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="modal-body validation-errors-body ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
           <view class="ui-dialog-scroll-content">
-          <view class="validation-errors-summary">{{validationErrorSummary}}{{localeCopy.copy_e5f5be43de}}</view>
+          <view class="validation-errors-summary">{{validationErrorSummary}}</view>
           <view class="validation-errors-skip-row">
             <view class="validation-errors-skip-text">{{localeCopy.ignoreIncompatibleHint}}</view>
             <switch checked="{{csvImportSkipInvalid}}" bindchange="toggleCsvSkipInvalid" color="#2563eb" />
@@ -1986,7 +1990,7 @@
       <view class="ui-overlay" wx:if="{{showAuthCodeDialog}}">
         <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
         <view class="modal-card auth-code-dialog ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
-          <view class="modal-header ui-dialog-header"><view><view class="modal-title">{{authIssuedCodeKind === 'recovery' ? localeCopy.authCodeDialogTitleRecovery : localeCopy.copy_c195d59710}}</view><view class="auth-dialog-subtitle">{{localeCopy.copy_fe964455aa}}</view></view><text class="modal-close ui-motion-chip" catchtap="closeAuthCodeDialog" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_09614cef6c}}</text></view>
+          <view class="modal-header ui-dialog-header"><view><view class="modal-title">{{authIssuedCodeKind === 'recovery' ? localeCopy.authCodeDialogTitleRecovery : localeCopy.copy_c195d59710}}</view><view class="auth-dialog-subtitle">{{authIssuedCodeKind === 'recovery' ? localeCopy.recoveryCodeNote : localeCopy.authenticationCodeNote}}</view></view><text class="modal-close ui-motion-chip" catchtap="closeAuthCodeDialog" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_09614cef6c}}</text></view>
           <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
             <view class="ui-dialog-scroll-content">
             <view class="auth-code-list ui-dialog-stack">
@@ -2025,7 +2029,7 @@
           </view>
           <view class="ui-dialog-footer auth-dialog-actions">
             <button class="secondary-btn ui-motion-button" catchtap="closeAuthMemberConfirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-            <button class="danger-btn ui-motion-button" catchtap="confirmAuthMemberAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bd24ac5b0c}}{{authMemberConfirmActionLabel || localeCopy.copy_b86e259dd7}}</button>
+            <button class="{{authMemberConfirmAction === 'passphrase-save' && !detailHrSecurity.passphraseSet ? 'primary-btn' : 'danger-btn'}} ui-motion-button" catchtap="confirmAuthMemberAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bd24ac5b0c}}{{authMemberConfirmActionLabel || localeCopy.copy_b86e259dd7}}</button>
           </view>
         </view>
       </view>
@@ -2126,7 +2130,7 @@
           <view class="list-item list-item-stacked" wx:for="{{authorizationEnforced ? managedWorkGroupList : workGroupList}}" wx:key="id">
             <view class="list-main">
               <view class="list-name">{{item.name}}</view>
-              <view class="list-desc">{{localeCopy.copy_405f619b06}}{{item.departmentName}}</view>
+              <view wx:if="{{item.departmentName}}" class="list-desc">{{localeCopy.copy_405f619b06}}　{{item.departmentName}}</view>
               <view class="list-desc">{{item.description}}</view>
               <view class="inline-actions list-actions-below card-actions">
                 <text class="link ui-motion-chip" data-index="{{index}}" wx:if="{{authorizationEnforced ? item.canUpdate : (isSuperAdmin || user.permissions['hr.work_groups'])}}" bindtap="editWorkGroup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
@@ -2391,7 +2395,7 @@
             </view>
           </view>
           <view class="merit-summary-head-bar" wx:if="{{meritSummaryGroups.length || publicationAccess.export}}">
-            <view wx:if="{{meritSummaryGroups.length}}" class="merit-summary-total-chip">{{localeCopy.copy_b4c3e73028}} {{meritSummaryGroups.length}} {{localeCopy.copy_f97b69cf97}}</view>
+            <view wx:if="{{meritSummaryGroups.length}}" class="merit-summary-total-chip">{{fmt.one(localeCopy.groupCountLabel, meritSummaryGroups.length)}}</view>
             <view class="merit-export-btn-wrap">
               <button wx:if="{{publicationAccess.export}}" class="secondary-btn ui-motion-button" disabled="{{loadingMap.exportMeritSummary}}" bindtap="exportMeritListSummary" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.exportMeritSummary}}" />{{localeCopy.copy_37b2d47dd4}}</button>
             </view>
@@ -2430,7 +2434,7 @@
               </view>
               <view class="merit-group-head-meta">
                 <view class="merit-chip merit-chip-ident" wx:if="{{publicationTargetKind !== 'object'}}">{{group.targetIdentity}}</view>
-                <view class="merit-chip merit-chip-count">{{publicationTargetKind === 'object' ? group.objectCountText : group.memberCount + ' ' + localeCopy.copy_2370e6144f}}</view>
+                <view class="merit-chip merit-chip-count">{{publicationTargetKind === 'object' ? group.objectCountText : fmt.one(localeCopy.groupMembers, group.memberCount)}}</view>
                 <view class="merit-chip merit-chip-quota" wx:if="{{group.quotaLimit > 0}}">{{localeCopy.copy_5deaa526c3}} {{group.quotaLimit}}</view>
               </view>
             </view>
@@ -2483,10 +2487,10 @@
         </view>
       </view>
 
-        <view class="list-title audit-section-title">{{localeCopy.copy_0e8673eda8}}{{auditTemplateForm.steps.length}}{{localeCopy.copy_16d27aa59e}}</view>
+        <view class="list-title audit-section-title">{{fmt.one(localeCopy.approvalSteps, auditTemplateForm.steps.length)}}</view>
         <view class="list-item" wx:for="{{auditTemplateForm.steps}}" wx:key="index">
           <view class="list-main">
-            <view class="list-name">{{item.name || (localeCopy.copy_93c50c01c0 + (index + 1) + localeCopy.copy_493a127a99)}} — {{item.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (item.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (item.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (item.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</view>
+            <view class="list-name">{{item.name || fmt.one(localeCopy.stepNumber, index + 1)}} — {{item.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (item.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (item.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (item.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</view>
             <view class="list-desc">{{item.allowApproverDesignation ? (index === 0 ? localeCopy.copy_1af11a9ca5 : localeCopy.copy_5b18d7f5ee) : localeCopy.copy_a5674f1e5b}}</view>
             <!-- Each condition as separate bubble chips, OR-separated -->
             <view class="audit-condition-row" wx:for="{{item.conditions}}" wx:for-item="cond" wx:for-index="ci" wx:key="ci">
@@ -2550,7 +2554,7 @@
           <view class="list-item audit-template-list-item" wx:for="{{auditFlowTemplates}}" wx:key="id">
             <view class="audit-template-toggle" data-id="{{item.id}}" bindtap="toggleAuditTemplateExpand" hover-class="ui-press-chip ui-motion-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
               <view class="list-main">
-                <view class="list-name">{{item.name}} <text class="list-desc">({{item.stepCount}}{{localeCopy.copy_9e545997b0}})</text></view>
+                <view class="list-name">{{item.name}} <text class="list-desc">{{fmt.one(localeCopy.stepCountLabel, item.stepCount)}}</text></view>
                 <view class="list-desc" wx:if="{{item.description}}">{{item.description}}</view>
               </view>
               <view class="audit-expand-toggle">
@@ -2565,7 +2569,7 @@
             <view wx:if="{{auditExpandedTemplateId === item.id}}" class="audit-template-expanded">
               <view wx:for="{{item.steps}}" wx:for-item="step" wx:for-index="si" wx:key="si" class="audit-template-step-preview">
                 <view class="audit-template-step-head">
-                  <text class="audit-step-index">{{localeCopy.copy_ef8b7ffa9b}}{{si + 1}}{{localeCopy.copy_f09dcf0e17}}</text>
+                  <text class="audit-step-index">{{fmt.one(localeCopy.stepNumber, si + 1)}}</text>
                   <text class="audit-step-action">{{step.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (step.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (step.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (step.actionType === 'either' ? auditSigningCopy.either : localeCopy.copy_a63d02480e)))}}</text>
                 </view>
                 <!-- Each condition as bubble chips -->
@@ -2606,13 +2610,13 @@
         <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
         <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid audit-step-dialog" catchtap="noop">
           <view class="popup-header ui-dialog-header"><view class="popup-title">{{auditTemplateStepForm.editingIndex >= 0 ? localeCopy.copy_16fc906860 : localeCopy.copy_b79428bf57}}</view><text class="popup-close ui-motion-chip" catchtap="closeAuditTemplateStepEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-          <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill audit-step-scroll ui-dialog-scroll--natural">
+          <scroll-view id="kb-auditStep" scroll-top="{{dialogFieldScroll.auditStep}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill audit-step-scroll ui-dialog-scroll--natural">
             <view class="ui-dialog-stack audit-step-body-content ui-dialog-scroll-content">
             <block wx:if="{{!auditStepConditionEditorVisible}}">
             <!-- Step name -->
             <view class="field ui-dialog-inset">
               <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-              <input class="field-input" value="{{auditTemplateStepForm.name}}" data-field="name" bindinput="onAuditTemplateStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <input id="field-auditStep-10" data-kb="auditStep" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{auditTemplateStepForm.name}}" data-field="name" bindinput="onAuditTemplateStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             <!-- Conditions list -->
             <view class="list-title ui-dialog-inset">{{localeCopy.copy_28542c7241}}</view>
@@ -2928,12 +2932,12 @@
                     <view class="flow-connector"></view>
                   </view>
                   <view class="flow-info">
-                    <view class="flow-step-label">{{localeCopy.copy_ef8b7ffa9b}}{{node.sortOrder}}{{localeCopy.copy_9e545997b0}} · {{node.actionLabel}}<text class="flow-round-badge" wx:if="{{node.round > 1}}">{{localeCopy.copy_ef8b7ffa9b}}{{node.round}}{{localeCopy.copy_29f6c07d3f}}</text></view>
+                    <view class="flow-step-label">{{fmt.two(localeCopy.stepWithAction, node.sortOrder, node.actionLabel)}}<text class="flow-round-badge" wx:if="{{node.round > 1}}">{{fmt.one(localeCopy.roundLabel, node.round)}}</text></view>
                     <approval-conditions value="{{node.conditionView}}" />
                     <view class="flow-step-status-tag {{node.flowTagClass}}">{{node.flowStatusLabel}}</view>
                     <view class="flow-step-meta" wx:if="{{node.flowIcon === 'check' || node.flowIcon === 'cross'}}">{{node.processedAtText}}</view>
                     <view class="flow-step-comment" wx:if="{{node.comment}}">{{node.comment}}</view>
-                    <view class="flow-step-rejection" wx:if="{{node.rejectionReason}}">{{localeCopy.copy_d29a9747eb}}{{node.rejectionReason}}</view>
+                    <view class="flow-step-rejection" wx:if="{{node.rejectionReason}}">{{localeCopy.copy_d29a9747eb}}　{{node.rejectionReason}}</view>
                   </view>
                 </view>
 
@@ -3035,11 +3039,11 @@
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card desig-popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header"><view class="popup-title">{{auditMultiPickerTitle}}</view><text class="popup-close ui-motion-chip" catchtap="closeAuditMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
+      <scroll-view id="kb-auditSearch" scroll-top="{{dialogFieldScroll.auditSearch}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
       <view class="ui-dialog-scroll-content">
       <!-- Search -->
       <view class="rule-filter-row ui-dialog-filter-row ui-inline-field-row">
-        <view class="rule-filter-field rule-filter-field--grow"><view class="ui-list-filter-title">{{localeCopy.copy_cea1da7603}}</view><view class="ui-list-filter-search"><input class="ui-list-filter-input" placeholder="{{localeCopy.copy_d71ef091dd}}" value="{{auditMultiPickerSearchKeyword}}" bindinput="onAuditMultiPickerSearch" adjust-position="{{false}}" cursor-spacing="24" /></view></view>
+        <view class="rule-filter-field rule-filter-field--grow"><view class="ui-list-filter-title">{{localeCopy.copy_cea1da7603}}</view><view class="ui-list-filter-search"><input id="field-auditSearch-11" data-kb="auditSearch" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="ui-list-filter-input" placeholder="{{localeCopy.copy_d71ef091dd}}" value="{{auditMultiPickerSearchKeyword}}" bindinput="onAuditMultiPickerSearch" adjust-position="{{false}}" cursor-spacing="24" /></view></view>
       </view>
       <!-- Filters (only for personnel picker) -->
       <view class="ui-list-filter ui-list-filter-stack" wx:if="{{auditMultiPickerTarget === 'personHrIds'}}">
@@ -3122,20 +3126,20 @@
   <viewport-portal wx:if="{{orgFormVisible}}">
   <view class="popup-mask ui-overlay" wx:if="{{orgFormVisible}}" bindtap="closeOrgForm">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card ui-dialog-shell ui-dialog-shell--compact" catchtap="noop">
+    <view class="popup-card ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header">
         <view class="list-title">{{orgFormData.id ? localeCopy.copy_363e007ade : localeCopy.copy_447b221a5e}}</view>
         <text class="popup-close ui-motion-chip" catchtap="closeOrgForm" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
-      <view class="popup-body ui-dialog-compact-content">
-        <view class="field">
+      <scroll-view id="kb-organization" scroll-top="{{dialogFieldScroll.organization}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+        <view class="ui-dialog-scroll-content field">
           <view class="field-label">{{localeCopy.copy_2deb5cbfc9}}</view>
-          <input class="field-input" bindinput="onOrgFieldInput" value="{{orgFormData.name}}" placeholder="{{localeCopy.copy_f3bb9fa262}}" adjust-position="{{false}}" cursor-spacing="24" />
+          <input id="field-organization-12" data-kb="organization" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" bindinput="onOrgFieldInput" value="{{orgFormData.name}}" placeholder="{{localeCopy.copy_f3bb9fa262}}" adjust-position="{{false}}" cursor-spacing="24" />
         </view>
-        <view class="button-row compact-row ui-dialog-footer">
+      </scroll-view>
+      <view class="button-row compact-row ui-dialog-footer">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveOrganization}}" catchtap="saveOrganization" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveOrganization}}" />{{localeCopy.copy_0ee803a476}}</button>
           <button class="secondary-btn ui-motion-button" wx:if="{{isSuperAdmin && !orgFormData.id}}" disabled="{{loadingMap.switchOrganization}}" catchtap="createAndSwitchOrganization" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.switchOrganization}}" />{{localeCopy.copy_f489226f00}}</button>
-        </view>
       </view>
     </view>
   </view>
@@ -3186,6 +3190,7 @@
   </view>
 
   <score-record-detail-dialog
+    id="score-record-detail"
     visible="{{recordDetailPopupVisible}}"
     locale-copy="{{localeCopy}}"
     record-detail="{{recordDetail}}"
@@ -3258,7 +3263,8 @@
 </view>
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
-<app-toast loading="{{directoryBusy}}" loadingText="{{directoryCopy.saving}}" />
+<draft-leave-guard wx:if="{{showHrTemplateEditor && hrTemplateDirty}}" id="template-leave-guard" title="{{hrTemplateCopy.leaveWarning}}" message="{{hrTemplateCopy.discardMessage}}" confirm-label="{{hrTemplateCopy.discardAction}}" cancel-label="{{hrTemplateCopy.keepEditingAction}}" />
+<app-toast wx:if="{{!embeddedWorkbench}}" id="admin-feedback" loading="{{directoryBusy}}" loading-text="{{directoryCopy.saving}}" />
 
 <personnel-picker visible="{{activityVisibilityPicker}}" title="{{scoringExtension.visibility}}" options="{{activityCandidates}}" value="{{activityVisibilityValue}}" bindcancel="closeActivityVisibility" bindconfirm="confirmActivityVisibility" />
 

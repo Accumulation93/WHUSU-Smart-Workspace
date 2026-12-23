@@ -32,6 +32,7 @@ global.wx = {
   }
 };
 
+require('../miniprogram/utils/appToast').showToast = global.wx.showToast;
 const { navigateToTrustedRoute, reLaunchTrustedRoute, reLaunchPortalThenNavigate } = require('../miniprogram/utils/trustedNavigation');
 
 let successCount = 0;

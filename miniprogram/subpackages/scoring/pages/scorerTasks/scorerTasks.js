@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/scorerTasks/scorerTasks');
 const { format: localeFormat } = require('../../package-resources/locales/runtime');
 const { callFunction, showShortToast, getErrorText } = require('../../../../utils/api');
@@ -201,7 +202,7 @@ Page({
 
   async loadData() {
     if (!this.data.activityId) {
-      wx.showToast({
+      appToast.showToast({
         title: localeCopy.copy_c0d3210812,
         icon: 'none'
       });
@@ -241,7 +242,7 @@ Page({
         }
   
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_e52119b17e,
             icon: 'none'
           });
@@ -349,7 +350,7 @@ Page({
           pendingPopupLoading: false
         });
       } else {
-        wx.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
+        appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
         this.setData({ pendingPopupLoading: false });
       }
     } catch (error) {
@@ -378,7 +379,7 @@ Page({
     const activityId = this.data.activityId;
     const request = orgSession.beginRequest(this, 'scorerTaskExportChoice');
     const _this = this;
-    wx.showActionSheet({
+    appToast.showActionSheet({
       itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
       success: function (res) {
         if (!orgSession.isRequestCurrent(_this, request) || _this.data.activityId !== activityId || _this.data.activityBusy) return;
@@ -407,7 +408,7 @@ Page({
 
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (result.status !== 'success' || !result.fileContent) {
-        wx.showToast({
+        appToast.showToast({
           title: result.message || localeCopy.copy_2b61466286,
           icon: 'none'
         });

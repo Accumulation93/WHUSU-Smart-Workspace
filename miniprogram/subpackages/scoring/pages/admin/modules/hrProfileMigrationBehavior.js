@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const orgSession = require('../../../../../utils/orgSession');
 const valueValidation = require('../../../../../utils/hrValueValidation');
 const validationCopy = require('../../../../../locales/zh-CN/hrValueValidation');
@@ -81,7 +83,7 @@ module.exports = Behavior({
     },
 
     openCrossOrgMigration() {
-      if (!this.data.canRequestProfileMigration && !this.data.canExecuteProfileMigration) return;
+      if (!this.data.canRequestProfileMigration && !this.data.canExecuteProfileMigration) return showActionIssue('forbidden');
       const request = orgSession.beginRequest(this, 'crossOrgMigration');
       this.setData({ crossOrgMigrationVisible: true, crossOrgMigrationLoading: true });
       this.callCloud('getCrossOrgMigrationContext', {})
@@ -174,7 +176,7 @@ module.exports = Behavior({
 
     async previewCrossOrgMigration() {
       if (this.data.crossOrgMigrationLoading || this.data.crossOrgMigrationSubmitting) return;
-      if (!this.data.canRequestProfileMigration && !this.data.canExecuteProfileMigration) return;
+      if (!this.data.canRequestProfileMigration && !this.data.canExecuteProfileMigration) return showActionIssue('forbidden');
       const sourceOrgId = this.data.crossOrgMigrationSourceOrgId;
       if (!sourceOrgId) return showShortToast(copy.sourceOrgPlaceholder);
       const personIds = this.resolveCrossOrgPersonIds();
@@ -271,7 +273,7 @@ module.exports = Behavior({
 
     async applyCrossOrgMigration() {
       if (this.data.crossOrgMigrationLoading || this.data.crossOrgMigrationSubmitting) return;
-      if (this.data.canDirectCrossOrgMigration ? !this.data.canExecuteProfileMigration : !this.data.canRequestProfileMigration) return;
+      if (this.data.canDirectCrossOrgMigration ? !this.data.canExecuteProfileMigration : !this.data.canRequestProfileMigration) return showActionIssue('forbidden');
       const sourceOrgId = this.data.crossOrgMigrationSourceOrgId;
       const personIds = this.resolveCrossOrgPersonIds();
       if (!sourceOrgId || !personIds.length) return showShortToast(copy.noMembers);
@@ -299,27 +301,35 @@ module.exports = Behavior({
       }
     },
 
-    async loadCrossOrgMigrationRequests() {
-      if (!this.data.canReadProfileMigration) return;
+    async loadCrossOrgMigrationRequests(event) {
+      if (this._pageVisible === false) return;
+      if (!this.data.canReadProfileMigration) {
+        if (event) showActionIssue('forbidden');
+        return;
+      }
       const request = orgSession.beginRequest(this, 'crossOrgRequests');
       try {
         const result = await this.callCloud('listCrossOrgMigrationRequests', {});
         if (this._pageVisible === false || !orgSession.isRequestCurrent(this, request)) return;
-        if (result.status !== 'success') return;
+        if (result.status !== 'success') throw result;
         this.setData({
           crossOrgMyRequests: result.myRequests || [],
           crossOrgPendingRequests: result.pendingForMe || []
         });
-      } catch (_) {}
+      } catch (error) {
+        if (event && this._pageVisible !== false && orgSession.isRequestCurrent(this, request)) {
+          showShortToast(getErrorText(error, copy.failed));
+        }
+      }
     },
 
     async reviewCrossOrgMigrationRequest(e) {
-      if (!this.data.canApproveProfileMigration) return;
+      if (!this.data.canApproveProfileMigration) return showActionIssue('forbidden');
       const id = e.currentTarget.dataset.id;
       const action = e.currentTarget.dataset.action;
       if (action === 'reject') {
         const that = this;
-        wx.showModal({
+        appToast.showModal({
           title: copy.reject,
           editable: true,
           placeholderText: copy.rejectReasonPlaceholder,
@@ -336,7 +346,7 @@ module.exports = Behavior({
     },
 
     async submitCrossOrgReview(id, action, reason) {
-      if (!this.data.canApproveProfileMigration) return;
+      if (!this.data.canApproveProfileMigration) return showActionIssue('forbidden');
       try {
         const result = await this.callCloud('reviewCrossOrgMigrationRequest', { id, action, reason });
         if (result.status !== 'success') return showShortToast(result.message || copy.failed);
@@ -348,7 +358,7 @@ module.exports = Behavior({
     },
 
     async cancelCrossOrgMigrationRequest(e) {
-      if (!this.data.canRequestProfileMigration) return;
+      if (!this.data.canRequestProfileMigration) return showActionIssue('forbidden');
       const id = e.currentTarget.dataset.id;
       try {
         const result = await this.callCloud('cancelCrossOrgMigrationRequest', { id });

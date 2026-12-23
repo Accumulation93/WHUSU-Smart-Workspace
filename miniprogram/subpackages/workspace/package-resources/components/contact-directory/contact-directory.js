@@ -1,6 +1,8 @@
 'use strict';
+const showActionIssue = require('../../utils/actionFeedback');
+const appToast = require('../../../../../utils/appToast');
 const copy = require('../../../../../locales/zh-CN/contactDirectory');
-const { all: allFilterOptions, confirm: confirmLabel } = require('../../locales/zh-CN/personnelPicker');
+const { all: allFilterOptions, confirm: confirmLabel } = require('../../../../../locales/zh-CN/personnelPicker');
 const relations = require('../../../../../locales/zh-CN/identityNatureRelations');
 const view = require('../../utils/contactDirectoryView');
 const { callFunction, getErrorText, showShortToast } = require('../../../../../utils/api');
@@ -168,7 +170,7 @@ Component({
       const id = event.currentTarget.dataset.id;
       const duplicate = Boolean(event.currentTarget.dataset.copy);
       const existing = this.data.rules.find(rule => rule.id === id);
-      if ((id && !existing) || !(existing && !duplicate ? this.canUpdateRule(id) : this.data.canCreateRule)) return;
+      if ((id && !existing) || !(existing && !duplicate ? this.canUpdateRule(id) : this.data.canCreateRule)) return showActionIssue('changed');
       const draft = view.editableRule(existing);
       if (duplicate) { delete draft.id; delete draft.version; }
       this.setData({ draft, notice: '', validationAnchor: '', activeSection: existing ? '' : 'audience', activeClause: existing ? '' : 'audience-0', expandedFilters: {}, fieldsExpanded: false }, () => { this.refreshEditor(); this.scrollTo('#directory-editor'); });
@@ -234,7 +236,7 @@ Component({
         const invalid=(this._metadata.identities||[]).filter(item=>next.length&&(clause.identityCategoryIds||[]).includes(item.id)&&!(item.natureIds||[]).some(nature=>next.includes(nature)));
         if (invalid.length) {
           try {
-            const result = await wx.showModal({ title: relations.incompatibleSelectionTitle, content: [relations.incompatibleSelectionHelp].concat(invalid.map(item => item.name)).join('\n'), confirmText: confirmLabel, cancelText: copy.cancel });
+            const result = await appToast.showModal({ title: relations.incompatibleSelectionTitle, content: [relations.incompatibleSelectionHelp].concat(invalid.map(item => item.name)).join('\n'), confirmText: confirmLabel, cancelText: copy.cancel });
             if (!result.confirm || this.data.draft !== draft) return;
           } catch (error) {
             if (this.data.draft === draft) showShortToast(getErrorText(error, copy.operationFailed));
@@ -288,7 +290,8 @@ Component({
     clearSelection: function() { if (!this.blocked()) this.setSelection([]); },
     save: async function() {
       const source = this.data.draft;
-      if (!source || this.blocked() || this._confirmingSave || !(source.id ? this.canUpdateRule(source.id) : this.data.canCreateRule)) return;
+      if (!source || this.blocked() || this._confirmingSave || this._active === false) return;
+      if (!(source.id ? this.canUpdateRule(source.id) : this.data.canCreateRule)) return showActionIssue('forbidden');
       const issue = view.ruleIssue(source, copy);
       if (issue) {
         const clause = issue.section ? issue.section + '-' + issue.index : '';
@@ -305,21 +308,21 @@ Component({
       if (labels.length) {
         this._confirmingSave = true;
         try {
-          const result = await wx.showModal({ title: relations.legacyScopeChangeTitle, content: relations.legacyScopeChangeHelp(labels), confirmText: copy.save, cancelText: copy.cancel });
+          const result = await appToast.showModal({ title: relations.legacyScopeChangeTitle, content: relations.legacyScopeChangeHelp(labels), confirmText: copy.save, cancelText: copy.cancel });
           if (!result.confirm || this.data.draft !== source) return;
         } catch (error) {
           if (this.data.draft === source) this.setData({ notice: getErrorText(error, copy.operationFailed), validationAnchor: '' });
           return;
         } finally { this._confirmingSave = false; }
       }
-      if (!this.blocked() && (source.id ? this.canUpdateRule(source.id) : this.data.canCreateRule)) {
-        await this.write('saveContactDirectoryRule', view.payload(source));
-      }
+      if (this.blocked() || this._active === false) return;
+      if (!(source.id ? this.canUpdateRule(source.id) : this.data.canCreateRule)) return showActionIssue('forbidden');
+      await this.write('saveContactDirectoryRule', view.payload(source));
     },
     toggleEnabled: function(event) {
       if (this.blocked()) return;
       const rule = this.data.rules.find(item => item.id === event.currentTarget.dataset.id);
-      if (!rule || rule.canUpdate === false) return;
+      if (!rule || rule.canUpdate === false) return showActionIssue('changed');
       this.write('batchContactDirectoryRules', { action: rule.enabled ? 'disable' : 'enable', rules: [{ id: rule.id, version: rule.version }] });
     },
     deleteSelected: function() {
@@ -330,8 +333,8 @@ Component({
     },
     cancelDelete: function() { if (!this.data.busy) this.setData({ deleteTargets: null }); },
     confirmDelete: function() {
-      if (this.data.loading || this.data.busy || this.data.loadFailed || !this.data.deleteTargets
-        || !this.data.deleteTargets.every(target => this.data.rules.some(rule => rule.id === target.id && rule.canDelete !== false))) return;
+      if (this._active === false || this.data.loading || this.data.busy || this.data.loadFailed || !this.data.deleteTargets) return;
+      if (!this.data.deleteTargets.every(target => this.data.rules.some(rule => rule.id === target.id && rule.canDelete !== false))) return showActionIssue('changed');
       this.write('batchContactDirectoryRules', { action: 'delete', rules: this.data.deleteTargets.map(rule => ({ id: rule.id, version: rule.version })) });
     },
     write: async function(name, data) {

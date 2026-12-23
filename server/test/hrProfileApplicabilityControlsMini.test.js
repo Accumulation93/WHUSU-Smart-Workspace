@@ -17,6 +17,8 @@ function fixture(canEdit = true) {
     Component(definition) { declaration = definition; },
     wx: { showModal(options) { options.success({ confirm: state.confirm }); } },
     require(name) {
+      if (name.endsWith('/appToast')) return sandbox.wx;
+      if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
       if (name.endsWith('/hrProfileApplicability')) return copy;
       if (name.endsWith('/authorization')) return auth;
       if (name.endsWith('/orgSession')) return { invalidateRequests() { generation++; }, beginRequest() { return generation; }, isRequestCurrent(page, value) { return value === generation; } };

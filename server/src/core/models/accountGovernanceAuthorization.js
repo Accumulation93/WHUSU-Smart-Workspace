@@ -71,8 +71,10 @@ async function readAccountOperations(reference, target) {
     const actor = await identity.loadActor(connection, reference, true);
     if (!actor || actor.unifiedAuthorization !== true) return null;
     const session = await createAuthorizationSession(connection, reference, { lock: true });
+    if (session.mode !== 'enforced') forbidden();
     const records = await targetDirectory(connection, actor.organizationId, [target.personId]);
-    return accountOperations(session, actor, target, records.get(target.personId));
+    const record = records.get(target.personId);
+    return accountOperations(session, actor, { ...target, accountId: target.accountId || record?.accountId }, record);
   });
 }
 
@@ -85,7 +87,11 @@ async function check(connection, reference, capability, target = {}) {
   if (actor.unifiedAuthorization === true && PERSON_RESOURCES.has(resourceType)) {
     if (target.personId) {
       const directory = await targetDirectory(connection, actor.organizationId, [target.personId]);
-      if (!targetAllowed(session, capability, actor, target, directory.get(target.personId))) forbidden();
+      const record = directory.get(target.personId);
+      // 重置请求只提交人员主键。与详情及目录一致，按该成员真实的账号判断记录范围。
+      const subject = capability === 'auth.accounts.resetPassphrase' && !target.accountId
+        ? { ...target, accountId: record?.accountId } : target;
+      if (!targetAllowed(session, capability, actor, subject, record)) forbidden();
     } else if (target.accountId || (!session.hasExplicitEntry(capability)
       && (resourceType !== 'auth.accounts' || CATALOG.get(capability).action === 'read'
         || !session.hasExplicitEntry('auth.accounts.update')))) forbidden();

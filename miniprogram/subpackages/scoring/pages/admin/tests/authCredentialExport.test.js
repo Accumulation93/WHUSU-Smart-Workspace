@@ -57,6 +57,8 @@ function createHarness() {
     exports: {},
     Behavior: (config) => { state.config = config; return config; },
     require: (id) => {
+      if (id.endsWith('/appToast')) return wxStub;
+      if (id.endsWith('/actionFeedback')) return () => wxStub.showModal();
       if (id.indexOf('locales/zh-CN/generated') >= 0) return require(path.resolve(moduleDir, id));
       if (id === '../../../../../locales/zh-CN/home' || id === '../../../../../locales/zh-CN/authorization'
         || id === '../../../../../utils/hrProfileStatusView') return require(path.resolve(moduleDir, id));
@@ -107,11 +109,15 @@ function createPage(harness, overrides) {
 
 async function runExport(harness, page) {
   const previousWx = global.wx;
+  const feedback = require('../../../../../utils/appToast');
+  const previousSheet = feedback.showActionSheet;
+  feedback.showActionSheet = options => options.success ? harness.wxStub.showActionSheet(options) : Promise.resolve({ tapIndex: 0 });
   global.wx = harness.wxStub;
   try {
     await harness.methods.exportAuthIssuedCodes.call(page);
     if (page.pendingExport) await page.pendingExport;
   } finally {
+    feedback.showActionSheet = previousSheet;
     if (previousWx === undefined) delete global.wx;
     else global.wx = previousWx;
   }

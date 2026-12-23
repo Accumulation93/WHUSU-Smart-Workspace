@@ -23,7 +23,7 @@ const sharedModule = Object.freeze({
  subscriptionCreated: '订阅已生成',
  permissionDescription: '安排、修改及取消当前组织的活动，不包含个人私有日程。',
  rulePermission: '管理日程安排规则', rulePermissionDescription: '设置普通成员可以为哪些人安排、修改或取消日程。',
- month: '月', week: '周', day: '日', list: '列表', today: '今天', previous: '上一页', next: '下一页',
+ month: '月视图', week: '周视图', day: '日视图', list: '列表', today: '今天', previous: '上一页', next: '下一页',
  scheduleCount: '{count} 项日程', calendarDayLabel: '{date}，{count} 项日程',
  create: '新建日程', edit: '编辑日程', save: '保存', cancel: '取消', close: '关闭', refresh: '刷新', retry: '重试',
  search: '搜索日程', empty: '这段时间没有日程', loading: '正在加载日程', saving: '正在保存日程',

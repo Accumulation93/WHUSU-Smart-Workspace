@@ -25,7 +25,7 @@
   </view>
   <view wx:if="{{toolsExpanded}}" class="sigpad-settings {{custom ? 'sigpad-settings--custom' : ''}} {{mode === 'move' ? 'sigpad-settings--move' : ''}} {{recolorable ? 'sigpad-settings--recolor' : ''}}" style="{{keyboardPanelMax ? 'max-height:' + keyboardPanelMax + 'px' : ''}}">
   <view class="sigpad-settings-heading"><text class="sigpad-settings-title">{{copy.tools}}</text><button class="secondary-btn" aria-label="{{copy.closeTools}}" bindtap="closeTools" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><ui-icon name="x" /></button></view>
-  <scroll-view class="sigpad-settings-scroll" scroll-y enhanced show-scrollbar="{{true}}">
+  <scroll-view id="kb-ink" scroll-top="{{dialogFieldScroll.ink}}" class="sigpad-settings-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}">
   <view class="sigpad-settings-content">
   <view wx:if="{{mode === 'pen' || mode === 'move'}}" class="sigpad-toolbar sigpad-palette">
     <button class="secondary-btn sigpad-color {{color === '#000000' && !erasing ? 'sigpad-selected' : ''}}" aria-label="{{copy.black}}" data-color="#000000" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-black"></view></button>
@@ -44,7 +44,7 @@
     </view>
   </view>
   <view wx:if="{{custom && (mode === 'pen' || mode === 'move')}}" class="sigpad-colors">
-    <view class="field-label">{{copy.hex}}</view><input class="field-input" value="{{colorInput}}" maxlength="7" bindchange="setHex" bindkeyboardheightchange="updateColorKeyboard" adjust-position="{{false}}" cursor-spacing="16" />
+    <view class="field-label">{{copy.hex}}</view><input id="ink-color" data-kb="ink" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{colorInput}}" maxlength="7" bindchange="setHex" bindkeyboardheightchange="updateColorKeyboard" adjust-position="{{false}}" cursor-spacing="16" />
     <view class="field-label">{{copy.redChannel}}</view><slider class="sigpad-channel" value="{{red}}" min="0" max="255" data-channel="0" bindchanging="setChannel" />
     <view class="field-label">{{copy.greenChannel}}</view><slider class="sigpad-channel" value="{{green}}" min="0" max="255" data-channel="1" bindchanging="setChannel" />
     <view class="field-label">{{copy.blueChannel}}</view><slider class="sigpad-channel" value="{{blue}}" min="0" max="255" data-channel="2" bindchanging="setChannel" />

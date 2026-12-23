@@ -17,6 +17,8 @@ function setup() {
     people: state.missingCandidates ? undefined : [{ personId: 'person-a', name: 'Person A', assignments: [] }], natures: [], departments: [], identities: [], workGroups: [] });
   const definition = loadPage({ console, setTimeout, clearTimeout, wx: { nextTick: callback => callback(), hideLoading() {} },
     require(name) {
+      if (name.endsWith('/appToast')) return { hideLoading() {}, showLoading() {}, showToast(value) { toasts.push(value.title); } };
+      if (name.endsWith('/actionFeedback')) return reason => toasts.push(reason);
       if (name.endsWith('/utils/api')) return {
         async callFunction(options) {
           calls.push(clone(options));

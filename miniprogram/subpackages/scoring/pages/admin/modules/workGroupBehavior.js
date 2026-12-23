@@ -1,3 +1,5 @@
+const showActionIssue = require('../../../../../utils/actionFeedback');
+const appToast = require('../../../../../utils/appToast');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/workGroupBehavior');
 // Behavior: workGroup tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -87,7 +89,7 @@ module.exports = Behavior({
     editWorkGroup(e) {
       const index = Number(e.currentTarget.dataset.index);
       const item = (this.data.authorizationEnforced ? this.data.managedWorkGroupList || [] : this.data.workGroupList)[index];
-      if (this.data.authorizationEnforced && (!item || !item.canUpdate)) return;
+      if (this.data.authorizationEnforced && (!item || !item.canUpdate)) return showActionIssue('changed');
       if (!item) {
         return;
       }
@@ -108,7 +110,7 @@ module.exports = Behavior({
     async saveWorkGroup() {
       const form = this.data.workGroupForm;
       if (!form.name) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_ce1f5597c6,
           icon: 'none'
         });
@@ -126,7 +128,7 @@ module.exports = Behavior({
         });
 
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(createResultError(result, localeCopy.copy_215e3c57da)),
             icon: 'none'
           });
@@ -136,12 +138,12 @@ module.exports = Behavior({
         this.setData({ workGroupForm: emptyWorkGroupForm() });
         await this.loadWorkGroupList();
         this.updateWorkGroupOptions();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_4fdb08add2,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: getErrorText(error),
           icon: 'none'
         });
@@ -156,10 +158,10 @@ module.exports = Behavior({
         return;
       }
       const target = ((this.data.authorizationEnforced ? this.data.managedWorkGroupList : this.data.workGroupList) || []).find((item) => String(item.id) === String(id));
-      if (this.data.authorizationEnforced && (!target || !target.canDelete)) return;
+      if (this.data.authorizationEnforced && (!target || !target.canDelete)) return showActionIssue('changed');
 
       const confirm = await new Promise((resolve) => {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_2bc5d4cf83,
           content: [target && target.name, localeCopy.copy_e9870f418c].filter(Boolean).join('\n\n'),
           confirmText: localeCopy.copy_7f31eec657,
@@ -180,7 +182,7 @@ module.exports = Behavior({
             target && target.name,
             result.usages
           )) return;
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(createResultError(result, localeCopy.copy_076bb5d383)),
             icon: 'none'
           });
@@ -189,12 +191,12 @@ module.exports = Behavior({
 
         await this.loadWorkGroupList();
         this.updateWorkGroupOptions();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_1d828c61a6,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: getErrorText(error),
           icon: 'none'
         });

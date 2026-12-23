@@ -74,8 +74,8 @@ test('成员账号控件按行使用各自权限，缺少细分资料时兼容�
   assert.match(wxml, /detailHrGovernance\.accountOperations\.freeze : canGlobalAccountManage/);
   assert.match(wxml, /wx:if="\{\{detailHrGovernance\.canIssueRecovery\}\}"[^>]*catchtap="issueHrMemberRecoveryCode"/);
   assert.match(wxml, /wx:if="\{\{detailHrGovernance\.canUnbindWechat\}\}"[^>]*catchtap="requestHrWechatUnbind"/);
-  assert.match(authBehavior, /async toggleAuthAccountFrozen\(e\) \{\s+if \(!this\.canOperateHrAccount\('freeze'\)\) return;/);
-  assert.match(hrBehavior, /async unbindHrWechat\(e\) \{\s+if \(!this\.canOperateHrAccount\('unbindWechat'\)\) return;/);
+  assert.match(authBehavior, /async toggleAuthAccountFrozen\(e\) \{\s+if \(!this\.canOperateHrAccount\('freeze'\)\) return showActionIssue\('forbidden'\);/);
+  assert.match(hrBehavior, /async unbindHrWechat\(e\) \{\s+if \(!this\.canOperateHrAccount\('unbindWechat'\)\) return showActionIssue\('forbidden'\);/);
 });
 
 test('无账号成员可初始化口令且保存表单使用标准详情按钮规格', () => {
@@ -89,25 +89,26 @@ test('无账号成员可初始化口令且保存表单使用标准详情按钮�
   assert.match(form, /button-row hr-account-security-form-actions/);
   assert.match(form, /localeCopy\.savePassphrase/);
   assert.doesNotMatch(form, /compact-action/);
-  assert.match(authBehavior, /authMemberConfirmMessage: governanceCopy\.resetPassphraseConfirmation/);
+  assert.match(authBehavior, /authMemberConfirmMessage: reset \? governanceCopy\.resetPassphraseConfirmation : governanceCopy\.setPassphraseConfirmation/);
   assert.match(authBehavior, /'detailHrSecurity\.accountExists': true/);
-  assert.match(authBehavior, /'detailHrGovernance\.accountId': String\(result\.accountId/);
+  assert.match(authBehavior, /rowPatch: \{ accountId: String\(result\.accountId/);
+  assert.match(adminWxss, /\.auth-member-confirm-dialog \.auth-dialog-actions button\s*\{[^}]*box-sizing: border-box;[^}]*width: 100%;[^}]*min-width: 0;[^}]*max-width: 100%;/);
 });
 
 test('认证码和恢复码撤销冻结目标并统一经过受控确认', () => {
   assert.match(wxml, /wx:if="\{\{authMemberConfirmVisible\}\}"/);
   assert.match(authBehavior, /function freezeCredentialTargets\(rows\)/);
   assert.match(authBehavior, /_authMemberConfirmPayload = Object\.freeze\(\{/);
-  assert.match(authBehavior, /revokeHrMemberVerificationCode\(e\) \{\s+if \(!this\.data\.canVerifyIdentity\) return;/);
-  assert.match(authBehavior, /revokeSelectedHrVerificationCodes\(\) \{\s+if \(!this\.data\.canVerifyIdentity\) return;/);
-  assert.match(authBehavior, /revokeHrMemberRecoveryCode\(e\) \{\s+if \(!this\.canOperateHrAccount\('manageRecoveryCode'\)\) return;/);
-  assert.match(authBehavior, /revokeSelectedHrRecoveryCodes\(\) \{\s+if \(!this\.data\.canGlobalAccountManage\) return;/);
+  assert.match(authBehavior, /revokeHrMemberVerificationCode\(e\) \{\s+if \(!this\.data\.canVerifyIdentity\) return showActionIssue\('forbidden'\);/);
+  assert.match(authBehavior, /revokeSelectedHrVerificationCodes\(\) \{\s+if \(!this\.data\.canVerifyIdentity\) return showActionIssue\('forbidden'\);/);
+  assert.match(authBehavior, /revokeHrMemberRecoveryCode\(e\) \{\s+if \(!this\.canOperateHrAccount\('manageRecoveryCode'\)\) return showActionIssue\('forbidden'\);/);
+  assert.match(authBehavior, /revokeSelectedHrRecoveryCodes\(\) \{\s+if \(!this\.data\.canGlobalAccountManage\) return showActionIssue\('forbidden'\);/);
   assert.match(authBehavior, /_openCredentialRevokeConfirm\('verification', \[row\], false\)/);
   assert.match(authBehavior, /_openCredentialRevokeConfirm\('verification', rows, true\)/);
   assert.match(authBehavior, /_openCredentialRevokeConfirm\('recovery', \[row\], false\)/);
   assert.match(authBehavior, /_openCredentialRevokeConfirm\('recovery', rows, true\)/);
   assert.match(authBehavior, /closeAuthMemberConfirm\(\) \{[\s\S]*this\._authMemberConfirmPayload = null;/);
-  assert.match(authBehavior, /action === 'verification-code-revoke'[\s\S]*!this\.data\.canVerifyIdentity/);
+  assert.match(authBehavior, /const allowed = action === 'verification-code-revoke' \? this\.data\.canVerifyIdentity[\s\S]*?if \(!allowed\) return showActionIssue\('forbidden'\)/);
   assert.match(authBehavior, /action === 'recovery-code-revoke'[\s\S]*?payload\.isBatch \? this\.data\.canGlobalAccountManage : this\.canOperateHrAccount\('manageRecoveryCode'\)/);
   assert.match(authBehavior, /async _revokeHrVerificationTargets\(targets, isBatch\) \{\s+if \(!this\.data\.canVerifyIdentity/);
   assert.match(authBehavior, /async _revokeHrRecoveryTargets\(targets, isBatch\) \{\s+if \(!\(isBatch \? this\.data\.canGlobalAccountManage : this\.canOperateHrAccount\('manageRecoveryCode'\)\)/);
@@ -122,8 +123,8 @@ test('认证码和恢复码撤销冻结目标并统一经过受控确认', () =>
 test('姓名和学号仅由全局账号治理者通过受控纠错修改', () => {
   assert.match(wxml, /disabled="\{\{!canGlobalAccountManage \|\| detailHrReadOnly\}\}" data-field="_name"/);
   assert.match(wxml, /disabled="\{\{!canGlobalAccountManage \|\| detailHrReadOnly\}\}" data-field="_studentId"/);
-  assert.match(hrBehavior, /onDetailBasicFieldInput\(e\) \{\s+if \(!this\.data\.canGlobalAccountManage \|\| this\.data\.detailHrReadOnly\) return;/);
-  assert.match(hrBehavior, /hasBasicIdentityChange[\s\S]*if \(!this\.data\.canGlobalAccountManage\) return;[\s\S]*previewPersonIdentityCorrection/);
+  assert.match(hrBehavior, /onDetailBasicFieldInput\(e\) \{\s+if \(!this\.data\.canGlobalAccountManage \|\| this\.data\.detailHrReadOnly\) return showActionIssue\('forbidden'\);/);
+  assert.match(hrBehavior, /if \(personnelViewModel\.hasBasicIdentityChange[^{]+\{\s*if \(!this\.data\.canGlobalAccountManage\) return showActionIssue\('forbidden'\);[\s\S]*?previewPersonIdentityCorrection/);
 });
 
 test('自然人合并前先保存本次补充资料且失败时中止合并', () => {
@@ -177,7 +178,7 @@ test('成员详情异步请求必须以请求序号和当前成员双重隔离',
   assert.match(hrBehavior, /String\(this\.data\.detailHrId \|\| ''\) !== hrId/);
   assert.match(hrBehavior, /async loadPersonIdentities\(hrId, detailRequestId\)/);
   assert.match(authBehavior, /async loadDetailHrSecurity\(personId, detailRequestId\)/);
-  assert.match(authBehavior, /const currentGovernance = this\.data\.detailHrGovernance \|\| \{\};[\s\S]*String\(currentGovernance\.personId \|\| ''\) !== expectedPersonId/);
+  assert.match(authBehavior, /orgSession\.isRequestCurrent\(this, request\)[\s\S]*=== expectedRequestId[\s\S]*\(this\.data\.detailHrGovernance \|\| \{\}\)\.personId \|\| ''\) === expectedPersonId/);
 });
 
 test('永久删除必须经过引用预检且彻底删除要求学号确认', () => {
@@ -250,9 +251,12 @@ test('认证治理降级目录可进入详情并构造完整岗位元组', () =>
   assert.match(authBehavior, /auth\.hasActiveBinding \? 'bound' : 'unbound'/);
   assert.match(authBehavior, /wxBindStatus: bindStatus/);
   assert.match(hrBehavior, /canOpenGovernanceDetail = this\.data\.canReadAuthGovernance/);
-  assert.match(hrBehavior, /if \(!hrId \|\| \(!this\.data\.canBrowseHrInfo && !canOpenGovernanceDetail\)\) return;/);
+  assert.match(hrBehavior, /if \(!hrId\) return showActionIssue\('changed'\);\s+if \(!this\.data\.canBrowseHrInfo && !canOpenGovernanceDetail\) return showActionIssue\('forbidden'\);/);
   assert.match(wxml, /canBrowseHrInfo \|\| canReadAuthGovernance/);
-  const governanceMatch = adminJs.match(/canReadAuthGovernance: allowed\(([^)]+)\)/);
+  const governanceMatch = adminJs.match(/const canReadAuthGovernance = allowed\(([^)]+)\)/);
+  assert.match(adminJs, /const canUseHrProfiles = canReadAuthGovernance \|\|/);
+  assert.match(adminJs, /needsHrDirectory && !canBrowseHr && canReadAuthGovernance\) \{\s+await this\.loadHrGovernanceDirectory/);
+  assert.match(wxml, /detailHrSecurity\.passphraseSet \? detailResetPassphraseText : localeCopy\.copy_4a52a9d301/);
   assert.ok(governanceMatch);
   const readGovernance = governanceMatch[1];
   for (const key of ['auth.identity.verify', 'auth.accounts.recover', 'auth.accounts.global_manage', 'auth.identity.read',
@@ -301,7 +305,7 @@ test('永久删除预检冻结目标并以请求序号隔离迟到响应', () =>
 
 test('重新加入使用可禁用按钮并在行为层阻止重复提交', () => {
   assert.match(wxml, /<button class="secondary-btn compact-action hr-action-chip[\s\S]*disabled="\{\{reactivatingHrId\}\}"[\s\S]*catchtap="reactivateHrMembership"/);
-  assert.match(hrBehavior, /if \(!hrId \|\| !this\.data\.canManageHrPeople \|\| this\.data\.reactivatingHrId\) return;/);
+  assert.match(hrBehavior, /if \(this\.data\.reactivatingHrId\) return;\s+if \(!this\.data\.canManageHrPeople\) return showActionIssue\('forbidden'\);\s+if \(!hrId\) return showActionIssue\('changed'\);/);
 });
 
 test('岗位筛选使用字典 ID 且同名职能组按部门区分', () => {

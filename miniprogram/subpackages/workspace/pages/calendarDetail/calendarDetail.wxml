@@ -7,3 +7,4 @@
   </view>
   <app-loading wx:else text="{{copy.loading}}" />
 </view>
+<app-toast />

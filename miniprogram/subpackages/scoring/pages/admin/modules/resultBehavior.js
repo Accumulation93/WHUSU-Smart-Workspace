@@ -1,3 +1,5 @@
+const showActionIssue = require('../../../../../utils/actionFeedback');
+const appToast = require('../../../../../utils/appToast');
 const scoringExtension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
@@ -64,6 +66,8 @@ module.exports = Behavior({
         selectedResultTarget: null,
         targetRecordRows: [],
         targetRecordLoading: false,
+        targetRecordError: '',
+        targetRecordCountText: '',
         recordDetailPopupVisible: false,
         recordDetail: null,
         expandedScoreLabelMap: {},
@@ -158,7 +162,7 @@ module.exports = Behavior({
           if (result.status !== 'success') {
             if (!preserveExistingResult) this.clearScoreResultsState();
             if (result.status !== 'activity_not_found') {
-              wx.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
+              appToast.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
             }
             this.setLoading('results', false);
             return;
@@ -203,7 +207,7 @@ module.exports = Behavior({
           if (result.status !== 'success') {
             if (!preserveExistingResult) this.clearScoreResultsState();
             if (result.status !== 'activity_not_found') {
-              wx.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
+              appToast.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
             }
             return;
           }
@@ -246,7 +250,7 @@ module.exports = Behavior({
           if (result.status !== 'success') {
             if (!preserveExistingResult) this.clearScoreResultsState();
             if (result.status !== 'activity_not_found') {
-              wx.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
+              appToast.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
             }
             return;
           }
@@ -341,7 +345,7 @@ module.exports = Behavior({
         if (!requestIsCurrent()) return;
         if (!preserveExistingResult) this.clearScoreResultsState();
         if (!preserveExistingResult) {
-          wx.showToast({
+          appToast.showToast({
             title: getErrorText(error, localeCopy.copy_c59ab1ce4a),
             icon: 'none'
           });
@@ -363,16 +367,34 @@ module.exports = Behavior({
       await this.loadTargetScoreRecords(targetId, target);
     },
 
+    retryTargetScoreRecords() {
+      const target = this.data.selectedResultTarget;
+      if (!target || this.data.targetRecordLoading || !this.data.targetRecordError) return;
+      if (this.data.authorizationEnforced && !this.data.canReadScoreResults) return showActionIssue('forbidden');
+      const targetId = String(target.targetId || target.id || '');
+      if (targetId && this.data.currentActivityId) return this.loadTargetScoreRecords(targetId, target);
+    },
+
     async loadTargetScoreRecords(targetId, target, options = {}) {
       const organizationSnapshot = orgSession.getSnapshot();
       const activityId = this.data.currentActivityId;
-      const requestToken = `${targetId}_${Date.now()}`;
+      const requestToken = {};
       this.targetRecordLoadToken = requestToken;
+      const current = () => {
+        const selected = this.data.selectedResultTarget || {};
+        return this.targetRecordLoadToken === requestToken && String(selected.targetId || selected.id || '') === targetId
+          && orgSession.isCurrent(organizationSnapshot) && this.data.currentActivityId === activityId;
+      };
+      const fail = () => this.setData({
+        targetRecordLoading: false, targetRecordRows: [], targetRecordError: localeCopy.copy_6af651c0a8
+      });
       const revokedRecordId = String(options.revokedRecordId || '').trim();
       const keepRows = options.keepRows === true;
 
       const loadingData = {
         selectedResultTarget: Object.assign({}, target, { title: adminCopy.targetScoresTitle(target.name) }),
+        targetRecordError: '',
+        targetRecordCountText: '',
         targetRecordLoading: true
       };
       if (!keepRows) {
@@ -388,21 +410,10 @@ module.exports = Behavior({
           targetId
         });
 
-        const currentTargetId = String((this.data.selectedResultTarget && (this.data.selectedResultTarget.targetId || this.data.selectedResultTarget.id)) || '');
-        if (this.targetRecordLoadToken !== requestToken || currentTargetId !== targetId
-          || !orgSession.isCurrent(organizationSnapshot) || this.data.currentActivityId !== activityId) {
-          return;
-        }
+        if (!current()) return;
+        if (!result || result.status !== 'success' || !Array.isArray(result.targetRecordRows)) return fail();
 
-        if (result.status !== 'success') {
-          wx.showToast({
-            title: result.message || localeCopy.copy_6af651c0a8,
-            icon: 'none'
-          });
-          return;
-        }
-
-        const targetRows = (result.targetRecordRows || []).map((item) => {
+        const targetRows = result.targetRecordRows.map((item) => {
           const forcePending = revokedRecordId && String(item.recordId || '') === revokedRecordId;
           const normalizedItem = forcePending ? {
             ...item,
@@ -439,22 +450,12 @@ module.exports = Behavior({
         });
 
         this.setData({
+          targetRecordLoading: false,
+          targetRecordCountText: String(targetRows.length),
           targetRecordRows: targetRows
         });
       } catch (error) {
-        if (this.targetRecordLoadToken !== requestToken) {
-          return;
-        }
-        wx.showToast({
-          title: localeCopy.copy_6af651c0a8,
-          icon: 'none'
-        });
-      } finally {
-        if (this.targetRecordLoadToken === requestToken) {
-          this.setData({
-            targetRecordLoading: false
-          });
-        }
+        if (current()) fail();
       }
     },
 
@@ -462,12 +463,14 @@ module.exports = Behavior({
       this.targetRecordLoadToken = '';
       this.setData({
         selectedResultTarget: null,
+        targetRecordLoading: false,
+        targetRecordError: '',
         targetRecordRows: []
       });
     },
 
     async openScoreRecordDetail(e) {
-      if (this.data.authorizationEnforced && !this.data.canReadScoreResults) return;
+      if (this.data.authorizationEnforced && !this.data.canReadScoreResults) return showActionIssue('forbidden');
       const recordId = String(e.currentTarget.dataset.recordId || '').trim();
       if (!recordId || !this.data.currentActivityId) {
         return;
@@ -493,7 +496,7 @@ module.exports = Behavior({
         if (this.recordDetailLoadToken !== requestToken || !orgSession.isCurrent(organizationSnapshot)
           || this.data.currentActivityId !== activityId) return;
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_0dce54533e,
             icon: 'none'
           });
@@ -525,7 +528,7 @@ module.exports = Behavior({
       } catch (error) {
         if (this.recordDetailLoadToken !== requestToken || !orgSession.isCurrent(organizationSnapshot)) return;
         this.setData({ recordDetailPopupVisible: false });
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_0dce54533e,
           icon: 'none'
         });
@@ -606,6 +609,8 @@ module.exports = Behavior({
       this.setData({
         scoreResultsRaw: nextRaw,
         selectedResultTarget: null,
+        targetRecordLoading: false,
+        targetRecordError: '',
         targetRecordRows: [],
         recordDetailPopupVisible: false,
         recordDetail: null,
@@ -835,7 +840,7 @@ module.exports = Behavior({
           || this.data.currentActivityId !== activityId) return;
 
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
           this.setData({ departmentScorerLoading: false });
           return;
         }
@@ -864,7 +869,7 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        wx.showToast({ title: localeCopy.copy_5b26233f5a, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_5b26233f5a, icon: 'none' });
         this.setData({ departmentScorerLoading: false });
       }
     },
@@ -907,7 +912,7 @@ module.exports = Behavior({
           || this.data.currentActivityId !== activityId) return;
 
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
           this.setData({ scorerTargetPopupLoading: false });
           return;
         }
@@ -925,7 +930,7 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        wx.showToast({ title: localeCopy.copy_f6a9d3621a, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_f6a9d3621a, icon: 'none' });
         this.setData({ scorerTargetPopupLoading: false });
       }
     },
@@ -998,12 +1003,12 @@ module.exports = Behavior({
     exportScoreResultsUnified(e) {
       const report = e.currentTarget.dataset.report;
       if (!this.data.currentActivityId) {
-        wx.showToast({ title: localeCopy.copy_4e36c10a9e, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_4e36c10a9e, icon: 'none' });
         return;
       }
 
       const _this = this;
-      wx.showActionSheet({
+      appToast.showActionSheet({
         itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
         success: function (res) {
           const format = res.tapIndex === 0 ? 'csv' : 'excel';
@@ -1013,7 +1018,7 @@ module.exports = Behavior({
     },
 
     async _doExportScoreResults(report, format) {
-      if (this.data.authorizationEnforced && !(report === 'completion' ? this.data.canExportScoreTasks : this.data.canExportScoreResults)) return;
+      if (this.data.authorizationEnforced && !(report === 'completion' ? this.data.canExportScoreTasks : this.data.canExportScoreResults)) return showActionIssue('forbidden');
       this.setLoading('export_' + report, true);
       try {
         const result = await this.callCloud('exportScoreResults', {
@@ -1030,7 +1035,7 @@ module.exports = Behavior({
         });
 
         if (result.status === 'too_large') {
-          wx.showModal({
+          appToast.showModal({
             content: scoringExtension.exportTooLarge({
               rowCount: Math.max(0, Math.floor(Number(result.rowCount) || 0)),
               maxAllowed: Math.max(0, Math.floor(Number(result.maxAllowed) || 0))
@@ -1040,13 +1045,13 @@ module.exports = Behavior({
           return;
         }
         if (result.status !== 'success' || !result.fileContent || !result.fileName) {
-          wx.showToast({ title: result.message || localeCopy.copy_2b61466286, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_2b61466286, icon: 'none' });
           return;
         }
 
         saveAndShareFile(result.fileContent, result.fileName, result.extension || 'csv');
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
       } finally {
         this.setLoading('export_' + report, false);
       }
@@ -1061,7 +1066,7 @@ module.exports = Behavior({
       }
 
       const confirm = await new Promise((resolve) => {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_a000713b84,
           content: localeCopy.copy_7647264e2a,
           confirmText: localeCopy.copy_d6c748ac95,
@@ -1081,13 +1086,13 @@ module.exports = Behavior({
           recordId: id
         });
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_8351ecc192,
             icon: 'none'
           });
           return;
         }
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_d08849e510,
           icon: 'success'
         });
@@ -1126,7 +1131,7 @@ module.exports = Behavior({
           });
         }
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_8351ecc192,
           icon: 'none'
         });

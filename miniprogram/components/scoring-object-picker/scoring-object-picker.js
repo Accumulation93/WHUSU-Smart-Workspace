@@ -3,6 +3,7 @@ const copy = require('../../locales/zh-CN/scoringExtension');
 const selection = require('../../locales/zh-CN/authorization').configurationCopy.batch;
 const common = require('../../locales/zh-CN/personnelPicker');
 Component({
+  behaviors: [require('../../utils/dialogFocus').dialogFocusBehavior],
   options: { styleIsolation: 'apply-shared', multipleSlots: true },
   properties: {
     visible: { type: Boolean, value: false }, title: String,

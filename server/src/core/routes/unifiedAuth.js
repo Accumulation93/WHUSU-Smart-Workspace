@@ -1,6 +1,7 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/unifiedAuth');
 const personnelCopy = require('../../locales/zh-CN/core/personnel');
 const webSessionCopy = require('../../locales/zh-CN/core/webSession');
+const accountCopy = require('../../locales/zh-CN/authorization').unified;
 const express = require('express');
 const { safeString } = require('../../utils/helpers');
 const pool = require('../../config/db');
@@ -103,9 +104,9 @@ async function requireAdminPermission(req, permissionKey) {
       '/admin/auth/security/sessions/revoke': 'revokeSession',
       '/admin/auth/security/passphrase': 'resetPassphrase',
       '/admin/auth/security/passphrase/revoke': 'revokePassphrase'
-    }[req.path] || ({ freeze: 'freeze', unfreeze: 'freeze', issue_codes: 'manageRecoveryCode',
+    }[req.route?.path || req.path] || ({ freeze: 'freeze', unfreeze: 'freeze', issue_codes: 'manageRecoveryCode',
       revoke_codes: 'manageRecoveryCode', approve: 'approveRecovery' }[action] || 'update');
-    const capability = {
+    let capability = {
       'auth.identity.verify': 'auth.identity.' + (read ? 'read' : 'verify'),
       'auth.accounts.recover': 'auth.recovery.' + (read ? 'read' : 'update'),
       'auth.accounts.global_manage': 'auth.accounts.' + accountAction,
@@ -117,8 +118,18 @@ async function requireAdminPermission(req, permissionKey) {
     if (requestedOrganization && requestedOrganization !== reference.organizationId) {
       throw new identityModel.IdentityError('permission_denied', localeCopy.copy_79c2622548, 403);
     }
+    const accountOperations = capability === 'auth.accounts.read'
+      ? await governanceAuthorization.readAccountOperations(reference, { personId: safeString(req.body?.personId) })
+      : null;
+    if (accountOperations && !accountOperations.read) {
+      if (!accountOperations.resetPassphrase) {
+        throw new identityModel.IdentityError('permission_denied', localeCopy.copy_79c2622548, 403);
+      }
+      capability = 'auth.accounts.resetPassphrase';
+    }
     const actor = await governanceAuthorization.authorize(reference, capability);
     return { ...req.authContext, adminLevel: actor.isSuper ? 'super_admin' : 'admin',
+      accountOperations,
       unifiedAuthorization: actor.unifiedAuthorization === true,
       organizationId: reference.organizationId,
       authorizeGovernance: (connection, target) => governanceAuthorization.check(connection, reference, capability, target),
@@ -657,6 +668,14 @@ router.post('/admin/auth/security', async (req, res) => {
     if (!account) {
       throw new identityModel.IdentityError('member_not_found', localeCopy.copy_3b60b7e276, 404);
     }
+    const accountExists = Boolean(account.account_id);
+    const { accountOperations } = actor;
+    // 只获授重置时不查询设备、会话或绑定信息，返回前按实际账号复核授权。
+    if (accountOperations && !accountOperations.read) {
+      const passphraseSet = accountExists && await identityModel.getPassphraseStatus(account.account_id);
+      await actor.recheckGovernance({ personId: account.person_id, accountId: account.account_id });
+      return res.json({ status: 'success', accountExists, passphraseSet, canGlobalManage: false, accountOperations });
+    }
     let canGlobalManage = true;
     if (req.unifiedAuthorization?.reference) {
       try {
@@ -667,10 +686,6 @@ router.post('/admin/auth/security', async (req, res) => {
         canGlobalManage = false;
       }
     }
-    const accountExists = Boolean(account.account_id);
-    const accountOperations = actor.unifiedAuthorization
-      ? await governanceAuthorization.readAccountOperations(req.unifiedAuthorization.reference,
-        { personId: account.person_id, accountId: account.account_id }) : null;
     const sessions = accountExists ? scopeAccountSessions(
       await identityModel.listSessions(account.account_id),
       actor.organizationId,
@@ -774,6 +789,10 @@ router.post('/admin/auth/security/sessions/revoke', async (req, res) => {
 router.post('/admin/auth/security/passphrase', async (req, res) => {
   try {
     const actor = await requireAdminPermission(req, 'auth.accounts.global_manage');
+    const expected = req.body?.expectedPassphraseSet;
+    if (expected !== undefined && typeof expected !== 'boolean') {
+      throw new identityModel.IdentityError('invalid_params', accountCopy.passphraseStatusChanged, 400);
+    }
     const result = await pool.withTransaction(async (connection) => {
       if (actor.authorizeLegacyGovernance) await actor.authorizeLegacyGovernance(connection);
       if (actor.authorizeGovernance) await actor.authorizeGovernance(connection, { personId: safeString(req.body && req.body.personId) });
@@ -784,6 +803,10 @@ router.post('/admin/auth/security/passphrase', async (req, res) => {
       );
       if (!account) {
         throw new identityModel.IdentityError('member_not_found', localeCopy.copy_3b60b7e276, 404);
+      }
+      // 旧客户端不传预期状态。新版确认的初设或重置条件已变化时整笔回滚。
+      if (expected !== undefined && await identityModel.getPassphraseStatus(account.account_id, connection) !== expected) {
+        throw new identityModel.IdentityError('passphrase_status_changed', accountCopy.passphraseStatusChanged, 409);
       }
       await identityModel.configureRecoveryCredential(
         account.account_id,

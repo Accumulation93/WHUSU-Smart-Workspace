@@ -68,7 +68,7 @@
     </template>
     <template v-if="tab === 'meritList' && merit?.status === 'success' && hasMerit">
       <section class="section-control-card stack">
-        <div class="info-head"><span class="section-title">{{ objectActivity ? extension.objectAwardList : home.meritList }}</span><span class="chip">{{ home.totalPrefix }} {{ meritGroups.length }} {{ home.groupSuffix }}</span></div>
+        <div class="info-head"><span class="section-title">{{ objectActivity ? extension.objectAwardList : home.meritList }}</span><span class="chip">{{ home.totalGroups.replace('{count}', meritGroups.length) }}</span></div>
         <div class="publication-stats">
           <div class="publication-stat"><strong>{{ meritGroups.length }}</strong><span>{{ home.meritGroup }}</span></div>
           <div class="publication-stat merit-saved-stat"><strong>{{ meritSummary.savedCount }}</strong><span>{{ objectActivity ? extension.objectAwardList : home.designatedCount }}</span><span v-if="meritSummary.requiredCount">{{ meritSummary.requiredCount }}</span></div>
@@ -146,7 +146,7 @@ let validationSequence = 0;
 const scope = () => [session.user?.id, session.context?.organizationId, session.context?.contextId].join('|');
 const hasMerit = computed(() => merit.value?.canDesignate === true || merit.value?.canViewMeritList === true);
 const objectActivity = computed(() => results.value?.targetKind === 'object' || merit.value?.targetKind === 'object');
-const countText = count => objectActivity.value ? extension.objectCountValue.replace('{count}', count) : count + home.personSuffix;
+const countText = count => objectActivity.value ? extension.objectCountValue.replace('{count}', count) : home.peopleCount.replace('{count}', count);
 const tabs = computed(() => [
   { key: 'scoring', label: home.scoring },
   ...(loading.value || resultsError.value || results.value?.status === 'success' ? [{ key: 'results', label: home.results }] : []),

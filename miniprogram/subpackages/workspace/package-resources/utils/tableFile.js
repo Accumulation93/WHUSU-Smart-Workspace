@@ -1,3 +1,4 @@
+const appToast = require('../../../../utils/appToast');
 const { outputFile, inputFile } = require('./fileIO');
 const localeCopy = require('../locales/zh-CN/generated/utils/tableFile');
 const { encodeBinaryBase64, decodeBinaryBase64 } = require('./binaryBase64');
@@ -289,7 +290,7 @@ function saveAndShareFile(content, fileName, extension) {
     function finishFailure(error) {
       const message = error && (error.errMsg || error.message);
       if (!/cancel/i.test(String(message || ''))) {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_53de6ca47b,
           content: localeCopy.copy_ebb6d1c181,
           showCancel: false
@@ -350,7 +351,7 @@ function chooseTableFile(callCloudFn) {
               try {
                 let parsed = parseCsvContent(readRes.data);
                 if (!parsed.headers.length) {
-                  wx.showToast({ title: localeCopy.copy_3bf91c39df, icon: 'none' });
+                  appToast.showToast({ title: localeCopy.copy_3bf91c39df, icon: 'none' });
                   resolve(null);
                   return;
                 }
@@ -363,12 +364,12 @@ function chooseTableFile(callCloudFn) {
                   fileName: fileName
                 });
               } catch (err) {
-                wx.showToast({ title: localeCopy.copy_cc78fc735e, icon: 'none' });
+                appToast.showToast({ title: localeCopy.copy_cc78fc735e, icon: 'none' });
                 resolve(null);
               }
             },
             fail: function (err) {
-              wx.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
+              appToast.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
               resolve(null);
             }
           });
@@ -387,7 +388,7 @@ function chooseTableFile(callCloudFn) {
           success: function (readRes) {
             let buffer = readRes.data;
             if (!buffer || !buffer.byteLength) {
-              wx.showToast({ title: localeCopy.copy_9a61f0e990, icon: 'none' });
+              appToast.showToast({ title: localeCopy.copy_9a61f0e990, icon: 'none' });
               resolve(null);
               return;
             }
@@ -407,7 +408,7 @@ function chooseTableFile(callCloudFn) {
                   try {
                     let parsed = parseCsvContent(textRes.data);
                     if (!parsed.headers.length) {
-                      wx.showToast({ title: localeCopy.copy_b8ebebd538, icon: 'none' });
+                      appToast.showToast({ title: localeCopy.copy_b8ebebd538, icon: 'none' });
                       resolve(null);
                       return;
                     }
@@ -420,26 +421,26 @@ function chooseTableFile(callCloudFn) {
                       fileName: fileName
                     });
                   } catch (err) {
-                    wx.showToast({ title: localeCopy.copy_b8ebebd538, icon: 'none' });
+                    appToast.showToast({ title: localeCopy.copy_b8ebebd538, icon: 'none' });
                     resolve(null);
                   }
                 },
                 fail: function () {
-                  wx.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
+                  appToast.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
                   resolve(null);
                 }
               });
             }
           },
           fail: function (err) {
-            wx.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
+            appToast.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
             resolve(null);
           }
         });
       },
       fail: function (err) {
         if (err && err.errMsg && err.errMsg.indexOf('cancel') === -1) {
-          wx.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
+          appToast.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
         }
         resolve(null);
       }
@@ -458,7 +459,7 @@ function readAsExcel(filePath, fileName, callCloudFn, resolve) {
     success: function (readRes) {
       let base64 = readRes.data;
       if (!base64) {
-        wx.showToast({ title: localeCopy.copy_9a61f0e990, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_9a61f0e990, icon: 'none' });
         resolve(null);
         return;
       }
@@ -468,11 +469,11 @@ function readAsExcel(filePath, fileName, callCloudFn, resolve) {
         base64 = arrayBufferToBase64(base64);
       }
 
-      wx.showLoading({ title: localeCopy.copy_2e61b82784, mask: true });
+      appToast.showLoading({ title: localeCopy.copy_2e61b82784, mask: true });
       callCloudFn('parseTableFile', { fileBase64: base64, fileName: fileName }).then(function (result) {
-        wx.hideLoading();
+        appToast.hideLoading();
         if (!result || result.status !== 'success' || !result.sheets || !result.sheets.length) {
-          wx.showToast({ title: getErrorText(createResultError(result, localeCopy.copy_cc78fc735e)), icon: 'none' });
+          appToast.showToast({ title: getErrorText(createResultError(result, localeCopy.copy_cc78fc735e)), icon: 'none' });
           resolve(null);
           return;
         }
@@ -481,7 +482,7 @@ function readAsExcel(filePath, fileName, callCloudFn, resolve) {
         // Filter out empty sheets
         let validSheets = sheets.filter(function (s) { return s.headers && s.headers.length; });
         if (!validSheets.length) {
-          wx.showToast({ title: localeCopy.copy_3244171e5e, icon: 'none' });
+          appToast.showToast({ title: localeCopy.copy_3244171e5e, icon: 'none' });
           resolve(null);
           return;
         }
@@ -492,7 +493,7 @@ function readAsExcel(filePath, fileName, callCloudFn, resolve) {
         } else {
           // Multiple sheets — let user choose
           let sheetNames = validSheets.map(function (s) { return s.name; });
-          wx.showActionSheet({
+          appToast.showActionSheet({
             itemList: sheetNames,
             success: function (actionRes) {
               let idx = actionRes.tapIndex;
@@ -504,13 +505,13 @@ function readAsExcel(filePath, fileName, callCloudFn, resolve) {
           });
         }
       }).catch(function (err) {
-        wx.hideLoading();
-        wx.showToast({ title: localeCopy.copy_cc78fc735e, icon: 'none' });
+        appToast.hideLoading();
+        appToast.showToast({ title: localeCopy.copy_cc78fc735e, icon: 'none' });
         resolve(null);
       });
     },
     fail: function (err) {
-      wx.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
+      appToast.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
       resolve(null);
     }
   });

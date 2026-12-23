@@ -1,6 +1,9 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const accountCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
+const governanceCopy = require('../../../../../locales/zh-CN/authorization').unified;
 const stampCopy = require('../../../../../locales/zh-CN/stampAuthorization');
 const templateSaveCopy = require('../../../../../locales/zh-CN/hrTemplateSave');
 const personnelSwitchCopy = require('../../../../../locales/zh-CN/adminPersonnel');
@@ -63,7 +66,7 @@ function buildProfileFieldTypeLabel(type) {
 // 问题记录一行摘要：优先显示“第 N 行 · 学号”，缺失时退回到可读的组合。
 function buildValidationErrorMeta(error, copy) {
   const parts = [];
-  if (error && error.rowNumber) parts.push(copy.importRowPrefix + error.rowNumber + copy.importRowSuffix);
+  if (error && error.rowNumber) parts.push(copy.importRow(error.rowNumber));
   if (error && error.studentId) parts.push(error.studentId);
   return parts.join(' · ');
 }
@@ -538,7 +541,7 @@ module.exports = Behavior({
         this.refreshAdminCandidates(this.data.adminCandidateKeyword);
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_838181f305,
           icon: 'none'
         });
@@ -553,7 +556,7 @@ module.exports = Behavior({
         const result = await this.callCloud('batchMaintainFromHrInfo');
 
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.integrityCheckFailed,
             icon: 'none'
           });
@@ -565,12 +568,12 @@ module.exports = Behavior({
         await this.loadIdentityList();
         this.updateHrFormOptions();
 
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.integrityCheckCompleted,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.integrityCheckFailed,
           icon: 'none'
         });
@@ -581,7 +584,9 @@ module.exports = Behavior({
 
     async reactivateHrMembership(e) {
       const hrId = String(e.currentTarget.dataset.hrId || '');
-      if (!hrId || !this.data.canManageHrPeople || this.data.reactivatingHrId) return;
+      if (this.data.reactivatingHrId) return;
+      if (!this.data.canManageHrPeople) return showActionIssue('forbidden');
+      if (!hrId) return showActionIssue('changed');
       this.setData({ reactivatingHrId: hrId });
       try {
         const result = await this.callCloud('reactivateHrMembership', {
@@ -589,16 +594,16 @@ module.exports = Behavior({
           organizationId: orgSession.getSnapshot().orgId || this.data.currentOrganizationId || ''
         });
         if (!result || result.status !== 'success') {
-          wx.showToast({ title: result && result.message || localeCopy.membershipReactivateFailed, icon: 'none' });
+          appToast.showToast({ title: result && result.message || localeCopy.membershipReactivateFailed, icon: 'none' });
           return;
         }
         if (this.data.showHrPersonDetail && String(this.data.detailHrId || '') === hrId) {
           this.closeHrPersonDetail();
         }
         await Promise.all([this.loadHrList(), this.loadHrProfileAdminData()]);
-        wx.showToast({ title: localeCopy.hrReactivatedNoPosition, icon: 'success' });
+        appToast.showToast({ title: localeCopy.hrReactivatedNoPosition, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.membershipReactivateFailed, icon: 'none' });
+        appToast.showToast({ title: localeCopy.membershipReactivateFailed, icon: 'none' });
       } finally {
         this.setData({ reactivatingHrId: '' });
       }
@@ -607,8 +612,8 @@ module.exports = Behavior({
     async previewPermanentHrDeletion(e) {
       const scope = String(e && e.currentTarget && e.currentTarget.dataset.scope || 'membership');
       const governance = this.data.detailHrGovernance || {};
-      if (!this.data.canDeleteHrPeople || this.data.hrPermanentDeletionLoading
-        || (scope === 'person' && !this.data.isSuperAdmin)) return;
+      if (this.data.hrPermanentDeletionLoading) return;
+      if (!this.data.canDeleteHrPeople || (scope === 'person' && !this.data.isSuperAdmin)) return showActionIssue('forbidden');
       const target = {
         scope,
         hrId: String(this.data.detailHrId || ''),
@@ -637,7 +642,7 @@ module.exports = Behavior({
           || !this.data.showHrPersonDetail
           || String(this.data.detailHrId || '') !== target.hrId) return;
         if (!result || result.status !== 'success' || !result.preview) {
-          wx.showToast({ title: result && result.message || localeCopy.hrDeletionPreviewFailed, icon: 'none' });
+          appToast.showToast({ title: result && result.message || localeCopy.hrDeletionPreviewFailed, icon: 'none' });
           return;
         }
         const preview = Object.assign({}, result.preview, {
@@ -666,7 +671,7 @@ module.exports = Behavior({
         this._hrPermanentDeletionClientRequestId = createPermanentDeletionClientRequestId();
       } catch (error) {
         if (this._hrPermanentDeletionPreviewSeq !== requestSeq) return;
-        wx.showToast({ title: getErrorText(error, localeCopy.hrDeletionPreviewFailed), icon: 'none' });
+        appToast.showToast({ title: getErrorText(error, localeCopy.hrDeletionPreviewFailed), icon: 'none' });
       } finally {
         if (this._hrPermanentDeletionPreviewSeq === requestSeq) {
           this.setData({ hrPermanentDeletionLoading: false });
@@ -721,7 +726,7 @@ module.exports = Behavior({
         && this.data.hrPermanentDeletionCleanup.length > 0;
       if (cleanupRequired && !this.data.hrPermanentDeletionCleanupAccepted) return;
       if (scope === 'person' && this.data.hrPermanentDeletionConfirmation !== String(preview.target && preview.target.studentId || '')) {
-        wx.showToast({ title: localeCopy.hrDeletionStudentIdMismatch, icon: 'none' });
+        appToast.showToast({ title: localeCopy.hrDeletionStudentIdMismatch, icon: 'none' });
         return;
       }
       if (!this._hrPermanentDeletionClientRequestId) {
@@ -743,7 +748,7 @@ module.exports = Behavior({
           }
         );
         if (!result || result.status !== 'success') {
-          wx.showToast({ title: result && result.message || localeCopy.hrDeletionExecuteFailed, icon: 'none' });
+          appToast.showToast({ title: result && result.message || localeCopy.hrDeletionExecuteFailed, icon: 'none' });
           return;
         }
         const deletionResult = result.result && typeof result.result === 'object'
@@ -781,7 +786,7 @@ module.exports = Behavior({
         });
         await Promise.all([this.loadHrList(), this.loadHrProfileAdminData()]);
       } catch (error) {
-        wx.showToast({ title: getErrorText(error, localeCopy.hrDeletionExecuteFailed), icon: 'none' });
+        appToast.showToast({ title: getErrorText(error, localeCopy.hrDeletionExecuteFailed), icon: 'none' });
       } finally {
         this.setData({ hrPermanentDeletionLoading: false });
       }
@@ -803,7 +808,7 @@ module.exports = Behavior({
         const result = await this.callCloud('listHrProfileAdminData');
         if (!orgSession.isRequestCurrent(this, request)) return;
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_530e6c15c0,
             icon: 'none'
           });
@@ -850,7 +855,7 @@ module.exports = Behavior({
         }, actionState, buildHrProfileRenderState(synchronizedRows)));
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_530e6c15c0,
           icon: 'none'
         });
@@ -902,7 +907,7 @@ module.exports = Behavior({
         }, actionState, buildHrProfileRenderState(synchronizedRows)));
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || error && error.silent) return;
-        wx.showToast({ title: localeCopy.copy_e58fa637eb, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_e58fa637eb, icon: 'none' });
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('profile', false);
       }
@@ -966,7 +971,7 @@ module.exports = Behavior({
     },
 
     startCreateHrProfileTemplate() {
-      if (this.data.authorizationEnforced && !this.data.canCreateHrProfileTemplates) return;
+      if (this.data.authorizationEnforced && !this.data.canCreateHrProfileTemplates) return showActionIssue('forbidden');
       if (this.data.showHrTemplateEditor || this.data.loadingMap.saveProfileTemplate) return;
       const form = emptyHrProfileTemplateForm();
       const expandedIds = form.fields.length ? [String(form.fields[0].id)] : [];
@@ -998,23 +1003,7 @@ module.exports = Behavior({
     /** 记录“打开时是什么样”，用来判断有没有未保存的修改。 */
     markHrTemplateBaseline() {
       this._hrTemplateBaseline = hrTemplateFormSignature(this.data.hrProfileTemplateForm);
-      this._hrTemplateLeaveGuard = false;
       this.setData({ hrTemplateDirty: false });
-      this.syncHrTemplateLeaveGuard(false);
-    },
-
-    syncHrTemplateLeaveGuard(enabled) {
-      if (typeof wx.enableAlertBeforeUnload === 'function' && typeof wx.disableAlertBeforeUnload === 'function') {
-        if (enabled && !this._hrTemplateLeaveGuard) {
-          this._hrTemplateLeaveGuard = true;
-          wx.enableAlertBeforeUnload({ message: templateSaveCopy.leaveWarning });
-          return;
-        }
-        if (!enabled && this._hrTemplateLeaveGuard) {
-          this._hrTemplateLeaveGuard = false;
-          wx.disableAlertBeforeUnload();
-        }
-      }
     },
 
     /** 按本次提交的资料项标识定位，不从提示语猜测字段。 */
@@ -1043,7 +1032,6 @@ module.exports = Behavior({
     refreshHrTemplateDirty() {
       const dirty = hrTemplateFormSignature(this.data.hrProfileTemplateForm) !== this._hrTemplateBaseline;
       if (dirty !== this.data.hrTemplateDirty) this.setData({ hrTemplateDirty: dirty });
-      this.syncHrTemplateLeaveGuard(dirty);
     },
 
     /** 每次改动后重算字段派生信息（展开状态、选项摘要、行内提示）。 */
@@ -1059,8 +1047,9 @@ module.exports = Behavior({
     },
 
     editHrProfileTemplate(e) {
-      if (this.data.authorizationEnforced && !this.data.canUpdateHrProfileTemplates) return;
-      if (!this.data.canManageHrProfileTemplates || this.data.showHrTemplateEditor || this.data.loadingMap.saveProfileTemplate) return;
+      if (this.data.authorizationEnforced && !this.data.canUpdateHrProfileTemplates) return showActionIssue('forbidden');
+      if (this.data.showHrTemplateEditor || this.data.loadingMap.saveProfileTemplate) return;
+      if (!this.data.canManageHrProfileTemplates) return showActionIssue('forbidden');
       const id = String(e.currentTarget.dataset.id || '');
       const template = (this.data.hrProfileTemplateList || []).find((item) => item.id === id);
       if (!template) return;
@@ -1096,7 +1085,7 @@ module.exports = Behavior({
         this.closeHrProfileTemplateEditor();
         return;
       }
-      wx.showModal({
+      appToast.showModal({
         title: templateSaveCopy.discardTitle,
         content: templateSaveCopy.discardMessage,
         confirmText: templateSaveCopy.discardAction,
@@ -1123,7 +1112,6 @@ module.exports = Behavior({
         hrFieldDragInsertIndex: -1,
         hrFieldDragGhostVisible: false
       });
-      this.syncHrTemplateLeaveGuard(false);
     },
 
     toggleHrTemplatePreview(e) {
@@ -1182,7 +1170,7 @@ module.exports = Behavior({
     },
 
     async duplicateHrProfileTemplate(e) {
-      if (this.data.authorizationEnforced && !this.data.canCreateHrProfileTemplates) return;
+      if (this.data.authorizationEnforced && !this.data.canCreateHrProfileTemplates) return showActionIssue('forbidden');
       const id = String(e.currentTarget.dataset.id || '');
       if (!id) return;
       this.setLoading('duplicateHrProfileTemplate', true);
@@ -1199,11 +1187,11 @@ module.exports = Behavior({
     },
 
     deleteHrProfileTemplate(e) {
-      if (this.data.authorizationEnforced && !this.data.canDeleteHrProfileTemplates) return;
+      if (this.data.authorizationEnforced && !this.data.canDeleteHrProfileTemplates) return showActionIssue('forbidden');
       const id = String(e.currentTarget.dataset.id || '');
       const template = (this.data.hrProfileTemplateList || []).find((item) => item.id === id);
       if (!template) return;
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_f81d32f71f,
         content: localeCopy.copy_6fae2b39f0,
         confirmText: localeCopy.copy_7310bccaf5,
@@ -1223,7 +1211,7 @@ module.exports = Behavior({
     },
 
     async startHrProfileTemplateSwitch(e) {
-      if (!this.data.canSelectHrProfileTemplate) return;
+      if (!this.data.canSelectHrProfileTemplate) return showActionIssue('forbidden');
       const targetTemplateId = String(e.currentTarget.dataset.id || '');
       if (!targetTemplateId) return;
       const request = orgSession.beginRequest(this, 'hrTemplateSwitchContext');
@@ -1369,7 +1357,7 @@ module.exports = Behavior({
         this.setData({ hrTemplateSwitchToken: result.switchToken, hrTemplateSwitchSummary: result.summary });
         const summary = result.summary || {};
         const hasDelete = summary.hasDelete === true;
-        wx.showModal({
+        appToast.showModal({
           title: hasDelete ? localeCopy.copy_97366c6f6d : localeCopy.copy_f6076cddc4,
           content: localeFormat(localeCopy.copy_ea656e2ae7, [summary.mapValueCount || 0, summary.hideValueCount || 0, summary.deleteValueCount || 0, hasDelete ? localeCopy.copy_0efc367eca : '']),
           confirmText: hasDelete ? localeCopy.copy_27ee30d786 : localeCopy.copy_a79c2f21ae,
@@ -1435,7 +1423,7 @@ module.exports = Behavior({
 
     async saveActiveHrProfileSettings() {
       const active = this.data.activeHrProfileSnapshot;
-      if (!active) return;
+      if (!active) return showActionIssue('unavailable');
       this.setLoading('saveActiveHrProfileSettings', true);
       try {
         const result = await this.callCloud('saveOrgHrProfileTemplateSettings', {
@@ -1760,10 +1748,15 @@ module.exports = Behavior({
     async openHrPersonDetail(e) {
       const hrId = String(e.currentTarget.dataset.hrId || '');
       const canOpenGovernanceDetail = this.data.canReadAuthGovernance;
-      if (!hrId || (!this.data.canBrowseHrInfo && !canOpenGovernanceDetail)) return;
+      if (!hrId) return showActionIssue('changed');
+      if (!this.data.canBrowseHrInfo && !canOpenGovernanceDetail) return showActionIssue('forbidden');
       const detailRequestId = Number(this._hrPersonDetailRequestId || 0) + 1;
       this._hrPersonDetailRequestId = detailRequestId;
-      this.setData({ detailWritableFieldIds: [], detailCanManagePeople: false, detailCanReviewProfiles: false });
+      this.setData({
+        savingDetailHr: false, detailWritableFieldIds: [], detailCanManagePeople: false, detailCanReviewProfiles: false,
+        detailHrSecurity: null, detailHrSecurityFailed: false, detailHrPassphraseInput: '',
+        showDetailPassphraseForm: false, detailPassphraseError: ''
+      });
 
       const governance = this.getHrGovernanceRow(hrId);
       if (!this.data.canBrowseHrInfo) {
@@ -1789,8 +1782,6 @@ module.exports = Behavior({
         });
         if (!isFormer && this.canLoadHrAccountSecurity(governance)) {
           this.loadDetailHrSecurity(governance.personId, detailRequestId);
-        } else {
-          this.setData({ detailHrSecurity: null });
         }
         return;
       }
@@ -1827,7 +1818,7 @@ module.exports = Behavior({
           || String(this.data.detailHrId || '') !== hrId
           || !this.data.showHrPersonDetail) return;
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
           this.setData({ showHrPersonDetail: false, loadingDetailHr: false });
           return;
         }
@@ -1963,7 +1954,7 @@ module.exports = Behavior({
       } catch (err) {
         if (this._hrPersonDetailRequestId !== detailRequestId
           || String(this.data.detailHrId || '') !== hrId) return;
-        wx.showToast({ title: localeCopy.copy_94b36657df, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_94b36657df, icon: 'none' });
         this.setData({ showHrPersonDetail: false, loadingDetailHr: false });
       }
     },
@@ -1980,7 +1971,7 @@ module.exports = Behavior({
           || String(this.data.detailHrId || '') !== expectedHrId
           || !this.data.showHrPersonDetail) return;
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_c24b3e04d9, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_c24b3e04d9, icon: 'none' });
           return;
         }
         this.setData({
@@ -1996,7 +1987,7 @@ module.exports = Behavior({
         if (Number(this._hrPersonDetailRequestId || 0) !== expectedRequestId
           || String(this.data.detailHrId || '') !== expectedHrId
           || !this.data.showHrPersonDetail) return;
-        wx.showToast({ title: localeCopy.copy_c24b3e04d9, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_c24b3e04d9, icon: 'none' });
       }
     },
 
@@ -2008,7 +1999,7 @@ module.exports = Behavior({
       if (this.data.detailHrReadOnly) return;
       const orgIndex = Number(e && e.currentTarget && e.currentTarget.dataset.orgIndex);
       const organization = (this.data.personIdentityOrganizations || [])[Number.isFinite(orgIndex) ? orgIndex : 0];
-      if (!organization || !organization.canEditAssignments) return;
+      if (!organization || !organization.canEditAssignments) return showActionIssue('changed');
       const dictionaries = organization.dictionaries || {};
       const natures = dictionaries.assignmentNatures || [];
       const natureIndex = -1;
@@ -2044,7 +2035,7 @@ module.exports = Behavior({
       const assignmentIndex = Number(e.currentTarget.dataset.assignmentIndex);
       const organization = (this.data.personIdentityOrganizations || [])[orgIndex];
       const item = organization && (organization.assignments || [])[assignmentIndex];
-      if (!organization || !organization.canEditAssignments || !item) return;
+      if (!organization || !organization.canEditAssignments || !item) return showActionIssue('changed');
       const dictionaries = organization.dictionaries || {};
       const departments = dictionaries.departments || [];
       const identities = (dictionaries.identities || []).filter(row => (row.natureIds || []).indexOf(item.assignmentKind) >= 0);
@@ -2094,9 +2085,11 @@ module.exports = Behavior({
     inputInlineAssignmentNature(e) { if (!this.data.assignmentNatureBusy && !this.data.assignmentNatureSavedId) this.setData({ assignmentNatureName: e.detail.value }); },
 
     async saveInlineAssignmentNature() {
-      if (!this.data.assignmentNatureCanCreate || this.data.assignmentNatureBusy || !this.data.membershipAssignmentFormVisible) return;
+      if (this.data.assignmentNatureBusy || !this.data.membershipAssignmentFormVisible) return;
       const form = this.data.membershipAssignmentForm;
-      if (String(form.organizationId) !== orgSession.getSnapshot().orgId || !String(this.data.assignmentNatureName || '').trim()) return;
+      if (String(form.organizationId) !== orgSession.getSnapshot().orgId) return;
+      if (!this.data.assignmentNatureCanCreate) return showActionIssue('forbidden');
+      if (!String(this.data.assignmentNatureName || '').trim()) return showActionIssue('natureName');
       const request = orgSession.beginRequest(this, 'assignmentNature');
       const current = () => orgSession.isRequestCurrent(this, request) && this.data.membershipAssignmentFormVisible;
       this.setData({ assignmentNatureBusy: true, assignmentNatureNotice: '' });
@@ -2215,11 +2208,11 @@ module.exports = Behavior({
 
     async saveMembershipAssignment() {
       if (this.data.assignmentNatureBusy || this.data.assignmentNatureEditing) return;
-      if (this.data.detailHrReadOnly) return;
+      if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       const form = this.data.membershipAssignmentForm || {};
       if (!(this.data.assignmentIdentityOptions || []).some(item => item.id === form.identityId && (item.natureIds || []).indexOf(form.assignmentKind) >= 0)) { this.setData({ assignmentNatureNotice: identityRelationCopy.incompatible }); return; }
       if (!form.departmentId || !form.identityId) {
-        wx.showToast({ title: localeCopy.copy_2550a901e4, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_2550a901e4, icon: 'none' });
         return;
       }
       this.setLoading('saveMembershipAssignment', true);
@@ -2234,15 +2227,15 @@ module.exports = Behavior({
           organizationId: form.organizationId
         });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
         this.cancelMembershipAssignmentEdit();
         await this.loadPersonIdentities();
         this.loadHrProfileAdminData();
-        wx.showToast({ title: localeCopy.copy_735e0a8bcf, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_735e0a8bcf, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
         this.setLoading('saveMembershipAssignment', false);
       }
@@ -2265,7 +2258,7 @@ module.exports = Behavior({
       if (this.data.detailHrReadOnly) return;
       const orgIndex = Number(e.currentTarget.dataset.orgIndex);
       const organization = (this.data.personIdentityOrganizations || [])[orgIndex];
-      if (!organization || !organization.canAddAdmin) return;
+      if (!organization || !organization.canAddAdmin) return showActionIssue('changed');
       await this._savePersonAdminIdentity({
         organizationId: organization.organizationId,
         hrId: organization.hrId,
@@ -2276,7 +2269,7 @@ module.exports = Behavior({
     addPersonSuperAdmin() {
       if (this.data.detailHrReadOnly) return;
       const organization = (this.data.personIdentityOrganizations || [])[0];
-      if (!organization || !this.data.canAddGlobalSuperAdmin || !this.data.identityManagementOrganizationId) return;
+      if (!organization || !this.data.canAddGlobalSuperAdmin || !this.data.identityManagementOrganizationId) return showActionIssue('forbidden');
       this.setData({
         identityActionConfirmVisible: true,
         identityActionConfirmTitle: localeCopy.copy_8ca66f00b4,
@@ -2304,7 +2297,7 @@ module.exports = Behavior({
     },
 
     async _savePersonAdminIdentity(data) {
-      if (this.data.detailHrReadOnly) return;
+      if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       this.setLoading('savePersonAdminIdentity', true);
       try {
         const profile = this.data.detailHrProfile || {};
@@ -2316,13 +2309,13 @@ module.exports = Behavior({
           adminLevel: data.adminLevel
         });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
         await this.loadPersonIdentities();
-        wx.showToast({ title: localeCopy.copy_0a6ad98837, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_0a6ad98837, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
         this.setLoading('savePersonAdminIdentity', false);
       }
@@ -2337,7 +2330,8 @@ module.exports = Behavior({
 
     async confirmIdentityAction() {
       const action = this.data.identityActionConfirmAction;
-      if (!action || this.data.detailHrReadOnly) return;
+      if (!action) return;
+      if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       this.closeIdentityActionConfirm();
       if (action.type === 'addSuperAdmin') {
         await this._savePersonAdminIdentity({
@@ -2358,14 +2352,14 @@ module.exports = Behavior({
               organizationId: action.organizationId
             });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_076bb5d383, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_076bb5d383, icon: 'none' });
           return;
         }
         await this.loadPersonIdentities();
         this.loadHrProfileAdminData();
-        wx.showToast({ title: localeCopy.copy_5398fec054, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_5398fec054, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_076bb5d383, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_076bb5d383, icon: 'none' });
       }
     },
 
@@ -2423,15 +2417,18 @@ module.exports = Behavior({
     },
 
     onDetailBasicFieldInput(e) {
-      if (!this.data.canGlobalAccountManage || this.data.detailHrReadOnly) return;
+      if (!this.data.canGlobalAccountManage || this.data.detailHrReadOnly) return showActionIssue('forbidden');
       const field = String(e.currentTarget.dataset.field || '');
       this.setData({ ['detailHrValues.' + field]: e.detail.value });
     },
 
     onDetailProfileFieldInput(e) {
-      if (!this.data.canManageHrPeople || this.data.detailHrReadOnly) return;
+      if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       const field = String(e.currentTarget.dataset.field || '');
-      if (this.data.authorizationEnforced && !(this.data.detailWritableFieldIds || []).includes(field)) return;
+      const writable = this.data.authorizationEnforced
+        ? this.data.detailCanManagePeople && (this.data.detailWritableFieldIds || []).includes(field)
+        : this.data.canManageHrPeople;
+      if (!writable) return showActionIssue('forbidden');
       let value = e.detail.value;
 
       // For sequence pickers, e.detail.value is the numeric index;
@@ -2483,16 +2480,21 @@ module.exports = Behavior({
     },
 
     async saveHrPersonDetail() {
-      if (!(this.data.authorizationEnforced ? this.data.detailCanManagePeople : this.data.canManageHrPeople) || this.data.detailHrReadOnly) return;
+      if (this.data.savingDetailHr || this.data.authActionLoadingKey || this.data.authMemberConfirmVisible) return;
+      if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
+      if (!(this.data.authorizationEnforced ? this.data.detailCanManagePeople : this.data.canManageHrPeople)) return showActionIssue('forbidden');
+      if (this.data.showDetailPassphraseForm && this.data.detailHrPassphraseInput) {
+        return this.showMemberPassphraseNotice(governanceCopy.passphraseDraftHelp, governanceCopy.passphraseDraftTitle);
+      }
       const vals = this.data.detailHrValues || {};
       const hrId = this.data.detailHrId;
-      if (!hrId) return;
+      if (!hrId) return showActionIssue('unavailable');
 
       const name = (vals._name || '').trim();
       const studentId = (vals._studentId || '').trim();
 
       if (!this.data.authorizationEnforced && (!name || !studentId)) {
-        wx.showToast({ title: localeCopy.copy_e6f89839f1, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_e6f89839f1, icon: 'none' });
         return;
       }
 
@@ -2510,14 +2512,14 @@ module.exports = Behavior({
           if (this.data.authorizationEnforced && !(this.data.detailWritableFieldIds || []).includes(field.id)) continue;
           const errorMessage = validateProfileField(field, profileValues[field.id]);
           if (errorMessage) {
-            wx.showToast({ title: errorMessage, icon: 'none' });
+            appToast.showToast({ title: errorMessage, icon: 'none' });
             return;
           }
         }
       }
 
-      if (this.data.canGlobalAccountManage && personnelViewModel.hasBasicIdentityChange(this.data.detailHrProfile, vals)) {
-        if (!this.data.canGlobalAccountManage) return;
+      if (personnelViewModel.hasBasicIdentityChange(this.data.detailHrProfile, vals)) {
+        if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
         this.setData({ savingDetailHr: true });
         try {
           const previewResult = await this.callCloud('previewPersonIdentityCorrection', {
@@ -2527,7 +2529,7 @@ module.exports = Behavior({
             studentId
           });
           if (!previewResult || previewResult.status !== 'success' || !previewResult.preview) {
-            wx.showToast({
+            appToast.showToast({
               title: previewResult && previewResult.message || localeCopy.personCorrectionPreviewFailed,
               icon: 'none'
             });
@@ -2550,7 +2552,7 @@ module.exports = Behavior({
             personCorrectionProfileValues: profileValues
           });
         } catch (error) {
-          wx.showToast({ title: localeCopy.personCorrectionPreviewFailed, icon: 'none' });
+          appToast.showToast({ title: localeCopy.personCorrectionPreviewFailed, icon: 'none' });
         } finally {
           this.setData({ savingDetailHr: false });
         }
@@ -2561,21 +2563,26 @@ module.exports = Behavior({
     },
 
     async _saveHrPersonProfile(payload) {
+      const request = orgSession.beginRequest(this, 'hrPersonProfileSave');
+      const detailId = this._hrPersonDetailRequestId;
+      const current = () => orgSession.isRequestCurrent(this, request) && this.data.showHrPersonDetail
+        && this._hrPersonDetailRequestId === detailId && this.data.detailHrId === payload.hrId;
       this.setData({ savingDetailHr: true });
       try {
         const result = await this.callCloud('saveHrPersonFull', payload);
+        if (!current()) return;
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
-        wx.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' });
+        appToast.showToast({ title: governanceCopy.memberProfileSaved, icon: 'success' });
         this.setData({ showHrPersonDetail: false });
         this.loadHrProfileAdminData();
         this.loadHrList();
       } catch (err) {
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        if (current()) appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
-        this.setData({ savingDetailHr: false });
+        if (orgSession.isRequestCurrent(this, request)) this.setData({ savingDetailHr: false });
       }
     },
 
@@ -2592,12 +2599,12 @@ module.exports = Behavior({
           profileValues
         });
         if (!result || result.status !== 'success') {
-          wx.showToast({ title: result && result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result && result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return false;
         }
         return true;
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
         return false;
       }
     },
@@ -2618,9 +2625,10 @@ module.exports = Behavior({
 
     async confirmPersonCorrection() {
       const preview = this.data.personCorrectionPreview;
+      if (preview && !this.data.canGlobalAccountManage) return showActionIssue('forbidden');
       if (!preview || !this.data.personCorrectionConfirmed || this.data.savingDetailHr) {
         if (!this.data.personCorrectionConfirmed) {
-          wx.showToast({ title: this.data.localeCopy.hrCorrectionConfirmRequired, icon: 'none' });
+          appToast.showToast({ title: this.data.localeCopy.hrCorrectionConfirmRequired, icon: 'none' });
         }
         return;
       }
@@ -2630,6 +2638,8 @@ module.exports = Behavior({
         if (preview.mergeRequired) {
           const profileSaved = await this._saveCorrectionProfileBeforeMerge(preview);
           if (!profileSaved) return;
+          if (this.data.personCorrectionPreview !== preview || this._pageVisible === false) return;
+          if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
           const mergeResult = await this.callCloud('mergePersons', {
             sourcePersonId: preview.personId,
             targetPersonId: preview.conflictPerson && preview.conflictPerson.personId,
@@ -2639,13 +2649,13 @@ module.exports = Behavior({
             confirmed: true
           });
           if (!mergeResult || mergeResult.status !== 'success') {
-            wx.showToast({ title: mergeResult && mergeResult.message || localeCopy.personMergeFailed, icon: 'none' });
+            appToast.showToast({ title: mergeResult && mergeResult.message || localeCopy.personMergeFailed, icon: 'none' });
             return;
           }
           this.closePersonCorrection();
           this.closeHrPersonDetail();
           await Promise.all([this.loadHrList(), this.loadHrProfileAdminData()]);
-          wx.showToast({ title: this.data.localeCopy.hrCorrectionMerged, icon: 'success' });
+          appToast.showToast({ title: this.data.localeCopy.hrCorrectionMerged, icon: 'success' });
           return;
         }
         const correctionResult = await this.callCloud('applyPersonIdentityCorrection', {
@@ -2656,7 +2666,7 @@ module.exports = Behavior({
           version: preview.version
         });
         if (!correctionResult || correctionResult.status !== 'success') {
-          wx.showToast({ title: correctionResult && correctionResult.message || localeCopy.personCorrectionApplyFailed, icon: 'none' });
+          appToast.showToast({ title: correctionResult && correctionResult.message || localeCopy.personCorrectionApplyFailed, icon: 'none' });
           return;
         }
         const profileValues = this.data.personCorrectionProfileValues || {};
@@ -2668,7 +2678,7 @@ module.exports = Behavior({
           profileValues
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: preview.mergeRequired ? localeCopy.personMergeFailed : localeCopy.personCorrectionApplyFailed,
           icon: 'none'
         });
@@ -2678,8 +2688,8 @@ module.exports = Behavior({
     },
 
     async approveDetailHrProfile() {
-      if (this.data.authorizationEnforced && !this.data.detailCanReviewProfiles) return;
-      if (!this.data.canReviewHrProfile) return;
+      if (this.data.authorizationEnforced && !this.data.detailCanReviewProfiles) return showActionIssue('forbidden');
+      if (!this.data.canReviewHrProfile) return showActionIssue('forbidden');
       const profile = this.data.detailHrProfile || {};
       const studentId = profile.studentId || '';
       const hrId = String(this.data.detailHrId || '').trim();
@@ -2687,19 +2697,19 @@ module.exports = Behavior({
       try {
         const result = await this.callCloud('reviewHrProfileChange', { hrId, studentId, action: 'approve' });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_0531ed9e78, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_0531ed9e78, icon: 'none' });
           return;
         }
-        wx.showToast({ title: localeCopy.copy_ce171a2581, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_ce171a2581, icon: 'success' });
         this.closeHrPersonDetail();
         this.loadHrProfileAdminData();
       } catch (err) {
-        wx.showToast({ title: localeCopy.copy_0531ed9e78, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_0531ed9e78, icon: 'none' });
       }
     },
 
     rejectDetailHrProfile() {
-      if (this.data.authorizationEnforced && !this.data.detailCanReviewProfiles) return;
+      if (this.data.authorizationEnforced && !this.data.detailCanReviewProfiles) return showActionIssue('forbidden');
       const profile = this.data.detailHrProfile || {};
       const studentId = profile.studentId || '';
       const hrId = String(this.data.detailHrId || '').trim();
@@ -2708,7 +2718,7 @@ module.exports = Behavior({
     },
 
     openProfileRejectDialog(studentId, hrId) {
-      if (!this.data.canReviewHrProfile) return;
+      if (!this.data.canReviewHrProfile) return showActionIssue('forbidden');
       this.setData({
         profileRejectVisible: true,
         profileRejectHrId: String(hrId || '').trim(),
@@ -2727,27 +2737,27 @@ module.exports = Behavior({
     },
 
     async confirmProfileRejection() {
-      if (!this.data.canReviewHrProfile) return;
+      if (!this.data.canReviewHrProfile) return showActionIssue('forbidden');
       const studentId = String(this.data.profileRejectStudentId || '').trim();
       const hrId = String(this.data.profileRejectHrId || this.data.detailHrId || '').trim();
       const reason = String(this.data.profileRejectReason || '').trim();
       if ((!hrId && !studentId) || !reason) {
-        wx.showToast({ title: localeCopy.rejectionReasonRequired, icon: 'none' });
+        appToast.showToast({ title: localeCopy.rejectionReasonRequired, icon: 'none' });
         return;
       }
       this.setLoading('reviewHrProfile', true);
       try {
         const result = await this.callCloud('reviewHrProfileChange', { hrId, studentId, action: 'reject', reason });
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_0531ed9e78, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_0531ed9e78, icon: 'none' });
           return;
         }
-        wx.showToast({ title: localeCopy.copy_5d5af942c5, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_5d5af942c5, icon: 'success' });
         this.setData({ profileRejectVisible: false, profileRejectHrId: '', profileRejectStudentId: '', profileRejectReason: '' });
         if (this.data.showHrPersonDetail) this.closeHrPersonDetail();
         await this.loadHrProfileAdminData();
       } catch (err) {
-        wx.showToast({ title: localeCopy.copy_0531ed9e78, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_0531ed9e78, icon: 'none' });
       } finally {
         this.setLoading('reviewHrProfile', false);
       }
@@ -2994,7 +3004,7 @@ module.exports = Behavior({
 
         const headers = tableData.headers;
         if (!headers.length) {
-          wx.showToast({ title: localeCopy.copy_b673ee708c, icon: 'none' });
+          appToast.showToast({ title: localeCopy.copy_b673ee708c, icon: 'none' });
           _this.setLoading('importTemplateFieldsCsv', false);
           return;
         }
@@ -3024,10 +3034,10 @@ module.exports = Behavior({
 
         const existingFields = _this.data.hrProfileTemplateForm.fields || [];
         const headerPreview = headers.length > 5
-          ? headers.slice(0, 5).join('、') + localeCopy.copy_5daecbb537 + headers.length + localeCopy.copy_5babf47a71
+          ? localeCopy.firstColumns(headers.slice(0, 5).join('、'))
           : headers.join('、');
 
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_d0fc81b30f,
           content: [localeCopy.templateColumnsPreview(headers.length), headerPreview, detectedSummary].join('\n'),
           confirmText: localeCopy.copy_50a212e945,
@@ -3036,7 +3046,7 @@ module.exports = Behavior({
             const fields = modalRes.confirm ? newFields : existingFields.concat(newFields);
             if (modalRes.confirm) _this.setData({ hrTemplateExpandedFieldIds: [] });
             _this.applyHrTemplateFields(fields);
-            wx.showToast({ title: localeCopy.templateColumnsRead(headers.length), icon: 'success' });
+            appToast.showToast({ title: localeCopy.templateColumnsRead(headers.length), icon: 'success' });
             _this.focusHrTemplateEditor(false, String(newFields[0] && newFields[0].id || ''));
           }
         });
@@ -3051,7 +3061,7 @@ module.exports = Behavior({
       const fields = [...(this.data.hrProfileTemplateForm.fields || [])];
       const field = fields[index];
       if (!field) return;
-      wx.showModal({
+      appToast.showModal({
         title: templateSaveCopy.deleteFieldTitle,
         content: localeFormat(templateSaveCopy.deleteFieldMessage,
           [String(field.label || '').trim() || templateSaveCopy.unnamedField]),
@@ -3077,7 +3087,7 @@ module.exports = Behavior({
       orgSession.beginRequest(this, 'hrTemplateSave');
       orgSession.beginRequest(this, 'hrTemplateCatalog');
       orgSession.beginRequest(this, 'hrTemplateSwitchContext');
-      if (this._hrTemplateSaveRequest) wx.hideLoading();
+      if (this._hrTemplateSaveRequest) appToast.hideLoading();
       this._hrTemplateSaveRequest = null;
       this.setData({ loadingMap: Object.assign({}, this.data.loadingMap, {
         saveProfileTemplate: false,
@@ -3087,7 +3097,7 @@ module.exports = Behavior({
     },
 
     async saveHrProfileTemplate() {
-      if (this.data.authorizationEnforced && !(this.data.hrProfileTemplateForm.id ? this.data.canUpdateHrProfileTemplates : this.data.canCreateHrProfileTemplates)) return;
+      if (this.data.authorizationEnforced && !(this.data.hrProfileTemplateForm.id ? this.data.canUpdateHrProfileTemplates : this.data.canCreateHrProfileTemplates)) return showActionIssue('forbidden');
       if (this._hrTemplateSaveRequest && orgSession.isRequestCurrent(this, this._hrTemplateSaveRequest)) return;
       const form = this.data.hrProfileTemplateForm || emptyHrProfileTemplateForm();
       const templateName = String(form.name || '').trim();
@@ -3149,7 +3159,7 @@ module.exports = Behavior({
       this._hrTemplateSaveRequest = request;
       const isCurrent = () => this._pageVisible !== false && orgSession.isRequestCurrent(this, request);
       this.setLoading('saveProfileTemplate', true);
-      wx.showLoading({
+      appToast.showLoading({
         title: localeCopy.copy_74e7385966,
         mask: true
       });
@@ -3163,14 +3173,14 @@ module.exports = Behavior({
         });
 
         if (!isCurrent()) return;
-        wx.hideLoading();
+        appToast.hideLoading();
         if (!result || result.status !== 'success') {
           const issue = result && result.code === 'hr_template_definition_invalid'
             ? templateValidationView.describe(result.validationIssue, fields, templateSaveCopy) : null;
           const serverMessage = issue ? issue.message : getErrorText(createResultError(result), templateSaveCopy.failureMessage);
           const fieldId = issue && issue.fieldIndex >= 0 ? String(fields[issue.fieldIndex].id || '') : '';
           if (String(this.data.hrProfileTemplateForm.id || '') === String(form.id || '')) this.markHrTemplateServerError(serverMessage, fieldId);
-          wx.showModal({ title: templateSaveCopy.failureTitle,
+          appToast.showModal({ title: templateSaveCopy.failureTitle,
             content: serverMessage,
             showCancel: false });
           return;
@@ -3181,7 +3191,7 @@ module.exports = Behavior({
         if (!isCurrent()) return;
         const savedTemplateId = String(result.id || form.id || '');
         const mayApply = this.data.canSelectHrProfileTemplate === true && Boolean(savedTemplateId);
-        wx.showModal({
+        appToast.showModal({
           title: templateSaveCopy.savedTitle,
           content: mayApply ? templateSaveCopy.applyQuestion : templateSaveCopy.savedOnly,
           showCancel: mayApply,
@@ -3194,13 +3204,13 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (isCurrent() && !(error && error.silent)) {
-          wx.hideLoading();
-          wx.showModal({ title: templateSaveCopy.failureTitle, content: getErrorText(error, templateSaveCopy.failureMessage), showCancel: false });
+          appToast.hideLoading();
+          appToast.showModal({ title: templateSaveCopy.failureTitle, content: getErrorText(error, templateSaveCopy.failureMessage), showCancel: false });
         }
       } finally {
         if (this._hrTemplateSaveRequest === request) {
           this._hrTemplateSaveRequest = null;
-          if (isCurrent()) { wx.hideLoading(); this.setLoading('saveProfileTemplate', false); }
+          if (isCurrent()) { appToast.hideLoading(); this.setLoading('saveProfileTemplate', false); }
         }
       }
     },
@@ -3212,7 +3222,7 @@ module.exports = Behavior({
         return;
       }
 
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_6c43597611,
         content: localeCopy.copy_a10c814f32,
         success: async (res) => {
@@ -3227,19 +3237,19 @@ module.exports = Behavior({
               action: 'approve'
             });
             if (result.status !== 'success') {
-              wx.showToast({
+              appToast.showToast({
                 title: result.message || localeCopy.copy_ad2391977b,
                 icon: 'none'
               });
               return;
             }
             await this.loadHrProfileAdminData();
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_688794e754,
               icon: 'success'
             });
           } catch (error) {
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_ad2391977b,
               icon: 'none'
             });
@@ -3280,7 +3290,7 @@ module.exports = Behavior({
       const { name, studentId } = this.data.hrForm;
 
       if (!name || !studentId) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_4f9250c03f,
           icon: 'none'
         });
@@ -3295,7 +3305,7 @@ module.exports = Behavior({
         });
 
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_215e3c57da,
             icon: 'none'
           });
@@ -3310,7 +3320,7 @@ module.exports = Behavior({
         });
         await this.openHrPersonDetail({ currentTarget: { dataset: { hrId: result.id } } });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_215e3c57da,
           icon: 'none'
         });
@@ -3321,7 +3331,7 @@ module.exports = Behavior({
 
     deleteHr(e) {
       const { id } = e.currentTarget.dataset;
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.leaveOrganizationTitle,
         content: localeCopy.leaveOrganizationMessage,
         confirmColor: '#ef4444',
@@ -3332,16 +3342,16 @@ module.exports = Behavior({
           try {
             const result = await this.callCloud('deleteHrInfo', { id });
             if (!result || result.status !== 'success') {
-              wx.showToast({ title: result && result.message || localeCopy.copy_076bb5d383, icon: 'none' });
+              appToast.showToast({ title: result && result.message || localeCopy.copy_076bb5d383, icon: 'none' });
               return;
             }
             await Promise.all([this.loadHrList(), this.loadHrProfileAdminData()]);
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.membershipLeft,
               icon: 'success'
             });
           } catch (error) {
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_076bb5d383,
               icon: 'none'
             });
@@ -3351,7 +3361,7 @@ module.exports = Behavior({
     },
 
     async unbindHrWechat(e) {
-      if (!this.canOperateHrAccount('unbindWechat')) return;
+      if (!this.canOperateHrAccount('unbindWechat')) return showActionIssue('forbidden');
       const hrId = String(e.currentTarget.dataset.hrId || '');
       if (!hrId) return;
       const row = this.getHrGovernanceRow(hrId);
@@ -3415,7 +3425,7 @@ module.exports = Behavior({
         });
         self._csvImportActive = false;
       }).catch(function (err) {
-        wx.showToast({ title: localeCopy.copy_cc78fc735e, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_cc78fc735e, icon: 'none' });
         self._csvImportActive = false;
       });
     },
@@ -3479,10 +3489,10 @@ module.exports = Behavior({
       let self = this;
       let errors = self.data.validationErrors || [];
       if (!errors.length) {
-        wx.showToast({ title: localeCopy.copy_62e4cca082, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_62e4cca082, icon: 'none' });
         return;
       }
-      wx.showActionSheet({
+      appToast.showActionSheet({
         itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
         success: function (res) {
           let format = res.tapIndex === 0 ? 'csv' : 'excel';
@@ -3509,10 +3519,10 @@ module.exports = Behavior({
               if (result && result.status === 'success' && result.fileBase64) {
                 saveAndShareFile(result.fileBase64, localeCopy.copy_2ba036eb5f, 'xlsx');
               } else {
-                wx.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
+                appToast.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
               }
             }).catch(function () {
-              wx.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
+              appToast.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
             });
           } else {
             saveAndShareFile(buildCsv(headers, rows), localeCopy.copy_2ba036eb5f, 'csv');
@@ -3652,9 +3662,9 @@ module.exports = Behavior({
         }
       }
       if (missingLabels.length) {
-        wx.showModal({
+        appToast.showModal({
           title: localeCopy.copy_defcb9a40c,
-          content: localeCopy.copy_d661ec9421 + missingLabels.join('、') + localeCopy.copy_ab34b1e15d,
+          content: localeCopy.missingColumns(missingLabels.join('、')),
           showCancel: false,
           confirmText: localeCopy.copy_b722908172
         });
@@ -3666,7 +3676,7 @@ module.exports = Behavior({
       try {
         let result = await this.callCloud('previewHrTableImport', payload);
         if (!result || result.status !== 'success') {
-          wx.showToast({ title: (result && result.message) || localeCopy.copy_e58fa637eb, icon: 'none' });
+          appToast.showToast({ title: (result && result.message) || localeCopy.copy_e58fa637eb, icon: 'none' });
           return;
         }
         this.setData({
@@ -3675,7 +3685,7 @@ module.exports = Behavior({
           hrImportPreview: this.buildHrImportPreviewView(result.preview)
         });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_e58fa637eb, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_e58fa637eb, icon: 'none' });
       } finally {
         this._csvImportActive = false;
         this.setData({ csvImportLoading: false });
@@ -3694,12 +3704,12 @@ module.exports = Behavior({
     async confirmHrTableImport() {
       let preview = this.data.hrImportPreview || {};
       if (!preview.canImport) {
-        wx.showToast({ title: localeCopy.copy_2e92a9de4f, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_2e92a9de4f, icon: 'none' });
         return;
       }
       this._csvImportActive = true;
       this.setData({ csvImportLoading: true });
-      wx.showLoading({ title: localeCopy.copy_f39423b4c5, mask: true });
+      appToast.showLoading({ title: localeCopy.copy_f39423b4c5, mask: true });
       try {
         let result = await this.callCloud('importHrTable', this.buildHrTableImportPayload());
         if (result && result.status === 'validation_errors') {
@@ -3710,12 +3720,12 @@ module.exports = Behavior({
             showValidationErrors: true,
             validationErrors: validationErrors,
             validationErrorCards: this.buildValidationErrorCards(validationErrors),
-            validationErrorSummary: localeCopy.copy_aee6f6c499 + validationErrors.length + localeCopy.copy_23bb2dcf13
+            validationErrorSummary: localeCopy.importBlocked(validationErrors.length)
           });
           return;
         }
         if (!result || result.status !== 'success') {
-          wx.showToast({ title: (result && result.message) || localeCopy.copy_0c9080582a, icon: 'none' });
+          appToast.showToast({ title: (result && result.message) || localeCopy.copy_0c9080582a, icon: 'none' });
           return;
         }
 
@@ -3737,14 +3747,14 @@ module.exports = Behavior({
             validationErrorCards: this.buildValidationErrorCards(skippedErrors),
             validationErrorSummary: localeCopy.importedRecordsWithIssues(Number(result.count || 0), skippedErrors.length)
           });
-          wx.showToast({ title: localeCopy.copy_8c05f916f4, icon: 'success' });
+          appToast.showToast({ title: localeCopy.copy_8c05f916f4, icon: 'success' });
         } else {
-          wx.showToast({ title: localeCopy.importedRecords(Number(result.count || 0)), icon: 'success' });
+          appToast.showToast({ title: localeCopy.importedRecords(Number(result.count || 0)), icon: 'success' });
         }
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_0c9080582a, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_0c9080582a, icon: 'none' });
       } finally {
-        wx.hideLoading();
+        appToast.hideLoading();
         this._csvImportActive = false;
         this.setData({ csvImportLoading: false });
       }

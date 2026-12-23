@@ -1,0 +1,1 @@
+<page-container show="{{armed}}" overlay="{{false}}" duration="{{0}}" bindafterleave="onSystemBack" />

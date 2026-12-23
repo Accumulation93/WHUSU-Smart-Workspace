@@ -35,7 +35,6 @@
       </section>
 
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
-      <section v-if="activity.locationPolicy?.enabled && !form.readOnly" class="card stack-tight"><span>{{ extension.location.requirement.replace('{radius}', activity.locationPolicy.radiusMeters) }}</span><span class="muted">{{ locating ? extension.location.locating : extension.location.submitHelp }}</span></section>
       <p v-if="form.readOnly" class="notice-line">
         {{ copy.scoring.readOnlyNotice }}
         <span v-if="form.readOnlyReason === 'historical_snapshot_degraded'"> {{ copy.scoring.readOnlyReason }}</span>
@@ -64,7 +63,7 @@
                   <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreOptionsTool.formatScoreOptions(question.scoreOptions) ? extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) : '' }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ extension.scoreOptions.fill.help }}
                 </span>
                 <span v-else class="soft">
-                  <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreCopy.copy_c3ec61e536 }}{{ question.minValue }} - {{ question.maxValue }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ scoreCopy.copy_0e686e89bb }}{{ question.startValue }} · {{ scoreCopy.copy_8e8047cbd6 }}{{ question.stepValue }}
+                  <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreCopy.scoreRangeText(question.minValue, question.maxValue) }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ scoreCopy.startScore(question.startValue) }} · {{ scoreCopy.scoreStep(question.stepValue) }}
                 </span>
               </div>
               <div class="score-value-row">
@@ -89,7 +88,7 @@
                   @input="onAnswerInput(question, $event)"
                 />
                 <span v-else-if="form.readOnly && unknownAnswers[question.id]" class="value">{{ extension.unknownRatio.fill.selected }}</span>
-                <span v-else-if="form.readOnly" class="value">{{ answers[question.id] === '' ? scoreCopy.historicalScoreUnavailable : answers[question.id] + ' ' + scoreCopy.copy_717083eab1 }}</span>
+                <span v-else-if="form.readOnly" class="value">{{ answers[question.id] === '' ? scoreCopy.historicalScoreUnavailable : scoreCopy.scoreValue.replace('{value}', answers[question.id]) }}</span>
                 <button
                   v-if="!form.readOnly && question.allowUnknown"
                   type="button"
@@ -140,7 +139,7 @@ import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import ScoreKeyboard from '@/components/ScoreKeyboard.vue';
 import ScoringActivitySelect from '@/components/ScoringActivitySelect.vue';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
-import { requestScoringLocation } from '@/runtime/scoringLocation.js';
+import feedbackCopy from '@/locales/zh-CN/shared/requestFeedback.js';
 import { scoreKey } from '@/runtime/scoringInput.js';
 import scoreOptionsTool from '@/shared/scoringScoreOptions.js';
 import copy from '@/locales/zh-CN/index.js';
@@ -157,7 +156,6 @@ const router = useRouter();
 const form = ref(null);
 const loading = ref(true);
 const submitting = ref(false);
-const locating = ref(false);
 const activities = ref([]);
 const loadNotice = ref('');
 const answers = ref({});
@@ -231,7 +229,7 @@ function scoreSummary(items) {
     if (Number.isFinite(value)) score += value * weight;
     maximum += (Number(question.maxValue) || 0) * weight;
   }
-  return Math.round(score * 1000) / 1000 + ' / ' + Math.round(maximum * 1000) / 1000 + ' ' + scoreCopy.copy_717083eab1;
+  return scoreCopy.scoreRatio.replace('{value}', Math.round(score * 1000) / 1000).replace('{max}', Math.round(maximum * 1000) / 1000);
 }
 function unknownSummary(group) {
   const eligible = group.questions.filter(question => question.allowUnknown === true);
@@ -466,20 +464,12 @@ async function submit() {
   loadNotice.value = '';
   try {
     const record = existingRecord.value;
-    let location;
-    if (activity.value.locationPolicy?.enabled) {
-      locating.value = true;
-      location = await requestScoringLocation();
-      if (!current()) return;
-      locating.value = false;
-    }
     const result = await callApi('submitScoreRecord', {
       scorerId: (form.value.scorer && form.value.scorer.id) || '',
       scorerAssignmentId: (form.value.scorer && form.value.scorer.assignmentId) || '',
       targetId: target.value.assignmentId || route.params.id,
       activityId: activity.value.id,
       activityName: activity.value.name,
-      ...(location ? { location } : {}),
       templateConfigSignature: form.value.rule && form.value.rule.templateConfigSignature,
       answers: validation.answers,
       existingRecordId: record ? record.id : '',
@@ -487,8 +477,9 @@ async function submit() {
     });
     if (!current()) return;
     if (result.status !== 'success') {
-      const locationKey = { scoring_location_required: 'required', scoring_location_expired: 'expired', scoring_location_inaccurate: 'inaccurate', scoring_location_outside: 'outside' }[result.code || result.status];
-      loadNotice.value = locationKey ? extension.location[locationKey] : errorText(result, copy.scoring.submitFailed);
+      loadNotice.value = String(result.code || result.status).startsWith('scoring_location_')
+        ? feedbackCopy.writeRejected
+        : errorText(result, copy.scoring.submitFailed);
       if (result.status === 'unknown_ratio_exceeded') {
         const format = extension.unknownRatio.fill.exceeded[result.scopeType];
         if (typeof format === 'function') {
@@ -512,10 +503,9 @@ async function submit() {
     unknownBaseline.value = { ...unknownAnswers.value };
     router.replace({ name: 'scoringTasks', query: { activityId: activity.value.id } });
   } catch (error) {
-    const locationKey = { location_unsupported: 'unsupported', location_denied: 'permissionDenied', location_timeout: 'timedOut', location_unavailable: 'unavailable' }[error.code];
-    if (current()) loadNotice.value = locationKey ? extension.location[locationKey] : errorText(error, copy.scoring.submitFailed);
+    if (current()) loadNotice.value = errorText(error, copy.scoring.submitFailed);
   } finally {
-    if (current()) { submitting.value = false; locating.value = false; }
+    if (current()) submitting.value = false;
   }
 }
 

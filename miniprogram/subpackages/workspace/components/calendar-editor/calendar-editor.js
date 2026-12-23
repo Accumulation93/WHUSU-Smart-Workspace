@@ -1,4 +1,6 @@
 'use strict';
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
+const appToast = require('../../../../utils/appToast');
 const {getNavigationBarMetrics}=require('../../../../utils/navigationBarMetrics');
 const copy=require('../../../../locales/zh-CN/calendar');
 const relations=require('../../../../locales/zh-CN/identityNatureRelations');
@@ -13,7 +15,10 @@ Component({
   properties:{options:{type:Object,value:{}}},
   lifetimes:{attached:function(){this.initialize(this.properties.options);this.resume();},detached:function(){this.dispose();}},
   pageLifetimes:{show:function(){if(!this._visible)this.resume();},hide:function(){this.suspend();}},
-  observers:{'pickerVisible':function(){this.triggerEvent('dialogchange',{visible:Boolean(this.data.pickerVisible)});}},
+  observers:{
+    'pickerVisible':function(){this.triggerEvent('dialogchange',{visible:Boolean(this.data.pickerVisible)});},
+    'busy':function(){this.triggerEvent('statechange',{locked:Boolean(this.data.busy),busy:Boolean(this.data.busy)});}
+  },
   data:{copy,common,navTopPx:0,navigationTitle:copy.edit+' - '+common.brandName,loading:true,busy:false,saved:false,failed:false,readonly:false,notice:'',draft:view.blank('2026-01-01'),metadata:{},sourceKind:'',pickerVisible:false,
     frequencyIndex:0,frequencyLabels:frequencies.map(value=>copy[value]),scopeIndex:0,scopeLabels:scopes.map(value=>copy[value]),
     reminderIndex:3,reminderLabels:[copy.reminderNone,copy.reminderStart,copy.reminderFive,copy.reminderFifteen,copy.reminderThirty,copy.reminderHour,copy.reminderDay],endMode:0,endModes:[copy.unlimited,copy.byDate,copy.byCount],weekdays:[]},
@@ -58,11 +63,12 @@ Component({
   picker:function(e){this.setData({pickerVisible:e.detail.visible});},
   back:function(){if(!this.data.busy)this.triggerEvent('cancel');},
   async save(){
-    if(this._writeInFlight||this.data.busy||this.data.loading||this.data.saved||this.data.failed||this.data.readonly)return;
+    if(this._visible===false||this._writeInFlight||this.data.busy||this.data.loading||this.data.saved||this.data.failed)return;
+    if(this.data.readonly)return showActionIssue('forbidden');
     if((this.data.sourceKind||this.data.draft.visibility==='organization')&&(this.data.draft.targets||[]).some(clause=>clause.type==='scope'&&!clause.sameNature&&!(clause.natureIds||[]).length)){this.setData({notice:relations.selectNatureRequired});return;}
     if(orgSession.getSnapshot().contextId!==this._context){this._loaded=false;this.load();return;}
     const source=this.data.draft;
-    if(this._legacyNatureEdit&&(this.data.sourceKind||source.visibility==='organization')){const clauses=(source.targets||[]).filter(clause=>clause.type==='scope');const labels=(this.data.metadata.natures||[]).filter(item=>clauses.some(clause=>(clause.natureIds||[]).includes(item.id))).map(item=>item.name);if(clauses.some(clause=>clause.sameNature))labels.push(relations.calendarSameNatureSummary);const result=await wx.showModal({title:relations.legacyScopeChangeTitle,content:relations.legacyScopeChangeHelp(labels),confirmText:relations.confirmScopeChange,cancelText:copy.cancel});if(!result.confirm||this.data.draft!==source)return;}
+    if(this._legacyNatureEdit&&(this.data.sourceKind||source.visibility==='organization')){const clauses=(source.targets||[]).filter(clause=>clause.type==='scope');const labels=(this.data.metadata.natures||[]).filter(item=>clauses.some(clause=>(clause.natureIds||[]).includes(item.id))).map(item=>item.name);if(clauses.some(clause=>clause.sameNature))labels.push(relations.calendarSameNatureSummary);const result=await appToast.showModal({title:relations.legacyScopeChangeTitle,content:relations.legacyScopeChangeHelp(labels),confirmText:relations.confirmScopeChange,cancelText:copy.cancel});if(!result.confirm||this.data.draft!==source)return;}
     const request=orgSession.beginRequest(this,'calendarSave'),current=()=>this._visible&&orgSession.isRequestCurrent(this,request);
     const contextId=orgSession.getSnapshot().contextId;this._writeInFlight=true;this.setData({busy:true,notice:''});
     try{

@@ -17,6 +17,7 @@ function setup() {
   const context = {
     Page(value) { definition = value; },
     require(name) {
+      if (name.endsWith('/dialogKeyboard')) return require('../miniprogram/utils/dialogKeyboard');
       if (name.endsWith('locales/zh-CN/main')) return copy;
       if (name.endsWith('/api')) return { API_BASE: 'https://example.test/api', CLIENT_VERSION: 'test',
         createRequestId: () => 'diagnostic-test', getErrorText: () => 'failed', showShortToast() {} };
@@ -32,7 +33,7 @@ function setup() {
     }
   };
   vm.runInNewContext(source, context);
-  const page = Object.assign({}, definition, { data: Object.assign({}, definition.data), _active: true,
+  const page = Object.assign({}, definition.behaviors[0].methods, definition, { data: Object.assign({}, definition.data), _active: true,
     _preferredSelectionPromise: { then() { throw new Error('不得等待偏好 Promise'); } },
     setData(values) { Object.assign(this.data, values); }, handleWechatSession() {} });
   const advance = ms => { now += ms; for (const [key, timer] of [...timers]) if (timer.at <= now) { timers.delete(key); timer.fn(); } };

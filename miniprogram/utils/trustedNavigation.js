@@ -1,3 +1,4 @@
+const appToast = require('./appToast');
 const localeCopy = require('../locales/zh-CN/generated/utils/trustedNavigation');
 const LEGACY_ADMIN_ROUTE = '/subpackages/scoring/pages/admin/admin';
 const ADMIN_ROUTE = '/subpackages/workspace/pages/admin/admin';
@@ -73,7 +74,7 @@ function navigateToTrustedRoute(rawUrl, handlers) {
   const url = String(rawUrl || '').trim();
   const callbacks = handlers || {};
   if (!isTrustedRoute(url)) {
-    wx.showToast({ title: localeCopy.copy_9aad91c741, icon: 'none' });
+    appToast.showToast({ title: localeCopy.copy_9aad91c741, icon: 'none' });
     return false;
   }
   let finished = false;
@@ -94,7 +95,7 @@ function navigateToTrustedRoute(rawUrl, handlers) {
     finished = true;
     clearTimer();
     if (typeof callbacks.fail === 'function') callbacks.fail(error);
-    else wx.showToast({ title: localeCopy.copy_4becb061c6, icon: 'none' });
+    else appToast.showToast({ title: localeCopy.copy_4becb061c6, icon: 'none' });
   };
   // 旧版鸿蒙运行时加载分包可能较慢。超时只解除调用方忙碌状态并提示，
   // 不再发起 redirectTo/reLaunch；多种导航同时竞争会中断原本仍在加载的分包。
@@ -121,19 +122,19 @@ function reLaunchTrustedRoute(rawUrl, handlers) {
   const url = String(rawUrl || '').trim();
   const callbacks = handlers || {};
   if (!isTrustedRoute(url)) {
-    wx.showToast({ title: localeCopy.copy_9aad91c741, icon: 'none' });
+    appToast.showToast({ title: localeCopy.copy_9aad91c741, icon: 'none' });
     return false;
   }
   if (typeof wx.reLaunch !== 'function') {
     if (typeof callbacks.fail === 'function') callbacks.fail({ errMsg: 'reLaunch:fail unavailable' });
-    else wx.showToast({ title: localeCopy.copy_4becb061c6, icon: 'none' });
+    else appToast.showToast({ title: localeCopy.copy_4becb061c6, icon: 'none' });
     return false;
   }
   wx.reLaunch({
     url: currentRouteUrl(url),
     success: callbacks.success,
     fail: callbacks.fail || function() {
-      wx.showToast({ title: localeCopy.copy_4becb061c6, icon: 'none' });
+      appToast.showToast({ title: localeCopy.copy_4becb061c6, icon: 'none' });
     }
   });
   return true;
@@ -143,7 +144,7 @@ function reLaunchPortalThenNavigate(rawUrl, handlers) {
   const targetUrl = String(rawUrl || '').trim();
   const callbacks = handlers || {};
   if (!isTrustedRoute(targetUrl)) {
-    wx.showToast({ title: localeCopy.copy_9aad91c741, icon: 'none' });
+    appToast.showToast({ title: localeCopy.copy_9aad91c741, icon: 'none' });
     return false;
   }
   const portalUrl = '/subpackages/main/pages/portal/portal?next=' + encodeURIComponent(targetUrl);

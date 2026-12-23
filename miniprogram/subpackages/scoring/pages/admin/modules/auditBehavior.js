@@ -1,3 +1,5 @@
+const appToast = require('../../../../../utils/appToast');
+const showActionIssue = require('../../../../../utils/actionFeedback');
 const auditSigningCopy = require('../../../../../locales/zh-CN/auditSigning');
 const auditConditionsCopy = require('../../../../../locales/zh-CN/auditConditions');
 const natureCopy = require('../../../../../locales/zh-CN/identityNatureRelations');
@@ -170,19 +172,22 @@ module.exports = Behavior({
       const next = current.includes(id) ? current.filter(value => value !== id) : current.concat(id);
       const selected = String(form.specificIdentityId || '').split(',').filter(Boolean);
       const invalid = (this.data.identityList || []).filter(item => selected.includes(item.id) && !(item.natureIds || []).some(value => next.includes(value)));
-      if(invalid.length){const answer=await new Promise(resolve=>wx.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),confirmText:natureCopy.clearIncompatibleSelection,cancelText:commonCopy.actions.cancel,success:result=>resolve(result.confirm),fail:()=>resolve(false)}));if(!answer||this.data[prefix]!==form)return;}
+      if(invalid.length){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),confirmText:natureCopy.clearIncompatibleSelection,cancelText:commonCopy.actions.cancel,success:result=>resolve(result.confirm),fail:()=>resolve(false)}));if(!answer||this.data[prefix]!==form)return;}
       const kept=selected.filter(value=>!invalid.some(item=>item.id===value));
       this.setData({[prefix+'.natureIds']:next,[prefix+'.natureSelection']:next.reduce((result,value)=>{result[value]=true;return result;},{}),[prefix+'.specificIdentityId']:kept.join(','),[prefix+'.specificIdentityName']:kept.map(value=>this._auditIdentityName(value)).join('、')});
     },
     async _confirmAuditNature(form) {
-      if(!(form.natureIds||[]).length){wx.showModal({title:natureCopy.nature,content:natureCopy.selectNatureRequired,showCancel:false});return false;}
+      if(!(form.natureIds||[]).length){appToast.showModal({title:natureCopy.nature,content:natureCopy.selectNatureRequired,showCancel:false});return false;}
       if(!form.legacyNature)return true;
       const names=(this.data.auditNatureList||[]).filter(item=>form.natureIds.includes(item.id)).map(item=>item.name);
-      return new Promise(resolve=>wx.showModal({title:natureCopy.legacyScopeChangeTitle,content:natureCopy.legacyScopeChangeHelp(names),confirmText:natureCopy.confirmScopeChange,success:result=>resolve(result.confirm),fail:()=>resolve(false)}));
+      return new Promise(resolve=>appToast.showModal({title:natureCopy.legacyScopeChangeTitle,content:natureCopy.legacyScopeChangeHelp(names),confirmText:natureCopy.confirmScopeChange,success:result=>resolve(result.confirm),fail:()=>resolve(false)}));
     },
-    async loadAuditEditorData() {
-      if (!this.data.authorizationEnforced || !this.data.actionCapabilities['audit.templateCandidates.read']
-        || this.data.loadingMap.auditTemplateDirectory) return;
+    async loadAuditEditorData(event) {
+      if (this.data.loadingMap.auditTemplateDirectory) return;
+      if (!this.data.authorizationEnforced || !this.data.actionCapabilities['audit.templateCandidates.read']) {
+        if (event) showActionIssue('forbidden');
+        return;
+      }
       const request = orgSession.beginRequest(this, 'auditTemplateDirectory');
       this.setLoading('auditTemplateDirectory', true);
       this.setData({ auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '' });
@@ -200,7 +205,9 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (orgSession.isRequestCurrent(this, request) && !(error && error.silent)) {
-          this.setData({ auditTemplateDirectoryError: getErrorText(error, feedbackCopy.readFailed) });
+          const message = getErrorText(error, feedbackCopy.readFailed);
+          this.setData({ auditTemplateDirectoryError: message });
+          showShortToast(message);
         }
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('auditTemplateDirectory', false);
@@ -312,7 +319,9 @@ module.exports = Behavior({
         this.setData({ auditFlowTemplates: this.presentAuditFlowTemplates(res.templates || []), auditTemplateLoadError: '' });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
-        this.setData({ auditTemplateLoadError: getErrorText(error, feedbackCopy.readFailed) });
+        const message = getErrorText(error, feedbackCopy.readFailed);
+        this.setData({ auditTemplateLoadError: message });
+        showShortToast(message);
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('auditTemplates', false);
       }
@@ -353,10 +362,10 @@ module.exports = Behavior({
     },
 
     editAuditTemplate(e) {
-      if (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady) return;
+      if (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady) return showActionIssue('unavailable');
       const id = e.currentTarget.dataset.id;
       const template = this.data.auditFlowTemplates.find(function (t) { return t.id === id; });
-      if (!template) return;
+      if (!template) return showActionIssue('changed');
       let that = this;
       // Resolve starter conditions
       let starterConds = (template.starterConditions || []).map(function(c) { return that._auditResolveCondition(c); });
@@ -1212,7 +1221,7 @@ module.exports = Behavior({
     },
 
     async saveAuditFlowTemplate() {
-      if (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady) return;
+      if (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady) return showActionIssue('unavailable');
       const form = this.data.auditTemplateForm;
       if (!form.name) { showShortToast(localeCopy.copy_cf05c2ba56); return; }
       if (!form.steps.length) { showShortToast(localeCopy.copy_6dc1d42f93); return; }
@@ -1293,7 +1302,7 @@ module.exports = Behavior({
     async deleteAuditFlowTemplate(e) {
       const id = e.currentTarget.dataset.id;
       const that = this;
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_7f31eec657,
         content: localeCopy.copy_e32406217a,
         success: async function (modalRes) {
@@ -1490,7 +1499,7 @@ module.exports = Behavior({
     async deleteStamp(e) {
       const id = e.currentTarget.dataset.id;
       const that = this;
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_7f31eec657,
         content: localeCopy.copy_22a8323f15,
         success: async function (modalRes) {
@@ -1515,7 +1524,8 @@ module.exports = Behavior({
     // ═══════════════════════════════════════════════════════
 
     async deleteAuditSubmission(e) {
-      if (!this.data.canDeleteAuditSubmissions || this.data.deletingAuditSubmission) return;
+      if (this.data.deletingAuditSubmission) return;
+      if (!this.data.canDeleteAuditSubmissions) return showActionIssue('forbidden');
       const id = e.currentTarget.dataset.id;
       const request = orgSession.beginRequest(this, 'deleteAuditSubmission');
       this.setData({ deletingAuditSubmission: id });
@@ -1523,7 +1533,7 @@ module.exports = Behavior({
         const preview = await this.callCloud('previewAuditSubmissionDeletion', { id });
         if (!orgSession.isRequestCurrent(this, request)) return;
         if (preview.status !== 'success') throw createResultError(preview, governanceCopy.failed);
-        const confirmation = await new Promise(resolve => wx.showModal({ title: governanceCopy.deleteTitle,
+        const confirmation = await new Promise(resolve => appToast.showModal({ title: governanceCopy.deleteTitle,
           content: governanceCopy.deleteBody.replace('{0}', preview.record.title),
           confirmText: governanceCopy.deleteConfirm, cancelText: governanceCopy.cancel,
           success: resolve, fail: () => resolve({ confirm: false }) }));
@@ -1533,12 +1543,12 @@ module.exports = Behavior({
         if (result.status !== 'success') throw createResultError(result, governanceCopy.failed);
         this.setData({ auditSubmissions: this.data.auditSubmissions.filter(item => item.id !== id) });
         eventBus.emit('approval:done', { submissionId: id, deleted: true });
-        if (result.cleanupPending) wx.showModal({ title: governanceCopy.deleted, content: governanceCopy.cleanupPending, showCancel: false });
+        if (result.cleanupPending) appToast.showModal({ title: governanceCopy.deleted, content: governanceCopy.cleanupPending, showCancel: false });
         else showShortToast(governanceCopy.deleted);
         await this.loadAuditSubmissions();
       } catch (error) {
         if (orgSession.isRequestCurrent(this, request) && !error.silent) {
-          wx.showModal({ title: governanceCopy.deleteTitle, content: getErrorText(error, governanceCopy.failed), showCancel: false });
+          appToast.showModal({ title: governanceCopy.deleteTitle, content: getErrorText(error, governanceCopy.failed), showCancel: false });
         }
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setData({ deletingAuditSubmission: '' });
@@ -1556,15 +1566,14 @@ module.exports = Behavior({
           offset: 0
         });
         if (!orgSession.isRequestCurrent(this, request)) return;
-        if (res.status === 'success') {
-          this.setData({ auditSubmissions: (res.submissions || []).map((item) => Object.assign({}, item, {
-            createdAtText: formatAuditTime(item.createdAt, item.createdAtReviewStatus)
-          })) });
-        } else {
-        }
+        if (res.status !== 'success' || !Array.isArray(res.submissions)) throw createResultError(res, feedbackCopy.readFailed);
+        this.setData({ auditSubmissions: res.submissions.map((item) => Object.assign({}, item, {
+          createdAtText: formatAuditTime(item.createdAt, item.createdAtReviewStatus)
+        })) });
       } catch (e) {
         if (!orgSession.isRequestCurrent(this, request) || (e && e.silent)) return;
         this.setData({ auditSubmissions: [] });
+        showShortToast(getErrorText(e, feedbackCopy.readFailed));
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('auditSubmissions', false);
       }
@@ -1649,7 +1658,7 @@ module.exports = Behavior({
                 flowTimeline.push({
                   _key: 'lifecycle_resubmit_r' + round,
                   type: 'lifecycle', event: 'resubmit', label: localeCopy.copy_aed5de2d69,
-                  subLabel: localeCopy.copy_93c50c01c0 + round + localeCopy.copy_14144be09d,
+                  subLabel: localeCopy.roundLabel(round),
                   time: formatAuditTime(resubmitEvt.createdAt, resubmitEvt.createdAtReviewStatus),
                   iconName: 'edit'
                 });
@@ -1657,7 +1666,7 @@ module.exports = Behavior({
                 flowTimeline.push({
                   _key: 'lifecycle_resubmit_r' + round,
                   type: 'lifecycle', event: 'resubmit', label: localeCopy.copy_aed5de2d69,
-                  subLabel: localeCopy.copy_93c50c01c0 + round + localeCopy.copy_14144be09d, iconName: 'edit'
+                  subLabel: localeCopy.roundLabel(round), iconName: 'edit'
                 });
               }
             }
@@ -1753,7 +1762,7 @@ module.exports = Behavior({
               flowTimeline.push({
                 _key: 'lifecycle_resubmit_late_' + lateEvt.id,
                 type: 'lifecycle', event: 'resubmit', label: localeCopy.copy_aed5de2d69,
-                subLabel: localeCopy.copy_93c50c01c0 + (lateEvt.round || 1) + localeCopy.copy_14144be09d,
+                subLabel: localeCopy.roundLabel(lateEvt.round || 1),
                 time: formatAuditTime(lateEvt.createdAt, lateEvt.createdAtReviewStatus), iconName: 'edit'
               });
             }
@@ -1798,13 +1807,12 @@ module.exports = Behavior({
       try {
         const res = await this.callCloud('listVerificationPermissions', {});
         if (!orgSession.isRequestCurrent(this, request)) return;
-        if (res.status === 'success') {
-          this.setData({ verificationPermissions: res.permissions || [] });
-        } else {
-        }
+        if (res.status !== 'success' || !Array.isArray(res.permissions)) throw createResultError(res, feedbackCopy.readFailed);
+        this.setData({ verificationPermissions: res.permissions });
       } catch (e) {
         if (!orgSession.isRequestCurrent(this, request) || (e && e.silent)) return;
         this.setData({ verificationPermissions: [] });
+        showShortToast(getErrorText(e, feedbackCopy.readFailed));
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('auditVerification', false);
       }
@@ -1815,7 +1823,7 @@ module.exports = Behavior({
     },
 
     async grantVerificationPermission() {
-      if (this.data.authorizationEnforced) return;
+      if (this.data.authorizationEnforced) return showActionIssue('forbidden');
       const hrId = this.data.verificationGrantHrId;
       if (!hrId) { showShortToast(localeCopy.copy_e5d78a79f7); return; }
       try {
@@ -1836,14 +1844,15 @@ module.exports = Behavior({
     },
 
     async revokeVerificationPermission(e) {
-      if (this.data.authorizationEnforced) return;
+      if (this.data.authorizationEnforced) return showActionIssue('forbidden');
       const hrId = e.currentTarget.dataset.hrId;
       const that = this;
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_d6c748ac95,
         content: localeCopy.copy_c73a8aa49d,
         success: async function (modalRes) {
-          if (!modalRes.confirm || that.data.authorizationEnforced) return;
+          if (!modalRes.confirm) return;
+          if (that.data.authorizationEnforced) return showActionIssue('forbidden');
           try {
             const res = await that.callCloud('saveVerificationPermission', {
               granteeHrId: hrId,
@@ -1912,7 +1921,7 @@ module.exports = Behavior({
     },
 
     async verifySubmissionChain() {
-      if (this.data.authorizationEnforced && !this.data.actionCapabilities['audit.verification.verify']) return;
+      if (this.data.authorizationEnforced && !this.data.actionCapabilities['audit.verification.verify']) return showActionIssue('forbidden');
       const request = orgSession.beginRequest(this, 'auditVerificationChain');
       const params = {};
       const mode = this.data.verificationMode || 'number';
@@ -1977,12 +1986,12 @@ module.exports = Behavior({
       const label = e.currentTarget.dataset.label || localeCopy.copy_f262abee38;
       let candidates = this._hrList || [];
       if (target === 'grantHrId') {
-        if (this.data.authorizationEnforced) return;
+        if (this.data.authorizationEnforced) return showActionIssue('forbidden');
         if (this.data.loadingMap.auditVerificationCandidates) return;
         this.setLoading('auditVerificationCandidates', true);
         try {
           const result = await this.callCloud('listAuditVerificationCandidates', {});
-          if (this.data.authorizationEnforced) return;
+          if (this.data.authorizationEnforced) return showActionIssue('forbidden');
           if (result.status !== 'success') throw createResultError(result, localeCopy.copy_b791913c7a);
           candidates = result.candidates || [];
         } catch (error) {

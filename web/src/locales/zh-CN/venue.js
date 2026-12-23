@@ -7,8 +7,6 @@ import src_calendar from './shared/calendar.js';
 import src_signaturePad from './shared/generated/subpackages/audit/components/signaturePad/signaturePad.js';
 import src_myApprovalHistory from './shared/generated/subpackages/audit/pages/myApprovalHistory/myApprovalHistory.js';
 import src_pendingApprovals from './shared/generated/subpackages/audit/pages/pendingApprovals/pendingApprovals.js';
-import src_submissionDetail from './shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
-import src_venueBookingDetail from './shared/generated/subpackages/venue/components/venueBookingDetail/venueBookingDetail.js';
 import src_myVenueBookings from './shared/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js';
 import src_pendingVenueApprovals from './shared/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals.js';
 import src_venueBooking from './shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
@@ -24,9 +22,7 @@ export default Object.freeze({
   historyTitle: src_pendingVenueApprovals.copy_8650ae5bf6,
   detailTitle: src_myVenueBookings.bookingDetailTitle,
   emptyBookings: src_myVenueBookings.copy_28981b382e,
-  timeSeparator: src_venueBookingDetail.copy_e8d9493a44,
   bookingAssignment: src_myVenueBookings.bookingAssignment,
-  approvalCommentLabel: src_submissionDetail.copy_3b3b392755,
   statusPending: src_adminPersonnel.hrTemplateSwitchIncompatiblePending,
   statusApproved: src_auditSigning.roundStates.approved,
   statusRejected: src_auditSigning.roundStates.rejected,

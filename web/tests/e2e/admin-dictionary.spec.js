@@ -45,7 +45,7 @@ test('admin portal opens native module tabs and legacy dictionary uses the same 
     return { radius: css.borderRadius, font: css.fontFamily, width: item.getBoundingClientRect().width };
   }));
   expect(controls[0]).toEqual(controls[1]);
-  await expect(page.locator('.shell-heading')).toHaveText(ui.copy_eb65126cfe + ui.copy_61386762d9);
+  await expect(page.locator('.shell-heading')).toHaveText(ui.pageTitle(ui.copy_eb65126cfe));
   await page.goto('/web/system/dictionary');
   await expect(page).toHaveURL(/subApp=hr&tab=departments/);
   await expect(page.getByLabel(ui.copy_ff6a3c2862)).toBeVisible();

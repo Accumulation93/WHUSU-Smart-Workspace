@@ -1,3 +1,5 @@
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
+const appToast = require('../../../../utils/appToast');
 const { callFunction, getErrorText, formatAuditTime } = require('../../../../utils/api');
 const directoryCopy = require('../../../../locales/zh-CN/contactDirectory');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
@@ -175,7 +177,7 @@ function emptyPublicationState() {
 
 function showShortToast(title, icon = 'none') {
   const t = String(title || '');
-  wx.showToast({
+  appToast.showToast({
     title: t.length > 7 ? t.slice(0, 7) + '…' : t,
     icon
   });
@@ -423,6 +425,7 @@ Page({
     canManageSubApp: false,
     managementSubApp: 'scoring',
     managementDialogVisible: false,
+    managementLoadingText: '',
     managementKeyboardHeight: 0,
   },
 
@@ -692,6 +695,10 @@ Page({
     this.rebuildUserTabs();
   },
 
+  onManagementBusyChange(event) {
+    this.setData({ managementLoadingText: event.detail.text || '' });
+  },
+
   onManagementDialogChange(event) {
     this.setData({ managementDialogVisible: Boolean(event.detail.visible), managementKeyboardHeight: Number(event.detail.keyboardHeight) || 0 });
   },
@@ -699,7 +706,7 @@ Page({
   onReachBottom() {
     if (this.data.activeTab !== 'management') return;
     const workbench = this.selectComponent('#management-workbench');
-    if (workbench) workbench.workbenchReachBottom();
+    if (workbench && typeof workbench.workbenchReachBottom === 'function') workbench.workbenchReachBottom();
   },
 
   async loadScoringActivities(options = {}) {
@@ -1199,7 +1206,7 @@ Page({
     const hrProfile = this.data.hrProfile || emptyHrProfileState();
     const template = hrProfile.template;
     if (!template || !Array.isArray(template.fields) || !template.fields.length) {
-      wx.showToast({
+      appToast.showToast({
         title: copy.text.noProfile,
         icon: 'none'
       });
@@ -1207,7 +1214,7 @@ Page({
     }
 
     if (template.editMode === 'readonly') {
-      wx.showToast({
+      appToast.showToast({
         title: copy.text.contactAdminToEdit,
         icon: 'none'
       });
@@ -1220,7 +1227,7 @@ Page({
       values[field.id] = field.value == null ? '' : String(field.value).trim();
       const errorMessage = validateProfileField(field, values[field.id]);
       if (errorMessage) {
-        wx.showToast({
+        appToast.showToast({
           title: errorMessage,
           icon: 'none'
         });
@@ -1279,7 +1286,7 @@ Page({
     if (!id) return;
     const alreadyScored = scoreStatus === 'scored';
     if (!alreadyScored && this.data.activityPaused) {
-      wx.showToast({ title: copy.text.activityPaused, icon: 'none' });
+      appToast.showToast({ title: copy.text.activityPaused, icon: 'none' });
       return;
     }
     const activity = this.data.currentActivity;
@@ -1287,13 +1294,13 @@ Page({
       const today = getSystemDate();
       if (activity.startDate) {
         if (today < activity.startDate) {
-          wx.showToast({ title: copy.text.activityNotStarted, icon: 'none' });
+          appToast.showToast({ title: copy.text.activityNotStarted, icon: 'none' });
           return;
         }
       }
       if (activity.endDate) {
         if (today > activity.endDate) {
-          wx.showToast({ title: copy.text.activityEnded, icon: 'none' });
+          appToast.showToast({ title: copy.text.activityEnded, icon: 'none' });
           return;
         }
       }
@@ -1304,7 +1311,7 @@ Page({
       `/subpackages/scoring/pages/score/score?targetId=${encodeURIComponent(id)}&activityId=${encodeURIComponent((activity || {}).id || '')}`,
       {
         fail: () => {
-        wx.showToast({
+        appToast.showToast({
           title: copy.format.reopenScorePage(name),
           icon: 'none'
         });
@@ -1598,7 +1605,7 @@ Page({
             this.closeUserDesignation();
           } else if (publicationView.awardSavedMatches(group, unknown.unknownSelection)) {
             this.closeUserDesignation();
-            wx.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
+            appToast.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
           } else {
             unknown.group = group;
             unknown.clauseIds = group.clauses.map(clause => clause.id);
@@ -1764,7 +1771,9 @@ Page({
   },
 
   openUserDesignation(e) {
-    if (!this.data.canEditMerit || this.data.savedMeritRefreshFailed || this.data.publicationMeritPending || this.data.userDesigSaving) return;
+    if (this.data.publicationMeritPending || this.data.userDesigSaving) return;
+    if (this.data.savedMeritRefreshFailed) return showActionIssue('unavailable');
+    if (!this.data.canEditMerit) return showActionIssue('forbidden');
     const group = this.data.meritRuleGroups.find(item => item.key === e.currentTarget.dataset.groupKey);
     if (!group || !group.clauses.length) return;
     const picker = publicationView.awardPicker(group, this.data.userDesigCandidates);
@@ -1804,7 +1813,7 @@ Page({
     const mismatch = publicationView.awardSelectionNotice(editor.group, selected, this.meritCopy());
     if (mismatch) {
       this.setData({ userDesigNotice: mismatch, userDesigError: '' });
-      wx.showToast({ title: mismatch, icon: 'none' });
+      appToast.showToast({ title: mismatch, icon: 'none' });
       return;
     }
     const activityId = (this.data.publicationActivity || {}).id;
@@ -1822,7 +1831,7 @@ Page({
         this.setData({ userDesigError: publicationView.awardSaveNotice(result, editor.group, selected, this.meritCopy()) });
         return;
       }
-      wx.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
+      appToast.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
       this.setData({ showUserDesigPopup: false });
       await this.refreshMeritAfterSave();
     } catch (error) {

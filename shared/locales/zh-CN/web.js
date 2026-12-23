@@ -186,7 +186,7 @@ module.exports = Object.freeze({
     memberSearchPlaceholder: "搜索姓名或学号",
     memberEmpty: "暂无成员",
     memberDetailTitle: "成员详情",
-    memberCountSuffix: "人",
+    memberCount: count => `共 ${count} 人`,
     accountStatusLabel: "账号状态",
   }),
 });

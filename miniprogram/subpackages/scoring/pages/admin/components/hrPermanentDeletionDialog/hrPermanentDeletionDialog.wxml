@@ -9,7 +9,7 @@
         </view>
         <view class="modal-close ui-motion-chip" catchtap="emitClose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_09614cef6c}}</view>
       </view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill hr-deletion-body ui-dialog-scroll--natural">
+      <scroll-view id="kb-deletion" scroll-top="{{dialogFieldScroll.deletion}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill hr-deletion-body ui-dialog-scroll--natural">
         <view class="ui-dialog-scroll-content">
         <view class="hr-deletion-callout is-clear" wx:if="{{result}}">{{result.forced ? localeCopy.hrDeletionForcedDone : localeCopy.hrDeletionCompleted}}</view>
         <view class="hr-deletion-callout {{preview.eligible ? 'is-clear' : 'is-blocked'}}" wx:else>{{preview.eligible ? localeCopy.hrDeletionEligible : localeCopy.hrDeletionBlocked}}</view>
@@ -56,7 +56,7 @@
         </view>
         <view class="field hr-deletion-confirm" wx:if="{{!result && scope === 'person' && (preview.eligible || (canForce && forceAccepted))}}">
           <view class="field-label">{{localeCopy.hrDeletionConfirmStudentId}}</view>
-          <input class="field-input" value="{{confirmation}}" bindinput="emitConfirmationInput" placeholder="{{preview.target.studentId}}" adjust-position="{{false}}" cursor-spacing="24" />
+          <input id="field-deletion-0" data-kb="deletion" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{confirmation}}" bindinput="emitConfirmationInput" placeholder="{{preview.target.studentId}}" adjust-position="{{false}}" cursor-spacing="24" />
         </view>
         </view>
       </scroll-view>

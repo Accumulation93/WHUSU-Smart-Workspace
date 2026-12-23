@@ -4,7 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const filename = path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/admin/modules/adminManagementBehavior.js');
-const sandbox = { module: { exports: {} }, Behavior: value => value, require: () => ({}), wx: { showToast() {} } };
+const issues = [];
+const sandbox = { module: { exports: {} }, Behavior: value => value,
+  require: name => name.endsWith('/actionFeedback') ? reason => issues.push(reason)
+    : name.endsWith('/appToast') ? { showToast() {} } : {} };
 vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
 async function run() {
   const calls = [], methods = sandbox.module.exports.methods;
@@ -23,6 +26,7 @@ async function run() {
   host.data.adminList[0].canEdit = false;
   await methods.saveAdmin.call(host);
   assert.equal(calls.length, 1, '撤销行级编辑授权后不可保存');
+  assert.deepEqual(issues, ['forbidden', 'changed', 'forbidden']);
   console.log('管理员动作：编辑省略学号并回读、读取不授导出、编辑不授删除、行级撤权拒绝通过。');
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

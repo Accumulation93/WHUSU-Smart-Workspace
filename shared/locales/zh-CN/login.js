@@ -17,7 +17,7 @@ module.exports = Object.freeze({
     passwordRequired: '请输入学号和口令',
     passwordStudentIdRequired: '请输入学号',
     passwordPassphraseRequired: '请输入口令',
-    loginInvalid: '登录信息不正确',
+    loginInvalid: '口令登录未通过',
     relogin: '登录已失效，请重新登录',
     loginUnavailable: '暂时无法登录',
     profileRequired: '请选择组织，并填写姓名和学号',

@@ -1,3 +1,4 @@
+const appToast = require('../../../../../utils/appToast');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
 // Behavior: template tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -25,7 +26,7 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_d6b9c2f034,
           icon: 'none'
         });
@@ -372,7 +373,7 @@ module.exports = Behavior({
       let name = String(form.name || '').trim();
       let description = String(form.description || '');
       if (!name) {
-        wx.showToast({ title: localeCopy.copy_9a51765619, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_9a51765619, icon: 'none' });
         return;
       }
       // Validate each question
@@ -425,13 +426,13 @@ module.exports = Behavior({
       }
 
       if (!questions.length) {
-        wx.showToast({ title: localeCopy.copy_d976fb44d6, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_d976fb44d6, icon: 'none' });
         return;
       }
 
       if (firstInvalidIndex >= 0) {
         let err = validationErrors[firstInvalidIndex];
-        wx.showToast({ title: localeCopy.copy_93c50c01c0 + (firstInvalidIndex + 1) + localeCopy.copy_266a08601e + err.msg, icon: 'none', duration: 2500 });
+        appToast.showModal({ content: localeCopy.questionError(firstInvalidIndex + 1, err.msg), showCancel: false });
         this.setData({
           questionValidationErrors: validationErrors,
           expandedQuestionIndex: firstInvalidIndex,
@@ -457,7 +458,7 @@ module.exports = Behavior({
           if (result.status !== 'rescore_required') break;
           const impact = result.impact || {};
           const confirmed = await new Promise((resolve) => {
-            wx.showModal({
+            appToast.showModal({
               title: extension.rescoreRequiredTitle,
               content: extension.rescoreRequiredBody(impact),
               confirmText: extension.rescoreRequiredConfirm,
@@ -475,16 +476,16 @@ module.exports = Behavior({
         }
 
         if (result.status !== 'success') {
-          wx.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+          appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
 
         if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
         this.resetTemplateForm();
         await this.loadTemplateList();
-        wx.showToast({ title: localeCopy.copy_743b13ea1b, icon: 'success' });
+        appToast.showToast({ title: localeCopy.copy_743b13ea1b, icon: 'success' });
       } catch (error) {
-        wx.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
         this.setLoading('saveTemplate', false);
       }
@@ -498,7 +499,7 @@ module.exports = Behavior({
       }
       // 规则候选或字段受限的目录不是完整模板，不能用默认空题覆盖真实题目。
       if (!Array.isArray(item.questions)) {
-        wx.showModal({ title: localeCopy.copy_44db0286b0, content: localeCopy.copy_d6b9c2f034, showCancel: false });
+        appToast.showModal({ title: localeCopy.copy_44db0286b0, content: localeCopy.copy_d6b9c2f034, showCancel: false });
         return;
       }
 
@@ -533,7 +534,7 @@ module.exports = Behavior({
       try {
         const result = await this.callCloud('duplicateScoreTemplate', { id });
         if (result.status !== 'success') {
-          wx.showToast({
+          appToast.showToast({
             title: result.message || localeCopy.copy_b433d31323,
             icon: 'none'
           });
@@ -541,12 +542,12 @@ module.exports = Behavior({
         }
 
         await this.loadTemplateList();
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_e1035ed73b,
           icon: 'success'
         });
       } catch (error) {
-        wx.showToast({
+        appToast.showToast({
           title: localeCopy.copy_b433d31323,
           icon: 'none'
         });
@@ -565,7 +566,7 @@ module.exports = Behavior({
         const headers = tableData.headers;
         const dataRows = tableData.rows;
         if (dataRows.length === 0 && headers.length <= 1) {
-          wx.showToast({ title: localeCopy.copy_d2791c48ce, icon: 'none' });
+          appToast.showToast({ title: localeCopy.copy_d2791c48ce, icon: 'none' });
           return;
         }
         // Auto-fill empty template name/description from file name
@@ -608,7 +609,7 @@ module.exports = Behavior({
         });
       }).catch(function (err) {
         if (err && err.errMsg && err.errMsg.indexOf('cancel') === -1) {
-          wx.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
+          appToast.showToast({ title: localeCopy.copy_03d69a9d28, icon: 'none' });
         }
       });
     },
@@ -754,7 +755,7 @@ module.exports = Behavior({
 
       const questionCol = fieldToCol['question'];
       if (questionCol == null) {
-        wx.showToast({ title: localeCopy.copy_da19b42124, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_da19b42124, icon: 'none' });
         return;
       }
 
@@ -799,7 +800,7 @@ module.exports = Behavior({
       }
 
       if (!newQuestions.length) {
-        wx.showToast({ title: localeCopy.copy_d1f2f20702, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_d1f2f20702, icon: 'none' });
         return;
       }
 
@@ -826,7 +827,7 @@ module.exports = Behavior({
         questionValidationErrors: {}
       });
 
-      wx.showToast({ title: localeCopy.copy_4c8603086a + newQuestions.length + localeCopy.copy_9ff661a507, icon: 'success' });
+      appToast.showToast({ title: localeCopy.copy_4c8603086a + newQuestions.length + localeCopy.copy_9ff661a507, icon: 'success' });
     },
 
     cancelTemplateCsvImport() {
@@ -848,11 +849,11 @@ module.exports = Behavior({
       this._flushQuestionInputs();
       const questions = this.data.templateForm.questions || [];
       if (!questions.length) {
-        wx.showToast({ title: localeCopy.copy_f35362f117, icon: 'none' });
+        appToast.showToast({ title: localeCopy.copy_f35362f117, icon: 'none' });
         return;
       }
       const _this = this;
-      wx.showActionSheet({
+      appToast.showActionSheet({
         itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
         success: (res) => {
           const format = res.tapIndex === 0 ? 'csv' : 'excel';
@@ -884,10 +885,10 @@ module.exports = Behavior({
               if (result && result.status === 'success' && result.fileBase64) {
                 saveAndShareFile(result.fileBase64, localeCopy.copy_44db0286b0, 'xlsx');
               } else {
-                wx.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
+                appToast.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
               }
             }).catch(function () {
-              wx.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
+              appToast.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
             });
           } else {
             saveAndShareFile(buildCsv(headers, rows), localeCopy.copy_44db0286b0, 'csv');
@@ -1029,7 +1030,7 @@ module.exports = Behavior({
 
     deleteTemplate(e) {
       const { id } = e.currentTarget.dataset;
-      wx.showModal({
+      appToast.showModal({
         title: localeCopy.copy_697796da96,
         content: localeCopy.copy_4e5413a807,
         success: async (res) => {
@@ -1040,7 +1041,7 @@ module.exports = Behavior({
           try {
             const result = await this.callCloud('deleteScoreTemplate', { id });
             if (result.status !== 'success') {
-              wx.showToast({
+              appToast.showToast({
                 title: result.message || localeCopy.copy_076bb5d383,
                 icon: 'none'
               });
@@ -1048,12 +1049,12 @@ module.exports = Behavior({
             }
 
             await this.loadTemplateList();
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_cf540b4349,
               icon: 'success'
             });
           } catch (error) {
-            wx.showToast({
+            appToast.showToast({
               title: localeCopy.copy_076bb5d383,
               icon: 'none'
             });

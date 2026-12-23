@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { sync, graph, requires } = require('../../scripts/miniprogram-package-resources');
+const { sync, graph, requires, ignored } = require('../../scripts/miniprogram-package-resources');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'whusu-package-resources-'));
 function put(file, value) {
   const full = path.join(root, file);
@@ -72,9 +72,39 @@ try {
   sync(root, true);
   assert.doesNotMatch(read('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js'), /package-resources/);
   assert.equal(sync(root).unusedJs, 0);
+  const literal = '`first\n    second`';
+  const comment = '/* note\n    indented */';
+  const body = ['function example() {', '    ' + comment, '    return ' + literal + ';', '}'].join('\n');
+  put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js', body);
+  sync(root, true);
+  const generated = read('miniprogram/subpackages/workspace/' + workbench);
+  assert.equal(generated, ['function example() {', comment, 'return ' + literal + ';', '}'].join('\n'));
+  assert.equal(read('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js'), body);
   put('miniprogram/subpackages/a/page.js', "require('../b/page'); Page({});");
   assert.throws(() => sync(root, true), /跨分包/);
   console.log('资源分包：真实入口、无效引用、共享副本、单一语言源、篡改拒绝及主包归属变化通过');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
+
+// 微信手动扫描按开发包检查。按实际上传清单逐包预警，正式大小仍以微信预览为准。
+const project = graph(path.resolve(__dirname, '../..'), true);
+const sizes = new Map();
+for (const name of fs.readdirSync(project.mini, { recursive: true })) {
+  const file = name.split(path.sep).join('/');
+  if (ignored(file, project.config.packOptions.ignore)) continue;
+  const stat = fs.statSync(path.join(project.mini, file));
+  if (!stat.isFile()) continue;
+  const pkg = project.owner(file);
+  sizes.set(pkg, (sizes.get(pkg) || 0) + stat.size);
+}
+for (const [pkg, bytes] of sizes) {
+  assert.ok(bytes < 1.5 * 1024 * 1024, pkg + ' 开发包达到 1.5 MiB，当前字节数 ' + bytes);
+}
+const redirect = require('../../miniprogram/subpackages/scoring/pages/admin/admin.json');
+const management = require('../../miniprogram/subpackages/workspace/pages/admin/admin.json');
+for (const tag of ['scoring-object-picker', 'scoring-activity-select']) {
+  assert.ok(!redirect.usingComponents?.[tag], '跳转页不应加载 ' + tag);
+  assert.ok(management.usingComponents[tag], '管理页缺少 ' + tag);
+}
+console.log('微信开发包文件字节数', Object.fromEntries(sizes));

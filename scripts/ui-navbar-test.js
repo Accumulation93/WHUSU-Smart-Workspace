@@ -30,6 +30,7 @@ function loadComponent(options) {
     },
     getCurrentPages: () => settings.pages || new Array(settings.pageDepth || 1).fill({}),
     require: (name) => {
+      if (name.endsWith('/draftLeave')) return { intercept: () => false };
       if (name.indexOf('navigationBarMetrics') >= 0) {
         return {
           getNavigationBarMetrics: () => {

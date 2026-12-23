@@ -5,41 +5,73 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function fixture() {
-  let options, timeout, clears = 0;
-  const module = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../miniprogram/utils/scoringLocation.js'), 'utf8'), {
-    module, wx: { getLocation(value) { options = value; } },
-    setTimeout(callback) { timeout = callback; return 1; }, clearTimeout() { clears++; }
+const root = path.resolve(__dirname, '../../miniprogram');
+test('发布包无位置权限和位置调用，包括生成的分包脚本', () => {
+  const app = JSON.parse(fs.readFileSync(path.join(root, 'app.json'), 'utf8'));
+  const methods = /\b(?:getLocation|chooseLocation|getFuzzyLocation|openLocation|choosePoi|startLocationUpdate(?:Background)?|stopLocationUpdate|onLocationChange|offLocationChange|onLocationChangeError|offLocationChangeError|createMapContext)\b/;
+  assert.doesNotMatch(JSON.stringify(app.permission || {}), /scope\.userLocation/);
+  assert.doesNotMatch(JSON.stringify(app.requiredPrivateInfos || []), methods);
+  assert.ok(!(app.requiredBackgroundModes || []).includes('location'));
+  for (const file of fs.readdirSync(root, {recursive: true})) {
+    if (!/\.(?:js|wxs|wxml)$/.test(file)) continue;
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    assert.doesNotMatch(source, methods, file);
+    assert.doesNotMatch(source, /scope\.userLocation|<map\b/, file);
+  }
+});
+
+test('旧活动提交和重试不读取位置，不提交坐标，拒绝时保留答案', async () => {
+  const filename = path.join(root, 'subpackages/scoring/pages/score/score.js');
+  const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
+  const requests = [];
+  let page, returned = 0;
+  const messages = [];
+  const wx = {
+    get getLocation() { assert.fail('unexpected location request'); },
+    get chooseLocation() { assert.fail('unexpected place selection'); },
+    showToast() {},
+    showModal(options) { messages.push(options.content); },
+    navigateBack() { returned++; }
+  };
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    wx, Page(value) { page = value; },
+    require(name) {
+      if (name.endsWith('/appToast')) return wx;
+      if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
+      if (name.endsWith('/api')) return {
+        callFunction(options) {
+          assert.equal(options.name, 'submitScoreRecord');
+          requests.push(structuredClone(options.data));
+          options.success({result:{status:requests.length === 1 ? 'scoring_location_required' : 'success'}});
+        }
+      };
+      if (name.endsWith('/home')) return {text:{}};
+      if (name.includes('/locales/') || name.endsWith('/scoringScoreOptions')) return require(path.resolve(path.dirname(filename),name));
+      return {};
+    }
+  }, {filename});
+  Object.assign(page, {
+    activityId:'activity', targetId:'target', setData(patch){Object.assign(this.data, patch);},
+    _commitCurrentDraft() { this.committed = true; }
   });
-  return { request: module.exports.requestScoringLocation, get options() { return options; }, expire() { timeout(); }, get clears() { return clears; } };
-}
-
-test('微信定位使用新鲜 WGS84 坐标，并清除超时任务', async () => {
-  const f = fixture(), pending = f.request();
-  assert.equal(f.options.type, 'wgs84');
-  assert.equal(f.options.isHighAccuracy, true);
-  f.options.success({ latitude: 30, longitude: 114, horizontalAccuracy: 8 });
-  const location = await pending;
-  assert.equal(location.latitude, 30); assert.equal(location.longitude, 114); assert.equal(location.accuracy, 8);
-  assert(Number.isFinite(Date.parse(location.capturedAt))); assert.equal(f.clears, 1);
-});
-
-test('定位拒绝、不可用和超时分别失败，迟到回调不重新完成', async () => {
-  for (const [message, code] of [['auth deny', 'location_denied'], ['privacy permission denied', 'location_denied'], ['timeout', 'location_timeout'], ['unknown', 'location_unavailable']]) {
-    const f = fixture(), pending = f.request();
-    f.options.fail({ errMsg: message });
-    await assert.rejects(pending, { code }); assert.equal(f.clears, 1);
+  Object.assign(page.data, {
+    currentActivity:{locationPolicy:{enabled:true,latitude:30,longitude:114}},
+    scorer:{assignmentId:'scorer'}, target:{assignmentId:'target'},
+    questionList:[{templateId:'template',questionIndex:1,minValue:0,maxValue:10,startValue:0,stepValue:1,score:'8'}]
+  });
+  await page.submitScore();
+  assert.equal(page.data.submissionNotice, feedback.writeRejected);
+  assert.deepEqual(messages, [feedback.writeRejected]);
+  assert.equal(page.data.questionList[0].score, '8');
+  assert.equal(page.data.submitting,false);
+  assert.equal(returned,0);
+  assert.ok(!page.committed);
+  await page.submitScore();
+  assert.equal(requests.length,2);
+  for (const body of requests) {
+    assert.equal(Object.hasOwn(body,'location'),false);
+    assert.deepEqual(body.answers,[{questionIndex:1,score:8,isUnknown:false}]);
   }
-  const f = fixture(), pending = f.request(); f.expire();
-  await assert.rejects(pending, { code: 'location_timeout' });
-  f.options.success({ latitude: 30, longitude: 114, accuracy: 8 });
-  assert.equal(f.clears, 1);
-});
-
-test('定位结果不完整时不提交伪造坐标', async () => {
-  for (const value of [{latitude: null, longitude: 114, accuracy: 8}, {latitude: 30, longitude: 114}, {latitude: 30, longitude: 114, accuracy: -1}]) {
-    const f = fixture(), pending = f.request(); f.options.success(value);
-    await assert.rejects(pending, { code: 'location_unavailable' });
-  }
+  assert.equal(returned,1);
+  assert.ok(page.committed);
 });

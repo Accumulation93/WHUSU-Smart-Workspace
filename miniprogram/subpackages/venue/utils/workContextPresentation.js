@@ -1,3 +1,4 @@
+const appToast = require('../../../utils/appToast');
 const localeCopy = require('../package-resources/locales/zh-CN/generated/subpackages/venue/utils/workContextPresentation');
 const factsCopy = require('../../../locales/zh-CN/venueFacts');
 const { formatListTime, formatTimeRange } = require('../../../utils/dateTime');
@@ -132,7 +133,7 @@ function canSubmitVenueBooking() {
 
 function showWorkContextModal(options) {
   const config = options || {};
-  wx.showModal({
+  appToast.showModal({
     title: config.title || localeCopy.switchAction,
     content: config.content || localeCopy.switchRequired,
     confirmText: localeCopy.switchAction,
