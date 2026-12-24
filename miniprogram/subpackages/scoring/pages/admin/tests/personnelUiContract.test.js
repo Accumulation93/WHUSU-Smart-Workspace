@@ -328,8 +328,12 @@ test('岗位筛选使用字典 ID 且同名职能组按部门区分', () => {
 });
 
 test('手机账号长按钮最多两列', () => {
-  const phoneStart = adminWxss.lastIndexOf('@media (max-width: 519px)');
-  const phoneBlock = adminWxss.slice(phoneStart, adminWxss.indexOf('@media (min-width: 520px)', phoneStart));
-  assert.match(phoneBlock, /\.hr-account-actions[\s\S]*repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.doesNotMatch(phoneBlock, /\.hr-account-actions[\s\S]*repeat\(3, minmax\(0, 1fr\)\)/);
+  const columns = [];
+  for (const media of adminWxss.matchAll(/@media\s*\(max-width:\s*519px\)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
+    for (const rule of media[1].matchAll(/\.hr-account-actions\s*\{([^{}]*)\}/g)) {
+      for (const value of rule[1].matchAll(/grid-template-columns:\s*([^;]+)/g)) columns.push(value[1].trim());
+    }
+  }
+  assert.ok(columns.length > 0);
+  for (const value of columns) assert.equal(value, 'repeat(2, minmax(0, 1fr))');
 });

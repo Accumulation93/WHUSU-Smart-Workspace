@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mockApi } from './fixtures.js';
@@ -7,6 +8,15 @@ import directoryCopy from '../../src/locales/zh-CN/shared/contactDirectory.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const audit = read('scripts/ui-audit.js');
+const scanner = {};
+vm.runInNewContext(audit.slice(audit.indexOf('function tokenizeWxml('), audit.indexOf('function scanWxml(')), scanner);
+function viewWithClass(wxml, name) {
+  const token = scanner.tokenizeWxml(wxml).find(({ raw }) => /^<view\s/.test(raw) &&
+    raw.match(/\bclass="([^"]+)"/)?.[1].split(/\s+/).includes(name));
+  expect(token, name).toBeTruthy();
+  return token.raw;
+}
 function styles(name, width) {
   return read(name).replace(/@import\s+['"]([^'"]+)['"];?/g, (_, target) => styles(path.join(path.dirname(name), target), width))
     .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
@@ -44,15 +54,21 @@ for (const width of [390, 768, 1280]) {
   test(`native workspace tabs keep document-flow spacing at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     const wxml = read(home + '.wxml');
-    const opening = wxml.match(/<view class="tabs-card[^>]+>/)[0];
-    const classes = opening.match(/class="([^"]+)"/)[1];
+    const opening = viewWithClass(wxml, 'tabs-card');
+    const template = opening.match(/class="([^"]+)"/)[1];
+    const expanded = "{{userTabs.length > 4 ? 'workspace-tabs-expanded' : ''}}";
+    expect(template).toContain(expanded);
     const inline = opening.match(/style="([^"]+)"/)[1].replace('{{navStickyTopPx}}', '104');
     const css = styles('miniprogram/app.wxss', width) + styles(home + '.wxss', width) + styles('miniprogram/components/contact-directory/contact-directory.wxss', width);
-    for (const mode of ['profile', 'directory', 'scoring', 'results']) {
+    for (const mode of ['profile', 'directory', 'scoring', 'objective', 'results']) {
+      const wideList = mode === 'objective';
+      const classes = template.replace(expanded, wideList ? 'workspace-tabs-expanded' : '');
+      const tabs = (wideList ? ['Scoring', 'Objective', 'Results', 'Merit', 'Manage'] : ['Profile', 'Directory'])
+        .map(label => '<view class="feature-tab">' + label + '</view>').join('');
       await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view,workspace-hero,contact-directory{display:block} ${css}</style>
         <page><div style="height:88px"></div><view class="page">
         <workspace-hero class="workspace-hero-host"><view class="hero">Workspace</view></workspace-hero>
-        <view id="tabs" class="${classes}" style="${inline}"><view class="feature-tab">Profile</view><view class="feature-tab">Directory</view></view>
+        <view id="tabs" class="${classes}" style="${inline}">${tabs}</view>
         ${mode === 'directory' ? '<contact-directory><view class="directory-stack"><view id="content" class="directory-card">Directory</view></view></contact-directory>' : `<view class="panel panel-active"><view id="content" class="card ${mode}-card">Content</view></view>`}
         <view style="height:1600px"></view></view></page>`);
       await page.evaluate(() => window.scrollTo(0, 0));
@@ -77,7 +93,7 @@ test('native landscape scoring keyboard stays below the navigation bar', async (
   await page.setViewportSize({ width, height: 900 });
   const score = 'miniprogram/subpackages/scoring/pages/score/score';
   const source = read(score + '.wxml');
-  const inline = source.match(/<view class="page[^>]+style="([^"]+)"/)[1].replaceAll('{{navTopPx}}', '88');
+  const inline = viewWithClass(source, 'page').match(/style="([^"]+)"/)[1].replaceAll('{{navTopPx}}', '88');
   const css = styles('miniprogram/app.wxss', width) + styles(score + '.wxss', width);
   await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}${css}</style>
     <page><div style="height:88px"></div><view class="page page-with-keyboard" style="${inline}">
