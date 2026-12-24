@@ -11,13 +11,13 @@ function applicableIds(item, available) {
 // 一次读取同一活动的配置和当前值，避免编辑或覆盖时混用两个版本。
 async function load(connection, orgId, activityId) {
   const [rows] = await connection.query(
-    `SELECT i.id, i.name, i.scope_type, i.target_ids, i.weight, i.revision, i.rule_id, i.entry_config, a.target_kind, a.visibility_json, t.name AS template_name,
+    `SELECT i.id, i.name, i.scope_type, i.target_ids, i.weight, i.revision, i.rule_id, i.entry_config, a.target_kind, a.visibility_json,
+            JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.templateName')) AS template_name,
             JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.categoryName')) AS category_name,
             (SELECT JSON_OBJECTAGG(v.target_id, v.score) FROM score_objective_values v
               WHERE v.org_id = i.org_id AND v.activity_id = i.activity_id AND v.item_id = i.id) AS scores
        FROM score_objective_items i
        JOIN score_activities a ON a.id = i.activity_id AND a.org_id = i.org_id
-       LEFT JOIN score_question_templates t ON t.org_id=i.org_id AND t.id=JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.templateId'))
       WHERE i.org_id = ? AND i.activity_id = ?
       ORDER BY i.created_at, i.id`, [orgId, activityId]);
   if (!rows.length) return [];

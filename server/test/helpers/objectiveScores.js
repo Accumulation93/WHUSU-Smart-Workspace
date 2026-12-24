@@ -333,6 +333,7 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     await success('saveRateRule', form);
     const plan = await require('../../src/modules/scoring/models/objectiveScorePlan').load(admin, orgId, activityId);
     assert.equal(plan[0].id, item.id);
+    assert.equal(plan[0].name, choice.name);
     assert.equal(plan[0].scores.get(first) * plan[0].weight, 44);
     assert(plan[0].targetIds.has(first));
     await refused('deleteRateRule', { id: saved.id });

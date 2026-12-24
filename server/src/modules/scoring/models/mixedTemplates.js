@@ -106,7 +106,9 @@ async function prepare(connection, orgId, ruleId, input, reject) {
     'SELECT id FROM result_publications WHERE org_id=? AND activity_id=? AND is_published=1 LIMIT 1 FOR UPDATE',
     [orgId, input.activityId]);
   if (published.length) reject('locked');
-  await objective.linked(connection, orgId, pending.map(row => row.config.templateId), true);
+  const sources = await objective.linked(connection, orgId, pending.map(row => row.config.templateId), true);
+  // 成绩读取保留规则保存时的名称，不能再查当前题库。
+  for (const row of pending) row.data.templateName = sources.get(row.config.templateId).name;
   const removed = [...keep.values()];
   const affected = await records(connection, orgId, removed);
   return { pending, removed, affected };
