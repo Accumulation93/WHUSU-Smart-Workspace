@@ -2,6 +2,7 @@ const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/rou
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const mixedTemplates = require('../models/mixedTemplates');
 const objectiveCopy = require('../../../locales/zh-CN/objectiveScoring');
+const { parseDecimal } = require('../utils/objectiveScoreTable');
 const scoringExtension = require('../../../locales/zh-CN/scoringExtension');
 const { format: localeFormat } = require('../../../locales/runtime');
 const express = require('express');
@@ -305,7 +306,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
       const templateMode = item.mode === undefined ? 'subjective' : item.mode;
       if (!['subjective', 'objective'].includes(templateMode)) rejectRateRule('invalid_params', objectiveCopy.invalidMode);
       const weight = Number(item.weight);
-      if (templateMode === 'objective' && (weight > 10000 || Math.abs(weight * 1000 - Math.round(weight * 1000)) > 1e-7)) {
+      if (templateMode === 'objective' && !parseDecimal(item.weight, 10000)) {
         rejectRateRule('invalid_params', objectiveCopy.invalidWeight);
       }
       const sortOrder = Number(item.sortOrder);
