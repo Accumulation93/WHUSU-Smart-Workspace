@@ -266,6 +266,9 @@
       "scripts/scoring-work-context-test.js"
     ],
     [
+      "scripts/scoring-objective-mini-test.js"
+    ],
+    [
       "scripts/scoring-home-lifecycle-test.js"
     ],
     [

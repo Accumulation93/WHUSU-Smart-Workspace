@@ -44,10 +44,11 @@ module.exports = async function submissionCrudMatrix(orgStorage) {
     const filename = path.resolve(__dirname, '../../../miniprogram/subpackages/scoring/pages/admin/modules/' + kind + 'Behavior.js');
     let behavior;
     let response;
+    const notices = [];
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
       module: { exports: {} }, Behavior(value) { behavior = value; return value; },
-      wx: { showToast() {} },
       require(name) {
+        if (name.endsWith('/appToast')) return { showToast: value => { notices.push(value); } };
         if (name.endsWith('/adminUtils')) return { emptyDepartmentForm: () => ({}), emptyIdentityForm: () => ({}), showShortToast() {}, getErrorText: error => error.message };
         if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
         if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
@@ -74,6 +75,8 @@ module.exports = async function submissionCrudMatrix(orgStorage) {
       assert.equal(response.status, 'success', JSON.stringify(response));
       assert.equal(response.preview, undefined, '确认必须实际保存，不能仅返回预览');
     }
+    assert.deepEqual(notices.map(notice => notice.icon), ['success'], JSON.stringify(notices));
+    assert.ok(notices[0].title);
     return response;
   };
   for (const plan of plans) {

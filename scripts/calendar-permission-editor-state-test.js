@@ -14,6 +14,7 @@ function loadPage(relative, respond) {
     Page(value) { definition = value; }, Component(value) { definition = { data: value.data, ...value.methods }; }, console,
     require(name) {
       if (name.includes('locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/actionFeedback')) return reason => notices.push(reason);
       if (name.endsWith('/calendarView')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/legacyPermissionView')) return require('../shared/legacyPermissionView');
       if (name.endsWith('/adminPermissions')) return {
@@ -55,6 +56,7 @@ async function main() {
     if (!canEdit) {
       assert.ok(page.data.notice);
       await page.save();
+      assert.equal(loaded.notices.at(-1), 'forbidden');
       assert.equal(loaded.calls.some(call => call.name === 'saveCalendarParticipants'), false);
     } else {
       assert.equal(page.data.draft.version, 1);

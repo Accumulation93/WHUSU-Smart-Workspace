@@ -369,7 +369,17 @@ for (const entry of scrollLowerPages) {
   assert(new RegExp('(^|[^\\w.])' + entry.handler + '\\s*\\(').test(allMiniJs),
     entry.file + ' 的 bindscrolltolower="' + entry.handler + '" 找不到处理器定义');
   // 可达性：容器没有确定高度时，页面必须补页面级触底，否则事件永远不触发。
-  const dirWxss = walkMiniProgram(entry.pageDir, '.wxss')
+  // 跨分包 include 的模板与样式分开生成，按宿主实引的样式检查。
+  const stylePaths = walkMiniProgram(entry.pageDir, '.wxss');
+  if (entry.file.endsWith('/main/templates/package-resources/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml')) {
+    const host = path.join(miniProgramRoot, 'subpackages/workspace/pages/admin');
+    const style = fs.readFileSync(path.join(host, 'admin.wxss'), 'utf8');
+    assert.match(fs.readFileSync(path.join(host, 'admin.wxml'), 'utf8'), /adminWorkbenchContent\.wxml/);
+    const imported = /@import\s+['"]([^'"]+adminWorkbenchStyles\.wxss)['"]/.exec(style);
+    assert(imported);
+    stylePaths.push(path.resolve(host, imported[1]));
+  }
+  const dirWxss = stylePaths
     .map((file) => fs.readFileSync(file, 'utf8'))
     .join('\n');
   const dirJs = walkMiniProgram(entry.pageDir, '.js')

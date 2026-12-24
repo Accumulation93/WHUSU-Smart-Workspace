@@ -44,8 +44,12 @@ test('旧客户端改半径保留地图元数据，换坐标清除过时名称',
 });
 test('旧请求保留对象与范围，拒绝跨活动对象和引用对象删除', async () => {
   const old={id:'activity',target_kind:'object',visibility_json:{mode:'specified',assignmentIds:[]}};
-  const query = async sql => {
+  const query = async (sql, values) => {
     if(sql.includes('FROM score_activity_objects')) return [[{id:'o',name:'Project',description:'',group_name:'Team'}]];
+    if(sql.includes('FROM score_objective_items')) {
+      assert.deepEqual(values,['org','activity','o','o']);
+      return [[]];
+    }
     if(sql.includes('FROM score_records')) return [[{id:'score'}]];
     if(sql.includes('group_names')) return [[]];
     throw new Error(sql);
@@ -54,6 +58,21 @@ test('旧请求保留对象与范围，拒绝跨活动对象和引用对象删�
   assert.equal(preserved.kind,'object');assert.equal(preserved.list[0].id,'o');assert.equal(preserved.policy.mode,'specified');
   await assert.rejects(extension.prepare({query},'org',old,{objects:[{id:'foreign',name:'Other'}]}),{code:'scoring_object_invalid'});
   await assert.rejects(extension.prepare({query},'org',old,{objects:[{name:'New'}]}),{code:'scoring_object_referenced'});
+});
+
+test('仅客观数据关联的评分对象也不能从原活动删除', async () => {
+  const query = async (sql, values) => {
+    if (sql.includes('FROM score_activity_objects')) return [[{ id: 'o', name: 'Project', group_name: 'Team' }]];
+    if (sql.includes('FROM score_objective_items')) {
+      assert.deepEqual(values, ['org', 'activity', 'o', 'o']);
+      assert.match(sql, /JSON_CONTAINS\(i\.target_ids/);
+      assert.match(sql, /FROM score_objective_values/);
+      return [[{ id: 'objective' }]];
+    }
+    return [[]];
+  };
+  await assert.rejects(extension.prepare({ query }, 'org', { id: 'activity', target_kind: 'object' },
+    { objects: [{ name: 'New', groupName: 'Team' }] }), { code: 'scoring_object_referenced' });
 });
 
 test('被规则引用的最后一个对象分组不能移空，保留同组对象仍可调整', async () => {

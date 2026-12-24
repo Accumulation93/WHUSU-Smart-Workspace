@@ -18,6 +18,7 @@ const TRUSTED_ROUTES = {
   [ADMIN_ROUTE]: true,
   '/subpackages/scoring/pages/hrImport/hrImport': true,
   '/subpackages/scoring/pages/scorerTasks/scorerTasks': true,
+  '/subpackages/scoring/pages/objective/objective': true,
   '/subpackages/audit/pages/mySubmissions/mySubmissions': true,
   '/subpackages/audit/pages/submissionDetail/submissionDetail': true,
   '/subpackages/audit/pages/pendingApprovals/pendingApprovals': true,

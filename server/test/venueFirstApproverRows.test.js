@@ -30,7 +30,10 @@ let confirmed;
 pickerDefinition.methods.confirmSelection.call({ properties: {}, data: { draftKeys: ['a1', 'a2'], selectedItems: normalized }, triggerEvent(event, detail) { assert.equal(event, 'confirm'); confirmed = detail; } });
 let definition;
 const calls = [];
+const session = evaluate('miniprogram/utils/orgSession.js', { wx: { getStorageSync: () => '' } },
+  (name, load) => load(name));
 evaluate('miniprogram/subpackages/venue/pages/venueBooking/venueBooking.js', { Page(value) { definition = value; } }, (name, load) => {
+  if (name.endsWith('/utils/orgSession')) return session;
   if (name.includes('/locales/') || name.endsWith('personnelPickerModel')) return load(name);
   if (name.endsWith('/utils/workContextPresentation')) return presentation;
   if (name.endsWith('/utils/api')) return { callFunction: async request => { calls.push(clone(request)); return { status: 'success', id: 'booking', candidates }; }, showShortToast() {}, getErrorText() { return ''; } };

@@ -18,7 +18,7 @@ function harness(api) {
     require(name) {
       if (name.endsWith('/utils/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => ({ mode: 'enforced',
         grantedCapabilities: ['venue.purposes.share', 'venue.purposes.receive', 'venue.activityRules.share', 'venue.activityRules.receive'] }) };
-      if (name.endsWith('/utils/dialogKeyboard')) { let behavior; vm.runInNewContext(fs.readFileSync(localRequire.resolve(name), 'utf8'), { module: { exports: {} }, Behavior(value) { behavior = value; return value; }, wx: wxApi }); return { dialogKeyboardBehavior: behavior }; }
+      if (name.endsWith('/utils/dialogKeyboard')) return require('./helpers/dialogKeyboardFixture')(localRequire.resolve(name), wxApi);
       if (name.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, showShortToast() {}, createLocalError: message => new Error(message), createResultError: result => Object.assign(new Error(result.status), { code: result.status }) };
       if (name.endsWith('/utils/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 88 }) };
       if (name.endsWith('/utils/orgSession')) return {

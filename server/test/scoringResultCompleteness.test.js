@@ -10,12 +10,14 @@ process.env.DB_USER ||= 'test-only';
 process.env.DB_PASSWORD ||= 'test-only';
 
 let planRows = [];
+let objectiveRows = [];
 let records = [];
 let answers = [];
 let participantRows = [];
 
 const pool = {
   async query(sql) {
+    if (sql.includes('FROM score_objective_items i')) return [objectiveRows];
     if (sql.includes('FROM rate_target_rules rule_row')) return [planRows];
     if (sql.includes('FROM membership_assignments')) {
       return [participantRows];
@@ -169,6 +171,26 @@ Module._load = originalLoad;
   assert.equal(computed.finalScoreMap.get('target-complete').finalScore, 10);
   assert.equal(computed.acceptedTargetIds.has('target-incomplete'), true,
     '缺少一个评价部分不影响“收到有效评分”的人数统计');
+
+  const savedParticipants = participantRows;
+  participantRows = [...savedParticipants, { id: 'target-complete' }, { id: 'target-incomplete' }];
+  const objective = { id: 'attendance', name: 'attendance', revision: 1, scope_type: 'all',
+    target_kind: 'person', weight: 0.2, scores: { 'target-complete': 80, 'target-incomplete': 100 } };
+  objectiveRows = [objective];
+  const mixed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  const total = mixed.finalScoreMap.get('target-complete');
+  assert.equal(total.finalScore, 26);
+  assert.equal(total.expectedComponentCount, 3);
+  assert.equal(total.objectiveItems[0].contributionScore, 16);
+  assert.equal(mixed.finalScoreMap.get('target-incomplete').finalScore, null);
+  assert.equal(mixed.submittedByTarget.get('target-complete').size, 1);
+  assert.equal(mixed.diagnostics.totalRecords, 2);
+  objectiveRows = [{ ...objective, scores: null }];
+  const pending = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(pending.finalScoreMap.get('target-complete').finalScore, null);
+  assert.equal(pending.finalScoreMap.get('target-complete').missingComponentCount, 1);
+  objectiveRows = [];
+  participantRows = savedParticipants;
 
   const unknownTemplate = {
     questions: [

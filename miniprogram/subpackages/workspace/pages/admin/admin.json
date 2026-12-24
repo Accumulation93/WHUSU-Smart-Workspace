@@ -3,6 +3,7 @@
   "navigationStyle": "custom",
   "onReachBottomDistance": 120,
   "usingComponents": {
+    "objective-result": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult",
     "scoring-admin-activity-panel": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/activityPanel/activityPanel",
     "list-filter-row": "/subpackages/workspace/package-resources/components/list-filter-row/list-filter-row",
     "identity-manager": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/identityManager/identityManager",

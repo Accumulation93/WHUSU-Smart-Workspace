@@ -2,6 +2,7 @@
   <div class="page stack scoring-directory">
     <WorkspaceHero :page-name="copy.scoring.title" :person-name="displayName" :identity-name="roleLine" :organization-name="orgName" @switch="goWorkRole" />
     <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title">
+    <ObjectiveScoring :activity-id="activity?.id" :disabled="publicationBusy" />
     <section class="card stack">
       <ScoringActivitySelect contained :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
       <span v-if="activity?.description" class="muted break-all">{{ activity.description }}</span>
@@ -49,6 +50,7 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import ScoringPublication from '@/components/ScoringPublication.vue';
+import ObjectiveScoring from '@/components/ObjectiveScoring.vue';
 import ScoringActivitySelect from '@/components/ScoringActivitySelect.vue';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import AuthorizedManagementTabs from '@/components/AuthorizedManagementTabs.vue';

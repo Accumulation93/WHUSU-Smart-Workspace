@@ -80,7 +80,7 @@ function cellText(cell) {
   return text;
 }
 
-async function parseWorkbookTables(buffer) {
+async function parseWorkbookTables(buffer, options = {}) {
   assertXlsxArchive(buffer);
   const workbook = new ExcelJS.Workbook();
   try {
@@ -97,8 +97,9 @@ async function parseWorkbookTables(buffer) {
   let totalRows = 0;
   let totalCells = 0;
   return workbook.worksheets.map((worksheet) => {
-    const columnCount = worksheet.actualColumnCount;
-    const rowCount = worksheet.actualRowCount;
+    // 有空行、空列时 actual* 是非空数量，按它循环会漏掉末尾有效的分数。
+    const columnCount = options.preservePositions ? worksheet.columnCount : worksheet.actualColumnCount;
+    const rowCount = options.preservePositions ? worksheet.rowCount : worksheet.actualRowCount;
     if (columnCount > MAX_COLUMNS) throw invalidWorkbook(tableCopy.tooManyColumns);
     totalRows += rowCount;
     totalCells += rowCount * columnCount;

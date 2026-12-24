@@ -20,6 +20,7 @@
 
   <view class="card activity-card" wx:if="{{managementSubApp === 'scoring' && activeTab !== 'management'}}">
     <scoring-activity-select activities="{{scoringActivities}}" value="{{currentActivity.id || ''}}" disabled="{{scoringActivitiesLoading || showUserDesigPopup || publicationMeritPending}}" bindchange="onScoringActivityChange" />
+    <view wx:if="{{activeTab === 'scoring'}}" class="card-actions"><button class="secondary-btn ui-motion-button" bindtap="openObjectiveScores" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{objectiveEntry}}</button></view>
     <view wx:if="{{activeTab === 'scoring' && currentActivity && currentActivity.description}}" class="scoring-activity-description">{{currentActivity.description}}</view>
     <view wx:if="{{scoringActivitiesError}}" class="activity-desc">{{scoringActivitiesError}}</view>
     <view wx:if="{{scoringActivitiesError}}" class="card-actions"><button class="secondary-btn link ui-motion-button" disabled="{{scoringActivitiesLoading}}" bindtap="loadScoringActivities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.reloadProfile}}</button></view>

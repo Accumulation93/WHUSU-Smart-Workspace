@@ -57,7 +57,7 @@ async function prepare(connection, organizationId, existing, input, reference) {
   const kind = Object.hasOwn(input, 'targetKind') ? input.targetKind : existing?.target_kind || 'person';
   if (!['person', 'object'].includes(kind)) reject('scoring_object_invalid');
   if (existing && kind !== (existing.target_kind || 'person')) {
-    const [refs] = await connection.query(`SELECT (SELECT COUNT(*) FROM rate_target_rules WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM score_records WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM result_publications WHERE org_id=? AND activity_id=?) AS count`, [organizationId, existing.id, organizationId, existing.id, organizationId, existing.id]);
+    const [refs] = await connection.query(`SELECT (SELECT COUNT(*) FROM rate_target_rules WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM score_records WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM result_publications WHERE org_id=? AND activity_id=?) + (SELECT COUNT(*) FROM score_objective_items WHERE org_id=? AND activity_id=?) AS count`, [organizationId, existing.id, organizationId, existing.id, organizationId, existing.id, organizationId, existing.id]);
     if (Number(refs[0].count)) reject('scoring_activity_kind_locked');
   }
   let visibilityInput = input.visibility;
@@ -122,6 +122,13 @@ async function prepare(connection, organizationId, existing, input, reference) {
   }
   const removed = previous.filter(row => !ids.has(row.id));
   for (const row of removed) {
+    const [objectiveRefs] = await connection.query(
+      `SELECT i.id FROM score_objective_items i
+        WHERE i.org_id=? AND i.activity_id=? AND (JSON_CONTAINS(i.target_ids,JSON_QUOTE(?))
+           OR EXISTS (SELECT 1 FROM score_objective_values v
+             WHERE v.org_id=i.org_id AND v.activity_id=i.activity_id AND v.item_id=i.id AND v.target_id=?)) LIMIT 1`,
+      [organizationId, existing.id, row.id, row.id]);
+    if (objectiveRefs.length) reject('scoring_object_referenced');
     const [refs] = await connection.query('SELECT id FROM score_records WHERE org_id=? AND activity_id=? AND (target_subject_key=? OR target_id=?) LIMIT 1', [organizationId, existing.id, 'object:' + row.id, row.id]);
     if (refs.length) reject('scoring_object_referenced');
     const [rules] = await connection.query(`SELECT c.id FROM rate_rule_clauses c JOIN rate_target_rules r ON r.org_id=c.org_id AND r.id=c.rule_id WHERE r.org_id=? AND r.activity_id=? AND JSON_CONTAINS(c.object_ids,JSON_QUOTE(?)) LIMIT 1`, [organizationId, existing.id, row.id]);

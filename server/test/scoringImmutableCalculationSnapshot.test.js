@@ -85,6 +85,7 @@ const pool = {
   async query(sql) {
     queryLog.push(sql);
     if (!/^\s*SELECT\b/i.test(sql)) throw new Error('结果读取不得写库: ' + sql);
+    if (sql.includes('FROM score_objective_items i')) return [[]];
     if (sql.includes('FROM rate_target_rules rule_row')) {
       return [[{
         rule_id: 'deleted-rule',

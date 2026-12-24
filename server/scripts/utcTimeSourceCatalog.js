@@ -27,6 +27,8 @@ const NATIVE_UTC_INTERNAL_COLUMNS = new Map([
   ['admin_record_deletions', new Set(['deleted_at'])],
   ['admin_record_file_cleanup', new Set(['created_at', 'next_attempt_at'])],
   ['audit_signing_evidence', new Set(['signed_at'])],
+  ['score_objective_items', new Set(['created_at', 'updated_at'])],
+  ['score_objective_values', new Set(['imported_at'])],
   ['audit_signing_certificates', new Set(['created_at'])],
   ['security_rate_limit_buckets', new Set([
     'window_started_at',

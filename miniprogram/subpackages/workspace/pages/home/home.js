@@ -398,6 +398,7 @@ Page({
     scoringActivitiesLoading: false,
     scoringActivitiesError: '',
     scoringExtension,
+    objectiveEntry: require('../../package-resources/locales/zh-CN/objectiveScoring').myImports,
     publicationActivity: null,
     currentActivityText: copy.text.loadingDots,
     activityPaused: false,
@@ -745,6 +746,11 @@ Page({
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ scoringActivitiesLoading: false });
     }
+  },
+
+  openObjectiveScores() {
+    const id = (this.data.currentActivity || {}).id || '';
+    navigateToTrustedRoute('/subpackages/scoring/pages/objective/objective?activityId=' + encodeURIComponent(id));
   },
 
   onScoringActivityChange(event) {

@@ -15,7 +15,9 @@ function pageHarness(api, options = {}, pageName = 'authorizationEditor', access
   const navigation = [];
   const context = { Page(value) { definition = value; }, wx: { navigateBack() {}, pageScrollTo() {} },
     require(request) {
-      if (request.endsWith('/utils/dialogKeyboard')) { let behavior; vm.runInNewContext(fs.readFileSync(localRequire.resolve(request), 'utf8'), { module: { exports: {} }, Behavior(value) { behavior = value; return value; }, wx: {} }); return { dialogKeyboardBehavior: behavior }; }
+      if (request.endsWith('/utils/dialogKeyboard')) {
+        return require('./helpers/dialogKeyboardFixture')(localRequire.resolve(request));
+      }
       if (request.endsWith('/utils/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => access };
       if (request.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, createLocalError: message => new Error(message),
         createResultError: (result, fallback) => Object.assign(new Error(fallback), { code: result.code || result.status }), showShortToast() {} };

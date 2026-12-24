@@ -23,9 +23,7 @@ function pageForHttp(post, organizationId, requests) {
     }, wx: { pageScrollTo() {} },
     require(name) {
       if (name.endsWith('/utils/dialogKeyboard')) {
-        const behaviorModule = { exports: {} };
-        vm.runInNewContext(fs.readFileSync(localRequire.resolve(name), 'utf8'), { module: behaviorModule, wx: {} });
-        return behaviorModule.exports;
+        return require('./dialogKeyboardFixture')(localRequire.resolve(name));
       }
       if (name.endsWith('/utils/api')) return {
         callFunction: api, showShortToast() {}, getErrorText: error => error.message,

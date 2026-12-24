@@ -100,7 +100,13 @@ const answerScores = {
 };
 
 const pool = {
-  async query(sql) {
+  async query(sql, values) {
+    if (sql.includes('FROM score_objective_items i')) {
+      assert.match(sql, /^\s*SELECT\b/i);
+      assert.match(sql, /v\.org_id = i\.org_id AND v\.activity_id = i\.activity_id AND v\.item_id = i\.id/);
+      assert.deepStrictEqual(values, ['org-1', 'activity-1']);
+      return [[]]; // 这组历史问卷没有额外的客观数据项。
+    }
     if (sql.includes('SELECT participant_granularity')) return [[{ participant_granularity: 'person' }]];
     if (sql.includes('FROM rate_target_rules')) {
       return [[{

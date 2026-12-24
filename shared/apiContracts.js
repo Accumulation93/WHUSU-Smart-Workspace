@@ -34,6 +34,9 @@ const AUTH_ENTRY_APIS = Object.freeze({
 
 // 经逐路由核对的只读接口；未登记不推测为只读。
 const READ_ONLY_APIS = Object.freeze({
+  listObjectiveScoreItems: true,
+  getObjectiveScoreOptions: true,
+  parseObjectiveScoreFile: true,
   listScoreActivities: true,
   getCurrentScoreActivity: true,
   getScoreResults: true,
@@ -133,6 +136,7 @@ const READ_ONLY_APIS = Object.freeze({
 function isReadOnly(name, data) {
   const api = String(name || '');
   if (READ_ONLY_APIS[api] === true) return true;
+  if (api === 'importObjectiveScores') return Boolean(data && data.confirm === false);
   const value = data && data.action;
   const action = value == null ? '' : String(value).trim();
   if (api === 'admin/auth/claims') return ['', 'list', 'eligible'].includes(action);

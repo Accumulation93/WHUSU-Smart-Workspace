@@ -9,7 +9,9 @@ const vm = require('node:vm');
 test('calendar rule controls keep read, update, and delete permissions separate', async () => {
   const filename = path.resolve(__dirname, '../../miniprogram/subpackages/workspace/components/calendar-rules/calendar-rules.js');
   const requests = [];
-  const session = { beginRequest: () => ({}), isRequestCurrent: () => true, getSnapshot: () => ({ contextId: 'calendar-rule-context' }) };
+  const session = { beginRequest: () => ({}), isRequestCurrent: () => true,
+    getSnapshot: () => ({ contextId: 'calendar-rule-context' }),
+    isCurrent: snapshot => snapshot.contextId === session.getSnapshot().contextId };
   let definition;
   const fixture = { status: 'success', canCreate: false, rules: [
     { id: 'read', version: 1, name: 'Read rule', enabled: true, canUpdate: false, canDelete: false },

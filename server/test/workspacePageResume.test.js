@@ -21,9 +21,7 @@ function loadPage(relative, dependencies) {
       const basename = name.split('/').at(-1);
       if (dependencies[basename]) return dependencies[basename];
       if (basename === 'dialogKeyboard') {
-        const behaviorModule = { exports: {} };
-        vm.runInNewContext(fs.readFileSync(localRequire.resolve(name), 'utf8'), { module: behaviorModule, wx: {} });
-        return behaviorModule.exports;
+        return require('./helpers/dialogKeyboardFixture')(localRequire.resolve(name));
       }
       if (name.includes('/locales/') || ['authorizationEntryView', 'messageFactsView'].includes(basename)) return localRequire(name);
       return {};

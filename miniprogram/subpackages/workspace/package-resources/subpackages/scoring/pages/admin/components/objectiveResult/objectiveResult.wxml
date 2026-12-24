@@ -1,0 +1,12 @@
+<view class="objective-summary">
+  <view class="list-title">{{copy.title}}</view>
+  <view class="objective-detail" wx:for="{{items}}" wx:key="itemId">
+    <view class="list-title">{{item.name}}</view>
+    <view class="objective-facts">
+      <view class="objective-chip">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
+      <view class="objective-chip">{{copy.weight}} {{item.weight}}</view>
+      <view class="objective-chip objective-contribution" wx:if="{{item.score != null}}">{{copy.weightedScore}} {{item.contributionScore}}</view>
+    </view>
+  </view>
+  <view class="field-hint">{{copy.resultHint}}</view>
+</view>

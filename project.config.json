@@ -583,6 +583,10 @@
       },
       {
         "type": "file",
+        "value": "locales/zh-CN/objectiveScoring.js"
+      },
+      {
+        "type": "file",
         "value": "locales/zh-CN/scoringExtension.js"
       },
       {
@@ -784,6 +788,22 @@
       {
         "type": "file",
         "value": "subpackages/scoring/pages/admin/components/identityManager/identityManager.wxss"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult.js"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult.json"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult.wxml"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult.wxss"
       },
       {
         "type": "file",
@@ -1032,6 +1052,10 @@
       {
         "type": "file",
         "value": "utils/legacyPermissionView.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/objectiveScoreTable.js"
       },
       {
         "type": "file",

@@ -26,7 +26,7 @@ for (const route of ['/api/saveStamp', '/api/saveSignature', '/api/approveStep',
 }
 assert.strictEqual(resolveJsonBodyLimit('/api/listStamps'), DEFAULT_JSON_BODY_BYTES, '普通路由继续使用默认上限');
 assert.strictEqual(resolveJsonBodyLimit(''), DEFAULT_JSON_BODY_BYTES);
-for (const route of ['/api/parseTableFile', '/api/previewHrTableImport', '/api/importHrTable', '/api/buildTableFile']) {
+for (const route of ['/api/parseTableFile', '/api/parseObjectiveScoreFile', '/api/importObjectiveScores', '/api/saveObjectiveScoreItem', '/api/previewHrTableImport', '/api/importHrTable', '/api/buildTableFile']) {
   assert.strictEqual(resolveJsonBodyLimit(route), LARGE_JSON_BODY_BYTES, '表格解析、预览、确认与导出容量必须一致：' + route);
 }
 

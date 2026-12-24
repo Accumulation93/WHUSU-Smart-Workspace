@@ -7,9 +7,10 @@ const copy = require('../../shared/locales/zh-CN/identityCard');
 async function main() {
   let definition, responder, version=0, role='user', canManage=false;
   const timers = new Map();
-  const calls=[],writes=[],removed=[];
+  const calls=[],writes=[],removed=[],issues=[];
   const sandbox = { Page(value){definition=value;}, wx:{env:{USER_DATA_PATH:'/private'},getAccountInfoSync:()=>({miniProgram:{envVersion:'develop'}}),getFileSystemManager:()=>({writeFile(options){writes.push(options);options.success();},unlink(options){removed.push(options.filePath);}})},
     require(name){
+      if(name.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if(name.endsWith('/identityCard')) return copy;
       if(name.endsWith('/authorization')) return require('../../shared/locales/zh-CN/authorization');
       if(name.endsWith('/authorizationAccess')) return {readCurrentAuthorizationAccess: async()=>({grantedCapabilities:canManage?['identity.cardPolicy.read']:[]})};
@@ -60,6 +61,11 @@ async function main() {
   assert.equal(calls[1].data.publicVerificationEnabled,false);
   assert.equal(page.data.policy.version,1);
   assert.equal(page.data.policyDirty,false);
+  page.data.canUpdatePolicy=false;
+  page.changePolicy({currentTarget:{dataset:{key:'publicVerificationEnabled'}},detail:{value:true}});
+  assert.deepEqual(issues,['forbidden']);
+  assert.equal(page.data.policy.publicVerificationEnabled,false);
+  assert.equal(calls.length,2);
   page.onUnload();
   console.log('PASS 小程序身份卡匿名核验、开发版参数、JPEG本地成图、离页清图、迟到响应及无浏览器宿主运行');
 }

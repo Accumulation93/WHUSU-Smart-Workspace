@@ -37,6 +37,9 @@ async function run() {
       '20261202220000_scoring_activity_objects.sql', '20261202221000_scoring_object_rules.sql', '20261202222000_scoring_object_publications.sql']) {
       await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy', file), 'utf8'));
     }
+    const objectiveMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261224150000_scoring_objective_items.sql'), 'utf8');
+    await admin.query(objectiveMigration);
+    await admin.query(objectiveMigration);
     const descriptionMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261110190000_assignment_nature_description.sql'), 'utf8');
     await admin.query(descriptionMigration);
     await admin.query(descriptionMigration);
@@ -440,6 +443,12 @@ async function run() {
     app.use('/api', require('../src/core/routes/workGroups'));
     app.use('/api', require('../src/modules/scoring/routes/templates'));
     app.use('/api', require('../src/modules/scoring/routes/activities'));
+    app.use('/api', require('../src/modules/scoring/routes/objectiveScores'));
+    app.use('/api', (req, res, next) => {
+      if (!['/getScoreResults', '/exportScoreResults'].includes(req.path)) return next();
+      return require('../src/utils/orgContext').orgStorage.run(req.authContext.organizationId, () =>
+        require('../src/modules/scoring/routes/results')(req, res, next));
+    });
     app.use('/api', async (req, _res, next) => {
       if (['/getSystemConfig', '/saveSystemConfig'].includes(req.path)) {
         const actor = await loadActor(pool, reference);
@@ -974,6 +983,8 @@ async function run() {
     assert.equal((await (await post('setCurrentScoreActivity', { id: activityA })).json()).status, 'success');
     purposeUserFixture = false;
     await admin.query("UPDATE auth_sessions SET context_type='admin',context_subject_id='grant',role='admin' WHERE id='session'");
+    await require('./helpers/objectiveScores')({ admin, post, activityId: activityA, otherActivityId: activityB,
+      setUserFixture: value => { purposeUserFixture = value; } });
     const scopedActivityRule = await model.saveRule({ id: activityRule.id, version: activityRule.version, name: '只可修改活动乙',
       policy: { ...activityRule.policy, capabilities: ['scoring.activities.update'], scopes: [{ kind: 'records', ids: [activityB] }], fields: ['isCurrent'] },
     expectedRevision: (await state()).revision }, 'org', createGuard(reference));

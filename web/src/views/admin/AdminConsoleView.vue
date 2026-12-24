@@ -10,7 +10,9 @@
       @switch="goWorkRole"
     />
 
-    <section v-if="permissionLoading || permissionNotice || !tabs.length" class="card stack">
+    <ObjectiveScoring v-if="subAppKey === 'scoring'" :activity-id="activeTab === 'results' ? resultState.activityId : ruleState.activityId"
+      :disabled="actionBusy" @available="objectiveAccess = $event" @changed="objectiveVersion++" />
+    <section v-if="permissionLoading || permissionNotice || (!tabs.length && !(subAppKey === 'scoring' && objectiveAccess))" class="card stack">
       <AppLoading v-if="permissionLoading" /><span v-else class="notice-line">{{ permissionNotice || copy.errors.permissionDenied }}</span>
       <button v-if="permissionNotice" type="button" class="btn-quiet" @click="loadPermissions">{{ personnel.dictionaryRetry }}</button>
     </section>
@@ -35,7 +37,7 @@
     <AdminActivityPanel v-if="activeTab === 'activities'" :state="activityState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminTemplatePanel v-else-if="activeTab === 'templates'" :state="templateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminRulePanel v-else-if="activeTab === 'rules'" :state="ruleState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
-    <AdminResultPanel v-else-if="activeTab === 'results'" :state="resultState" :profile="profile" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
+    <AdminResultPanel v-else-if="activeTab === 'results'" :key="objectiveVersion" :state="resultState" :profile="profile" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminAuditTemplatePanel v-else-if="activeTab === 'auditTemplates'" :state="auditTemplateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy=$event" />
     <AdminAuditStampPanel v-else-if="activeTab === 'auditStamps'" :state="auditStampState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy=$event" />
     <AdminAuditVerificationPanel v-else-if="activeTab === 'auditVerification'" :state="auditVerificationState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy=$event" />
@@ -120,6 +122,7 @@ import AdminPublicationPanel from '@/components/AdminPublicationPanel.vue';
 import HrProfileMigrationPanel from '@/components/HrProfileMigrationPanel.vue';
 import HrAuthenticationPolicy from '@/components/HrAuthenticationPolicy.vue';
 import AdminRulePanel from '@/components/AdminRulePanel.vue';
+import ObjectiveScoring from '@/components/ObjectiveScoring.vue';
 import AdminResultPanel from '@/components/AdminResultPanel.vue';
 import AdminAuditTemplatePanel from '@/components/AdminAuditTemplatePanel.vue';
 import AdminAuditStampPanel from '@/components/AdminAuditStampPanel.vue';
@@ -166,6 +169,8 @@ const canMigration = computed(() => hasAdminCapability(profile.value, 'hr.people
 const canReadAuthPolicy = computed(() => hasAdminCapability(profile.value, 'auth.policy.manage', 'auth.policy.read'));
 provideAdminCapabilities(profile);
 const actionBusy = ref(false);
+const objectiveAccess = ref(false);
+const objectiveVersion = ref(0);
 const activityState = reactive({ form: { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }, resetAfterRead: false });
 const templateState = reactive({ form: emptyTemplateForm(), resetAfterRead: false, expanded: null });
 const settingsState = reactive({ timezone: 8, timezoneAccess: null, dirty: false, pending: false, closeAfterRead: false, form: null, created: null });

@@ -1545,6 +1545,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           name: member.name,
           department: member.department, identity: member.identity,
           workGroup: member.workGroup || DEFAULT_WORK_GROUP,
+          objectiveItems: scoreData?.objectiveItems || [],
           finalScore: hasFinalScore ? roundScore(finalScore) : null,
           hasFinalScore,
           finalScoreStatus,
@@ -1676,7 +1677,9 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     }
 
     // ── Non-overview dataTypes: load full data ──
-    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(activityId, orgId);
+    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(
+      activityId, orgId, undefined, dataType === 'calculation'
+    );
     // 单条评分明细：只查这一条记录和它的答案，不再为了看一条记录全量重扫整个活动。
     if (dataType === 'recordDetail') {
       if (!recordId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_52a76c0da1 });
@@ -2475,7 +2478,9 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
     if (!activity) return respondScoringResponse(res, { status: 'activity_not_found', message: localeCopy.copy_939db6a08b });
     const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
-    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(activityId, orgId);
+    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(
+      activityId, orgId, undefined, reportType === 'overview'
+    );
     const [membersRaw, recordsRaw, orgLookups] = await Promise.all([
       scoringTargets.listTargets(orgId, activity),
       scoreRecordModel.getByActivity(activityId),

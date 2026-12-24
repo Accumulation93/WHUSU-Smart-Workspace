@@ -407,6 +407,36 @@
     "event": "DELETE"
   },
   {
+    "name": "cv_score_objective_items_i",
+    "table": "score_objective_items",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_score_objective_items_u",
+    "table": "score_objective_items",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_score_objective_items_d",
+    "table": "score_objective_items",
+    "event": "DELETE"
+  },
+  {
+    "name": "cv_score_objective_values_i",
+    "table": "score_objective_values",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_score_objective_values_u",
+    "table": "score_objective_values",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_score_objective_values_d",
+    "table": "score_objective_values",
+    "event": "DELETE"
+  },
+  {
     "name": "cv_score_questions_i",
     "table": "score_questions",
     "event": "INSERT"

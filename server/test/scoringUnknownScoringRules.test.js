@@ -150,6 +150,7 @@ for (const item of answers.filter(answer => answer.question_index === 3)) item.i
 
 const pool = {
   async query(sql) {
+    if (sql.includes('FROM score_objective_items i')) return [[]];
     if (sql.includes('FROM rate_target_rules rule_row')) {
       return [[{
         rule_id: ruleId,

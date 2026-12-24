@@ -8,9 +8,10 @@ const vm = require('node:vm');
 
 function harness(actions, respond, { enforced = true } = {}) {
   const filename = path.join(__dirname, '../../miniprogram/subpackages/scoring/pages/admin/modules/auditBehavior.js');
-  const calls = [], toasts = [];
+  const calls = [], toasts = [], issues = [];
   const context = { module: { exports: {} }, Behavior: value => value,
     require(name) {
+      if (name.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if (name.endsWith('/auditPersonnelView')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/adminUtils')) return { showShortToast: value => toasts.push(value), getErrorText: error => error.message };
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
@@ -28,7 +29,7 @@ function harness(actions, respond, { enforced = true } = {}) {
     setLoading(key, value) { this.data.loadingMap[key] = value; },
     async callCloud(name, body) { calls.push({ name, body }); return respond(name, body); }
   };
-  return { page, calls, toasts };
+  return { page, calls, toasts, issues };
 }
 
 test('旧模式验签配置使用专用候选并在保存后重新读取名单', async () => {
@@ -63,6 +64,7 @@ test('统一模式验签读取和执行独立，旧直接授权入口不再调�
   await readonly.page.verifySubmissionChain();
   await readonly.page.openAuditPersonnelPicker({ currentTarget: { dataset: { target: 'grantHrId' } } });
   assert.deepEqual(readonly.calls.map(row => row.name), ['listVerificationPermissions']);
+  assert.deepEqual(readonly.issues, ['forbidden', 'forbidden', 'forbidden', 'forbidden']);
   assert.equal(readonly.page.data.verificationPermissions[0].granteeName, 'Historical member');
   const verifier = harness(['verify'], async name => {
     assert.equal(name, 'verifySignatureChain');

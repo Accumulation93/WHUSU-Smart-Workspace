@@ -31,7 +31,8 @@
         "pages/score/score",
         "pages/admin/admin",
         "pages/hrImport/hrImport",
-        "pages/scorerTasks/scorerTasks"
+        "pages/scorerTasks/scorerTasks",
+        "pages/objective/objective"
       ]
     },
     {

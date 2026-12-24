@@ -12,12 +12,15 @@ const feedback = require('../../shared/locales/zh-CN/requestFeedback');
 function harness(name, capabilities, respond) {
   const filename = path.join(modules, name + '.js');
   const calls = [];
+  const issues = [], messages = [];
   const api = {
+    showShortToast: message => { messages.push(message); },
     getErrorText: (error, fallback) => error.message || fallback,
     createResultError: (_result, fallback) => new Error(fallback)
   };
   const context = { module: { exports: {} }, Behavior: value => value,
     require(request) {
+      if (request.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if (request.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
       if (request.endsWith('/api') || request.endsWith('/adminUtils')) return api;
       if (request.includes('/locales/')) return require(path.resolve(path.dirname(filename), request));
@@ -25,7 +28,7 @@ function harness(name, capabilities, respond) {
     } };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
   const behavior = context.module.exports;
-  return { calls, page: {
+  return { calls, issues, messages, page: {
     ...behavior.methods,
     data: { ...behavior.data, authorizationEnforced: true, loadingMap: {},
       actionCapabilities: Object.fromEntries(capabilities.map(key => [key, true])) },
@@ -37,7 +40,7 @@ function harness(name, capabilities, respond) {
 
 test('模板目录独立于候选权限及失败重试', async () => {
   let candidateFailed = true;
-  const { page, calls } = harness('auditBehavior', ['audit.templates.read'], async route => {
+  const { page, calls, messages } = harness('auditBehavior', ['audit.templates.read'], async route => {
     if (route === 'listAuditFlowTemplates') return { status: 'success', templates: [{ id: 'source', name: 'workflow' }] };
     return candidateFailed ? { status: 'error' } : { status: 'success', data: { people: [] } };
   });
@@ -49,6 +52,7 @@ test('模板目录独立于候选权限及失败重试', async () => {
   await page.loadAuditEditorData();
   assert.equal(page.data.auditTemplateDirectoryReady, false);
   assert.equal(page.data.auditTemplateDirectoryError, feedback.readFailed);
+  assert.deepEqual(messages, [feedback.readFailed]);
   assert.equal(page.data.auditFlowTemplates[0].name, 'workflow');
   candidateFailed = false;
   await page.loadAuditEditorData();
@@ -58,7 +62,7 @@ test('模板目录独立于候选权限及失败重试', async () => {
 });
 
 test('印章用章名单未下发或无候选权限时不可打开或清空', async () => {
-  const { page, calls } = harness('stampGrantBehavior', ['audit.stamps.update', 'audit.stampCandidates.read'],
+  const { page, calls, issues } = harness('stampGrantBehavior', ['audit.stamps.update', 'audit.stampCandidates.read'],
     async () => ({ status: 'success', candidates: [] }));
   page.data.stamps = [{ id: 'hidden', name: 'Restricted' }, { id: 'visible', name: 'Readable', assignedPeople: [] }];
   const open = id => page.openStampGrants({ currentTarget: { dataset: { id } } });
@@ -74,8 +78,10 @@ test('印章用章名单未下发或无候选权限时不可打开或清空', as
   open('visible');
   assert.equal(page.data.stampGrantVisible, true);
   assert.deepEqual(calls.map(call => call.route), ['listStampCandidates']);
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(page.data.stampGrantLoading, false);
   delete page.data.stamps[1].assignedPeople;
   await page.confirmStampGrants({ detail: { keys: [] } });
+  assert.deepEqual(issues, ['changed', 'changed', 'changed']);
   assert.deepEqual(calls.map(call => call.route), ['listStampCandidates']);
 });

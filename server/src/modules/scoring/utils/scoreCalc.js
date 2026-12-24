@@ -496,6 +496,7 @@ async function computeValidScoreMap(activityId, orgId, options = {}) {
     options.diagnosticRecordIds ? Array.from(options.diagnosticRecordIds).sort() : null,
     expectedSignature,
     weightSignature,
+    (options.currentTemplateWeights?.objectiveItems || []).map(item => [item.id, item.revision, [...item.targetIds]]),
     options.activityUnknownRatioPolicy
       ? [options.activityUnknownRatioPolicy.id, Number(options.activityUnknownRatioPolicy.maxPercent)]
       : null]);
@@ -864,9 +865,29 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       : 0;
     finalScoreMap.set(item.targetId, current);
   });
+  // 一个客观项对每个适用对象至多贡献一次。它不产生主观答卷、互评人数或“不清楚”记录。
+  for (const item of currentTemplateWeights.objectiveItems || []) {
+    for (const targetId of item.targetIds) {
+      if (visibleTargetIds && !visibleTargetIds.has(targetId)) continue;
+      const current = finalScoreMap.get(targetId) || {
+        finalScore: 0, contributorCount: 0, contributorWeight: 0, contributedKeys: new Set()
+      };
+      const score = item.scores.get(targetId) ?? null;
+      const contributionScore = score === null ? null : roundScore(score * item.weight);
+      if (!current.objectiveItems) current.objectiveItems = [];
+      current.objectiveItems.push({ itemId: item.id, name: item.name, weight: item.weight, score, contributionScore });
+      if (score !== null) {
+        current.finalScore = roundScore(current.finalScore + contributionScore);
+        current.contributorCount++;
+        current.contributedKeys.add('objective:' + item.id);
+      }
+      finalScoreMap.set(targetId, current);
+    }
+  }
   finalScoreMap.forEach((current, targetId) => {
     const targetKey = safeString(targetId);
-    const expected = expectedTemplateWeightsByTarget.get(safeString(targetId));
+    const expected = new Map(expectedTemplateWeightsByTarget.get(targetKey));
+    for (const item of current.objectiveItems || []) expected.set('objective:' + item.itemId, item.weight);
     const expectedKeys = expected ? [...expected.keys()] : [];
     const missingKeys = expectedKeys.filter(key => !current.contributedKeys.has(key));
     const expectedWeightTotal = expectedKeys.length

@@ -21,7 +21,7 @@ async function getByClauseIds(clauseIds) {
   return rows;
 }
 
-async function getActiveWeightMapByActivity(activityId, orgId, connection = pool) {
+async function getActiveWeightMapByActivity(activityId, orgId, connection = pool, includeObjectives = true) {
   if (!activityId || !orgId) return new Map();
   const [rows] = await connection.query(
     `SELECT rule_row.id AS rule_id, rule_row.scorer_department_id,
@@ -68,6 +68,9 @@ async function getActiveWeightMapByActivity(activityId, orgId, connection = pool
       weight: Number(row.weight)
     })).filter(row => row.ruleId && row.templateId && row.scopeType),
     enumerable: false
+  });
+  Object.defineProperty(weights, 'objectiveItems', {
+    value: includeObjectives ? await require('./objectiveScorePlan').load(connection, orgId, activityId) : [], enumerable: false
   });
   return weights;
 }

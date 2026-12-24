@@ -77,7 +77,7 @@ assert.match(
     path.resolve(__dirname, '..', 'miniprogram', 'subpackages', 'main', 'pages', 'login', 'login.wxml'),
     'utf8'
   ),
-  /ui-sheet-overlay"\s+wx:if="\{\{stage !== 'login'\}\}"/,
+  /ui-sheet-overlay"\s+(?:style="[^"]*"\s+)?wx:if="\{\{stage !== 'login'\}\}"/,
   '登录页认证弹层必须仅在认证流程中创建'
 );
 assert.doesNotMatch(

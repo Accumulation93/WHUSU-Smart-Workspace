@@ -292,6 +292,7 @@ export async function mockApi(page, options) {
       return reply(sessionPayload({ contextId: settings.activeContextId, contextPatch: settings.contextPatch }));
     }
     if (name === 'getCurrentScoreActivity') return reply({ status: 'success', activity: { name: 'Activity' } });
+    if (name === 'listObjectiveScoreItems') return reply({ status: 'success', activities: [], items: [] });
     if (name === 'auth/password/session') {
       const valid = body.studentId === STORED_STUDENT_ID && body.passphrase === STORED_PASSPHRASE;
       if (!valid) return reply({ status: 'login_failed', message: '' }, 401);

@@ -66,6 +66,7 @@ const SHARED_ACCOUNT_RATE_POLICIES = Object.freeze({
   '/api/createMyIdentityCardCode': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 6 },
   '/api/uploadAuditFile': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 20 },
   '/api/parseTableFile': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 6 },
+  '/api/parseObjectiveScoreFile': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 6 },
   '/api/verifyAuditFile': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 8 },
   '/api/verifyFileSignature': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 4 },
   '/api/verifySignatureChain': { windowMs: RATE_LIMIT_WINDOW_MS, maxRequests: 4 }
@@ -279,6 +280,7 @@ app.use('/api', require('./core/routes/adminRecordDeletion'));
 app.use('/api', require('./core/routes/user'));
 app.use('/api', require('./modules/scoring/routes/scoring'));
 app.use('/api', require('./modules/scoring/routes/activities'));
+app.use('/api', require('./modules/scoring/routes/objectiveScores'));
 app.use('/api', require('./modules/scoring/routes/templates'));
 app.use('/api', require('./modules/scoring/routes/rules'));
 app.use('/api', require('./modules/scoring/routes/results'));

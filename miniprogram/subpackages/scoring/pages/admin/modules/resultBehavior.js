@@ -1,6 +1,7 @@
 const showActionIssue = require('../../../../../utils/actionFeedback');
 const appToast = require('../../../../../utils/appToast');
 const scoringExtension = require('../../../../../locales/zh-CN/scoringExtension');
+const objectiveCopy = require('../../../../../locales/zh-CN/objectiveScoring');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const { format: localeFormat } = require('../../../../../locales/runtime');
@@ -731,7 +732,9 @@ module.exports = Behavior({
           && Number.isFinite(Number(row.finalScore));
         const rank = hasFinalScore ? ++scoredRank : 0;
         let noFinalScoreReason = '';
-        if (!hasFinalScore && row.finalScoreStatus === 'evaluations_incomplete') {
+        if (!hasFinalScore && (row.objectiveItems || []).some(item => item.score == null)) {
+          noFinalScoreReason = objectiveCopy.missingResult;
+        } else if (!hasFinalScore && row.finalScoreStatus === 'evaluations_incomplete') {
           noFinalScoreReason = scoringExtension.unknownRatio.results.evaluationsIncomplete({
             evaluationCount: Math.max(1, Math.floor(Number(row.missingComponentCount) || 1))
           });

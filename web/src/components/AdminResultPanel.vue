@@ -50,6 +50,18 @@
       </div>
     </section>
     <section v-if="filters.viewMode === 'overview' && state.target" ref="targetPanel" class="card stack">
+      <div v-if="targetObjectives.length" class="stack objective-results">
+        <div class="panel-head"><strong class="section-title break-all">{{ state.target.name }} · {{ objective.title }}</strong><span class="chip chip-blue">{{ targetObjectives.length }}</span></div>
+        <div v-for="item in targetObjectives" :key="item.itemId" class="list-row person-summary-row">
+          <strong class="list-row-title">{{ item.name }}</strong>
+          <div class="row row-wrap">
+            <span class="chip" :class="item.score == null ? 'chip-orange' : 'chip-blue'">{{ objective.currentScore }} {{ item.score ?? objective.missing }}</span>
+            <span class="chip chip-sky">{{ objective.weight }} {{ item.weight }}</span>
+            <span v-if="item.score != null && item.contributionScore != null" class="chip chip-green">{{ objective.weightedScore }} {{ item.contributionScore }}</span>
+          </div>
+        </div>
+        <p class="muted">{{ objective.resultHint }}</p>
+      </div>
       <div class="panel-head"><strong>{{ ui.targetScoresTitle(state.target.name) }} <span v-if="!loading.target && !notice.target" class="chip chip-blue">{{ targetRows.length }}</span></strong><button type="button" class="btn-quiet" :disabled="busy" @click="closeTarget">{{ ui.copy_8ec888d575 }}</button></div>
       <div v-if="notice.target" class="stack-tight" role="alert"><span class="notice-line">{{ notice.target }}</span><button type="button" class="btn-quiet" :disabled="loading.target || busy" @click="retry('target')">{{ personnel.dictionaryRetry }}</button></div>
       <span v-if="loading.target" class="muted"><AppLoading :text="ui.copy_80c4bdb2f5" /></span>
@@ -162,6 +174,7 @@ import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import copy from '@/locales/zh-CN/index.js';
 import GlassDialog from './GlassDialog.vue';
 import ScoringResultRow from './ScoringResultRow.vue';
+import objective from '@/locales/zh-CN/shared/objectiveScoring.js';
 import ScoringProgress from './ScoringProgress.vue';
 import UiIcon from './UiIcon.vue';
 import { callApi, createLocalError, errorText, requireSuccess } from '@/runtime/api.js';
@@ -202,6 +215,7 @@ const reports = [['overview', ui.copy_03f903662b], ['detail', ui.copy_8b73330188
 const count = value => Math.max(0, Math.floor(Number(value) || 0));
 const noFinalScoreReason = (row, hasFinalScore) => {
   if (hasFinalScore) return '';
+  if (row.objectiveItems?.some(item => item.score == null)) return objective.missingResult;
   if (row.finalScoreStatus === 'evaluations_incomplete') return extension.unknownRatio.results.evaluationsIncomplete({ evaluationCount: Math.max(1, Math.floor(Number(row.missingComponentCount) || 1)) });
   return '';
 };
@@ -210,6 +224,11 @@ const safeSubmitted = row => count(row.expectedScorerCount) ? Math.min(count(row
 const canView = row => canReadResults.value && ['completed', 'inactive'].includes(row.status) && !!row.recordId;
 const statusClass = row => ['completed', 'submitted'].includes(row.status) ? 'chip-green' : row.status === 'inactive' ? 'chip-sky' : 'chip-orange';
 const groupOptions = computed(() => { const dep = departments.value.find(row => row.name === filters.department); return groups.value.filter(row => row.departmentId === dep?.id || row.departmentName === filters.department); });
+const targetObjectives = computed(() => {
+  if (!state.target || !canReadResults.value || notice.main || loading.main) return [];
+  const current = rows.value.find(row => (row.targetId || row.id) === state.target.id);
+  return Array.isArray(current?.objectiveItems) ? current.objectiveItems : [];
+});
 const sortedRows = computed(() => {
   const list = rows.value.filter(row => (objectFilters.value ? ['groupName', 'sourceType'] : ['department', 'identity', 'workGroup']).every(key => !filters[key] || filters[key] === all || (row[key] || '') === filters[key])).slice().sort((a, b) => {
     if (filters.sortMode === 'score_desc') {

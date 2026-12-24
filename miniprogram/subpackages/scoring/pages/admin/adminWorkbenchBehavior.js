@@ -113,6 +113,8 @@ module.exports = Behavior({
     activeTab: utils.TAB_LIST[0],
     visibleTabs: utils.TAB_LIST,
     subAppLabel: '',
+    objectiveEntry: require('../../../../locales/zh-CN/objectiveScoring').title,
+    showObjectiveEntry: false,
     loadingMap: {},
     organizationList: [],
     canReadOrganizations: false,
@@ -844,6 +846,12 @@ module.exports = Behavior({
     });
   },
 
+  openObjectiveScores() {
+    this._scoreResultsLoadedKey = '';
+    this._scoreResultsLoadedAt = 0;
+    navigateToTrustedRoute('/subpackages/scoring/pages/objective/objective?activityId=' + encodeURIComponent(this.data.currentActivityId || ''));
+  },
+
   applySubAppFilter(profileOverride) {
     const subApp = this._subApp || 'scoring';
     const SUB_APP_ADMIN_TABS = {
@@ -862,6 +870,7 @@ module.exports = Behavior({
       navigationTitle: localeCopy.pageTitle(this._subAppLabel || localeCopy.copy_33a502217d),
       visibleTabs: this._visibleTabs,
       subAppLabel: this._subAppLabel,
+      showObjectiveEntry: subApp === 'scoring',
       activeTab: requestedVisible
         ? requestedTab
         : (this._visibleTabs.indexOf(this.data.activeTab) >= 0 ? this.data.activeTab : (this._visibleTabs[0] || ''))

@@ -54,9 +54,36 @@ const publicationTab = adminPage.slice(
 assert.match(publicationTab, /this\.loadPublicationActivityOptions\(\)/,
   '重新进入结果公示必须走保留有效历史活动选择的候选加载入口');
 
-const scorePage = read('../miniprogram/subpackages/scoring/pages/score/score.js');
-assert.match(scorePage, /self\.data\.readOnly \|\| self\.data\.submitting/,
-  '触屏与物理键盘同时触发时必须阻止重复提交');
+require('node:test').test('只读评分显示原因，触屏与物理键盘同时触发只提交一次', async () => {
+  const filename = path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/score/score.js');
+  const requests = [], messages = [];
+  let page;
+  require('node:vm').runInNewContext(fs.readFileSync(filename, 'utf8'), {
+    Page(value) { page = value; },
+    require(name) {
+      if (name.endsWith('/appToast')) return { showModal: options => messages.push(options) };
+      if (name.endsWith('/api')) return { callFunction: options => { requests.push(options); } };
+      if (name.includes('/locales/') || name.endsWith('/scoringScoreOptions')) return require(path.resolve(path.dirname(filename), name));
+      return {};
+    }
+  }, { filename });
+  page.setData = patch => Object.assign(page.data, patch);
+  Object.assign(page.data, {
+    readOnly: true, existingRecordText: 'readonly', submitting: false,
+    scorer: { assignmentId: 'scorer' }, target: { assignmentId: 'target' },
+    questionList: [{ templateId: 'template', questionIndex: 1, minValue: 0, maxValue: 10, startValue: 0, stepValue: 1, score: '8' }]
+  });
+  await page.submitScore();
+  assert.strictEqual(requests.length, 0);
+  assert.strictEqual(messages.length, 1);
+  assert.strictEqual(messages[0].content, 'readonly');
+  assert.strictEqual(messages[0].showCancel, false);
+  page.data.readOnly = false;
+  await Promise.all([page.submitScore(), page.submitScore()]);
+  assert.strictEqual(requests.length, 1);
+  assert.strictEqual(requests[0].name, 'submitScoreRecord');
+  assert.strictEqual(page.data.submitting, true);
+});
 
 // 执行同一入口的真实选择行为，避免重新绑定已搬迁实现中的局部变量。
 require('../../miniprogram/subpackages/scoring/pages/admin/tests/publicationStateContract.test.js');

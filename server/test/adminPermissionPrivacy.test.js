@@ -77,9 +77,11 @@ app.use(require('../src/core/routes/adminPermissions'));
   }
 
   const pagePath = path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/adminPermissions/adminPermissions');
+  const issues = [];
   let definition;
   vm.runInNewContext(fs.readFileSync(pagePath + '.js', 'utf8'), {
     Page(value) { definition = value; }, require(id) {
+      if (id.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if (id.endsWith('/legacyPermissionView')) return require('../../shared/legacyPermissionView');
       if (id.endsWith('/legacyPermissions')) return require('../../shared/locales/zh-CN/legacyPermissions');
       return {};
@@ -97,6 +99,7 @@ app.use(require('../src/core/routes/adminPermissions'));
   definition.onPermissionChange.call(readonlyPage, { currentTarget: { dataset: { groupIndex: 0, permissionIndex: 0 } }, detail: { value: true } });
   definition.onGroupChange.call(readonlyPage, { currentTarget: { dataset: { groupIndex: 0 } }, detail: { value: true } });
   await definition.savePermissions.call(readonlyPage);
+  assert.deepStrictEqual(issues, ['forbidden', 'forbidden', 'forbidden']);
   assert.equal(readonlyPage.data.permissionGroups[0].permissions[0].granted, false);
   console.log('权限目录与详情的学号保护、跨组织拒绝及小程序搜索测试通过');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -44,6 +44,22 @@ const REQUIRED_COLUMNS = [
   ,['score_unknown_ratio_policies', 'template_ids_json']
   ,['score_unknown_ratio_policies', 'max_percent']
   ,['score_unknown_ratio_policies', 'org_id']
+  ,['score_objective_items', 'activity_id']
+  ,['score_objective_items', 'org_id']
+  ,['score_objective_items', 'name']
+  ,['score_objective_items', 'weight']
+  ,['score_objective_items', 'importer_id']
+  ,['score_objective_items', 'importer_kind']
+  ,['score_objective_items', 'scope_type']
+  ,['score_objective_items', 'target_ids']
+  ,['score_objective_items', 'revision']
+  ,['score_objective_values', 'activity_id']
+  ,['score_objective_values', 'org_id']
+  ,['score_objective_values', 'item_id']
+  ,['score_objective_values', 'target_id']
+  ,['score_objective_values', 'score']
+  ,['score_objective_values', 'imported_by']
+  ,['score_objective_values', 'imported_at']
   ,['score_activity_unknown_ratio_policies', 'policy_key']
   ,['score_activity_unknown_ratio_policies', 'activity_id']
   ,['score_activity_unknown_ratio_policies', 'scope_type']
@@ -146,6 +162,8 @@ const REQUIRED_TABLES = [
   ,'score_snapshot_backfill_audits'
   ,'score_unknown_ratio_rules'
   ,'score_unknown_ratio_policies'
+  ,'score_objective_items'
+  ,'score_objective_values'
   ,'score_activity_unknown_ratio_policies'
 ];
 
@@ -158,6 +176,9 @@ const REQUIRED_INDEXES = [
   ['score_unknown_ratio_policies', 'uk_surp_rule_policy'],
   ['score_unknown_ratio_policies', 'idx_surp_rule'],
   ['score_unknown_ratio_policies', 'idx_surp_org'],
+  ['score_objective_items', 'uk_objective_name'],
+  ['score_objective_items', 'uk_objective_scope'],
+  ['score_objective_values', 'PRIMARY'],
   ['score_activity_unknown_ratio_policies', 'uk_saurp_activity_scope'],
   ['score_activity_unknown_ratio_policies', 'uk_saurp_activity_key'],
   ['score_activity_unknown_ratio_policies', 'idx_saurp_org'],

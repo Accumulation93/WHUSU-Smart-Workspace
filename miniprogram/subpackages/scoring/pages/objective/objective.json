@@ -1,0 +1,10 @@
+{
+  "navigationBarTitleText": "",
+  "navigationStyle": "custom",
+  "usingComponents": {
+    "ui-navbar": "/components/ui-navbar/ui-navbar",
+    "scoring-activity-select": "/subpackages/scoring/package-resources/components/scoring-activity-select/scoring-activity-select",
+    "scoring-object-picker": "/subpackages/scoring/package-resources/components/scoring-object-picker/scoring-object-picker",
+    "personnel-picker": "/subpackages/scoring/package-resources/components/personnel-picker/personnel-picker"
+  }
+}
