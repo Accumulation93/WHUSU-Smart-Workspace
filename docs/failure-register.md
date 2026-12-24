@@ -4,7 +4,7 @@
 
 原先的客观数据只保存一名导入人和一个总分，无法表达同类多规则、多人共用一份答案及逐题分值。管理端在评分人类别内配置录入人和规则，业务端保留客观数据页签。每条新规则引用同组织的评分模板，权重和范围独立。逐人和表格共用一套校验，按题目分值、步长或可选分值检查，按题权重计算后再按规则权重计入。空行保留，部分未填或有错整表拒绝。旧单分仍可读写。
 
-同活动内串行复核类别，改派对整类生效，删除时复核是否为末条。改题确认同时统计主观与客观记录，确认后清除受影响的答案并更新规则版本，旧预览不可覆盖。公示期间拒绝改题，使用中的模板不可删除。仅改权重保留答案并重算。
+同活动内串行复核类别，改派对整类生效，删除时复核是否为末条。改题确认同时统计主观与客观记录，确认后清除受影响的答案并更新规则版本，旧预览不可覆盖。公示期间拒绝改题，使用中的模板不可删除。仅改规则权重保留答案并重算。纯主观改题不应在原响应中增加客观记录的零计数字段，用 `server/test/auditTemplateSaveIntegration.test.js` 中的 `scoringResultAuthorizationCases` 核对原响应，只有确实影响客观记录时才增加该计数。
 
 运行 `server/test/authorizationIntegration.test.js` 覆盖工作簿、跨身份覆盖、重评人数、并发与删除确认，`server/test/scoringRescoreImpact.test.js` 和 `server/test/scoringResultCompleteness.test.js` 检查旧评分兼容性。运行 `scripts/scoring-objective-mini-test.js`、`web/tests/e2e/objective-scoring.spec.js` 及语言、分包和弹窗审计，检查两端切换、逐人输入、检索、预览、确认与错误提示。
 

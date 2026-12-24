@@ -256,7 +256,7 @@ module.exports = {
     return {
       ruleCount: Number(impact.ruleCount || 0),
       recordCount: Number(impact.recordCount || 0),
-      objectiveCount: Number(impact.objectiveCount || 0),
+      ...(impact.objectiveCount > 0 ? { objectiveCount: impact.objectiveCount } : {}),
       scorerCount: Number(impact.scorerCount || 0),
       targetCount: Number(impact.targetCount || 0),
       rescoreToken: safeString(impact.rescoreToken)
