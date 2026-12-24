@@ -124,9 +124,8 @@ test('rule-only work role selects scoring assignments and object scope and rerea
   await page.getByRole('dialog').getByRole('button',{name:picker.confirm,exact:true}).click();
   await page.getByRole('button',{name:extension.addObjectScopeRule,exact:true}).click();
   await page.getByLabel(extension.objectScopeField,{exact:true}).selectOption('specific_objects');
-  await expect(page.getByText(extension.objectCompleteRequiredHelp,{exact:true})).toBeVisible();
+  await expect(page.getByRole('switch',{name:ui.copy_6a286f4221,exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:extension.addObjectScope,exact:true})).toBeVisible();
-  await expect(page.getByText(ui.copy_4cf8cbfee4,{exact:true})).toHaveCount(0);
   await expect(page.getByText(ui.copy_7616809fea,{exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:extension.chooseObjects,exact:true}).click();
   await page.getByRole('dialog').locator('.object-option').click();

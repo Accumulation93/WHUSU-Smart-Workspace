@@ -21,8 +21,9 @@ test('activity guidance separates visibility from scoring rights and follows con
   await page.route('**/api/listScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
   await page.route('**/api/getScoreActivityCandidates', route => route.fulfill({ json: { status: 'success', assignments: [], dictionaries: {} } }));
   await page.goto('/web/admin?subApp=scoring');
-  const modeHelp = page.locator('.scoring-guidance').filter({ hasText: ui.copy_9c8b8eb1de });
-  await expect(modeHelp).toBeVisible();
+  const modeLabel = page.getByText(ui.copy_dbeac75f6f, { exact: true }).and(page.locator('.field-label'));
+  await expect(modeLabel).toBeVisible();
+  await expect(modeLabel.locator('..').locator('.scoring-guidance')).toHaveCount(0);
   const relationTable = page.locator('.scoring-guidance--table');
   await expect(relationTable.locator('.scoring-guidance-row')).toHaveCount(3);
   for (const key of ['activity', 'scoring', 'results']) {
@@ -45,10 +46,10 @@ test('activity guidance separates visibility from scoring rights and follows con
     expect(layout.padding).toBeGreaterThanOrEqual(8);
     expect(layout.overflow).toBe(false);
   }
-  await modeHelp.scrollIntoViewIfNeeded();
+  await relationTable.scrollIntoViewIfNeeded();
   await page.screenshot({ path: '../tmp/scoring-guidance-' + testInfo.project.name + '.png', fullPage: true });
   await page.getByRole('combobox', { name: extension.targetKind, exact: true }).selectOption('object');
-  await expect(modeHelp).toHaveCount(0);
+  await expect(modeLabel).toHaveCount(0);
   await expect(page.locator('.scoring-guidance').filter({ hasText: extension.objectDraftHelp })).toBeVisible();
 });
 

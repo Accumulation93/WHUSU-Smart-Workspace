@@ -95,6 +95,7 @@ const connection = {
     if (normalized.startsWith('SELECT id FROM identities')) {
       return [state.identities.filter((row) => row.id === params[0] && row.org_id === params[1]).map((row) => ({ id: row.id }))];
     }
+    if (normalized.startsWith('SELECT * FROM score_objective_items WHERE org_id=? AND rule_id=?')) return [[]];
     if (normalized.startsWith('SELECT id FROM score_question_templates')) {
       return [state.templates.filter((row) => row.id === params[0])];
     }
@@ -126,6 +127,7 @@ const connection = {
     if (normalized.startsWith('SELECT * FROM rate_target_rules WHERE activity_id')) {
       return [state.rules.filter((row) => row.activity_id === params[0] && row.org_id === params[1])];
     }
+    if (normalized.startsWith('SELECT rule_id FROM score_objective_items WHERE org_id=? AND activity_id=?')) return [[]];
     if (normalized.startsWith('SELECT id, rule_id FROM score_records')) {
       const ids = Array.isArray(params[0]) ? params[0] : [params[0]];
       return [state.records.filter((row) => ids.includes(row.rule_id) && row.org_id === params[1])];

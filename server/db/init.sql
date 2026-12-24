@@ -340,6 +340,8 @@ CREATE TABLE IF NOT EXISTS score_objective_items (
   scope_type VARCHAR(16) NOT NULL,
   target_ids JSON NOT NULL,
   entry_config JSON NULL,
+  rule_id VARCHAR(64) NULL,
+  INDEX idx_objective_rule (org_id, rule_id),
   revision INT UNSIGNED NOT NULL DEFAULT 1,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),

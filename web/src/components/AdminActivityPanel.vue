@@ -14,7 +14,7 @@
         <label class="field"><span class="field-label">{{ ui.copy_296051824f }}</span><input v-model="form.startDate" class="field-input" type="date" :disabled="blocked" /></label>
         <label class="field"><span class="field-label">{{ ui.copy_932ce40cfb }}</span><input v-model="form.endDate" class="field-input" type="date" :disabled="blocked" /></label>
       </div>
-      <div v-if="form.targetKind !== 'object'" class="field"><span class="field-label">{{ ui.copy_dbeac75f6f }}</span><span class="chip chip-blue">{{ ui.copy_9fc4793280 }}</span><ScoringGuidance>{{ ui.copy_9c8b8eb1de }}</ScoringGuidance></div>
+      <div v-if="form.targetKind !== 'object'" class="field"><span class="field-label">{{ ui.copy_dbeac75f6f }}</span><span class="chip chip-blue">{{ ui.copy_9fc4793280 }}</span></div>
       <label class="field"><span class="field-label">{{ extension.targetKind }}</span><select v-model="form.targetKind" class="field-input" :disabled="blocked"><option value="person">{{ extension.person }}</option><option value="object">{{ extension.object }}</option></select></label>
       <section v-if="form.targetKind === 'object'" class="stack">
         <strong>{{ extension.targets }}</strong>
@@ -25,7 +25,6 @@
           <div v-if="expandedObjectIndexes.includes(index)" class="stack activity-object-fields">
           <label class="field"><span class="field-label">{{ extension.objectName }}</span><input v-model="object.name" class="field-input" :disabled="blocked || (object.sourceType && object.sourceType !== 'custom')" /></label>
           <label class="field"><span class="field-label">{{ extension.objectGroupOptional }}</span><input v-model="object.groupName" class="field-input" :disabled="blocked" /></label>
-          <ScoringGuidance>{{ extension.objectGroupHelp }}</ScoringGuidance>
           <label class="field"><span class="field-label">{{ extension.objectDescription }}</span><textarea v-model="object.description" v-object-description class="field-input object-description-input" :disabled="blocked" /></label>
           </div>
           <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" :aria-expanded="expandedObjectIndexes.includes(index)" @click="toggleObjectEditor(index)">{{ expandedObjectIndexes.includes(index) ? ui.copy_5fd0089e2a : ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeObject(index)">{{ extension.deleteObject }}</button></div>

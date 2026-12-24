@@ -20,7 +20,8 @@ test('不了解比例组件按所选模板更新草稿且不改写输入数组',
   ];
   const templateConfigs = [
     { templateId: 'template-a', templateName: '模板甲' },
-    { templateId: 'template-b', templateName: '模板乙' }
+    { templateId: 'template-b', templateName: '模板乙' },
+    { templateId: 'template-o', templateName: 'Objective', mode: 'objective' }
   ];
   const events = [];
   const host = {
@@ -37,6 +38,8 @@ test('不了解比例组件按所选模板更新草稿且不改写输入数组',
     [true, false],
     [false, false]
   ]);
+  definition.methods.toggleTemplate.call(host, { currentTarget: { dataset: { policyIndex: 0, templateId: 'template-o' } } });
+  assert.equal(events.length, 0);
   definition.methods.toggleTemplate.call(host, {
     currentTarget: { dataset: { policyIndex: 1, templateId: 'template-b' } }
   });

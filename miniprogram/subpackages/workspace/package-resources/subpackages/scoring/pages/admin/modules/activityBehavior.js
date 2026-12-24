@@ -47,10 +47,10 @@ default:return;
 }
 },
 async selectManagedActivity(e){
-const id=e.detail.activityId;if(!id||id===this.data.currentActivityId||Object.values(this.data.loadingMap||{}).some(Boolean))return;
+const id=e.detail.activityId;if(!id||id===this.data.currentActivityId||this.data.objectiveBusy||(this.data.loadingMap||{}).activities||(this.scoringOperationPending&&this.scoringOperationPending()))return;
 const next=this.data.activityList.find(row=>row.id===id);if(!next)return;
 const draft=this.data.ruleForm||{};if(draft.id||draft.scorerDepartmentId||(draft.clauses||[]).length){const decision=await new Promise(resolve=>appToast.showModal({title:extension.switchActivityTitle,content:extension.switchActivityConfirm,success:resolve,fail:()=>resolve({confirm:false})}));if(!decision.confirm)return;}
-orgSession.invalidateRequests(this);this.setData({activityObjectExpandedIndex:-1,currentActivityId:id,currentActivityName:next.name,currentActivityTargetKind:next.targetKind||'person',currentActivityObjects:next.objects||[],ruleActivityUnknownRatioMaxPercent:'',ruleForm:utils.emptyRuleForm()});if(typeof this.clearScoreResultsState==='function')this.clearScoreResultsState();if(this.data.activeTab==='rules')await this.loadRuleList();if(this.data.activeTab==='results')await this.loadScoreResults();
+this.setData({activityObjectExpandedIndex:-1,currentActivityId:id,currentActivityName:next.name,currentActivityTargetKind:next.targetKind||'person',currentActivityObjects:next.objects||[],ruleActivityUnknownRatioMaxPercent:'',ruleForm:utils.emptyRuleForm()});if(typeof this.clearScoreResultsState==='function')this.clearScoreResultsState();if(this.data.activeTab==='rules')await this.loadRuleList();if(this.data.activeTab==='results')await this.loadScoreResults();
 },
 onActivityKind(e){if(!(this.data.loadingMap||{}).saveActivity)this.setData({'activityForm.targetKind':Number(e.detail.value)===1?'object':'person'});},
 addActivityObject(){if(!(this.data.loadingMap||{}).saveActivity)this.setData({activityObjectExpandedIndex:(this.data.activityForm.objects||[]).length,'activityForm.objects':(this.data.activityForm.objects||[]).concat({name:'',description:'',groupName:''})});},

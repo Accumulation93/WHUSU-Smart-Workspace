@@ -24,8 +24,6 @@
             <summary>{{ scopeLabel(clause.scopeType, kind.key) }}<template v-if="clause.targetIdentity && (kind.key === 'merit' || identityScopes.includes(clause.scopeType))"> · {{ clause.targetIdentity }}</template></summary>
             <div class="stack-tight">
               <span v-if="!objectMode" class="chip chip-blue">{{ natureLabel(clause.natureIds) }}</span><div v-else class="row row-wrap"><span v-for="item in targetRows(clause)" :key="item.id" class="chip chip-blue">{{ item.name }}</span></div>
-              <ScoringGuidance v-if="kind.key === 'view' && relativeViewScopes.includes(clause.scopeType)">{{ ui.resultScopeReferenceHelp }}</ScoringGuidance>
-              <ScoringGuidance v-if="kind.key === 'view' && sameWorkGroupScopes.includes(clause.scopeType)">{{ ui.sameWorkGroupScopeHelp }}</ScoringGuidance>
               <span v-if="kind.key === 'view'" class="chip chip-blue">{{ clause.displayMode === 'grade' ? ui.copy_23eefbcaad : ui.copy_8a8b68c027 }}</span>
               <span v-for="(band,index) in clause.gradeBands || []" :key="index" class="chip chip-sky">{{ band.gradeName }} · {{ band.minScore }}–{{ band.maxScore }}</span>
               <span v-if="kind.key === 'merit'" class="chip chip-blue">{{ ui.copy_f1dc48a65c }} · {{ clause.quotaLimit }}</span>
@@ -152,7 +150,6 @@ let loadedActivityId='';
 const kinds=computed(()=>[{key:'view',label:ui.copy_17903d1b98},{key:'merit',label:objectMode.value?extension.objectAwardList:ui.copy_09bf239b61}]),identityScopes=['identity_only','same_department_identity','same_work_group_identity'];
 const scopes=[['own_results','copy_9a4a6e8793'],['same_work_group_identity','copy_3787c80077'],['same_work_group_all','copy_fd80cc149b'],['same_department_identity','copy_c70c40dae1'],['same_department_all','copy_8e7c345003'],['all_people','copy_1580e09c5c']].map(([value,key])=>({value,label:utilityCopy[key]}));
 const sameWorkGroupScopes = ['same_work_group_all', 'same_work_group_identity'];
-const relativeViewScopes = [...sameWorkGroupScopes, 'same_department_all', 'same_department_identity'];
 const meritScopes=[{value:'all_people',aliases:['all_people','identity_only'],label:ui.meritScopeOrganization},{value:'same_department_identity',aliases:['same_department_identity','same_department_all'],label:ui.meritScopeDepartment},{value:'same_work_group_identity',aliases:['same_work_group_identity','same_work_group_all'],label:ui.meritScopeWorkGroup}];
 const scopeLabel=(value,kind)=>objectScopes.find(item=>item.value===value)?.label||(kind==='merit'?(meritScopes.find(item=>item.aliases.includes(value))?.label||ui.meritScopeUnknown):(scopes.find(item=>item.value===value)?.label||homeCopy.publicationGroupUnknown));
 const clauseScopes=(kind,current)=>objectMode.value?objectScopes:kind==='view'?scopes:meritScopes.map(item=>({value:item.aliases.includes(current)?current:item.value,label:item.label}));

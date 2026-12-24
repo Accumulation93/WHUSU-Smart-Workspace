@@ -213,10 +213,21 @@ async function inspectRuleEdit(connection, orgId, ruleId, afterBasis) {
   };
 }
 
+function withObjectiveChanges(impact, ruleId, entries, clauses) {
+  const linked = impactFromRecords(entries);
+  const item = {
+    ...linked.impact, ruleIds: [ruleId], recordIds: [], objectiveCount: entries.length,
+    scorerKeys: linked.scorerKeys, targetKeys: linked.targetKeys,
+    rescoreToken: confirmationToken('objective-rule', ruleId, '', JSON.stringify(clauses), entries)
+  };
+  return combineImpacts([impact, item]);
+}
+
 function combineImpacts(impacts) {
   const list = (Array.isArray(impacts) ? impacts : []).filter(item => item && item.recordCount > 0);
   if (!list.length) return null;
   const recordIds = [...new Set(list.flatMap(item => item.recordIds || []))].sort();
+  const objectiveCount = list.reduce((sum, item) => sum + Number(item.objectiveCount || 0), 0);
   const ruleIds = [...new Set(list.flatMap(item => item.ruleIds || []))].sort();
   const scorerKeys = [...new Set(list.flatMap(item => item.scorerKeys || []))].sort();
   const targetKeys = [...new Set(list.flatMap(item => item.targetKeys || []))].sort();
@@ -225,7 +236,8 @@ function combineImpacts(impacts) {
     .digest('hex');
   return {
     ruleCount: ruleIds.length,
-    recordCount: recordIds.length,
+    recordCount: recordIds.length + objectiveCount,
+    ...(objectiveCount ? { objectiveCount } : {}),
     scorerCount: scorerKeys.length,
     targetCount: targetKeys.length,
     rescoreToken: token,
@@ -247,7 +259,7 @@ module.exports = {
   ruleBasisFromInput,
   inspectTemplateEdit,
   inspectRuleEdit,
-  combineImpacts,
+  combineImpacts, withObjectiveChanges,
   deleteRecords: impactModel.deleteRecords,
   resetEntries: impactModel.resetEntries,
   referencesTemplate: impactModel.referencesTemplate,

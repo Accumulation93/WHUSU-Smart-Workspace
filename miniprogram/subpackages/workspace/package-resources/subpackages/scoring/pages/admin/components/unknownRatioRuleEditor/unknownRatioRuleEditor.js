@@ -34,7 +34,7 @@ this.refreshDisplayPolicies();
 },
 methods:{
 refreshDisplayPolicies(){
-const templates=Array.isArray(this.data.templateConfigs)?this.data.templateConfigs:[];
+const templates=(Array.isArray(this.data.templateConfigs)?this.data.templateConfigs:[]).filter(row=>row.mode!=='objective');
 const displayPolicies=normalizedPolicies(this.data.policies).map((policy)=>({
 maxPercent:policy.maxPercent,
 templates:templates.map((template)=>({
@@ -43,7 +43,7 @@ templateName:template.templateName||template.templateId,
 selected:policy.templateIds.includes(template.templateId)
 }))
 }));
-this.setData({displayPolicies});
+this.setData({displayPolicies,hasSubjective:templates.length>0});
 },
 onActivityTotalInput(e){
 this.triggerEvent('update',{field:'activityTotal',value:String(e.detail.value||'').trim()});
@@ -70,7 +70,7 @@ const policyIndex=Number(e.currentTarget.dataset.policyIndex);
 const templateId=String(e.currentTarget.dataset.templateId||'');
 const policies=normalizedPolicies(this.data.policies);
 const policy=policies[policyIndex];
-if(!policy|| !templateId)return;
+if(!policy|| !templateId|| !(this.data.templateConfigs||[]).some(row=>row.templateId===templateId&&row.mode!=='objective'))return;
 const selected=new Set(policy.templateIds);
 if(selected.has(templateId))selected.delete(templateId);
 else selected.add(templateId);

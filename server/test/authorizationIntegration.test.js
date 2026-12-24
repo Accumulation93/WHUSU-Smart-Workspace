@@ -40,6 +40,9 @@ async function run() {
     const objectiveMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261224150000_scoring_objective_items.sql'), 'utf8');
     await admin.query(objectiveMigration);
     await admin.query(objectiveMigration);
+    const mixedMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261224225500_scoring_mixed_templates.sql'), 'utf8');
+    await admin.query(mixedMigration);
+    await admin.query(mixedMigration);
     const entryMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261224194400_scoring_rule_entries.sql'), 'utf8');
     await admin.query(entryMigration);
     await admin.query(entryMigration);
@@ -448,6 +451,10 @@ async function run() {
     app.use('/api', require('../src/modules/scoring/routes/activities'));
     app.use('/api', require('../src/modules/scoring/routes/objectiveScores'));
     app.use('/api', (req, res, next) => {
+      if (['/saveRateRule', '/batchSaveRateRules', '/listRateRules', '/deleteRateRule'].includes(req.path)) {
+        return require('../src/utils/orgContext').orgStorage.run(req.authContext.organizationId, () =>
+          require('../src/modules/scoring/routes/rules')(req, res, next));
+      }
       if (!['/getScoreResults', '/exportScoreResults'].includes(req.path)) return next();
       return require('../src/utils/orgContext').orgStorage.run(req.authContext.organizationId, () =>
         require('../src/modules/scoring/routes/results')(req, res, next));

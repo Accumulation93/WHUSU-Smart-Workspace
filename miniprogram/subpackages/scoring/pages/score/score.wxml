@@ -84,7 +84,6 @@
         <view class="template-rule-chip-row" wx:if="{{item.showTemplateHeader && item.templateUnknownRatioRules.length}}">
           <text class="template-rule-chip" wx:for="{{item.templateUnknownRatioRules}}" wx:for-item="rule" wx:key="scopeType">{{scoringExtension.unknownRatio.scopes[rule.scopeType]}} ≤ {{rule.maxPercent}}%</text>
         </view>
-        <view class="template-unknown-help" wx:if="{{item.showUnknownHelp}}">{{scoringExtension.unknownRatio.fill.scoreHelp}}</view>
         <view
           class="question-card {{!readOnly && !keyboardCollapsed && currentQuestionIndex === index ? 'question-card-current' : ''}} {{readOnly ? 'question-card-readonly' : ''}} ui-motion-card"
           id="question-{{index}}"
@@ -107,7 +106,7 @@
             <view class="score-rule-fact" wx:if="{{!item.isDiscrete}}"><view class="score-fact-label">{{localeCopy.stepValue}}</view><view class="score-fact-value">{{item.stepValue}}</view></view>
           </view>
           <view class="score-option-section" wx:if="{{item.isDiscrete}}">
-            <view class="score-option-heading">{{scoringExtension.scoreOptions.fill.label}} · {{scoringExtension.scoreOptions.fill.help}}</view>
+            <view class="score-option-heading">{{scoringExtension.scoreOptions.fill.label}}</view>
             <view class="score-option-grid">
               <view
                 class="score-option-choice {{!item.isUnknown && item.score === option ? 'score-option-choice-selected' : ''}} ui-motion-chip"

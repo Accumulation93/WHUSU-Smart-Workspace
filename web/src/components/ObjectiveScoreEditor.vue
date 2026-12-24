@@ -23,7 +23,6 @@
         <button v-if="importers.length || selectedByKind.length" type="button" class="btn btn-secondary" :disabled="busy" @click="picker = 'importer'">{{ ui.chooseImporter }}</button>
       </template>
     </section>
-    <p v-if="!category && !item" class="muted">{{ ui.firstRuleHint }}</p>
     <label class="field">
       <span class="field-label">{{ ui.itemName }}</span>
       <input v-model="name" class="field-input" :disabled="busy" :placeholder="ui.itemPlaceholder" />
@@ -32,7 +31,6 @@
       <span class="field-label">{{ ui.weight }}</span>
       <input v-model="weight" class="field-input" inputmode="decimal" :disabled="busy" />
     </label>
-    <p class="muted">{{ ui.weightHint }}</p>
     <section class="stack-tight">
       <label class="field">
         <span class="field-label">{{ ui.scope }}</span>
@@ -64,7 +62,7 @@
     <ObjectiveQuestions :questions="questions" />
     <div class="rule-actions">
       <button type="button" class="btn btn-primary" :disabled="busy" @click="submit">{{ admin.saveScorerCategory }}</button>
-      <button type="button" class="btn btn-secondary" :disabled="busy" @click="emit('cancel')">{{ item || category ? admin.createScorerCategory : ui.cancel }}</button>
+      <button type="button" class="btn btn-secondary" :disabled="busy" @click="emit('cancel')">{{ ui.cancel }}</button>
     </div>
   </div>
   <PersonnelPicker v-if="picker === 'importer'" :title="ui.chooseImporter"

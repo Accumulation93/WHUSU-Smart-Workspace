@@ -1,35 +1,27 @@
 <view class="ratio-policy-editor">
   <view class="list-title">{{scoringExtension.unknownRatio.policy.title}}</view>
-  <view class="field-hint ratio-policy-intro">{{scoringExtension.unknownRatio.policy.help}}</view>
   <view class="ratio-policy-section" wx:if="{{activityAllowed}}">
     <view class="field-label">{{scoringExtension.unknownRatio.policy.activityTotal.label}}</view>
     <view class="ratio-policy-activity-row">
       <input class="field-input ui-inline-control" type="digit" value="{{activityTotalPercent}}" bindinput="onActivityTotalInput" placeholder="{{scoringExtension.unknownRatio.policy.percentPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
       <button class="secondary-btn ratio-policy-save" disabled="{{activitySaving}}" bindtap="saveActivity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{scoringExtension.unknownRatio.policy.activityTotal.save}}</button>
     </view>
-    <view class="field-hint">{{scoringExtension.unknownRatio.policy.activityTotal.help}}</view>
   </view>
   <view class="ratio-policy-section">
     <view class="field-label">{{scoringExtension.unknownRatio.policy.scorerTotal.label}}</view>
     <input class="field-input ui-inline-control" type="digit" value="{{scorerTotalPercent}}" bindinput="onScorerTotalInput" placeholder="{{scoringExtension.unknownRatio.policy.percentPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
-    <view class="field-hint">{{scoringExtension.unknownRatio.policy.scorerTotal.help}}</view>
   </view>
-  <block wx:if="{{showClause}}">
-  <view class="ratio-policy-empty" wx:if="{{!templateConfigs.length}}">{{scoringExtension.unknownRatio.policy.noClauseTemplates}}</view>
-  <block wx:else>
+  <block wx:if="{{showClause && hasSubjective}}">
   <view class="ratio-policy-section">
     <view class="field-label">{{scoringExtension.unknownRatio.policy.clauseAll.label}}</view>
     <input class="field-input ui-inline-control" type="digit" value="{{clauseAllPercent}}" bindinput="onClauseAllInput" placeholder="{{scoringExtension.unknownRatio.policy.percentPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
-    <view class="field-hint">{{scoringExtension.unknownRatio.policy.clauseAll.help}}</view>
   </view>
   <view class="ratio-policy-heading">
     <view class="stack-tight">
       <view class="field-label">{{scoringExtension.unknownRatio.policy.partial.title}}</view>
-      <view class="field-hint">{{scoringExtension.unknownRatio.policy.partial.help}}</view>
     </view>
     <button class="secondary-btn ratio-policy-add" disabled="{{displayPolicies.length >= 20}}" bindtap="addPolicy" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{scoringExtension.unknownRatio.policy.partial.add}}</button>
   </view>
-  <view class="ratio-policy-empty" wx:if="{{!displayPolicies.length}}">{{scoringExtension.unknownRatio.policy.partial.empty}}</view>
   <view class="ratio-policy-card" wx:for="{{displayPolicies}}" wx:key="index">
     <view class="ratio-policy-card-head">
       <view class="field-label">{{scoringExtension.unknownRatio.fill.limit}}</view>
@@ -37,13 +29,11 @@
     </view>
     <input class="field-input ui-inline-control" type="digit" data-index="{{index}}" value="{{item.maxPercent}}" bindinput="onPolicyPercentInput" placeholder="{{scoringExtension.unknownRatio.policy.percentPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
     <view class="field-label ratio-policy-template-label">{{scoringExtension.unknownRatio.policy.partial.templateSelection}}</view>
-    <view class="field-hint">{{scoringExtension.unknownRatio.policy.partial.templateHelp}}</view>
     <view class="ratio-policy-template-grid">
       <view class="ratio-policy-template-card {{template.selected ? 'ratio-policy-template-card-selected' : ''}}" wx:for="{{item.templates}}" wx:for-item="template" wx:key="templateId" data-policy-index="{{index}}" data-template-id="{{template.templateId}}" catchtap="toggleTemplate" aria-role="checkbox" aria-checked="{{template.selected}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160">
         <text>{{template.templateName}}</text>
       </view>
     </view>
   </view>
-  </block>
   </block>
 </view>

@@ -32,6 +32,7 @@ function emptyRuleForm() {
     clauseUnknownRatioSubsetPolicies: [],
     clauseTemplateId: '',
     clauseTemplateName: '',
+    clauseTemplateMode: 'subjective',
     clauseTemplateWeight: '1',
     clauseTemplateOrder: '',
     clauseCalculationMethod: 'weighted_average',
@@ -47,14 +48,16 @@ function emptyRuleForm() {
 }
 
 function createTemplateConfig(config = {}) {
+  const objective = config.mode === 'objective';
   return {
     templateId: config.templateId || '',
     templateName: config.templateName || '',
     weight: config.weight == null ? '1' : String(config.weight),
     sortOrder: config.sortOrder == null ? '' : String(config.sortOrder),
-    calculationMethod: config.calculationMethod || 'weighted_average',
-    trimHighCount: Number(config.trimHighCount || 0),
-    trimLowCount: Number(config.trimLowCount || 0)
+    mode: objective ? 'objective' : 'subjective',
+    calculationMethod: objective ? 'weighted_average' : config.calculationMethod || 'weighted_average',
+    trimHighCount: objective ? 0 : Number(config.trimHighCount || 0),
+    trimLowCount: objective ? 0 : Number(config.trimLowCount || 0)
   };
 }
 
@@ -102,8 +105,10 @@ function getScopeLabel(value) {
 
 function normalizeTemplateConfigsForSave(templateConfigs = []) {
   return refreshTemplateConfigSortOrder((templateConfigs || [])
+    .map(createTemplateConfig)
     .map((item) => ({
       templateId: String(item.templateId || '').trim(),
+      mode: item.mode,
       templateName: String(item.templateName || '').trim(),
       weight: String(item.weight == null ? '1' : item.weight).trim(),
       sortOrder: String(item.sortOrder || '').trim(),
@@ -138,15 +143,16 @@ function buildPendingTemplateConfigForSave(form = {}) {
 
   return {
     status: 'ready',
-    config: {
+    config: createTemplateConfig({
       templateId,
+      mode: form.clauseTemplateMode,
       templateName: String(form.clauseTemplateName || '').trim(),
       weight: String(weight),
       sortOrder: String(sortOrderValue),
       calculationMethod: form.clauseCalculationMethod || 'weighted_average',
       trimHighCount: Number(form.clauseTrimHighCount || 0),
       trimLowCount: Number(form.clauseTrimLowCount || 0)
-    }
+    })
   };
 }
 
@@ -234,9 +240,10 @@ function buildRuleClausesForSave(form = {}) {
     unknownRatioPolicies: [],
     templateConfigs: mergedConfigResult.templateConfigs
   };
-  const allTemplateIds = nextClause.templateConfigs.map(config => config.templateId).sort();
+  const objectiveIds = new Set(nextClause.templateConfigs.filter(item => item.mode === 'objective').map(item => item.templateId));
+  const allTemplateIds = nextClause.templateConfigs.filter(item => item.mode === 'subjective').map(config => config.templateId).sort();
   const allPercentText = String(form.clauseUnknownRatioMaxPercent == null ? '' : form.clauseUnknownRatioMaxPercent).trim();
-  if (allPercentText) {
+  if (allPercentText && allTemplateIds.length) {
     const allPercent = Number(allPercentText);
     if (!/^\d+(\.\d{1,2})?$/.test(allPercentText)
       || !Number.isFinite(allPercent) || allPercent < 0 || allPercent > 100) {
@@ -251,7 +258,9 @@ function buildRuleClausesForSave(form = {}) {
   const seenPolicyKeys = new Set(nextClause.unknownRatioPolicies.map(policy => policy.scopeType + '::' + policy.templateIds.slice().sort().join('|')));
   for (const sourcePolicy of Array.isArray(form.clauseUnknownRatioSubsetPolicies) ? form.clauseUnknownRatioSubsetPolicies : []) {
     const percentText = String(sourcePolicy.maxPercent == null ? '' : sourcePolicy.maxPercent).trim();
-    const selectedIds = [...new Set(Array.isArray(sourcePolicy.templateIds) ? sourcePolicy.templateIds : [])].sort();
+    const sourceIds = Array.isArray(sourcePolicy.templateIds) ? sourcePolicy.templateIds : [];
+    const selectedIds = [...new Set(sourceIds.filter(id => !objectiveIds.has(id)))].sort();
+    if (!allTemplateIds.length || (sourceIds.length && !selectedIds.length)) continue;
     if (!percentText && !selectedIds.length) continue;
     const percent = Number(percentText);
     if (!percentText || !/^\d+(\.\d{1,2})?$/.test(percentText)

@@ -93,12 +93,10 @@ Component({
     initialActivityId: String,
     personal: Boolean,
     combined: Boolean,
-    existingCategory: Boolean,
-    saveCategoryLabel: String,
-    subjectBusy: Boolean
+    saveCategoryLabel: String
   },
   data: {
-    copy, modes: [copy.subjectiveTitle, copy.categoryTitle], scopes: [copy.allTargets, copy.selectedTargets], objectSearch, noMatchingObjects, busy: false, failed: false,
+    copy, scopes: [copy.allTargets, copy.selectedTargets], objectSearch, noMatchingObjects, busy: false, failed: false,
     activities: [], activity: null, groups: [], ...closeState()
   },
 
@@ -114,7 +112,7 @@ Component({
       if (value) return this.reload(value);
     },
     'picker,busy,editing,selectedItem': function(picker, busy, editing, selectedItem) {
-      this.triggerEvent('statechange', { visible: Boolean(picker), busy: Boolean(busy), editing: !!(editing || selectedItem) });
+      this.triggerEvent('statechange', { visible: Boolean(picker), busy: Boolean(busy && !this._readingDirectory), editing: !!(editing || selectedItem) });
     }
   },
 
@@ -157,14 +155,6 @@ Component({
   },
 
   methods: {
-    selectMode(event) {
-      const { draft, busy, subjectBusy, selectedItem, existingCategory } = this.data;
-      if (busy || subjectBusy || selectedItem || (draft && (draft.itemId || draft.categoryItemId)) || existingCategory) return;
-      const editing = Number(event.detail.value) === 1;
-      if (editing && !draft) return this.openEditor({ currentTarget: { dataset: {} } });
-      this.setData({ editing });
-    },
-
     selectScope(event) {
       if (!this.data.busy) this.setData({ 'draft.scope': Number(event.detail.value) === 1 ? 'selected' : 'all' });
     },
@@ -176,7 +166,17 @@ Component({
     },
 
     publishCategories(activityId, groups, ready) {
-      if (this.data.combined) this.triggerEvent('categories', { activityId, groups, ready });
+      if (!this.data.combined) return;
+      const assignments = {};
+      if (ready && activityId) {
+        for (const item of this._items) {
+          if (item.activityId !== activityId || !item.ruleId || !item.canImport) continue;
+          const key = 'rule:' + item.ruleId;
+          if (!assignments[key]) assignments[key] = [];
+          assignments[key].push({ id: item.id, name: item.templateName || item.name, locked: item.locked });
+        }
+      }
+      this.triggerEvent('categories', { activityId, groups, ready, assignments });
     },
 
     notify(message) {
@@ -184,17 +184,21 @@ Component({
       else alert(message);
     },
 
-    async run(fallback, action) {
+    async run(fallback, action, directoryOnly = false) {
       if (this.data.busy) return;
       const token = orgSession.beginRequest(this, 'objective');
       const current = () => orgSession.isRequestCurrent(this, token);
+      this._readingDirectory = directoryOnly;
       this.setData({ busy: true });
       try {
         await action(current);
       } catch (error) {
         if (current() && !(error && error.silent)) this.notify(reasonText(error && error.data, fallback, this.data.manual && this.data.selectedItem));
       } finally {
-        if (current()) this.setData({ busy: false });
+        if (current()) {
+          this._readingDirectory = false;
+          this.setData({ busy: false });
+        }
       }
     },
 
@@ -240,7 +244,7 @@ Component({
     itemsFor(activity) {
       const directory = new Map();
       for (const item of this._items) {
-        if (!activity || item.activityId !== activity.id) continue;
+        if (!activity || item.activityId !== activity.id || (this.data.combined && item.ruleId)) continue;
         const key = item.categoryId ? 'category:' + item.categoryId : 'legacy:' + item.id;
         if (!directory.has(key)) directory.set(key, {
           key, id: item.id, name: item.categoryName || item.name,
@@ -267,6 +271,7 @@ Component({
     reload(initial) {
       const id = typeof initial === 'string' ? initial : this.data.combined ? this.data.initialActivityId : (this.data.activity || {}).id;
       if (this.data.combined && !id) return;
+      if (this.data.busy) return;
       this.publishCategories(id, [], false);
       return this.run(copy.loadFailed, async current => {
         try {
@@ -275,7 +280,7 @@ Component({
           if (current()) this.setData({ failed: true, activities: [], activity: null, groups: [], ...closeState() });
           throw error;
         }
-      });
+      }, true);
     },
 
     changeActivity(event) {
@@ -330,7 +335,7 @@ Component({
       const source = (id || parent) && this._items.find(row => row.id === (id || parent));
       const item = id ? source : null;
       const activity = this.data.activity;
-      if (!activity || !activity.canManage || ((id || parent) && (!source || !source.canManage ||
+      if (!source || source.ruleId || !activity || !activity.canManage || ((id || parent) && (!source || !source.canManage ||
         source.activityId !== activity.id || (parent && !source.categoryId)))) return this.notify(copy.forbidden);
       if (activity.locked || (source && source.locked)) return this.notify(copy.locked);
       return this.run(copy.loadFailed, async current => {
@@ -468,7 +473,7 @@ Component({
 
     remove(event) {
       const item = this._items.find(row => row.id === event.currentTarget.dataset.id);
-      if (!item || !this.data.activity || item.activityId !== this.data.activity.id || !item.canManage || item.canDelete === false) return this.notify(copy.forbidden);
+      if (!item || item.ruleId || !this.data.activity || item.activityId !== this.data.activity.id || !item.canManage || item.canDelete === false) return this.notify(copy.forbidden);
       if (item.locked) return this.notify(copy.locked);
       return this.run(copy.deleteFailed, async current => {
         const last = item.categoryId && !this._items.some(rule => rule.activityId === item.activityId

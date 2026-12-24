@@ -53,6 +53,7 @@ const REQUIRED_COLUMNS = [
   ,['score_objective_items', 'scope_type']
   ,['score_objective_items', 'target_ids']
   ,['score_objective_items', 'entry_config']
+  ,['score_objective_items', 'rule_id']
   ,['score_objective_items', 'revision']
   ,['score_objective_values', 'activity_id']
   ,['score_objective_values', 'org_id']
@@ -180,6 +181,7 @@ const REQUIRED_INDEXES = [
   ['score_unknown_ratio_policies', 'idx_surp_org'],
   ['score_objective_items', 'uk_objective_name'],
   ['score_objective_items', 'uk_objective_scope'],
+  ['score_objective_items', 'idx_objective_rule'],
   ['score_objective_values', 'PRIMARY'],
   ['score_activity_unknown_ratio_policies', 'uk_saurp_activity_scope'],
   ['score_activity_unknown_ratio_policies', 'uk_saurp_activity_key'],

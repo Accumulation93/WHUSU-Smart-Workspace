@@ -10,6 +10,7 @@ const scoringTargets = require('./scoringTargets');
 const extension = require('./activityExtension');
 
 const rules = require('./objectiveRule');
+const mixed = require('./mixedTemplates');
 const { reject } = rules;
 
 function identifier(value) {
@@ -91,7 +92,7 @@ async function list(reference, input) {
         ORDER BY a.is_current DESC,a.created_at DESC,a.id`, [orgId, activityId, activityId]);
     const [items] = await connection.query(
       `SELECT * FROM score_objective_items WHERE org_id=? AND (?='' OR activity_id=?)
-        AND (?=1 OR (importer_kind=? AND importer_id=?) OR JSON_CONTAINS(entry_config,?, '$.importers'))
+        AND (rule_id IS NOT NULL OR ?=1 OR (importer_kind=? AND importer_id=?) OR JSON_CONTAINS(entry_config,?, '$.importers'))
         ORDER BY created_at,id`,
       [orgId, activityId, activityId, canManage ? 1 : 0, actor.adminGrantId ? 'admin' : 'assignment',
         actor.adminGrantId || actor.assignment?.id || '', JSON.stringify({
@@ -103,43 +104,57 @@ async function list(reference, input) {
       if (!byActivity.has(item.activity_id)) byActivity.set(item.activity_id, []);
       byActivity.get(item.activity_id).push(item);
     }
-    const linked = await rules.linked(connection, orgId, items.map(row => rules.config(row).templateId));
+    const visibleItems = [];
     let people;
     const recorded = new Map();
     if (items.length) {
       people = await directory(connection, orgId, actor);
+      for (const activity of activities) {
+        const group = (byActivity.get(activity.id) || []).filter(item => item.rule_id
+          ? mixed.resolve(item, activity, people.members, [], actor).assigned
+          : canManage || assigned(actor, activity, item));
+        byActivity.set(activity.id, group);
+        visibleItems.push(...group);
+      }
+    }
+    const linked = await rules.linked(connection, orgId, visibleItems.map(row => rules.config(row).templateId));
+    if (visibleItems.length) {
       const [values] = await connection.query(
         'SELECT item_id,target_id FROM score_objective_values WHERE org_id=? AND item_id IN (?)',
-        [orgId, items.map(item => item.id)]);
+        [orgId, visibleItems.map(item => item.id)]);
       for (const value of values) {
         if (!recorded.has(value.item_id)) recorded.set(value.item_id, new Set());
         recorded.get(value.item_id).add(value.target_id);
       }
     }
     for (const activity of activities) {
-      const group = (byActivity.get(activity.id) || []).filter(item => canManage || assigned(actor, activity, item));
+      const group = byActivity.get(activity.id) || [];
       if (!canManage && !group.length) continue;
       const locked = Boolean(activity.locked);
       result.activities.push({ id: activity.id, name: activity.name, isCurrent: Boolean(activity.is_current),
         targetKind: activity.target_kind === 'object' ? 'object' : 'assignment', canManage, locked });
       if (!group.length) continue;
-      const available = new Set((await targets(connection, orgId, activity, people.members)).map(row => row.id));
+      const candidates = await targets(connection, orgId, activity, people.members);
+      const available = new Set(candidates.map(row => row.id));
       const importers = eligible(activity, people.members);
       for (const item of group) {
-        const targetIds = [...applicableIds(item, available)];
+        const targetIds = item.rule_id ? [...mixed.resolve(item, activity, people.members, candidates, actor).ids]
+          : [...applicableIds(item, available)];
         const config = rules.config(item);
         const source = linked.get(config.templateId);
-        const assignees = rules.people(item).map(row => {
+        const assignees = item.rule_id ? [] : rules.people(item).map(row => {
           const subject = (row.kind === 'admin' ? people.admins : importers).find(record => record.id === row.id);
           return { ...row, label: subject?.label || subject?.name || '' };
         });
-        result.items.push({ id: item.id, activityId: activity.id, name: item.name, weight: Number(item.weight),
-          categoryId: config.categoryId || '', categoryName: config.categoryName || item.name, importers: assignees,
+        result.items.push({ id: item.id, activityId: activity.id,
+          ...(item.rule_id ? { ruleId: item.rule_id, clauseId: config.clauseId } : {}),
+          name: item.rule_id ? source.name : item.name, weight: Number(item.weight),
+          categoryId: item.rule_id || config.categoryId || '', categoryName: config.categoryName || item.name, importers: assignees,
           templateId: source?.id || '', templateName: source?.name || '', templateSignature: source?.signature || '',
-          questions: source?.questions || [], recordedCount: recorded.get(item.id)?.size || 0,
+          questions: source?.questions || [], recordedCount: item.rule_id ? targetIds.filter(id => recorded.get(item.id)?.has(id)).length : recorded.get(item.id)?.size || 0,
           importerLabel: assignees[0]?.label || '', importerId: item.importer_id,
-          importerKind: item.importer_kind, revision: item.revision, canImport: assigned(actor, activity, item),
-          canManage, canDelete, locked, scope: item.scope_type, targetIds, targetCount: targetIds.length,
+          importerKind: item.importer_kind, revision: item.revision, canImport: Boolean(item.rule_id) || assigned(actor, activity, item),
+          canManage: !item.rule_id && canManage, canDelete: !item.rule_id && canDelete, locked, scope: item.scope_type, targetIds, targetCount: targetIds.length,
           importedCount: targetIds.filter(id => recorded.get(item.id)?.has(id)).length });
       }
     }
@@ -162,8 +177,19 @@ async function context(connection, reference, input, action) {
     'SELECT * FROM score_objective_items WHERE org_id=? AND activity_id=? AND id=?' + lock, [orgId, activityId, itemId]) : [[]];
   const item = items[0];
   if (itemId && (!item || item.id !== itemId)) reject('unavailable');
-  const canImport = assigned(actor, activity, item);
-  if (action === 'options' ? !canManage && !canImport
+  // 派生任务只允许指定评分人在其工作角色下录入，不能从旧的独立规则接口修改、删除或越权读取。
+  if (item?.rule_id) {
+    if (action === 'save' || action === 'remove') reject('forbidden');
+    const members = await participants.listParticipants(orgId, 'assignment', connection);
+    const candidates = await targets(connection, orgId, activity, members);
+    const scope = mixed.resolve(item, activity, members, candidates, actor);
+    if (!scope.assigned) reject('forbidden');
+    access.canManage = false;
+    access.allowedTargets = scope.ids;
+    access.candidates = candidates;
+  }
+  const canImport = item?.rule_id ? true : assigned(actor, activity, item);
+  if (action === 'options' ? !access.canManage && !canImport
     : action === 'save' ? !canManage
       : action === 'remove' ? !canDelete || !item : !canImport) reject('forbidden');
   if (action !== 'options') {
@@ -188,10 +214,10 @@ async function options(reference, input) {
   return pool.withTransaction(async connection => {
     const ctx = await context(connection, reference, input, 'options');
     const { orgId, activity, actor, item, canManage } = ctx;
-    const { members, admins } = await directory(connection, orgId, actor);
-    const candidates = await targets(connection, orgId, activity, members);
+    const { members, admins } = ctx.candidates ? {} : await directory(connection, orgId, actor);
+    const candidates = ctx.candidates || await targets(connection, orgId, activity, members);
     const ids = new Set(candidates.map(row => row.id));
-    const allowed = canManage ? ids : applicableIds(item, ids);
+    const allowed = ctx.allowedTargets || (canManage ? ids : applicableIds(item, ids));
     const values = await scores(connection, ctx);
     const excludedScoreCount = canManage ? [...values.keys()].filter(id => !ids.has(id)).length : 0;
     return { revision: item?.revision || 0, excludedScoreCount, targets: candidates.filter(row => allowed.has(row.id)).map(row => ({ ...row, score: values.get(row.id)?.score ?? null, answers: values.get(row.id)?.answers ?? null })),
@@ -261,9 +287,9 @@ async function importScores(reference, input) {
     const ctx = await context(connection, reference, input, 'import');
     const { orgId, activity, activityId, itemId, item, actor } = ctx;
     if (!Array.isArray(input.rows) || !input.rows.length || typeof input.confirm !== 'boolean') reject('invalidTable');
-    const members = activity.target_kind === 'object' ? [] : await participants.listParticipants(orgId, 'assignment', connection);
-    const candidates = await targets(connection, orgId, activity, members);
-    const applicable = applicableIds(item, new Set(candidates.map(row => row.id)));
+    const members = (ctx.candidates || activity.target_kind === 'object') ? [] : await participants.listParticipants(orgId, 'assignment', connection);
+    const candidates = ctx.candidates || await targets(connection, orgId, activity, members);
+    const applicable = ctx.allowedTargets || applicableIds(item, new Set(candidates.map(row => row.id)));
     const templateId = rules.config(item).templateId;
     const source = (await rules.linked(connection, orgId, [templateId], true)).get(templateId);
     const existing = await scores(connection, ctx);

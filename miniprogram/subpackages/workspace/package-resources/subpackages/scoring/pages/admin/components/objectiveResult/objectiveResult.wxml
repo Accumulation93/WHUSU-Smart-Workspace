@@ -11,5 +11,4 @@
       <view class="objective-chip objective-contribution" wx:if="{{item.score != null}}">{{copy.weightedScore}} {{item.contributionScore}}</view>
     </view>
   </view>
-  <view class="field-hint">{{copy.resultHint}}</view>
 </view>

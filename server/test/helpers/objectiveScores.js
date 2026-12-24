@@ -291,7 +291,63 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     const last = { itemId: empty[1].id, revision: empty[1].revision };
     await refused(remove, { ...last, confirmLast: false }, 'changed');
     await success(remove, { ...last, confirmLast: true });
+    await verifyMixedTemplates(choice, questionSet);
     await success('deleteScoreTemplate', { id: choice.id });
+  }
+
+  async function verifyMixedTemplates(choice, questions) {
+    const subject = await success('saveScoreTemplate', { name: 'mixed-subjective', questions });
+    const configs = [
+      { templateId: subject.id, weight: 1, sortOrder: 1, mode: 'subjective', calculationMethod: 'weighted_average' },
+      { templateId: choice.id, weight: 0.5, sortOrder: 2, mode: 'objective', calculationMethod: 'weighted_average' }
+    ];
+    const form = { activityId, scorerSelection: 'assignments', scorerAssignmentIds: [first, second],
+      allowSelfAssessment: true, clauses: [{ scopeType: 'all_people', requireAllComplete: false, templateConfigs: configs }] };
+    const saved = await success('saveRateRule', form);
+    form.id = saved.id;
+    const read = async () => (await success('listRateRules', {})).rules.find(rule => rule.id === saved.id);
+    assert.deepEqual((await read()).clauses[0].templateConfigs.map(c => c.mode), ['subjective', 'objective']);
+    const [rows] = await admin.query(`SELECT c.template_id FROM clause_template_configs c
+      JOIN rate_rule_clauses r ON c.clause_id=r.id AND c.org_id=r.org_id WHERE r.rule_id=? AND r.org_id=?`, [saved.id, orgId]);
+    assert.deepEqual(rows.map(row => row.template_id), [subject.id]);
+    const task = async () => (await success('listObjectiveScoreItems', {})).items.find(item => item.ruleId === saved.id);
+    await asRole(first);
+    const item = await task();
+    assert(item && item.canImport && !item.canManage);
+    const entry = { itemId: item.id, revision: item.revision, confirm: true };
+    await refused(save, entry, 'forbidden');
+    await refused(remove, entry, 'forbidden');
+    const value = (targetId, amount) => ({ targetId, answers: [amount, 8] });
+    await refused(upload, { ...entry, rows: [value(first, 5), value('foreign', 5)] }, 'outOfScope');
+    assert((await success(load, entry)).targets.every(t => t.score === null));
+    await success(upload, { ...entry, rows: [value(first, 8), value(second, 16)] });
+    await asRole(second);
+    const shared = await task();
+    assert.equal(shared.id, item.id);
+    assert.equal((await success(upload, { ...entry, revision: shared.revision, rows: [value(first, 18)] })).overwrittenCount, 1);
+    const targets = (await success(load, entry)).targets;
+    assert.equal(targets.find(t => t.id === first).score, 22);
+    assert.equal(targets.find(t => t.id === second).score, 20);
+    await asRole('grant');
+    configs[1].weight = 2;
+    await success('saveRateRule', form);
+    const plan = await require('../../src/modules/scoring/models/objectiveScorePlan').load(admin, orgId, activityId);
+    assert.equal(plan[0].id, item.id);
+    assert.equal(plan[0].scores.get(first) * plan[0].weight, 44);
+    assert(plan[0].targetIds.has(first));
+    await refused('deleteRateRule', { id: saved.id });
+    configs[1].mode = 'unknown';
+    await refused('saveRateRule', form);
+    configs[1].mode = 'subjective';
+    const result = await request('saveRateRule', form);
+    assert.equal(result.status, 'rescore_required');
+    assert.equal(result.impact.objectiveCount, 2);
+    assert.equal((await read()).clauses[0].templateConfigs[1].mode, 'objective');
+    await success('saveRateRule', { ...form, confirmRescore: true, rescoreToken: result.impact.rescoreToken });
+    assert.equal((await read()).clauses[0].templateConfigs[1].mode, 'subjective');
+    assert.equal((await require('../../src/modules/scoring/models/objectiveScorePlan').load(admin, orgId, activityId)).length, 0);
+    await success('deleteRateRule', { id: saved.id });
+    await success('deleteScoreTemplate', { id: subject.id });
   }
 
   // 非人员对象独立计算，全部对象范围不能把同组织的有效岗位当成活动对象。

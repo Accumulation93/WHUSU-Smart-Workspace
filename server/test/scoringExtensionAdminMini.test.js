@@ -74,3 +74,36 @@ test('object rule summary uses approved count copy and person labels remain sepa
  const h=harness('ruleBehavior');h.page.setRuleListState([{id:'r',clauses:[{scopeType:'all_objects',templateConfigs:[config]}]}],[]);assert.equal(h.page.data.ruleList[0].objectRuleCountText,require('../../shared/locales/zh-CN/scoringExtension').objectScopeRuleCount.replace('{count}',1));
  const template=fs.readFileSync(path.resolve(__dirname,'../../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'),'utf8');assert.ok(template.includes("currentActivityTargetKind === 'object' ? scoringExtension.objectScopeTitle : localeCopy.copy_ec62916da5"));assert.ok(template.includes("currentActivityTargetKind === 'object' ? ruleCommon.actions.cancel : localeCopy.copy_6dd2900f2a"));assert.equal(template.includes('scoringExtension.objectScopeRuleCount.replace'),false);
 });
+
+test('template modes survive editing, inline save, clause save, batch apply and reload',async()=>{
+ const h=harness('ruleBehavior');
+ const page=h.page;
+ Object.assign(page.data.ruleForm,{scorerSelection:'assignments',scorerAssignmentIds:['assignment'],clauseScope:'all_objects',
+   clauseTemplateConfigs:[config],clauseUnknownRatioMaxPercent:'25'});
+ page.openTemplateConfigEditor();
+ assert.equal(page.data.ruleForm.clauseTemplateMode,'subjective');
+ Object.assign(page.data.ruleForm,{clauseTemplateId:'other',clauseTemplateName:'Second',clauseTemplateWeight:'0.4',
+   clauseCalculationMethod:'trim_extremes',clauseTrimHighCount:'1'});
+ page.onTemplateModeChange({currentTarget:{dataset:{mode:'objective'}}});
+ const direct=utils.buildRuleClausesForSave(page.data.ruleForm);
+ assert.deepEqual(direct.clauses[0].templateConfigs.map(row=>row.mode),['subjective','objective']);
+ assert.deepEqual(direct.clauses[0].unknownRatioPolicies[0].templateIds,['t']);
+ page.saveClauseTemplateConfigInline();
+ assert.equal(page.data.ruleForm.clauseTemplateMode,'subjective');
+ assert.equal(page.data.ruleForm.clauseTemplateConfigs[1].trimHighCount,0);
+ await page.addRuleClause();
+ const batch=utils.buildRuleClausesForBatchApply(page.data.ruleForm);
+ assert.equal(batch.clauses[0].templateConfigs[1].mode,'objective');
+ await page.saveRuleCategory();
+ assert.equal(h.writes[0].name,'saveRateRule');
+ const saved=h.writes[0].body.clauses[0];
+ assert.deepEqual(saved.templateConfigs.map(row=>row.mode),['subjective','objective']);
+ assert.equal(saved.templateConfigs[1].weight,'0.4');
+ assert.deepEqual(saved.unknownRatioPolicies[0].templateIds,['t']);
+ const loaded=utils.normalizeClauseForEdit(h.reads[0].clauses[0]);
+ page.data.ruleForm.clauseTemplateConfigs=loaded.templateConfigs;
+ page.editClauseTemplateConfig({currentTarget:{dataset:{index:1}}});
+ assert.equal(page.data.ruleForm.clauseTemplateMode,'objective');
+ page.cancelClauseTemplateConfigInline();
+ assert.equal(page.data.ruleForm.clauseTemplateMode,'subjective');
+});

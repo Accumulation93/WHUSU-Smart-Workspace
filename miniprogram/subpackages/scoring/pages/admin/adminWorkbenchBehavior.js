@@ -116,6 +116,7 @@ module.exports = Behavior({
     subjectiveAvailable: false,
     objectiveEditing: false,
     objectiveCategories: [],
+    objectiveByRule: {},
     objectiveReady: false,
     rulesLoadedFor: '',
     objectiveCopy: require('../../../../locales/zh-CN/objectiveScoring'),
@@ -595,7 +596,7 @@ module.exports = Behavior({
         templateForm: emptyTemplateForm(),
         ruleList: [],
         ruleListView: [],
-        objectiveEditing: false, objectiveCategories: [], objectiveReady: false, rulesLoadedFor: '',
+        objectiveEditing: false, objectiveCategories: [], objectiveByRule: {}, objectiveReady: false, rulesLoadedFor: '',
         selectedRuleIds: [],
         selectedRuleIdMap: {},
         ruleFilters: emptyRuleFilters(),
@@ -758,6 +759,7 @@ module.exports = Behavior({
   },
 
   workbenchHide() {
+    this._tabRun = (this._tabRun || 0) + 1;
     this._identityPendingPayload = null;
     this._pageVisible = false;
     this._pageVisibilityGeneration = (this._pageVisibilityGeneration || 0) + 1;
@@ -770,6 +772,11 @@ module.exports = Behavior({
     // 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
     this.setData({ user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
       objectivePending: this.data.activeTab === 'rules' && this.data.hasPermission,
+      ...(this.data.scoringWorkspace ? {
+        activitySourceLoading: false, 'loadingMap.activities': false, 'loadingMap.rules': false,
+        'loadingMap.departments': false, 'loadingMap.identities': false, 'loadingMap.workGroups': false,
+        'loadingMap.templates': false, 'loadingMap.results': false, 'loadingMap.publications': false
+      } : {}),
       identityPreview: null, identityVisibleList: [], identityNatureOptions: [], identityActionNotice: '',
       authBatchOutcome: null, authActionLoadingKey: '',
       auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '', 'loadingMap.auditTemplateDirectory': false,
@@ -873,9 +880,9 @@ module.exports = Behavior({
   },
 
   onObjectiveCategories(event) {
-    const { activityId, groups, ready } = event.detail;
+    const { activityId, groups, ready, assignments } = event.detail;
     if (activityId !== this.data.currentActivityId || this.data.activeTab !== 'rules') return;
-    this.setData({ objectiveCategories: groups, objectiveReady: Boolean(ready) });
+    this.setData({ objectiveCategories: groups, objectiveByRule: assignments || {}, objectiveReady: Boolean(ready) });
   },
 
   async objectiveRuleAction(event) {
@@ -1347,8 +1354,16 @@ module.exports = Behavior({
     navigateToTrustedRoute('/subpackages/org/pages/assignmentNatures/assignmentNatures');
   },
 
+  // 目录、规则及结果读取不持有导航锁。其余操作默认保护，避免切走时中断保存。
+  scoringOperationPending() {
+    const reads = ['activities', 'templates', 'departments', 'identities', 'workGroups', 'rules', 'results', 'publications'];
+    const flags = this.data.loadingMap || {};
+    return Object.keys(flags).some(key => flags[key] && !reads.includes(key));
+  },
+
   switchTab(e) {
-    if (this.data.objectiveBusy || this.data.directoryBusy || this.data.activitySourceLoading || Object.values(this.data.loadingMap || {}).some(Boolean)) return;
+    if (this.data.objectiveBusy || this.data.directoryBusy) return;
+    if (this.data.scoringWorkspace ? this.scoringOperationPending() : Object.values(this.data.loadingMap || {}).some(Boolean)) return;
     const { tab } = e.currentTarget.dataset;
     if (TAB_LIST.indexOf(tab) === -1) {
       return;
@@ -1356,13 +1371,15 @@ module.exports = Behavior({
     if (this._visibleTabs && this._visibleTabs.indexOf(tab) === -1) {
       return;
     }
+    if (this.data.scoringWorkspace && this.data.activeTab === tab) return;
+    const run = this._tabRun = (this._tabRun || 0) + 1;
     this.setData(tab === 'rules' && this.data.activeTab !== tab
       ? { activeTab: tab, objectiveEditing: false, objectiveReady: false, objectiveCategories: [] }
       : { activeTab: tab });
     if (tab === 'activities' || tab === 'templates') this.loadActivityList();
     if (tab === 'results') {
       this.loadActivityList().then(() => {
-        if(this.data.activeTab!=='results')return;
+        if (run !== this._tabRun || this.data.activeTab !== 'results') return;
         if(this.data.currentActivityId)this.loadScoreResults({ reuseExisting: true });else this.clearScoreResultsState();
       });
     }
@@ -1394,7 +1411,9 @@ module.exports = Behavior({
       this.loadIdentityList();
     }
     if (tab === 'rules' && this.data.subjectiveAvailable) {
-      this.loadActivityList().then(()=>{if(this.data.activeTab==='rules')this.loadRuleList();});
+      this.loadActivityList().then(() => {
+        if (run === this._tabRun && this.data.activeTab === 'rules') this.loadRuleList();
+      });
       if (!this.data.departmentList.length) {
         this.loadDepartmentList();
       }

@@ -14,7 +14,6 @@
     <block wx:else>
       <view class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationDisplayLabel}}</view><view class="publication-detail-value">{{clause.displayMode === 'grade' ? localeCopy.copy_23eefbcaad : localeCopy.copy_8a8b68c027}}</view></view>
       <block wx:if="{{clause.displayMode === 'grade'}}"><view wx:for="{{clause.gradeBands}}" wx:for-item="band" wx:key="id" class="publication-detail-row"><view class="publication-detail-label">{{band.gradeName}}</view><view class="publication-detail-value">{{band.minScore}}–{{band.maxScore}}</view></view></block>
-      <view wx:if="{{clause.scopeType === 'same_work_group_all' || clause.scopeType === 'same_work_group_identity' || clause.scopeType === 'same_department_all' || clause.scopeType === 'same_department_identity'}}" class="publication-detail-row"><view class="publication-detail-label">{{localeCopy.publicationReferenceLabel}}</view><view class="publication-detail-value"><view>{{localeCopy.resultScopeReferenceHelp}}</view><view wx:if="{{clause.scopeType === 'same_work_group_all' || clause.scopeType === 'same_work_group_identity'}}" class="publication-guidance-followup">{{localeCopy.sameWorkGroupScopeHelp}}</view></view></view>
     </block>
   </view>
 </view>

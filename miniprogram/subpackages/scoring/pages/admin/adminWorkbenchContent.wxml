@@ -275,7 +275,7 @@
       <view id="scoring-rule-editor" class="rule-panel">
         <view class="rule-panel-head rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>
         <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities || objectiveBusy || objectiveEditing}}" bindchange="selectManagedActivity" />
-        <objective-panel id="objective-panel" combined="{{true}}" existing-category="{{!!ruleForm.id}}" subject-busy="{{loadingMap.saveRule || loadingMap.batchSaveRules || loadingMap.rules || loadingMap.activities}}" save-category-label="{{localeCopy.saveScorerCategory}}" initial-activity-id="{{currentActivityId}}" bindcategories="onObjectiveCategories" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
+        <objective-panel id="objective-panel" combined="{{true}}" save-category-label="{{localeCopy.saveScorerCategory}}" initial-activity-id="{{currentActivityId}}" bindcategories="onObjectiveCategories" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
         <block wx:if="{{!objectiveEditing && (authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules']))}}">
         <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : scoringExtension.scorerByConditions}}</view></picker></view>
         <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field"><readonly-person-table people="{{ruleScorerPeople}}" /><button class="secondary-btn ui-motion-button" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button></view>
@@ -296,13 +296,10 @@
         </view>
         <view wx:if="{{!authorizationEnforced || actionCapabilities['scoring.rules.create']}}" class="scoring-guidance">{{localeCopy.generateScorerCategoriesHelp}}</view>
         <view wx:if="{{currentActivityTargetKind !== 'object'}}" class="rule-switch-row">
-          <view>
-            <view class="field-label">{{localeCopy.copy_b2c24eb575}}</view>
-            <view class="rule-panel-subtitle">{{localeCopy.copy_47cdc1cd32}}</view>
-          </view>
+          <view class="field-label">{{localeCopy.copy_b2c24eb575}}</view>
           <switch checked="{{ruleForm.allowSelfAssessment}}" color="#2563eb" bindchange="onAllowSelfAssessmentChange" />
         </view>
-        <unknown-ratio-rule-editor
+        <unknown-ratio-rule-editor wx:if="{{ruleForm.clauseTemplateMode !== 'objective'}}"
           activity-allowed="{{!authorizationEnforced || actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']}}"
           activity-total-percent="{{ruleActivityUnknownRatioMaxPercent}}"
           activity-saving="{{loadingMap.saveActivityUnknownRatioPolicy}}"
@@ -335,7 +332,7 @@
           </view>
           <view class="rule-template-list" wx:if="{{item.templateConfigs.length}}">
             <view class="rule-template-row" wx:for="{{item.templateConfigs}}" wx:for-item="template" wx:for-index="templateIndex" wx:key="templateId">
-              <view class="rule-template-name">{{template.templateName || localeCopy.copy_a3c996a525}}</view>
+              <view class="rule-template-name">{{template.templateName || localeCopy.copy_a3c996a525}} · {{template.mode === 'objective' ? objectiveCopy.categoryTitle : objectiveCopy.subjectiveTitle}}</view>
               <view class="rule-template-tags">
                 <text class="rule-tag tag-weight">{{localeCopy.copy_30e235fb56}} {{template.weight}}</text>
                 <text class="rule-tag tag-order">{{localeCopy.copy_b06b169d19}} {{template.sortOrder}}</text>
@@ -375,10 +372,7 @@
         <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'specific_objects'}}" class="field"><view class="rule-tag-row"><text wx:for="{{ruleObjectNames}}" wx:key="id" class="rule-tag tag-target">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" bindtap="openRuleObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
         <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'object_groups'}}" class="selection-options-grid"><view wx:for="{{ruleGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" data-name="{{item.name}}" aria-role="checkbox" aria-checked="{{item.selected}}" catchtap="toggleRuleObjectGroup" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</view></view>
         <view class="rule-switch-row">
-          <view>
-            <view class="field-label">{{localeCopy.copy_6a286f4221}}</view>
-            <view class="rule-panel-subtitle">{{currentActivityTargetKind === 'object' ? scoringExtension.objectCompleteRequiredHelp : localeCopy.copy_4cf8cbfee4}}</view>
-          </view>
+          <view class="field-label">{{localeCopy.copy_6a286f4221}}</view>
           <switch checked="{{ruleForm.clauseRequireAllComplete}}" color="#2563eb" bindchange="onClauseRequireAllCompleteChange" />
         </view>
 
@@ -392,7 +386,7 @@
                 <view class="sort-arrow sort-arrow-disabled">↓</view>
               </view>
             </view>
-            <view class="template-config-name">{{ruleForm.clauseTemplateConfigs[draggingClauseTemplateIndex].templateName || localeCopy.copy_a3c996a525}}</view>
+            <view class="template-config-name">{{ruleForm.clauseTemplateConfigs[draggingClauseTemplateIndex].templateName || localeCopy.copy_a3c996a525}} · {{ruleForm.clauseTemplateConfigs[draggingClauseTemplateIndex].mode === 'objective' ? objectiveCopy.categoryTitle : objectiveCopy.subjectiveTitle}}</view>
             <view class="template-config-meta">
               <text class="rule-tag tag-weight">{{localeCopy.copy_30e235fb56}} {{ruleForm.clauseTemplateConfigs[draggingClauseTemplateIndex].weight}}</text>
               <text class="rule-tag tag-order">{{localeCopy.copy_b06b169d19}} {{ruleForm.clauseTemplateConfigs[draggingClauseTemplateIndex].sortOrder}}</text>
@@ -415,7 +409,7 @@
                       <view class="sort-arrow {{index === ruleForm.clauseTemplateConfigs.length - 1 ? 'sort-arrow-disabled' : ''}} ui-motion-card" data-index="{{index}}" catchtap="moveClauseTemplateConfigDown" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">↓</view>
                     </view>
                   </view>
-                  <view class="template-config-name">{{item.templateName || localeCopy.copy_a3c996a525}}</view>
+                  <view class="template-config-name">{{item.templateName || localeCopy.copy_a3c996a525}} · {{item.mode === 'objective' ? objectiveCopy.categoryTitle : objectiveCopy.subjectiveTitle}}</view>
                   <view class="template-config-row">
                     <view class="template-config-meta">
                       <text class="rule-tag tag-weight">{{localeCopy.copy_30e235fb56}} {{item.weight}}</text>
@@ -434,20 +428,22 @@
                       <view class="picker-value">{{ruleForm.clauseTemplateName || localeCopy.copy_961b3afe6a}}</view>
                     </picker>
                   </view>
-                  <view class="field field-row">
-                    <view class="field field-half">
-                      <view class="field-label">{{localeCopy.copy_30e235fb56}}</view>
-                      <input class="field-input" data-field="clauseTemplateWeight" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTemplateWeight}}" placeholder="{{localeCopy.numericOnePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
-                      <view class="field-hint">{{scoringExtension.templateWeightHelp}}</view>
-                    </view>
+                  <view class="field-label">{{objectiveCopy.modeLabel}}</view>
+                  <view class="selection-options-grid scoring-template-modes">
+                    <view wx:for="{{ruleTemplateModes}}" wx:for-item="mode" wx:key="*this" class="selection-option-card {{ruleForm.clauseTemplateMode === mode ? 'selection-option-card-selected' : ''}} ui-motion-card" data-mode="{{mode}}" aria-role="radio" aria-checked="{{ruleForm.clauseTemplateMode === mode}}" catchtap="onTemplateModeChange" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{mode === 'objective' ? objectiveCopy.categoryTitle : objectiveCopy.subjectiveTitle}}</view>
                   </view>
                   <view class="field">
+                    <view class="field-label">{{localeCopy.copy_30e235fb56}}</view>
+                    <input class="field-input" data-field="clauseTemplateWeight" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTemplateWeight}}" placeholder="{{localeCopy.numericOnePlaceholder}}" cursor-spacing="24" />
+                    <view class="field-hint">{{scoringExtension.templateWeightHelp}}</view>
+                  </view>
+                  <view class="field" wx:if="{{ruleForm.clauseTemplateMode !== 'objective'}}">
                     <view class="field-label">{{localeCopy.copy_02151fbb6a}}</view>
                     <picker range="{{[localeCopy.copy_cd3540aaf7, localeCopy.copy_7cf822347d]}}" value="{{ruleForm.clauseCalculationMethod === 'trim_extremes' ? 1 : 0}}" bindchange="onCalculationMethodChange">
                       <view class="picker-value">{{ruleForm.clauseCalculationMethod === 'trim_extremes' ? localeCopy.copy_7cf822347d : localeCopy.copy_cd3540aaf7}}</view>
                     </picker>
                   </view>
-                  <view class="field field-row" wx:if="{{ruleForm.clauseCalculationMethod === 'trim_extremes'}}">
+                  <view class="field field-row" wx:if="{{ruleForm.clauseTemplateMode !== 'objective' && ruleForm.clauseCalculationMethod === 'trim_extremes'}}">
                     <view class="field field-half">
                       <view class="field-label">{{localeCopy.copy_413624a39e}}</view>
                       <input class="field-input" data-field="clauseTrimHighCount" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTrimHighCount}}" placeholder="{{localeCopy.numericZeroPlaceholder}}" type="number" adjust-position="{{false}}" cursor-spacing="24" />
@@ -474,20 +470,22 @@
                 <view class="picker-value">{{ruleForm.clauseTemplateName || localeCopy.copy_961b3afe6a}}</view>
               </picker>
             </view>
-            <view class="field field-row">
-              <view class="field field-half">
-                <view class="field-label">{{localeCopy.copy_30e235fb56}}</view>
-                <input class="field-input" data-field="clauseTemplateWeight" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTemplateWeight}}" placeholder="{{localeCopy.numericOnePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
-                <view class="field-hint">{{scoringExtension.templateWeightHelp}}</view>
-              </view>
+            <view class="field-label">{{objectiveCopy.modeLabel}}</view>
+            <view class="selection-options-grid scoring-template-modes">
+              <view wx:for="{{ruleTemplateModes}}" wx:for-item="mode" wx:key="*this" class="selection-option-card {{ruleForm.clauseTemplateMode === mode ? 'selection-option-card-selected' : ''}} ui-motion-card" data-mode="{{mode}}" aria-role="radio" aria-checked="{{ruleForm.clauseTemplateMode === mode}}" catchtap="onTemplateModeChange" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{mode === 'objective' ? objectiveCopy.categoryTitle : objectiveCopy.subjectiveTitle}}</view>
             </view>
             <view class="field">
+              <view class="field-label">{{localeCopy.copy_30e235fb56}}</view>
+              <input class="field-input" data-field="clauseTemplateWeight" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTemplateWeight}}" placeholder="{{localeCopy.numericOnePlaceholder}}" cursor-spacing="24" />
+              <view class="field-hint">{{scoringExtension.templateWeightHelp}}</view>
+            </view>
+            <view class="field" wx:if="{{ruleForm.clauseTemplateMode !== 'objective'}}">
               <view class="field-label">{{localeCopy.copy_02151fbb6a}}</view>
               <picker range="{{[localeCopy.copy_cd3540aaf7, localeCopy.copy_7cf822347d]}}" value="{{ruleForm.clauseCalculationMethod === 'trim_extremes' ? 1 : 0}}" bindchange="onCalculationMethodChange">
                 <view class="picker-value">{{ruleForm.clauseCalculationMethod === 'trim_extremes' ? localeCopy.copy_7cf822347d : localeCopy.copy_cd3540aaf7}}</view>
               </picker>
             </view>
-            <view class="field field-row" wx:if="{{ruleForm.clauseCalculationMethod === 'trim_extremes'}}">
+            <view class="field field-row" wx:if="{{ruleForm.clauseTemplateMode !== 'objective' && ruleForm.clauseCalculationMethod === 'trim_extremes'}}">
               <view class="field field-half">
                 <view class="field-label">{{localeCopy.copy_413624a39e}}</view>
                 <input class="field-input" data-field="clauseTrimHighCount" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTrimHighCount}}" placeholder="{{localeCopy.numericZeroPlaceholder}}" type="number" adjust-position="{{false}}" cursor-spacing="24" />
@@ -536,14 +534,14 @@
                   <text class="rule-info-text">{{item.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : (item.scorerDepartment || localeCopy.copy_0fe86822a1) + ' / ' + (item.scorerIdentity || localeCopy.copy_ad183b164d)}}</text>
                 </view>
                 <view class="rule-meta-row">
-                  <text class="rule-tag tag-method">{{objectiveCopy.subjectiveTitle}}</text>
                   <text wx:if="{{item.natureIds === null}}" class="rule-tag tag-scope">{{ruleRelations.legacyScope}}</text>
                   <text wx:for="{{item.natureIds}}" wx:for-item="natureId" wx:key="*this" class="rule-tag tag-scope">{{ruleNatureNameMap[natureId] || ruleRelations.natureMissing}}</text>
                   <text class="rule-tag tag-scope">{{currentActivityTargetKind === 'object' ? item.objectRuleCountText : (item.ruleCount || 0) + ' ' + localeCopy.copy_7c4117217c}}</text>
                   <text class="rule-tag tag-weight" wx:for="{{item.unknownRatioSummaries}}" wx:for-item="ratioSummary" wx:key="*this">{{ratioSummary}}</text>
                 </view>
               </view>
-            <view class="rule-list-card-actions card-actions" catchtap="noop">
+            <view class="rule-list-card-actions card-actions rule-entry-actions" catchtap="noop">
+              <text wx:if="{{objectiveReady}}" wx:for="{{objectiveByRule['rule:' + item.id]}}" wx:key="id" wx:for-item="entry" class="link ui-motion-chip" data-id="{{entry.id}}" data-action="scores" catchtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{entry.locked ? objectiveCopy.currentScore : objectiveCopy.openImport}} · {{entry.name}}</text>
               <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.update'] : (isSuperAdmin || user.permissions['scoring.rules'])}}" data-action="subject" bindtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
               <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.delete'] : (isSuperAdmin || user.permissions['scoring.rules.delete'])}}" bindtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
             </view>
@@ -553,7 +551,7 @@
           <view class="list-item rule-list-item selection-rule-card" wx:for="{{objectiveCategories}}" wx:for-item="category" wx:key="key">
             <view class="rule-list-main-line rule-info-text">{{category.name}}</view>
             <view class="rule-meta-row">
-              <text class="rule-tag tag-method">{{objectiveCopy.categoryTitle}}</text>
+              <text class="rule-tag tag-method">{{objectiveCopy.legacyCategoryLabel}}</text>
               <text class="rule-tag tag-scope">{{category.count}}</text>
               <text class="rule-tag tag-target" wx:for="{{category.labels}}" wx:key="index">{{item}}</text>
             </view>

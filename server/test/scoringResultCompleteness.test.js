@@ -185,6 +185,15 @@ Module._load = originalLoad;
   assert.equal(mixed.finalScoreMap.get('target-incomplete').finalScore, null);
   assert.equal(mixed.submittedByTarget.get('target-complete').size, 1);
   assert.equal(mixed.diagnostics.totalRecords, 2);
+  const linked = { ...objective, rule_id: 'rule-1', template_name: 'attendance', entry_config: {
+    scorer: { scorerSelection: 'assignments', scorerAssignmentIds: ['target-complete'], allowSelfAssessment: true },
+    clause: { scopeType: 'all_people', natureIds: null }
+  } };
+  objectiveRows = [linked];
+  const sameRule = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(sameRule.finalScoreMap.get('target-complete').finalScore, 26);
+  assert.equal(sameRule.finalScoreMap.get('target-complete').expectedComponentCount, 3);
+  assert.equal(sameRule.submittedByTarget.get('target-complete').size, 1);
   objectiveRows = [{ ...objective, scores: null }];
   const pending = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
   assert.equal(pending.finalScoreMap.get('target-complete').finalScore, null);

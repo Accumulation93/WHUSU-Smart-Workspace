@@ -61,7 +61,6 @@
             <span v-if="item.score != null && item.contributionScore != null" class="chip chip-green">{{ objective.weightedScore }} {{ item.contributionScore }}</span>
           </div>
         </div>
-        <p class="muted">{{ objective.resultHint }}</p>
       </div>
       <div class="panel-head"><strong>{{ ui.targetScoresTitle(state.target.name) }} <span v-if="!loading.target && !notice.target" class="chip chip-blue">{{ targetRows.length }}</span></strong><button type="button" class="btn-quiet" :disabled="busy" @click="closeTarget">{{ ui.copy_8ec888d575 }}</button></div>
       <div v-if="notice.target" class="stack-tight" role="alert"><span class="notice-line">{{ notice.target }}</span><button type="button" class="btn-quiet" :disabled="loading.target || busy" @click="retry('target')">{{ personnel.dictionaryRetry }}</button></div>

@@ -1,13 +1,6 @@
 <view class="objective-panel">
   <view class="objective-stack">
     <block wx:if="{{combined}}">
-      <view class="field" wx:if="{{activity.canManage && !selectedItem}}">
-        <view class="field-label">{{copy.modeLabel}}</view>
-        <view wx:if="{{existingCategory || draft.itemId || draft.categoryItemId || activity.locked}}" class="picker-value">{{editing ? copy.categoryTitle : copy.subjectiveTitle}}</view>
-        <picker wx:else range="{{modes}}" disabled="{{busy || subjectBusy}}" value="{{editing ? 1 : 0}}" bindchange="selectMode">
-          <view class="picker-value">{{editing ? copy.categoryTitle : copy.subjectiveTitle}}</view>
-        </picker>
-      </view>
       <app-loading wx:if="{{busy}}" text="{{copy.loading}}" />
       <view wx:elif="{{failed}}" class="objective-field">
         <view class="field-hint">{{copy.loadFailed}}</view>
@@ -44,7 +37,6 @@
           <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="admin" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.admin}}</button>
         </view>
       </view>
-      <view class="objective-note" wx:if="{{!draft.itemId && !draft.categoryItemId}}">{{copy.firstRuleHint}}</view>
       <view class="objective-field">
         <view class="field-label">{{copy.itemName}}</view>
         <input class="field-input" value="{{draft.name}}" data-field="name" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.itemPlaceholder}}" bindinput="typeField" cursor-spacing="24" />
@@ -79,7 +71,6 @@
       <view class="objective-field">
         <view class="field-label">{{copy.weight}}</view>
         <input class="field-input" value="{{draft.weight}}" data-field="weight" type="digit" disabled="{{busy || !!picker}}" bindinput="typeField" cursor-spacing="24" />
-        <view class="field-hint">{{copy.weightHint}}</view>
       </view>
       <view class="button-row compact-row objective-actions">
         <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
@@ -93,8 +84,7 @@
       <view class="field-hint">{{copy.resultHint}}</view>
       <block wx:if="{{manual}}">
         <view class="list-title">{{manual.title}}</view>
-        <view class="field-hint" wx:if="{{manual.questions.length}}">{{copy.questionHint}}</view>
-        <view class="objective-field" wx:else>
+        <view class="objective-field" wx:if="{{!manual.questions.length}}">
           <view class="field-label">{{copy.score}}</view>
           <input class="field-input" value="{{manual.score}}" type="digit" disabled="{{busy}}" bindinput="answer" cursor-spacing="24" />
         </view>

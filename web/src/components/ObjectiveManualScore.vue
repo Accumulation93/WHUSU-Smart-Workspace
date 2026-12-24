@@ -7,7 +7,6 @@
       <span class="chip chip-sky">{{ ui.currentScore }} {{ target.score ?? ui.missing }}</span>
     </div>
     <template v-if="questions.length">
-      <p class="muted">{{ ui.questionHint }}</p>
       <ObjectiveQuestions :questions="questions" :values="values" :busy="busy" @answer="setAnswer" />
     </template>
     <label v-else class="field">

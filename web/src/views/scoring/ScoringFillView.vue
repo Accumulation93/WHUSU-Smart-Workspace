@@ -52,7 +52,6 @@
             <span class="field-label break-all">{{ group.templateName }}</span>
           </div>
           <div v-if="group.unknownRatioRules.length" class="row row-wrap"><span v-for="rule in group.unknownRatioRules" :key="rule.scopeType" class="chip chip-blue">{{ extension.unknownRatio.scopes[rule.scopeType] }} ≤ {{ rule.maxPercent }}%</span></div>
-          <span v-if="group.questions.some(question => question.allowUnknown)" class="muted">{{ extension.unknownRatio.fill.scoreHelp }}</span>
           <div class="list">
             <div v-for="question in group.questions" :key="question.id" :ref="element => questionElements[question.id] = element" class="list-row score-question" :class="{ 'score-question-current': !form.readOnly && !question.isDiscrete && !keyboardCollapsed && currentQuestion?.id === question.id }" @click="focusQuestion(question)">
               <div class="list-row-main stack-tight">
@@ -60,7 +59,7 @@
                   {{ questions.indexOf(question) + 1 }}. {{ question.question }}
                 </span>
                 <span v-if="question.isDiscrete" class="soft">
-                  <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreOptionsTool.formatScoreOptions(question.scoreOptions) ? extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) : '' }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ extension.scoreOptions.fill.help }}
+                  <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreOptionsTool.formatScoreOptions(question.scoreOptions) ? extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) : '' }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }}
                 </span>
                 <span v-else class="soft">
                   <template v-if="question.scoreLabel">{{ question.scoreLabel }} · </template>{{ scoreCopy.scoreRangeText(question.minValue, question.maxValue) }} · {{ extension.unknownRatio.fill.questionWeight }}{{ question.questionWeight }} · {{ scoreCopy.startScore(question.startValue) }} · {{ scoreCopy.scoreStep(question.stepValue) }}

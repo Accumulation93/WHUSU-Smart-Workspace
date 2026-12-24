@@ -164,6 +164,7 @@ clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',
 clauseUnknownRatioSubsetPolicies:[],
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -391,15 +392,27 @@ code+=chars[Math.floor(Math.random()*chars.length)];
 return code;
 }
 
+function templateModeFields(mode,method,high,low){
+const objective=mode==='objective';
+return{
+mode:objective?'objective':'subjective',
+calculationMethod:objective?'weighted_average':method||'weighted_average',
+trimHighCount:objective?0:Number(high||0),
+trimLowCount:objective?0:Number(low||0)
+};
+}
+
+function templateDraftFields(form){
+return templateModeFields(form.clauseTemplateMode,form.clauseCalculationMethod,form.clauseTrimHighCount,form.clauseTrimLowCount);
+}
+
 function createTemplateConfig(config={}){
 return{
 templateId:config.templateId||'',
 templateName:config.templateName||'',
 weight:config.weight==null?'1':String(config.weight),
 sortOrder:config.sortOrder==null?'':String(config.sortOrder),
-calculationMethod:config.calculationMethod||'weighted_average',
-trimHighCount:Number(config.trimHighCount||0),
-trimLowCount:Number(config.trimLowCount||0)
+...templateModeFields(config.mode,config.calculationMethod,config.trimHighCount,config.trimLowCount)
 };
 }
 
@@ -452,9 +465,7 @@ templateId:String(item.templateId||'').trim(),
 templateName:String(item.templateName||'').trim(),
 weight:String(item.weight==null?'1':item.weight).trim(),
 sortOrder:String(item.sortOrder||'').trim(),
-calculationMethod:item.calculationMethod||'weighted_average',
-trimHighCount:Number(item.trimHighCount||0),
-trimLowCount:Number(item.trimLowCount||0)
+...templateModeFields(item.mode,item.calculationMethod,item.trimHighCount,item.trimLowCount)
 }))
 .filter((item)=>item.templateId));
 }
@@ -488,9 +499,7 @@ templateId,
 templateName:String(form.clauseTemplateName||'').trim(),
 weight:String(weight),
 sortOrder:String(sortOrderValue),
-calculationMethod:form.clauseCalculationMethod||'weighted_average',
-trimHighCount:Number(form.clauseTrimHighCount||0),
-trimLowCount:Number(form.clauseTrimLowCount||0)
+...templateDraftFields(form)
 }
 };
 }
@@ -579,9 +588,9 @@ requireAllComplete:form.clauseRequireAllComplete===true,
 unknownRatioPolicies:[],
 templateConfigs:mergedConfigResult.templateConfigs
 };
-const allTemplateIds=nextClause.templateConfigs.map(config=>config.templateId).sort();
+const allTemplateIds=nextClause.templateConfigs.filter(config=>config.mode!=='objective').map(config=>config.templateId).sort();
 const allPercentText=String(form.clauseUnknownRatioMaxPercent==null?'':form.clauseUnknownRatioMaxPercent).trim();
-if(allPercentText){
+if(allPercentText&&allTemplateIds.length){
 const allPercent=Number(allPercentText);
 if(!/^\d+(\.\d{1,2})?$/.test(allPercentText)
 || !Number.isFinite(allPercent)||allPercent<0||allPercent>100){
@@ -594,7 +603,7 @@ maxPercent:Math.round(allPercent*100)/100
 });
 }
 const seenPolicyKeys=new Set(nextClause.unknownRatioPolicies.map(policy=>policy.scopeType+'::'+policy.templateIds.slice().sort().join('|')));
-for(const sourcePolicy of Array.isArray(form.clauseUnknownRatioSubsetPolicies)?form.clauseUnknownRatioSubsetPolicies:[]){
+for(const sourcePolicy of allTemplateIds.length&&Array.isArray(form.clauseUnknownRatioSubsetPolicies)?form.clauseUnknownRatioSubsetPolicies:[]){
 const percentText=String(sourcePolicy.maxPercent==null?'':sourcePolicy.maxPercent).trim();
 const selectedIds=[...new Set(Array.isArray(sourcePolicy.templateIds)?sourcePolicy.templateIds:[])].sort();
 if(!percentText&& !selectedIds.length)continue;
@@ -1538,6 +1547,7 @@ applyTemplateQuestionScoreInput,
 emptyTemplateForm,
 createLocalInviteCode,
 createTemplateConfig,
+templateDraftFields,
 normalizeClauseForEdit,
 moveItem,
 refreshTemplateConfigSortOrder,

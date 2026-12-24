@@ -11,12 +11,13 @@
       <button v-if="management" type="button" class="btn-quiet" :disabled="busy" @click="reload">{{ ui.retry }}</button>
     </div>
     <template v-else-if="activity">
-      <p v-if="!management" class="muted">{{ ui.resultHint }}</p>
       <p v-if="activity.locked" class="notice-line">{{ ui.locked }}</p>
       <p v-if="!management && !items.length" class="empty-state">{{ ui.noAssignments }}</p>
-      <article v-for="group in groups" :key="group.key" class="objective-category" :class="management ? 'selection-option-card rule-row stack-tight' : 'stack'">
+      <template v-for="(group, index) in groups" :key="group.key">
+      <strong v-if="management && index === categoryCount" class="list-row-title">{{ ui.myImports }}</strong>
+      <article :class="[management && group.first.ruleId ? 'objective-task' : 'objective-category', management ? 'selection-option-card rule-row stack-tight' : 'stack']">
         <div class="row row-wrap">
-          <span v-if="management" class="chip chip-blue">{{ ui.categoryTitle }}</span>
+          <span v-if="management && !group.first.ruleId" class="chip chip-blue">{{ ui.legacyCategoryLabel }}</span>
           <strong class="break-all" :class="{ 'section-title': !management }">{{ group.name }}</strong>
           <span class="chip chip-blue">{{ ui.ruleCount(group.rules.length) }}</span>
           <button v-if="group.first.categoryId && group.first.canManage && !activity.locked && !group.first.locked"
@@ -53,6 +54,7 @@
         <button v-else-if="item.canImport || item.canManage" type="button" class="btn-quiet" :disabled="busy || disabled" @click="inspect(item)">{{ ui.currentScore }}</button>
       </div>
       </article>
+      </template>
       <FileInput ref="fileInput" hidden accept=".csv,.xlsx" :disabled="busy" @change="previewFile" />
     </template>
     <p v-else-if="!busy && !management" class="empty-state">{{ ui.noAssignments }}</p>
@@ -121,7 +123,6 @@ const activities = shallowRef([]), allItems = shallowRef([]), selectedId = ref('
 const activityId = computed(() => props.management ? props.activityId : selectedId.value);
 const busy = ref(false), notice = ref(''), loadError = ref('');
 const editor = shallowRef(null), review = shallowRef(null), fileInput = ref(null);
-const optionsFailed = ref(false);
 const activity = computed(() => activities.value.find(row => row.id === activityId.value));
 const items = computed(() => allItems.value.filter(item => item.activityId === activityId.value));
 const manual = shallowRef(null);
@@ -136,12 +137,13 @@ const visibleRows = computed(() => {
 const groups = computed(() => {
   const grouped = new Map();
   for (const item of items.value) {
-    const key = item.categoryId ? 'category:' + item.categoryId : 'legacy:' + item.id;
+    const key = item.ruleId ? 'rule:' + item.ruleId : item.categoryId ? 'category:' + item.categoryId : 'legacy:' + item.id;
     if (!grouped.has(key)) grouped.set(key, { key, first: item, name: item.categoryName || item.name, rules: [] });
     grouped.get(key).rules.push(item);
   }
-  return [...grouped.values()];
+  return [...grouped.values()].sort((a, b) => Number(!!a.first.ruleId) - Number(!!b.first.ruleId));
 });
+const categoryCount = computed(() => groups.value.filter(group => !group.first.ruleId).length);
 const scope = () => [session.status, session.user?.id, session.context?.organizationId, session.context?.contextId].join('|');
 let fileItem, active = false, generation = 0;
 const request = () => {
@@ -205,7 +207,6 @@ function reset() {
   emit('busy', false);
   activities.value = [];
   selectedId.value = '';
-  optionsFailed.value = false;
   notice.value = '';
   invalidate('');
 }
@@ -243,22 +244,21 @@ async function perform(fallback, operation) {
   } finally { if (current()) busy.value = false; }
 }
 function edit(item, category = null) {
+  if (!(item || category)?.canManage || (item || category)?.ruleId) return;
   if (props.disabled || !activity.value?.canManage || activity.value.locked || (item && !item.canManage)) return;
   return perform(ui.loadFailed, async current => {
     if (editor.value && (!await props.discardEditor() || !current())) return;
     const selected = activityId.value;
-    optionsFailed.value = true;
     const data = await options(item, true);
     if (current() && selected === activityId.value) {
-      optionsFailed.value = false;
       editor.value = { item, category, options: data };
       emit('edit');
     }
   });
 }
-function cancel() { editor.value = null; optionsFailed.value = false; }
+function cancel() { editor.value = null; }
 watch(activityId, cancel);
-defineExpose({ activities, activity, groups, review, editor, items, busy, loadError, notice, optionsFailed, edit, save, cancel });
+defineExpose({ activities, activity, categoryCount, editor, items, busy, loadError, notice, reload, save, cancel });
 function inspect(item) {
   return perform(ui.loadFailed, async current => {
     if (editor.value && (!await props.discardEditor() || !current())) return;
@@ -393,7 +393,7 @@ function submitImport() {
 }
 </script>
 <style scoped>
-.objective-category .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.objective-category.rule-row { flex-direction: column; align-items: stretch; min-width: 0; flex: none; cursor: default; }
+.objective-panel .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.objective-panel .rule-row { flex-direction: column; align-items: stretch; min-width: 0; flex: none; cursor: default; }
 .objective-item { gap: var(--ui-list-gap); }
 </style>

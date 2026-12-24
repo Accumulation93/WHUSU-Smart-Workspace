@@ -22,7 +22,7 @@ module.exports = Object.freeze({
   confirmSwitch: '继续切换',
   cancelSwitch: '暂不切换',
   targetKind: '评分对象类型',
-  templateWeightHelp: '权重可以大于 1。填 2 表示模板得分乘以 2，填 0.4 表示乘以 0.4。',
+  templateWeightHelp: '权重可大于 1，填 0.4 表示 40%。',
   templateWeightInvalid: '请输入大于 0 的模板权重，例如 2。',
   templateWeightToast: '权重必须大于 0',
   exportTooLarge: (facts = {}) => '当前筛选结果有 ' + facts.rowCount + ' 行，超过每次最多导出 ' + facts.maxAllowed + ' 行的上限。请继续缩小筛选范围后再导出。',
@@ -39,7 +39,7 @@ module.exports = Object.freeze({
   rescoreRequiredConfirm: '确认保存',
   person: '人员',
   object: '非人员对象',
-  objectKindHelp: '可选择部门、职能组、场地等系统对象，也可自定义项目、作品等评分对象。',
+  objectKindHelp: '可选已有对象，也可自定义。',
   objectSource: '对象来源',
   systemObjects: '系统对象',
   customObjects: '自定义对象',
@@ -50,9 +50,9 @@ module.exports = Object.freeze({
   noSourceObjects: '此类别暂无可选择的对象',
   sourceLoadFailed: '系统对象未能加载，请重试。',
   sourceUnavailable: '原对象已不可用',
-  sourceUnavailableHelp: '原对象已不存在或已停用，不能再提交评分；已保存的评分记录保留。',
+  sourceUnavailableHelp: '对象已删除或停用，无法再评分。已有记录保留。',
   sourceUnconfirmed: '暂时无法确认原对象状态',
-  sourceBindingHelp: '保存后不能替换关联的系统对象，名称保留添加时的内容。',
+  sourceBindingHelp: '保存后不能更换对象，名称沿用添加时的内容。',
   sourceTypes: Object.freeze({
     'hr.departments': authorization.resources['hr.departments'],
     'hr.workGroups': authorization.resources['hr.workGroups'],
@@ -76,7 +76,7 @@ module.exports = Object.freeze({
   objectDescription: '说明',
   objectGroup: '分组',
   objectGroupOptional: '分组（可选）',
-  objectGroupHelp: '填写相同的分组名称，可在评分和公示规则中一起选择这些对象。',
+  objectGroupHelp: '同组对象可一起选择。',
   noGroup: '未分组',
   allGroups: '全部分组',
   objectSearch: '搜索对象名称或说明',
@@ -87,7 +87,7 @@ module.exports = Object.freeze({
   noMatchingObjects: '没有符合当前条件的评分对象',
   objectNameRequired: '请填写对象名称',
   objectDeleteConfirm: '确认从本次编辑中移除这个对象？保存活动后才会生效；已被引用的对象不能移除。',
-  objectDraftHelp: '对象的新增、修改和移除随活动一起保存。',
+  objectDraftHelp: '对象随活动一起保存。',
   objectCount: '共 {count} 项对象',
   objectCountValue: '{count} 项对象',
   objectTotal: '对象总数',
@@ -117,7 +117,7 @@ module.exports = Object.freeze({
   objectGroupsRequired: '请选择对象分组',
   scorersRequired: '请选择评分人的工作角色',
   unavailableAssignment: '暂时无法确认的工作角色',
-  unavailableAssignmentHelp: '这项已保存的工作角色未出现在当前可选名单中。已保留原选择，可重新选择或明确移除。',
+  unavailableAssignmentHelp: '此工作角色已不在可选名单中。原选择已保留，可重选或移除。',
   objectRules: '评分对象规则',
   objectScopeTitle: '当前评分对象范围',
   addObjectScopeRule: '新增对象范围规则',
@@ -126,7 +126,7 @@ module.exports = Object.freeze({
   objectScopeEditing: '正在编辑对象范围规则',
   objectScopeNewPrompt: '新增一条对象范围规则',
   objectScopeField: '评分对象范围',
-  objectCompleteRequiredHelp: '评分人完成规定的全部评分后，所给分数才计入各对象的评分结果。',
+  objectCompleteRequiredHelp: '评完全部对象后才计分。',
   saveObjectScope: '保存对象范围',
   addObjectScope: '加入当前对象范围',
   objectRuleRequired: '请设置评分对象范围和评分模板。',
@@ -136,8 +136,8 @@ module.exports = Object.freeze({
   visibilityAssignments: '指定工作角色',
   visibilityConditions: '按工作角色条件',
   visibilityGroups: Object.freeze({
-    unionHelp: '符合任意一组条件的工作角色，或下方指定的工作角色，都可以查看这项活动。',
-    groupHelp: '同一工作角色须同时符合组内各项条件；每项选中多个值时，符合其中一个即可。',
+    unionHelp: '符合任一组条件或被指定的工作角色可见。',
+    groupHelp: '组内各项须同时满足，每项匹配一个值即可。',
     title: '条件组 {index}',
     add: '添加条件组',
     remove: '移除',
@@ -147,11 +147,11 @@ module.exports = Object.freeze({
     unavailableOption: '暂未查到的选项',
     chooseAssignments: '选择工作角色',
     emptyGroupError: '第 {index} 组尚未选择条件。请至少选择一项条件，或移除这组。',
-    nobodyHelp: '未添加条件组，也未指定工作角色。保存后，普通用户将无法查看这项活动。',
+    nobodyHelp: '未设置可见范围，保存后普通用户无法查看活动。',
     invalidSelection: '部分条件或工作角色已不可用，请重新选择活动可见范围。'
   }),
   visibilityNobody: '暂无工作角色可查看',
-  visibilityHelp: '这里设置谁能看到活动；评分资格和结果查看范围仍由各自规则决定。',
+  visibilityHelp: '活动可见范围不决定评分和查看结果的权限。',
   visibilityRules: {
     activity: '活动可见范围',
     activityValue: '由本处设置决定。',
@@ -265,40 +265,40 @@ module.exports = Object.freeze({
       csvYes: '是',
       csvNo: '否',
       title: '“不了解”比例限制',
-      help: '留空表示不限制。填写 0 到 100 的百分比，可以同时启用多项。比例只统计提供“不了解”选项的题目。',
-      placeholder: '例如 25',
+      help: '仅统计可选“不了解”的题目。',
+      placeholder: '0 至 100%',
       invalid: '“不了解”比例必须是 0 到 100 之间的数字。',
       recordLimit: '单次评分表上限',
       scorerCategoryLimit: '同类别累计上限',
       allScorersLimit: '全体累计上限'
     }),
     policy: Object.freeze({
-      title: '“不了解”比例限制',
-      help: '这些限制可以同时设置。累计上限按每一个评分人分别检查；单次上限按每个评分人提交的每一份评分表分别检查。比例只统计提供“不了解”选项的题目。',
+      title: '主观评分的“不了解”上限',
+      help: '仅统计可选“不了解”的题目。',
       activityTotal: Object.freeze({
-        label: '单个评分人跨本活动累计上限',
-        help: '留空表示不限制。按每一个评分人分别统计其在本活动全部评分规则中的评分记录；不同评分人不合并计算。',
+        label: '每人活动累计上限（%）',
+        help: '本活动内按评分人累计，留空不限。',
         save: '保存上限'
       }),
       scorerTotal: Object.freeze({
-        label: '单个评分人累计上限',
-        help: '留空表示不限制。按每一个评分人分别统计其在本条评分规则内全部已提交评分中的“不了解”比例，不把多个评分人合并计算。'
+        label: '每人本规则累计上限（%）',
+        help: '本规则内按评分人累计，留空不限。'
       }),
       clauseAll: Object.freeze({
-        label: '单个评分人对单个被评分人上限',
-        help: '留空表示不限制。对每名评分人提交的每一份评分表分别检查，统计本次评分表当前条款全部模板中提供“不了解”选项的题目。'
+        label: '每人单份评分表上限（%）',
+        help: '按本范围的主观评分模板合计，留空不限。'
       }),
       partial: Object.freeze({
-        title: '部分模板单次上限',
-        help: '每条限制选择一个或多个模板，只统计本次评分中所选模板里提供“不了解”选项的题目。多项限制可以同时生效，模板范围可以重叠。',
+        title: '指定模板单次上限（%）',
+        help: '每次只统计所选模板。',
         empty: '暂未设置部分模板限制。',
-        add: '添加部分模板限制',
+        add: '添加限制',
         remove: '删除限制',
-        templateSelection: '选择适用模板',
-        templateHelp: '可以多选，至少选择一个模板。'
+        templateSelection: '适用模板（可多选）',
+        templateHelp: '请至少选择一个模板。'
       }),
-      noClauseTemplates: '请先为当前条款添加模板，再设置单次上限。',
-      percentPlaceholder: '例如 25',
+      noClauseTemplates: '请先添加主观评分模板。',
+      percentPlaceholder: '0 至 100%',
       validation: Object.freeze({
         invalidPercent: '“不了解”比例应为 0 到 100 之间、最多两位小数的数字。',
         templateRequired: '请至少选择一个模板。',
@@ -320,7 +320,7 @@ module.exports = Object.freeze({
       notScored: '不计分',
       scoreHelp: '选择“不了解”只计入“不了解”比例，不参与本题平均分的计算。如果所有评分人都选了“不了解”，该对象的这道题就不计分，也不会用其他对象的分数补算。',
       questionWeight: '题目权重',
-      ratio: '本次评分表的“不了解”比例',
+      ratio: '本表“不了解”比例',
       limit: '上限',
       recordExceeded: '本次评分表选择了“不了解”，超过单次评分表上限。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
       exceeded: Object.freeze({
@@ -360,10 +360,10 @@ module.exports = Object.freeze({
   }),
   scoreOptions: Object.freeze({
     template: Object.freeze({
-      help: '填写一个大于 0 的数字，评分人可按这个间隔填写分数；填写多个用逗号分隔的分数时，评分人只能从这些分数中选择。可选分数需为 2 到 50 个不同的数字，每个最多保留两位小数。',
+      help: '填一个正数作为间隔，或用逗号分隔可选分数。',
       placeholder: '例如 1 或 0,2,3,5,8',
       invalid: '分值间隔设置不正确。请填写大于 0 的数字，或填写 2 到 50 个不同分数并用逗号分隔；每个分数最多保留两位小数。',
-      importHelp: '“分值间隔”列填写单个大于 0 的数字时，按固定间隔评分；填写 0,2,3,5,8 这样的逗号分隔列表时，评分人只能从这些分数中选择。导出时会按相同格式写回“分值间隔”列。',
+      importHelp: '“分值间隔”可填正数或可选分数列表，如 0,2,3,5,8。',
       legacyColumnAlias: '分数间隔',
       preview: (facts = {}) => '可选分数：' + facts.scores
     }),

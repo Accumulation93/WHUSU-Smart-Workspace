@@ -98,7 +98,7 @@ page.setData = function(patch) {
   }
 };
 
-function checkTabs() {
+async function checkTabs() {
   let home;
   global.Page = config => { home = config; };
   global.Behavior = config => config;
@@ -116,6 +116,32 @@ function checkTabs() {
   assert.equal(admin.data.subjectiveAvailable, true);
   assert.equal(admin.onRuleModeChange, undefined);
   for (const key of admin.data.visibleTabs) assert(definition.data.tabLabels[key]);
+  const pending = [];
+  const reads = [];
+  const slow = { ...admin, data: { ...admin.data, activeTab: 'activities', currentActivityId: 'one',
+    departmentList: [{}], identityList: [{}], activitySourceLoading: true,
+    loadingMap: { activities: true, templates: true, rules: true, publications: true, results: true,
+      workGroups: true, departments: true, identities: true } },
+    loadActivityList() { return new Promise(resolve => pending.push(resolve)); },
+    loadPublicationActivityOptions() {},
+    loadRuleList() { reads.push('rules'); },
+    loadScoreResults() { reads.push('results'); }
+  };
+  for (const tab of ['templates', 'rules', 'results', 'publications', 'activities', 'rules']) {
+    slow.switchTab(event({ tab }));
+    assert.equal(slow.data.activeTab, tab);
+  }
+  for (const key of ['saveActivity', 'saveRule', 'batchSaveRules', 'saveTemplate', 'revoke_1']) {
+    slow.data.loadingMap[key] = true;
+    slow.switchTab(event({ tab: 'activities' }));
+    assert.equal(slow.data.activeTab, 'rules');
+    slow.data.loadingMap[key] = false;
+  }
+  slow.switchTab(event({ tab: 'hrInfo' }));
+  assert.equal(slow.data.activeTab, 'rules');
+  pending.reverse().forEach(resolve => resolve());
+  await Promise.resolve();
+  assert.deepEqual(reads, ['rules']);
   admin.data.activeTab = 'rules';
   admin.data.currentActivityId = 'act';
   admin.onObjectiveCategories({ detail: { activityId: 'act', groups: [{ key: 'cat' }], ready: true } });
@@ -142,7 +168,7 @@ function checkTabs() {
 }
 
 async function main() {
-  checkTabs();
+  await checkTabs();
   const app = require(path.join(root, 'app.json'));
   const scoring = app.subPackages.find(group => group.name === 'scoring');
   assert(!scoring.pages.includes('pages/objective/objective'));
@@ -156,7 +182,10 @@ async function main() {
   const component = fs.readFileSync(path.join(root, 'components/objective-panel/objective-panel.wxml'), 'utf8');
   assert(!template.includes('objectiveMode'));
   assert(!component.includes('switchMode'));
-  assert(component.includes('bindchange="selectMode"'));
+  assert(!component.includes('bindchange="selectMode"'));
+  assert.equal(template.split('catchtap="onTemplateModeChange"').length - 1, 2);
+  assert(template.includes("template.mode === 'objective'"));
+  assert(template.includes('objectiveByRule['));
   const editor = template.indexOf('id="scoring-rule-editor"');
   const selector = template.indexOf('bindchange="selectManagedActivity"', editor);
   const field = template.indexOf('combined="{{true}}"', selector);
@@ -176,22 +205,25 @@ async function main() {
   await page.observers.initialActivityId.call(page, 'act');
   assert.equal(actions.at(-1).data.activityId, 'act');
   assert.equal(page.data.activity.id, 'act');
-  const mode = value => page.selectMode({ detail: { value } });
-  page.data.existingCategory = true;
-  await mode(1);
-  assert.equal(page.data.draft, null);
-  page.data.existingCategory = false;
-  await mode(1);
+  item = { activityId: 'act', id: 'saved', categoryId: 'legacy', categoryName: 'Original', name: 'Before', revision: 0,
+    targetIds: [], scope: 'all', weight: 1, canManage: true, canDelete: true, canImport: true, importers: [] };
+  siblings = [{ ...item, id: 'mixed', name: 'Q1', ruleId: 'mixedRule', clauseId: 'clause', canManage: false }];
+  const refreshing = page.reload();
+  page.observers['picker,busy,editing,selectedItem'].call(page, '', true, false, null);
+  assert.equal(events.at(-1).detail.busy, false);
+  await refreshing;
+  const directory = events.filter(row => row.name === 'categories').at(-1).detail;
+  assert.equal(directory.groups.length, 1);
+  assert.equal(directory.groups[0].rules.length, 1);
+  assert.equal(directory.assignments['rule:mixedRule'][0].id, 'mixed');
+  await page.openEditor(event({ id: 'mixed' }));
+  assert.equal(dialogs.at(-1), copy.forbidden);
+  siblings = [];
+  await page.openEditor(event({ id: item.id }));
   assert(page.data.editing);
   assert.equal(page.data.draft.weight, '1');
+  page.typeField({ ...event({ field: 'categoryName' }), detail: { value: '' } });
   page.typeField({ ...event({ field: 'name' }), detail: { value: ' Attendance ' } });
-  const beforeMode = actions.length;
-  await mode(0);
-  assert(!page.data.editing);
-  await mode(1);
-  assert(page.data.editing);
-  assert.equal(page.data.draft.name, ' Attendance ');
-  assert.equal(actions.length, beforeMode);
   agree = false;
   assert.equal(await page.leaveEditor(), false);
   assert.equal(page.data.draft.name, ' Attendance ');
@@ -203,8 +235,6 @@ async function main() {
   assert.equal(dialogs.at(-1), copy.invalidImporter);
   page.openPicker(event({ picker: 'assignment' }));
   page.confirmPicker(select('m'));
-  await page.save();
-  assert.equal(dialogs.at(-1), copy.invalidTemplate);
   page.selectTemplate({ detail: { value: 0 } });
   assert.equal(page.data.questionViews.length, 2);
   await page.save();
@@ -310,6 +340,8 @@ async function main() {
   assert.equal(page.data.draft.categoryRevision, item.revision);
   assert.equal(page.data.draft.categoryItemId, item.id);
   page.typeField({ ...event({ field: 'name' }), detail: { value: 'Third' } });
+  await page.save();
+  assert.equal(dialogs.at(-1), copy.invalidTemplate);
   page.chooseTemplate(event({ id: templates[1].id }));
   const original = item;
   await page.save();

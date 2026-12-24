@@ -1056,6 +1056,15 @@ scroll-view {
   padding-top: 8rpx;
 }
 
+.selection-rule-card > .rule-list-card-actions.card-actions.rule-entry-actions {
+  flex-wrap: wrap;
+}
+.rule-list-card-actions.card-actions.rule-entry-actions > .link {
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .rule-list-card-actions.card-actions > .link {
   flex: 0 0 auto;
   min-width: 72rpx;
@@ -6371,6 +6380,18 @@ scroll-view {
 }
 .admin-workbench .scoring-template-actions > .scoring-template-add {
   grid-column: 1 / -1;
+}
+.scoring-rules-section .scoring-template-modes > .selection-option-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.scoring-rules-section .scoring-template-modes > .selection-option-card.selection-option-card-selected {
+  color: var(--ui-blue-700);
+  border-color: var(--ui-blue-500);
+  background: linear-gradient(135deg, rgba(239,246,255,.98), rgba(191,219,254,.78));
+  font-weight: 700;
 }
 .scoring-rules-section .selection-options-grid {
   display: grid;

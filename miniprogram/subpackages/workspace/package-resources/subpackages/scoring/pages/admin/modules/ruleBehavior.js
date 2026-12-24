@@ -21,7 +21,7 @@ return!page.data.authorizationEnforced
 }
 
 module.exports=Behavior({
-data:{ruleCommon,ruleActivityUnknownRatioMaxPercent:'',ruleScorerSelectionOptions:[extension.scorerByConditions,extension.scorerByAssignments],ruleScorerPicker:false,ruleObjectPicker:false,ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupOptions:[],ruleObjects:[],ruleRelations:relations,ruleNatureList:[],ruleScorerNatureOptions:[],ruleTargetNatureOptions:[],ruleScorerIdentities:[],ruleTargetIdentities:[]},
+data:{ruleTemplateModes:['subjective','objective'],ruleCommon,ruleActivityUnknownRatioMaxPercent:'',ruleScorerSelectionOptions:[extension.scorerByConditions,extension.scorerByAssignments],ruleScorerPicker:false,ruleObjectPicker:false,ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupOptions:[],ruleObjects:[],ruleRelations:relations,ruleNatureList:[],ruleScorerNatureOptions:[],ruleTargetNatureOptions:[],ruleScorerIdentities:[],ruleTargetIdentities:[]},
 methods:{
 onRuleScorerSelection(e){this.setData({'ruleForm.scorerSelection':Number(e.detail.value)===1?'assignments':'conditions'});this.refreshRuleNatureChoices();},
 openRuleScorerPicker(){if(this.data.loadingMap.saveRule)return;this.refreshRuleNatureChoices();this.setData({ruleScorerPicker:true,ruleScorerValue:this.data.ruleScorerPeople});},
@@ -329,6 +329,13 @@ allowSelfAssessment:!!e.detail.value
 });
 },
 
+onTemplateModeChange(event){
+const mode=event.currentTarget.dataset.mode;
+if(!['subjective','objective'].includes(mode)||this.data.loadingMap.saveRule||this.data.loadingMap.batchSaveRules)return;
+if(!canChangeRule(this,this.data.ruleForm.id?'update':'create'))return showActionIssue('forbidden');
+this.setData({'ruleForm.clauseTemplateMode':mode});
+},
+
 onCalculationMethodChange(e){
 const methods=['weighted_average','trim_extremes'];
 const method=methods[e.detail.value];
@@ -353,6 +360,7 @@ clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',
 clauseUnknownRatioSubsetPolicies:[],
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -373,6 +381,7 @@ clauseTemplateInlineEditIndex:this.data.ruleForm.clauseTemplateConfigs.length,
 ruleForm:{
 ...this.data.ruleForm,
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -626,9 +635,7 @@ templateId:clauseTemplateId,
 templateName:clauseTemplateName,
 weight:String(weight),
 sortOrder:String(sortOrderValue),
-calculationMethod:this.data.ruleForm.clauseCalculationMethod||'weighted_average',
-trimHighCount:Number(this.data.ruleForm.clauseTrimHighCount||0),
-trimLowCount:Number(this.data.ruleForm.clauseTrimLowCount||0)
+...utils.templateDraftFields(this.data.ruleForm)
 };
 
 const exists=clauseTemplateConfigs.some((item,index)=>(
@@ -659,6 +666,7 @@ ruleForm:{
 ...this.data.ruleForm,
 clauseTemplateConfigs:normalizedNextConfigs,
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -680,6 +688,7 @@ clauseTemplateInlineEditIndex:index,
 ruleForm:{
 ...this.data.ruleForm,
 clauseTemplateId:targetConfig.templateId||'',
+clauseTemplateMode:targetConfig.mode==='objective'?'objective':'subjective',
 clauseTemplateName:targetConfig.templateName||'',
 clauseTemplateWeight:String(targetConfig.weight||'1'),
 clauseTemplateOrder:String(targetConfig.sortOrder||''),
@@ -771,9 +780,7 @@ templateId:clauseTemplateId,
 templateName:clauseTemplateName,
 weight:String(weight),
 sortOrder:String(sortOrderValue),
-calculationMethod:this.data.ruleForm.clauseCalculationMethod||'weighted_average',
-trimHighCount:Number(this.data.ruleForm.clauseTrimHighCount||0),
-trimLowCount:Number(this.data.ruleForm.clauseTrimLowCount||0)
+...utils.templateDraftFields(this.data.ruleForm)
 };
 
 const exists=clauseTemplateConfigs.some((item,idx)=>(
@@ -801,6 +808,7 @@ ruleForm:{
 ...this.data.ruleForm,
 clauseTemplateConfigs:normalizedNextConfigs,
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -815,6 +823,7 @@ clauseTemplateInlineEditIndex:-1,
 ruleForm:{
 ...this.data.ruleForm,
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -855,17 +864,16 @@ return;
 
 if(clauseScope==='specific_objects'&&!(this.data.ruleForm.clauseObjectIds||[]).length){appToast.showToast({title:extension.objectsRequired,icon:'none'});return;}
 if(clauseScope==='object_groups'&&!(this.data.ruleForm.clauseGroupNames||[]).length){appToast.showToast({title:extension.objectGroupsRequired,icon:'none'});return;}
-if(!clauseTemplateConfigs.length){appToast.showToast({title:localeCopy.copy_0752b95158,icon:'none'});return;}
-const nextClause={
-objectIds:clauseScope==='specific_objects'?(this.data.ruleForm.clauseObjectIds||[]).slice():[],groupNames:clauseScope==='object_groups'?(this.data.ruleForm.clauseGroupNames||[]).slice():[],
-natureIds:this.data.currentActivityTargetKind==='object'?null:this.data.ruleForm.clauseNatureIds.slice(),
-scopeType:clauseScope,
-scopeLabel:getScopeLabel(clauseScope),
-targetIdentityId:clauseTargetIdentityId,
-targetIdentity:clauseTargetIdentity,
-requireAllComplete:!!clauseRequireAllComplete,
-templateConfigs:[...clauseTemplateConfigs].sort((a,b)=>Number(a.sortOrder)-Number(b.sortOrder))
-};
+if(!clauseTemplateConfigs.length&& !this.data.ruleForm.clauseTemplateId){
+appToast.showToast({title:localeCopy.copy_0752b95158,icon:'none'});
+return;
+}
+const built=buildRuleClausesForSave({...this.data.ruleForm,clauses:[],clauseEditingIndex:-1});
+if(!built.ok|| !built.clauses.length){
+appToast.showToast({title:built.message||localeCopy.copy_0752b95158,icon:'none'});
+return;
+}
+const nextClause=built.clauses[0];
 
 const exists=clauses.some((item,index)=>(
 index!==clauseEditingIndex&&
@@ -904,6 +912,7 @@ clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',
 clauseUnknownRatioSubsetPolicies:[],
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -930,6 +939,7 @@ ruleForm:{
 ...this.data.ruleForm,
 clauses:nextClauses,
 clauseTemplateConfigs:this.data.ruleForm.clauseEditingIndex===index?[]:this.data.ruleForm.clauseTemplateConfigs,
+clauseTemplateMode:this.data.ruleForm.clauseEditingIndex===index?'subjective':this.data.ruleForm.clauseTemplateMode,
 clauseTemplateId:this.data.ruleForm.clauseEditingIndex===index?'':this.data.ruleForm.clauseTemplateId,
 clauseTemplateName:this.data.ruleForm.clauseEditingIndex===index?'':this.data.ruleForm.clauseTemplateName,
 clauseTemplateWeight:this.data.ruleForm.clauseEditingIndex===index?'1':this.data.ruleForm.clauseTemplateWeight,
@@ -969,6 +979,7 @@ maxPercent:String(policy.maxPercent),
 templateIds:(policy.templateIds||[]).slice()
 })),
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -997,6 +1008,7 @@ clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',
 clauseUnknownRatioSubsetPolicies:[],
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
@@ -1041,6 +1053,7 @@ clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',
 clauseUnknownRatioSubsetPolicies:[],
 clauseTemplateId:'',
+clauseTemplateMode:'subjective',
 clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',

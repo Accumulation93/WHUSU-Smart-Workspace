@@ -1,5 +1,7 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/rules');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
+const mixedTemplates = require('../models/mixedTemplates');
+const objectiveCopy = require('../../../locales/zh-CN/objectiveScoring');
 const scoringExtension = require('../../../locales/zh-CN/scoringExtension');
 const { format: localeFormat } = require('../../../locales/runtime');
 const express = require('express');
@@ -54,6 +56,7 @@ function rejectRateRule(status, message) {
 }
 
 function respondRateRuleError(res, error, fallbackMessage = scoringCopy.ruleOperationFailed) {
+  if (error.objectiveReason) return res.json({ status: 'invalid_params', message: objectiveCopy[error.objectiveReason] || scoringCopy.scoringRuleConfigInvalid });
   if (error.code === 'scoring_rule_conflict') return res.json({status:error.code});
   if (error.code && error.code.startsWith('identity_')) return res.json({ status: error.code });
   if (error.code === 'authorization_forbidden') {
@@ -250,6 +253,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
   const objectRows = activity.target_kind === 'object' ? await require('../models/activityExtension').objects(connection,orgId,activityId) : [];
   const normalizedClauses = [];
   const targetIdentityIds = [];
+  let missingMode = false;
   for (const clause of clauses) {
     const scopeType = safeString(clause.scopeType);
     if (!(activity.target_kind === 'object' ? ['all_objects','object_groups','specific_objects'] : VALID_SCOPES).includes(scopeType)) {
@@ -297,7 +301,13 @@ async function normalizeRateRuleInput(connection, orgId, body) {
         [templateId, orgId],
         localeCopy.copy_785b6d700c
       );
+      if (item.mode === undefined) missingMode = true;
+      const templateMode = item.mode === undefined ? 'subjective' : item.mode;
+      if (!['subjective', 'objective'].includes(templateMode)) rejectRateRule('invalid_params', objectiveCopy.invalidMode);
       const weight = Number(item.weight);
+      if (templateMode === 'objective' && (weight > 10000 || Math.abs(weight * 1000 - Math.round(weight * 1000)) > 1e-7)) {
+        rejectRateRule('invalid_params', objectiveCopy.invalidWeight);
+      }
       const sortOrder = Number(item.sortOrder);
       const calculationMethod = safeString(item.calculationMethod) || 'weighted_average';
       const trimHighCount = Number(item.trimHighCount || 0);
@@ -306,6 +316,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
         rejectRateRule('invalid_params', scoringExtension.templateWeightInvalid);
       }
       if (!Number.isInteger(sortOrder) || sortOrder <= 0
+        || (templateMode === 'objective' && calculationMethod !== 'weighted_average')
         || !VALID_CALCULATION_METHODS.includes(calculationMethod)
         || !Number.isInteger(trimHighCount) || trimHighCount < 0
         || !Number.isInteger(trimLowCount) || trimLowCount < 0
@@ -313,7 +324,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
         rejectRateRule('invalid_params', scoringCopy.scoringRuleConfigInvalid);
       }
       templateConfigs.push({
-        templateId,
+        templateId, mode: templateMode,
         weight,
         sortOrder,
         calculationMethod,
@@ -322,8 +333,8 @@ async function normalizeRateRuleInput(connection, orgId, body) {
       });
     }
     templateConfigs.sort((left, right) => left.sortOrder - right.sortOrder);
-    const clauseTemplateIds = templateConfigs.map(config => config.templateId);
-    const unknownRatioPolicies = Object.hasOwn(clause, 'unknownRatioPolicies')
+    const clauseTemplateIds = templateConfigs.filter(config => config.mode !== 'objective').map(config => config.templateId);
+    const unknownRatioPolicies = !clauseTemplateIds.length ? [] : Object.hasOwn(clause, 'unknownRatioPolicies')
       ? normalizeClauseUnknownRatioPolicies(clause, clauseTemplateIds)
       : carryForwardClausePolicies(
         previousClausePoliciesByKey.get(rateClausePolicyKey(clause)),
@@ -400,6 +411,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
   const sharedTemplateConfigs = new Map();
   for (const clause of dedupedClauses) {
     for (const config of clause.templateConfigs) {
+      if (config.mode === 'objective') continue;
       const templateId = safeString(config.templateId);
       const signature = JSON.stringify([
         Number(config.weight),
@@ -428,9 +440,9 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     ? normalizeUnknownRatioPercent(sourceTotalPolicy.maxPercent)
     : (previousTotalPolicy ? Number(previousTotalPolicy.maxPercent) : null);
   const allRuleTemplateIds = unknownRatioPolicyModel.uniqueTextList(
-    dedupedClauses.flatMap(clause => clause.templateConfigs.map(config => config.templateId))
+    dedupedClauses.flatMap(clause => clause.templateConfigs.filter(config => config.mode !== 'objective').map(config => config.templateId))
   );
-  const scorerUnknownRatioPolicy = scorerTotalMaxPercent === null
+  const scorerUnknownRatioPolicy = !allRuleTemplateIds.length || scorerTotalMaxPercent === null
     ? null
     : {
       scopeType: 'scorer_total',
@@ -448,7 +460,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     scorerIdentityName: safeString(scorerIdentity.name),
     scorerKey,scorerSelection,scorerAssignmentIds,
     allowSelfAssessment,
-    clauses: dedupedClauses,
+    clauses: dedupedClauses, missingMode,
     scorerUnknownRatioPolicy,
     mode
   };
@@ -525,6 +537,7 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
     );
     for (let index = 0; index < clause.templateConfigs.length; index++) {
       const config = clause.templateConfigs[index];
+      if (config.mode === 'objective') continue;
       await connection.query(
         'INSERT INTO clause_template_configs (id, clause_id, sort_order, template_id, weight, calculation_method, trim_high_count, trim_low_count, org_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [generateId(), clauseId, index + 1, config.templateId, config.weight, config.calculationMethod, config.trimHighCount || 0, config.trimLowCount || 0, orgId]
@@ -538,6 +551,7 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
     policiesToSave.push({ ...input.scorerUnknownRatioPolicy, clauseId: '' });
   }
   await unknownRatioPolicyModel.replaceForRule(connection, orgId, ruleId, policiesToSave);
+  await mixedTemplates.persist(connection, orgId, input, ruleId, savedClauseIds);
 
   return {
     id: ruleId,
@@ -614,6 +628,7 @@ function normalizeClause(clause, lookups) {
       maxPercent: Number(policy.maxPercent)
     })),
     templateConfigs: templateConfigs.map((item) => ({
+      mode: item.mode || 'subjective',
       templateId: safeString(item.templateId),
       templateName: safeString(lookups.templatesById.get(safeString(item.templateId))),
       weight: Number(item.weight),
@@ -658,6 +673,7 @@ router.post('/listRateRules', async (req, res) => {
     const allClauses = ruleIds.length ? await rateRuleClauseModel.getByRuleIds(ruleIds) : [];
     const clauseIds = allClauses.map((c) => c.id);
     const allConfigs = clauseIds.length ? await clauseTemplateConfigModel.getByClauseIds(clauseIds) : [];
+    allConfigs.push(...await mixedTemplates.configs(pool, orgId, ruleIds));
     const allUnknownRatioPolicies = ruleIds.length
       ? await unknownRatioPolicyModel.getByRuleIds(ruleIds, orgId)
       : [];
@@ -685,6 +701,7 @@ router.post('/listRateRules', async (req, res) => {
       const ratioPolicies = ratioPoliciesByRule.get(item.id) || [];
       const rawClauses = (clausesByRule.get(item.id) || []).map((c) => {
         const configs = (configsByClause.get(c.id) || []).map((cfg) => ({
+          mode: cfg.mode || 'subjective',
           templateId: cfg.template_id,
           templateName: safeString(lookups.templatesById.get(cfg.template_id)),
           weight: Number(cfg.weight),
@@ -774,6 +791,17 @@ router.post('/saveActivityUnknownRatioPolicy', async (req, res) => {
   }
 });
 
+async function inspectEdit(connection, orgId, ruleId, input) {
+  input.mixedPlan = await mixedTemplates.prepare(connection, orgId, ruleId, input,
+    reason => rejectRateRule('invalid_params', objectiveCopy[reason]));
+  const subjective = { ...input, clauses: input.clauses.map(clause => ({
+    ...clause, templateConfigs: clause.templateConfigs.filter(config => config.mode !== 'objective')
+  })) };
+  const impact = await rescoreImpact.inspectRuleEdit(connection, orgId, ruleId, rescoreImpact.ruleBasisFromInput(subjective));
+  if (!input.mixedPlan?.affected.length) return impact;
+  return rescoreImpact.withObjectiveChanges(impact, ruleId, input.mixedPlan.affected, input.clauses);
+}
+
 // saveRateRule
 router.post('/saveRateRule', async (req, res) => {
   try {
@@ -792,12 +820,7 @@ router.post('/saveRateRule', async (req, res) => {
         );
         impactedRuleId = existingRows[0] ? existingRows[0].id : '';
       }
-      const impact = await rescoreImpact.inspectRuleEdit(
-        connection,
-        orgId,
-        impactedRuleId,
-        rescoreImpact.ruleBasisFromInput(input)
-      );
+      const impact = await inspectEdit(connection, orgId, impactedRuleId, input);
       if (impact && !rescoreImpact.confirmedRescore(req.body, impact)) {
         return { rescoreRequired: impact };
       }
@@ -841,12 +864,7 @@ router.post('/batchSaveRateRules', async (req, res) => {
           );
           impactedRuleId = existingRows[0] ? existingRows[0].id : '';
         }
-        const impact = await rescoreImpact.inspectRuleEdit(
-          connection,
-          orgId,
-          impactedRuleId,
-          rescoreImpact.ruleBasisFromInput(input)
-        );
+        const impact = await inspectEdit(connection, orgId, impactedRuleId, input);
         if (impact) impacts.push(impact);
       }
       const combinedImpact = rescoreImpact.combineImpacts(impacts);
@@ -898,6 +916,9 @@ router.post('/deleteRateRule', async (req, res) => {
         [id, orgId]
       );
       if (recordRows[0]) return 'referenced';
+      const linked = await mixedTemplates.lock(connection, orgId, id);
+      if ((await mixedTemplates.records(connection, orgId, linked)).length) return 'referenced';
+      await mixedTemplates.remove(connection, orgId, linked);
       await clearRateRuleClauses(connection, orgId, id);
       await connection.query('DELETE FROM rate_target_rules WHERE id = ? AND org_id = ?', [id, orgId]);
       return 'success';
@@ -945,7 +966,7 @@ router.post('/generateRateTargetRules', async (req, res) => {
         [activityId, orgId]
       );
       const ruleIds = existingRules.map((item) => safeString(item.id)).filter(Boolean);
-      const referencedRuleIds = new Set();
+      const referencedRuleIds = new Set(await mixedTemplates.linkedRules(connection, orgId, activityId));
       if (ruleIds.length) {
         const [scoreRows] = await connection.query(
           'SELECT id, rule_id FROM score_records WHERE rule_id IN (?) AND org_id = ? FOR UPDATE',
