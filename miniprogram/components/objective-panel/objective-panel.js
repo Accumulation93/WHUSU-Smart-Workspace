@@ -39,7 +39,7 @@ function reasonText(response, fallback, entry) {
 }
 
 function closeState() {
-  return { draft: null, picker: '', pickerOptions: [], pickerValue: [], importerLabels: [], targetCount: '',
+  return { editing: false, draft: null, templateIndex: 0, picker: '', pickerOptions: [], pickerValue: [], importerLabels: [], targetCount: '',
     manual: null, search: '', legacy: false, templates: [], templateName: '', questionViews: [],
     preview: null, scoreRows: [], selectedItem: null };
 }
@@ -92,20 +92,29 @@ Component({
   properties: {
     initialActivityId: String,
     personal: Boolean,
-    subjectiveAvailable: Boolean,
-    objectiveMode: Boolean
+    combined: Boolean,
+    existingCategory: Boolean,
+    saveCategoryLabel: String,
+    subjectBusy: Boolean
   },
   data: {
-    copy, objectSearch, noMatchingObjects, busy: false, failed: false,
+    copy, modes: [copy.subjectiveTitle, copy.categoryTitle], scopes: [copy.allTargets, copy.selectedTargets], objectSearch, noMatchingObjects, busy: false, failed: false,
     activities: [], activity: null, groups: [], ...closeState()
   },
 
   observers: {
-    objectiveMode(value) {
-      if (this._mounted && value && !this.data.draft && !this.data.selectedItem) return this.reload(this.data.initialActivityId);
+    initialActivityId(value) {
+      if (!this._mounted || !this.data.combined || (this.data.activity || {}).id === value) return;
+      orgSession.invalidateRequests(this);
+      this._items = [];
+      this._options = null;
+      this._rows = null;
+      this._displayRows = null;
+      this.setData({ busy: false, failed: false, activity: null, groups: [], ...closeState() });
+      if (value) return this.reload(value);
     },
-    'picker,busy': function(picker, busy) {
-      this.triggerEvent('statechange', { visible: Boolean(picker), busy: Boolean(busy) });
+    'picker,busy,editing,selectedItem': function(picker, busy, editing, selectedItem) {
+      this.triggerEvent('statechange', { visible: Boolean(picker), busy: Boolean(busy), editing: !!(editing || selectedItem) });
     }
   },
 
@@ -113,7 +122,7 @@ Component({
     attached() {
       this._mounted = true;
       orgSession.consume(this);
-      if (this.data.subjectiveAvailable && !this.data.objectiveMode) return;
+      if (this.data.combined && !this.data.initialActivityId) return;
       return this.reload(this.data.initialActivityId || '');
     },
     detached() {
@@ -135,7 +144,7 @@ Component({
         this._displayRows = null;
         this._pendingMessage = '';
         this.setData({ busy: false, activity: null, activities: [], groups: [], ...closeState() });
-        if (!this.data.subjectiveAvailable || this.data.objectiveMode) return this.reload('');
+        if (!this.data.combined || this.data.initialActivityId) return this.reload(this.data.initialActivityId || '');
         return;
       }
       if (this._pendingMessage) {
@@ -148,10 +157,26 @@ Component({
   },
 
   methods: {
-    switchMode(event) {
-      const objective = event.currentTarget.dataset.mode === 'objective';
-      if (this.data.busy || this.data.draft || this.data.selectedItem || this.data.objectiveMode === objective) return;
-      this.triggerEvent('modechange', { objective });
+    selectMode(event) {
+      const { draft, busy, subjectBusy, selectedItem, existingCategory } = this.data;
+      if (busy || subjectBusy || selectedItem || (draft && (draft.itemId || draft.categoryItemId)) || existingCategory) return;
+      const editing = Number(event.detail.value) === 1;
+      if (editing && !draft) return this.openEditor({ currentTarget: { dataset: {} } });
+      this.setData({ editing });
+    },
+
+    selectScope(event) {
+      if (!this.data.busy) this.setData({ 'draft.scope': Number(event.detail.value) === 1 ? 'selected' : 'all' });
+    },
+
+    selectTemplate(event) {
+      const template = this.data.templates[Number(event.detail.value)];
+      if (!template) return this.notify(copy.invalidTemplate);
+      this.chooseTemplate({ currentTarget: { dataset: { id: template.id } } });
+    },
+
+    publishCategories(activityId, groups, ready) {
+      if (this.data.combined) this.triggerEvent('categories', { activityId, groups, ready });
     },
 
     notify(message) {
@@ -174,7 +199,8 @@ Component({
     },
 
     async directory(current, activityId, afterImport) {
-      const response = await callFunction({ name: 'listObjectiveScoreItems', data: {} });
+      const combined = this.data.combined;
+      const response = await callFunction({ name: 'listObjectiveScoreItems', data: combined ? { activityId } : {} });
       if (!current()) return;
       if (response.status !== 'success' || !Array.isArray(response.activities) || !Array.isArray(response.items)) {
         throw { data: response };
@@ -185,14 +211,16 @@ Component({
       const activities = personal
         ? response.activities.filter(row => assigned.has(row.id)).map(row => ({ ...row, canManage: false }))
         : response.activities.filter(row => row.canManage || assigned.has(row.id));
-      const activity = activities.find(item => item.id === activityId) || activities[0] || null;
+      const activity = activities.find(item => item.id === activityId) || (!combined && activities[0]) || null;
       this._items = items.map(item => Object.assign({}, item, {
         canManage: !personal && item.canManage,
         progress: copy.progress(item.importedCount, item.targetCount)
       }));
       this._options = null;
       this._rows = null;
-      this.setData({ activities, activity, ...this.itemsFor(activity), failed: false, ...closeState() });
+      const { groups } = this.itemsFor(activity);
+      this.setData({ activities, activity, groups: combined ? [] : groups, failed: false, ...closeState() });
+      this.publishCategories(activityId, groups, true);
       if (afterImport) {
         const stored = this._items.find(item => item.id === afterImport.itemId);
         if (!stored || stored.revision !== afterImport.revision) throw new Error();
@@ -206,7 +234,7 @@ Component({
         }
         this.renderScores(stored, targets, afterImport.search);
       }
-      top();
+      if (!combined || afterImport) top();
     },
 
     itemsFor(activity) {
@@ -223,6 +251,13 @@ Component({
         const rule = { id: item.id, name: item.name, canManage: item.canManage, canImport: item.canImport,
           canDelete: item.canDelete, locked: item.locked, weight: item.weight, scope: item.scope, progress: item.progress,
           templateName: item.templateName || '', questionCount: copy.questionCount((item.questions || []).length || 1) };
+        if (this.data.combined) {
+          rule.tags = [
+            { className: 'tag-scope', label: rule.scope === 'all' ? copy.allTargets : copy.selectedTargets },
+            { className: 'tag-target', label: [rule.templateName, rule.questionCount].filter(Boolean).join(' · ') },
+            { className: 'tag-weight', label: copy.weight + ' ' + rule.weight }
+          ];
+        }
         group.rules.push(rule);
         group.count = copy.ruleCount(group.rules.length);
       }
@@ -230,7 +265,9 @@ Component({
     },
 
     reload(initial) {
-      const id = typeof initial === 'string' ? initial : (this.data.activity || {}).id;
+      const id = typeof initial === 'string' ? initial : this.data.combined ? this.data.initialActivityId : (this.data.activity || {}).id;
+      if (this.data.combined && !id) return;
+      this.publishCategories(id, [], false);
       return this.run(copy.loadFailed, async current => {
         try {
           await this.directory(current, id);
@@ -259,6 +296,24 @@ Component({
       this._options = { templates: importing ? [] : response.templates || [], members: importing ? [] : response.members || [], admins: importing ? [] : response.admins || [], targets,
         excludedScoreCount: Number(response.excludedScoreCount || 0) };
       return targets;
+    },
+
+    async leaveEditor() {
+      if (this.data.busy || this._leaving || this.data.picker || this._hidden) return false;
+      const { draft, manual, preview, selectedItem } = this.data;
+      if (!selectedItem && !draft) return true;
+      if (draft || manual || preview) {
+        const token = orgSession.beginRequest(this, 'leaveEditor');
+        this._leaving = true;
+        try {
+          const decision = await alert(preview ? copy.discardPreviewConfirm : copy.discardConfirm, copy.confirmDiscard);
+          if (!decision.confirm || !orgSession.isRequestCurrent(this, token) || this._hidden || this.data.busy) return false;
+        } finally {
+          this._leaving = false;
+        }
+      }
+      this.cancel();
+      return true;
     },
 
     cancel() {
@@ -294,7 +349,8 @@ Component({
         };
         const templates = this._options.templates.filter(row => row.questions && row.questions.length)
           .map(row => ({ id: row.id, name: row.name, count: copy.questionCount(row.questions.length) }));
-        this.setData({ draft, templates, legacy: !!item && !item.templateId, importerLabels: importers.map(importerLabel),
+        const templateIndex = Math.max(0, templates.findIndex(row => item && item.templateId === row.id));
+        this.setData({ draft, editing: true, templates, templateIndex, legacy: !!item && !item.templateId, importerLabels: importers.map(importerLabel),
           questionViews: questionViews(item && item.questions), templateName: item && item.templateName || '',
           targetCount: copy.targetCount(draft.targetIds.length) });
         top();
@@ -314,13 +370,11 @@ Component({
       const saved = this._items.find(item => item.id === this.data.draft.itemId);
       if (!template && !saved) return this.notify(copy.invalidTemplate);
       const source = template || saved;
-      this.setData({ 'draft.templateId': template ? template.id : '',
+      const selected = template ? template.id : saved.templateId;
+      this.setData({ templateIndex: Math.max(0, this.data.templates.findIndex(row => row.id === selected)),
+        'draft.templateId': template ? template.id : '',
         'draft.templateSignature': template ? template.signature : '',
         templateName: template ? template.name : saved.templateName || '', questionViews: questionViews(source.questions) });
-    },
-
-    chooseScope(event) {
-      if (!this.data.busy) this.setData({ 'draft.scope': event.currentTarget.dataset.scope });
     },
 
     openPicker(event) {
@@ -414,7 +468,7 @@ Component({
 
     remove(event) {
       const item = this._items.find(row => row.id === event.currentTarget.dataset.id);
-      if (!item || !item.canManage || item.canDelete === false) return this.notify(copy.forbidden);
+      if (!item || !this.data.activity || item.activityId !== this.data.activity.id || !item.canManage || item.canDelete === false) return this.notify(copy.forbidden);
       if (item.locked) return this.notify(copy.locked);
       return this.run(copy.deleteFailed, async current => {
         const last = item.categoryId && !this._items.some(rule => rule.activityId === item.activityId
@@ -441,6 +495,7 @@ Component({
         const rejected = result && ['forbidden', 'invalid_params', 'rate_limited'].includes(result.status);
         if (!rejected || ['changed', 'unavailable', 'locked', 'forbidden'].includes(result.reason)) {
           this._rows = null;
+          this.publishCategories(data.activityId, [], false);
           this.setData({ failed: true, groups: [], ...closeState() });
         }
         this.notify(rejected ? reasonText(result, failure, entry) : unknown);
@@ -456,6 +511,7 @@ Component({
         this.notify(done);
       } catch (_) {
         if (!current()) return;
+        this.publishCategories(data.activityId, [], false);
         this.setData({ failed: true, groups: [], ...closeState() });
         this.notify(refreshFailed);
       }
@@ -463,7 +519,7 @@ Component({
 
     openScores(event) {
       const item = this._items.find(row => row.id === event.currentTarget.dataset.id);
-      if (!item || (!item.canManage && !item.canImport)) return this.notify(copy.forbidden);
+      if (!item || !this.data.activity || item.activityId !== this.data.activity.id || (!item.canManage && !item.canImport)) return this.notify(copy.forbidden);
       return this.run(copy.loadFailed, async current => {
         const targets = await this.optionsFor(item, current, true);
         if (!current()) return;

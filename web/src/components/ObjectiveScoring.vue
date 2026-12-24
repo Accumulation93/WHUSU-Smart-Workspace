@@ -1,30 +1,33 @@
 <template>
-  <section class="card stack objective-panel" role="tabpanel" :aria-label="management ? ui.categoryTitle : ui.title">
-    <div class="row row-wrap">
+  <section class="objective-panel" :class="management ? 'list' : 'card stack'" :role="management ? undefined : 'tabpanel'" :aria-label="management ? ui.categoryTitle : ui.title">
+    <div v-if="!management" class="row row-wrap">
       <ScoringActivitySelect class="grow" contained inline-label :activities="activities" :value="activityId"
-        :disabled="busy || !!loadError" @change="activityId = $event" />
+        :disabled="busy || !!loadError" @change="selectedId = $event" />
       <button type="button" class="btn-quiet" :disabled="busy" @click="reload">{{ loadError ? ui.retry : ui.refresh }}</button>
     </div>
     <AppLoading v-if="busy" :text="ui.loading" />
-    <p v-if="loadError" role="alert" class="notice-line">{{ loadError }}</p>
+    <div v-if="loadError" class="row row-wrap">
+      <p role="alert" class="notice-line">{{ loadError }}</p>
+      <button v-if="management" type="button" class="btn-quiet" :disabled="busy" @click="reload">{{ ui.retry }}</button>
+    </div>
     <template v-else-if="activity">
-      <p class="muted">{{ ui.resultHint }}</p>
+      <p v-if="!management" class="muted">{{ ui.resultHint }}</p>
       <p v-if="activity.locked" class="notice-line">{{ ui.locked }}</p>
-      <button v-else-if="activity.canManage" type="button" class="btn btn-primary" :disabled="busy" @click="edit(null)">{{ ui.createCategory }}</button>
-      <p v-if="!items.length" class="empty-state">{{ activity.canManage ? ui.noItems : ui.noAssignments }}</p>
-      <section v-for="group in groups" :key="group.key" class="stack objective-category">
+      <p v-if="!management && !items.length" class="empty-state">{{ ui.noAssignments }}</p>
+      <article v-for="group in groups" :key="group.key" class="objective-category" :class="management ? 'selection-option-card rule-row stack-tight' : 'stack'">
         <div class="row row-wrap">
-          <strong class="section-title break-all">{{ group.name }}</strong>
+          <span v-if="management" class="chip chip-blue">{{ ui.categoryTitle }}</span>
+          <strong class="break-all" :class="{ 'section-title': !management }">{{ group.name }}</strong>
           <span class="chip chip-blue">{{ ui.ruleCount(group.rules.length) }}</span>
           <button v-if="group.first.categoryId && group.first.canManage && !activity.locked && !group.first.locked"
-            type="button" class="btn-quiet" :disabled="busy" @click="edit(null, group.first)">{{ ui.addRule }}</button>
+            type="button" class="btn-quiet" :disabled="busy || disabled" @click="edit(null, group.first)">{{ ui.addRule }}</button>
         </div>
         <div v-if="management && group.first.canManage" class="row row-wrap">
           <span class="field-label">{{ ui.importer }}</span>
           <span v-for="person in group.first.importers" :key="person.kind + person.id" class="chip chip-sky">{{ person.label || ui.importerUnavailable }}</span>
           <span v-if="!group.first.importers?.length" class="muted break-all">{{ group.first.importerLabel || ui.importerUnavailable }}</span>
         </div>
-      <article v-for="item in group.rules" :key="item.id" class="list-row person-summary-row objective-item">
+      <div v-for="item in group.rules" :key="item.id" class="objective-item" :class="management ? 'stack-tight' : 'list-row person-summary-row'">
         <strong class="list-row-title">{{ item.name }}</strong>
         <div class="row row-wrap">
           <span class="chip chip-sky">{{ ui.weight }} {{ item.weight }}</span>
@@ -35,27 +38,25 @@
         </div>
         <p v-if="item.locked && !activity.locked" class="notice-line">{{ ui.locked }}</p>
         <div v-if="item.canManage && !item.locked && !activity.locked" class="row row-wrap">
-          <button type="button" class="btn-quiet" :disabled="busy" @click="edit(item)">{{ ui.edit }}</button>
-          <button v-if="item.canDelete !== false" type="button" class="btn-quiet btn-quiet-danger" :disabled="busy" @click="remove(item, group)">{{ ui.remove }}</button>
+          <button type="button" class="btn-quiet" :disabled="busy || disabled" @click="edit(item)">{{ ui.edit }}</button>
+          <button v-if="item.canDelete !== false" type="button" class="btn-quiet btn-quiet-danger" :disabled="busy || disabled" @click="remove(item, group)">{{ ui.remove }}</button>
         </div>
         <template v-if="item.canImport && !item.locked && !activity.locked">
-          <button type="button" class="btn btn-primary" :disabled="busy" @click="inspect(item)">{{ ui.manualEntry }}</button>
+          <button type="button" class="btn btn-primary" :disabled="busy || disabled" @click="inspect(item)">{{ ui.manualEntry }}</button>
           <strong>{{ ui.batchImport }}</strong>
           <p class="muted">{{ item.questions?.length ? ui.fileHint : ui.singleScoreHint }}</p>
           <div class="row row-wrap">
-            <button type="button" class="btn btn-secondary grow" :disabled="busy" @click="download(item)">{{ ui.download }}</button>
-            <button type="button" class="btn btn-primary grow" :disabled="busy" @click="choose(item)">{{ ui.chooseFile }}</button>
+            <button type="button" class="btn btn-secondary grow" :disabled="busy || disabled" @click="download(item)">{{ ui.download }}</button>
+            <button type="button" class="btn btn-primary grow" :disabled="busy || disabled" @click="choose(item)">{{ ui.chooseFile }}</button>
           </div>
         </template>
-        <button v-else-if="item.canImport || item.canManage" type="button" class="btn-quiet" :disabled="busy" @click="inspect(item)">{{ ui.currentScore }}</button>
+        <button v-else-if="item.canImport || item.canManage" type="button" class="btn-quiet" :disabled="busy || disabled" @click="inspect(item)">{{ ui.currentScore }}</button>
+      </div>
       </article>
-      </section>
       <FileInput ref="fileInput" hidden accept=".csv,.xlsx" :disabled="busy" @change="previewFile" />
     </template>
-    <p v-else-if="!busy" class="empty-state">{{ management ? ui.noActivities : ui.noAssignments }}</p>
+    <p v-else-if="!busy && !management" class="empty-state">{{ ui.noAssignments }}</p>
   </section>
-  <ObjectiveScoreEditor v-if="editor" :activity="activity" :item="editor.item" :category="editor.category" :items="items" :options="editor.options"
-    :busy="busy" @notice="notice = $event" @cancel="editor = null" @save="save" />
   <GlassDialog v-if="review" :title="review.payload ? ui.preview : ui.currentScore" :busy="busy" @close="review = null">
     <template v-if="!review.payload" #toolbar>
       <input v-model="search" class="field-input" type="search" :placeholder="extension.objectSearch" :aria-label="extension.objectSearch" />
@@ -112,14 +113,15 @@ import { buildRows, parseRows } from '@/shared/objectiveScoreTable.js';
 import FileInput from './FileInput.vue';
 import GlassDialog from './GlassDialog.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
-import ObjectiveScoreEditor from './ObjectiveScoreEditor.vue';
 import ObjectiveManualScore from './ObjectiveManualScore.vue';
 
-const props = defineProps({ activityId: String, management: Boolean, takeInitial: Function });
-const emit = defineEmits(['changed', 'busy', 'unavailable']);
-const activities = shallowRef([]), allItems = shallowRef([]), activityId = ref('');
+const props = defineProps({ activityId: String, management: Boolean, takeInitial: Function, disabled: Boolean, discardEditor: Function });
+const emit = defineEmits(['changed', 'busy', 'unavailable', 'edit']);
+const activities = shallowRef([]), allItems = shallowRef([]), selectedId = ref('');
+const activityId = computed(() => props.management ? props.activityId : selectedId.value);
 const busy = ref(false), notice = ref(''), loadError = ref('');
 const editor = shallowRef(null), review = shallowRef(null), fileInput = ref(null);
+const optionsFailed = ref(false);
 const activity = computed(() => activities.value.find(row => row.id === activityId.value));
 const items = computed(() => allItems.value.filter(item => item.activityId === activityId.value));
 const manual = shallowRef(null);
@@ -179,7 +181,7 @@ async function readList(current) {
   if (!current()) return;
   activities.value = result.activities;
   allItems.value = result.items;
-  if (!activity.value) activityId.value = result.activities.find(row => row.id === props.activityId)?.id || result.activities[0]?.id || '';
+  if (!props.management && !activity.value) selectedId.value = result.activities.find(row => row.id === props.activityId)?.id || result.activities[0]?.id || '';
   loadError.value = '';
   if (!result.activities.length) emit('unavailable');
 }
@@ -202,7 +204,8 @@ function reset() {
   busy.value = false;
   emit('busy', false);
   activities.value = [];
-  activityId.value = '';
+  selectedId.value = '';
+  optionsFailed.value = false;
   notice.value = '';
   invalidate('');
 }
@@ -240,15 +243,30 @@ async function perform(fallback, operation) {
   } finally { if (current()) busy.value = false; }
 }
 function edit(item, category = null) {
+  if (props.disabled || !activity.value?.canManage || activity.value.locked || (item && !item.canManage)) return;
   return perform(ui.loadFailed, async current => {
+    if (editor.value && (!await props.discardEditor() || !current())) return;
+    const selected = activityId.value;
+    optionsFailed.value = true;
     const data = await options(item, true);
-    if (current()) editor.value = { item, category, options: data };
+    if (current() && selected === activityId.value) {
+      optionsFailed.value = false;
+      editor.value = { item, category, options: data };
+      emit('edit');
+    }
   });
 }
+function cancel() { editor.value = null; optionsFailed.value = false; }
+watch(activityId, cancel);
+defineExpose({ activities, activity, groups, review, editor, items, busy, loadError, notice, optionsFailed, edit, save, cancel });
 function inspect(item) {
   return perform(ui.loadFailed, async current => {
+    if (editor.value && (!await props.discardEditor() || !current())) return;
     const rows = await options(item);
-    if (current()) review.value = { item, rows };
+    if (current()) {
+      cancel();
+      review.value = { item, rows };
+    }
   });
 }
 function download(item) {
@@ -270,6 +288,7 @@ function previewFile(event) {
   fileItem = null;
   if (!file || !item) return;
   return perform(ui.previewFailed, async current => {
+    if (editor.value && (!await props.discardEditor() || !current())) return;
     if (!items.value.includes(item)) reject(ui.changed, true);
     if (!/\.(csv|xlsx)$/i.test(file.name)) reject(ui.invalidTable);
     const sheets = await readTable(file, reference(item)).catch(error => {
@@ -294,6 +313,7 @@ function previewFile(event) {
     if (!current()) return;
     if (preview.revision !== payload.revision || preview.count !== rows.length
       || preview.overwrittenCount !== comparisons.filter(row => row.score != null).length) reject(ui.changed, true);
+    cancel();
     review.value = { item, rows: comparisons, overwritten: preview.overwrittenCount, payload };
   });
 }
@@ -345,6 +365,7 @@ function save(payload, removed, resetCount) {
 }
 function remove(item, group) {
   return perform(ui.deleteFailed, async current => {
+    if (editor.value && (!await props.discardEditor() || !current())) return;
     const last = Boolean(item.categoryId && group.rules.length === 1);
     const body = last ? ui.deleteLastConfirm(item.name, group.name) : ui.deleteConfirm(item.name);
     if (!await confirmAction({ title: ui.remove, body, confirmText: ui.confirmDelete, danger: true })) return;
@@ -373,5 +394,6 @@ function submitImport() {
 </script>
 <style scoped>
 .objective-category .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.objective-category.rule-row { flex-direction: column; align-items: stretch; min-width: 0; flex: none; cursor: default; }
 .objective-item { gap: var(--ui-list-gap); }
 </style>

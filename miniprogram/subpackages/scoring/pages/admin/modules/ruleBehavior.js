@@ -122,6 +122,8 @@ module.exports = Behavior({
 
     async loadRuleList(options = {}) {
       const request = orgSession.beginRequest(this, 'ruleList');
+      const activityId = this.data.currentActivityId;
+      this.setData({ rulesLoadedFor: '' });
       const silent = !!options.silent;
       if (!silent) {
         this.setLoading('rules', true);
@@ -142,6 +144,7 @@ module.exports = Behavior({
         if (this.data.authorizationEnforced) this.setData({ departmentList: (result.configurationCandidates || {}).departments || [], identityList: (result.configurationCandidates || {}).identities || [], ruleTemplateList: (result.configurationCandidates || {}).templates || [] });
         const activityRatioPolicy = result.activityUnknownRatioPolicy;
         this.setData({
+          rulesLoadedFor: activityId,
           ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [],
           ruleObjects: (result.configurationCandidates || {}).objects || [],
           ruleAssignments: (result.configurationCandidates || {}).assignments || [],

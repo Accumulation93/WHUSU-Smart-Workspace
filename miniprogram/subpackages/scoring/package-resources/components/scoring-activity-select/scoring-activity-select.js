@@ -1,4 +1,4 @@
-const copy = require('../../../../../locales/zh-CN/scoringExtension');
+const copy = require('../../locales/zh-CN/scoringExtension');
 
 Component({
   options: { styleIsolation: 'apply-shared' },

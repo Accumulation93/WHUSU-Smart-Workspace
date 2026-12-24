@@ -14,7 +14,7 @@
       <span class="notice-line grow" role="alert">{{ objective.loadFailed }}</span>
       <button type="button" class="btn-quiet" :disabled="actionBusy" @click="discoverObjective">{{ objective.retry }}</button>
     </section>
-    <section v-if="!showObjective && (permissionLoading || permissionNotice || (!tabs.length && !objectiveFailed))" class="card stack">
+    <section v-if="!objectiveOnly && (permissionLoading || permissionNotice || (!tabs.length && !objectiveFailed))" class="card stack">
       <AppLoading v-if="permissionLoading || objectiveLoading" /><span v-else class="notice-line">{{ permissionNotice || copy.errors.permissionDenied }}</span>
       <button v-if="permissionNotice" type="button" class="btn-quiet" @click="loadPermissions">{{ personnel.dictionaryRetry }}</button>
     </section>
@@ -39,15 +39,11 @@
     <AdminActivityPanel v-if="activeTab === 'activities'" :state="activityState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminTemplatePanel v-else-if="activeTab === 'templates'" :state="templateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <template v-else-if="activeTab === 'rules'">
-      <div v-if="subjectiveAccess && objectiveAccess" class="tabs workspace-secondary-tabs rule-modes" role="tablist" :aria-label="ADMIN_TABS.rules.label">
-        <button type="button" role="tab" class="tab" :class="{ 'tab-active': !showObjective }" :aria-selected="!showObjective"
-          :disabled="actionBusy" @click="objectiveMode = false">{{ objective.subjectiveTitle }}</button>
-        <button type="button" role="tab" class="tab" :class="{ 'tab-active': showObjective }" :aria-selected="showObjective"
-          :disabled="actionBusy" @click="objectiveMode = true">{{ objective.categoryTitle }}</button>
-      </div>
-      <ObjectiveScoring v-if="showObjective" management :take-initial="takeObjective"
+      <ObjectiveScoring v-if="objectiveOnly && !objectiveManage" :take-initial="takeObjective"
         :activity-id="ruleState.activityId || resultState.activityId" @busy="actionBusy = $event" @unavailable="objectiveAccess = false" />
-      <AdminRulePanel v-else-if="subjectiveAccess" :state="ruleState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
+      <AdminRulePanel v-else-if="subjectiveAccess || objectiveManage" ref="rulePanel" :state="ruleState" :subjective="subjectiveAccess"
+        :objective-access="objectiveAccess" :objective-pending="objectiveLoading || objectiveFailed" :take-objective="takeObjective"
+        :disabled="permissionLoading || (subjectiveAccess && !!permissionNotice)" @busy="actionBusy = $event" @unavailable="objectiveAccess = false" />
     </template>
     <AdminResultPanel v-else-if="activeTab === 'results'" :state="resultState" :profile="profile" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminAuditTemplatePanel v-else-if="activeTab === 'auditTemplates'" :state="auditTemplateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy=$event" />
@@ -183,8 +179,7 @@ const canMigration = computed(() => hasAdminCapability(profile.value, 'hr.people
 const canReadAuthPolicy = computed(() => hasAdminCapability(profile.value, 'auth.policy.manage', 'auth.policy.read'));
 provideAdminCapabilities(profile);
 const actionBusy = ref(false);
-const objectiveMode = ref(false);
-const { available: objectiveAccess, loading: objectiveLoading, failed: objectiveFailed,
+const { available: objectiveAccess, manageable: objectiveManage, loading: objectiveLoading, failed: objectiveFailed,
   discover: discoverObjective, takeInitial: takeObjective } = useObjectiveDirectory(true, () => subAppKey.value === 'scoring');
 const activityState = reactive({ form: { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }, resetAfterRead: false });
 const templateState = reactive({ form: emptyTemplateForm(), resetAfterRead: false, expanded: null });
@@ -202,7 +197,7 @@ const dictionaryStates = reactive(Object.fromEntries(['departments', 'workGroups
 const module = computed(() => adminModule(subAppKey.value));
 const standardTabs = computed(() => adminTabs(subAppKey.value, profile.value));
 const subjectiveAccess = computed(() => standardTabs.value.some(tab => tab.key === 'rules'));
-const showObjective = computed(() => activeTab.value === 'rules' && objectiveAccess.value && (!subjectiveAccess.value || objectiveMode.value));
+const objectiveOnly = computed(() => activeTab.value === 'rules' && objectiveAccess.value && !subjectiveAccess.value);
 const tabs = computed(() => {
   const allowed = standardTabs.value.slice();
   if (subAppKey.value !== 'scoring' || !objectiveAccess.value || subjectiveAccess.value) return allowed;
@@ -256,8 +251,10 @@ function goWorkRole() {
   router.push({ name: 'workRole' });
 }
 
-function selectTab(key) {
+const rulePanel = ref(null);
+async function selectTab(key) {
   if (actionBusy.value || (!(key === 'rules' && objectiveAccess.value) && (permissionLoading.value || permissionNotice.value)) || !tabs.value.some(tab => tab.key === key)) return;
+  if (key !== 'rules' && rulePanel.value && !await rulePanel.value.discardEditor()) return;
   activeTab.value = key;
   if (!props.embedded) router.replace({ name: 'adminConsole', query: { subApp: subAppKey.value, tab: key } });
 }
@@ -327,7 +324,6 @@ async function loadPermissions() {
   }
 }
 function resetView() {
-  objectiveMode.value = false;
   permissionGeneration++;
   generation++; profile.value = null; activeTab.value = ''; rows.value = []; keyword.value = ''; loadNotice.value = '';
   Object.assign(activityState.form, { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }); activityState.resetAfterRead = false;
@@ -343,7 +339,7 @@ function resetView() {
   }
 }
 function onVisibilityChange() {
-  if (showObjective.value) return;
+  if (activeTab.value === 'rules' && objectiveAccess.value) return;
   resetView();
   if (!document.hidden) loadPermissions();
 }

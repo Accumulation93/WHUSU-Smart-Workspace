@@ -1,4 +1,4 @@
-const { inputFile } = require('../../../../utils/fileIO');
+const { inputFile } = require('../../package-resources/utils/fileIO');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/verification/verification');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
 const {

@@ -12,7 +12,7 @@ import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 const button = (parent, name) => parent.getByRole('button', { name, exact: true });
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
 const objectiveTab = page => page.getByRole('tab', { name: ui.title, exact: true });
-const categoryMode = page => page.getByRole('tab', { name: ui.categoryTitle, exact: true });
+const categoryMode = page => page.locator('.scoring-mode');
 const questions = [
   { question: 'Hours', weight: 1, minValue: 0, maxValue: 100, stepValue: 5, startValue: 0, scoreOptions: [] },
   { question: 'Hours', weight: 1, minValue: 0, maxValue: 50, stepValue: 10, startValue: 0, scoreOptions: [0, 40, 50] }
@@ -54,7 +54,11 @@ async function setup(page, { admin = false, manage = false, object = false, lock
     if (!data) return route.abort();
     return route.fulfill({ json: { status: 'success', ...data } });
   });
-  await on('listAccessibleScoreActivities', () => ({ list: [] }));
+  await on('listAccessibleScoreActivities', () => ({ list: manage ? [activity] : [] }));
+  await on('listRateRules', () => ({ rules: [] }));
+  await on('listDepartments', () => ({ departments: [] }));
+  await on('listIdentities', () => ({ identities: [] }));
+  await on('listScoreTemplates', () => ({ list: [] }));
   await on('getMyAdminPermissions', () => ({ adminLevel: 'admin', permissions: manage ? { 'scoring.rules': true, 'scoring.results': true } : {} }));
   await on('listObjectiveScoreItems', () => state.failRead ? null : ({ activities: [activity], items: state.deleted.length ? [] : [item, ...(state.added || [])] }));
   await on('getObjectiveScoreOptions', body => ({ revision: body.itemId ? item.revision : 0, excludedScoreCount: body.itemId ? 1 : 0,
@@ -83,7 +87,10 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   await page.goto(admin ? '/web/admin?subApp=scoring' : '/web/scoring/tasks');
   if (admin) {
     const rules = page.getByRole('tab', { name: adminCopy.copy_9ad6311419, exact: true });
-    if (manage) { await rules.click(); await categoryMode(page).click(); }
+    if (manage) await rules.click();
+    await expect(page.getByRole('tab', { name: ui.categoryTitle })).toHaveCount(0);
+    if (manage && !locked) await expect(categoryMode(page)).toHaveValue('subjective');
+    else await expect(categoryMode(page)).toHaveCount(0);
     await expect(rules).toHaveAttribute('aria-selected', 'true');
     await expect(objectiveTab(page)).toHaveCount(0);
   } else await expect(objectiveTab(page)).toHaveAttribute('aria-selected', 'true');
@@ -151,7 +158,7 @@ test('objective save separates assignment and admin keys, confirms exclusion bef
   const state = await setup(page, { admin: true, manage: true });
   await expect(button(page, ui.remove)).toHaveCount(0);
   await button(page, ui.edit).click();
-  const form = dialog(page, ui.edit);
+  const form = page.locator('.objective-form');
   await form.locator('input').last().fill('0.125');
   await form.locator('select').first().selectOption('assignment');
   await button(form, ui.chooseImporter).click();
@@ -163,12 +170,12 @@ test('objective save separates assignment and admin keys, confirms exclusion bef
   const targets = dialog(page, ui.chooseTargets);
   await targets.locator('.personnel-option').first().click();
   await button(targets, picker.confirm).click();
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await expect(dialog(page, ui.scope)).toContainText(ui.scopeConfirm('Attendance', 2));
   await button(dialog(page, ui.scope), copy.common.cancel).click();
   expect(state.saved).toEqual([]);
   state.item.canDelete = true;
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await button(page, ui.confirmScope).click();
   await acknowledge(page, ui.saved);
   expect(state.saved[0]).toMatchObject({ activityId: 'ac', itemId: 'item', revision: 3, weight: 0.125,
@@ -176,7 +183,7 @@ test('objective save separates assignment and admin keys, confirms exclusion bef
   await button(page, ui.remove).click();
   await button(page, ui.confirmDelete).click();
   await acknowledge(page, ui.deleted);
-  await expect(page.getByText(ui.noItems)).toBeVisible();
+  await expect(page.getByText(adminCopy.copy_9511306804)).toBeVisible();
   expect(state.deleted[0]).toMatchObject({ activityId: 'ac', itemId: 'item', revision: 4 });
 });
 
@@ -203,17 +210,17 @@ test('objective published activity hides all write actions', async ({ page }) =>
 
 test('objective new item accepts an administrator and scoped non-person targets', async ({ page }) => {
   const state = await setup(page, { admin: true, manage: true, object: true });
-  await button(page, ui.createCategory).click();
-  const form = dialog(page, ui.createCategory);
+  await categoryMode(page).selectOption('objective');
+  const form = page.locator('.objective-form');
   await form.locator('input').first().fill('Clerks');
   await form.locator('input').nth(1).fill('Participation');
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await acknowledge(page, ui.invalidImporter);
   await form.locator('select').first().selectOption('admin');
   await button(form, ui.chooseImporter).click();
   await dialog(page, ui.chooseImporter).locator('.personnel-option').click();
   await button(dialog(page, ui.chooseImporter), picker.confirm).click();
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await acknowledge(page, ui.invalidTemplate);
   await form.locator('select').last().selectOption('t1');
   await expect(form.locator('.objective-question')).toHaveCount(2);
@@ -222,7 +229,7 @@ test('objective new item accepts an administrator and scoped non-person targets'
   await button(form, ui.chooseTargets).click();
   await dialog(page, ui.chooseTargets).locator('.object-option').last().click();
   await button(dialog(page, ui.chooseTargets), picker.confirm).click();
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await acknowledge(page, ui.saved);
   expect(state.saved[0]).toMatchObject({ activityId: 'ac', revision: 0, weight: 1, name: 'Participation',
     categoryName: 'Clerks', categoryId: '', templateId: 't1', templateSignature: 'v1',
@@ -298,16 +305,20 @@ test('objective management shares the rules tab with one activity selector and n
     permissions: { 'scoring.activities': true, 'scoring.templates': true, 'scoring.rules': true, 'scoring.results': true, 'scoring.publications': true } } }));
   await page.route('**/api/listObjectiveScoreItems', route => route.fulfill({ json: { status: 'success',
     activities: [{ id: 'ac', name: 'Activity', canManage: true }], items: [] } }));
-  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  for (const [name, data] of Object.entries({ listAccessibleScoreActivities: { list: [] }, listDepartments: { departments: [] },
+    listScoreTemplates: { list: [] }, listIdentities: { identities: [] }, getObjectiveScoreOptions: { targets: [], members: [], admins: [], templates: [template] } })) {
+    await page.route('**/api/' + name, route => route.fulfill({ json: { status: 'success', ...data } }));
+  }
   await page.goto('/web/admin?subApp=scoring&tab=rules');
   const original = page.url();
   const tabs = page.locator('.admin-tabs').getByRole('tab');
   await expect(tabs).toHaveText([adminCopy.copy_5aa4cb13ec, adminCopy.copy_5a49161fd7, adminCopy.copy_9ad6311419,
     adminCopy.scoringResultsTab, adminCopy.scoringPublicationTab]);
-  await categoryMode(page).click();
+  await expect(categoryMode(page)).toHaveValue('objective');
   await expect(page.locator('.scoring-activity-select')).toHaveCount(1);
-  await expect(button(page, ui.createCategory)).toBeVisible();
-  await expect(page.getByText(ui.noItems)).toBeVisible();
+  await expect(button(page, ui.createCategory)).toHaveCount(0);
+  await expect(page.locator('.objective-form')).toBeVisible();
+  await expect(page.getByText(adminCopy.copy_9511306804)).toBeVisible();
   expect(page.url()).toBe(original);
   expect(await tabs.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
   const bar = page.locator('.admin-tabs');
@@ -316,6 +327,80 @@ test('objective management shares the rules tab with one activity selector and n
   await tabs.nth(3).click();
   await expect(page.locator('.objective-panel')).toHaveCount(0);
   await expect(page.locator('.result-panel')).toBeVisible();
+});
+
+test('mixed categories share the original list, preserve drafts and isolate filters and selection', async ({ page }) => {
+  const state = await setup(page, { admin: true, manage: true, multi: true });
+  state.added = [{ ...state.item, id: 'second', name: 'Other' }];
+  const rules = ['A', 'B'].map(name => ({ id: name, scorerDepartment: name, scorerIdentity: name, clauses: [] }));
+  await page.route('**/api/listRateRules', route => route.fulfill({ json: { status: 'success', rules } }));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const mode = categoryMode(page);
+  await expect(mode).toHaveValue('subjective');
+  await expect(page.locator('.category-count')).toHaveText('3 / 3');
+  await expect(page.locator('.objective-category')).toHaveCount(1);
+  await expect(page.locator('.objective-item')).toHaveCount(2);
+  await button(page, adminCopy.copy_e1d94e445d).click();
+  await expect(page.locator('.rule-row[aria-checked=true]')).toHaveCount(2);
+  await expect(page.locator('.objective-category[aria-checked]')).toHaveCount(0);
+  await page.getByLabel(adminCopy.copy_1a978b0d52, { exact: true }).selectOption('A');
+  await page.getByLabel(adminCopy.copy_12367d56b7, { exact: true }).selectOption('B');
+  await expect(page.getByText(ui.noMatchingSubjective)).toBeVisible();
+  await expect(page.locator('.category-count')).toHaveText('1 / 3');
+  await button(page, adminCopy.copy_cec32bdb96).click();
+  await mode.selectOption('objective');
+  const name = page.locator('.objective-form input').first();
+  await name.fill('Draft');
+  await mode.selectOption('subjective');
+  await expect(name).toBeHidden();
+  await mode.selectOption('objective');
+  await expect(name).toHaveValue('Draft');
+  await expect(page.locator('.category-count')).toHaveText('3 / 3');
+  await button(page.locator('.objective-item').first(), ui.edit).click();
+  await button(page.getByRole('dialog'), copy.common.cancel).click();
+  await expect(name).toHaveValue('Draft');
+  await button(page.locator('.rule-row[role=checkbox]').first(), adminCopy.copy_e040ae3016).click();
+  await button(page.getByRole('dialog'), ui.confirmDiscard).click();
+  await expect(mode).toHaveValue('subjective');
+  await expect(mode).toBeDisabled();
+  await button(page, adminCopy.createScorerCategory).click();
+  await expect(mode).toBeEnabled();
+  await button(page.locator('.objective-item').first(), ui.edit).click();
+  await expect(name).toHaveValue('Clerks');
+  await expect(mode).toHaveValue('objective');
+  await expect(mode).toBeDisabled();
+  expect(state.saved).toHaveLength(0);
+});
+
+test('shared activity switch never reuses a draft and a failed rule list leaves authorized imports usable', async ({ page }) => {
+  const state = await setup(page, { admin: true, manage: true });
+  const activities = [{ id: 'ac', name: 'First', canManage: true }, { id: 'other', name: 'Second', canManage: true }];
+  await page.route('**/api/listObjectiveScoreItems', route => route.fulfill({ json: { status: 'success', activities, items: [state.item] } }));
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: activities } }));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const activity = page.locator('.scoring-activity-select select');
+  const name = page.locator('.objective-form input').first();
+  await categoryMode(page).selectOption('objective');
+  await name.fill('Draft');
+  await activity.selectOption('other');
+  await button(dialog(page, extension.switchActivityTitle), extension.cancelSwitch).click();
+  await expect(activity).toHaveValue('ac');
+  await expect(name).toHaveValue('Draft');
+  await activity.selectOption('other');
+  await button(dialog(page, extension.switchActivityTitle), extension.confirmSwitch).click();
+  await expect(activity).toHaveValue('other');
+  await expect(page.getByText(adminCopy.copy_9511306804)).toBeVisible();
+  await expect(page.locator('.objective-item')).toHaveCount(0);
+  await page.route('**/api/listRateRules', route => route.fulfill({ json: { status: 'forbidden' } }));
+  await activity.selectOption('ac');
+  await expect(page.locator('.objective-item')).toBeVisible();
+  await expect(page.locator('.objective-form')).toBeVisible();
+  await expect(name).toHaveValue('');
+  await expect(page.getByText(adminCopy.copy_9511306804)).toHaveCount(0);
+  await expect(page.locator('.category-count')).toHaveCount(0);
+  await button(page, ui.manualEntry).click();
+  await expect(dialog(page, ui.currentScore)).toBeVisible();
+  expect(state.saved).toHaveLength(0);
 });
 
 test('objective unavailable to unassigned members, failed discovery retries independently', async ({ page }) => {
@@ -403,14 +488,14 @@ test('objective manual and table entries replace one shared answer set with a si
 test('objective existing category adds another rule with the category revision and linked template', async ({ page }) => {
   const state = await setup(page, { admin: true, manage: true, multi: true });
   await button(page, ui.addRule).click();
-  const form = dialog(page, ui.addRule);
+  const form = page.locator('.objective-form');
   await expect(form.locator('input').first()).toBeDisabled();
   await expect(form.locator('input').first()).toHaveValue('Clerks');
   await expect(button(form, ui.chooseImporter)).toHaveCount(0);
   await form.locator('input').nth(1).fill('Events');
   await form.locator('select').last().selectOption('t2');
   await expect(form.locator('.objective-question')).toHaveCount(1);
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await acknowledge(page, ui.saved);
   expect(state.saved[0]).toMatchObject({ categoryItemId: 'item', categoryId: 'category1', categoryRevision: 3,
     templateId: 't2', templateSignature: 'v2', name: 'Events' });
@@ -425,7 +510,7 @@ test('objective existing category adds another rule with the category revision a
 test('objective template replacement asks before resetting scores and retains multiple assignees', async ({ page }) => {
   const state = await setup(page, { admin: true, manage: true, multi: true });
   await button(page, ui.edit).click();
-  const form = dialog(page, ui.edit);
+  const form = page.locator('.objective-form');
   await form.locator('select').first().selectOption('assignment');
   await button(form, ui.chooseImporter).click();
   const people = dialog(page, ui.chooseImporter);
@@ -434,12 +519,12 @@ test('objective template replacement asks before resetting scores and retains mu
   await button(people, picker.confirm).click();
   await expect(form).toContainText(ui.importerCount(3));
   await form.locator('select').last().selectOption('t2');
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   const confirmation = dialog(page, ui.replaceTemplate);
   await expect(confirmation).toContainText(ui.confirmReset('Attendance', 3));
   await button(confirmation, copy.common.cancel).click();
   expect(state.saved).toHaveLength(0);
-  await button(form, ui.save).click();
+  await button(form, adminCopy.saveScorerCategory).click();
   await button(confirmation, ui.resetTemplate).click();
   await acknowledge(page, ui.saved);
   expect(state.saved[0]).toMatchObject({ itemId: 'item', revision: 3, confirmReset: true, templateId: 't2', templateSignature: 'v2',
@@ -465,7 +550,7 @@ test('objective deletion distinguishes the last rule from one of several', async
   const state = await setup(page, { admin: true, manage: true, multi: true });
   state.item.canDelete = true;
   const panel = page.locator('.objective-panel');
-  await button(panel, ui.refresh).click();
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
   await button(panel, ui.remove).click();
   await expect(dialog(page, ui.remove)).toContainText(ui.deleteLastConfirm('Attendance', 'Clerks'));
   await button(dialog(page, ui.remove), ui.confirmDelete).click();
@@ -473,7 +558,7 @@ test('objective deletion distinguishes the last rule from one of several', async
   expect(state.deleted[0]).toMatchObject({ itemId: 'item', confirmLast: true });
   state.deleted = [];
   state.added = [{ ...state.item, id: 'another', name: 'Events' }];
-  await button(panel, ui.refresh).click();
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
   await expect(panel.locator('.objective-item')).toHaveCount(2);
   await button(panel, ui.remove).first().click();
   await expect(dialog(page, ui.remove)).toContainText(ui.deleteConfirm('Attendance'));

@@ -1,35 +1,35 @@
-const scoringExtension = require('../../../../../../../../../locales/zh-CN/scoringExtension');
+const scoringExtension=require('../../../../../../locales/zh-CN/scoringExtension');
 
 Component({
-options: {
-styleIsolation: 'apply-shared'
+options:{
+styleIsolation:'apply-shared'
 },
 
-properties: {
-visible: Boolean,
-localeCopy: Object,
-recordDetail: Object,
-canRevoke: Boolean
+properties:{
+visible:Boolean,
+localeCopy:Object,
+recordDetail:Object,
+canRevoke:Boolean
 },
 
-data: { scoringExtension },
+data:{scoringExtension},
 
-methods: {
-emitClose() {
+methods:{
+emitClose(){
 this.triggerEvent('close');
 },
 
-emitRevoke(e) {
-this.triggerEvent('revoke', { id: e.currentTarget.dataset.id });
+emitRevoke(e){
+this.triggerEvent('revoke',{id:e.currentTarget.dataset.id});
 },
 
-emitToggleScoreLabel(e) {
-this.triggerEvent('togglescorelabel', {
-templateIndex: e.currentTarget.dataset.templateIndex,
-questionIndex: e.currentTarget.dataset.questionIndex
+emitToggleScoreLabel(e){
+this.triggerEvent('togglescorelabel',{
+templateIndex:e.currentTarget.dataset.templateIndex,
+questionIndex:e.currentTarget.dataset.questionIndex
 });
 },
 
-noop() {}
+noop(){}
 }
 });

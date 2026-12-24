@@ -1,7 +1,6 @@
 <template>
-  <GlassDialog :title="item ? ui.edit : category ? ui.addRule : ui.createCategory" :busy="busy" @close="emit('cancel')">
-    <strong class="break-all">{{ activity.name }}</strong>
-    <section class="list-row person-summary-row">
+  <div class="stack objective-form">
+    <section class="stack-tight">
       <label class="field">
         <span class="field-label">{{ ui.categoryName }}</span>
         <input v-model="categoryName" class="field-input" :disabled="busy || !!category" :placeholder="ui.categoryPlaceholder" />
@@ -34,7 +33,7 @@
       <input v-model="weight" class="field-input" inputmode="decimal" :disabled="busy" />
     </label>
     <p class="muted">{{ ui.weightHint }}</p>
-    <section class="list-row person-summary-row">
+    <section class="stack-tight">
       <label class="field">
         <span class="field-label">{{ ui.scope }}</span>
         <select v-model="scope" class="field-input" :disabled="busy">
@@ -63,11 +62,11 @@
       <span class="chip chip-blue">{{ ui.questionCount(questions.length) }}</span>
     </div>
     <ObjectiveQuestions :questions="questions" />
-    <template #footer>
-      <button type="button" class="btn btn-secondary" :disabled="busy" @click="emit('cancel')">{{ ui.cancel }}</button>
-      <button type="button" class="btn btn-primary" :disabled="busy" @click="submit">{{ ui.save }}</button>
-    </template>
-  </GlassDialog>
+    <div class="rule-actions">
+      <button type="button" class="btn btn-primary" :disabled="busy" @click="submit">{{ admin.saveScorerCategory }}</button>
+      <button type="button" class="btn btn-secondary" :disabled="busy" @click="emit('cancel')">{{ item || category ? admin.createScorerCategory : ui.cancel }}</button>
+    </div>
+  </div>
   <PersonnelPicker v-if="picker === 'importer'" :title="ui.chooseImporter"
     :mode="kind === 'assignment' ? 'assignment' : 'person'" :options="importers" :value="selectedByKind"
     @cancel="picker = ''" @confirm="selectImporter" />
@@ -78,16 +77,16 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/objectiveScoring.js';
 import { parseDecimal } from '@/shared/objectiveScoreTable.js';
-import GlassDialog from './GlassDialog.vue';
+import admin from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import ObjectiveQuestions from './ObjectiveQuestions.vue';
 
 const props = defineProps({ activity: Object, options: Object, item: Object, category: Object, busy: Boolean, items: Array });
-const emit = defineEmits(['save', 'cancel', 'notice']);
+const emit = defineEmits(['save', 'cancel', 'notice', 'picking']);
 const name = ref(props.item?.name || '');
 const weight = ref(String(props.item?.weight ?? 1));
 const source = props.item || props.category;
@@ -101,7 +100,12 @@ const chosen = computed(() => templates.value.find(row => row.id === templateId.
 const questions = computed(() => chosen.value?.questions || props.item?.questions || []);
 const scope = ref(props.item?.scope || 'all');
 const targetIds = ref(props.item?.scope === 'selected' ? props.item.targetIds.slice() : []);
+const draft = () => JSON.stringify([categoryName.value, chosenIds.value, name.value, weight.value, scope.value, targetIds.value, templateId.value]);
+const initialDraft = draft();
+defineExpose({ dirty: computed(() => draft() !== initialDraft) });
 const picker = ref('');
+watch(picker, value => emit('picking', !!value), { flush: 'sync' });
+onBeforeUnmount(() => emit('picking', false));
 const assignment = row => ({
   ...row,
   assignmentId: row.assignmentId || row.id,
@@ -166,3 +170,7 @@ function submit() {
   }, removed, resetCount);
 }
 </script>
+<style scoped>
+.rule-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-inline-gap); }
+.objective-form .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+</style>

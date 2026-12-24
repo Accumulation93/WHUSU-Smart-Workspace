@@ -15,28 +15,12 @@
   <view class="admin-workbench" wx:if="{{hasPermission || (activeTab === 'rules' && objectivePending)}}" hidden="{{!hasPermission}}">
     <view class="tabs workspace-secondary-tabs {{visibleTabs.length > 4 && scoringWorkspace ? 'scoring-tabs-expanded' : ''}}">
         <view wx:for="{{visibleTabs}}" wx:key="*this" wx:for-item="tabKey" class="tab {{activeTab === tabKey ? 'tab-active' : ''}} ui-motion-chip" data-tab="{{tabKey}}" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-          <block wx:if="{{tabKey === 'activities'}}">{{localeCopy.copy_5aa4cb13ec}}</block>
-          <block wx:elif="{{tabKey === 'templates'}}">{{localeCopy.copy_5a49161fd7}}</block>
-          <block wx:elif="{{tabKey === 'rules'}}">{{localeCopy.copy_9ad6311419}}</block>
-          <block wx:elif="{{tabKey === 'results'}}">{{canReadScoreTasks && !canReadScoreResults ? localeCopy.scoringCompletionTab : localeCopy.scoringResultsTab}}</block>
-          <block wx:elif="{{tabKey === 'hrInfo'}}">{{localeCopy.copy_166a418985}}</block>
-          <block wx:elif="{{tabKey === 'hrTemplates'}}">{{localeCopy.copy_a0d495faa0}}</block>
-          <block wx:elif="{{tabKey === 'departments'}}">{{localeCopy.copy_c15260b37c}}</block>
-          <block wx:elif="{{tabKey === 'workGroups'}}">{{localeCopy.copy_303b7a8611}}</block>
-          <block wx:elif="{{tabKey === 'identities'}}">{{localeCopy.copy_38f7aca35c}}</block>
-          <block wx:elif="{{tabKey === 'assignmentNatures'}}">{{localeCopy.hrAssignmentNature}}</block>
-          <block wx:elif="{{tabKey === 'admins'}}">{{localeCopy.copy_72d3c6f7c2}}</block>
-          <block wx:elif="{{tabKey === 'settings'}}">{{localeCopy.copy_a8792b30e7}}</block>
-          <block wx:elif="{{tabKey === 'publications'}}">{{localeCopy.scoringPublicationTab}}</block>
-          <block wx:elif="{{tabKey === 'auditTemplates'}}">{{localeCopy.copy_7312ee863e}}</block>
-          <block wx:elif="{{tabKey === 'auditStamps'}}">{{localeCopy.copy_8ef1f4695c}}</block>
-          <block wx:elif="{{tabKey === 'auditSubmissions'}}">{{localeCopy.copy_be547ba4c7}}</block>
-          <block wx:elif="{{tabKey === 'auditVerification'}}">{{localeCopy.copy_e68b797796}}</block>
+          {{tabKey === 'results' && canReadScoreTasks && !canReadScoreResults ? localeCopy.scoringCompletionTab : tabLabels[tabKey]}}
         </view>
     </view>
 
 
-    <objective-panel wx:if="{{activeTab === 'rules'}}" id="objective-panel" subjective-available="{{subjectiveAvailable}}" objective-mode="{{objectiveMode}}" bindmodechange="onRuleModeChange" initial-activity-id="{{currentActivityId}}" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
+    <objective-panel wx:if="{{activeTab === 'rules' && !subjectiveAvailable}}" id="objective-panel" personal="{{true}}" initial-activity-id="{{currentActivityId}}" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
     <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'results'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
     <scoring-admin-activity-panel id="scoring-activity-panel" wx:if="{{activeTab === 'activities'}}"
       locale-copy="{{localeCopy}}"
@@ -287,13 +271,12 @@
     </view>
     </viewport-portal>
 
-    <view class="section-stack scoring-rules-section" wx:if="{{activeTab === 'rules' && subjectiveAvailable && !objectiveMode}}">
+    <view class="section-stack scoring-rules-section" wx:if="{{activeTab === 'rules' && subjectiveAvailable}}">
       <view id="scoring-rule-editor" class="rule-panel">
-        <view class="rule-panel-head">
-          <view class="rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>
-        </view>
-        <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
-        <block wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
+        <view class="rule-panel-head rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>
+        <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities || objectiveBusy || objectiveEditing}}" bindchange="selectManagedActivity" />
+        <objective-panel id="objective-panel" combined="{{true}}" existing-category="{{!!ruleForm.id}}" subject-busy="{{loadingMap.saveRule || loadingMap.batchSaveRules || loadingMap.rules || loadingMap.activities}}" save-category-label="{{localeCopy.saveScorerCategory}}" initial-activity-id="{{currentActivityId}}" bindcategories="onObjectiveCategories" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
+        <block wx:if="{{!objectiveEditing && (authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules']))}}">
         <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : scoringExtension.scorerByConditions}}</view></picker></view>
         <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field"><readonly-person-table people="{{ruleScorerPeople}}" /><button class="secondary-btn ui-motion-button" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button></view>
         <view wx:if="{{ruleForm.scorerSelection !== 'assignments'}}" class="field"><view class="field-label">{{ruleRelations.nature}}</view><view wx:if="{{ruleForm.legacyNature}}" class="scoring-guidance">{{ruleRelations.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{ruleScorerNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="toggleRuleNature">{{item.name}}</view></view></view>
@@ -334,11 +317,9 @@
         </block>
       </view>
 
-      <view class="rule-panel" wx:if="{{authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules'])}}">
+      <view class="rule-panel" wx:if="{{!objectiveEditing && (authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules']))}}">
         <view class="rule-panel-head rule-panel-head-row">
-          <view>
-            <view class="rule-panel-title">{{currentActivityTargetKind === 'object' ? scoringExtension.objectScopeTitle : localeCopy.copy_ec62916da5}}</view>
-          </view>
+          <view class="rule-panel-title">{{currentActivityTargetKind === 'object' ? scoringExtension.objectScopeTitle : localeCopy.copy_ec62916da5}}</view>
           <button class="secondary-btn mini-action-btn ui-motion-button" bindtap="openNewRuleClauseEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{currentActivityTargetKind === 'object' ? scoringExtension.addObjectScopeRule : localeCopy.copy_80708ed559}}</button>
         </view>
         <view class="rule-empty" wx:if="{{!ruleForm.clauses.length}}">{{localeCopy.copy_1f4cbedfa9}}</view>
@@ -370,7 +351,7 @@
         </view>
       </view>
 
-      <view id="scoring-rule-clause-editor" class="rule-panel" wx:if="{{ruleForm.isRuleClauseEditorVisible}}">
+      <view id="scoring-rule-clause-editor" class="rule-panel" wx:if="{{!objectiveEditing && ruleForm.isRuleClauseEditorVisible}}">
         <view class="rule-panel-head rule-panel-head-row">
           <view>
             <view class="rule-panel-title">{{currentActivityTargetKind === 'object' ? scoringExtension.objectScopeEditorTitle : localeCopy.copy_7616809fea}}</view>
@@ -531,11 +512,10 @@
 
       <view class="list-card rule-list-card">
         <view class="rule-list-toolbar">
-          <view>
-            <view class="list-title">{{localeCopy.copy_fd2708bef0}}</view>
-          </view>
-          <view class="rule-list-count">{{ruleListView.length}} / {{ruleList.length}}</view>
+          <view class="list-title">{{localeCopy.copy_fd2708bef0}}</view>
+          <view class="rule-list-count">{{ruleListView.length + objectiveCategories.length}} / {{ruleList.length + objectiveCategories.length}}</view>
         </view>
+        <view class="scoring-guidance" wx:if="{{objectiveCategories.length}}">{{objectiveCopy.subjectiveScopeHint}}</view>
         <view class="ui-list-filter ui-list-filter-stack">
           <list-filter-row label="{{localeCopy.copy_1a978b0d52}}" range="{{ruleFilterOptions.departments}}" value="{{pk.idx(ruleFilterOptions.departments, ruleFilters.department)}}" data-field="department" bindchange="onRuleFilterChange" />
           <list-filter-row label="{{localeCopy.copy_12367d56b7}}" range="{{ruleFilterOptions.identities}}" value="{{pk.idx(ruleFilterOptions.identities, ruleFilters.identity)}}" data-field="identity" bindchange="onRuleFilterChange" />
@@ -551,26 +531,49 @@
           </view>
           <block wx:else>
           <view class="list-item rule-list-item selection-rule-card selection-option-card {{selectedRuleIdMap[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="toggleRuleSelection" aria-role="checkbox" aria-checked="{{!!selectedRuleIdMap[item.id]}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{ruleListView}}" wx:key="id">
-            <view class="selection-rule-summary">
-              <view class="rule-list-info">
+              <view class="selection-rule-summary rule-list-info">
                 <view class="rule-list-main-line">
                   <text class="rule-info-text">{{item.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : (item.scorerDepartment || localeCopy.copy_0fe86822a1) + ' / ' + (item.scorerIdentity || localeCopy.copy_ad183b164d)}}</text>
                 </view>
                 <view class="rule-meta-row">
+                  <text class="rule-tag tag-method">{{objectiveCopy.subjectiveTitle}}</text>
                   <text wx:if="{{item.natureIds === null}}" class="rule-tag tag-scope">{{ruleRelations.legacyScope}}</text>
                   <text wx:for="{{item.natureIds}}" wx:for-item="natureId" wx:key="*this" class="rule-tag tag-scope">{{ruleNatureNameMap[natureId] || ruleRelations.natureMissing}}</text>
                   <text class="rule-tag tag-scope">{{currentActivityTargetKind === 'object' ? item.objectRuleCountText : (item.ruleCount || 0) + ' ' + localeCopy.copy_7c4117217c}}</text>
                   <text class="rule-tag tag-weight" wx:for="{{item.unknownRatioSummaries}}" wx:for-item="ratioSummary" wx:key="*this">{{ratioSummary}}</text>
                 </view>
               </view>
-            </view>
             <view class="rule-list-card-actions card-actions" catchtap="noop">
-              <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.update'] : (isSuperAdmin || user.permissions['scoring.rules'])}}" bindtap="editRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+              <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.update'] : (isSuperAdmin || user.permissions['scoring.rules'])}}" data-action="subject" bindtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
               <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['scoring.rules.delete'] : (isSuperAdmin || user.permissions['scoring.rules.delete'])}}" bindtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
             </view>
           </view>
-          <view class="empty-inline" wx:if="{{!ruleListView.length}}">{{localeCopy.copy_9511306804}}</view>
+          <view class="empty-inline" wx:if="{{!ruleListView.length && ruleList.length}}">{{objectiveCopy.noMatchingSubjective}}</view>
           </block>
+          <view class="list-item rule-list-item selection-rule-card" wx:for="{{objectiveCategories}}" wx:for-item="category" wx:key="key">
+            <view class="rule-list-main-line rule-info-text">{{category.name}}</view>
+            <view class="rule-meta-row">
+              <text class="rule-tag tag-method">{{objectiveCopy.categoryTitle}}</text>
+              <text class="rule-tag tag-scope">{{category.count}}</text>
+              <text class="rule-tag tag-target" wx:for="{{category.labels}}" wx:key="index">{{item}}</text>
+            </view>
+            <view wx:for="{{category.rules}}" wx:key="id" class="rule-clause-card">
+              <view class="rule-clause-title">{{item.name}}</view>
+              <view class="rule-tag-row">
+                <text class="rule-tag {{tag.className}}" wx:for="{{item.tags}}" wx:for-item="tag" wx:key="className">{{tag.label}}</text>
+              </view>
+              <view class="field-hint">{{item.progress}}</view>
+              <view class="pill-actions rule-card-actions">
+                <text wx:if="{{item.canManage && !item.locked}}" class="pill-link ui-motion-chip" data-id="{{item.id}}" data-action="edit" catchtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{objectiveCopy.edit}}</text>
+                <text wx:if="{{item.canManage && item.canDelete !== false && !item.locked}}" class="pill-close ui-motion-chip" data-id="{{item.id}}" data-action="remove" catchtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{objectiveCopy.remove}}</text>
+                <text class="pill-link ui-motion-chip" data-id="{{item.id}}" data-action="scores" catchtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.canImport && !item.locked ? objectiveCopy.openImport : objectiveCopy.currentScore}}</text>
+              </view>
+            </view>
+            <view class="rule-list-card-actions card-actions" wx:if="{{category.canAdd}}">
+              <text class="link ui-motion-chip" data-parent="{{category.id}}" data-action="add" catchtap="objectiveRuleAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{objectiveCopy.addRule}}</text>
+            </view>
+          </view>
+          <view class="empty-inline" wx:if="{{!loadingMap.rules && rulesLoadedFor === currentActivityId && objectiveReady && !ruleList.length && !objectiveCategories.length}}">{{localeCopy.copy_9511306804}}</view>
         </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
       </view>
     </view>

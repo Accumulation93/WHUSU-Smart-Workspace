@@ -39,7 +39,7 @@ try {
   assert.ok(!packed.files.includes('locales/zh-CN/unused.js'));
   assert.ok(!packed.files.includes('utils/report.js'));
   assert.ok(packed.files.includes('utils/session.js'));
-  // 只跟随真正的多分包依赖，连同私有依赖闭包合并。去掉一个消费者后应自动恢复分包副本。
+  // 即便被多个分包使用，主包未直接或间接使用的脚本也必须留在消费它的分包。
   put('miniprogram/utils/tableFile.js', "module.exports = require('./binaryBase64');");
   put('miniprogram/utils/binaryBase64.js', 'module.exports = {};');
   const sharedFile = 'miniprogram/subpackages/a/package-resources/utils/tableFile.js';
@@ -48,10 +48,13 @@ try {
   }
   sync(root, true);
   const combined = graph(root, true);
-  assert.deepEqual([...combined.owners.get('utils/tableFile.js')].sort(), ['subpackages/a', 'subpackages/b']);
-  assert(combined.sharedInMain.has('utils/tableFile.js'));
-  assert(combined.sharedInMain.has('utils/binaryBase64.js'));
-  assert(!fs.existsSync(path.join(root, sharedFile)));
+  for (const name of ['tableFile', 'binaryBase64']) {
+    assert(!combined.files.includes('utils/' + name + '.js'));
+    for (const pkg of ['subpackages/a', 'subpackages/b']) {
+      const file = pkg + '/package-resources/utils/' + name + '.js';
+      assert.deepEqual([...combined.owners.get(file)], [pkg]);
+    }
+  }
   put('miniprogram/subpackages/b/page.js', "require('../../utils/report'); Page({});");
   sync(root, true);
   assert(!graph(root, true).files.includes('utils/tableFile.js'));
@@ -95,9 +98,14 @@ try {
   const body = ['function example() {', '    ' + comment, '    return ' + literal + ';', '}'].join('\n');
   put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js', body);
   sync(root, true);
-  const generated = read('miniprogram/subpackages/workspace/' + workbench);
-  assert.equal(generated, ['function example() {', comment, 'return ' + literal + ';', '}'].join('\n'));
   assert.equal(read('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js'), body);
+  const generated = read('miniprogram/subpackages/workspace/' + workbench);
+  assert.equal(generated, ['function example(){', comment, 'return' + literal + ';', '}'].join('\n'));
+  put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js',
+    'function example(a, b) { const n = a + +b; return n / /a b/.test("a b") - -2; }');
+  sync(root, true);
+  assert.equal(read('miniprogram/subpackages/workspace/' + workbench),
+    'function example(a,b){const n=a+ +b;return n/ /a b/.test("a b")- -2;}');
   put('miniprogram/subpackages/a/page.js', "require('../b/page'); Page({});");
   assert.throws(() => sync(root, true), /跨分包/);
   console.log('资源分包：真实入口、无效引用、共享副本、单一语言源、篡改拒绝及主包归属变化通过');
@@ -107,6 +115,11 @@ try {
 
 // 微信手动扫描按开发包检查。按实际上传清单逐包预警，正式大小仍以微信预览为准。
 const project = graph(path.resolve(__dirname, '../..'), true);
+for (const file of project.files) {
+  if (project.owner(file) === 'main') {
+    assert.ok(project.owners.get(file)?.has('main'), '主包入口没有使用 ' + file);
+  }
+}
 const sizes = new Map();
 for (const name of fs.readdirSync(project.mini, { recursive: true })) {
   const file = name.split(path.sep).join('/');

@@ -1,5 +1,5 @@
 const appToast = require('../../../../../utils/appToast');
-const { outputFile } = require('../../../../../utils/fileIO');
+const { outputFile } = require('../../utils/fileIO');
 const copy = require('../../locales/zh-CN/signingEvidence');
 const signing = require('../../locales/zh-CN/auditSigning');
 const { formatDetailTime } = require('../../../../../utils/dateTime');

@@ -411,6 +411,10 @@
       },
       {
         "type": "file",
+        "value": "locales/zh-CN/fileIO.js"
+      },
+      {
+        "type": "file",
         "value": "locales/zh-CN/generated/subpackages/audit/pages/myApprovalHistory/myApprovalHistory.js"
       },
       {
@@ -567,6 +571,10 @@
       },
       {
         "type": "file",
+        "value": "locales/zh-CN/generated/utils/tableFile.js"
+      },
+      {
+        "type": "file",
         "value": "locales/zh-CN/hrImport.js"
       },
       {
@@ -592,6 +600,10 @@
       {
         "type": "file",
         "value": "locales/zh-CN/objectiveScoring.js"
+      },
+      {
+        "type": "file",
+        "value": "locales/zh-CN/scoringExtension.js"
       },
       {
         "type": "file",
@@ -995,6 +1007,10 @@
       },
       {
         "type": "file",
+        "value": "utils/binaryBase64.js"
+      },
+      {
+        "type": "file",
         "value": "utils/calendarView.js"
       },
       {
@@ -1008,6 +1024,10 @@
       {
         "type": "file",
         "value": "utils/deletedPersonLabel.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/fileIO.js"
       },
       {
         "type": "file",
@@ -1060,6 +1080,14 @@
       {
         "type": "file",
         "value": "utils/scoringPublicationView.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/scoringScoreOptions.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/tableFile.js"
       }
     ],
     "include": []

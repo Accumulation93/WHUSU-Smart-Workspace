@@ -114,7 +114,20 @@ module.exports = Behavior({
     visibleTabs: utils.TAB_LIST,
     subAppLabel: '',
     subjectiveAvailable: false,
-    objectiveMode: false,
+    objectiveEditing: false,
+    objectiveCategories: [],
+    objectiveReady: false,
+    rulesLoadedFor: '',
+    objectiveCopy: require('../../../../locales/zh-CN/objectiveScoring'),
+    tabLabels: {
+      activities: localeCopy.copy_5aa4cb13ec, templates: localeCopy.copy_5a49161fd7,
+      rules: localeCopy.copy_9ad6311419, results: localeCopy.scoringResultsTab, publications: localeCopy.scoringPublicationTab,
+      hrInfo: localeCopy.copy_166a418985, hrTemplates: localeCopy.copy_a0d495faa0, departments: localeCopy.copy_c15260b37c,
+      workGroups: localeCopy.copy_303b7a8611, identities: localeCopy.copy_38f7aca35c, assignmentNatures: localeCopy.hrAssignmentNature,
+      admins: localeCopy.copy_72d3c6f7c2, settings: localeCopy.copy_a8792b30e7,
+      auditTemplates: localeCopy.copy_7312ee863e, auditStamps: localeCopy.copy_8ef1f4695c,
+      auditSubmissions: localeCopy.copy_be547ba4c7, auditVerification: localeCopy.copy_e68b797796
+    },
     objectiveBusy: false,
     objectivePickerVisible: false,
     objectivePending: false,
@@ -582,6 +595,7 @@ module.exports = Behavior({
         templateForm: emptyTemplateForm(),
         ruleList: [],
         ruleListView: [],
+        objectiveEditing: false, objectiveCategories: [], objectiveReady: false, rulesLoadedFor: '',
         selectedRuleIds: [],
         selectedRuleIdMap: {},
         ruleFilters: emptyRuleFilters(),
@@ -733,7 +747,7 @@ module.exports = Behavior({
 
   // 人事成员目录随页面自然铺开，页面滚到底时继续渲染下一批成员。
   workbenchReachBottom() {
-    if (this.data.activeTab === 'rules' && this.data.objectiveMode) {
+    if (this.data.activeTab === 'rules') {
       const panel = this.selectComponent('#objective-panel');
       if (panel) panel.loadMoreScores();
       return;
@@ -755,7 +769,7 @@ module.exports = Behavior({
     this._hrList = [];
     // 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
     this.setData({ user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
-      objectivePending: this.data.activeTab === 'rules' && this.data.objectiveMode && this.data.hasPermission,
+      objectivePending: this.data.activeTab === 'rules' && this.data.hasPermission,
       identityPreview: null, identityVisibleList: [], identityNatureOptions: [], identityActionNotice: '',
       authBatchOutcome: null, authActionLoadingKey: '',
       auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '', 'loadingMap.auditTemplateDirectory': false,
@@ -858,14 +872,30 @@ module.exports = Behavior({
     });
   },
 
-  onRuleModeChange(event) {
-    if (this.data.objectiveBusy || !this.data.subjectiveAvailable) return;
-    this.setData({ objectiveMode: Boolean(event.detail.objective) });
+  onObjectiveCategories(event) {
+    const { activityId, groups, ready } = event.detail;
+    if (activityId !== this.data.currentActivityId || this.data.activeTab !== 'rules') return;
+    this.setData({ objectiveCategories: groups, objectiveReady: Boolean(ready) });
+  },
+
+  async objectiveRuleAction(event) {
+    if (this.data.objectiveBusy || this.data.loadingMap.saveRule || this.data.loadingMap.batchSaveRules) return;
+    const action = event.currentTarget.dataset.action;
+    const panel = this.selectComponent('#objective-panel');
+    if (action === 'subject' && !this.data.objectiveEditing) return this.editRule(event);
+    if (!panel || !this.data.objectiveReady) return appToast.showModal({
+      title: this.data.objectiveCopy.title, content: this.data.objectiveCopy.unavailable, showCancel: false
+    });
+    if (!await panel.leaveEditor()) return;
+    if (action === 'subject') return this.editRule(event);
+    if (action === 'add' || action === 'edit') return panel.openEditor(event);
+    if (action === 'scores') return panel.openScores(event);
+    if (action === 'remove') return panel.remove(event);
   },
 
   onObjectiveStateChange(event) {
-    const { busy, visible } = event.detail;
-    this.setData({ objectiveBusy: Boolean(busy), objectivePickerVisible: Boolean(visible) });
+    const { busy, visible, editing } = event.detail;
+    this.setData({ objectiveBusy: Boolean(busy), objectivePickerVisible: Boolean(visible), objectiveEditing: Boolean(editing) });
     if (this.data.embeddedWorkbench) this.triggerEvent('objectivechange', { busy, visible });
   },
 
@@ -900,7 +930,6 @@ module.exports = Behavior({
       subAppLabel: this._subAppLabel,
       scoringWorkspace: subApp === 'scoring',
       subjectiveAvailable,
-      objectiveMode: !subjectiveAvailable || (this.data.subjectiveAvailable && this.data.objectiveMode),
       activeTab: requestedVisible
         ? requestedTab
         : (this._visibleTabs.indexOf(this.data.activeTab) >= 0 ? this.data.activeTab : (this._visibleTabs[0] || ''))
@@ -1327,7 +1356,9 @@ module.exports = Behavior({
     if (this._visibleTabs && this._visibleTabs.indexOf(tab) === -1) {
       return;
     }
-    this.setData({ activeTab: tab });
+    this.setData(tab === 'rules' && this.data.activeTab !== tab
+      ? { activeTab: tab, objectiveEditing: false, objectiveReady: false, objectiveCategories: [] }
+      : { activeTab: tab });
     if (tab === 'activities' || tab === 'templates') this.loadActivityList();
     if (tab === 'results') {
       this.loadActivityList().then(() => {

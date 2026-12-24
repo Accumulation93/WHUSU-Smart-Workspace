@@ -10,8 +10,6 @@ const ROOT = path.resolve(__dirname, '..');
 const RESOURCE_DIR = '/package-resources/';
 const { templateReferences, styleReferences } = require('./miniprogram-static-assets');
 const SHARED_WORKBENCH_ROOT = 'subpackages/scoring/pages/admin/';
-// 工作区、评分等分包都实际使用的无业务状态模块只保留一份。退回单一分包时仍按入口分配。
-const SHARED_MODULES = ['locales/zh-CN/scoringExtension.js', 'utils/tableFile.js', 'utils/scoringScoreOptions.js'];
 const slash = value => value.replace(/\\/g, '/');
 function walk(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -107,17 +105,7 @@ function graph(root, packaged = false) {
   app.pages.forEach(file => page(file, 'main'));
   for (const request of Object.values(app.usingComponents || {})) page(resolve('app.json', request).replace(/\.(?:js|json)$/, ''), 'main');
   for (const pkg of app.subPackages || app.subpackages || []) pkg.pages.forEach(file => page(pkg.root + '/' + file, pkg.root));
-  // 独立记录文件归属，不伪造主包入口或覆盖真实调用关系。共享模块的依赖也必须从主包可达。
-  const sharedInMain = new Set();
-  function share(file) {
-    if (sharedInMain.has(file) || owner(file) !== 'main' || owners.get(file)?.has('main')) return;
-    sharedInMain.add(file);
-    for (const child of edges.get(file) || []) share(child);
-  }
-  for (const file of SHARED_MODULES) {
-    if ((owners.get(file)?.size || 0) >= 2) share(file);
-  }
-  return { mini, files, owners, owner, resolve, config, sharedInMain };
+  return { mini, files, owners, owner, resolve, config };
 }
 function plan(root) {
   const g = graph(root);
@@ -125,7 +113,7 @@ function plan(root) {
   for (const file of g.files) {
     const consumers = g.owners.get(file) || new Set();
     const sharedWorkbench = file.startsWith(SHARED_WORKBENCH_ROOT) && consumers.has('subpackages/workspace');
-    if (!sharedWorkbench && (g.owner(file) !== 'main' || consumers.has('main') || g.sharedInMain.has(file))) continue;
+    if (!sharedWorkbench && (g.owner(file) !== 'main' || consumers.has('main'))) continue;
     mapping.set(file, [...consumers].sort());
     if ((file.startsWith('components/') || sharedWorkbench) && file.endsWith('.js')) {
       const base = file.slice(0, -3);
@@ -186,20 +174,35 @@ function rewrite(source, from, output, pkg, state) {
   }
   return source;
 }
-// 只移除生成副本中词法单元之间的行首缩进，保留调试行号、注释及多行字符串的实际内容。
-function compactIndentation(source) {
+// 只压缩生成的脚本，保留注释、字面量和行号。按词法边界处理，不能拼出新运算符。
+function compactScript(source) {
+  const options = { ecmaVersion: 'latest' };
   let result = '';
   let end = 0;
   function append(start, next) {
-    result += source.slice(end, start).replace(/\n[ \t]+/g, '\n') + source.slice(start, next);
+    const gap = source.slice(end, start);
+    if (gap.includes('\n')) result += gap.replace(/[ \t]/g, '');
+    else if (gap && result && next > start) {
+      const left = result.slice(-1);
+      const right = source[start];
+      const word = char => /[\w$\u0080-\uFFFF\\]/.test(char);
+      if ((word(left) && word(right)) || (/\d/.test(left) && right === '.')
+        || (/[+\-/*<>=!&|?%^.]/.test(left) && /[+\-/*<>=!&|?%^.]/.test(right))) result += ' ';
+    }
+    result += source.slice(start, next);
     end = next;
   }
-  parserExports.parse(source, {
-    ecmaVersion: 'latest',
-    onToken: token => append(token.start, token.end),
+  const before = parserExports.parse(source, {
+    ...options, onToken: token => append(token.start, token.end),
     onComment: (block, text, start, next) => append(start, next)
   });
-  return result + source.slice(end);
+  // 解析前后必须是同一棵语法树；有歧义时拒绝生成。
+  const withoutOffset = (key, value) => key === 'start' || key === 'end' ? undefined
+    : typeof value === 'bigint' ? String(value) : value;
+  if (JSON.stringify(before, withoutOffset) !== JSON.stringify(parserExports.parse(result, options), withoutOffset)) {
+    throw new Error('分包脚本压缩改变了代码含义');
+  }
+  return result;
 }
 function sync(root = ROOT, write = false) {
   const state = plan(root);
@@ -209,9 +212,8 @@ function sync(root = ROOT, write = false) {
     for (const pkg of packages) {
       const target = targetFor(source, pkg, state.mapping);
       const rewritten = rewrite(content, source, target, pkg, state);
-      const workbenchScript = (source.startsWith(SHARED_WORKBENCH_ROOT)
-        || source.startsWith('components/objective-panel/')) && source.endsWith('.js');
-      expected.set(target, workbenchScript ? compactIndentation(rewritten) : rewritten);
+      const compact = pkg === 'subpackages/workspace' && source.endsWith('.js') && !source.startsWith('locales/');
+      expected.set(target, compact ? compactScript(rewritten) : rewritten);
     }
   }
   const generated = walk(state.mini).map(file => slash(path.relative(state.mini, file))).filter(file => file.includes(RESOURCE_DIR));
@@ -252,7 +254,7 @@ function sync(root = ROOT, write = false) {
   }
   const packed = graph(root, true);
   const unused = packed.files.filter(file => !(packed.owners.get(file) || new Set()).size
-    || (packed.owner(file) === 'main' && !packed.owners.get(file).has('main') && !packed.sharedInMain.has(file)));
+    || (packed.owner(file) === 'main' && !packed.owners.get(file).has('main')));
   if (unused.length) throw new Error('上传包含入口未使用的 JS：' + unused.join(', '));
   return { excludedSources: state.mapping.size, generatedResources: expected.size, packagedJs: packed.files.length, unusedJs: unused.length };
 }

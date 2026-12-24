@@ -1,7 +1,7 @@
 const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/score/score');
 const homeCopy = require('../../../../locales/zh-CN/home').text;
-const scoringExtension = require('../../../../locales/zh-CN/scoringExtension');
+const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
 const feedbackCopy = require('../../../../locales/zh-CN/requestFeedback');
 const { callFunction, showShortToast } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
@@ -10,7 +10,7 @@ const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation'
 const { createScoreSignature, isScoreDraftDirty } = require('./scoreDraftGuard');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { getSystemDate } = require('../../../../utils/dateTime');
-const scoreOptionsTool = require('../../../../utils/scoringScoreOptions');
+const scoreOptionsTool = require('../../package-resources/utils/scoringScoreOptions');
 
 function assignmentNatureText(value) {
   if (value === 'staff') return localeCopy.assignmentNatureStaff;

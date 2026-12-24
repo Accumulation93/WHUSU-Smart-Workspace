@@ -12,7 +12,8 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ui-field-gap);
 }
-.objective-mode { margin-bottom: var(--ui-card-gap); }
+.objective-panel .objective-editor { padding: 0; }
+.objective-editor .picker-value { width: 100%; box-sizing: border-box; }
 .objective-stack {
   gap: var(--ui-card-gap);
 }
@@ -76,7 +77,6 @@
   border: 1px solid var(--ui-blue-500);
   color: var(--ui-blue-700);
 }
-.objective-card .objective-danger { color: #b91c1c; }
 .objective-chip {
   min-width: 0;
   border-radius: var(--ui-compact-radius);

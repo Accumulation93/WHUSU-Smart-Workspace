@@ -76,6 +76,7 @@ global.wx = {
   getStorageSync(key) { return key === 'token' ? role : ''; },
   pageScrollTo() {},
   hideKeyboard({ complete }) { complete(); },
+  chooseMessageFile({ success }) { success({ tempFiles: [{ path: '/fixture', name: fileName }] }); },
   getFileSystemManager() { return { readFile({ success }) { success({ data: input }); } }; }
 };
 function mock(file, exports) {
@@ -83,9 +84,10 @@ function mock(file, exports) {
   require.cache[id] = { id, filename: id, loaded: true, exports };
 }
 mock(path.join(root, 'utils/api'), { callFunction });
-mock(path.join(root, 'utils/appToast'), { showModal: async options => { dialogs.push(options.content); return { confirm: agree }; } });
-mock(path.join(root, 'utils/fileIO'), { inputFile: async () =>
-  ({ status: 'success', value: { tempFiles: [{ path: '/fixture', name: fileName }] } }) });
+mock(path.join(root, 'utils/appToast'), {
+  showActionSheet: async () => ({ tapIndex: 0 }),
+  showModal: async options => { dialogs.push(options.content); return { confirm: agree }; }
+});
 require(path.join(workspace, 'package-resources/components/objective-panel/objective-panel'));
 const { buildCsv } = require(path.join(root, 'utils/tableFile'));
 page.setData = function(patch) {
@@ -112,12 +114,20 @@ function checkTabs() {
   assert.deepEqual(admin.data.visibleTabs, ['activities', 'templates', 'rules', 'results', 'publications']);
   home.switchUserTab(event({ tab: 'objective' }));
   assert.equal(admin.data.subjectiveAvailable, true);
-  admin.onRuleModeChange({ detail: { objective: true } });
-  assert.equal(admin.data.objectiveMode, true);
+  assert.equal(admin.onRuleModeChange, undefined);
+  for (const key of admin.data.visibleTabs) assert(definition.data.tabLabels[key]);
+  admin.data.activeTab = 'rules';
+  admin.data.currentActivityId = 'act';
+  admin.onObjectiveCategories({ detail: { activityId: 'act', groups: [{ key: 'cat' }], ready: true } });
+  admin.onObjectiveCategories({ detail: { activityId: 'old', groups: [], ready: true } });
+  assert.deepEqual(admin.data.objectiveCategories, [{ key: 'cat' }]);
+  admin.onObjectiveStateChange({ detail: { busy: false, editing: true } });
+  assert.equal(admin.data.objectiveEditing, true);
+  admin.onObjectiveStateChange({ detail: { busy: false, editing: false } });
+  assert.equal(admin.data.objectiveEditing, false);
   admin.applySubAppFilter({ adminLevel: 'admin', permissions: { 'scoring.results': true } });
   assert.deepEqual(admin.data.visibleTabs, ['rules', 'results']);
   assert.equal(admin.data.subjectiveAvailable, false);
-  assert.equal(admin.data.objectiveMode, true);
   admin.switchTab(event({ tab: 'rules' }));
   assert.equal(home.data.activeTab, 'objective');
   assert.equal(admin.data.activeTab, 'rules');
@@ -142,18 +152,50 @@ async function main() {
     assert.match(config.usingComponents['objective-panel'], /components\/objective-panel\/objective-panel$/);
     assert(!fs.readFileSync(pathBase + '.wxml', 'utf8').includes('openObjectiveScores'));
   }
-  page.data.initialActivityId = 'inaccessible';
-  page.data.subjectiveAvailable = true;
+  const template = fs.readFileSync(path.join(root, 'subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
+  const component = fs.readFileSync(path.join(root, 'components/objective-panel/objective-panel.wxml'), 'utf8');
+  assert(!template.includes('objectiveMode'));
+  assert(!component.includes('switchMode'));
+  assert(component.includes('bindchange="selectMode"'));
+  const editor = template.indexOf('id="scoring-rule-editor"');
+  const selector = template.indexOf('bindchange="selectManagedActivity"', editor);
+  const field = template.indexOf('combined="{{true}}"', selector);
+  assert(editor > 0 && selector > editor && field > selector && field < template.indexOf('bindchange="onRuleScorerSelection"'));
+  const startList = template.indexOf('wx:for="{{ruleListView}}"');
+  const objectiveList = template.indexOf('wx:for="{{objectiveCategories}}"');
+  assert(startList > 0 && objectiveList > startList && objectiveList < template.indexOf('</scroll-view>', startList));
+  assert(!template.slice(objectiveList, template.indexOf('</scroll-view>', objectiveList)).includes('toggleRuleSelection'));
+  page.data.initialActivityId = '';
+  page.data.combined = true;
   await page.lifetimes.attached.call(page);
   assert.equal(actions.length, 0);
-  page.switchMode(event({ mode: 'objective' }));
-  assert.deepEqual(events.at(-1).detail, { objective: true });
-  page.data.objectiveMode = true;
-  await page.observers.objectiveMode.call(page, true);
+  page.data.initialActivityId = 'inaccessible';
+  await page.observers.initialActivityId.call(page, 'inaccessible');
+  assert.equal(page.data.activity, null);
+  page.data.initialActivityId = 'act';
+  await page.observers.initialActivityId.call(page, 'act');
+  assert.equal(actions.at(-1).data.activityId, 'act');
   assert.equal(page.data.activity.id, 'act');
-  await page.openEditor(event({}));
+  const mode = value => page.selectMode({ detail: { value } });
+  page.data.existingCategory = true;
+  await mode(1);
+  assert.equal(page.data.draft, null);
+  page.data.existingCategory = false;
+  await mode(1);
+  assert(page.data.editing);
   assert.equal(page.data.draft.weight, '1');
   page.typeField({ ...event({ field: 'name' }), detail: { value: ' Attendance ' } });
+  const beforeMode = actions.length;
+  await mode(0);
+  assert(!page.data.editing);
+  await mode(1);
+  assert(page.data.editing);
+  assert.equal(page.data.draft.name, ' Attendance ');
+  assert.equal(actions.length, beforeMode);
+  agree = false;
+  assert.equal(await page.leaveEditor(), false);
+  assert.equal(page.data.draft.name, ' Attendance ');
+  agree = true;
   await page.save();
   assert.equal(dialogs.at(-1), copy.invalidCategory);
   page.typeField({ ...event({ field: 'categoryName' }), detail: { value: ' Staff ' } });
@@ -163,17 +205,23 @@ async function main() {
   page.confirmPicker(select('m'));
   await page.save();
   assert.equal(dialogs.at(-1), copy.invalidTemplate);
-  page.chooseTemplate(event({ id: templates[0].id }));
+  page.selectTemplate({ detail: { value: 0 } });
   assert.equal(page.data.questionViews.length, 2);
   await page.save();
   assert.equal(dialogs.at(-1), copy.saved);
-  assert.equal(page.data.groups[0].rules[0].name, 'Attendance');
+  const created = events.filter(event => event.name === 'categories').at(-1).detail;
+  assert.equal(created.ready, true);
+  assert.equal(created.groups[0].rules[0].name, 'Attendance');
+  assert.equal(created.groups[0].rules[0].tags[0].label, copy.allTargets);
+  assert.equal(page.data.editing, false);
+  assert.equal(page.data.groups.length, 0);
   assert.equal(item.weight, 1);
   assert.deepEqual(item.importers, [{ kind: 'assignment', id: 'm' }]);
   assert.equal(item.categoryName, 'Staff');
   assert.equal(item.templateSignature, 'a');
   assert(!('questions' in actions.find(row => row.name === 'saveObjectiveScoreItem').data));
   assert(events.some(event => event.name === 'scoreschanged'));
+  page.data.combined = false;
   page.data.personal = true;
   item.canImport = false;
   await page.reload();
@@ -342,7 +390,7 @@ async function main() {
   page.openPicker(event({ picker: 'admin' }));
   assert.equal(page.data.pickerLevel, 'person');
   page.confirmPicker(select('admin'));
-  page.chooseScope(event({ scope: 'selected' }));
+  page.selectScope({ detail: { value: 1 } });
   page.openPicker(event({ picker: 'targets' }));
   page.confirmPicker(select('B'));
   agree = false;

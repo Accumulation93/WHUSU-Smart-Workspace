@@ -16,12 +16,12 @@ export async function readObjectiveDirectory(management) {
 }
 
 export function useObjectiveDirectory(management, enabled = () => true) {
-  const available = ref(false), loading = ref(false), failed = ref(false);
+  const available = ref(false), manageable = ref(false), loading = ref(false), failed = ref(false);
   const scope = () => [enabled(), session.status, session.user?.id, session.context?.organizationId, session.context?.contextId].join('|');
   let active = false, generation = 0, initial = null;
   function reset() {
     generation++;
-    available.value = loading.value = failed.value = false;
+    available.value = manageable.value = loading.value = failed.value = false;
     initial = null;
   }
   async function discover() {
@@ -34,6 +34,7 @@ export function useObjectiveDirectory(management, enabled = () => true) {
       const result = await readObjectiveDirectory(management);
       if (!current()) return;
       initial = result;
+      manageable.value = result.activities.some(activity => activity.canManage);
       available.value = result.activities.length > 0;
       nextTick(() => { if (current()) initial = null; });
     } catch (error) {
@@ -52,5 +53,5 @@ export function useObjectiveDirectory(management, enabled = () => true) {
   onDeactivated(deactivate);
   onBeforeUnmount(deactivate);
   watch(scope, discover);
-  return { available, loading, failed, discover, takeInitial };
+  return { available, manageable, loading, failed, discover, takeInitial };
 }

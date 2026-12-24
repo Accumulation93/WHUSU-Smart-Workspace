@@ -1,57 +1,57 @@
 'use strict';
 
-const personnelCopy = require('../../../../../locales/zh-CN/adminPersonnel');
-const { normalizeUsageItems } = require('./dictionaryFeedbackView');
+const personnelCopy=require('../../../../../locales/zh-CN/adminPersonnel');
+const{normalizeUsageItems}=require('./dictionaryFeedbackView');
 
-module.exports = Behavior({
-data: {
-dictionaryLoadState: {
-departments: { status: 'idle', message: '' },
-identities: { status: 'idle', message: '' },
-workGroups: { status: 'idle', message: '' }
+module.exports=Behavior({
+data:{
+dictionaryLoadState:{
+departments:{status:'idle',message:''},
+identities:{status:'idle',message:''},
+workGroups:{status:'idle',message:''}
 },
-dictionaryUsageDialog: {
-visible: false,
-targetName: '',
-usages: []
+dictionaryUsageDialog:{
+visible:false,
+targetName:'',
+usages:[]
 }
 },
-methods: {
-setDictionaryLoadSuccess(key) {
+methods:{
+setDictionaryLoadSuccess(key){
 this.setData({
-[`dictionaryLoadState.${key}`]: { status: 'ready', message: '' }
+[`dictionaryLoadState.${key}`]:{status:'ready',message:''}
 });
 },
 
-setDictionaryLoadFailure(key, message) {
-const fallback = personnelCopy.dictionaryLoadFailed[key] || {};
+setDictionaryLoadFailure(key,message){
+const fallback=personnelCopy.dictionaryLoadFailed[key]||{};
 this.setData({
-[`dictionaryLoadState.${key}`]: {
-status: 'error',
-message: String(message || fallback.description || '')
+[`dictionaryLoadState.${key}`]:{
+status:'error',
+message:String(message||fallback.description||'')
 }
 });
 },
 
-openDictionaryUsageDialog(targetName, usages) {
-const items = normalizeUsageItems(usages);
-if (!items.length) return false;
+openDictionaryUsageDialog(targetName,usages){
+const items=normalizeUsageItems(usages);
+if(!items.length)return false;
 this.setData({
-dictionaryUsageDialog: {
-visible: true,
-targetName: String(targetName || ''),
-usages: items
+dictionaryUsageDialog:{
+visible:true,
+targetName:String(targetName||''),
+usages:items
 }
 });
 return true;
 },
 
-closeDictionaryUsageDialog() {
+closeDictionaryUsageDialog(){
 this.setData({
-dictionaryUsageDialog: {
-visible: false,
-targetName: '',
-usages: []
+dictionaryUsageDialog:{
+visible:false,
+targetName:'',
+usages:[]
 }
 });
 }
