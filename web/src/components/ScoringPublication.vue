@@ -1,12 +1,18 @@
 <template>
-    <div class="tabs" :class="secondary ? 'workspace-secondary-tabs' : 'workspace-primary-tabs'" role="tablist">
+    <slot v-if="tab !== 'objective'" name="activity" />
+    <div class="tabs" :class="[secondary ? 'workspace-secondary-tabs' : 'workspace-primary-tabs', { 'objective-tabs': tabs.length === 4 }]" role="tablist">
       <button v-for="item in tabs" :key="item.key" type="button" role="tab" class="tab" :class="{ 'tab-active': tab === item.key }"
-        :aria-selected="tab === item.key" :disabled="saving" @click="selectTab(item.key)">{{ item.label }}</button>
+        :aria-selected="tab === item.key" :disabled="saving || objectiveBusy" @click="selectTab(item.key)">{{ item.label }}</button>
     </div>
-  <section v-if="discoveryError" class="card row row-wrap">
+  <section v-if="objectiveFailed" class="card row row-wrap">
+    <span class="notice-line grow" role="alert">{{ objective.loadFailed }}</span>
+    <button type="button" class="btn-quiet" @click="discoverObjective">{{ objective.retry }}</button>
+  </section>
+  <section v-if="discoveryError && tab !== 'objective'" class="card row row-wrap">
     <p class="notice-line">{{ discoveryError }}</p><button type="button" class="btn-quiet" :disabled="loading" @click="discover">{{ home.reloadProfile }}</button>
   </section>
-  <slot v-if="tab === 'scoring'" name="scoring" />
+  <slot v-if="tab === 'objective'" name="objective" :take-initial="takeObjective" :unavailable="hideObjective" :changed="refresh" />
+  <slot v-else-if="tab === 'scoring'" name="scoring" />
   <div v-else class="stack publication-panel">
     <section v-if="panelError" class="card row row-wrap">
       <p class="notice-line">{{ panelError }}</p><button type="button" class="btn-quiet" :disabled="loading || saving" @click="refresh">{{ home.reloadProfile }}</button>
@@ -110,17 +116,25 @@ import ScoringResultRow from './ScoringResultRow.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import homeCopy from '@/locales/zh-CN/shared/home.js';
 import publicationCopy from '@/locales/zh-CN/shared/scoringPublication.js';
+import objective from '@/locales/zh-CN/shared/objectiveScoring.js';
+import { useObjectiveDirectory } from '@/runtime/objectiveDirectory.js';
 import calendarCopy from '@/locales/zh-CN/shared/calendar.js';
 import publicationView from '@/shared/scoringPublicationView.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { session } from '@/runtime/session.js';
 import { showToast } from '@/runtime/notify.js';
-const props = defineProps({ secondary: Boolean, activityId: { type: String, default: null } });
+const props = defineProps({ secondary: Boolean, activityId: { type: String, default: null }, emptyDirectory: Boolean, objectiveBusy: Boolean });
 const emit = defineEmits(['busy']);
 const home = homeCopy.text;
 const award = computed(() => objectActivity.value ? extension.objectAwardSelection : publicationCopy.awardSelection);
 const tab = ref('scoring');
+const { available: objectiveAccess, failed: objectiveFailed, discover: discoverObjective, takeInitial: takeObjective } = useObjectiveDirectory(false);
+function hideObjective() { objectiveAccess.value = false; }
+watch([objectiveAccess, () => props.emptyDirectory], ([allowed, empty]) => {
+  if (!allowed && tab.value === 'objective') tab.value = 'scoring';
+  else if (allowed && empty && tab.value === 'scoring') tab.value = 'objective';
+});
 const activityId = ref('');
 const results = ref(null);
 const merit = ref(null);
@@ -149,6 +163,7 @@ const objectActivity = computed(() => results.value?.targetKind === 'object' || 
 const countText = count => objectActivity.value ? extension.objectCountValue.replace('{count}', count) : home.peopleCount.replace('{count}', count);
 const tabs = computed(() => [
   { key: 'scoring', label: home.scoring },
+  ...(objectiveAccess.value ? [{ key: 'objective', label: objective.title }] : []),
   ...(loading.value || resultsError.value || results.value?.status === 'success' ? [{ key: 'results', label: home.results }] : []),
   ...(loading.value || meritError.value || hasMerit.value ? [{ key: 'meritList', label: home.meritList }] : [])
 ]);
@@ -211,7 +226,7 @@ async function changeResultPage(group, step) {
   await nextTick();
   document.getElementById('publication-group-' + group.clauseId)?.scrollIntoView({ block: 'start' });
 }
-function selectTab(key) { if (!saving.value) tab.value = key; }
+function selectTab(key) { if (!saving.value && !props.objectiveBusy) tab.value = key; }
 function normalizeTab() { if (!tabs.value.some(item => item.key === tab.value)) tab.value = 'scoring'; }
 async function discover() {
   const request = ++generation;
@@ -385,13 +400,20 @@ watch(scope, () => {
 });
 watch(() => props.activityId, () => { generation++; clearMeritEditor(); results.value = null; merit.value = null; if (active) discover(); });
 watch(() => saving.value || !!picker.value || meritReloading.value, value => emit('busy', value), { flush: 'sync' });
-onBeforeRouteLeave(() => !saving.value);
+onBeforeRouteLeave(() => session.status !== 'authenticated' || (!saving.value && !props.objectiveBusy));
 onActivated(() => { active = true; discover(); });
 onDeactivated(() => { active = false; generation++; clearMeritEditor(); });
 onBeforeUnmount(() => { active = false; generation++; clearMeritEditor(); results.value = null; merit.value = null; });
 </script>
 
 <style scoped>
+@media (max-width: 519px) {
+  .tabs.objective-tabs > .tab {
+    min-width: 0;
+    padding-inline: var(--ui-admin-tab-padding-x);
+    font-size: var(--ui-admin-tab-font-size);
+  }
+}
 .publication-panel { min-width: 0; }
 .publication-stats { display: flex; justify-content: space-around; gap: var(--ui-list-gap); }
 .publication-stat { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }

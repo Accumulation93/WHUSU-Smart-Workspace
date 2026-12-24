@@ -5,9 +5,12 @@ import ui from '../../src/locales/zh-CN/shared/objectiveScoring.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import files from '../../src/locales/zh-CN/shared/fileIO.js';
 import copy from '../../src/locales/zh-CN/index.js';
+import home from '../../src/locales/zh-CN/shared/home.js';
+import adminCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 
 const button = (parent, name) => parent.getByRole('button', { name, exact: true });
 const dialog = (page, name) => page.getByRole('dialog', { name, exact: true });
+const objectiveTab = page => page.getByRole('tab', { name: ui.title, exact: true });
 const header = [ui.targetCode, ui.targetLabel, ui.score].join(',');
 async function acknowledge(page, message) {
   const layer = page.getByRole('dialog').filter({ has: page.getByText(message, { exact: true }) }).last();
@@ -63,7 +66,11 @@ async function setup(page, { admin = false, manage = false, object = false, lock
     return { itemId: item.id, count: body.rows.length, overwrittenCount, revision: item.revision };
   });
   await page.goto(admin ? '/web/admin?subApp=scoring' : '/web/scoring/tasks');
-  await button(page, manage ? ui.title : ui.myImports).click();
+  if (manage && admin) await objectiveTab(page).click();
+  await expect(objectiveTab(page)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.scoring-activity-select')).toHaveCount(1);
+  await expect(page.locator('.targets-card, .publication-panel')).toHaveCount(0);
   await expect(page.locator('.objective-item')).toBeVisible();
   return state;
 }
@@ -166,7 +173,7 @@ test('objective stale revision and unknown write outcome cannot resubmit the pre
     await acknowledge(page, { conflict: ui.changed, dropped: ui.importUnknown, failRead: ui.importRefreshFailed }[mode]);
     await expect(dialog(page, ui.preview)).toHaveCount(0);
     state[mode] = false;
-    await button(dialog(page, ui.myImports), ui.retry).click();
+    await button(page.locator('.objective-panel'), ui.retry).click();
   }
   expect(state.imports.map(body => body.confirm)).toEqual([false, true, false, true, false, true]);
 });
@@ -221,4 +228,92 @@ test('objective detail preserves missing scores, zero and weighted contribution 
   await expect(list.nth(0)).toContainText(ui.weightedScore + ' 16');
   await expect(list.nth(1)).toContainText(ui.currentScore + ' 0');
   await expect(list.nth(2)).toContainText(ui.missing);
+});
+
+test('objective business tab keeps the subjective activity and only lists personal imports', async ({ page }) => {
+  await mockApi(page);
+  const mock = (name, values) => page.route('**/api/' + name, route => route.fulfill({ json: { status: 'success', ...values } }));
+  await mock('listAccessibleScoreActivities', { list: [{ id: 'subject', name: 'Subjective activity' }] });
+  await mock('getRateTargets', { targets: [] });
+  await mock('getPublicResults', { groups: [] });
+  await mock('getPublicMeritList', { canDesignate: true, meritList: [] });
+  await mock('listObjectiveScoreItems', {
+    activities: [{ id: 'ac', name: 'Assigned', canManage: true }, { id: 'empty', name: 'Other', canManage: true }],
+    items: [{ id: 'mine', name: 'Assigned item', activityId: 'ac', canManage: true, canImport: true, locked: true },
+      { id: 'others', name: 'Other item', activityId: 'ac', canManage: true, canImport: false }]
+  });
+  await page.goto('/web/scoring/tasks');
+  const original = page.url();
+  const tabs = page.getByRole('tab');
+  await expect(tabs).toHaveText([home.text.scoring, ui.title, home.text.results, home.text.meritList]);
+  expect(await tabs.evaluateAll(nodes => nodes.every(node => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return range.getClientRects().length === 1 && node.scrollWidth <= node.clientWidth;
+  }))).toBe(true);
+  await objectiveTab(page).click();
+  await expect(page.getByRole('tabpanel', { name: ui.title })).toBeVisible();
+  await expect(page.locator('.objective-item')).toHaveCount(1);
+  await expect(page.locator('.objective-item')).toContainText('Assigned item');
+  await expect(page.locator('.scoring-activity-select select option')).toHaveText(['Assigned']);
+  await expect(page.locator('.targets-card, .publication-panel')).toHaveCount(0);
+  await expect(button(page, ui.create)).toHaveCount(0);
+  await expect(button(page, ui.chooseFile)).toHaveCount(0);
+  await tabs.first().click();
+  await expect(page.locator('.scoring-activity-select select')).toHaveValue('subject');
+  await expect(page.locator('.objective-panel')).toHaveCount(0);
+  expect(page.url()).toBe(original);
+});
+
+test('objective management tab is inline after rules, with a single activity selector', async ({ page }) => {
+  await mockApi(page, { activeContextId: 'ctx-admin' });
+  await page.route('**/api/getMyAdminPermissions', route => route.fulfill({ json: { status: 'success', adminLevel: 'admin',
+    permissions: { 'scoring.activities': true, 'scoring.templates': true, 'scoring.rules': true, 'scoring.results': true, 'scoring.publications': true } } }));
+  await page.route('**/api/listObjectiveScoreItems', route => route.fulfill({ json: { status: 'success',
+    activities: [{ id: 'ac', name: 'Activity', canManage: true }], items: [] } }));
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const original = page.url();
+  const tabs = page.locator('.admin-tabs').getByRole('tab');
+  await expect(tabs).toHaveText([adminCopy.copy_5aa4cb13ec, adminCopy.copy_5a49161fd7, adminCopy.copy_9ad6311419,
+    ui.title, adminCopy.scoringResultsTab, adminCopy.scoringPublicationTab]);
+  await objectiveTab(page).click();
+  await expect(page.locator('.scoring-activity-select')).toHaveCount(1);
+  await expect(button(page, ui.create)).toBeVisible();
+  await expect(page.getByText(ui.noItems)).toBeVisible();
+  expect(page.url()).toBe(original);
+  expect(await tabs.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth))).toBe(true);
+  const bar = page.locator('.admin-tabs');
+  await bar.evaluate(node => { node.scrollLeft = node.scrollWidth; });
+  await expect(tabs.last()).toBeInViewport({ ratio: 0.99 });
+  await tabs.nth(4).click();
+  await expect(page.locator('.objective-panel')).toHaveCount(0);
+  await expect(page.locator('.result-panel')).toBeVisible();
+});
+
+test('objective unavailable to unassigned members, failed discovery retries independently', async ({ page }) => {
+  await mockApi(page);
+  let reads = 0;
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.route('**/api/listObjectiveScoreItems', route => {
+    if (++reads === 1) return route.abort();
+    return route.fulfill({ json: { status: 'success', activities: [{ id: 'ac', name: 'Admin', canManage: true }], items: [] } });
+  });
+  await page.goto('/web/scoring/tasks');
+  await expect(page.getByText(ui.loadFailed)).toBeVisible();
+  await button(page, ui.retry).click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.getByText(ui.loadFailed)).toHaveCount(0);
+  await expect(objectiveTab(page)).toHaveCount(0);
+  await expect(button(page, ui.title)).toHaveCount(0);
+  await expect(page.locator('.objective-panel')).toHaveCount(0);
+});
+
+test('objective tab closes with the session when the role expires', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/listObjectiveScoreItems', route => route.fulfill({ status: 401, json: { status: 'session_expired' } }));
+  await button(page.locator('.objective-panel'), ui.refresh).click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.locator('.objective-panel, .objective-item')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

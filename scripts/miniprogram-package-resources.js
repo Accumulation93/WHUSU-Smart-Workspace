@@ -10,6 +10,8 @@ const ROOT = path.resolve(__dirname, '..');
 const RESOURCE_DIR = '/package-resources/';
 const { templateReferences, styleReferences } = require('./miniprogram-static-assets');
 const SHARED_WORKBENCH_ROOT = 'subpackages/scoring/pages/admin/';
+// 工作区、评分等分包都实际使用的无业务状态模块只保留一份。退回单一分包时仍按入口分配。
+const SHARED_MODULES = ['locales/zh-CN/scoringExtension.js', 'utils/tableFile.js'];
 const slash = value => value.replace(/\\/g, '/');
 function walk(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -105,7 +107,17 @@ function graph(root, packaged = false) {
   app.pages.forEach(file => page(file, 'main'));
   for (const request of Object.values(app.usingComponents || {})) page(resolve('app.json', request).replace(/\.(?:js|json)$/, ''), 'main');
   for (const pkg of app.subPackages || app.subpackages || []) pkg.pages.forEach(file => page(pkg.root + '/' + file, pkg.root));
-  return { mini, files, owners, owner, resolve, config };
+  // 独立记录文件归属，不伪造主包入口或覆盖真实调用关系。共享模块的依赖也必须从主包可达。
+  const sharedInMain = new Set();
+  function share(file) {
+    if (sharedInMain.has(file) || owner(file) !== 'main' || owners.get(file)?.has('main')) return;
+    sharedInMain.add(file);
+    for (const child of edges.get(file) || []) share(child);
+  }
+  for (const file of SHARED_MODULES) {
+    if ((owners.get(file)?.size || 0) >= 2) share(file);
+  }
+  return { mini, files, owners, owner, resolve, config, sharedInMain };
 }
 function plan(root) {
   const g = graph(root);
@@ -113,7 +125,7 @@ function plan(root) {
   for (const file of g.files) {
     const consumers = g.owners.get(file) || new Set();
     const sharedWorkbench = file.startsWith(SHARED_WORKBENCH_ROOT) && consumers.has('subpackages/workspace');
-    if (!sharedWorkbench && (g.owner(file) !== 'main' || consumers.has('main'))) continue;
+    if (!sharedWorkbench && (g.owner(file) !== 'main' || consumers.has('main') || g.sharedInMain.has(file))) continue;
     mapping.set(file, [...consumers].sort());
     if ((file.startsWith('components/') || sharedWorkbench) && file.endsWith('.js')) {
       const base = file.slice(0, -3);
@@ -239,7 +251,7 @@ function sync(root = ROOT, write = false) {
   }
   const packed = graph(root, true);
   const unused = packed.files.filter(file => !(packed.owners.get(file) || new Set()).size
-    || (packed.owner(file) === 'main' && !packed.owners.get(file).has('main')));
+    || (packed.owner(file) === 'main' && !packed.owners.get(file).has('main') && !packed.sharedInMain.has(file)));
   if (unused.length) throw new Error('上传包含入口未使用的 JS：' + unused.join(', '));
   return { excludedSources: state.mapping.size, generatedResources: expected.size, packagedJs: packed.files.length, unusedJs: unused.length };
 }

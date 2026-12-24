@@ -1,0 +1,104 @@
+<view class="objective-panel">
+  <view class="objective-stack">
+    <view class="card objective-card">
+      <scoring-activity-select wx:if="{{activity && !failed}}" activities="{{activities}}" value="{{activity.id}}" disabled="{{busy || !!draft || !!selectedItem}}" bindchange="changeActivity" />
+      <app-loading wx:if="{{busy}}" text="{{copy.loading}}" />
+      <view class="field-hint" wx:elif="{{failed}}">{{copy.loadFailed}}</view>
+      <view class="field-hint" wx:elif="{{!activity}}">{{copy.noAssignments}}</view>
+      <view class="field-hint" wx:elif="{{activity.locked}}">{{copy.locked}}</view>
+      <view class="field-hint" wx:elif="{{!items.length && !draft}}">{{copy.noItems}}</view>
+      <view class="objective-actions" wx:if="{{!draft && !selectedItem}}">
+        <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="reload" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{failed ? copy.retry : copy.refresh}}</button>
+        <button wx:if="{{!failed && activity.canManage && !activity.locked}}" class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.create}}</button>
+      </view>
+    </view>
+
+    <view wx:if="{{draft}}" class="card objective-card">
+      <view class="section-title">{{draft.itemId ? copy.edit : copy.create}}</view>
+      <view class="objective-field">
+        <view class="field-label">{{copy.itemName}}</view>
+        <input class="field-input" value="{{draft.name}}" data-field="name" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.itemPlaceholder}}" bindinput="typeField" cursor-spacing="24" />
+      </view>
+      <view class="objective-field">
+        <view class="field-label">{{copy.weight}}</view>
+        <input class="field-input" value="{{draft.weight}}" data-field="weight" type="digit" disabled="{{busy || !!picker}}" bindinput="typeField" cursor-spacing="24" />
+        <view class="field-hint">{{copy.weightHint}}</view>
+      </view>
+      <view class="objective-field">
+        <view class="field-label">{{copy.importer}}</view>
+        <view class="objective-actions">
+          <button class="secondary-btn ui-motion-button {{draft.importerKind === 'assignment' ? 'objective-on' : ''}}" disabled="{{busy}}" data-kind="assignment" bindtap="chooseKind" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.member}}</button>
+          <button class="secondary-btn ui-motion-button {{draft.importerKind === 'admin' ? 'objective-on' : ''}}" disabled="{{busy}}" data-kind="admin" bindtap="chooseKind" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.admin}}</button>
+        </view>
+        <view class="objective-label" wx:if="{{importerLabel}}">{{importerLabel}}</view>
+        <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="importer" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseImporter}}</button>
+      </view>
+      <view class="objective-field">
+        <view class="field-label">{{copy.scope}}</view>
+        <view class="objective-actions">
+          <button class="secondary-btn ui-motion-button {{draft.scope === 'all' ? 'objective-on' : ''}}" disabled="{{busy}}" data-scope="all" bindtap="chooseScope" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.allTargets}}</button>
+          <button class="secondary-btn ui-motion-button {{draft.scope === 'selected' ? 'objective-on' : ''}}" disabled="{{busy}}" data-scope="selected" bindtap="chooseScope" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.selectedTargets}}</button>
+        </view>
+        <block wx:if="{{draft.scope === 'selected'}}">
+          <view class="objective-label">{{targetCount}}</view>
+          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="targets" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseTargets}}</button>
+        </block>
+      </view>
+      <view class="objective-actions">
+        <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="save" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.save}}</button>
+      </view>
+    </view>
+
+    <view class="card objective-card" wx:elif="{{selectedItem}}">
+      <view class="section-title">{{selectedItem.name}}</view>
+      <view class="objective-label">{{selectedItem.progress}}</view>
+      <view class="field-hint">{{copy.resultHint}}</view>
+      <block wx:if="{{preview}}">
+        <view class="list-title">{{copy.preview}}</view>
+        <view class="objective-note">{{preview.text}}</view>
+        <view class="objective-actions">
+          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="discardPreview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
+          <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="confirmImport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{preview.button}}</button>
+        </view>
+      </block>
+      <block wx:else>
+        <view class="field-hint" wx:if="{{selectedItem.canImport && !selectedItem.locked}}">{{copy.fileHint}}</view>
+        <view class="objective-actions">
+          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.backToList}}</button>
+          <block wx:if="{{selectedItem.canImport && !selectedItem.locked}}">
+            <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="download" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.download}}</button>
+            <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseFile}}</button>
+          </block>
+        </view>
+      </block>
+      <view class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
+        <view class="list-title">{{item.label}}</view>
+        <view class="objective-facts">
+          <view class="objective-chip">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
+          <view class="objective-chip objective-emphasis" wx:if="{{preview}}">{{copy.incomingScore}} {{item.incoming}}</view>
+        </view>
+      </view>
+    </view>
+
+    <block wx:else>
+      <view class="card objective-card" wx:for="{{items}}" wx:key="id">
+        <view class="section-title">{{item.name}}</view>
+        <view class="objective-facts">
+          <view class="objective-chip objective-emphasis">{{copy.weight}} {{item.weight}}</view>
+          <view class="objective-chip">{{item.scope === 'all' ? copy.allTargets : copy.selectedTargets}}</view>
+        </view>
+        <view class="objective-label">{{copy.importer}} {{item.importerLabel || copy.importerUnavailable}}</view>
+        <view class="field-hint">{{item.progress}}</view>
+        <view class="objective-actions">
+          <button class="secondary-btn ui-motion-button" wx:if="{{item.canManage && !item.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.edit}}</button>
+          <button class="secondary-btn objective-danger ui-motion-button" wx:if="{{item.canManage && item.canDelete !== false && !item.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="remove" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.remove}}</button>
+          <button class="primary-btn ui-motion-button" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openScores" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.canImport && !item.locked ? copy.openImport : copy.currentScore}}</button>
+        </view>
+      </view>
+    </block>
+  </view>
+</view>
+
+<scoring-object-picker wx:if="{{picker === 'targets' && activity.targetKind === 'object'}}" visible="{{true}}" title="{{copy.chooseTargets}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
+<personnel-picker wx:elif="{{picker}}" visible="{{true}}" title="{{picker === 'importer' ? copy.chooseImporter : copy.chooseTargets}}" selection-level="{{pickerLevel}}" multiple="{{picker !== 'importer'}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />

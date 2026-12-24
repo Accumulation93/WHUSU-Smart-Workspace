@@ -1,6 +1,6 @@
 'use strict';
 
-const scoringExtension = require('../../../../../../locales/zh-CN/scoringExtension');
+const scoringExtension = require('../../../../../../../../../locales/zh-CN/scoringExtension');
 
 function toNumber(value) {
 const number = Number(value);

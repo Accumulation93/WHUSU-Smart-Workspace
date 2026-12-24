@@ -1,6 +1,6 @@
 const showActionIssue = require('../../../../../utils/actionFeedback');
 const appToast = require('../../../../../../../../utils/appToast');
-const scoringExtension = require('../../../../../locales/zh-CN/scoringExtension');
+const scoringExtension = require('../../../../../../../../locales/zh-CN/scoringExtension');
 const objectiveCopy = require('../../../../../locales/zh-CN/objectiveScoring');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
@@ -9,7 +9,7 @@ const { format: localeFormat } = require('../../../../../locales/runtime');
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
 const { emptyResultFilters, toNumber, clampNumber, formatScoreFixed3, buildProgressFillStyle, buildResultFilterOptions, getErrorText } = utils;
-const { saveAndShareFile } = require('../../../../../utils/tableFile');
+const { saveAndShareFile } = require('../../../../../../../../utils/tableFile');
 const orgSession = require('../../../../../../../../utils/orgSession');
 const { formatAuditTime, formatAuditDetailTime } = require('../../../../../../../../utils/api');
 

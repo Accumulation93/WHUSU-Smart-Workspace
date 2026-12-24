@@ -3,7 +3,7 @@ const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/activityBehavior');
 // Behavior: activity tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
-const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const extension = require('../../../../../../../../locales/zh-CN/scoringExtension');
 const utils = require('./adminUtils');
 const { revealScoringEditor } = require('./editorNavigation');
 const orgSession = require('../../../../../../../../utils/orgSession');

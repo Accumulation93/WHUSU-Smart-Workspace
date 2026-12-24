@@ -7,7 +7,7 @@ const { callFunction, createResultError, createLocalError, getErrorText } = requ
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
 const orgSession = require('../../../../utils/orgSession');
 const eventBus = require('../../../../utils/eventBus');
-const { outputFile } = require('../../package-resources/utils/fileIO');
+const { outputFile } = require('../../../../utils/fileIO');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { formatDetailTime } = require('../../../../utils/dateTime');
 // 身份卡当前时钟是秒级展示的唯一例外，历史核验时间仍使用分钟格式。

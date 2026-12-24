@@ -2,7 +2,8 @@ const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const appToast = require('../../../../utils/appToast');
 const { callFunction, getErrorText, formatAuditTime } = require('../../../../utils/api');
 const directoryCopy = require('../../../../locales/zh-CN/contactDirectory');
-const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
+const scoringExtension = require('../../../../locales/zh-CN/scoringExtension');
+const objectiveCopy = require('../../package-resources/locales/zh-CN/objectiveScoring');
 const calendarCopy = require('../../../../locales/zh-CN/calendar');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
@@ -398,7 +399,8 @@ Page({
     scoringActivitiesLoading: false,
     scoringActivitiesError: '',
     scoringExtension,
-    objectiveEntry: require('../../package-resources/locales/zh-CN/objectiveScoring').myImports,
+    objectiveBusy: false,
+    objectivePickerVisible: false,
     publicationActivity: null,
     currentActivityText: copy.text.loadingDots,
     activityPaused: false,
@@ -494,7 +496,7 @@ Page({
   applySubAppFilter() {
     const subApp = this._subApp || 'scoring';
     const SUB_APP_USER_TABS = {
-      scoring: ['scoring', 'results', 'meritList'],
+      scoring: ['scoring', 'objective', 'results', 'meritList'],
       hr: ['profile', 'directory'],
       audit: ['audit']
     };
@@ -506,9 +508,10 @@ Page({
 
   rebuildUserTabs(finalizeOrgFallback) {
     if (!this._subAppAllowedTabs) this.applySubAppFilter();
-    const allowed = this._subAppAllowedTabs || ['scoring', 'results', 'meritList'];
+    const allowed = this._subAppAllowedTabs || ['scoring', 'objective', 'results', 'meritList'];
     const tabs = [];
     if (allowed.indexOf('scoring') !== -1) tabs.push({ key: 'scoring', label: copy.text.scoring });
+    if (allowed.includes('objective')) tabs.push({ key: 'objective', label: objectiveCopy.title });
     if (allowed.indexOf('results') !== -1 && (this.data.hasViewPerm || this.data.publicationResultsPending || this.data.publicationResultsFailed)) {
       tabs.push({ key: 'results', label: copy.text.results });
     }
@@ -643,7 +646,7 @@ Page({
 
   switchUserTab(e) {
     const tab = String(e.currentTarget.dataset.tab || '');
-    if (this.data.userDesigSaving || !this.data.userTabs.some(item => item.key === tab) || tab === this.data.activeTab) {
+    if (this.data.objectiveBusy || this.data.userDesigSaving || !this.data.userTabs.some(item => item.key === tab) || tab === this.data.activeTab) {
       return;
     }
     this._restoreManagementTab = false;
@@ -705,6 +708,11 @@ Page({
   },
 
   onReachBottom() {
+    if (this.data.activeTab === 'objective') {
+      const panel = this.selectComponent('#objective-panel');
+      if (panel) panel.loadMoreScores();
+      return;
+    }
     if (this.data.activeTab !== 'management') return;
     const workbench = this.selectComponent('#management-workbench');
     if (workbench && typeof workbench.workbenchReachBottom === 'function') workbench.workbenchReachBottom();
@@ -748,9 +756,8 @@ Page({
     }
   },
 
-  openObjectiveScores() {
-    const id = (this.data.currentActivity || {}).id || '';
-    navigateToTrustedRoute('/subpackages/scoring/pages/objective/objective?activityId=' + encodeURIComponent(id));
+  onObjectiveStateChange(event) {
+    this.setData({ objectiveBusy: Boolean(event.detail.busy), objectivePickerVisible: Boolean(event.detail.visible) });
   },
 
   onScoringActivityChange(event) {

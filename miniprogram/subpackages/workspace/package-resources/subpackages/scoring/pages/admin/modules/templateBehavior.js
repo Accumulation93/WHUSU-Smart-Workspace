@@ -3,12 +3,12 @@ const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/s
 // Behavior: template tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
-const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const extension = require('../../../../../../../../locales/zh-CN/scoringExtension');
 const commonCopy = require('../../../../../../../../locales/zh-CN/common');
 const { revealScoringEditor } = require('./editorNavigation');
 const { TEMPLATE_CSV_FIELDS, emptyTemplateForm, createEmptyQuestion, normalizeTemplateQuestionForForm,
 applyTemplateQuestionScoreInput, moveItem, refreshTemplateConfigSortOrder } = utils;
-const { chooseTableFile, buildCsv, saveAndShareFile } = require('../../../../../utils/tableFile');
+const { chooseTableFile, buildCsv, saveAndShareFile } = require('../../../../../../../../utils/tableFile');
 const orgSession = require('../../../../../../../../utils/orgSession');
 
 module.exports = Behavior({

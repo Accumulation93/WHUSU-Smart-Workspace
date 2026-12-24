@@ -1,0 +1,8 @@
+{
+  "component": true,
+  "usingComponents": {
+    "scoring-activity-select": "/subpackages/workspace/package-resources/components/scoring-activity-select/scoring-activity-select",
+    "scoring-object-picker": "/subpackages/workspace/package-resources/components/scoring-object-picker/scoring-object-picker",
+    "personnel-picker": "/subpackages/workspace/package-resources/components/personnel-picker/personnel-picker"
+  }
+}

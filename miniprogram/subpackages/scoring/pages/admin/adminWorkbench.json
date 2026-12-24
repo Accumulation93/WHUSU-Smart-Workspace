@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
+    "objective-panel": "/components/objective-panel/objective-panel",
     "objective-result": "/subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult",
     "publication-rule-details": "/subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails",
     "scoring-admin-activity-panel": "/subpackages/scoring/pages/admin/components/activityPanel/activityPanel",

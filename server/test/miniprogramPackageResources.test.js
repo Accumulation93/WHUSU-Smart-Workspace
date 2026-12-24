@@ -39,6 +39,24 @@ try {
   assert.ok(!packed.files.includes('locales/zh-CN/unused.js'));
   assert.ok(!packed.files.includes('utils/report.js'));
   assert.ok(packed.files.includes('utils/session.js'));
+  // 只跟随真正的多分包依赖，连同私有依赖闭包合并。去掉一个消费者后应自动恢复分包副本。
+  put('miniprogram/utils/tableFile.js', "module.exports = require('./binaryBase64');");
+  put('miniprogram/utils/binaryBase64.js', 'module.exports = {};');
+  const sharedFile = 'miniprogram/subpackages/a/package-resources/utils/tableFile.js';
+  for (const pkg of ['a', 'b']) {
+    put('miniprogram/subpackages/' + pkg + '/page.js', "require('../../utils/report'); require('../../utils/tableFile'); Page({});");
+  }
+  sync(root, true);
+  const combined = graph(root, true);
+  assert.deepEqual([...combined.owners.get('utils/tableFile.js')].sort(), ['subpackages/a', 'subpackages/b']);
+  assert(combined.sharedInMain.has('utils/tableFile.js'));
+  assert(combined.sharedInMain.has('utils/binaryBase64.js'));
+  assert(!fs.existsSync(path.join(root, sharedFile)));
+  put('miniprogram/subpackages/b/page.js', "require('../../utils/report'); Page({});");
+  sync(root, true);
+  assert(!graph(root, true).files.includes('utils/tableFile.js'));
+  assert(fs.existsSync(path.join(root, sharedFile)));
+  assert(fs.existsSync(path.join(root, 'miniprogram/subpackages/a/package-resources/utils/binaryBase64.js')));
   const replica = 'miniprogram/subpackages/a/package-resources/utils/report.js';
   const original = read(replica);
   assert.match(original, /\.\.\/\.\.\/\.\.\/\.\.\/utils\/session/);

@@ -1,7 +1,4 @@
-<page-meta page-style="{{(picker ? 'overflow: hidden;' : '') + ' --ui-navbar-height: ' + navTopPx + 'px;'}}"></page-meta>
-<ui-navbar title="{{copy.title}}" />
-<view class="page objective-page" style="min-height: calc(100vh - {{navTopPx}}px)">
-  <workspace-hero class="workspace-hero-host" app-name="{{brandName}}" page-name="{{copy.title}}" />
+<view class="objective-panel">
   <view class="objective-stack">
     <view class="card objective-card">
       <scoring-activity-select wx:if="{{activity && !failed}}" activities="{{activities}}" value="{{activity.id}}" disabled="{{busy || !!draft || !!selectedItem}}" bindchange="changeActivity" />
@@ -105,4 +102,3 @@
 
 <scoring-object-picker wx:if="{{picker === 'targets' && activity.targetKind === 'object'}}" visible="{{true}}" title="{{copy.chooseTargets}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
 <personnel-picker wx:elif="{{picker}}" visible="{{true}}" title="{{picker === 'importer' ? copy.chooseImporter : copy.chooseTargets}}" selection-level="{{pickerLevel}}" multiple="{{picker !== 'importer'}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
-<app-toast />

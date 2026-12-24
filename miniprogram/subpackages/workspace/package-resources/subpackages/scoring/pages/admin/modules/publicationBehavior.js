@@ -1,13 +1,13 @@
 const appToast = require('../../../../../../../../utils/appToast');
 const showActionIssue = require('../../../../../utils/actionFeedback');
-const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const extension = require('../../../../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/publicationBehavior');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: publication tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
 const utils = require('./adminUtils');
 const { revealScoringEditor } = require('./editorNavigation');
-const { saveAndShareFile } = require('../../../../../utils/tableFile');
+const { saveAndShareFile } = require('../../../../../../../../utils/tableFile');
 const orgSession = require('../../../../../../../../utils/orgSession');
 const { createResultError, getErrorText } = require('../../../../../../../../utils/api');
 const designationCandidateView = require('./designationCandidateView');

@@ -1,6 +1,6 @@
 const appToast = require('../../../../../../../../utils/appToast');
 const showActionIssue = require('../../../../../utils/actionFeedback');
-const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const extension = require('../../../../../../../../locales/zh-CN/scoringExtension');
 const ruleCommon = require('../../../../../../../../locales/zh-CN/common');
 const OBJECT_SCOPES=[{value:'all_objects',label:extension.allObjects},{value:'object_groups',label:extension.objectGroups},{value:'specific_objects',label:extension.specifiedObjects}];
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');

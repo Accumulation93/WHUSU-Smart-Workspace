@@ -6,6 +6,7 @@
     "admin-workbench": "view"
   },
   "usingComponents": {
+    "objective-panel": "/subpackages/workspace/package-resources/components/objective-panel/objective-panel",
     "scoring-activity-select": "/subpackages/workspace/package-resources/components/scoring-activity-select/scoring-activity-select",
     "readonly-person-table": "/subpackages/workspace/package-resources/components/readonly-person-table/readonly-person-table",
     "admin-workbench": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/adminWorkbench",

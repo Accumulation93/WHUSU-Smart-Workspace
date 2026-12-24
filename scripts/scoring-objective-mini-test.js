@@ -3,7 +3,9 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../miniprogram');
-const scoring = path.join(root, 'subpackages/scoring');
+const workspace = path.join(root, 'subpackages/workspace');
+const fs = require('node:fs');
+const events = [];
 const copy = require('../shared/locales/zh-CN/objectiveScoring');
 const { buildRows } = require('../shared/objectiveScoreTable');
 const actions = [];
@@ -57,7 +59,9 @@ async function callFunction({ name, data }) {
   throw new Error(name);
 }
 
-global.Page = config => { page = config; };
+global.Component = config => {
+  page = { ...config, ...config.methods, triggerEvent(name, detail) { events.push({ name, detail }); } };
+};
 global.wx = {
   getStorageSync(key) { return key === 'token' ? role : ''; },
   pageScrollTo() {},
@@ -70,10 +74,10 @@ function mock(file, exports) {
 }
 mock(path.join(root, 'utils/api'), { callFunction });
 mock(path.join(root, 'utils/appToast'), { showModal: async options => { dialogs.push(options.content); return { confirm: agree }; } });
-mock(path.join(scoring, 'package-resources/utils/fileIO'), { inputFile: async () =>
+mock(path.join(root, 'utils/fileIO'), { inputFile: async () =>
   ({ status: 'success', value: { tempFiles: [{ path: '/fixture', name: fileName }] } }) });
-require(path.join(scoring, 'pages/objective/objective'));
-const { buildCsv } = require(path.join(scoring, 'package-resources/utils/tableFile'));
+require(path.join(workspace, 'package-resources/components/objective-panel/objective-panel'));
+const { buildCsv } = require(path.join(root, 'utils/tableFile'));
 page.setData = function(patch) {
   for (const [key, value] of Object.entries(patch)) {
     const parts = key.split('.');
@@ -82,8 +86,47 @@ page.setData = function(patch) {
   }
 };
 
+function checkTabs() {
+  let home;
+  global.Page = config => { home = config; };
+  global.Behavior = config => config;
+  require(path.join(workspace, 'pages/home/home'));
+  const definition = require(path.join(workspace, 'package-resources/subpackages/scoring/pages/admin/adminWorkbenchBehavior'));
+  const admin = { ...definition.methods, data: {}, setData: page.setData };
+  home.setData = page.setData;
+  home.applySubAppFilter();
+  home.rebuildUserTabs();
+  assert.deepEqual(home.data.userTabs.map(tab => tab.key), ['scoring', 'objective']);
+  assert.equal(home.data.userTabs[1].label, copy.title);
+  admin.applySubAppFilter({ adminLevel: 'super_admin', permissionKeys: [] });
+  assert.deepEqual(admin.data.visibleTabs, ['activities', 'templates', 'rules', 'objective', 'results', 'publications']);
+  home.switchUserTab(event({ tab: 'objective' }));
+  admin.switchTab(event({ tab: 'objective' }));
+  assert.equal(home.data.activeTab, 'objective');
+  assert.equal(admin.data.activeTab, 'objective');
+  assert.equal(actions.length, 0);
+  for (const entry of [home, admin]) {
+    entry._subApp = 'hr';
+    entry.applySubAppFilter({ adminLevel: 'super_admin', permissionKeys: [] });
+  }
+  home.rebuildUserTabs();
+  assert(!home.data.userTabs.some(tab => tab.key === 'objective'));
+  assert(!admin.data.visibleTabs.includes('objective'));
+}
+
 async function main() {
-  await page.onLoad({ activityId: 'inaccessible' });
+  checkTabs();
+  const app = require(path.join(root, 'app.json'));
+  const scoring = app.subPackages.find(group => group.name === 'scoring');
+  assert(!scoring.pages.includes('pages/objective/objective'));
+  for (const host of ['admin', 'home']) {
+    const pathBase = path.join(workspace, 'pages', host, host);
+    const config = require(pathBase + '.json');
+    assert.match(config.usingComponents['objective-panel'], /components\/objective-panel\/objective-panel$/);
+    assert(!fs.readFileSync(pathBase + '.wxml', 'utf8').includes('openObjectiveScores'));
+  }
+  page.data.initialActivityId = 'inaccessible';
+  await page.lifetimes.attached.call(page);
   assert.equal(page.data.activity.id, 'act');
   await page.openEditor(event({}));
   assert.equal(page.data.draft.weight, '1');
@@ -98,6 +141,20 @@ async function main() {
   assert.equal(item.weight, 1);
   assert.equal(item.importerId, 'm');
   assert.equal(item.importerKind, 'assignment');
+  assert(events.some(event => event.name === 'scoreschanged'));
+  page.data.personal = true;
+  item.canImport = false;
+  await page.reload();
+  assert.equal(page.data.activity, null);
+  assert.deepEqual(page.data.items, []);
+  item.canImport = true;
+  await page.reload();
+  assert.equal(page.data.activity.id, item.activityId);
+  assert.equal(page.data.activity.canManage, false);
+  assert.equal(page.data.items[0].canManage, false);
+  assert.equal(page.data.items[0].canImport, true);
+  page.data.personal = false;
+  await page.reload();
   const existing = event({ id: item.id });
   await page.openScores(existing);
   const [headers, ...rows] = buildRows(targets, copy);
@@ -118,6 +175,9 @@ async function main() {
   assert.equal(dialogs.at(-1), copy.imported);
   assert.deepEqual(page.data.scoreRows.map(row => row.score), [80, 33, 0]);
   assert.equal(page.data.preview, null);
+  assert.equal(page.data.selectedItem.revision, 2);
+  page.pageLifetimes.hide.call(page);
+  page.pageLifetimes.show.call(page);
   assert.equal(page.data.selectedItem.revision, 2);
   const beforeInvalid = actions.length;
   input = buildCsv(headers, [rows[0], [], rows[0]]);
@@ -177,7 +237,9 @@ async function main() {
   page.data.activity = null;
   await page.reload();
   assert.equal(page.data.activity, null);
-  console.log('Objective scoring mini-program regression passed.');
+  page.lifetimes.detached.call(page);
+  assert.deepEqual(events.at(-1), { name: 'statechange', detail: { visible: false, busy: false } });
+  console.log('Objective scoring mini-program tab regression passed.');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

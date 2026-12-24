@@ -1,13 +1,19 @@
 <template>
   <div class="page stack scoring-directory">
     <WorkspaceHero :page-name="copy.scoring.title" :person-name="displayName" :identity-name="roleLine" :organization-name="orgName" @switch="goWorkRole" />
-    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title">
-    <ObjectiveScoring :activity-id="activity?.id" :disabled="publicationBusy" />
-    <section class="card stack">
-      <ScoringActivitySelect contained :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
-      <span v-if="activity?.description" class="muted break-all">{{ activity.description }}</span>
-    </section>
-    <ScoringPublication :secondary="hasPrimaryTabs" :activity-id="activity?.id || ''" @busy="publicationBusy = $event">
+    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title" :blocked="objectiveBusy">
+    <ScoringPublication :secondary="hasPrimaryTabs" :activity-id="activity?.id || ''" :objective-busy="objectiveBusy"
+      :empty-directory="!loading && !loadNotice && !activities.length" @busy="publicationBusy = $event">
+    <template #activity>
+      <section class="card stack">
+        <ScoringActivitySelect contained :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
+        <span v-if="activity?.description" class="muted break-all">{{ activity.description }}</span>
+      </section>
+    </template>
+    <template #objective="{ takeInitial, unavailable, changed }">
+      <ObjectiveScoring :activity-id="activity?.id" :take-initial="takeInitial"
+        @busy="objectiveBusy = $event" @unavailable="unavailable" @changed="changed" />
+    </template>
     <template #scoring>
     <div class="scoring-stats">
       <div v-for="stat in stats" :key="stat.label" class="card scoring-stat">
@@ -69,6 +75,7 @@ const targets = ref([]);
 const activity = ref(null);
 const activities = ref([]);
 const publicationBusy = ref(false);
+const objectiveBusy = ref(false);
 const activityNotice = ref('');
 const loading = ref(true);
 const loadNotice = ref('');

@@ -79,6 +79,18 @@
   top: auto;
 }
 
+@media (max-width: 519px) {
+  .workspace-tabs.workspace-tabs-expanded {
+    flex-wrap: wrap;
+  }
+  .workspace-tabs.workspace-tabs-expanded > .feature-tab {
+    flex: 1 0 30%;
+    white-space: normal;
+    padding-left: var(--ui-inline-gap);
+    padding-right: var(--ui-inline-gap);
+  }
+}
+
 @media (min-width: 900px) {
   .workspace-tabs {
     top: var(--workspace-tabs-sticky-top);

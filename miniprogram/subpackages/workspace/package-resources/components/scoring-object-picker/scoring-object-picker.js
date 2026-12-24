@@ -1,5 +1,5 @@
 'use strict';
-const copy = require('../../locales/zh-CN/scoringExtension');
+const copy = require('../../../../../locales/zh-CN/scoringExtension');
 const selection = require('../../../../../locales/zh-CN/authorization').configurationCopy.batch;
 const common = require('../../../../../locales/zh-CN/personnelPicker');
 Component({

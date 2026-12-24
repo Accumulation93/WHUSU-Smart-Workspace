@@ -1,4 +1,4 @@
-const scoringExtension = require('../../../../../../locales/zh-CN/scoringExtension');
+const scoringExtension = require('../../../../../../../../../locales/zh-CN/scoringExtension');
 
 Component({
 options: {

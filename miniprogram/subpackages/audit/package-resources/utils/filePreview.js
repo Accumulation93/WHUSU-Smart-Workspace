@@ -1,5 +1,5 @@
 const appToast = require('../../../../utils/appToast');
-const { outputFile } = require('./fileIO');
+const { outputFile } = require('../../../../utils/fileIO');
 const localeCopy = require('../locales/zh-CN/generated/utils/filePreview');
 /**
  * Unified file opener — downloads any audit file via direct binary stream

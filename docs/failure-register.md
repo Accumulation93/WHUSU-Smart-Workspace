@@ -8,6 +8,12 @@
 
 运行 `server/test/authorizationIntegration.test.js` 的 `helpers/objectiveScores.js` 用例，验证真实 HTTP 和数据库读回、改派、跨组织、并发覆盖、回滚与公示锁定。运行 `server/test/scoringResultCompleteness.test.js` 验证混合计分和主观记录数，运行 `server/test/requestBodyLimits.test.js` 检查表格请求上限。
 
+## 2026-12-24 客观数据页签在窄屏挤压和小程序分包超限
+
+管理端增加第六个页签后，网页在 390px 宽度下平均分配空间会挤压文字。管理端超过五项时横向滚动并将当前项滚入视野，业务端使用紧凑尺寸。运行 `web/tests/e2e/objective-scoring.spec.js` 检查末项可达性、同页切换和授权范围，运行 `scripts/scoring-objective-mini-test.js` 检查业务和管理端的内嵌面板及请求。
+
+小程序工作区内嵌面板后，跨分包重复打包的表格工具和评分文案使工作区超过 1.5 MiB。仅当这些资源确实由多个分包使用时，才将它们和必要依赖留在主包。运行 `server/test/miniprogramPackageResources.test.js` 复核多个分包共用、单个分包使用两种情形及各包体积。
+
 ## 2026-12-23 评分改题、换模板未提示重评，去极值误计“不了解”
 
 原先同一规则下的不同题本按记录数合并，“不了解”可能被其他对象的均分替代或参与去极值，权重输入排除了大于 1 的数。以下处理取代 12 月 17 日的同组补分和 18 日的跨题本合并。正常平均和包含“不了解”的去极值按每题有效数值计算，没有有效分时跳过该题。全卷均为数字时保留原整卷去极值。历史混合题本不产生该项成绩，读取不删除记录。仅调整规则中的模板权重时直接重算。

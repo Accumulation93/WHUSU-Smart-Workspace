@@ -24,7 +24,7 @@ function createPage(call, file) {
   const format = (value, args) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[index]));
   const imports = {
     '../../package-resources/locales/zh-CN/hrImport': copy, '../../package-resources/locales/runtime': { format },
-    '../../../../utils/api': { ...require('../../miniprogram/utils/api'), callFunction: call }, '../../package-resources/utils/tableFile': { chooseTableFile: (...args) => files.chooseTableFile(...args), saveAndShareFile: (...args) => files.saveAndShareFile(...args) },
+    '../../../../utils/api': { ...require('../../miniprogram/utils/api'), callFunction: call }, '../../../../utils/tableFile': { chooseTableFile: (...args) => files.chooseTableFile(...args), saveAndShareFile: (...args) => files.saveAndShareFile(...args) },
     '../../package-resources/utils/hrImportIssueView': require('../../shared/hrImportIssueView'),
     '../../../../utils/orgSession': session, '../../../../utils/eventBus': { emit() {} },
     '../../../../utils/messageQueries': { invalidate() {} },

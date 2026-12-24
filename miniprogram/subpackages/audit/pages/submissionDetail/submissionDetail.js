@@ -1,7 +1,7 @@
 const appToast = require('../../../../utils/appToast');
 const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const feedbackCopy = require('../../../../locales/zh-CN/requestFeedback');
-const { inputFile } = require('../../package-resources/utils/fileIO');
+const { inputFile } = require('../../../../utils/fileIO');
 const signingAssets = require('../../../../utils/auditSigningAssets');
 const inkHistory = require('../../../../utils/auditInk');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/submissionDetail/submissionDetail');

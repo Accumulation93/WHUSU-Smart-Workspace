@@ -1,6 +1,6 @@
 const personnel = require('../../../../../../../../../locales/zh-CN/personnelPicker');
 const relations = require('../../../../../../../../../locales/zh-CN/identityNatureRelations');
-const extension = require('../../../../../../locales/zh-CN/scoringExtension');
+const extension = require('../../../../../../../../../locales/zh-CN/scoringExtension');
 const { formatDateTextOnly } = require('../../../../../../utils/hrProfileDate');
 Component({
 options: { styleIsolation: 'apply-shared' },

@@ -5,7 +5,7 @@ const auditConditionsCopy = require('../../../../../locales/zh-CN/auditCondition
 const natureCopy = require('../../../../../../../../locales/zh-CN/identityNatureRelations');
 const commonCopy = require('../../../../../../../../locales/zh-CN/common');
 const { buildConditions, buildStarterConditions } = require('../../../../../utils/auditConditionView');
-const { inputFile } = require('../../../../../utils/fileIO');
+const { inputFile } = require('../../../../../../../../utils/fileIO');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/auditBehavior');
 /**
  * Audit Workflow Behavior — Admin-side audit management

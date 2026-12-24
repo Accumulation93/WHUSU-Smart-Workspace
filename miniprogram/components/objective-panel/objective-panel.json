@@ -1,0 +1,8 @@
+{
+  "component": true,
+  "usingComponents": {
+    "scoring-activity-select": "/components/scoring-activity-select/scoring-activity-select",
+    "scoring-object-picker": "/components/scoring-object-picker/scoring-object-picker",
+    "personnel-picker": "/components/personnel-picker/personnel-picker"
+  }
+}

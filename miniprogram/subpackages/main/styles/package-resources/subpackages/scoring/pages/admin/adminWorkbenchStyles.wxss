@@ -6347,6 +6347,18 @@ scroll-view {
   padding-left: 0 !important;
   padding-right: 0 !important;
 }
+@media (max-width: 519px) {
+  .admin-workbench > .workspace-secondary-tabs.scoring-tabs-expanded {
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: var(--ui-tab-gap) !important;
+  }
+  .admin-workbench > .workspace-secondary-tabs.scoring-tabs-expanded > .tab {
+    flex: 1 0 30%;
+    width: auto !important;
+    white-space: normal;
+  }
+}
 .admin-workbench .scoring-template-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

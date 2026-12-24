@@ -1,12 +1,5 @@
 <template>
-  <section v-if="!opened && loadError" class="card row row-wrap">
-    <span class="notice-line grow" role="alert">{{ loadError }}</span>
-    <button type="button" class="btn-quiet" :disabled="busy || disabled" @click="reload">{{ ui.retry }}</button>
-  </section>
-  <button v-else-if="activities.length" type="button" class="btn btn-secondary" :disabled="busy || disabled" @click="open">
-    {{ title }}
-  </button>
-  <GlassDialog v-if="opened" :title="title" :busy="busy" @close="opened = false">
+  <section class="card stack objective-panel" role="tabpanel" :aria-label="ui.title">
     <div class="row row-wrap">
       <ScoringActivitySelect class="grow" contained inline-label :activities="activities" :value="activityId"
         :disabled="busy || !!loadError" @change="activityId = $event" />
@@ -44,7 +37,7 @@
       <FileInput ref="fileInput" hidden accept=".csv,.xlsx" :disabled="busy" @change="previewFile" />
     </template>
     <p v-else-if="!busy" class="empty-state">{{ ui.noAssignments }}</p>
-  </GlassDialog>
+  </section>
   <ObjectiveScoreEditor v-if="editor" :activity="activity" :item="editor.item" :items="items" :options="editor.options"
     :busy="busy" @notice="notice = $event" @cancel="editor = null" @save="save" />
   <GlassDialog v-if="review" :title="review.payload ? ui.preview : ui.currentScore" :busy="busy" @close="review = null">
@@ -75,6 +68,7 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, 
 import ui from '@/locales/zh-CN/shared/objectiveScoring.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText } from '@/runtime/api.js';
+import { readObjectiveDirectory } from '@/runtime/objectiveDirectory.js';
 import { session } from '@/runtime/session.js';
 import { confirmAction } from '@/runtime/notify.js';
 import { buildCsv, readTable } from '@/runtime/tableFiles.js';
@@ -85,12 +79,11 @@ import GlassDialog from './GlassDialog.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
 import ObjectiveScoreEditor from './ObjectiveScoreEditor.vue';
 
-const props = defineProps({ activityId: String, disabled: Boolean });
-const emit = defineEmits(['changed', 'available']);
+const props = defineProps({ activityId: String, management: Boolean, takeInitial: Function });
+const emit = defineEmits(['changed', 'busy', 'unavailable']);
 const activities = shallowRef([]), allItems = shallowRef([]), activityId = ref('');
-const busy = ref(false), opened = ref(false), notice = ref(''), loadError = ref('');
+const busy = ref(false), notice = ref(''), loadError = ref('');
 const editor = shallowRef(null), review = shallowRef(null), fileInput = ref(null);
-const title = computed(() => activities.value.some(row => row.canManage) ? ui.title : ui.myImports);
 const activity = computed(() => activities.value.find(row => row.id === activityId.value));
 const items = computed(() => allItems.value.filter(item => item.activityId === activityId.value));
 const scope = () => [session.status, session.user?.id, session.context?.organizationId, session.context?.contextId].join('|');
@@ -118,14 +111,13 @@ function invalidate(message) {
   loadError.value = message;
 }
 async function readList(current) {
-  const result = success(await callApi('listObjectiveScoreItems', {}), ui.loadFailed);
+  const result = props.takeInitial?.() || await readObjectiveDirectory(props.management);
   if (!current()) return;
-  if (!Array.isArray(result.activities) || !Array.isArray(result.items)) reject(ui.loadFailed);
   activities.value = result.activities;
   allItems.value = result.items;
-  if (!activity.value) activityId.value = result.activities[0]?.id || '';
+  if (!activity.value) activityId.value = result.activities.find(row => row.id === props.activityId)?.id || result.activities[0]?.id || '';
   loadError.value = '';
-  emit('available', result.activities.length > 0);
+  if (!result.activities.length) emit('unavailable');
 }
 async function reload() {
   if (busy.value) return;
@@ -134,11 +126,6 @@ async function reload() {
   try { await readList(current); }
   catch (error) { if (current()) invalidate(error.feedback || (error.statusCode === 403 ? ui.forbidden : ui.loadFailed)); }
   finally { if (current()) busy.value = false; }
-}
-function open() {
-  if (activities.value.some(row => row.id === props.activityId)) activityId.value = props.activityId;
-  opened.value = true;
-  reload();
 }
 function activate() {
   if (active) return;
@@ -149,7 +136,7 @@ function reset() {
   generation++;
   active = false;
   busy.value = false;
-  opened.value = false;
+  emit('busy', false);
   activities.value = [];
   activityId.value = '';
   notice.value = '';
@@ -160,6 +147,7 @@ onActivated(activate);
 onDeactivated(reset);
 onBeforeUnmount(reset);
 watch(scope, () => { if (active) { reset(); activate(); } });
+watch(busy, value => emit('busy', value), { flush: 'sync' });
 
 const reference = item => ({ activityId: activityId.value, itemId: item?.id });
 async function options(item, editing = false) {

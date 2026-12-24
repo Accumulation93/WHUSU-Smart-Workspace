@@ -114,7 +114,10 @@ module.exports = Behavior({
     visibleTabs: utils.TAB_LIST,
     subAppLabel: '',
     objectiveEntry: require('../../../../locales/zh-CN/objectiveScoring').title,
-    showObjectiveEntry: false,
+    objectiveBusy: false,
+    objectivePickerVisible: false,
+    objectivePending: false,
+    scoringWorkspace: false,
     loadingMap: {},
     organizationList: [],
     canReadOrganizations: false,
@@ -729,6 +732,11 @@ module.exports = Behavior({
 
   // 人事成员目录随页面自然铺开，页面滚到底时继续渲染下一批成员。
   workbenchReachBottom() {
+    if (this.data.activeTab === 'objective') {
+      const panel = this.selectComponent('#objective-panel');
+      if (panel) panel.loadMoreScores();
+      return;
+    }
     if (this.data.activeTab !== 'hrInfo' || this.data.hrInfoMode !== 'profiles') return;
     if (!this.data.hrProfileHasMore) return;
     this.loadMoreHrProfileRows();
@@ -744,7 +752,9 @@ module.exports = Behavior({
     orgSession.invalidateRequests(this);
     this._auditPersonnelSource = [];
     this._hrList = [];
+    // 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
     this.setData({ user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
+      objectivePending: this.data.activeTab === 'objective' && this.data.hasPermission,
       identityPreview: null, identityVisibleList: [], identityNatureOptions: [], identityActionNotice: '',
       authBatchOutcome: null, authActionLoadingKey: '',
       auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '', 'loadingMap.auditTemplateDirectory': false,
@@ -846,10 +856,15 @@ module.exports = Behavior({
     });
   },
 
-  openObjectiveScores() {
+  onObjectiveStateChange(event) {
+    const { busy, visible } = event.detail;
+    this.setData({ objectiveBusy: Boolean(busy), objectivePickerVisible: Boolean(visible) });
+    if (this.data.embeddedWorkbench) this.triggerEvent('objectivechange', { busy, visible });
+  },
+
+  onObjectiveScoresChanged() {
     this._scoreResultsLoadedKey = '';
     this._scoreResultsLoadedAt = 0;
-    navigateToTrustedRoute('/subpackages/scoring/pages/objective/objective?activityId=' + encodeURIComponent(this.data.currentActivityId || ''));
   },
 
   applySubAppFilter(profileOverride) {
@@ -862,6 +877,11 @@ module.exports = Behavior({
     };
     const profile = profileOverride || adminPermissions.getAdminProfile();
     this._visibleTabs = adminPermissions.filterTabs(SUB_APP_ADMIN_TABS[subApp] || SUB_APP_ADMIN_TABS.scoring, profile);
+    if (subApp === 'scoring' && (this._visibleTabs.length || orgSession.getSnapshot().role === 'admin')) {
+      // 导入资格由项目分派单独决定。仅有导入任务不开放其他管理页面。
+      const trailing = this._visibleTabs.findIndex(tab => tab === 'results' || tab === 'publications');
+      this._visibleTabs.splice(trailing < 0 ? this._visibleTabs.length : trailing, 0, 'objective');
+    }
     const requestedTab = this._requestedTab;
     const requestedVisible = requestedTab && this._visibleTabs.indexOf(requestedTab) >= 0;
     const SUB_APP_LABELS = { scoring: localeCopy.copy_33a502217d, hr: localeCopy.copy_eb65126cfe, system: localeCopy.copy_5b4cf5d1bf, audit: localeCopy.copy_4f6ab0ccf7 };
@@ -870,7 +890,7 @@ module.exports = Behavior({
       navigationTitle: localeCopy.pageTitle(this._subAppLabel || localeCopy.copy_33a502217d),
       visibleTabs: this._visibleTabs,
       subAppLabel: this._subAppLabel,
-      showObjectiveEntry: subApp === 'scoring',
+      scoringWorkspace: subApp === 'scoring',
       activeTab: requestedVisible
         ? requestedTab
         : (this._visibleTabs.indexOf(this.data.activeTab) >= 0 ? this.data.activeTab : (this._visibleTabs[0] || ''))
@@ -1070,6 +1090,7 @@ module.exports = Behavior({
       authorizationEnforced: access.mode === 'enforced',
       actionCapabilities,
       hasPermission: this._visibleTabs.length > 0,
+      objectivePending: false,
       permissionChecked: true,
       isSuperAdmin,
       canManageAdmins: canWriteAdmins,
@@ -1199,7 +1220,8 @@ module.exports = Behavior({
       }
 
       const needsActivity = ['activities', 'rules', 'results','templates'].some((tab) => visibleTabs.indexOf(tab) >= 0);
-      const publicationOnly = this.data.authorizationEnforced && visibleTabs.length === 1 && visibleTabs[0] === 'publications';
+      if (visibleTabs.every(tab => tab === 'objective')) return;
+      const publicationOnly = this.data.authorizationEnforced && visibleTabs.every(tab => tab === 'publications' || tab === 'objective');
       const scoringLoads = publicationOnly ? [] : [this.loadDepartmentList(), this.loadIdentityList()];
       if (needsActivity) scoringLoads.push(this.loadActivityList());
       if (visibleTabs.indexOf('templates') >= 0 || (!this.data.authorizationEnforced && visibleTabs.indexOf('rules') >= 0)) scoringLoads.push(this.loadTemplateList());
@@ -1288,7 +1310,7 @@ module.exports = Behavior({
   },
 
   switchTab(e) {
-    if (this.data.directoryBusy || this.data.activitySourceLoading || Object.values(this.data.loadingMap || {}).some(Boolean)) return;
+    if (this.data.objectiveBusy || this.data.directoryBusy || this.data.activitySourceLoading || Object.values(this.data.loadingMap || {}).some(Boolean)) return;
     const { tab } = e.currentTarget.dataset;
     if (TAB_LIST.indexOf(tab) === -1) {
       return;

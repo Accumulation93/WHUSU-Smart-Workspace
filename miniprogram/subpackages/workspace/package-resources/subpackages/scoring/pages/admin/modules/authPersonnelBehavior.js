@@ -10,7 +10,7 @@ const homeCopy = require('../../../../../../../../locales/zh-CN/home').text;
 const authorizationCopy = require('../../../../../../../../locales/zh-CN/authorization');
 const governanceCopy = authorizationCopy.unified;
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
-const { buildCsv, saveAndShareFile } = require('../../../../../utils/tableFile');
+const { buildCsv, saveAndShareFile } = require('../../../../../../../../utils/tableFile');
 
 const DIRECTORY_LIMIT = 2000;
 

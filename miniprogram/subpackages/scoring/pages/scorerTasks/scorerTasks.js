@@ -2,10 +2,10 @@ const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/scorerTasks/scorerTasks');
 const { format: localeFormat } = require('../../package-resources/locales/runtime');
 const { callFunction, showShortToast, getErrorText } = require('../../../../utils/api');
-const { saveAndShareFile } = require('../../package-resources/utils/tableFile');
+const { saveAndShareFile } = require('../../../../utils/tableFile');
 const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
-const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
+const scoringExtension = require('../../../../locales/zh-CN/scoringExtension');
 
 function buildOptions(values = []) {
   return [localeCopy.copy_31d4595959, ...values.filter(Boolean)];
