@@ -2,6 +2,9 @@
   <view class="list-title">{{copy.title}}</view>
   <view class="objective-detail" wx:for="{{items}}" wx:key="itemId">
     <view class="list-title">{{item.name}}</view>
+    <view class="objective-facts" wx:if="{{item.categoryName && item.categoryName !== item.name}}">
+      <view class="objective-chip objective-contribution">{{item.categoryName}}</view>
+    </view>
     <view class="objective-facts">
       <view class="objective-chip">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
       <view class="objective-chip">{{copy.weight}} {{item.weight}}</view>

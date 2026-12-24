@@ -1,5 +1,5 @@
 <template>
-  <section class="card stack objective-panel" role="tabpanel" :aria-label="ui.title">
+  <section class="card stack objective-panel" role="tabpanel" :aria-label="management ? ui.categoryTitle : ui.title">
     <div class="row row-wrap">
       <ScoringActivitySelect class="grow" contained inline-label :activities="activities" :value="activityId"
         :disabled="busy || !!loadError" @change="activityId = $event" />
@@ -10,51 +10,85 @@
     <template v-else-if="activity">
       <p class="muted">{{ ui.resultHint }}</p>
       <p v-if="activity.locked" class="notice-line">{{ ui.locked }}</p>
-      <button v-else-if="activity.canManage" type="button" class="btn btn-primary" :disabled="busy" @click="edit(null)">{{ ui.create }}</button>
+      <button v-else-if="activity.canManage" type="button" class="btn btn-primary" :disabled="busy" @click="edit(null)">{{ ui.createCategory }}</button>
       <p v-if="!items.length" class="empty-state">{{ activity.canManage ? ui.noItems : ui.noAssignments }}</p>
-      <article v-for="item in items" :key="item.id" class="list-row person-summary-row objective-item">
+      <section v-for="group in groups" :key="group.key" class="stack objective-category">
+        <div class="row row-wrap">
+          <strong class="section-title break-all">{{ group.name }}</strong>
+          <span class="chip chip-blue">{{ ui.ruleCount(group.rules.length) }}</span>
+          <button v-if="group.first.categoryId && group.first.canManage && !activity.locked && !group.first.locked"
+            type="button" class="btn-quiet" :disabled="busy" @click="edit(null, group.first)">{{ ui.addRule }}</button>
+        </div>
+        <div v-if="management && group.first.canManage" class="row row-wrap">
+          <span class="field-label">{{ ui.importer }}</span>
+          <span v-for="person in group.first.importers" :key="person.kind + person.id" class="chip chip-sky">{{ person.label || ui.importerUnavailable }}</span>
+          <span v-if="!group.first.importers?.length" class="muted break-all">{{ group.first.importerLabel || ui.importerUnavailable }}</span>
+        </div>
+      <article v-for="item in group.rules" :key="item.id" class="list-row person-summary-row objective-item">
         <strong class="list-row-title">{{ item.name }}</strong>
         <div class="row row-wrap">
           <span class="chip chip-sky">{{ ui.weight }} {{ item.weight }}</span>
+          <span class="chip chip-blue">{{ item.scope === 'selected' ? ui.selectedTargets : ui.allTargets }}</span>
+          <span v-if="item.templateName" class="chip chip-sky">{{ item.templateName }}</span>
+          <span v-if="item.questions?.length" class="chip chip-sky">{{ ui.questionCount(item.questions.length) }}</span>
           <span class="chip" :class="item.importedCount === item.targetCount ? 'chip-green' : 'chip-blue'">{{ ui.progress(item.importedCount, item.targetCount) }}</span>
         </div>
-        <span v-if="item.importerLabel" class="break-all">{{ ui.importer }} {{ item.importerLabel }}</span>
-        <span v-else-if="item.canManage" class="notice-line">{{ ui.importer }} {{ ui.importerUnavailable }}</span>
         <p v-if="item.locked && !activity.locked" class="notice-line">{{ ui.locked }}</p>
         <div v-if="item.canManage && !item.locked && !activity.locked" class="row row-wrap">
           <button type="button" class="btn-quiet" :disabled="busy" @click="edit(item)">{{ ui.edit }}</button>
-          <button v-if="item.canDelete !== false" type="button" class="btn-quiet btn-quiet-danger" :disabled="busy" @click="remove(item)">{{ ui.remove }}</button>
+          <button v-if="item.canDelete !== false" type="button" class="btn-quiet btn-quiet-danger" :disabled="busy" @click="remove(item, group)">{{ ui.remove }}</button>
         </div>
         <template v-if="item.canImport && !item.locked && !activity.locked">
-          <p class="muted">{{ ui.fileHint }}</p>
+          <button type="button" class="btn btn-primary" :disabled="busy" @click="inspect(item)">{{ ui.manualEntry }}</button>
+          <strong>{{ ui.batchImport }}</strong>
+          <p class="muted">{{ item.questions?.length ? ui.fileHint : ui.singleScoreHint }}</p>
           <div class="row row-wrap">
             <button type="button" class="btn btn-secondary grow" :disabled="busy" @click="download(item)">{{ ui.download }}</button>
             <button type="button" class="btn btn-primary grow" :disabled="busy" @click="choose(item)">{{ ui.chooseFile }}</button>
           </div>
         </template>
-        <button v-if="item.canImport || item.canManage" type="button" class="btn-quiet" :disabled="busy" @click="inspect(item)">{{ ui.currentScore }}</button>
+        <button v-else-if="item.canImport || item.canManage" type="button" class="btn-quiet" :disabled="busy" @click="inspect(item)">{{ ui.currentScore }}</button>
       </article>
+      </section>
       <FileInput ref="fileInput" hidden accept=".csv,.xlsx" :disabled="busy" @change="previewFile" />
     </template>
-    <p v-else-if="!busy" class="empty-state">{{ ui.noAssignments }}</p>
+    <p v-else-if="!busy" class="empty-state">{{ management ? ui.noActivities : ui.noAssignments }}</p>
   </section>
-  <ObjectiveScoreEditor v-if="editor" :activity="activity" :item="editor.item" :items="items" :options="editor.options"
+  <ObjectiveScoreEditor v-if="editor" :activity="activity" :item="editor.item" :category="editor.category" :items="items" :options="editor.options"
     :busy="busy" @notice="notice = $event" @cancel="editor = null" @save="save" />
   <GlassDialog v-if="review" :title="review.payload ? ui.preview : ui.currentScore" :busy="busy" @close="review = null">
-    <strong class="break-all">{{ review.item.name }}</strong>
+    <template v-if="!review.payload" #toolbar>
+      <input v-model="search" class="field-input" type="search" :placeholder="extension.objectSearch" :aria-label="extension.objectSearch" />
+    </template>
+    <strong class="break-all">{{ activity.name }} · {{ review.item.name }}</strong>
     <p v-if="review.payload" class="dialog-desc">{{ ui.importConfirm(review.item.name, review.rows.length, review.overwritten) }}</p>
-    <div v-for="row in review.rows" :key="row.id" class="list-row person-summary-row objective-score">
+    <p v-if="!visibleRows.length" class="empty-state">{{ extension.noMatchingObjects }}</p>
+    <div v-for="row in visibleRows" :key="row.id" class="list-row person-summary-row objective-score">
       <strong class="list-row-title">{{ row.label }}</strong>
       <div class="row row-wrap">
         <span class="chip" :class="row.score == null ? 'chip-orange' : 'chip-sky'">{{ ui.currentScore }} {{ row.score ?? ui.missing }}</span>
         <span v-if="review.payload" class="chip chip-blue">{{ ui.incomingScore }} {{ row.incoming }}</span>
       </div>
+      <details v-if="row.answers?.length || row.incomingAnswers?.length" class="stack-tight">
+        <summary>{{ ui.questionCount(review.item.questions.length) }}</summary>
+        <div v-for="(q, index) in review.item.questions" :key="index" class="stack-tight">
+          <span class="break-all">{{ ui.questionHeader(index + 1, q.question) }}</span>
+          <div class="row row-wrap">
+            <span class="chip chip-sky">{{ ui.currentScore }} {{ row.answers?.[index] ?? ui.missing }}</span>
+            <span v-if="row.incomingAnswers" class="chip chip-blue">{{ ui.incomingScore }} {{ row.incomingAnswers[index] }}</span>
+          </div>
+        </div>
+      </details>
+      <button v-if="!review.payload && review.item.canImport && !review.item.locked && !activity.locked"
+        type="button" class="btn-quiet" :disabled="busy" @click="manual = row">{{ row.score == null ? ui.enterScore : ui.editScore }}</button>
     </div>
     <template v-if="review.payload" #footer>
       <button type="button" class="btn btn-secondary" :disabled="busy" @click="review = null">{{ ui.cancel }}</button>
       <button type="button" class="btn btn-primary" :disabled="busy" @click="submitImport">{{ review.overwritten ? ui.confirmReplace : ui.confirmImport }}</button>
     </template>
   </GlassDialog>
+  <ObjectiveManualScore v-if="manual && review" :activity="activity" :item="review.item" :target="manual" :busy="busy"
+    @notice="notice = $event" @cancel="manual = null" @save="submitManual" />
   <GlassDialog v-if="notice" :title="ui.title" compact @close="notice = ''">
     <p class="dialog-desc" role="status">{{ notice }}</p>
     <template #footer>
@@ -66,6 +100,7 @@
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/objectiveScoring.js';
+import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText } from '@/runtime/api.js';
 import { readObjectiveDirectory } from '@/runtime/objectiveDirectory.js';
@@ -78,6 +113,7 @@ import FileInput from './FileInput.vue';
 import GlassDialog from './GlassDialog.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
 import ObjectiveScoreEditor from './ObjectiveScoreEditor.vue';
+import ObjectiveManualScore from './ObjectiveManualScore.vue';
 
 const props = defineProps({ activityId: String, management: Boolean, takeInitial: Function });
 const emit = defineEmits(['changed', 'busy', 'unavailable']);
@@ -86,6 +122,24 @@ const busy = ref(false), notice = ref(''), loadError = ref('');
 const editor = shallowRef(null), review = shallowRef(null), fileInput = ref(null);
 const activity = computed(() => activities.value.find(row => row.id === activityId.value));
 const items = computed(() => allItems.value.filter(item => item.activityId === activityId.value));
+const manual = shallowRef(null);
+const search = ref('');
+watch(() => review.value?.item.id, () => { search.value = ''; });
+const visibleRows = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  const rows = review.value?.rows || [];
+  return !query || review.value?.payload ? rows :
+    rows.filter(row => [row.name, row.label, row.description].some(value => String(value || '').toLowerCase().includes(query)));
+});
+const groups = computed(() => {
+  const grouped = new Map();
+  for (const item of items.value) {
+    const key = item.categoryId ? 'category:' + item.categoryId : 'legacy:' + item.id;
+    if (!grouped.has(key)) grouped.set(key, { key, first: item, name: item.categoryName || item.name, rules: [] });
+    grouped.get(key).rules.push(item);
+  }
+  return [...grouped.values()];
+});
 const scope = () => [session.status, session.user?.id, session.context?.organizationId, session.context?.contextId].join('|');
 let fileItem, active = false, generation = 0;
 const request = () => {
@@ -95,15 +149,25 @@ const request = () => {
 function reject(message, stale = false) {
   throw Object.assign(new Error(), { feedback: message, stale });
 }
-function success(result, fallback) {
+function success(result, fallback, manualEntry = false) {
   if (result?.status === 'success') return result;
   const reason = result?.reason || result?.status;
+  if (manualEntry) {
+    const questions = review.value?.item.questions || [];
+    if (reason === 'outOfScope') reject(ui.changed, true);
+    if (reason === 'invalidRow' || reason === 'invalidAnswers') {
+      if (!questions.length) reject(ui.invalidScore);
+      const index = result.questionIndex;
+      reject(Number.isInteger(index) && questions[index - 1] ? ui.invalidAnswer(index, questions[index - 1].question) : ui.entryFailed);
+    }
+  }
   const label = Object.hasOwn(ui, reason) && ui[reason];
-  const message = ['outOfScope', 'invalidRow', 'duplicateRow'].includes(reason) && result.rowNumber
-    ? label(result.rowNumber) : typeof label === 'string' ? label : fallback;
+  const message = ['outOfScope', 'invalidRow', 'duplicateRow', 'invalidAnswers'].includes(reason) && result.rowNumber
+    ? label(result.rowNumber, result.questionIndex) : typeof label === 'string' ? label : fallback;
   reject(message, ['changed', 'forbidden', 'locked', 'unavailable'].includes(reason));
 }
 function invalidate(message) {
+  manual.value = null;
   editor.value = null;
   review.value = null;
   fileItem = null;
@@ -175,10 +239,10 @@ async function perform(fallback, operation) {
     notice.value = message;
   } finally { if (current()) busy.value = false; }
 }
-function edit(item) {
+function edit(item, category = null) {
   return perform(ui.loadFailed, async current => {
     const data = await options(item, true);
-    if (current()) editor.value = { item, options: data };
+    if (current()) editor.value = { item, category, options: data };
   });
 }
 function inspect(item) {
@@ -191,7 +255,7 @@ function download(item) {
   return perform(ui.downloadFailed, async current => {
     const targets = await options(item);
     if (!current()) return;
-    const [headers, ...rows] = buildRows(targets, ui);
+    const [headers, ...rows] = buildRows(targets, ui, item.questions);
     const csv = buildCsv(headers.map((label, key) => ({ label, key })), rows);
     const result = await outputFile({ blob: new Blob([csv], { type: 'text/csv;charset=utf-8' }), fileName: ui.templateName(item.name), modes: ['save'] });
     if (!['success', 'download_started', 'cancelled'].includes(result.status)) reject(ui.downloadFailed);
@@ -215,7 +279,7 @@ function previewFile(event) {
     if (!current()) return;
     if (sheets.length !== 1) reject(ui.singleSheet);
     const sheet = sheets[0];
-    const { rows, error } = parseRows([sheet.headers, ...sheet.rows], ui);
+    const { rows, error } = parseRows([sheet.headers, ...sheet.rows], ui, item.questions);
     if (error) reject(error);
     const targets = await options(item);
     if (!current()) return;
@@ -223,7 +287,7 @@ function previewFile(event) {
     const comparisons = rows.map(row => {
       const target = byId.get(row.targetId);
       if (!target) reject(ui.outOfScope(row.rowNumber));
-      return { ...target, incoming: row.score };
+      return { ...target, incoming: row.score, incomingAnswers: row.answers };
     });
     const payload = { ...reference(item), revision: item.revision, rows };
     const preview = success(await callApi('importObjectiveScores', { ...payload, confirm: false }), ui.previewFailed);
@@ -235,6 +299,7 @@ function previewFile(event) {
 }
 
 const outcomes = {
+  entry: [ui.entrySaved, ui.entryFailed, ui.entryUnknown, ui.entryRefreshFailed],
   save: [ui.saved, ui.saveFailed, ui.saveUnknown, ui.saveRefreshFailed],
   import: [ui.imported, ui.importFailed, ui.importUnknown, ui.importRefreshFailed],
   delete: [ui.deleted, ui.deleteFailed, ui.deleteUnknown, ui.deleteRefreshFailed]
@@ -250,7 +315,8 @@ async function write(current, kind, send) {
   }
   if (!current()) return;
   if (!result?.status || ['error', 'unrecognized_response', 'request_in_progress'].includes(result.status)) reject(unknown, true);
-  success(result, failed);
+  success(result, failed, kind === 'entry');
+  manual.value = null;
   editor.value = null;
   review.value = null;
   fileItem = null;
@@ -258,7 +324,7 @@ async function write(current, kind, send) {
   try {
     await readList(current);
     if (!current()) return;
-    if (kind === 'import') {
+    if (kind === 'import' || kind === 'entry') {
       const item = items.value.find(row => row.id === result.itemId);
       if (!item) reject(refreshFailed);
       const rows = await options(item);
@@ -270,16 +336,34 @@ async function write(current, kind, send) {
     if (current()) reject(refreshFailed, true);
   }
 }
-function save(payload, removed) {
+function save(payload, removed, resetCount) {
   return perform(ui.saveFailed, async current => {
-    if (removed && !await confirmAction({ title: ui.scope, body: ui.scopeConfirm(payload.name, removed), confirmText: ui.confirmScope, danger: true })) return;
-    if (current()) await write(current, 'save', () => callApi('saveObjectiveScoreItem', { ...payload, confirmRemoval: removed > 0 }));
+    if (resetCount && !await confirmAction({ title: ui.replaceTemplate, body: ui.confirmReset(payload.name, resetCount), confirmText: ui.resetTemplate, danger: true })) return;
+    if (!resetCount && removed && !await confirmAction({ title: ui.scope, body: ui.scopeConfirm(payload.name, removed), confirmText: ui.confirmScope, danger: true })) return;
+    if (current()) await write(current, 'save', () => callApi('saveObjectiveScoreItem', { ...payload, confirmRemoval: removed > 0, confirmReset: resetCount > 0 }));
   });
 }
-function remove(item) {
+function remove(item, group) {
   return perform(ui.deleteFailed, async current => {
-    if (!await confirmAction({ title: ui.remove, body: ui.deleteConfirm(item.name), confirmText: ui.confirmDelete, danger: true })) return;
-    if (current()) await write(current, 'delete', () => callApi('deleteObjectiveScoreItem', { ...reference(item), revision: item.revision }));
+    const last = Boolean(item.categoryId && group.rules.length === 1);
+    const body = last ? ui.deleteLastConfirm(item.name, group.name) : ui.deleteConfirm(item.name);
+    if (!await confirmAction({ title: ui.remove, body, confirmText: ui.confirmDelete, danger: true })) return;
+    if (current()) await write(current, 'delete', () => callApi('deleteObjectiveScoreItem', {
+      ...reference(item), revision: item.revision, ...(item.categoryId ? { confirmLast: last } : {})
+    }));
+  });
+}
+function submitManual(row) {
+  const item = review.value.item, target = manual.value;
+  const payload = { ...reference(item), revision: item.revision, rows: [row] };
+  return perform(ui.entryFailed, async current => {
+    const preview = success(await callApi('importObjectiveScores', { ...payload, confirm: false }), ui.entryFailed, true);
+    if (!current()) return;
+    const overwritten = target.score != null;
+    if (preview.revision !== item.revision || preview.count !== 1 || preview.overwrittenCount !== Number(overwritten)) reject(ui.changed, true);
+    if (!await confirmAction({ title: ui.manualEntry, body: ui.manualConfirm(target.label, overwritten),
+      confirmText: overwritten ? ui.confirmReplace : ui.confirmSave })) return;
+    if (current()) await write(current, 'entry', () => callApi('importObjectiveScores', { ...payload, confirm: true }));
   });
 }
 function submitImport() {
@@ -287,3 +371,7 @@ function submitImport() {
   return perform(ui.importFailed, current => write(current, 'import', () => callApi('importObjectiveScores', { ...payload, confirm: true })));
 }
 </script>
+<style scoped>
+.objective-category .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.objective-item { gap: var(--ui-list-gap); }
+</style>

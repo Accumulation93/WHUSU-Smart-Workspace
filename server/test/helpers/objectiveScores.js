@@ -197,6 +197,103 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
   assert.equal((await admin.query('SELECT COUNT(*) AS n FROM score_objective_values WHERE org_id=? AND activity_id=?',
     [orgId, activityId]))[0][0].n, 0);
 
+  // 同一录入人类别下两条规则，按真实模板题目校验；两个录入身份共享最终值。
+  await verifyRuleEntries();
+  async function verifyRuleEntries() {
+    const questionSet = [
+      { question: 'entry-one', minValue: 0, startValue: 0, maxValue: 50, stepValue: 0.5, weight: 2 },
+      { question: 'entry-two', scoreOptions: [0, 5, 8], weight: 0.5 }
+    ];
+    const template = await success('saveScoreTemplate', { name: 'entry-template', questions: questionSet });
+    const choice = (await success(load, {})).templates.find(value => value.id === template.id);
+    assert.equal(choice.questions.length, 2);
+    const entry = { ...config, name: 'entry-rule', categoryName: 'entry-category',
+      importers: [{ kind: 'assignment', id: second }, { kind: 'admin', id: 'grant' }],
+      templateId: choice.id, templateSignature: choice.signature, weight: 0.25 };
+    await refused(save, { ...entry, templateSignature: 'stale' }, 'changed');
+    await refused(save, { ...entry, templateId: 'missing' }, 'invalidTemplate');
+    await refused(save, { ...entry, questions: [] }, 'invalidTemplate');
+    await refused(save, { ...entry, importers: [...entry.importers, entry.importers[0]] }, 'invalidImporter');
+    const primary = await success(save, entry);
+    const ref = { itemId: primary.itemId, revision: primary.revision };
+    await refused(save, { ...entry, name: 'entry-other' }, 'duplicateCategory');
+    const next = { name: 'entry-rule2', categoryId: primary.categoryId, categoryItemId: ref.itemId,
+      categoryRevision: ref.revision, scope: 'selected', targetIds: [first],
+      templateId: choice.id, templateSignature: choice.signature, weight: 0.5 };
+    const sibling = await success(save, next);
+    assert.equal(sibling.categoryId, primary.categoryId);
+    await refused('deleteScoreTemplate', { id: choice.id });
+    await asRole(first);
+    await refused(load, ref, 'forbidden');
+    await asRole(second);
+    const tasks = (await success('listObjectiveScoreItems', {})).items;
+    assert.equal(tasks.length, 2);
+    assert(tasks.every(task => task.categoryId === primary.categoryId && task.canImport && task.templateSignature === choice.signature));
+    const targets = (await success(load, ref)).targets;
+    const sheetRows = buildRows([first, second].map(id => targets.find(t => t.id === id)), copy, choice.questions);
+    sheetRows[1].splice(2, 2, '38', '8');
+    sheetRows[2].splice(2, 2, '0', '0');
+    const fileData = await success(parse, { ...ref, fileName: 'entry.xlsx',
+      fileBase64: (await buildWorkbookBuffer('entry', sheetRows)).toString('base64') });
+    const imported = parseRows([fileData.sheets[0].headers, ...fileData.sheets[0].rows], copy, choice.questions);
+    assert.equal(imported.rows.length, 2);
+    assert.equal(imported.rows[0].score, 80);
+    const batch = { ...ref, rows: imported.rows, confirm: true };
+    const invalid = answers => ({ ...batch, rows: [batch.rows[0], { targetId: second, answers }] });
+    for (const answers of [[1], [1.1, 8], [0, 4], ['', 5], [50, 8, 5]]) {
+      await refused(upload, invalid(answers), 'invalidAnswers');
+    }
+    assert.equal((await success(upload, { ...batch, confirm: false })).overwrittenCount, 0);
+    assert((await success(load, ref)).targets.every(t => t.score === null));
+    const initialBatch = await success(upload, batch);
+    await asRole('grant');
+    const answer = { ...ref, revision: initialBatch.revision, confirm: true,
+      rows: [{ targetId: first, score: 999, answers: [33, 8] }] };
+    const written = await success(upload, answer);
+    assert.equal(written.overwrittenCount, 1);
+    await refused(upload, batch, 'changed');
+    const current = (await success(load, ref)).targets;
+    assert.equal(current.find(t => t.id === first).score, 70);
+    assert.deepEqual(current.find(t => t.id === first).answers, [33, 8]);
+    assert.equal(current.find(t => t.id === second).score, 0);
+    const siblingRef = { itemId: sibling.itemId, revision: sibling.revision };
+    await success(upload, { ...siblingRef, rows: [{ targetId: first, answers: [8, 8] }], confirm: true });
+    const totals = await publishedScores();
+    assert.equal(totals.get(first).finalScore, 27.5);
+    assert.equal(totals.get(second).finalScore, 0);
+    const renaming = { ...entry, ...ref, revision: written.revision, categoryId: primary.categoryId,
+      categoryName: 'updated', weight: 0.5, importers: [entry.importers[1]] };
+    await success(save, renaming);
+    assert.equal((await publishedScores()).get(first).finalScore, 45);
+    await asRole(second);
+    await refused(load, siblingRef, 'forbidden');
+    await asRole('grant');
+    const shared = (await success('listObjectiveScoreItems', {})).items;
+    assert(shared.length === 2 && shared.every(item => item.categoryName === 'updated' && item.importers.length === 1));
+    const edit = { id: choice.id, name: choice.name, questions: [{ ...questionSet[0], weight: 1 }, questionSet[1]] };
+    await admin.query('INSERT INTO result_publications(id,activity_id,org_id,is_published) VALUES (?,?,?,?)',
+      ['objective-publication', activityId, orgId, 1]);
+    assert.equal((await request('saveScoreTemplate', edit)).code, 'objective_template_locked');
+    await admin.query('DELETE FROM result_publications WHERE org_id=? AND activity_id=?', [orgId, activityId]);
+    const impact = await request('saveScoreTemplate', edit);
+    assert.equal(impact.status, 'rescore_required');
+    assert.equal(impact.impact.objectiveCount, 3);
+    assert.equal((await publishedScores()).get(first).finalScore, 45);
+    const latest = shared.find(t => t.id === primary.itemId);
+    await success(upload, { ...answer, revision: latest.revision });
+    const approve = { ...edit, confirmRescore: true, rescoreToken: impact.impact.rescoreToken };
+    const conflict = await request('saveScoreTemplate', approve);
+    assert.equal(conflict.status, 'rescore_required');
+    assert.equal((await success('saveScoreTemplate', { ...approve, rescoreToken: conflict.impact.rescoreToken })).invalidatedRecordCount, 3);
+    const empty = (await success('listObjectiveScoreItems', {})).items;
+    assert(empty.every(item => item.importedCount === 0 && item.questions[0].weight === 1));
+    await success(remove, { itemId: empty[0].id, revision: empty[0].revision, confirmLast: false });
+    const last = { itemId: empty[1].id, revision: empty[1].revision };
+    await refused(remove, { ...last, confirmLast: false }, 'changed');
+    await success(remove, { ...last, confirmLast: true });
+    await success('deleteScoreTemplate', { id: choice.id });
+  }
+
   // 非人员对象独立计算，全部对象范围不能把同组织的有效岗位当成活动对象。
   const objectActivity = 'objective-object-activity';
   const objectId = 'objective-object';

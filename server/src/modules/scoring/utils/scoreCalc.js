@@ -875,7 +875,7 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       const score = item.scores.get(targetId) ?? null;
       const contributionScore = score === null ? null : roundScore(score * item.weight);
       if (!current.objectiveItems) current.objectiveItems = [];
-      current.objectiveItems.push({ itemId: item.id, name: item.name, weight: item.weight, score, contributionScore });
+      current.objectiveItems.push({ itemId: item.id, categoryName: item.categoryName || '', name: item.name, weight: item.weight, score, contributionScore });
       if (score !== null) {
         current.finalScore = roundScore(current.finalScore + contributionScore);
         current.contributorCount++;

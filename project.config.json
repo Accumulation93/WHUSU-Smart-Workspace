@@ -1060,10 +1060,6 @@
       {
         "type": "file",
         "value": "utils/scoringPublicationView.js"
-      },
-      {
-        "type": "file",
-        "value": "utils/scoringScoreOptions.js"
       }
     ],
     "include": []

@@ -1,20 +1,43 @@
 <view class="objective-panel">
-  <view class="objective-stack">
+  <view wx:if="{{subjectiveAvailable}}" class="card objective-card objective-mode">
+    <view class="objective-actions">
+      <button class="secondary-btn ui-motion-button {{!objectiveMode ? 'objective-on' : ''}}" disabled="{{busy || !!draft || !!selectedItem}}" data-mode="subjective" bindtap="switchMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.subjectiveTitle}}</button>
+      <button class="secondary-btn ui-motion-button {{objectiveMode ? 'objective-on' : ''}}" disabled="{{busy || !!draft || !!selectedItem}}" data-mode="objective" bindtap="switchMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.categoryTitle}}</button>
+    </view>
+  </view>
+  <view class="objective-stack" wx:if="{{!subjectiveAvailable || objectiveMode}}">
     <view class="card objective-card">
       <scoring-activity-select wx:if="{{activity && !failed}}" activities="{{activities}}" value="{{activity.id}}" disabled="{{busy || !!draft || !!selectedItem}}" bindchange="changeActivity" />
       <app-loading wx:if="{{busy}}" text="{{copy.loading}}" />
       <view class="field-hint" wx:elif="{{failed}}">{{copy.loadFailed}}</view>
       <view class="field-hint" wx:elif="{{!activity}}">{{copy.noAssignments}}</view>
       <view class="field-hint" wx:elif="{{activity.locked}}">{{copy.locked}}</view>
-      <view class="field-hint" wx:elif="{{!items.length && !draft}}">{{copy.noItems}}</view>
+      <view class="field-hint" wx:elif="{{!groups.length && !draft}}">{{copy.noItems}}</view>
       <view class="objective-actions" wx:if="{{!draft && !selectedItem}}">
         <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="reload" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{failed ? copy.retry : copy.refresh}}</button>
-        <button wx:if="{{!failed && activity.canManage && !activity.locked}}" class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.create}}</button>
+        <button wx:if="{{!failed && activity.canManage && !activity.locked}}" class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.createCategory}}</button>
       </view>
     </view>
 
     <view wx:if="{{draft}}" class="card objective-card">
-      <view class="section-title">{{draft.itemId ? copy.edit : copy.create}}</view>
+      <view class="section-title">{{draft.itemId ? copy.edit : (draft.categoryItemId ? copy.addRule : copy.createCategory)}}</view>
+      <view class="objective-field">
+        <view class="field-label">{{copy.categoryName}}</view>
+        <view class="objective-label" wx:if="{{draft.categoryItemId}}">{{draft.categoryName}}</view>
+        <input wx:else class="field-input" value="{{draft.categoryName}}" data-field="categoryName" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.categoryPlaceholder}}" bindinput="typeField" cursor-spacing="24" />
+        <view class="field-hint">{{draft.categoryItemId ? copy.categoryReadonly : copy.categoryHint}}</view>
+      </view>
+      <view class="objective-field">
+        <view class="field-label">{{copy.importer}}</view>
+        <view class="objective-facts">
+          <view class="objective-chip" wx:for="{{importerLabels}}" wx:key="index">{{item}}</view>
+        </view>
+        <view class="objective-actions" wx:if="{{!draft.categoryItemId}}">
+          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="assignment" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.member}}</button>
+          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="admin" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.admin}}</button>
+        </view>
+      </view>
+      <view class="objective-note" wx:if="{{!draft.itemId && !draft.categoryItemId}}">{{copy.firstRuleHint}}</view>
       <view class="objective-field">
         <view class="field-label">{{copy.itemName}}</view>
         <input class="field-input" value="{{draft.name}}" data-field="name" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.itemPlaceholder}}" bindinput="typeField" cursor-spacing="24" />
@@ -25,13 +48,22 @@
         <view class="field-hint">{{copy.weightHint}}</view>
       </view>
       <view class="objective-field">
-        <view class="field-label">{{copy.importer}}</view>
-        <view class="objective-actions">
-          <button class="secondary-btn ui-motion-button {{draft.importerKind === 'assignment' ? 'objective-on' : ''}}" disabled="{{busy}}" data-kind="assignment" bindtap="chooseKind" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.member}}</button>
-          <button class="secondary-btn ui-motion-button {{draft.importerKind === 'admin' ? 'objective-on' : ''}}" disabled="{{busy}}" data-kind="admin" bindtap="chooseKind" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.admin}}</button>
+        <view class="field-label">{{copy.template}}</view>
+        <view class="objective-label" wx:if="{{templateName}}">{{templateName}}</view>
+        <view class="field-hint" wx:if="{{draft.itemId && !questionViews.length}}">{{copy.legacyHint}}</view>
+        <view class="field-hint" wx:else>{{copy.templateHint}}</view>
+        <view class="field-hint" wx:if="{{!templates.length}}">{{copy.noTemplates}}</view>
+        <view class="objective-actions" wx:else>
+          <button wx:if="{{draft.itemId && draft.templateId}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="chooseTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{legacy ? copy.keepSingleScore : copy.keepTemplate}}</button>
+          <button wx:for="{{templates}}" wx:key="id" class="secondary-btn ui-motion-button {{draft.templateId === item.id ? 'objective-on' : ''}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="chooseTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}} · {{item.count}}</button>
         </view>
-        <view class="objective-label" wx:if="{{importerLabel}}">{{importerLabel}}</view>
-        <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="importer" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseImporter}}</button>
+        <view class="objective-row" wx:for="{{questionViews}}" wx:key="index">
+          <view class="list-title">{{item.title}}</view>
+          <view class="objective-facts">
+            <view class="objective-chip objective-emphasis">{{item.weight}}</view>
+            <view class="objective-chip">{{item.range}}</view>
+          </view>
+        </view>
       </view>
       <view class="objective-field">
         <view class="field-label">{{copy.scope}}</view>
@@ -54,7 +86,33 @@
       <view class="section-title">{{selectedItem.name}}</view>
       <view class="objective-label">{{selectedItem.progress}}</view>
       <view class="field-hint">{{copy.resultHint}}</view>
-      <block wx:if="{{preview}}">
+      <block wx:if="{{manual}}">
+        <view class="list-title">{{manual.title}}</view>
+        <view class="field-hint" wx:if="{{manual.questions.length}}">{{copy.questionHint}}</view>
+        <view class="objective-field" wx:else>
+          <view class="field-label">{{copy.score}}</view>
+          <input class="field-input" value="{{manual.score}}" type="digit" disabled="{{busy}}" bindinput="answer" cursor-spacing="24" />
+        </view>
+        <view class="objective-row" wx:for="{{manual.questions}}" wx:key="index">
+          <view class="list-title">{{item.title}}</view>
+          <view class="objective-facts">
+            <view class="objective-chip objective-emphasis">{{item.weight}}</view>
+            <view class="objective-chip">{{item.range}}</view>
+          </view>
+          <view class="objective-actions" wx:if="{{item.options.length}}">
+            <button wx:for="{{item.options}}" wx:for-item="option" wx:key="*this" class="secondary-btn ui-motion-button {{item.value !== '' && item.value == option ? 'objective-on' : ''}}" disabled="{{busy}}" data-index="{{item.index}}" data-value="{{option}}" bindtap="answer" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{option}}</button>
+          </view>
+          <view class="objective-field" wx:else>
+            <view class="field-label">{{copy.score}}</view>
+            <input class="field-input" data-index="{{item.index}}" value="{{item.value}}" type="{{item.inputType}}" disabled="{{busy}}" bindinput="answer" cursor-spacing="24" />
+          </view>
+        </view>
+        <view class="objective-actions">
+          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="closeEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
+          <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="saveEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.save}}</button>
+        </view>
+      </block>
+      <block wx:elif="{{preview}}">
         <view class="list-title">{{copy.preview}}</view>
         <view class="objective-note">{{preview.text}}</view>
         <view class="objective-actions">
@@ -63,37 +121,53 @@
         </view>
       </block>
       <block wx:else>
-        <view class="field-hint" wx:if="{{selectedItem.canImport && !selectedItem.locked}}">{{copy.fileHint}}</view>
+        <view class="field-hint" wx:if="{{selectedItem.canImport && !selectedItem.locked}}">{{selectedItem.questions.length ? copy.fileHint : copy.singleScoreHint}}</view>
         <view class="objective-actions">
           <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.backToList}}</button>
           <block wx:if="{{selectedItem.canImport && !selectedItem.locked}}">
             <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="download" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.download}}</button>
-            <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseFile}}</button>
+            <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.batchImport}}</button>
           </block>
         </view>
       </block>
-      <view class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
-        <view class="list-title">{{item.label}}</view>
-        <view class="objective-facts">
-          <view class="objective-chip">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
-          <view class="objective-chip objective-emphasis" wx:if="{{preview}}">{{copy.incomingScore}} {{item.incoming}}</view>
+      <view class="list-title" wx:if="{{!manual && !preview && selectedItem.canImport && !selectedItem.locked}}">{{copy.manualEntry}}</view>
+      <block wx:if="{{!manual}}">
+        <view wx:if="{{!preview}}" class="objective-field">
+          <input class="field-input" value="{{search}}" placeholder="{{objectSearch}}" disabled="{{busy}}" bindinput="searchScores" cursor-spacing="24" />
+          <view class="field-hint" wx:if="{{!scoreRows.length}}">{{search ? noMatchingObjects : copy.noTargets}}</view>
         </view>
-      </view>
+        <view class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
+          <view class="list-title">{{item.label}}</view>
+          <view class="objective-facts">
+            <view class="objective-chip">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
+            <view class="objective-chip objective-emphasis" wx:if="{{preview}}">{{copy.incomingScore}} {{item.incoming}}</view>
+          </view>
+          <button class="secondary-btn ui-motion-button" wx:if="{{!preview && selectedItem.canImport && !selectedItem.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.score == null ? copy.enterScore : copy.editScore}}</button>
+        </view>
+      </block>
     </view>
 
     <block wx:else>
-      <view class="card objective-card" wx:for="{{items}}" wx:key="id">
-        <view class="section-title">{{item.name}}</view>
+      <view class="card objective-card" wx:for="{{groups}}" wx:for-item="group" wx:key="key">
+        <view class="section-title" wx:if="{{group.rules.length > 1 || group.rules[0].name !== group.name}}">{{group.name}}</view>
         <view class="objective-facts">
-          <view class="objective-chip objective-emphasis">{{copy.weight}} {{item.weight}}</view>
-          <view class="objective-chip">{{item.scope === 'all' ? copy.allTargets : copy.selectedTargets}}</view>
+          <view class="objective-chip objective-emphasis">{{group.count}}</view>
+          <view class="objective-chip" wx:for="{{group.labels}}" wx:key="index">{{copy.importer}} {{item}}</view>
         </view>
-        <view class="objective-label">{{copy.importer}} {{item.importerLabel || copy.importerUnavailable}}</view>
-        <view class="field-hint">{{item.progress}}</view>
-        <view class="objective-actions">
-          <button class="secondary-btn ui-motion-button" wx:if="{{item.canManage && !item.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.edit}}</button>
-          <button class="secondary-btn objective-danger ui-motion-button" wx:if="{{item.canManage && item.canDelete !== false && !item.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="remove" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.remove}}</button>
-          <button class="primary-btn ui-motion-button" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openScores" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.canImport && !item.locked ? copy.openImport : copy.currentScore}}</button>
+        <button wx:if="{{group.canAdd}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" data-parent="{{group.id}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.addRule}}</button>
+        <view class="objective-row" wx:for="{{group.rules}}" wx:key="id">
+          <view class="list-title">{{item.name}}</view>
+          <view class="objective-facts">
+            <view class="objective-chip objective-emphasis">{{copy.weight}} {{item.weight}}</view>
+            <view class="objective-chip">{{item.scope === 'all' ? copy.allTargets : copy.selectedTargets}}</view>
+          </view>
+          <view class="objective-label">{{item.templateName}} {{item.questionCount}}</view>
+          <view class="field-hint">{{item.progress}}</view>
+          <view class="objective-actions">
+            <button class="secondary-btn ui-motion-button" wx:if="{{item.canManage && !item.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.edit}}</button>
+            <button class="secondary-btn objective-danger ui-motion-button" wx:if="{{item.canManage && item.canDelete !== false && !item.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="remove" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.remove}}</button>
+            <button class="primary-btn ui-motion-button" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openScores" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.canImport && !item.locked ? copy.openImport : copy.currentScore}}</button>
+          </view>
         </view>
       </view>
     </block>
@@ -101,4 +175,4 @@
 </view>
 
 <scoring-object-picker wx:if="{{picker === 'targets' && activity.targetKind === 'object'}}" visible="{{true}}" title="{{copy.chooseTargets}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
-<personnel-picker wx:elif="{{picker}}" visible="{{true}}" title="{{picker === 'importer' ? copy.chooseImporter : copy.chooseTargets}}" selection-level="{{pickerLevel}}" multiple="{{picker !== 'importer'}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
+<personnel-picker wx:elif="{{picker}}" visible="{{true}}" title="{{picker === 'targets' ? copy.chooseTargets : copy.chooseImporter}}" selection-level="{{pickerLevel}}" multiple="{{true}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />

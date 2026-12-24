@@ -27,7 +27,15 @@ const sharedModule = Object.freeze({
   templateWeightToast: '权重必须大于 0',
   exportTooLarge: (facts = {}) => '当前筛选结果有 ' + facts.rowCount + ' 行，超过每次最多导出 ' + facts.maxAllowed + ' 行的上限。请继续缩小筛选范围后再导出。',
   rescoreRequiredTitle: '保存后评分记录将作废',
-  rescoreRequiredBody: (facts = {}) => '本次修改涉及 ' + facts.ruleCount + ' 条规则、' + facts.scorerCount + ' 名评分人和 ' + facts.targetCount + ' 个评分对象。保存后，' + facts.recordCount + ' 条已提交的评分记录将作废，全部需要重新评分。是否继续保存？',
+  rescoreRequiredBody: (facts = {}) => {
+    if (facts.objectiveCount > 0) {
+      const action = facts.recordCount > facts.objectiveCount
+        ? '请重新完成主观评分并重新录入客观分数。'
+        : '请重新录入客观分数。';
+      return '本次修改涉及 ' + facts.ruleCount + ' 条规则和 ' + facts.targetCount + ' 个评分对象，共有 ' + facts.scorerCount + ' 人提交过相关分数。保存后，共有 ' + facts.recordCount + ' 条记录将作废，其中 ' + facts.objectiveCount + ' 条是客观分数记录。' + action + '是否继续保存？';
+    }
+    return '本次修改涉及 ' + facts.ruleCount + ' 条规则、' + facts.scorerCount + ' 名评分人和 ' + facts.targetCount + ' 个评分对象。保存后，' + facts.recordCount + ' 条已提交的评分记录将作废，全部需要重新评分。是否继续保存？';
+  },
   rescoreRequiredConfirm: '确认保存',
   person: '人员',
   object: '非人员对象',

@@ -53,6 +53,7 @@
       <div v-if="targetObjectives.length" class="stack objective-results">
         <div class="panel-head"><strong class="section-title break-all">{{ state.target.name }} · {{ objective.title }}</strong><span class="chip chip-blue">{{ targetObjectives.length }}</span></div>
         <div v-for="item in targetObjectives" :key="item.itemId" class="list-row person-summary-row">
+          <span v-if="item.categoryName" class="chip chip-sky">{{ item.categoryName }}</span>
           <strong class="list-row-title">{{ item.name }}</strong>
           <div class="row row-wrap">
             <span class="chip" :class="item.score == null ? 'chip-orange' : 'chip-blue'">{{ objective.currentScore }} {{ item.score ?? objective.missing }}</span>

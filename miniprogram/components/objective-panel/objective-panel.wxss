@@ -12,6 +12,7 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ui-field-gap);
 }
+.objective-mode { margin-bottom: var(--ui-card-gap); }
 .objective-stack {
   gap: var(--ui-card-gap);
 }

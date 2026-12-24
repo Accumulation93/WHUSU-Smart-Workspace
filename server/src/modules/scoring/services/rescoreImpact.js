@@ -178,12 +178,15 @@ async function inspectTemplateEdit(connection, orgId, templateId, beforeQuestion
   if (beforeSignature === afterSignature) return null;
   const rows = await impactModel.lockTemplateRecords(connection, orgId, templateId);
   const affected = rows.filter(record => recordUsesTemplate(record, templateId));
-  const result = impactFromRecords(affected);
+  const entries = await impactModel.lockEntries(connection, orgId, templateId);
+  const combined = affected.concat(entries.records);
+  const result = impactFromRecords(combined);
   if (!result.impact.recordCount) return null;
   return {
     ...result.impact,
-    rescoreToken: confirmationToken('template', templateId, beforeSignature, afterSignature, affected),
-    recordIds: result.recordIds,
+    objectiveCount: entries.records.length,
+    rescoreToken: confirmationToken('template', templateId, beforeSignature, afterSignature, combined),
+    recordIds: affected.map(row => row.id).sort(),
     ruleIds: result.ruleIds,
     scorerKeys: result.scorerKeys,
     targetKeys: result.targetKeys
@@ -246,11 +249,14 @@ module.exports = {
   inspectRuleEdit,
   combineImpacts,
   deleteRecords: impactModel.deleteRecords,
+  resetEntries: impactModel.resetEntries,
+  referencesTemplate: impactModel.referencesTemplate,
   confirmedRescore,
   publicImpact(impact) {
     return {
       ruleCount: Number(impact.ruleCount || 0),
       recordCount: Number(impact.recordCount || 0),
+      objectiveCount: Number(impact.objectiveCount || 0),
       scorerCount: Number(impact.scorerCount || 0),
       targetCount: Number(impact.targetCount || 0),
       rescoreToken: safeString(impact.rescoreToken)

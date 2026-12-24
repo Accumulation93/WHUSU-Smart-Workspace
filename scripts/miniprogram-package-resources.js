@@ -11,7 +11,7 @@ const RESOURCE_DIR = '/package-resources/';
 const { templateReferences, styleReferences } = require('./miniprogram-static-assets');
 const SHARED_WORKBENCH_ROOT = 'subpackages/scoring/pages/admin/';
 // 工作区、评分等分包都实际使用的无业务状态模块只保留一份。退回单一分包时仍按入口分配。
-const SHARED_MODULES = ['locales/zh-CN/scoringExtension.js', 'utils/tableFile.js'];
+const SHARED_MODULES = ['locales/zh-CN/scoringExtension.js', 'utils/tableFile.js', 'utils/scoringScoreOptions.js'];
 const slash = value => value.replace(/\\/g, '/');
 function walk(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -209,7 +209,8 @@ function sync(root = ROOT, write = false) {
     for (const pkg of packages) {
       const target = targetFor(source, pkg, state.mapping);
       const rewritten = rewrite(content, source, target, pkg, state);
-      const workbenchScript = source.startsWith(SHARED_WORKBENCH_ROOT) && source.endsWith('.js');
+      const workbenchScript = (source.startsWith(SHARED_WORKBENCH_ROOT)
+        || source.startsWith('components/objective-panel/')) && source.endsWith('.js');
       expected.set(target, workbenchScript ? compactIndentation(rewritten) : rewritten);
     }
   }

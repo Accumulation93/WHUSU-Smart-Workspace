@@ -76,4 +76,50 @@ async function deleteRecords(connection, orgId, recordIds) {
   return ids.length;
 }
 
-module.exports = { lockRuleBasis, lockTemplateRecords, lockRuleRecords, deleteRecords };
+// 调用者已锁住模板。在改题确认和正式保存时都重新读取受影响的规则及最新录入版本。
+async function lockEntries(connection, orgId, templateId) {
+  const [items] = await connection.query(
+    `SELECT i.id,i.revision,i.activity_id,a.target_kind FROM score_objective_items i
+       JOIN score_activities a ON a.org_id=i.org_id AND a.id=i.activity_id
+      WHERE i.org_id=? AND JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.templateId'))=?
+      ORDER BY i.id FOR UPDATE`, [orgId, templateId]);
+  if (!items.length) return { items, records: [] };
+  const [published] = await connection.query(
+    'SELECT id FROM result_publications WHERE org_id=? AND activity_id IN (?) AND is_published=1 LIMIT 1 FOR UPDATE',
+    [orgId, [...new Set(items.map(item => item.activity_id))]]);
+  if (published.length) throw Object.assign(new Error(), { code: 'objective_template_locked' });
+  const [values] = await connection.query(
+    `SELECT v.item_id,v.target_id,v.imported_by,a.person_id FROM score_objective_values v
+       LEFT JOIN accounts a ON a.id=v.imported_by
+      WHERE v.org_id=? AND v.item_id IN (?) ORDER BY v.item_id,v.target_id FOR UPDATE`,
+    [orgId, items.map(item => item.id)]);
+  const byId = new Map(items.map(item => [item.id, item]));
+  const records = values.map(value => {
+    const item = byId.get(value.item_id);
+    return { id: JSON.stringify(['objective', item.id, value.target_id]), rule_id: item.id,
+      scorer_person_id: value.person_id, scorer_subject_key: 'account:' + value.imported_by,
+      target_subject_key: (item.target_kind === 'object' ? 'object:' : 'assignment:') + value.target_id,
+      revision_number: item.revision };
+  });
+  return { items, records };
+}
+
+async function resetEntries(connection, orgId, templateId, count) {
+  const [result] = await connection.query(
+    `DELETE v FROM score_objective_values v JOIN score_objective_items i
+       ON i.org_id=v.org_id AND i.activity_id=v.activity_id AND i.id=v.item_id
+      WHERE i.org_id=? AND JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.templateId'))=?`, [orgId, templateId]);
+  if (result.affectedRows !== count) throw Object.assign(new Error(), { code: 'rescore_record_count_changed' });
+  await connection.query(
+    `UPDATE score_objective_items SET revision=revision+1
+      WHERE org_id=? AND JSON_UNQUOTE(JSON_EXTRACT(entry_config,'$.templateId'))=?`, [orgId, templateId]);
+}
+
+async function referencesTemplate(connection, orgId, templateId) {
+  const [rows] = await connection.query(
+    `SELECT id FROM score_objective_items WHERE org_id=? AND JSON_UNQUOTE(JSON_EXTRACT(entry_config,'$.templateId'))=? LIMIT 1 FOR SHARE`,
+    [orgId, templateId]);
+  return rows.length > 0;
+}
+
+module.exports = { lockRuleBasis, lockTemplateRecords, lockRuleRecords, deleteRecords, lockEntries, resetEntries, referencesTemplate };

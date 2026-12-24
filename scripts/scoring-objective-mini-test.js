@@ -22,6 +22,12 @@ let beforeList;
 const manager = { id: 'act', canManage: true, targetKind: 'assignment' };
 const people = [{ id: 'm', assignmentId: 'm', name: 'M' }];
 const targets = ['A', 'B', 'C'].map((id, index) => ({ id, assignmentId: id, label: 'N-' + id, score: [60, 33, null][index] }));
+const questions = [[], [0, 40, 50]].map((scoreOptions, i) => ({
+  question: 'Q' + i, weight: 1, minValue: 0, maxValue: 50, stepValue: 1, startValue: 0, scoreOptions
+}));
+const templates = [{ id: 'templateA', name: 'A', signature: 'a', questions },
+  { id: 'templateB', name: 'B', signature: 'b', questions: questions.slice(0, 1) }];
+let siblings = [];
 let item;
 const event = dataset => ({ currentTarget: { dataset } });
 const select = (...keys) => ({ detail: { keys } });
@@ -32,22 +38,26 @@ async function callFunction({ name, data }) {
   if (name === 'listObjectiveScoreItems') {
     if (beforeList) await beforeList();
     if (directoryError) throw new Error();
-    return { ...success, activities: [manager], items: item ? [structuredClone(item)] : [] };
+    return { ...success, activities: [manager], items: item ? structuredClone([item, ...siblings]) : [] };
   }
   if (name === 'getObjectiveScoreOptions') {
-    return { ...success, revision: item ? item.revision : 0, targets: structuredClone(targets), members: people, admins: [{ id: 'admin', name: 'A' }] };
+    return { ...success, revision: item ? item.revision : 0, templates, targets: structuredClone(targets), members: people, admins: [{ id: 'admin', name: 'A' }] };
   }
   if (name === 'saveObjectiveScoreItem') {
-    item = { ...data, id: 'saved', revision: item ? item.revision + 1 : 1, canDelete: true, canManage: true, canImport: true,
+    const template = templates.find(t => t.id === data.templateId);
+    item = { ...item, ...data, ...(template ? { questions: template.questions } : {}),
+      categoryId: data.categoryId || 'category', id: 'saved', revision: item ? item.revision + 1 : 1, canDelete: true, canManage: true, canImport: true,
       importerLabel: 'M', targetCount: 3, importedCount: 2 };
     return { ...success, itemId: item.id, revision: item.revision };
   }
   if (name === 'parseObjectiveScoreFile') return { ...success, sheets: [{}, {}] };
   if (name === 'importObjectiveScores') {
-    if (rejected) return { status: 'invalid_params', reason: rejected };
+    if (rejected) return { status: 'invalid_params', reason: rejected, questionIndex: 1, rowNumber: 2 };
     if (timeOut) throw new Error();
     if (data.confirm) {
-      for (const { targetId, score } of data.rows) targets.find(row => row.id === targetId).score = score;
+      for (const { targetId, score, answers } of data.rows) {
+        Object.assign(targets.find(row => row.id === targetId), { score, answers });
+      }
       item.revision++;
     }
     return { ...success, itemId: item.id, revision: item.revision, count: data.rows.length, overwrittenCount: 1 };
@@ -80,7 +90,7 @@ require(path.join(workspace, 'package-resources/components/objective-panel/objec
 const { buildCsv } = require(path.join(root, 'utils/tableFile'));
 page.setData = function(patch) {
   for (const [key, value] of Object.entries(patch)) {
-    const parts = key.split('.');
+    const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.');
     const last = parts.pop();
     parts.reduce((obj, part) => obj[part], this.data)[last] = value;
   }
@@ -99,11 +109,18 @@ function checkTabs() {
   assert.deepEqual(home.data.userTabs.map(tab => tab.key), ['scoring', 'objective']);
   assert.equal(home.data.userTabs[1].label, copy.title);
   admin.applySubAppFilter({ adminLevel: 'super_admin', permissionKeys: [] });
-  assert.deepEqual(admin.data.visibleTabs, ['activities', 'templates', 'rules', 'objective', 'results', 'publications']);
+  assert.deepEqual(admin.data.visibleTabs, ['activities', 'templates', 'rules', 'results', 'publications']);
   home.switchUserTab(event({ tab: 'objective' }));
-  admin.switchTab(event({ tab: 'objective' }));
+  assert.equal(admin.data.subjectiveAvailable, true);
+  admin.onRuleModeChange({ detail: { objective: true } });
+  assert.equal(admin.data.objectiveMode, true);
+  admin.applySubAppFilter({ adminLevel: 'admin', permissions: { 'scoring.results': true } });
+  assert.deepEqual(admin.data.visibleTabs, ['rules', 'results']);
+  assert.equal(admin.data.subjectiveAvailable, false);
+  assert.equal(admin.data.objectiveMode, true);
+  admin.switchTab(event({ tab: 'rules' }));
   assert.equal(home.data.activeTab, 'objective');
-  assert.equal(admin.data.activeTab, 'objective');
+  assert.equal(admin.data.activeTab, 'rules');
   assert.equal(actions.length, 0);
   for (const entry of [home, admin]) {
     entry._subApp = 'hr';
@@ -126,37 +143,150 @@ async function main() {
     assert(!fs.readFileSync(pathBase + '.wxml', 'utf8').includes('openObjectiveScores'));
   }
   page.data.initialActivityId = 'inaccessible';
+  page.data.subjectiveAvailable = true;
   await page.lifetimes.attached.call(page);
+  assert.equal(actions.length, 0);
+  page.switchMode(event({ mode: 'objective' }));
+  assert.deepEqual(events.at(-1).detail, { objective: true });
+  page.data.objectiveMode = true;
+  await page.observers.objectiveMode.call(page, true);
   assert.equal(page.data.activity.id, 'act');
   await page.openEditor(event({}));
   assert.equal(page.data.draft.weight, '1');
   page.typeField({ ...event({ field: 'name' }), detail: { value: ' Attendance ' } });
   await page.save();
+  assert.equal(dialogs.at(-1), copy.invalidCategory);
+  page.typeField({ ...event({ field: 'categoryName' }), detail: { value: ' Staff ' } });
+  await page.save();
   assert.equal(dialogs.at(-1), copy.invalidImporter);
-  page.openPicker(event({ picker: 'importer' }));
+  page.openPicker(event({ picker: 'assignment' }));
   page.confirmPicker(select('m'));
   await page.save();
+  assert.equal(dialogs.at(-1), copy.invalidTemplate);
+  page.chooseTemplate(event({ id: templates[0].id }));
+  assert.equal(page.data.questionViews.length, 2);
+  await page.save();
   assert.equal(dialogs.at(-1), copy.saved);
-  assert.equal(page.data.items[0].name, 'Attendance');
+  assert.equal(page.data.groups[0].rules[0].name, 'Attendance');
   assert.equal(item.weight, 1);
-  assert.equal(item.importerId, 'm');
-  assert.equal(item.importerKind, 'assignment');
+  assert.deepEqual(item.importers, [{ kind: 'assignment', id: 'm' }]);
+  assert.equal(item.categoryName, 'Staff');
+  assert.equal(item.templateSignature, 'a');
+  assert(!('questions' in actions.find(row => row.name === 'saveObjectiveScoreItem').data));
   assert(events.some(event => event.name === 'scoreschanged'));
   page.data.personal = true;
   item.canImport = false;
   await page.reload();
   assert.equal(page.data.activity, null);
-  assert.deepEqual(page.data.items, []);
+  assert.deepEqual(page.data.groups, []);
   item.canImport = true;
   await page.reload();
   assert.equal(page.data.activity.id, item.activityId);
   assert.equal(page.data.activity.canManage, false);
-  assert.equal(page.data.items[0].canManage, false);
-  assert.equal(page.data.items[0].canImport, true);
+  assert.equal(page.data.groups[0].rules[0].canManage, false);
+  assert.equal(page.data.groups[0].rules[0].canImport, true);
   page.data.personal = false;
   await page.reload();
+  targets[0].description = 'Unique Note';
+  targets[1].name = 'InternalName';
   const existing = event({ id: item.id });
   await page.openScores(existing);
+  page.openEntry(event({ id: 'A' }));
+  page.closeEntry();
+  const search = value => page.searchScores({ detail: { value } });
+  search('InternalName');
+  assert.deepEqual(page.data.scoreRows.map(target => target.id), ['B']);
+  search(' N-C ');
+  assert.deepEqual(page.data.scoreRows.map(target => target.id), ['C']);
+  search('NOT-PRESENT');
+  assert.equal(page.data.scoreRows.length, 0);
+  search('unique note');
+  assert.deepEqual(page.data.scoreRows.map(target => target.id), ['A']);
+  page.openEntry(event({ id: 'A' }));
+  const first = value => page.answer({ ...event({ index: 0 }), detail: { value } });
+  const second = value => page.answer(event({ index: 1, value }));
+  first('30');
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.invalidAnswer(2, 'Q1'));
+  second(50);
+  rejected = 'invalidAnswers';
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.invalidAnswer(1, 'Q0'));
+  rejected = 'outOfScope';
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.changed);
+  rejected = null;
+  agree = false;
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.manualConfirm('N-A', true));
+  assert.equal(targets[0].score, 60);
+  agree = true;
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.entrySaved);
+  assert.equal(targets[0].score, 80);
+  assert.deepEqual(targets[0].answers, [30, 50]);
+  assert.equal(page.data.search, 'unique note');
+  assert.equal(page.data.scoreRows.length, 1);
+  search('');
+  const [multiHeader, ...multiRows] = buildRows(targets, copy, questions);
+  input = buildCsv(multiHeader, [['T-A', 'A', '30', '40'], ['T-B', 'B', '0', '']]);
+  await page.chooseFile();
+  assert.equal(dialogs.at(-1), copy.invalidAnswers(3, 2));
+  multiRows[0].splice(2, 2, '30', '40');
+  input = buildCsv(multiHeader, multiRows);
+  await page.chooseFile();
+  assert.equal(page.data.scoreRows[0].incoming, 70);
+  await page.confirmImport();
+  assert.equal(dialogs.at(-1), copy.imported);
+  assert.equal(targets[0].score, 70);
+  assert.equal(targets[1].score, 33);
+  page.openEntry(event({ id: 'A' }));
+  assert.deepEqual(page.data.manual.questions.map(q => q.value), ['30', '40']);
+  second(0);
+  await page.saveEntry();
+  assert.equal(targets[0].score, 30);
+  page.cancel();
+  await page.openEditor(existing);
+  page.chooseTemplate(event({ id: templates[1].id }));
+  agree = false;
+  await page.save();
+  assert.equal(dialogs.at(-1), copy.confirmReset(item.name, 2));
+  assert.equal(item.templateSignature, 'a');
+  page.cancel();
+  agree = true;
+  siblings = [{ ...item, id: 'two', name: 'Two' }];
+  await page.reload();
+  assert.equal(page.data.groups.length, 1);
+  assert.equal(page.data.groups[0].rules.length, 2);
+  await page.openEditor(event({ parent: item.id }));
+  assert.equal(page.data.draft.categoryRevision, item.revision);
+  assert.equal(page.data.draft.categoryItemId, item.id);
+  page.typeField({ ...event({ field: 'name' }), detail: { value: 'Third' } });
+  page.chooseTemplate(event({ id: templates[1].id }));
+  const original = item;
+  await page.save();
+  const added = actions.filter(row => row.name === 'saveObjectiveScoreItem').at(-1).data;
+  assert.equal(added.categoryItemId, original.id);
+  assert.equal(added.categoryId, original.categoryId);
+  assert(!('importers' in added));
+  assert(!('categoryName' in added));
+
+  siblings = [];
+  item = { ...original, categoryId: '', questions: [], templateId: '', templateSignature: '', revision: 1 };
+  targets[0].score = 60;
+  targets[0].answers = null;
+  await page.reload();
+  await page.openScores(existing);
+  page.openEntry(event({ id: 'C' }));
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.invalidScore);
+  page.answer({ ...event({}), detail: { value: '0' } });
+  rejected = 'invalidRow';
+  await page.saveEntry();
+  assert.equal(dialogs.at(-1), copy.invalidScore);
+  rejected = null;
+  page.closeEntry();
+  const priorWrites = actions.filter(action => action.data.confirm).length;
   const [headers, ...rows] = buildRows(targets, copy);
   rows[0][2] = '80';
   rows[2][2] = '0';
@@ -171,7 +301,7 @@ async function main() {
   assert.equal(targets[0].score, 60);
   agree = true;
   await Promise.all([page.confirmImport(), page.confirmImport()]);
-  assert.equal(actions.filter(action => action.data.confirm).length, 1);
+  assert.equal(actions.filter(action => action.data.confirm).length, priorWrites + 1);
   assert.equal(dialogs.at(-1), copy.imported);
   assert.deepEqual(page.data.scoreRows.map(row => row.score), [80, 33, 0]);
   assert.equal(page.data.preview, null);
@@ -209,8 +339,7 @@ async function main() {
   timeOut = false;
   await page.reload();
   await page.openEditor(existing);
-  page.chooseKind(event({ kind: 'admin' }));
-  page.openPicker(event({ picker: 'importer' }));
+  page.openPicker(event({ picker: 'admin' }));
   assert.equal(page.data.pickerLevel, 'person');
   page.confirmPicker(select('admin'));
   page.chooseScope(event({ scope: 'selected' }));
@@ -219,19 +348,22 @@ async function main() {
   agree = false;
   await page.save();
   assert.equal(dialogs.at(-1), copy.scopeConfirm(item.name, 2));
-  assert.equal(item.importerId, 'm');
+  assert.deepEqual(item.importers, [{ kind: 'assignment', id: 'm' }]);
   agree = true;
   await page.save();
   assert.equal(item.confirmRemoval, true);
-  assert.equal(item.importerId, 'admin');
+  assert.deepEqual(item.importers, [{ kind: 'assignment', id: 'm' }, { kind: 'admin', id: 'admin' }]);
   assert.deepEqual(item.targetIds, ['B']);
+  const itemName = item.name;
   directoryError = true;
   await page.remove(existing);
   assert.equal(dialogs.at(-1), copy.deleteRefreshFailed);
+  assert.equal(dialogs.at(-2), copy.deleteLastConfirm(itemName, 'Staff'));
+  assert.equal(actions.find(row => row.name === 'deleteObjectiveScoreItem').data.confirmLast, true);
   assert.equal(page.data.failed, true);
   directoryError = false;
   await page.reload();
-  assert.equal(page.data.items.length, 0);
+  assert.equal(page.data.groups.length, 0);
   assert.equal(actions.filter(action => action.name === 'deleteObjectiveScoreItem').length, 1);
   beforeList = () => { role = 'B'; };
   page.data.activity = null;

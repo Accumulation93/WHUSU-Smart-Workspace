@@ -50,6 +50,7 @@ const connection = {
   async query(sql, params = []) {
     const normalized = String(sql).replace(/\s+/g, ' ').trim();
     if (normalized.startsWith('SELECT * FROM rate_target_rules WHERE id')) return [[rule]];
+    if (normalized.includes('FROM score_objective_items i')) return [[]];
     if (normalized.startsWith('SELECT * FROM rate_rule_clauses WHERE rule_id')) return [clauses];
     if (normalized.startsWith('SELECT config.* FROM clause_template_configs config')) return [configs];
     if (normalized.startsWith('SELECT clause_id, scope_type, template_ids_json, max_percent FROM score_unknown_ratio_policies')) return [[]];

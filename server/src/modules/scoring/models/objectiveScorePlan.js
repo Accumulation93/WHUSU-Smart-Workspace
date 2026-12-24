@@ -12,6 +12,7 @@ function applicableIds(item, available) {
 async function load(connection, orgId, activityId) {
   const [rows] = await connection.query(
     `SELECT i.id, i.name, i.scope_type, i.target_ids, i.weight, i.revision, a.target_kind,
+            JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.categoryName')) AS category_name,
             (SELECT JSON_OBJECTAGG(v.target_id, v.score) FROM score_objective_values v
               WHERE v.org_id = i.org_id AND v.activity_id = i.activity_id AND v.item_id = i.id) AS scores
        FROM score_objective_items i
@@ -25,7 +26,7 @@ async function load(connection, orgId, activityId) {
   return rows.map(row => {
     const values = typeof row.scores === 'string' ? JSON.parse(row.scores) : row.scores;
     const scores = new Map(Object.entries(values || {}).map(([id, score]) => [id, Number(score)]));
-    return { id: row.id, name: row.name, revision: Number(row.revision), weight: Number(row.weight),
+    return { id: row.id, name: row.name, categoryName: row.category_name || '', revision: Number(row.revision), weight: Number(row.weight),
       targetIds: applicableIds(row, available), scores };
   });
 }

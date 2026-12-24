@@ -3,7 +3,7 @@ const extension = require('../../../../../../../../locales/zh-CN/scoringExtensio
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 const fieldMatching = require('../../../../../utils/hrFieldMatching');
-const scoreOptionsTool = require('../../../../../utils/scoringScoreOptions');
+const scoreOptionsTool = require('../../../../../../../../utils/scoringScoreOptions');
 const { describeProfile } = require('../../../../../utils/hrProfileStatusView');
 const homeCopy = require('../../../../../../../../locales/zh-CN/home').text;
 const { getErrorText: getApiErrorText } = require('../../../../../../../../utils/api');
@@ -16,7 +16,7 @@ detectColumnDateType
 // These functions have NO Page 'this' context — they are pure data transforms.
 // All constants and factories used by admin.js and behaviors are here.
 
-const TAB_LIST = ['activities', 'templates', 'rules', 'objective', 'results', 'hrInfo', 'hrTemplates', 'departments', 'workGroups', 'assignmentNatures', 'identities', 'admins', 'settings', 'publications', 'auditTemplates', 'auditStamps', 'auditSubmissions', 'auditVerification'];
+const TAB_LIST = ['activities', 'templates', 'rules', 'results', 'hrInfo', 'hrTemplates', 'departments', 'workGroups', 'assignmentNatures', 'identities', 'admins', 'settings', 'publications', 'auditTemplates', 'auditStamps', 'auditSubmissions', 'auditVerification'];
 const TIMEZONE_OPTIONS = [
 { value: -12, label: localeCopy.copy_f9cadda36d },
 { value: -11, label: localeCopy.copy_4570b42d70 },

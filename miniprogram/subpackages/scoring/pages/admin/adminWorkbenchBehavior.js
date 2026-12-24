@@ -113,7 +113,8 @@ module.exports = Behavior({
     activeTab: utils.TAB_LIST[0],
     visibleTabs: utils.TAB_LIST,
     subAppLabel: '',
-    objectiveEntry: require('../../../../locales/zh-CN/objectiveScoring').title,
+    subjectiveAvailable: false,
+    objectiveMode: false,
     objectiveBusy: false,
     objectivePickerVisible: false,
     objectivePending: false,
@@ -732,7 +733,7 @@ module.exports = Behavior({
 
   // 人事成员目录随页面自然铺开，页面滚到底时继续渲染下一批成员。
   workbenchReachBottom() {
-    if (this.data.activeTab === 'objective') {
+    if (this.data.activeTab === 'rules' && this.data.objectiveMode) {
       const panel = this.selectComponent('#objective-panel');
       if (panel) panel.loadMoreScores();
       return;
@@ -754,7 +755,7 @@ module.exports = Behavior({
     this._hrList = [];
     // 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
     this.setData({ user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
-      objectivePending: this.data.activeTab === 'objective' && this.data.hasPermission,
+      objectivePending: this.data.activeTab === 'rules' && this.data.objectiveMode && this.data.hasPermission,
       identityPreview: null, identityVisibleList: [], identityNatureOptions: [], identityActionNotice: '',
       authBatchOutcome: null, authActionLoadingKey: '',
       auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '', 'loadingMap.auditTemplateDirectory': false,
@@ -799,6 +800,7 @@ module.exports = Behavior({
   },
 
   async _refreshActiveOrganizationTab(tab) {
+    if (tab === 'rules' && !this.data.subjectiveAvailable) return;
     if (['activities', 'rules', 'results'].indexOf(tab) >= 0) {
       await this.loadActivityList();
     }
@@ -856,6 +858,11 @@ module.exports = Behavior({
     });
   },
 
+  onRuleModeChange(event) {
+    if (this.data.objectiveBusy || !this.data.subjectiveAvailable) return;
+    this.setData({ objectiveMode: Boolean(event.detail.objective) });
+  },
+
   onObjectiveStateChange(event) {
     const { busy, visible } = event.detail;
     this.setData({ objectiveBusy: Boolean(busy), objectivePickerVisible: Boolean(visible) });
@@ -877,10 +884,11 @@ module.exports = Behavior({
     };
     const profile = profileOverride || adminPermissions.getAdminProfile();
     this._visibleTabs = adminPermissions.filterTabs(SUB_APP_ADMIN_TABS[subApp] || SUB_APP_ADMIN_TABS.scoring, profile);
-    if (subApp === 'scoring' && (this._visibleTabs.length || orgSession.getSnapshot().role === 'admin')) {
+    const subjectiveAvailable = this._visibleTabs.includes('rules');
+    if (subApp === 'scoring' && !subjectiveAvailable && (this._visibleTabs.length || orgSession.getSnapshot().role === 'admin')) {
       // 导入资格由项目分派单独决定。仅有导入任务不开放其他管理页面。
       const trailing = this._visibleTabs.findIndex(tab => tab === 'results' || tab === 'publications');
-      this._visibleTabs.splice(trailing < 0 ? this._visibleTabs.length : trailing, 0, 'objective');
+      this._visibleTabs.splice(trailing < 0 ? this._visibleTabs.length : trailing, 0, 'rules');
     }
     const requestedTab = this._requestedTab;
     const requestedVisible = requestedTab && this._visibleTabs.indexOf(requestedTab) >= 0;
@@ -891,6 +899,8 @@ module.exports = Behavior({
       visibleTabs: this._visibleTabs,
       subAppLabel: this._subAppLabel,
       scoringWorkspace: subApp === 'scoring',
+      subjectiveAvailable,
+      objectiveMode: !subjectiveAvailable || (this.data.subjectiveAvailable && this.data.objectiveMode),
       activeTab: requestedVisible
         ? requestedTab
         : (this._visibleTabs.indexOf(this.data.activeTab) >= 0 ? this.data.activeTab : (this._visibleTabs[0] || ''))
@@ -1156,7 +1166,7 @@ module.exports = Behavior({
     this._adminProfileRetryUsed = false;
 
     const loadSubApp = async () => {
-      const visibleTabs = this._visibleTabs || [];
+      const visibleTabs = (this._visibleTabs || []).filter(tab => tab !== 'rules' || this.data.subjectiveAvailable);
       if (!visibleTabs.length) return;
       if (this._subApp === 'audit') {
         if (access.mode !== 'enforced') {
@@ -1220,8 +1230,7 @@ module.exports = Behavior({
       }
 
       const needsActivity = ['activities', 'rules', 'results','templates'].some((tab) => visibleTabs.indexOf(tab) >= 0);
-      if (visibleTabs.every(tab => tab === 'objective')) return;
-      const publicationOnly = this.data.authorizationEnforced && visibleTabs.every(tab => tab === 'publications' || tab === 'objective');
+      const publicationOnly = this.data.authorizationEnforced && visibleTabs.every(tab => tab === 'publications');
       const scoringLoads = publicationOnly ? [] : [this.loadDepartmentList(), this.loadIdentityList()];
       if (needsActivity) scoringLoads.push(this.loadActivityList());
       if (visibleTabs.indexOf('templates') >= 0 || (!this.data.authorizationEnforced && visibleTabs.indexOf('rules') >= 0)) scoringLoads.push(this.loadTemplateList());
@@ -1353,7 +1362,7 @@ module.exports = Behavior({
     if (tab === 'identities') {
       this.loadIdentityList();
     }
-    if (tab === 'rules') {
+    if (tab === 'rules' && this.data.subjectiveAvailable) {
       this.loadActivityList().then(()=>{if(this.data.activeTab==='rules')this.loadRuleList();});
       if (!this.data.departmentList.length) {
         this.loadDepartmentList();

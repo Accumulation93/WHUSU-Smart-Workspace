@@ -3,15 +3,14 @@
 const pool = require('../../../config/db');
 const { generateId } = require('../../../utils/helpers');
 const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
-const { parseDecimal } = require('../utils/objectiveScoreTable');
+const { parseDecimal, parseAnswers } = require('../utils/objectiveScoreTable');
 const { applicableIds } = require('./objectiveScorePlan');
 const participants = require('../services/participants');
 const scoringTargets = require('./scoringTargets');
 const extension = require('./activityExtension');
 
-function reject(reason, rowNumber) {
-  throw Object.assign(new Error(reason), { objectiveReason: reason, rowNumber });
-}
+const rules = require('./objectiveRule');
+const { reject } = rules;
 
 function identifier(value) {
   return typeof value === 'string' && value.length <= 64 && value.trim() === value ? value : '';
@@ -33,9 +32,9 @@ async function permissions(connection, reference, lock) {
 
 function assigned(actor, activity, item) {
   if (!item || !extension.visible(activity, actor)) return false;
-  return item.importer_kind === 'admin'
-    ? Boolean(actor.adminGrantId && actor.adminGrantId === item.importer_id)
-    : item.importer_kind === 'assignment' && !actor.adminGrantId && actor.assignment?.id === item.importer_id;
+  const kind = actor.adminGrantId ? 'admin' : 'assignment';
+  const id = actor.adminGrantId || actor.assignment?.id;
+  return Boolean(id && rules.people(item).some(row => row.kind === kind && row.id === id));
 }
 
 function member(row) {
@@ -92,15 +91,19 @@ async function list(reference, input) {
         ORDER BY a.is_current DESC,a.created_at DESC,a.id`, [orgId, activityId, activityId]);
     const [items] = await connection.query(
       `SELECT * FROM score_objective_items WHERE org_id=? AND (?='' OR activity_id=?)
-        AND (?=1 OR (importer_kind=? AND importer_id=?)) ORDER BY created_at,id`,
+        AND (?=1 OR (importer_kind=? AND importer_id=?) OR JSON_CONTAINS(entry_config,?, '$.importers'))
+        ORDER BY created_at,id`,
       [orgId, activityId, activityId, canManage ? 1 : 0, actor.adminGrantId ? 'admin' : 'assignment',
-        actor.adminGrantId || actor.assignment?.id || '']);
+        actor.adminGrantId || actor.assignment?.id || '', JSON.stringify({
+          kind: actor.adminGrantId ? 'admin' : 'assignment', id: actor.adminGrantId || actor.assignment?.id || ''
+        })]);
     const result = { activities: [], items: [] };
     const byActivity = new Map();
     for (const item of items) {
       if (!byActivity.has(item.activity_id)) byActivity.set(item.activity_id, []);
       byActivity.get(item.activity_id).push(item);
     }
+    const linked = await rules.linked(connection, orgId, items.map(row => rules.config(row).templateId));
     let people;
     const recorded = new Map();
     if (items.length) {
@@ -124,9 +127,17 @@ async function list(reference, input) {
       const importers = eligible(activity, people.members);
       for (const item of group) {
         const targetIds = [...applicableIds(item, available)];
-        const importer = (item.importer_kind === 'admin' ? people.admins : importers).find(row => row.id === item.importer_id);
+        const config = rules.config(item);
+        const source = linked.get(config.templateId);
+        const assignees = rules.people(item).map(row => {
+          const subject = (row.kind === 'admin' ? people.admins : importers).find(record => record.id === row.id);
+          return { ...row, label: subject?.label || subject?.name || '' };
+        });
         result.items.push({ id: item.id, activityId: activity.id, name: item.name, weight: Number(item.weight),
-          importerLabel: importer?.label || importer?.name || '', importerId: item.importer_id,
+          categoryId: config.categoryId || '', categoryName: config.categoryName || item.name, importers: assignees,
+          templateId: source?.id || '', templateName: source?.name || '', templateSignature: source?.signature || '',
+          questions: source?.questions || [], recordedCount: recorded.get(item.id)?.size || 0,
+          importerLabel: assignees[0]?.label || '', importerId: item.importer_id,
           importerKind: item.importer_kind, revision: item.revision, canImport: assigned(actor, activity, item),
           canManage, canDelete, locked, scope: item.scope_type, targetIds, targetCount: targetIds.length,
           importedCount: targetIds.filter(id => recorded.get(item.id)?.has(id)).length });
@@ -167,9 +178,10 @@ async function context(connection, reference, input, action) {
 async function scores(connection, ctx) {
   if (!ctx.item) return new Map();
   const [rows] = await connection.query(
-    'SELECT target_id, score FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=?',
+    'SELECT target_id, score, answers_json FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=?',
     [ctx.orgId, ctx.activityId, ctx.itemId]);
-  return new Map(rows.map(row => [row.target_id, Number(row.score)]));
+  return new Map(rows.map(row => [row.target_id, { score: Number(row.score),
+    answers: typeof row.answers_json === 'string' ? JSON.parse(row.answers_json) : row.answers_json } ]));
 }
 
 async function options(reference, input) {
@@ -182,7 +194,8 @@ async function options(reference, input) {
     const allowed = canManage ? ids : applicableIds(item, ids);
     const values = await scores(connection, ctx);
     const excludedScoreCount = canManage ? [...values.keys()].filter(id => !ids.has(id)).length : 0;
-    return { revision: item?.revision || 0, excludedScoreCount, targets: candidates.filter(row => allowed.has(row.id)).map(row => ({ ...row, score: values.get(row.id) ?? null })),
+    return { revision: item?.revision || 0, excludedScoreCount, targets: candidates.filter(row => allowed.has(row.id)).map(row => ({ ...row, score: values.get(row.id)?.score ?? null, answers: values.get(row.id)?.answers ?? null })),
+      templates: canManage ? await rules.choices(connection, reference) : [],
       members: canManage ? eligible(activity, members) : [], admins: canManage ? admins : [] };
   });
 }
@@ -199,21 +212,29 @@ async function save(reference, input) {
     if (!name || [...name].length > 60 || /[\x00-\x1f]/.test(name)) reject('invalidItem');
     const weight = parseDecimal(input.weight === undefined ? 1 : input.weight, 10000);
     if (!weight) reject('invalidWeight');
-    const { importerKind, importerId, scope } = input;
+    const { scope } = input;
     const { members, admins } = await directory(connection, orgId, actor);
-    const choices = importerKind === 'assignment' ? eligible(activity, members) : importerKind === 'admin' ? admins : [];
+    const eligibleMembers = eligible(activity, members);
+    const plan = await rules.prepare(connection, reference, ctx, input, eligibleMembers, admins);
+    const { kind: importerKind, id: importerId } = plan.importers[0];
+    const choices = importerKind === 'assignment' ? eligibleMembers : importerKind === 'admin' ? admins : [];
     if (!choices.some(row => row.id === importerId)) reject('invalidImporter');
     const available = new Set((await targets(connection, orgId, activity, members)).map(row => row.id));
     if (!available.size || !['all', 'selected'].includes(scope)) reject('invalidScope');
     const ids = scope === 'all' ? [] : input.targetIds;
     if (scope === 'selected' && (!Array.isArray(ids) || !ids.length || ids.length > available.size
       || new Set(ids).size !== ids.length || ids.some(id => !available.has(id)))) reject('invalidScope');
-    const fields = [name, weight, importerKind, importerId, scope, JSON.stringify(ids)];
+    const fields = [name, weight, importerKind, importerId, scope, JSON.stringify(ids), plan.data ? JSON.stringify(plan.data) : null];
     const itemId = item ? item.id : generateId();
     const key = [orgId, activityId, itemId];
     let removedCount = 0;
     if (item) {
-      if (scope === 'selected') {
+      if (plan.reset) {
+        removedCount = (await scores(connection, ctx)).size;
+        if (removedCount && input.confirmReset !== true) reject('changed');
+        if (removedCount) await connection.query(
+          'DELETE FROM score_objective_values WHERE org_id=? AND activity_id=? AND item_id=?', key);
+      } else if (scope === 'selected') {
         const keep = new Set(ids);
         const excluded = [...(await scores(connection, ctx)).keys()].filter(id => !keep.has(id));
         removedCount = excluded.length;
@@ -224,14 +245,14 @@ async function save(reference, input) {
         }
       }
       await connection.query(
-        `UPDATE score_objective_items SET name=?,weight=?,importer_kind=?,importer_id=?,scope_type=?,target_ids=?,revision=revision+1
+        `UPDATE score_objective_items SET name=?,weight=?,importer_kind=?,importer_id=?,scope_type=?,target_ids=?,entry_config=?,revision=revision+1
           WHERE org_id=? AND activity_id=? AND id=?`, [...fields, ...key]);
     } else {
       await connection.query(
-        `INSERT INTO score_objective_items (org_id,activity_id,id,name,weight,importer_kind,importer_id,scope_type,target_ids)
-          VALUES (?,?,?,?,?,?,?,?,?)`, [...key, ...fields]);
+        `INSERT INTO score_objective_items (org_id,activity_id,id,name,weight,importer_kind,importer_id,scope_type,target_ids,entry_config)
+          VALUES (?,?,?,?,?,?,?,?,?,?)`, [...key, ...fields]);
     }
-    return { itemId, revision: item ? item.revision + 1 : 1, removedCount };
+    return { itemId, categoryId: plan.data?.categoryId || '', revision: item ? item.revision + 1 : 1, removedCount };
   });
 }
 
@@ -243,6 +264,8 @@ async function importScores(reference, input) {
     const members = activity.target_kind === 'object' ? [] : await participants.listParticipants(orgId, 'assignment', connection);
     const candidates = await targets(connection, orgId, activity, members);
     const applicable = applicableIds(item, new Set(candidates.map(row => row.id)));
+    const templateId = rules.config(item).templateId;
+    const source = (await rules.linked(connection, orgId, [templateId], true)).get(templateId);
     const existing = await scores(connection, ctx);
     const seen = new Set();
     const values = [];
@@ -251,20 +274,31 @@ async function importScores(reference, input) {
     for (const [index, row] of input.rows.entries()) {
       const line = Number.isSafeInteger(row?.rowNumber) && row.rowNumber >= 2 ? row.rowNumber : index + 2;
       const targetId = identifier(row?.targetId);
-      const score = parseDecimal(row?.score, 1000000);
-      if (!targetId || score === null) reject('invalidRow', line);
+      if (!targetId) reject('invalidRow', line);
+      let score;
+      let answers = null;
+      if (source) {
+        const parsed = parseAnswers(row.answers, source.questions);
+        if (parsed.invalidIndex >= 0) reject('invalidAnswers', line, parsed.invalidIndex + 1);
+        if (!Number.isFinite(parsed.score) || Math.abs(parsed.score) > 1000000) reject('invalidAnswers', line);
+        score = parsed.score;
+        answers = JSON.stringify(parsed.answers);
+      } else {
+        score = parseDecimal(row.score, 1000000);
+        if (score === null || row.answers != null) reject('invalidRow', line);
+      }
       if (seen.has(targetId)) reject('duplicateRow', line);
       if (!applicable.has(targetId)) reject('outOfScope', line);
       if (existing.has(targetId)) overwrittenCount++;
       seen.add(targetId);
-      values.push([...key, targetId, score, actor.accountId]);
+      values.push([...key, targetId, score, answers, actor.accountId]);
     }
     // 先校验整份表。仅写入本次提供的目标，未填写的对象不参与覆盖。
     if (input.confirm) {
       for (let offset = 0; offset < values.length; offset += 250) {
         await connection.query(
-          `INSERT INTO score_objective_values (org_id,activity_id,item_id,target_id,score,imported_by)
-           VALUES ? ON DUPLICATE KEY UPDATE score=VALUES(score), imported_by=VALUES(imported_by), imported_at=CURRENT_TIMESTAMP(3)`,
+          `INSERT INTO score_objective_values (org_id,activity_id,item_id,target_id,score,answers_json,imported_by)
+           VALUES ? ON DUPLICATE KEY UPDATE score=VALUES(score), answers_json=VALUES(answers_json), imported_by=VALUES(imported_by), imported_at=CURRENT_TIMESTAMP(3)`,
           [values.slice(offset, offset + 250)]);
       }
       await connection.query('UPDATE score_objective_items SET revision=revision+1 WHERE org_id=? AND activity_id=? AND id=?', key);
@@ -275,7 +309,15 @@ async function importScores(reference, input) {
 
 async function remove(reference, input) {
   return pool.withTransaction(async connection => {
-    const { orgId, activityId, itemId } = await context(connection, reference, input, 'remove');
+    const { orgId, activityId, itemId, item } = await context(connection, reference, input, 'remove');
+    const { categoryId } = rules.config(item);
+    if (categoryId) {
+      const [siblings] = await connection.query(
+        `SELECT id FROM score_objective_items WHERE org_id=? AND activity_id=? AND id<>?
+           AND JSON_UNQUOTE(JSON_EXTRACT(entry_config,'$.categoryId'))=? LIMIT 1 FOR UPDATE`,
+        [orgId, activityId, itemId, categoryId]);
+      if (input.confirmLast !== (siblings.length === 0)) reject('changed');
+    }
     await connection.query('DELETE FROM score_objective_items WHERE org_id=? AND activity_id=? AND id=?', [orgId, activityId, itemId]);
     return { itemId };
   });

@@ -13,6 +13,7 @@ const pool = require('../../../config/db');
 const { requireOperation } = require('../models/scoreTemplateAuthorization');
 const scoreOptionsTool = require('../utils/scoringScoreOptions');
 const rescoreImpact = require('../services/rescoreImpact');
+const objectiveCopy = require('../../../locales/zh-CN/objectiveScoring');
 
 function normalizeQuestion(item) {
   const source = item || {};
@@ -224,6 +225,7 @@ router.post('/saveScoreTemplate', async (req, res) => {
         if (rescoreImpact.questionBasisSignature(existingQuestions) === rescoreImpact.questionBasisSignature(normalizedQs)) {
           return { id, invalidatedRecordCount: 0 };
         }
+        await rescoreImpact.resetEntries(connection, orgId, id, impact?.objectiveCount || 0);
         await questionModel.removeByTemplateId(id, connection);
       } else {
         await templateModel.create(templateId, orgId, {
@@ -255,6 +257,9 @@ router.post('/saveScoreTemplate', async (req, res) => {
     });
   } catch (e) {
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
+    if (e.code === 'objective_template_locked') {
+      return res.json({ status: 'forbidden', code: e.code, message: objectiveCopy.templateLocked });
+    }
     if (e.code === 'invalid_params') {
       return res.json({ status: 'invalid_params', code: 'scoring_template_questions_invalid', message: scoringCopy.templateQuestionsInvalid });
     }
@@ -296,7 +301,7 @@ router.post('/deleteScoreTemplate', async (req, res) => {
             WHERE template_order.template_id = ? AND activity.org_id = ?) AS cnt`,
         [id, orgId, id, orgId]
       );
-      if (Number(currentRefs[0] && currentRefs[0].cnt || 0) > 0) {
+      if (Number(currentRefs[0] && currentRefs[0].cnt || 0) > 0 || await rescoreImpact.referencesTemplate(connection, orgId, id)) {
         return { status: 'referenced' };
       }
       await questionModel.removeByTemplateId(id, connection);

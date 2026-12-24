@@ -6,8 +6,8 @@ const { authorizationError } = require('../../../core/services/authorizationErro
 const pool = require('../../../config/db');
 const scoreOptionsTool = require('../utils/scoringScoreOptions');
 
-async function list(reference) {
-  return pool.withTransaction(async connection => {
+async function list(reference, currentConnection) {
+  const read = async connection => {
     const session = await createAuthorizationSession(connection, reference, { lock: true });
     if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
     const scope = session.queryScope({ resourceType: 'scoring.templates', organization: 't.org_id', id: 't.id' }, 'scoring.templates.read');
@@ -45,7 +45,8 @@ async function list(reference) {
       }, decision) });
     }
     return result;
-  });
+  };
+  return currentConnection ? read(currentConnection) : pool.withTransaction(read);
 }
 
 async function requireOperation(connection, organizationId, reference, action, id, sourceId) {

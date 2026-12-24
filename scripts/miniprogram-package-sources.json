@@ -235,6 +235,5 @@
   "utils/legacyPermissionView.js",
   "utils/objectiveScoreTable.js",
   "utils/personLinks.js",
-  "utils/scoringPublicationView.js",
-  "utils/scoringScoreOptions.js"
+  "utils/scoringPublicationView.js"
 ]

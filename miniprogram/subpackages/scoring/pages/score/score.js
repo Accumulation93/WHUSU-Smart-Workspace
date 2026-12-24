@@ -10,7 +10,7 @@ const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation'
 const { createScoreSignature, isScoreDraftDirty } = require('./scoreDraftGuard');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { getSystemDate } = require('../../../../utils/dateTime');
-const scoreOptionsTool = require('../../package-resources/utils/scoringScoreOptions');
+const scoreOptionsTool = require('../../../../utils/scoringScoreOptions');
 
 function assignmentNatureText(value) {
   if (value === 'staff') return localeCopy.assignmentNatureStaff;

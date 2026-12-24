@@ -40,6 +40,9 @@ async function run() {
     const objectiveMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261224150000_scoring_objective_items.sql'), 'utf8');
     await admin.query(objectiveMigration);
     await admin.query(objectiveMigration);
+    const entryMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261224194400_scoring_rule_entries.sql'), 'utf8');
+    await admin.query(entryMigration);
+    await admin.query(entryMigration);
     const descriptionMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261110190000_assignment_nature_description.sql'), 'utf8');
     await admin.query(descriptionMigration);
     await admin.query(descriptionMigration);

@@ -14,12 +14,11 @@
       <span class="notice-line grow" role="alert">{{ objective.loadFailed }}</span>
       <button type="button" class="btn-quiet" :disabled="actionBusy" @click="discoverObjective">{{ objective.retry }}</button>
     </section>
-    <section v-if="activeTab !== 'objective' && (permissionLoading || permissionNotice || (!tabs.length && !objectiveFailed))" class="card stack">
+    <section v-if="!showObjective && (permissionLoading || permissionNotice || (!tabs.length && !objectiveFailed))" class="card stack">
       <AppLoading v-if="permissionLoading || objectiveLoading" /><span v-else class="notice-line">{{ permissionNotice || copy.errors.permissionDenied }}</span>
       <button v-if="permissionNotice" type="button" class="btn-quiet" @click="loadPermissions">{{ personnel.dictionaryRetry }}</button>
     </section>
-    <div v-if="tabs.length" ref="tabBar" class="tabs admin-tabs workspace-secondary-tabs"
-      :class="{ 'objective-tabs-scroll': subAppKey === 'scoring' && tabs.length > 5 }" role="tablist" :aria-label="module.label">
+    <div v-if="tabs.length" class="tabs admin-tabs workspace-secondary-tabs" role="tablist" :aria-label="module.label">
       <button
         v-for="tab in tabs"
         :key="tab.key"
@@ -27,7 +26,7 @@
         class="tab"
         role="tab"
         :aria-selected="activeTab === tab.key"
-        :disabled="actionBusy || (tab.key !== 'objective' && (permissionLoading || !!permissionNotice))"
+        :disabled="actionBusy || (!(tab.key === 'rules' && objectiveAccess) && (permissionLoading || !!permissionNotice))"
         :class="{ 'tab-active': activeTab === tab.key }"
         @click="selectTab(tab.key)"
       >
@@ -39,9 +38,17 @@
     <ContactDirectoryAdmin v-if="activeTab === 'hrInfo' && hrMode === 'directory' && canDirectory" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminActivityPanel v-if="activeTab === 'activities'" :state="activityState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminTemplatePanel v-else-if="activeTab === 'templates'" :state="templateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
-    <AdminRulePanel v-else-if="activeTab === 'rules'" :state="ruleState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
-    <ObjectiveScoring v-else-if="activeTab === 'objective' && objectiveAccess" management :take-initial="takeObjective"
-      :activity-id="objectiveActivity" @busy="actionBusy = $event" @unavailable="objectiveAccess = false" />
+    <template v-else-if="activeTab === 'rules'">
+      <div v-if="subjectiveAccess && objectiveAccess" class="tabs workspace-secondary-tabs rule-modes" role="tablist" :aria-label="ADMIN_TABS.rules.label">
+        <button type="button" role="tab" class="tab" :class="{ 'tab-active': !showObjective }" :aria-selected="!showObjective"
+          :disabled="actionBusy" @click="objectiveMode = false">{{ objective.subjectiveTitle }}</button>
+        <button type="button" role="tab" class="tab" :class="{ 'tab-active': showObjective }" :aria-selected="showObjective"
+          :disabled="actionBusy" @click="objectiveMode = true">{{ objective.categoryTitle }}</button>
+      </div>
+      <ObjectiveScoring v-if="showObjective" management :take-initial="takeObjective"
+        :activity-id="ruleState.activityId || resultState.activityId" @busy="actionBusy = $event" @unavailable="objectiveAccess = false" />
+      <AdminRulePanel v-else-if="subjectiveAccess" :state="ruleState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
+    </template>
     <AdminResultPanel v-else-if="activeTab === 'results'" :state="resultState" :profile="profile" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminAuditTemplatePanel v-else-if="activeTab === 'auditTemplates'" :state="auditTemplateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy=$event" />
     <AdminAuditStampPanel v-else-if="activeTab === 'auditStamps'" :state="auditStampState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy=$event" />
@@ -141,7 +148,7 @@ import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import authorizationCopy from '@/locales/zh-CN/shared/authorization.js';
 import accountCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
-import { adminModule, adminTabs } from '@/runtime/adminNavigation.js';
+import { ADMIN_TABS, adminModule, adminTabs } from '@/runtime/adminNavigation.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 import { emptyTemplateForm } from '@/runtime/templateQuestions.js';
 import { emptyRuleForm } from '@/runtime/scoringRuleForm.js';
@@ -154,7 +161,6 @@ const props = defineProps({ embedded: Boolean, subApp: String });
 const emit = defineEmits(['busy']);
 const subAppKey = computed(() => props.subApp || route.query.subApp || 'scoring');
 const activeTab = ref('');
-const tabBar = ref(null);
 const keyword = ref('');
 const rows = ref([]);
 const loading = ref(false);
@@ -177,7 +183,7 @@ const canMigration = computed(() => hasAdminCapability(profile.value, 'hr.people
 const canReadAuthPolicy = computed(() => hasAdminCapability(profile.value, 'auth.policy.manage', 'auth.policy.read'));
 provideAdminCapabilities(profile);
 const actionBusy = ref(false);
-const objectiveActivity = ref('');
+const objectiveMode = ref(false);
 const { available: objectiveAccess, loading: objectiveLoading, failed: objectiveFailed,
   discover: discoverObjective, takeInitial: takeObjective } = useObjectiveDirectory(true, () => subAppKey.value === 'scoring');
 const activityState = reactive({ form: { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }, resetAfterRead: false });
@@ -194,11 +200,14 @@ const dictionaryStates = reactive(Object.fromEntries(['departments', 'workGroups
   form: { id: '', name: '', description: '', departmentId: '' }, resetAfterRead: false
 }])));
 const module = computed(() => adminModule(subAppKey.value));
+const standardTabs = computed(() => adminTabs(subAppKey.value, profile.value));
+const subjectiveAccess = computed(() => standardTabs.value.some(tab => tab.key === 'rules'));
+const showObjective = computed(() => activeTab.value === 'rules' && objectiveAccess.value && (!subjectiveAccess.value || objectiveMode.value));
 const tabs = computed(() => {
-  const allowed = adminTabs(subAppKey.value, profile.value);
-  if (subAppKey.value !== 'scoring' || !objectiveAccess.value) return allowed;
+  const allowed = standardTabs.value.slice();
+  if (subAppKey.value !== 'scoring' || !objectiveAccess.value || subjectiveAccess.value) return allowed;
   const next = allowed.findIndex(item => ['results', 'publications'].includes(item.key));
-  allowed.splice(next < 0 ? allowed.length : next, 0, { key: 'objective', label: objective.title });
+  allowed.splice(next < 0 ? allowed.length : next, 0, { key: 'rules', ...ADMIN_TABS.rules });
   return allowed;
 });
 let generation = 0;
@@ -248,12 +257,7 @@ function goWorkRole() {
 }
 
 function selectTab(key) {
-  if (actionBusy.value || (key !== 'objective' && (permissionLoading.value || permissionNotice.value)) || !tabs.value.some(tab => tab.key === key)) return;
-  if (key === 'objective') {
-    objectiveActivity.value = activeTab.value === 'results' ? resultState.activityId : ruleState.activityId;
-    activeTab.value = key;
-    return;
-  }
+  if (actionBusy.value || (!(key === 'rules' && objectiveAccess.value) && (permissionLoading.value || permissionNotice.value)) || !tabs.value.some(tab => tab.key === key)) return;
   activeTab.value = key;
   if (!props.embedded) router.replace({ name: 'adminConsole', query: { subApp: subAppKey.value, tab: key } });
 }
@@ -311,19 +315,19 @@ async function loadPermissions() {
     profile.value = result;
     if (!canMembers.value && !canMigration.value) hrMode.value = canDirectory.value ? 'directory' : canReadAuthPolicy.value ? 'policy' : 'profiles';
     const requested = route.query.tab;
-    if (activeTab.value === 'objective' && objectiveAccess.value) return;
+    if (activeTab.value === 'rules' && objectiveAccess.value) return;
     activeTab.value = tabs.value.some(tab => tab.key === requested) ? requested
       : tabs.value.some(tab => tab.key === activeTab.value) ? activeTab.value : tabs.value[0]?.key || '';
   } catch (error) { if (current()) permissionNotice.value = errorText(error, copy.errors.permissionDenied); }
   finally {
     if (current()) {
       permissionLoading.value = false;
-      if (!activeTab.value && objectiveAccess.value) activeTab.value = 'objective';
+      if (!activeTab.value && objectiveAccess.value) activeTab.value = 'rules';
     }
   }
 }
 function resetView() {
-  objectiveActivity.value = '';
+  objectiveMode.value = false;
   permissionGeneration++;
   generation++; profile.value = null; activeTab.value = ''; rows.value = []; keyword.value = ''; loadNotice.value = '';
   Object.assign(activityState.form, { id: '', name: '', description: '', startDate: '', endDate: '',targetKind:'person',objects:[],visibility:{mode:'all',assignmentIds:[]} }); activityState.resetAfterRead = false;
@@ -339,7 +343,7 @@ function resetView() {
   }
 }
 function onVisibilityChange() {
-  if (activeTab.value === 'objective') return;
+  if (showObjective.value) return;
   resetView();
   if (!document.hidden) loadPermissions();
 }
@@ -348,16 +352,9 @@ watch(scope, () => {
   if (!document.hidden) loadPermissions();
 }, { immediate: true });
 watch(objectiveAccess, available => {
-  if (!available && activeTab.value === 'objective') activeTab.value = tabs.value[0]?.key || '';
-  if (available && !actionBusy.value && (route.query.tab === 'objective' || (!permissionLoading.value && !activeTab.value))) activeTab.value = 'objective';
+  if (!available && activeTab.value === 'rules' && !subjectiveAccess.value) activeTab.value = tabs.value[0]?.key || '';
+  if (available && !actionBusy.value && !permissionLoading.value && (!activeTab.value || route.query.tab === 'rules')) activeTab.value = 'rules';
 });
-watch([activeTab, tabs], () => {
-  const bar = tabBar.value;
-  if (!bar?.classList.contains('objective-tabs-scroll') || bar.scrollWidth <= bar.clientWidth) return;
-  const selected = bar.querySelector('[aria-selected="true"]');
-  if (selected) bar.scrollLeft += selected.getBoundingClientRect().left - bar.getBoundingClientRect().left
-    + (selected.offsetWidth - bar.clientWidth) / 2;
-}, { flush: 'post' });
 watch(() => route.query.tab, key => { if (tabs.value.some(tab => tab.key === key)) activeTab.value = key; });
 watch([activeTab, hrMode, permissionLoading], () => { generation++; if (activeTab.value === 'hrInfo' && !permissionLoading.value) load(); });
 watch(actionBusy, value => emit('busy', value), { flush: 'sync' });
@@ -366,18 +363,3 @@ onBeforeUnmount(() => { disposed = true; generation++; permissionGeneration++; e
 onBeforeRouteLeave(() => session.status !== 'authenticated' || !actionBusy.value);
 onBeforeRouteUpdate(() => session.status !== 'authenticated' || !actionBusy.value);
 </script>
-
-<style scoped>
-.tabs.admin-tabs.objective-tabs-scroll {
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-}
-.tabs.admin-tabs.objective-tabs-scroll > .tab {
-  flex: 1 0 auto;
-  min-width: max-content;
-  width: auto;
-  padding-inline: var(--ui-tab-padding-x);
-}
-</style>

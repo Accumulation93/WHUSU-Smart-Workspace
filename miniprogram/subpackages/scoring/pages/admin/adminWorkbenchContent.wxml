@@ -12,12 +12,12 @@
     </block>
   </view>
 
-  <view class="admin-workbench" wx:if="{{hasPermission || (activeTab === 'objective' && objectivePending)}}" hidden="{{!hasPermission}}">
+  <view class="admin-workbench" wx:if="{{hasPermission || (activeTab === 'rules' && objectivePending)}}" hidden="{{!hasPermission}}">
     <view class="tabs workspace-secondary-tabs {{visibleTabs.length > 4 && scoringWorkspace ? 'scoring-tabs-expanded' : ''}}">
         <view wx:for="{{visibleTabs}}" wx:key="*this" wx:for-item="tabKey" class="tab {{activeTab === tabKey ? 'tab-active' : ''}} ui-motion-chip" data-tab="{{tabKey}}" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <block wx:if="{{tabKey === 'activities'}}">{{localeCopy.copy_5aa4cb13ec}}</block>
           <block wx:elif="{{tabKey === 'templates'}}">{{localeCopy.copy_5a49161fd7}}</block>
-          <block wx:elif="{{tabKey === 'rules' || tabKey === 'objective'}}">{{tabKey === 'objective' ? objectiveEntry : localeCopy.copy_9ad6311419}}</block>
+          <block wx:elif="{{tabKey === 'rules'}}">{{localeCopy.copy_9ad6311419}}</block>
           <block wx:elif="{{tabKey === 'results'}}">{{canReadScoreTasks && !canReadScoreResults ? localeCopy.scoringCompletionTab : localeCopy.scoringResultsTab}}</block>
           <block wx:elif="{{tabKey === 'hrInfo'}}">{{localeCopy.copy_166a418985}}</block>
           <block wx:elif="{{tabKey === 'hrTemplates'}}">{{localeCopy.copy_a0d495faa0}}</block>
@@ -36,7 +36,7 @@
     </view>
 
 
-    <objective-panel wx:if="{{activeTab === 'objective'}}" id="objective-panel" initial-activity-id="{{currentActivityId}}" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
+    <objective-panel wx:if="{{activeTab === 'rules'}}" id="objective-panel" subjective-available="{{subjectiveAvailable}}" objective-mode="{{objectiveMode}}" bindmodechange="onRuleModeChange" initial-activity-id="{{currentActivityId}}" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
     <scoring-activity-select standalone="{{true}}" wx:if="{{activeTab === 'results'}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities}}" bindchange="selectManagedActivity" />
     <scoring-admin-activity-panel id="scoring-activity-panel" wx:if="{{activeTab === 'activities'}}"
       locale-copy="{{localeCopy}}"
@@ -287,7 +287,7 @@
     </view>
     </viewport-portal>
 
-    <view class="section-stack scoring-rules-section" wx:if="{{activeTab === 'rules'}}">
+    <view class="section-stack scoring-rules-section" wx:if="{{activeTab === 'rules' && subjectiveAvailable && !objectiveMode}}">
       <view id="scoring-rule-editor" class="rule-panel">
         <view class="rule-panel-head">
           <view class="rule-panel-title">{{localeCopy.copy_557a7fc9dc}}</view>

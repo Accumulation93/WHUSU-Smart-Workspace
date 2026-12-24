@@ -35,10 +35,10 @@ function handle(action, failure) {
         req.logger?.error('Objective scoring operation failed', { code: error.code });
         return res.status(500).json({ status: 'error', message: copy[failure] });
       }
-      const message = typeof copy[reason] === 'function' ? copy[reason](error.rowNumber) : copy[reason];
+      const message = typeof copy[reason] === 'function' ? copy[reason](error.rowNumber, error.questionIndex) : copy[reason];
       const forbidden = reason === 'forbidden';
       return res.status(forbidden ? 403 : 200).json({
-        status: forbidden ? 'forbidden' : 'invalid_params', reason, rowNumber: error.rowNumber, message
+        status: forbidden ? 'forbidden' : 'invalid_params', reason, rowNumber: error.rowNumber, questionIndex: error.questionIndex, message
       });
     }
   };
