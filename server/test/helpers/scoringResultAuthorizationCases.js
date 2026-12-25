@@ -178,6 +178,7 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal((await pool.query('SELECT id FROM score_records WHERE id=?', [regraded.recordId]))[0].length, 0);
   assert.equal((await post('saveRateRule', ruleForm)).status, 'success');
   await pool.query("DELETE FROM score_question_templates WHERE id='other-template'");
+  await require('./scoringParticipantScopeCases')({ pool, post, ruleForm, scoringTodos, submission, grant, revoke });
   await revoke(update);
   console.log('评分结果与任务：真实HTTP评分保存回读、指定记录结果、独立任务范围、Excel及撤权通过');
 };

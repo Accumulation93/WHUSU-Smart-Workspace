@@ -51,6 +51,7 @@ function isActivityActionable(activity, now, timezoneOffset = 8) {
 
 function buildClauseScope(clause, scorer) {
   const scopeType = safeString(clause.scope_type);
+  if (scopeType === 'criteria' || scopeType === 'assignments') return { scopeType: 'all_people' };
   if ((scopeType === 'same_work_group_identity' || scopeType === 'same_work_group_all') && !scorer.work_group_id) {
     return null;
   }
@@ -142,11 +143,13 @@ async function getUserScoringTask(hrRecord, activityOverride, nowOverride, actor
   const targetIndex = await memo('scoreTargetIndex:' + orgId, () => buildTargetIndex(targets));
   // 全员范围已覆盖其他范围，避免反复遍历重叠的大集合。
   const allKey = scopeKey({ scopeType: 'all_people' });
-  const unrestrictedAll = (scopedClauses.get(allKey) || []).some(clause => clause.nature_ids == null);
+  const unrestrictedAll = (scopedClauses.get(allKey) || []).some(clause => clause.scope_type === 'all_people' && clause.nature_ids == null);
   const keys = unrestrictedAll ? [allKey] : Array.from(scopedClauses.keys());
   for (const key of keys) {
     for (const target of targetIndex.get(key) || []) {
-      if (!scopedClauses.get(key).some(clause => natureCondition.matches(clause.nature_ids, target))) continue;
+      if (!scopedClauses.get(key).some(clause => clause.scope_type === 'criteria' || clause.scope_type === 'assignments'
+        ? require('../utils/participantScope').matchesTarget(clause, scorer, target)
+        : natureCondition.matches(clause.nature_ids, target))) continue;
       if (!rule.allow_self_assessment && participantService.isSameNaturalPerson(target, scorer)) continue;
       if (canCreateTarget && !canCreateTarget(target)) continue;
       expectedIds.add(target.id);

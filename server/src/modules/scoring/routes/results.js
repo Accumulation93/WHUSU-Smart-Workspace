@@ -1,3 +1,4 @@
+const participantScope = require('../utils/participantScope');
 const extensionCopy = require('../../../locales/zh-CN/scoringExtension');
 const scoringTargets = require('../models/scoringTargets');
 const objectPresentation = require('../services/objectPresentation');
@@ -411,6 +412,7 @@ function parseStoredList(value) {
 function normalizeRuleClause(rawClause, orgLookups) {
   const targetIdentityId = safeString(rawClause.target_identity_id);
   return {
+    ...participantScope.targetFields(rawClause),
     scopeType: safeString(rawClause.scope_type),
     natureIds: natureCondition.normalize(rawClause.nature_ids),
     objectIds: parseStoredList(rawClause.object_ids).map(safeString).filter(Boolean),
@@ -454,6 +456,7 @@ async function loadRulesWithClauses(activityId, orgLookups) {
     return {
       _id: item.id, _raw: item,
       scorerKey: item.scorer_key,
+      ...participantScope.scorerFields(item),
       scorerSelection: safeString(item.scorer_selection) || 'conditions',
       scorerAssignmentIds: parseStoredList(item.scorer_assignment_ids).map(safeString).filter(Boolean),
       scorerDepartmentId: item.scorer_department_id,
@@ -486,6 +489,7 @@ function matchesTargetIdentity(target, clause) {
 }
 function matchesClauseTarget(target, scorer, clause) {
   if (scoringTargets.isObject(target)) return scoringTargets.matchesObjectClause(clause, target);
+  if (['criteria','assignments'].includes(clause.scopeType)) return participantScope.matchesTarget(clause, scorer, target);
   if (!natureCondition.matches(clause.natureIds, target)) return false;
   const st = safeString(clause.scopeType);
   if (st === 'same_department_identity') return sameDepartment(target, scorer) && matchesTargetIdentity(target, clause);
@@ -503,6 +507,7 @@ function getMemberRuleKey(member) {
 
 function matchesRuleScorer(rule, member) {
   if (!rule || !member || scoringTargets.isObject(member)) return false;
+  if (rule.scorerSelection === 'criteria') return participantScope.matchesScorer(rule, member);
   if (rule.scorerSelection === 'assignments') {
     return rule.scorerAssignmentIds.includes(safeString(member.assignmentId || member.id));
   }
@@ -588,7 +593,9 @@ function buildTaskData(scorerMembers, rules, records, options = {}) {
           candidates = membersByDeptWG.get(safeString(scorer.departmentId) + '::' + safeString(scorer.workGroupId)) || [];
         } else if (scopeType === 'identity_only') {
           candidates = membersByIdentity.get(safeString(clause.targetIdentityId)) || [];
-        } else if (scopeType === 'all_people') {
+        } else if (scopeType === 'assignments') {
+          candidates = clause.targetAssignmentIds.map(id => targetById.get(id)).filter(Boolean);
+        } else if (scopeType === 'all_people' || scopeType === 'criteria') {
           candidates = targetMembers;
         } else {
           candidates = [];

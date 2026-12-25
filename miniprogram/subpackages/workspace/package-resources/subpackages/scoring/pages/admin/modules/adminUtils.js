@@ -142,10 +142,15 @@ const color=getProgressColor(percent);
 return`width: ${percent}%; background: linear-gradient(90deg, rgba(255,255,255,0.30), ${color});`;
 }
 
-function emptyRuleForm(){
+function emptyRuleForm(useCriteria=false){
 return{
 id:'',
-scorerSelection:'conditions',scorerAssignmentIds:[],
+scorerSelection:useCriteria?'criteria':'conditions',scorerAssignmentIds:[],
+...(useCriteria?{
+scorerCriteria:{departmentIds:null,workGroupIds:null,identityIds:null,natureIds:null},
+clauseTargetCriteria:{departmentIds:null,workGroupIds:null,identityIds:null,natureIds:null},
+clauseTargetAssignmentIds:[]
+}:{}),
 scorerDepartmentId:'',
 scorerDepartment:'',
 scorerIdentityId:'',
@@ -423,6 +428,8 @@ const templateConfigs=Array.isArray(clause.templateConfigs)&&clause.templateConf
 
 return{
 scopeType:clause.scopeType||RULE_SCOPE_OPTIONS[0].value,
+...(clause.scopeType==='criteria'?{targetCriteria:clause.targetCriteria}:{}),
+...(clause.scopeType==='assignments'?{targetAssignmentIds:(clause.targetAssignmentIds||[]).slice()}:{}),
 scopeLabel:getScopeLabel(clause.scopeType||RULE_SCOPE_OPTIONS[0].value),
 objectIds:Array.isArray(clause.objectIds)?clause.objectIds.slice():[],groupNames:Array.isArray(clause.groupNames)?clause.groupNames.slice():[],
 targetIdentityId:String(clause.targetIdentityId||'').trim(),
@@ -455,6 +462,8 @@ sortOrder:String(index+1)
 }
 
 function getScopeLabel(value){
+if(value==='criteria')return extension.participantScope.conditions;
+if(value==='assignments')return extension.participantScope.assignments;
 return({all_objects:extension.allObjects,object_groups:extension.objectGroups,specific_objects:extension.specifiedObjects})[value]||RULE_SCOPE_LABEL_MAP[value]||value||'';
 }
 
@@ -565,9 +574,11 @@ message:mergedConfigResult.message
 }
 
 const clauseScope=String(form.clauseScope||RULE_SCOPE_OPTIONS[0].value);
-const targetIdentityId=String(form.clauseTargetIdentityId||'').trim();
-const targetIdentity=String(form.clauseTargetIdentity||'').trim();
-if(!['all_objects','object_groups','specific_objects'].includes(clauseScope)&&clauseScope!=='all_people'&&clauseScope.indexOf('_all')=== -1&& !targetIdentityId){
+const custom=clauseScope==='criteria'||clauseScope==='assignments';
+const targetIdentityId=custom?'':String(form.clauseTargetIdentityId||'').trim();
+const targetIdentity=custom?'':String(form.clauseTargetIdentity||'').trim();
+if(clauseScope==='assignments'&& !(form.clauseTargetAssignmentIds||[]).length)return{ok:false,clauses,message:extension.participantScope.targetsRequired};
+if(!custom&& !['all_objects','object_groups','specific_objects'].includes(clauseScope)&&clauseScope!=='all_people'&&clauseScope.indexOf('_all')=== -1&& !targetIdentityId){
 return{
 ok:false,
 clauses,
@@ -579,7 +590,9 @@ if(clauseScope==='specific_objects'&&!(form.clauseObjectIds||[]).length)return{o
 if(clauseScope==='object_groups'&&!(form.clauseGroupNames||[]).length)return{ok:false,clauses,message:extension.objectGroupsRequired};
 const nextClause={
 objectIds:clauseScope==='specific_objects'?(form.clauseObjectIds||[]).slice():[],groupNames:clauseScope==='object_groups'?(form.clauseGroupNames||[]).slice():[],
-natureIds:['all_objects','object_groups','specific_objects'].includes(clauseScope)?null:(Array.isArray(form.clauseNatureIds)?form.clauseNatureIds.slice():null),
+natureIds:custom||['all_objects','object_groups','specific_objects'].includes(clauseScope)?null:(Array.isArray(form.clauseNatureIds)?form.clauseNatureIds.slice():null),
+...(clauseScope==='criteria'?{targetCriteria:form.clauseTargetCriteria}:{}),
+...(clauseScope==='assignments'?{targetAssignmentIds:form.clauseTargetAssignmentIds.slice()}:{}),
 scopeType:clauseScope,
 scopeLabel:getScopeLabel(clauseScope),
 targetIdentityId,
@@ -639,6 +652,9 @@ item.scopeType===nextClause.scopeType
 &&JSON.stringify(item.objectIds||[])===JSON.stringify(nextClause.objectIds)
 &&JSON.stringify(item.groupNames||[])===JSON.stringify(nextClause.groupNames)
 &&item.targetIdentityId===nextClause.targetIdentityId
+&&JSON.stringify(item.targetCriteria)===JSON.stringify(nextClause.targetCriteria)
+&&JSON.stringify(item.targetAssignmentIds)===JSON.stringify(nextClause.targetAssignmentIds)
+&&JSON.stringify(item.natureIds)===JSON.stringify(nextClause.natureIds)
 &&item.requireAllComplete===nextClause.requireAllComplete
 &&JSON.stringify(item.templateConfigs||[])===JSON.stringify(nextClause.templateConfigs)
 ));
@@ -718,6 +734,7 @@ maxPercent:policy.maxPercent
 return{
 id:String(rule.id||'').trim(),
 scorerSelection:rule.scorerSelection||'conditions',scorerAssignmentIds:(rule.scorerAssignmentIds||[]).slice(),
+scorerCriteria:rule.scorerCriteria||null,
 activityId:String(rule.activityId||'').trim(),
 activityName:String(rule.activityName||'').trim(),
 scorerDepartmentId:String(rule.scorerDepartmentId||'').trim(),
@@ -768,8 +785,7 @@ const departmentSet=new Set();
 const identitySet=new Set();
 
 (ruleList||[]).forEach((item)=>{
-const department=String(item.scorerDepartment||'').trim();
-const identity=String(item.scorerIdentity||'').trim();
+for(const[department,identity]of item.filterPairs||[[item.scorerDepartment,item.scorerIdentity]]){
 if(department&& !departmentSet.has(department)){
 departmentSet.add(department);
 departments.push(department);
@@ -777,6 +793,7 @@ departments.push(department);
 if(identity&& !identitySet.has(identity)){
 identitySet.add(identity);
 identities.push(identity);
+}
 }
 });
 
@@ -797,13 +814,11 @@ identity
 
 function filterRuleList(ruleList=[],filters=emptyRuleFilters()){
 return(ruleList||[]).filter((item)=>{
-const departmentMatched= !filters.department
-||filters.department===localeCopy.copy_31d4595959
-||String(item.scorerDepartment||'')===filters.department;
-const identityMatched= !filters.identity
-||filters.identity===localeCopy.copy_31d4595959
-||String(item.scorerIdentity||'')===filters.identity;
-return departmentMatched&&identityMatched;
+const byDepartment=filters.department&&filters.department!==localeCopy.copy_31d4595959;
+const byIdentity=filters.identity&&filters.identity!==localeCopy.copy_31d4595959;
+if(!byDepartment&& !byIdentity)return true;
+return(item.filterPairs||[[item.scorerDepartment,item.scorerIdentity]]).some(([department,identity])=>
+(!byDepartment||department===filters.department)&&(!byIdentity||identity===filters.identity));
 });
 }
 

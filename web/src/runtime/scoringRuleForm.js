@@ -9,10 +9,15 @@ const RULE_SCOPE_OPTIONS = [
   { value: 'all_people', label: localeCopy.copy_76d431a4dc }
 ];
 const RULE_SCOPE_LABEL_MAP = Object.fromEntries(RULE_SCOPE_OPTIONS.map(item => [item.value,item.label]));
-function emptyRuleForm() {
+function emptyRuleForm(useCriteria = false) {
   return {
     id: '',
-    scorerSelection:'conditions',scorerAssignmentIds:[],
+    scorerSelection:useCriteria?'criteria':'conditions',scorerAssignmentIds:[],
+    ...(useCriteria ? {
+      scorerCriteria: { departmentIds: null, workGroupIds: null, identityIds: null, natureIds: null },
+      clauseTargetCriteria: { departmentIds: null, workGroupIds: null, identityIds: null, natureIds: null },
+      clauseTargetAssignmentIds: []
+    } : {}),
     scorerDepartmentId: '',
     scorerDepartment: '',
     scorerIdentityId: '',
@@ -61,12 +66,20 @@ function createTemplateConfig(config = {}) {
   };
 }
 
+function targetScopeFields(type, criteria, ids) {
+  if (type === 'assignments') return { targetAssignmentIds: (ids || []).slice() };
+  if (type !== 'criteria') return {};
+  return { targetCriteria: Object.fromEntries(Object.entries(criteria || {}).map(([key, value]) =>
+    [key, Array.isArray(value) ? value.slice() : value])) };
+}
+
 function normalizeClauseForEdit(clause = {}) {
   const templateConfigs = Array.isArray(clause.templateConfigs) && clause.templateConfigs.length
     ? clause.templateConfigs.map((item) => createTemplateConfig(item))
     : [];
 
   return {
+    ...targetScopeFields(clause.scopeType, clause.targetCriteria, clause.targetAssignmentIds),
     scopeType: clause.scopeType || RULE_SCOPE_OPTIONS[0].value,
     scopeLabel: getScopeLabel(clause.scopeType || RULE_SCOPE_OPTIONS[0].value),
     objectIds:Array.isArray(clause.objectIds)?clause.objectIds.slice():[],groupNames:Array.isArray(clause.groupNames)?clause.groupNames.slice():[],
@@ -100,7 +113,7 @@ function refreshTemplateConfigSortOrder(templateConfigs = []) {
 }
 
 function getScopeLabel(value) {
-  return ({all_objects:extension.allObjects,object_groups:extension.objectGroups,specific_objects:extension.specifiedObjects})[value] || RULE_SCOPE_LABEL_MAP[value] || value || '';
+  return ({criteria:extension.participantScope.conditions,assignments:extension.participantScope.assignments,all_objects:extension.allObjects,object_groups:extension.objectGroups,specific_objects:extension.specifiedObjects})[value] || RULE_SCOPE_LABEL_MAP[value] || value || '';
 }
 
 function normalizeTemplateConfigsForSave(templateConfigs = []) {
@@ -217,9 +230,10 @@ function buildRuleClausesForSave(form = {}) {
   }
 
   const clauseScope = String(form.clauseScope || RULE_SCOPE_OPTIONS[0].value);
-  const targetIdentityId = String(form.clauseTargetIdentityId || '').trim();
-  const targetIdentity = String(form.clauseTargetIdentity || '').trim();
-  if (!['all_objects','object_groups','specific_objects'].includes(clauseScope) && clauseScope !== 'all_people' && clauseScope.indexOf('_all') === -1 && !targetIdentityId) {
+  const custom = ['criteria', 'assignments'].includes(clauseScope);
+  const targetIdentityId = custom ? '' : String(form.clauseTargetIdentityId || '').trim();
+  const targetIdentity = custom ? '' : String(form.clauseTargetIdentity || '').trim();
+  if (!custom && !['all_objects','object_groups','specific_objects'].includes(clauseScope) && clauseScope !== 'all_people' && clauseScope.indexOf('_all') === -1 && !targetIdentityId) {
     return {
       ok: false,
       clauses,
@@ -229,9 +243,15 @@ function buildRuleClausesForSave(form = {}) {
 
   if(clauseScope==='specific_objects'&&!(form.clauseObjectIds || []).length)return {ok:false,clauses,message:extension.objectsRequired};
   if(clauseScope==='object_groups'&&!(form.clauseGroupNames || []).length)return {ok:false,clauses,message:extension.objectGroupsRequired};
+  if (clauseScope === 'assignments' && !form.clauseTargetAssignmentIds?.length) return { ok: false, clauses, message: extension.participantScope.targetsRequired };
+  if (clauseScope === 'criteria' && ['natureIds', 'identityIds', 'workGroupIds', 'departmentIds'].some(key => {
+    const value = form.clauseTargetCriteria?.[key];
+    return value !== null && value !== 'same' && (!Array.isArray(value) || !value.length);
+  })) return { ok: false, clauses, message: extension.participantScope.incomplete };
   const nextClause = {
+    ...targetScopeFields(clauseScope, form.clauseTargetCriteria, form.clauseTargetAssignmentIds),
     objectIds:clauseScope==='specific_objects'?(form.clauseObjectIds || []).slice():[],groupNames:clauseScope==='object_groups'?(form.clauseGroupNames || []).slice():[],
-    natureIds: ['all_objects','object_groups','specific_objects'].includes(clauseScope)?null:(Array.isArray(form.clauseNatureIds) ? form.clauseNatureIds.slice() : null),
+    natureIds: custom || ['all_objects','object_groups','specific_objects'].includes(clauseScope)?null:(Array.isArray(form.clauseNatureIds) ? form.clauseNatureIds.slice() : null),
     scopeType: clauseScope,
     scopeLabel: getScopeLabel(clauseScope),
     targetIdentityId,
@@ -293,6 +313,9 @@ function buildRuleClausesForSave(form = {}) {
       item.scopeType === nextClause.scopeType
       && JSON.stringify(item.objectIds || []) === JSON.stringify(nextClause.objectIds)
       && JSON.stringify(item.groupNames || []) === JSON.stringify(nextClause.groupNames)
+      && JSON.stringify(item.targetCriteria) === JSON.stringify(nextClause.targetCriteria)
+      && JSON.stringify(item.targetAssignmentIds) === JSON.stringify(nextClause.targetAssignmentIds)
+      && JSON.stringify(item.natureIds) === JSON.stringify(nextClause.natureIds)
       && item.targetIdentityId === nextClause.targetIdentityId
       && item.requireAllComplete === nextClause.requireAllComplete
       && JSON.stringify(item.templateConfigs || []) === JSON.stringify(nextClause.templateConfigs)

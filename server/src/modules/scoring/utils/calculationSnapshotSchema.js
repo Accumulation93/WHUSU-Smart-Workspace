@@ -3,6 +3,7 @@
 const { buildCalculationPolicySignature } = require('./calculationSnapshotSignature');
 const natureRulePolicy = require('../../../core/services/natureRulePolicy');
 const scoreOptionsTool = require('./scoringScoreOptions');
+const participantScope = require('./participantScope');
 
 const CALCULATION_SNAPSHOT_VERSION = 2;
 const NATURE_CALCULATION_SNAPSHOT_VERSION = 3;
@@ -10,6 +11,7 @@ const LEGACY_CALCULATION_SNAPSHOT_VERSION = 1;
 const QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION = 5;
 const SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION = 6;
 const UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION = 7;
+const CRITERIA_CALCULATION_SNAPSHOT_VERSION = 8;
 
 function text(value) {
   return value === null || value === undefined ? '' : String(value).trim();
@@ -125,7 +127,11 @@ function canonicalizeCalculationSnapshot(source) {
   const snapshot = source || {};
   const rule = snapshot.rule || {};
   const clause = snapshot.clause || {};
-  const sourceVersion = Number(snapshot.version) || CALCULATION_SNAPSHOT_VERSION;
+  // 旧规则在读取时也可能带有换算后的条件，仅由实际匹配方式决定是否升级。
+  const useCriteria = rule.scorerSelection === 'criteria'
+    || clause.scopeType === 'criteria' || clause.scopeType === 'assignments';
+  const sourceVersion = useCriteria ? CRITERIA_CALCULATION_SNAPSHOT_VERSION
+    : Number(snapshot.version) || CALCULATION_SNAPSHOT_VERSION;
   const canonical = {
     version: CALCULATION_SNAPSHOT_VERSION,
     capturedAt: text(snapshot.capturedAt),
@@ -171,7 +177,17 @@ function canonicalizeCalculationSnapshot(source) {
       canonical.target.assignmentId = '';
     }
   }
-  if (sourceVersion === QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) {
+  if (sourceVersion === CRITERIA_CALCULATION_SNAPSHOT_VERSION) {
+    canonical.version = CRITERIA_CALCULATION_SNAPSHOT_VERSION;
+    canonical.rule.scorerCriteria = rule.scorerSelection === 'criteria'
+      ? participantScope.normalize(rule.scorerCriteria) : null;
+    canonical.rule.scorerAssignmentIds = rule.scorerSelection === 'assignments'
+      ? participantScope.ids(rule.scorerAssignmentIds) : [];
+    canonical.clause.targetCriteria = clause.scopeType === 'criteria'
+      ? participantScope.normalize(clause.targetCriteria, true) : null;
+    canonical.clause.targetAssignmentIds = clause.scopeType === 'assignments'
+      ? participantScope.ids(clause.targetAssignmentIds) : [];
+  } else if (sourceVersion === QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) {
     canonical.version = QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
   } else if (sourceVersion === SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION) {
     canonical.version = SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION;
@@ -228,7 +244,8 @@ function isCanonicalCalculationSnapshot(snapshot) {
       4,
       QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
       SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION,
-      UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
+      UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION,
+      CRITERIA_CALCULATION_SNAPSHOT_VERSION
     ].includes(Number(snapshot && snapshot.version))
       && sameCanonicalValue(snapshot, canonicalizeCalculationSnapshot(snapshot));
   } catch (_) {
@@ -242,7 +259,8 @@ function isSupportedCalculationSnapshotVersion(value) {
     || version === NATURE_CALCULATION_SNAPSHOT_VERSION
     || version === QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION
     || version === SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION
-    || version === UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION;
+    || version === UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
+    || version === CRITERIA_CALCULATION_SNAPSHOT_VERSION;
 }
 
 module.exports = {
@@ -252,6 +270,7 @@ module.exports = {
   QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
   SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION,
   UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION,
+  CRITERIA_CALCULATION_SNAPSHOT_VERSION,
   canonicalizeCalculationSnapshot,
   isCanonicalCalculationSnapshot,
   isSupportedCalculationSnapshotVersion,

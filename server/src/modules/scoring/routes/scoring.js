@@ -1,3 +1,4 @@
+const participantScope = require('../utils/participantScope');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/scoring');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const scoringExtension = require('../../../locales/zh-CN/scoringExtension');
@@ -118,6 +119,7 @@ function normalizeClause(clauseData, templateConfigs) {
     scopeType: safeString(clauseData.scope_type),
     objectIds: JSON.parse(typeof clauseData.object_ids === 'string' ? clauseData.object_ids : JSON.stringify(clauseData.object_ids || [])),
     groupNames: JSON.parse(typeof clauseData.group_names === 'string' ? clauseData.group_names : JSON.stringify(clauseData.group_names || [])),
+    ...participantScope.targetFields(clauseData),
     targetIdentityId: safeString(clauseData.target_identity_id),
     natureIds: natureCondition.normalize(clauseData.nature_ids),
     requireAllComplete: clauseData.require_all_complete === 1,
@@ -262,24 +264,7 @@ function buildTemplateConfigSignature(templateConfigs, templatesById) {
 function matchesClauseTarget(clause, scorer, target) {
   if (!clause || !scorer || !target) return false;
   if (targets.isObject(target)) return targets.matchesObjectClause(clause,target);
-  if (!natureCondition.matches(clause.natureIds, target)) return false;
-  if ((clause.scopeType === 'same_work_group_identity' || clause.scopeType === 'same_work_group_all') && !scorer.workGroupId) {
-    return false;
-  }
-  if (clause.scopeType === 'same_department_identity') {
-    return target.departmentId === scorer.departmentId && target.identityId === clause.targetIdentityId;
-  }
-  if (clause.scopeType === 'same_department_all') return target.departmentId === scorer.departmentId;
-  if (clause.scopeType === 'same_work_group_identity') {
-    return target.departmentId === scorer.departmentId
-      && target.workGroupId === scorer.workGroupId
-      && target.identityId === clause.targetIdentityId;
-  }
-  if (clause.scopeType === 'same_work_group_all') {
-    return target.departmentId === scorer.departmentId && target.workGroupId === scorer.workGroupId;
-  }
-  if (clause.scopeType === 'identity_only') return target.identityId === clause.targetIdentityId;
-  return clause.scopeType === 'all_people';
+  return participantScope.matchesTarget(clause, scorer, target);
 }
 
 function buildCalculationContextSnapshot(options) {
@@ -293,14 +278,16 @@ function buildCalculationContextSnapshot(options) {
   const policy = {
     rule: {
       id: safeString(options.rule.id),
+      ...(options.rule.scorer_selection === 'criteria' ? participantScope.scorerFields(options.rule) : {}),
       scorerSelection:options.rule.scorer_selection||'conditions',scorerAssignmentIds: typeof options.rule.scorer_assignment_ids === 'string' ? JSON.parse(options.rule.scorer_assignment_ids) : options.rule.scorer_assignment_ids||[],
       natureIds: natureCondition.normalize(options.rule.nature_ids),
-      scorerDepartmentId: safeString(options.rule.scorer_selection === 'assignments' ? options.rule.scorer_department_id : options.scorer.departmentId),
-      scorerIdentityCategoryId: safeString(options.rule.scorer_selection === 'assignments' ? options.rule.scorer_identity_id : options.scorer.identityId),
+      scorerDepartmentId: safeString(options.scorer.departmentId),
+      scorerIdentityCategoryId: safeString(options.scorer.identityId),
       allowSelfAssessment: Number(options.rule.allow_self_assessment) === 1
     },
     clause: {
       id: safeString(options.clause.id),
+      ...(['criteria','assignments'].includes(options.clause.scopeType) ? participantScope.targetFields(options.clause) : {}),
       natureIds: natureCondition.normalize(options.clause.natureIds),
       scopeType: safeString(options.clause.scopeType),
       objectIds:options.clause.objectIds || [], groupNames:options.clause.groupNames || [],
@@ -754,6 +741,9 @@ router.post('/getScoreFormData', authorizedParticipationRead('form', async (req,
       return respondScoringResponse(res, { status: 'target_not_allowed', message: localeCopy.copy_c3cf0a1624 });
     }
 
+    if (matchedClauseEntries.filter(item => item.clause.templateConfigs.length).length > 1) {
+      return respondScoringResponse(res, { status: 'scoring_rule_conflict', message: scoringExtension.participantScope.overlap });
+    }
     const configuredClauseEntry = matchedClauseEntries.find(item =>
       Array.isArray(item.clause.templateConfigs) && item.clause.templateConfigs.length
     );
@@ -1582,8 +1572,12 @@ router.post('/submitScoreRecord', async (req, res) => {
     ]);
 
     // Validate target is in scope — check only the target person, not all HR
-    const matchedClause = ruleFull.clauses.find(clause =>
+    const matchingClauses = ruleFull.clauses.filter(clause =>
       clause.templateConfigs.length > 0 && matchesClauseTarget(clause, scorer, targetPerson));
+    if (matchingClauses.length > 1) {
+      return respondScoringResponse(res, { status: 'scoring_rule_conflict', message: scoringExtension.participantScope.overlap });
+    }
+    const matchedClause = matchingClauses[0];
     if (!matchedClause) {
       return respondScoringResponse(res, { status: 'target_not_allowed', message: localeCopy.copy_89c48c7311 });
     }
@@ -1907,6 +1901,7 @@ router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').
         clauses: clauses.map(c => ({
           scopeType: safeString(c.scope_type),
           natureIds: natureCondition.normalize(c.nature_ids),
+          ...participantScope.targetFields(c),
           targetIdentityId: safeString(c.target_identity_id),
           templateConfigs: (configsByClause.get(c.id) || []).map(tc => ({
             templateId: tc.template_id, weight: Number(tc.weight), sortOrder: Number(tc.sort_order)
@@ -1926,7 +1921,8 @@ router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').
 
     const scorerMap = new Map();
     rulesData.forEach(rule => {
-      const scorers = (membersByRuleKey.get(rule.scorerKey) || []).filter(member => natureCondition.matches(rule.nature_ids, member));
+      const poolMembers = ['criteria','assignments'].includes(rule.scorer_selection) ? members : (membersByRuleKey.get(rule.scorerKey) || []);
+      const scorers = poolMembers.filter(member => participantScope.matchesScorer(rule, member));
       (rule.clauses || []).forEach(clause => {
         if (!clause.templateConfigs || !clause.templateConfigs.length) return;
         scorers.forEach(sc => {
@@ -1943,14 +1939,7 @@ router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').
           }
           const sr = scorerMap.get(sk);
           members.forEach(target => {
-            if (!natureCondition.matches(clause.natureIds, target)) return;
-            let match = false;
-            if (clause.scopeType === 'same_department_identity') match = target.departmentId === sc.departmentId && target.identityId === clause.targetIdentityId;
-            else if (clause.scopeType === 'same_department_all') match = target.departmentId === sc.departmentId;
-            else if (clause.scopeType === 'same_work_group_identity') match = target.departmentId === sc.departmentId && target.workGroupId === sc.workGroupId && target.identityId === clause.targetIdentityId;
-            else if (clause.scopeType === 'same_work_group_all') match = target.departmentId === sc.departmentId && target.workGroupId === sc.workGroupId;
-            else if (clause.scopeType === 'identity_only') match = target.identityId === clause.targetIdentityId;
-            else if (clause.scopeType === 'all_people') match = true;
+            const match = participantScope.matchesTarget(clause, sc, target);
             if (match && (rule.allowSelfAssessment || !participantService.isSameNaturalPerson(sc, target))) {
               sr.expectedTargets.set(target.id, target);
             }
@@ -2156,6 +2145,7 @@ router.post('/exportScorerTaskStatus', require('../services/authorizedResultRead
         clauses: clauses.map(c => ({
           scopeType: safeString(c.scope_type),
           natureIds: natureCondition.normalize(c.nature_ids),
+          ...participantScope.targetFields(c),
           targetIdentityId: safeString(c.target_identity_id),
           templateConfigs: (configsByClause.get(c.id) || []).map(tc => ({
             templateId: tc.template_id, weight: Number(tc.weight), sortOrder: Number(tc.sort_order)
@@ -2175,7 +2165,8 @@ router.post('/exportScorerTaskStatus', require('../services/authorizedResultRead
 
     const scorerMap = new Map();
     rulesData.forEach(rule => {
-      const scorers = (membersByRuleKey.get(rule.scorerKey) || []).filter(member => natureCondition.matches(rule.nature_ids, member));
+      const poolMembers = ['criteria','assignments'].includes(rule.scorer_selection) ? members : (membersByRuleKey.get(rule.scorerKey) || []);
+      const scorers = poolMembers.filter(member => participantScope.matchesScorer(rule, member));
       (rule.clauses || []).forEach(clause => {
         if (!clause.templateConfigs || !clause.templateConfigs.length) return;
         scorers.forEach(sc => {
@@ -2192,14 +2183,7 @@ router.post('/exportScorerTaskStatus', require('../services/authorizedResultRead
           }
           const sr = scorerMap.get(sk);
           members.forEach(target => {
-            if (!natureCondition.matches(clause.natureIds, target)) return;
-            let match = false;
-            if (clause.scopeType === 'same_department_identity') match = target.departmentId === sc.departmentId && target.identityId === clause.targetIdentityId;
-            else if (clause.scopeType === 'same_department_all') match = target.departmentId === sc.departmentId;
-            else if (clause.scopeType === 'same_work_group_identity') match = target.departmentId === sc.departmentId && target.workGroupId === sc.workGroupId && target.identityId === clause.targetIdentityId;
-            else if (clause.scopeType === 'same_work_group_all') match = target.departmentId === sc.departmentId && target.workGroupId === sc.workGroupId;
-            else if (clause.scopeType === 'identity_only') match = target.identityId === clause.targetIdentityId;
-            else if (clause.scopeType === 'all_people') match = true;
+            const match = participantScope.matchesTarget(clause, sc, target);
             if (match && (rule.allowSelfAssessment || !participantService.isSameNaturalPerson(sc, target))) {
               sr.expectedTargets.set(target.id, target);
             }

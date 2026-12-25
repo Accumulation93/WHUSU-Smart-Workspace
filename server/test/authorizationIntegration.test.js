@@ -62,6 +62,9 @@ async function run() {
     const scoringNatureMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261111102000_scoring_rule_natures.sql'), 'utf8');
     await admin.query(scoringNatureMigration);
     await admin.query(scoringNatureMigration);
+    const scopeMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261225204000_scoring_participant_conditions.sql'), 'utf8');
+    await admin.query(scopeMigration);
+    await admin.query(scopeMigration);
     const publicationNatureMigration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261111103000_publication_rule_natures.sql'), 'utf8');
     await admin.query(publicationNatureMigration);
     await admin.query(publicationNatureMigration);

@@ -72,15 +72,7 @@ async function remove(id) {
 
 module.exports = { getAll, getByActivity, getById, getByKey, query, create, update, remove };
 
-function matchesScorer(rule, scorer) {
-  if (rule.scorer_selection === 'assignments') {
-    const ids = typeof rule.scorer_assignment_ids === 'string' ? JSON.parse(rule.scorer_assignment_ids) : rule.scorer_assignment_ids || [];
-    return ids.includes(scorer.assignment_id || scorer.assignmentId || scorer.id);
-  }
-  return String(rule.scorer_department_id) === String(scorer.department_id || scorer.departmentId)
-    && String(rule.scorer_identity_id) === String(scorer.identity_id || scorer.identityId || scorer.identityCategoryId)
-    && require('../utils/natureCondition').matches(rule.nature_ids,scorer);
-}
+const { matchesScorer } = require('../utils/participantScope');
 async function getForScorer(activityId,scorer) {
   const matches = (await getByActivity(activityId)).filter(row => row.is_active && matchesScorer(row,scorer));
   if (matches.length>1) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});

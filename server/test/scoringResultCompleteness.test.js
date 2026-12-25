@@ -440,6 +440,56 @@ Module._load = originalLoad;
   assert.equal(computed.finalScoreMap.get('target-shared').finalScore, 10,
     '两条规则分别给出 0.5 权重时应各贡献 5 分，不能合并后只贡献 5 分');
 
+  const any = { departmentIds: null, identityIds: null, workGroupIds: null, natureIds: null };
+  const sameGroup = { ...any, workGroupIds: 'same', natureIds: 'same' };
+  const criteriaSnapshot = canonicalizeCalculationSnapshot({
+    ...onlyFirst,
+    rule: { ...onlyFirst.rule, scorerSelection: 'criteria', scorerCriteria: any },
+    clause: { ...onlyFirst.clause, scopeType: 'criteria', targetCriteria: sameGroup }
+  });
+  assert.equal(criteriaSnapshot.version, 8);
+  assert(scoreCalc.validateCalculationSnapshot(record('ok', criteriaSnapshot), 'activity-1').ok);
+  const badGroup = structuredClone(criteriaSnapshot);
+  badGroup.target.context.workGroupId = 'group-2';
+  assert.equal(scoreCalc.validateCalculationSnapshot(record('bad', badGroup), 'activity-1').reason,
+    'snapshot_target_scope_mismatch');
+  const assigned = canonicalizeCalculationSnapshot({
+    ...criteriaSnapshot,
+    clause: { ...criteriaSnapshot.clause, scopeType: 'assignments', targetAssignmentIds: ['wrong-role'] }
+  });
+  assert.equal(scoreCalc.validateCalculationSnapshot(record('bad', assigned), 'activity-1').reason,
+    'snapshot_target_scope_mismatch');
+  const otherScorer = canonicalizeCalculationSnapshot({
+    ...criteriaSnapshot,
+    rule: { ...criteriaSnapshot.rule, scorerCriteria: { ...any, natureIds: ['liaison'] } }
+  });
+  assert.equal(scoreCalc.validateCalculationSnapshot(record('bad', otherScorer), 'activity-1').reason,
+    'snapshot_scorer_scope_mismatch');
+
+  // 即使只有历史岗位，其他组的问卷也不得造成当前对象缺项。
+  const row = { ...planRows[0], scorer_selection: 'criteria', scorer_criteria: any, scope_type: 'criteria',
+    target_criteria: sameGroup, template_id: 'template-1', weight: 0.7 };
+  const extra = { ...row, clause_id: 'clause-2', template_id: 'template-2', weight: 0.3 };
+  planRows = [
+    row,
+    { ...extra, target_criteria: { ...any, workGroupIds: ['group-2'] } },
+    { ...extra, template_id: 'template-3', scorer_criteria: { ...any, departmentIds: ['department-2'] } },
+    { ...extra, template_id: 'template-4', scope_type: 'assignments', target_assignment_ids: ['other'] }
+  ];
+  records = [record('scope-1', criteriaSnapshot)];
+  answers = [{ record_id: 'scope-1', question_index: 1, score: 10, is_unknown: 0 }];
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.finalScoreMap.get('target-incomplete').finalScore, 7);
+  assert.equal(computed.finalScoreMap.get('target-incomplete').expectedComponentCount, 1);
+  planRows[1].target_criteria.workGroupIds = ['group-1'];
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.finalScoreMap.get('target-incomplete').missingComponentCount, 1);
+  assert.equal(computed.finalScoreMap.get('target-incomplete').finalScore, null);
+  planRows[1].target_criteria.workGroupIds = ['group-2'];
+  planRows[3].target_assignment_ids = ['target-incomplete'];
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.finalScoreMap.get('target-incomplete').missingComponentCount, 1);
+
   const scoped = scoreCalc.buildUnknownRatioSummaryForTargets(
     [
       { targetId: 'target-a', templateId: 'tpl', templateName: '模板', unknownRatioRules: [], unknownScorerCategoryKey: 'd::i', unknownScorerDepartment: '部门', unknownScorerIdentity: '身份', unknownCount: 2, unknownEligibleCount: 4, recordCount: 2 },

@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
 const mysql = require('mysql2/promise');
+const participantScope = require('../src/modules/scoring/utils/participantScope');
 if (!process.env.DEPLOY_TEST_DB_HOST) throw new Error('必须显式配置隔离数据库');
 const configuration = {
   host: process.env.DEPLOY_TEST_DB_HOST,
@@ -14,6 +15,48 @@ const configuration = {
   password: process.env.DEPLOY_TEST_DB_PASSWORD || '',
   multipleStatements: true
 };
+
+async function verifyParticipantMigration(connection) {
+  const migrate = fs.readFileSync(path.join(__dirname, '../db/deploy/20261225204000_scoring_participant_conditions.sql'), 'utf8');
+  await connection.query("INSERT INTO score_activities(id,name,org_id) VALUES ('legacy','legacy','org')");
+  await connection.query(`INSERT INTO rate_target_rules
+    (id,activity_id,scorer_department_id,scorer_identity_id,scorer_selection,scorer_assignment_ids,nature_ids,org_id)
+    VALUES ('conditions','legacy','department','identity','conditions',NULL,JSON_ARRAY('staff'),'org'),
+           ('assignments','legacy','department','identity','assignments',JSON_ARRAY('assignment-scorer'),NULL,'org')`);
+  const types = ['same_department_all', 'same_department_identity', 'same_work_group_all',
+    'same_work_group_identity', 'all_people', 'identity_only', 'specific_objects', 'object_groups', 'all_objects'];
+  for (const type of types) {
+    await connection.query(`INSERT INTO rate_rule_clauses
+      (id,rule_id,scope_type,target_identity_id,nature_ids,object_ids,group_names,org_id)
+      VALUES (?,'conditions',?,?,?,?,?,'org')`, [
+      type, type, type.includes('identity') ? 'identity' : null,
+      type.endsWith('_identity') ? '["staff"]' : null,
+      type === 'specific_objects' ? '["object"]' : null, type === 'object_groups' ? '["group"]' : null
+    ]);
+  }
+  const read = async () => ({
+    rules: (await connection.query('SELECT * FROM rate_target_rules ORDER BY id'))[0],
+    clauses: (await connection.query('SELECT * FROM rate_rule_clauses ORDER BY id'))[0]
+  });
+  const before = await read();
+  await connection.query(migrate);
+  const after = await read();
+  assert.equal(after.rules.length, 3);
+  assert.equal(after.clauses.length, types.length);
+  for (const [index, row] of after.rules.entries()) {
+    const { scorer_criteria, ...existing } = row;
+    assert.deepEqual(existing, before.rules[index]);
+    assert.deepEqual(scorer_criteria, participantScope.scorerFields(existing).scorerCriteria ?? null);
+  }
+  for (const [index, row] of after.clauses.entries()) {
+    const { target_criteria, target_assignment_ids, ...existing } = row;
+    assert.deepEqual(existing, before.clauses[index]);
+    assert.deepEqual(target_criteria, participantScope.targetFields(existing).targetCriteria ?? null);
+    assert.equal(target_assignment_ids, null);
+  }
+  await connection.query(migrate);
+  assert.deepEqual(await read(), after);
+}
 
 async function main() {
   const database = 'score_snapshot_test_' + process.pid + '_' + Date.now();
@@ -32,6 +75,7 @@ async function main() {
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261111100000_identity_nature_links.sql'), 'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261111102000_scoring_rule_natures.sql'), 'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261202220000_scoring_activity_objects.sql'), 'utf8'));
+    await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261202221000_scoring_object_rules.sql'), 'utf8'));
     await root.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261202222000_scoring_object_publications.sql'), 'utf8'));
     Object.assign(process.env, { DB_HOST: configuration.host, DB_PORT: String(configuration.port), DB_NAME: database, DB_USER: username, DB_PASSWORD: password,
       AUTH_IDENTITY_SECRET: crypto.randomBytes(32).toString('hex') });
@@ -63,7 +107,7 @@ async function main() {
     const snapshotBuilders = vm.runInNewContext(
       source.slice(source.indexOf('function snapshotQuestion('), source.indexOf('function historicalParticipant('))
         + '\n({ buildTemplateConfigSignature, buildCalculationContextSnapshot })',
-      { safeString: helpers.safeString, toNumber: helpers.toNumber, crypto, participantService: participants, targets,
+      { safeString: helpers.safeString, toNumber: helpers.toNumber, crypto, participantService: participants, targets, participantScope,
         natureCondition: require('../src/modules/scoring/utils/natureCondition'),
         scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
         SCORE_OPTIONS_CALCULATION_SNAPSHOT_VERSION: 6,
@@ -80,14 +124,15 @@ async function main() {
     await root.query("INSERT INTO score_question_templates(id,name,org_id) VALUES ('template','测试模板','org')");
     await root.query("INSERT INTO score_questions(id,template_id,question) VALUES ('question','template','测试题目')");
     const templateSignature = snapshotBuilders.buildTemplateConfigSignature(clause.templateConfigs, templates);
-    const calculation = snapshotBuilders.buildCalculationContextSnapshot({
+    const snapshotOptions = {
       activityId: 'activity', granularity: 'assignment', capturedAt: '2026-10-30 00:00:00',
       rule: { id: 'rule', allow_self_assessment: 0 }, clause, templatesById: templates,
       templateConfigSignature: templateSignature, requiredTargetRecords: [target],
       scorer: { departmentId: 'department', identityId: 'identity' }, scorerRecord: scorer, targetRecord: target,
       scorerSubjectKey: 'assignment:assignment-scorer', targetSubjectKey: 'assignment:assignment-target', contextId: 'context-scorer',
       unknownRatioPolicies: []
-    });
+    };
+    const calculation = snapshotBuilders.buildCalculationContextSnapshot(snapshotOptions);
     const start = source.indexOf('await withTransaction(async (conn) => {', source.indexOf("router.post('/submitScoreRecord'"));
     const end = source.indexOf('\n    if (concurrentSubmissionResponse)', start);
     const transaction = source.slice(start, end);
@@ -160,6 +205,42 @@ async function main() {
     assert.equal(before.record.calculation_context_snapshot.version, 7);
     assert.match(before.record.calculation_context_snapshot.calculationPolicySignature, /^v7:/);
     assert.deepEqual(before.record.calculation_context_snapshot.templates[0].questions[0].scoreOptions, [0, 2, 3, 5, 8]);
+    await verifyParticipantMigration(root);
+    assert.deepEqual(await read(), before, '迁移不得改变原评分、答案和 v7 依据');
+    const scorerCriteria = { departmentIds: null, identityIds: null, workGroupIds: null, natureIds: ['staff'] };
+    const targetCriteria = { departmentIds: 'same', identityIds: ['identity'], workGroupIds: null, natureIds: 'same' };
+    await root.query("INSERT INTO score_activities(id,name,org_id) VALUES ('scope','scope','org')");
+    await root.query(`INSERT INTO rate_target_rules(id,activity_id,scorer_selection,scorer_criteria,org_id)
+      VALUES ('scope-rule','scope','criteria',?,'org')`, [JSON.stringify(scorerCriteria)]);
+    await root.query(`INSERT INTO rate_rule_clauses(id,rule_id,scope_type,target_criteria,org_id)
+      VALUES ('scope-clause','scope-rule','criteria',?,'org')`, [JSON.stringify(targetCriteria)]);
+    await root.query(`INSERT INTO clause_template_configs(id,clause_id,template_id,org_id)
+      VALUES ('scope-template','scope-clause','template','org')`);
+    const scopeRule = (await root.query("SELECT * FROM rate_target_rules WHERE id='scope-rule'"))[0][0];
+    const readScopes = async rule => ({
+      clauses: await orgStorage.run('org', () => require('../src/modules/scoring/models/rateRuleClause').getByRuleId(rule.id))
+    });
+    const ruleFull = await readScopes(scopeRule);
+    const scopedCalculation = snapshotBuilders.buildCalculationContextSnapshot({
+      ...snapshotOptions, activityId: 'scope', rule: scopeRule,
+      clause: { ...clause, id: 'scope-clause', scopeType: 'criteria', targetCriteria: ruleFull.clauses[0].target_criteria }
+    });
+    const scoped = await execute({
+      ...base, activity: { id: 'scope' }, activityId: 'scope', rule: scopeRule, ruleFull, loadRuleFull: readScopes,
+      activityUnknownRatioPolicyModel: { async getByActivity(orgId, activityId, options) {
+        assert.equal(orgId, 'org');
+        assert.equal(activityId, 'scope');
+        assert(options.connection);
+        return null;
+      } },
+      calculationContextSnapshot: scopedCalculation
+    });
+    const [scopedRows] = await root.query('SELECT * FROM score_records WHERE id=?', [scoped.resultRecordId]);
+    const evidence = scopedRows[0].calculation_context_snapshot;
+    assert.equal(evidence.version, 8);
+    assert.deepEqual(evidence.rule.scorerCriteria, scorerCriteria);
+    assert.deepEqual(evidence.clause.targetCriteria, targetCriteria);
+    assert.equal(require('../src/modules/scoring/utils/scoreCalc').validateCalculationSnapshot(scopedRows[0], 'scope').ok, true);
     await root.query("UPDATE departments SET name='改名后的部门' WHERE id='department'");
     const second = await execute({ ...base, normalizedAnswers: [{ questionIndex: 1, score: 2 }],
       calculationContextSnapshot: { version: 2, scorer: { context: { assignmentLabel: '新的岗位依据' } } } });
@@ -184,7 +265,7 @@ async function main() {
     assert.equal(saved.designated_by_context_snapshot.organizationName, '测试组织');
     assert.equal(saved.designated_by_context_snapshot.adminGrantId, 'grant');
     assert.deepEqual(saved.target_context_snapshot, targetSnapshot);
-    console.log('真实隔离 MySQL：评分首次写入回读与 v7 离散选项及规则政策快照、首次提交竞态不覆盖、管理身份指定保存回读共3组通过（非HTTP）');
+    console.log('隔离 MySQL 已验证 v7 与 v8 评分读写、旧规则重复迁移、首次提交竞态与管理身份指定（非 HTTP）');
   } finally {
     if (pool) await pool.end();
     await root.query('DROP DATABASE IF EXISTS ??', [database]);

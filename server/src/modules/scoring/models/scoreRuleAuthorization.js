@@ -84,6 +84,8 @@ async function configurationCandidates(organizationId, reference, activityId) {
     }
     const [departments] = await connection.query('SELECT id,name FROM departments WHERE org_id=? ORDER BY name,id', [organizationId]);
     const [identities] = await connection.query('SELECT id,name FROM identities WHERE org_id=? ORDER BY name,id', [organizationId]);
+    const [workGroups] = await connection.query(
+      'SELECT id,name,department_id AS departmentId FROM work_groups WHERE org_id=? ORDER BY name,id', [organizationId]);
     const [templates] = await connection.query('SELECT id,name FROM score_question_templates WHERE org_id=? ORDER BY name,id', [organizationId]);
     const [assignmentNatures] = await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=? ORDER BY name,id', [organizationId]);
     const participants = require('../services/participants');
@@ -100,7 +102,7 @@ async function configurationCandidates(organizationId, reference, activityId) {
       if (!activities.length) throw authorizationError('authorization_forbidden');
       if (activities[0].target_kind === 'object') objects = await require('./scoringTargets').listTargets(organizationId, activities[0], connection);
     }
-    return { departments, identities: await identityNature.decorate(connection, organizationId, identities), templates, assignmentNatures, assignments, objects };
+    return { departments, workGroups, identities: await identityNature.decorate(connection, organizationId, identities), templates, assignmentNatures, assignments, objects };
   });
 }
 

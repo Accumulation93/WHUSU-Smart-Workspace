@@ -49,6 +49,17 @@ function projectTemplate(item, signatureVersion) {
   return projected;
 }
 
+function projectCriteria(criteria) {
+  if (!criteria) return null;
+  // MySQL JSON 的字段顺序可能变化，摘要中的四个维度始终按固定顺序投影。
+  return {
+    departmentIds: criteria.departmentIds,
+    workGroupIds: criteria.workGroupIds,
+    identityIds: criteria.identityIds,
+    natureIds: criteria.natureIds
+  };
+}
+
 function projectCalculationPolicy(source, signatureVersion) {
   const snapshot = source || {};
   const rule = snapshot.rule || {};
@@ -89,6 +100,11 @@ function projectCalculationPolicy(source, signatureVersion) {
       maxPercent: policy.maxPercent
     }));
   }
+  if (Number(signatureVersion || snapshot.version) >= 8) {
+    projected.rule.scorerCriteria = projectCriteria(rule.scorerCriteria);
+    projected.clause.targetCriteria = projectCriteria(clause.targetCriteria);
+    projected.clause.targetAssignmentIds = clause.targetAssignmentIds;
+  }
   return projected;
 }
 
@@ -99,7 +115,7 @@ function calculationPolicyDigest(source, signatureVersion) {
 }
 
 function buildCalculationPolicySignature(source, signatureVersion = 2) {
-  const version = [1, 3, 4, 5, 6, 7].includes(Number(signatureVersion))
+  const version = [1, 3, 4, 5, 6, 7, 8].includes(Number(signatureVersion))
     ? Number(signatureVersion)
     : 2;
   return 'v' + version + ':' + calculationPolicyDigest(source, version);
@@ -107,7 +123,7 @@ function buildCalculationPolicySignature(source, signatureVersion = 2) {
 
 function validateCalculationPolicySignature(source, signature) {
   const value = String(signature || '').trim();
-  const match = /^v(1|2|3|4|5|6|7):([0-9a-f]{64})$/.exec(value);
+  const match = /^v(1|2|3|4|5|6|7|8):([0-9a-f]{64})$/.exec(value);
   return Boolean(match && match[2] === calculationPolicyDigest(source, Number(match[1])));
 }
 

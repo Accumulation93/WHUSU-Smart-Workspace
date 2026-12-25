@@ -1,3 +1,5 @@
+const participantScope = require('../utils/participantScope');
+const scopeModel = require('../models/participantScope');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/rules');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const mixedTemplates = require('../models/mixedTemplates');
@@ -39,7 +41,7 @@ const RULE_SCOPE_LABEL_MAP = {
   all_people: scoringCopy.scopeAllPeople
 };
 
-const VALID_SCOPES = ['same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'identity_only', 'all_people'];
+const VALID_SCOPES = ['criteria', 'assignments', 'same_department_identity', 'same_department_all', 'same_work_group_identity', 'same_work_group_all', 'identity_only', 'all_people'];
 const IDENTITY_REQUIRED_SCOPES = ['same_department_identity', 'same_work_group_identity', 'identity_only'];
 const VALID_CALCULATION_METHODS = ['weighted_average', 'trim_extremes'];
 const MAX_BATCH_RULES = 200;
@@ -57,11 +59,12 @@ function rejectRateRule(status, message) {
 }
 
 function respondRateRuleError(res, error, fallbackMessage = scoringCopy.ruleOperationFailed) {
+  if (error.code === 'invalid_scope') return res.json({ status: 'invalid_params', message: scoringExtension.participantScope.incomplete });
   if (error.objectiveReason) return res.json({ status: 'invalid_params', message: objectiveCopy[error.objectiveReason] || scoringCopy.scoringRuleConfigInvalid });
-  if (error.code === 'scoring_rule_conflict') return res.json({status:error.code});
-  if (error.code && error.code.startsWith('identity_')) return res.json({ status: error.code });
+  if (error.code === 'scoring_rule_conflict') return res.json({status:error.code, message:scoringExtension.errors.conflict});
+  if (error.code && error.code.startsWith('identity_')) return res.json({ status: error.code, message: scoringExtension.participantScope.unavailable });
   if (error.code === 'authorization_forbidden') {
-    return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
+    return res.json({ status: 'forbidden', message: scoringExtension.participantScope.forbidden });
   }
   return res.json({
     status: error instanceof RateRuleRequestError ? error.status : 'error',
@@ -145,6 +148,7 @@ function parseJsonList(value) {
 function rateClausePolicyKey(clause) {
   return [
     safeString(clause.scopeType || clause.scope_type),
+    JSON.stringify(participantScope.targetFields(clause)),
     safeString(clause.targetIdentityId || clause.target_identity_id),
     JSON.stringify(natureRulePolicy.normalize(clause.natureIds != null ? clause.natureIds : clause.nature_ids)),
     JSON.stringify(parseJsonList(clause.objectIds != null ? clause.objectIds : clause.object_ids)),
@@ -172,14 +176,20 @@ async function normalizeRateRuleInput(connection, orgId, body) {
   let scorerDepartmentId = safeString(source.scorerDepartmentId);
   let scorerIdentityId = safeString(source.scorerIdentityId);
   const scorerSelection = source.scorerSelection || 'conditions';
-  if (!['conditions','assignments'].includes(scorerSelection)) rejectRateRule('invalid_params',scoringCopy.scoringRuleConfigInvalid);
+  if (!['conditions','assignments','criteria'].includes(scorerSelection)) rejectRateRule('invalid_params',scoringCopy.scoringRuleConfigInvalid);
+  const scorerCriteria = scorerSelection === 'criteria' ? participantScope.normalize(source.scorerCriteria) : null;
+  if (scorerCriteria) {
+    scorerDepartmentId = null;
+    scorerIdentityId = null;
+  }
   let scorerAssignmentIds = [];
   if (scorerSelection === 'assignments') {
-    if (!Array.isArray(source.scorerAssignmentIds) || !source.scorerAssignmentIds.length) rejectRateRule('invalid_params',scoringCopy.scoringRuleConfigInvalid);
+    if (!Array.isArray(source.scorerAssignmentIds) || !source.scorerAssignmentIds.length) rejectRateRule('invalid_params',scoringExtension.scorersRequired);
     scorerAssignmentIds = [...new Set(source.scorerAssignmentIds)];
     const candidates = await participantService.listParticipants(orgId,'assignment',connection);
-    const selected = scorerAssignmentIds.map(id => candidates.find(row => row.assignment_id === id));
-    if (selected.some(row => !row)) rejectRateRule('invalid_params',scoringCopy.scoringRuleConfigInvalid);
+    const byAssignment = new Map(candidates.map(row => [row.assignment_id, row]));
+    const selected = scorerAssignmentIds.map(id => byAssignment.get(id));
+    if (selected.some(row => !row)) rejectRateRule('invalid_params',scoringExtension.errors.invalidScorers);
     scorerDepartmentId = selected[0].department_id; scorerIdentityId = selected[0].identity_id;
   }
   const allowSelfAssessment = !Object.prototype.hasOwnProperty.call(source, 'allowSelfAssessment')
@@ -189,7 +199,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
   const clauses = Array.isArray(source.clauses) ? source.clauses : [];
   const mode = safeString(source.mode) === 'replace' ? 'replace' : 'strict';
 
-  if (!activityId || !scorerDepartmentId || !scorerIdentityId) {
+  if (!activityId || (!scorerCriteria && (!scorerDepartmentId || !scorerIdentityId))) {
     rejectRateRule('invalid_params', localeCopy.copy_aee0e7df2d);
   }
   if (!clauses.length) {
@@ -202,13 +212,13 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     [activityId, orgId],
     localeCopy.copy_4f0d449737
   );
-  const scorerDepartment = await loadRateRuleReference(
+  const scorerDepartment = scorerCriteria ? {} : await loadRateRuleReference(
     connection,
     'SELECT id, name FROM departments WHERE id = ? AND org_id = ? FOR UPDATE',
     [scorerDepartmentId, orgId],
     localeCopy.copy_c66dd9a783
   );
-  const scorerIdentity = await loadRateRuleReference(
+  const scorerIdentity = scorerCriteria ? {} : await loadRateRuleReference(
     connection,
     'SELECT id, name FROM identities WHERE id = ? AND org_id = ? FOR UPDATE',
     [scorerIdentityId, orgId],
@@ -231,8 +241,9 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     );
     if (Number(existingRule.score_count || 0) > 0
       && (safeString(existingRule.activity_id) !== activityId
-        || safeString(existingRule.scorer_department_id) !== scorerDepartmentId
-        || safeString(existingRule.scorer_identity_id) !== scorerIdentityId)) {
+        || (scorerSelection === 'conditions' && existingRule.scorer_selection !== 'criteria'
+          && (safeString(existingRule.scorer_department_id) !== scorerDepartmentId
+            || safeString(existingRule.scorer_identity_id) !== scorerIdentityId)))) {
       rejectRateRule('rule_identity_locked', scoringCopy.scoringRuleIdentityLocked);
     }
     const [previousClauses] = await connection.query(
@@ -250,7 +261,9 @@ async function normalizeRateRuleInput(connection, orgId, body) {
   }
 
   if (existingRule?.scorer_selection === 'assignments' && !Object.hasOwn(source,'scorerSelection')) rejectRateRule('invalid_params',scoringCopy.scoringRuleConfigInvalid);
-  const scorerKey = scorerSelection === 'assignments' ? (existingRule?.scorer_selection === 'assignments' ? existingRule.scorer_key : 'assignments:' + generateId()) : scorerDepartmentId + '::' + scorerIdentityId;
+  const scorerKey = scorerCriteria
+    ? 'criteria:' + require('crypto').createHash('sha256').update(JSON.stringify(scorerCriteria)).digest('hex')
+    : scorerSelection === 'assignments' ? (existingRule?.scorer_selection === 'assignments' ? existingRule.scorer_key : 'assignments:' + generateId()) : scorerDepartmentId + '::' + scorerIdentityId;
   const objectRows = activity.target_kind === 'object' ? await require('../models/activityExtension').objects(connection,orgId,activityId) : [];
   const normalizedClauses = [];
   const targetIdentityIds = [];
@@ -343,7 +356,9 @@ async function normalizeRateRuleInput(connection, orgId, body) {
       );
     normalizedClauses.push({
       objectIds, groupNames,
-      natureIds: natureRulePolicy.normalize(clause.natureIds),
+      ...(scopeType === 'criteria' ? { targetCriteria: participantScope.normalize(clause.targetCriteria, true) } : {}),
+      ...(scopeType === 'assignments' ? { targetAssignmentIds: participantScope.ids(clause.targetAssignmentIds) } : {}),
+      natureIds: ['criteria','assignments'].includes(scopeType) ? null : natureRulePolicy.normalize(clause.natureIds),
       scopeType,
       targetIdentityId,
       requireAllComplete: clause.requireAllComplete === true,
@@ -354,8 +369,8 @@ async function normalizeRateRuleInput(connection, orgId, body) {
 
   await dictionaryUsage.assertDictionaryReferences({
     organizationId: orgId,
-    departmentIds: [scorerDepartmentId],
-    identityCategoryIds: [scorerIdentityId].concat(targetIdentityIds),
+    departmentIds: scorerDepartmentId ? [scorerDepartmentId] : [],
+    identityCategoryIds: [scorerIdentityId].concat(targetIdentityIds).filter(Boolean),
     workGroupIds: [],
     connection
   });
@@ -368,11 +383,14 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     [activityId, scorerKey, orgId, id, id]
   );
   if (duplicateRows[0] && (id || mode !== 'replace')) {
-    rejectRateRule('duplicate_category', localeCopy.copy_b92191d8ca);
+    rejectRateRule('duplicate_category', scoringExtension.participantScope.duplicate);
   }
 
   const natureIds = await ruleNatures.prepare(connection, orgId,
-    { id, activityId, scorerDepartmentId, scorerIdentityId, natureIds: source.natureIds }, normalizedClauses);
+    { id, activityId, scorerDepartmentId, scorerIdentityId, natureIds: source.natureIds, scorerSelection, scorerKey,
+      explicit: source.scopeVersion === 2 }, normalizedClauses);
+  const scorerLabel = await scopeModel.validate(connection, orgId, { scorerSelection, scorerCriteria, scorerAssignmentIds, scorerDepartmentId,
+    scorerIdentityId, natureIds, clauses: normalizedClauses, targetKind: activity.target_kind }, rejectRateRule);
   const dedupedClauses = [];
   const clauseBaseKey = (clause) => [
     clause.scopeType,
@@ -385,6 +403,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     return left.some((id) => right.includes(id));
   };
   const personClausesOverlap = (left, right) => {
+    if ([left.scopeType, right.scopeType].some(type => type === 'criteria' || type === 'assignments')) return false;
     if (!natureSetsOverlap(left.natureIds, right.natureIds)) return false;
     const leftIdentityId = safeString(left.targetIdentityId);
     const rightIdentityId = safeString(right.targetIdentityId);
@@ -428,7 +447,7 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     }
   }
   if (activity.target_kind === 'object' && objectRows.some(target => dedupedClauses.filter(clause => require('../models/scoringTargets').matchesObjectClause(clause, target)).length > 1)) {
-    throw Object.assign(new Error('scoring_rule_conflict'), { code: 'scoring_rule_conflict' });
+    rejectRateRule('scoring_rule_conflict', scoringExtension.participantScope.objectOverlap);
   }
   const hasScorerTotalInput = Object.hasOwn(source, 'scorerUnknownRatioPolicy')
     || Object.hasOwn(source, 'scorerUnknownRatioMaxPercent');
@@ -456,10 +475,10 @@ async function normalizeRateRuleInput(connection, orgId, body) {
     activityId,
     activityName: safeString(activity.name),
     scorerDepartmentId,
-    scorerDepartmentName: safeString(scorerDepartment.name),
+    scorerLabel, scorerDepartmentName: safeString(scorerDepartment.name),
     scorerIdentityId,
     scorerIdentityName: safeString(scorerIdentity.name),
-    scorerKey,scorerSelection,scorerAssignmentIds,
+    scorerKey,scorerSelection,scorerAssignmentIds,scorerCriteria,scopeVersion:source.scopeVersion,
     allowSelfAssessment,
     clauses: dedupedClauses, missingMode,
     scorerUnknownRatioPolicy,
@@ -483,10 +502,14 @@ async function clearRateRuleClauses(connection, orgId, ruleId) {
 
 async function saveRateRuleWithConnection(connection, orgId, input) {
   const participants = await participantService.listParticipants(orgId,'assignment',connection);
-  const proposed = {scorer_selection:input.scorerSelection,scorer_assignment_ids:input.scorerAssignmentIds,scorer_department_id:input.scorerDepartmentId,scorer_identity_id:input.scorerIdentityId,nature_ids:input.natureIds};
+  const proposed = {scorer_criteria:input.scorerCriteria,scorer_selection:input.scorerSelection,scorer_assignment_ids:input.scorerAssignmentIds,scorer_department_id:input.scorerDepartmentId,scorer_identity_id:input.scorerIdentityId,nature_ids:input.natureIds};
   const [otherRules] = await connection.query('SELECT * FROM rate_target_rules WHERE org_id=? AND activity_id=? AND is_active=1 AND id<>? FOR UPDATE',[orgId,input.activityId,input.id||'']);
   const matches = require('../models/rateRule').matchesScorer;
-  if (otherRules.some(rule => !(input.mode==='replace' && !input.id && rule.scorer_key===input.scorerKey) && participants.some(person => matches(proposed,person) && matches(rule,person)))) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
+  const selected = participants.filter(person => matches(proposed, person));
+  if (otherRules.some(rule => !(input.mode === 'replace' && !input.id && rule.scorer_key === input.scorerKey)
+    && selected.some(person => matches(rule, person)))) {
+    rejectRateRule('scoring_rule_conflict', scoringExtension.participantScope.scorerOverlap);
+  }
   const nowUtc = nowMysqlUtc();
   let ruleId = input.id;
   if (input.id) {
@@ -507,7 +530,7 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
     );
     if (existingRows[0]) {
       if (input.mode !== 'replace') {
-        rejectRateRule('duplicate_category', localeCopy.copy_b92191d8ca);
+        rejectRateRule('duplicate_category', scoringExtension.participantScope.duplicate);
       }
       ruleId = existingRows[0].id;
       await connection.query(
@@ -524,18 +547,14 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
     }
   }
 
-  await connection.query('UPDATE rate_target_rules SET scorer_selection=?,scorer_assignment_ids=? WHERE id=? AND org_id=?',[input.scorerSelection,JSON.stringify(input.scorerAssignmentIds),ruleId,orgId]);
+  await scopeModel.saveRule(connection, orgId, ruleId, input);
   await ruleNatures.persist(connection, orgId, ruleId, input.natureIds);
   const policiesToSave = [];
   const savedClauseIds = [];
   for (const clause of input.clauses) {
     const clauseId = generateId();
     savedClauseIds.push(clauseId);
-    await connection.query(
-      'INSERT INTO rate_rule_clauses (id, rule_id, scope_type, target_identity_id, require_all_complete, org_id, nature_ids, object_ids, group_names) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [clauseId, ruleId, clause.scopeType, clause.targetIdentityId || null, clause.requireAllComplete ? 1 : 0, orgId,
-        clause.natureIds === null ? null : JSON.stringify(clause.natureIds),JSON.stringify(clause.objectIds||[]),JSON.stringify(clause.groupNames||[])]
-    );
+    await scopeModel.saveClause(connection, orgId, clauseId, ruleId, clause);
     for (let index = 0; index < clause.templateConfigs.length; index++) {
       const config = clause.templateConfigs[index];
       if (config.mode === 'objective') continue;
@@ -558,6 +577,7 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
     id: ruleId,
     rule: {
       id: ruleId,
+      ...participantScope.scorerFields(input),
       scorerSelection:input.scorerSelection,scorerAssignmentIds:input.scorerAssignmentIds,
       natureIds: input.natureIds,
       activityId: input.activityId,
@@ -569,7 +589,7 @@ async function saveRateRuleWithConnection(connection, orgId, input) {
       allowSelfAssessment: input.allowSelfAssessment,
       scorerUnknownRatioPolicy: input.scorerUnknownRatioPolicy,
       clauses: input.clauses.map((clause, index) => ({
-        ...clause,
+        ...clause, ...participantScope.targetFields(clause),
         id: savedClauseIds[index],
         targetIdentity: ''
       }))
@@ -616,10 +636,12 @@ function normalizeClause(clause, lookups) {
   const targetIdentityId = safeString(clause.targetIdentityId);
   const templateConfigs = Array.isArray(clause.templateConfigs) ? clause.templateConfigs : [];
   return {
+    ...participantScope.targetFields(clause),
     objectIds:clause.objectIds||[],groupNames:clause.groupNames||[],
     natureIds: natureRulePolicy.normalize(clause.natureIds),
     scopeType,
-    scopeLabel: RULE_SCOPE_LABEL_MAP[scopeType] || scopeType,
+    scopeLabel: scopeType === 'assignments' ? scoringExtension.participantScope.assignmentCount(clause.targetAssignmentIds.length)
+      : scopeType === 'criteria' ? scoringExtension.participantScope.conditions : RULE_SCOPE_LABEL_MAP[scopeType] || scopeType,
     targetIdentityId,
     targetIdentity: targetIdentityId ? safeString(lookups.identitiesById.get(targetIdentityId)) : '',
     requireAllComplete: clause.requireAllComplete === true,
@@ -714,6 +736,7 @@ router.post('/listRateRules', async (req, res) => {
         return {
           objectIds: typeof c.object_ids === 'string' ? JSON.parse(c.object_ids) : c.object_ids||[],
           groupNames: typeof c.group_names === 'string' ? JSON.parse(c.group_names) : c.group_names||[],
+          ...participantScope.targetFields(c),
           scopeType: c.scope_type,
           targetIdentityId: c.target_identity_id,
           natureIds: natureRulePolicy.normalize(c.nature_ids),
@@ -728,6 +751,7 @@ router.post('/listRateRules', async (req, res) => {
         id: item.id,
         activityId: item.activity_id,
         activityName: safeString(lookups.activitiesById.get(item.activity_id)),
+        ...participantScope.scorerFields(item),
         scorerSelection:item.scorer_selection||'conditions',scorerAssignmentIds:typeof item.scorer_assignment_ids === 'string' ? JSON.parse(item.scorer_assignment_ids) : item.scorer_assignment_ids||[],
         scorerDepartmentId: item.scorer_department_id,
         scorerDepartment: safeString(lookups.departmentsById.get(item.scorer_department_id)),
@@ -793,6 +817,7 @@ router.post('/saveActivityUnknownRatioPolicy', async (req, res) => {
 });
 
 async function inspectEdit(connection, orgId, ruleId, input) {
+  await scopeModel.requireCompatible(connection, orgId, ruleId, input.scopeVersion, rejectRateRule);
   input.mixedPlan = await mixedTemplates.prepare(connection, orgId, ruleId, input,
     reason => rejectRateRule('invalid_params', objectiveCopy[reason]));
   const subjective = { ...input, clauses: input.clauses.map(clause => ({
@@ -1017,7 +1042,15 @@ router.post('/generateRateTargetRules', async (req, res) => {
       // 仅在管理员重新生成时补齐空类别。已有评分、已配范围或已选性质的规则保持原样。
       const pending = [];
       const emptyCandidates = [];
+      const covered = new Set();
+      for (const rule of existingRules) {
+        if (!['criteria','assignments'].includes(rule.scorer_selection)) continue;
+        for (const row of assignments) {
+          if (participantScope.matchesScorer(rule, row)) covered.add(row.department_id + '::' + row.identity_id);
+        }
+      }
       for (const [scorerKey, category] of categories) {
+        if (covered.has(scorerKey)) continue;
         const previous = survivorByKey.get(scorerKey);
         if (!previous) {
           pending.push({ ...category, scorerKey, id: generateId() });

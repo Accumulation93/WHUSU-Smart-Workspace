@@ -26,11 +26,11 @@ async function getActiveWeightMapByActivity(activityId, orgId, connection = pool
   const [rows] = await connection.query(
     `SELECT rule_row.id AS rule_id, rule_row.scorer_department_id,
             rule_row.scorer_identity_id, rule_row.scorer_selection,
-            rule_row.scorer_assignment_ids, rule_row.nature_ids AS rule_nature_ids,
+            rule_row.scorer_assignment_ids, rule_row.scorer_criteria, rule_row.nature_ids AS rule_nature_ids,
             rule_row.allow_self_assessment,
             clause_row.id AS clause_id, clause_row.scope_type,
             clause_row.target_identity_id, clause_row.nature_ids AS clause_nature_ids,
-            clause_row.object_ids, clause_row.group_names,
+            clause_row.target_criteria, clause_row.target_assignment_ids, clause_row.object_ids, clause_row.group_names,
             config_row.template_id, config_row.weight
        FROM rate_target_rules rule_row
        JOIN rate_rule_clauses clause_row
@@ -51,6 +51,8 @@ async function getActiveWeightMapByActivity(activityId, orgId, connection = pool
   // 旧调用方和旧测试只读取 Map，不会受到额外字段影响。
   Object.defineProperty(weights, 'planRows', {
     value: rows.map(row => ({
+      ...require('../utils/participantScope').scorerFields({ ...row, nature_ids: row.rule_nature_ids }),
+      ...require('../utils/participantScope').targetFields({ ...row, nature_ids: row.clause_nature_ids }),
       ruleId: String(row.rule_id || ''),
       scorerDepartmentId: String(row.scorer_department_id || ''),
       scorerIdentityId: String(row.scorer_identity_id || ''),

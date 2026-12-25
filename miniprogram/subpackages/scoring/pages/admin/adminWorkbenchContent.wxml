@@ -277,16 +277,25 @@
         <scoring-activity-select inline-label="{{true}}" activities="{{activityList}}" value="{{currentActivityId}}" disabled="{{loadingMap.saveActivity || loadingMap.activities || objectiveBusy || objectiveEditing}}" bindchange="selectManagedActivity" />
         <objective-panel id="objective-panel" combined="{{true}}" save-category-label="{{localeCopy.saveScorerCategory}}" initial-activity-id="{{currentActivityId}}" bindcategories="onObjectiveCategories" bindstatechange="onObjectiveStateChange" bindscoreschanged="onObjectiveScoresChanged" />
         <block wx:if="{{!objectiveEditing && (authorizationEnforced ? (actionCapabilities['scoring.rules.create'] || actionCapabilities['scoring.rules.update']) : (isSuperAdmin || user.permissions['scoring.rules']))}}">
-        <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : scoringExtension.scorerByConditions}}</view></picker></view>
-        <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field"><readonly-person-table people="{{ruleScorerPeople}}" /><button class="secondary-btn ui-motion-button" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button></view>
-        <view wx:if="{{ruleForm.scorerSelection !== 'assignments'}}" class="field"><view class="field-label">{{ruleRelations.nature}}</view><view wx:if="{{ruleForm.legacyNature}}" class="scoring-guidance">{{ruleRelations.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{ruleScorerNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="toggleRuleNature">{{item.name}}</view></view></view>
-        <view wx:if="{{ruleForm.scorerSelection !== 'assignments'}}" class="field">
-          <view class="field-label">{{localeCopy.copy_2c2a412327}}</view>
-          <picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, ruleForm.scorerDepartmentId)}}" bindchange="onRuleScorerDepartmentChange"><view class="picker-value">{{ruleForm.scorerDepartment || localeCopy.copy_eada426deb}}</view></picker>
+        <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.participantScope.assignments : scoringExtension.participantScope.conditions}}</view></picker></view>
+        <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field">
+          <view class="rule-tag-row"><text class="rule-tag tag-scope">{{ruleScorerCount}}</text></view>
+          <readonly-person-table wx:if="{{ruleScorerPeople.length}}" people="{{ruleScorerPeople}}" />
+          <button class="secondary-btn ui-motion-button" data-side="scorer" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button>
         </view>
-        <view wx:if="{{ruleForm.scorerSelection !== 'assignments'}}" class="field">
-          <view class="field-label">{{localeCopy.copy_bf4cf396ad}}</view>
-          <picker disabled="{{!ruleForm.natureIds.length}}" range="{{ruleScorerIdentities}}" range-key="name" value="{{pk.idx(ruleScorerIdentities, ruleForm.scorerIdentityId)}}" bindchange="onRuleScorerIdentityChange"><view class="picker-value">{{ruleForm.natureIds.length ? (ruleForm.scorerIdentity || ruleRelations.selectIdentity) : ruleRelations.chooseNatureFirst}}</view></picker>
+        <view wx:else class="rule-criteria">
+          <view class="rule-criterion" wx:for="{{ruleScorerRows}}" wx:key="key" wx:for-item="dimension">
+            <view class="rule-criterion-line">
+              <view class="field-label">{{dimension.label}}</view>
+              <picker range="{{dimension.modes}}" value="{{dimension.mode}}" data-key="{{dimension.key}}" data-side="scorer" bindchange="updateRuleCriterion">
+                <view class="picker-value">{{dimension.modes[dimension.mode]}}</view>
+              </picker>
+            </view>
+            <view wx:if="{{dimension.mode === 1}}" class="selection-options-grid scoring-template-modes">
+              <view wx:for="{{dimension.options}}" wx:key="id" class="selection-option-card {{item.checked ? 'selection-option-card-selected' : ''}} ui-motion-card" aria-role="checkbox" aria-checked="{{item.checked}}" data-key="{{dimension.key}}" data-side="scorer" data-id="{{item.id}}" catchtap="updateRuleCriterion" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}</view>
+              <view wx:if="{{!dimension.options.length}}" class="rule-empty">{{scoringExtension.participantScope.empty}}</view>
+            </view>
+          </view>
         </view>
         <view class="button-row scoring-category-action-grid">
           <button wx:if="{{!authorizationEnforced || (ruleForm.id ? actionCapabilities['scoring.rules.update'] : actionCapabilities['scoring.rules.create'])}}" class="primary-btn ui-motion-button" disabled="{{loadingMap.saveRule}}" bindtap="saveRuleCategory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveRule}}" />{{localeCopy.saveScorerCategory}}</button>
@@ -322,11 +331,9 @@
         <view class="rule-empty" wx:if="{{!ruleForm.clauses.length}}">{{localeCopy.copy_1f4cbedfa9}}</view>
         <view class="rule-clause-card" wx:for="{{ruleForm.clauses}}" wx:key="index">
           <view class="rule-clause-main">
-            <view wx:if="{{currentActivityTargetKind !== 'object'}}" class="rule-tag-row"><text class="field-label">{{ruleRelations.nature}}</text><text wx:if="{{item.natureIds === null}}" class="rule-tag tag-scope">{{ruleRelations.legacyScope}}</text><text wx:for="{{item.natureIds}}" wx:for-item="natureId" wx:key="*this" class="rule-tag tag-scope">{{ruleNatureNameMap[natureId] || ruleRelations.natureMissing}}</text></view>
-            <view class="rule-clause-title">{{currentActivityTargetKind === 'object' ? item.scopeLabel : (item.targetIdentity || localeCopy.copy_c2453e59bf)}}</view>
+            <view class="rule-clause-title">{{currentActivityTargetKind === 'object' ? item.scopeLabel : ruleTargetSummaries[index]}}</view>
             <view class="rule-tag-row">
-              <text class="rule-tag tag-scope">{{item.scopeLabel || item.scopeType}}</text>
-              <text wx:if="{{currentActivityTargetKind !== 'object'}}" class="rule-tag tag-target">{{item.targetIdentity || localeCopy.copy_05686d877c}}</text><text wx:for="{{item.objectIds}}" wx:for-item="objectId" wx:key="*this" class="rule-tag tag-target">{{ruleObjectNameMap[objectId] || scoringExtension.targetUnavailable}}</text><text wx:for="{{item.groupNames}}" wx:for-item="groupName" wx:key="*this" class="rule-tag tag-target">{{groupName || scoringExtension.noGroup}}</text>
+              <text wx:for="{{item.objectIds}}" wx:for-item="objectId" wx:key="*this" class="rule-tag tag-target">{{ruleObjectNameMap[objectId] || scoringExtension.targetUnavailable}}</text><text wx:for="{{item.groupNames}}" wx:for-item="groupName" wx:key="*this" class="rule-tag tag-target">{{groupName || scoringExtension.noGroup}}</text>
               <text class="rule-tag {{item.requireAllComplete ? 'tag-required' : 'tag-free'}}">{{item.requireAllComplete ? localeCopy.copy_096f7b8d26 : localeCopy.copy_cfe99b2433}}</text>
             </view>
           </view>
@@ -362,13 +369,27 @@
             <view class="picker-value">{{ruleForm.clauseScopeLabel}}</view>
           </picker>
         </view>
-        <view wx:if="{{currentActivityTargetKind !== 'object'}}" class="field">
-          <view class="field-label">{{ruleRelations.nature}}</view><view wx:if="{{ruleForm.clauseNatureIds === null}}" class="scoring-guidance">{{ruleRelations.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{ruleTargetNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" data-target="clause" aria-checked="{{item.selected}}" catchtap="toggleRuleNature">{{item.name}}</view></view>
+        <block wx:if="{{currentActivityTargetKind !== 'object'}}">
+        <view wx:if="{{ruleForm.clauseScope === 'assignments'}}" class="field">
+          <view class="rule-tag-row"><text class="rule-tag tag-scope">{{ruleTargetCount}}</text></view>
+          <readonly-person-table wx:if="{{ruleTargetPeople.length}}" people="{{ruleTargetPeople}}" />
+          <button class="secondary-btn ui-motion-button" data-side="target" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.participantScope.chooseTargets}}</button>
         </view>
-        <view wx:if="{{currentActivityTargetKind !== 'object'}}" class="field">
-          <view class="field-label">{{localeCopy.copy_ca92a29121}}</view>
-          <picker disabled="{{!ruleForm.clauseNatureIds.length}}" range="{{ruleTargetIdentities}}" range-key="name" value="{{pk.idx(ruleTargetIdentities, ruleForm.clauseTargetIdentityId)}}" bindchange="onRuleTargetIdentityChange"><view class="picker-value">{{ruleForm.clauseNatureIds.length ? (ruleForm.clauseTargetIdentity || ruleRelations.selectIdentity) : ruleRelations.chooseNatureFirst}}</view></picker>
+        <view wx:else class="rule-criteria">
+          <view class="rule-criterion" wx:for="{{ruleTargetRows}}" wx:key="key" wx:for-item="dimension">
+            <view class="rule-criterion-line">
+              <view class="field-label">{{dimension.label}}</view>
+              <picker range="{{dimension.modes}}" value="{{dimension.mode}}" data-key="{{dimension.key}}" data-side="target" bindchange="updateRuleCriterion">
+                <view class="picker-value">{{dimension.modes[dimension.mode]}}</view>
+              </picker>
+            </view>
+            <view wx:if="{{dimension.mode === 1}}" class="selection-options-grid scoring-template-modes">
+              <view wx:for="{{dimension.options}}" wx:key="id" class="selection-option-card {{item.checked ? 'selection-option-card-selected' : ''}} ui-motion-card" aria-role="checkbox" aria-checked="{{item.checked}}" data-key="{{dimension.key}}" data-side="target" data-id="{{item.id}}" catchtap="updateRuleCriterion" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}</view>
+              <view wx:if="{{!dimension.options.length}}" class="rule-empty">{{scoringExtension.participantScope.empty}}</view>
+            </view>
+          </view>
         </view>
+        </block>
         <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'specific_objects'}}" class="field"><view class="rule-tag-row"><text wx:for="{{ruleObjectNames}}" wx:key="id" class="rule-tag tag-target">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" bindtap="openRuleObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
         <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'object_groups'}}" class="selection-options-grid"><view wx:for="{{ruleGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" data-name="{{item.name}}" aria-role="checkbox" aria-checked="{{item.selected}}" catchtap="toggleRuleObjectGroup" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</view></view>
         <view class="rule-switch-row">
@@ -531,11 +552,9 @@
           <view class="list-item rule-list-item selection-rule-card selection-option-card {{selectedRuleIdMap[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="toggleRuleSelection" aria-role="checkbox" aria-checked="{{!!selectedRuleIdMap[item.id]}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{ruleListView}}" wx:key="id">
               <view class="selection-rule-summary rule-list-info">
                 <view class="rule-list-main-line">
-                  <text class="rule-info-text">{{item.scorerSelection === 'assignments' ? scoringExtension.scorerByAssignments : (item.scorerDepartment || localeCopy.copy_0fe86822a1) + ' / ' + (item.scorerIdentity || localeCopy.copy_ad183b164d)}}</text>
+                  <text class="rule-info-text">{{item.scorerSummary}}</text>
                 </view>
                 <view class="rule-meta-row">
-                  <text wx:if="{{item.natureIds === null}}" class="rule-tag tag-scope">{{ruleRelations.legacyScope}}</text>
-                  <text wx:for="{{item.natureIds}}" wx:for-item="natureId" wx:key="*this" class="rule-tag tag-scope">{{ruleNatureNameMap[natureId] || ruleRelations.natureMissing}}</text>
                   <text class="rule-tag tag-scope">{{currentActivityTargetKind === 'object' ? item.objectRuleCountText : (item.ruleCount || 0) + ' ' + localeCopy.copy_7c4117217c}}</text>
                   <text class="rule-tag tag-weight" wx:for="{{item.unknownRatioSummaries}}" wx:for-item="ratioSummary" wx:key="*this">{{ratioSummary}}</text>
                 </view>
@@ -3271,7 +3290,7 @@
 
 <scoring-object-picker visible="{{activitySourcePicker}}" title="{{scoringExtension.chooseSystemObjects}}" options="{{activitySourceObjects}}" value="{{activitySourceValue}}" bindcancel="closeActivitySourcePicker" bindconfirm="confirmActivitySourcePicker" />
 
-<personnel-picker visible="{{ruleScorerPicker}}" title="{{scoringExtension.chooseScorers}}" options="{{ruleScorerOptions}}" value="{{ruleScorerValue}}" bindcancel="closeRuleScorerPicker" bindconfirm="confirmRuleScorerPicker" />
+<personnel-picker id="rule-personnel" visible="{{ruleScorerPicker}}" selectionLevel="assignment" multiple="{{true}}" title="{{rulePickingTarget ? scoringExtension.participantScope.chooseTargets : scoringExtension.chooseScorers}}" options="{{ruleScorerOptions}}" value="{{ruleScorerValue}}" bindcancel="closeRuleScorerPicker" bindconfirm="confirmRuleScorerPicker" />
 <scoring-object-picker visible="{{ruleObjectPicker}}" title="{{scoringExtension.chooseObjects}}" options="{{ruleObjectOptions}}" value="{{ruleObjectValue}}" bindcancel="closeRuleObjectPicker" bindconfirm="confirmRuleObjectPicker" />
 
 <scoring-object-picker wx:if="{{publicationTargetKind === 'object'}}" visible="{{showDesignationPicker}}" title="{{publicationObjectPickerMode === 'clause' ? scoringExtension.chooseObjects : scoringExtension.objectAwardList}}" options="{{publicationObjectPickerOptions}}" value="{{publicationObjectPickerValue}}" busy="{{loadingMap.saveDesignations || loadingMap.publications}}" bindconfirm="confirmPublicationObjectPicker" bindcancel="closeDesignationPicker" />

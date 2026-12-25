@@ -38,7 +38,8 @@ const options = {
       await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261111101000_business_rule_natures.sql'), 'utf8'));
       await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261111102000_scoring_rule_natures.sql'), 'utf8'));
       await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261111103000_publication_rule_natures.sql'), 'utf8'));
-      for (const name of ['20261202220000_scoring_activity_objects.sql', '20261202221000_scoring_object_rules.sql', '20261202222000_scoring_object_publications.sql']) {
+      for (const name of ['20261202220000_scoring_activity_objects.sql', '20261202221000_scoring_object_rules.sql', '20261202222000_scoring_object_publications.sql',
+        '20261225204000_scoring_participant_conditions.sql']) {
         await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy', name), 'utf8'));
       }
       await fixture.query(fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261121200000_scoring_publication_materializations.sql'), 'utf8'));

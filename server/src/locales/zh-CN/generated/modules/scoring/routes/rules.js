@@ -8,7 +8,6 @@ module.exports = Object.freeze({
   copy_7fab232951: "请调整重复的评分范围和身份",
   copy_a3c996a525: "未命名评分问题",
   copy_aee0e7df2d: "请填写完整评分人类别",
-  copy_b92191d8ca: "请调整重复的评分人类别",
   copy_c66dd9a783: "请重新选择评分人部门和身份",
   copy_ecdaddc1eb: "请重新选择被评分人身份",
   copy_ed94482d7f: "请选择被评分人身份",

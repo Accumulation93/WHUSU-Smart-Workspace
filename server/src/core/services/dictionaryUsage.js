@@ -67,6 +67,8 @@ const OPTIONAL_DIRECT_USAGE = {
 const JSON_USAGE = {
   department: [
     ['score_activities', 'visibility_json', 'scoring_rules'],
+    ['rate_target_rules', 'scorer_criteria', 'scoring_rules'],
+    ['rate_rule_clauses', 'target_criteria', 'scoring_rules'],
     ['calendar_rules', 'audience_json', 'calendar_rules'],
     ['calendar_rules', 'targets_json', 'calendar_rules'],
     ['calendar_events', 'targets_json', 'calendar_events'],
@@ -78,6 +80,8 @@ const JSON_USAGE = {
   ],
   identity: [
     ['score_activities', 'visibility_json', 'scoring_rules'],
+    ['rate_target_rules', 'scorer_criteria', 'scoring_rules'],
+    ['rate_rule_clauses', 'target_criteria', 'scoring_rules'],
     ['calendar_rules', 'audience_json', 'calendar_rules'],
     ['calendar_rules', 'targets_json', 'calendar_rules'],
     ['calendar_events', 'targets_json', 'calendar_events'],
@@ -89,6 +93,8 @@ const JSON_USAGE = {
   ],
   work_group: [
     ['score_activities', 'visibility_json', 'scoring_rules'],
+    ['rate_target_rules', 'scorer_criteria', 'scoring_rules'],
+    ['rate_rule_clauses', 'target_criteria', 'scoring_rules'],
     ['calendar_rules', 'audience_json', 'calendar_rules'],
     ['calendar_rules', 'targets_json', 'calendar_rules'],
     ['calendar_events', 'targets_json', 'calendar_events'],

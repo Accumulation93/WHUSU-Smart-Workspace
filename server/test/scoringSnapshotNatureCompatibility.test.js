@@ -42,3 +42,54 @@ test('v3 非法或被删除的性质集合无法通过规范校验', () => {
   assert.equal(schema.isSupportedCalculationSnapshotVersion(4), true);
   assert.equal(schema.isSupportedCalculationSnapshotVersion(5), true);
 });
+
+const criteria = { departmentIds: null, workGroupIds: null, identityIds: null, natureIds: null };
+
+test('v7 原范围在读取时附带换算条件也不改写历史摘要', () => {
+  const original = { version: 7, rule: { scorerSelection: 'conditions' }, clause: { scopeType: 'all_people' } };
+  const before = schema.canonicalizeCalculationSnapshot(original);
+  original.rule.scorerCriteria = criteria;
+  original.clause.targetCriteria = criteria;
+  assert.equal(before.version, 7);
+  assert.deepEqual(schema.canonicalizeCalculationSnapshot(original), before);
+  assert.equal(signature.validateCalculationPolicySignature(before, before.calculationPolicySignature), true);
+});
+
+test('v8 固化四维范围，编号去重排序，重排 JSON 键不改变签名', () => {
+  const value = schema.canonicalizeCalculationSnapshot({
+    version: 7,
+    rule: { scorerSelection: 'criteria', scorerCriteria: { ...criteria, identityIds: ['b', 'a', 'b'] } },
+    clause: { scopeType: 'criteria', targetCriteria: { ...criteria, workGroupIds: 'same' } }
+  });
+  assert.equal(value.version, 8);
+  assert.deepEqual(value.rule.scorerCriteria.identityIds, ['a', 'b']);
+  assert.equal(value.clause.targetCriteria.workGroupIds, 'same');
+  const reorder = row => Object.fromEntries(Object.entries(row).reverse());
+  value.rule.scorerCriteria = reorder(value.rule.scorerCriteria);
+  value.clause.targetCriteria = reorder(value.clause.targetCriteria);
+  assert.equal(schema.isCanonicalCalculationSnapshot(value), true);
+  assert.equal(signature.validateCalculationPolicySignature(value, value.calculationPolicySignature), true);
+  const mutated = structuredClone(value);
+  mutated.rule.scorerCriteria.departmentIds = ['dept'];
+  assert.equal(signature.validateCalculationPolicySignature(mutated, value.calculationPolicySignature), false);
+  value.clause.targetCriteria.workGroupIds = null;
+  assert.equal(signature.validateCalculationPolicySignature(value, value.calculationPolicySignature), false);
+  assert.equal(schema.isCanonicalCalculationSnapshot(value), false);
+});
+
+test('v8 指定岗位绑定被评岗位 ID，拒绝缺项、空集合和评分人相对条件', () => {
+  const value = schema.canonicalizeCalculationSnapshot({
+    rule: { scorerSelection: 'assignments', scorerAssignmentIds: ['s'] },
+    clause: { scopeType: 'assignments', targetAssignmentIds: ['t', 'b', 't'] }
+  });
+  assert.equal(value.version, 8);
+  assert.deepEqual(value.clause.targetAssignmentIds, ['b', 't']);
+  assert.equal(schema.isCanonicalCalculationSnapshot(value), true);
+  value.clause.targetAssignmentIds = ['other'];
+  assert.equal(signature.validateCalculationPolicySignature(value, value.calculationPolicySignature), false);
+  assert.throws(() => schema.canonicalizeCalculationSnapshot({ clause: { scopeType: 'assignments', targetAssignmentIds: [] } }));
+  assert.throws(() => schema.canonicalizeCalculationSnapshot({ clause: { scopeType: 'criteria', targetCriteria: {} } }));
+  assert.throws(() => schema.canonicalizeCalculationSnapshot({
+    rule: { scorerSelection: 'criteria', scorerCriteria: { ...criteria, natureIds: 'same' } }
+  }));
+});

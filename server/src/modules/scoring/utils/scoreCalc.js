@@ -6,6 +6,8 @@ const crypto = require('crypto');
 const { safeString, toNumber, roundScore } = require('../../../utils/helpers');
 const { questionBasisSignature } = require('./questionBasis');
 const natureCondition = require('./natureCondition');
+const participantScope = require('./participantScope');
+const objectPresentation = require('../services/objectPresentation');
 const scoreRecord = require('../models/scoreRecord');
 const scoreAnswer = require('../models/scoreAnswer');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
@@ -16,6 +18,7 @@ const {
   CALCULATION_SNAPSHOT_VERSION,
   QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
   UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION,
+  CRITERIA_CALCULATION_SNAPSHOT_VERSION,
   isCanonicalCalculationSnapshot,
   isSupportedCalculationSnapshotVersion
 } = require('./calculationSnapshotSchema');
@@ -223,6 +226,12 @@ function buildAggregationPolicySignature(snapshot) {
   const clause = Object.assign({}, snapshot && snapshot.clause);
   delete clause.requiredTargets;
   const rule = Object.assign({}, snapshot && snapshot.rule);
+  if (Number(snapshot && snapshot.version) >= CRITERIA_CALCULATION_SNAPSHOT_VERSION
+    && rule.scorerSelection !== 'conditions') {
+    // 同一规则可以包含多个部门、身份。实际评分岗位只作为提交证据。
+    delete rule.scorerDepartmentId;
+    delete rule.scorerIdentityCategoryId;
+  }
   let templates = (snapshot && snapshot.templates || []).map(template => {
     const scoringTemplate = Object.assign({}, template);
     // 模板权重按当前活动规则实时覆盖，不能让“修改权重后新提交的记录”
@@ -271,6 +280,28 @@ function validateCalculationSnapshot(record, activityId) {
   }
   if (!snapshot.clause || !safeString(snapshot.clause.id)) {
     return { ok: false, reason: 'missing_clause_snapshot' };
+  }
+  if (Number(snapshot.version) >= CRITERIA_CALCULATION_SNAPSHOT_VERSION) {
+    const scorer = snapshot.scorer.context;
+    const target = snapshot.target.context;
+    if (!snapshot.scorer.assignmentId || scorer.assignmentId !== snapshot.scorer.assignmentId
+      || scorer.departmentId !== snapshot.rule.scorerDepartmentId
+      || scorer.identityCategoryId !== snapshot.rule.scorerIdentityCategoryId
+      || !participantScope.matchesScorer({
+        ...snapshot.rule, scorerIdentityId: snapshot.rule.scorerIdentityCategoryId
+      }, scorer)) {
+      return { ok: false, reason: 'snapshot_scorer_scope_mismatch' };
+    }
+    if (target.targetKind === 'object') {
+      if (!objectPresentation.matches(snapshot.clause, target)) {
+        return { ok: false, reason: 'snapshot_target_scope_mismatch' };
+      }
+    } else if (!snapshot.target.assignmentId || target.assignmentId !== snapshot.target.assignmentId
+      || !participantScope.matchesTarget({
+        ...snapshot.clause, targetIdentityId: snapshot.clause.targetIdentityCategoryId
+      }, scorer, target)) {
+      return { ok: false, reason: 'snapshot_target_scope_mismatch' };
+    }
   }
   if (!Array.isArray(snapshot.clause.requiredTargets)) {
     return { ok: false, reason: 'missing_required_targets_snapshot' };
@@ -419,6 +450,34 @@ function policyValue(source, camelKey, snakeKey, fallback) {
   return fallback;
 }
 
+// 常规结果使用任务清单。仅有历史对象快照时，按规则允许的岗位值检查相对条件，
+// 不读取现有岗位，也不把一个组的模板计入其他组的缺项。
+function historicalScopeMatches(plan, target, scopeType) {
+  const assignmentId = target.assignmentId || target.context?.assignmentId || target.participantId;
+  if (plan.scorerSelection === 'assignments' && !plan.allowSelfAssessment
+    && !parsePolicyList(plan.scorerAssignmentIds).some(id => id !== assignmentId)) return false;
+  if (scopeType === 'assignments') {
+    return parsePolicyList(plan.targetAssignmentIds ?? plan.target_assignment_ids).includes(assignmentId);
+  }
+  const criteria = plan.targetCriteria || participantScope.targetFields({
+    ...plan, natureIds: plan.clauseNatureIds
+  }).targetCriteria;
+  if (!criteria) return false;
+  const context = target.context || {};
+  if (!participantScope.matchesCriteria(criteria, context, context)) return false;
+  if (plan.scorerSelection === 'assignments') return true;
+  const allowed = plan.scorerCriteria || participantScope.scorerFields({
+    ...plan, natureIds: plan.scorerNatureIds
+  }).scorerCriteria;
+  if (!allowed) return false;
+  const relative = {};
+  for (const key of participantScope.dimensions) {
+    const same = criteria[key] === 'same' || (key === 'departmentIds' && criteria.workGroupIds === 'same');
+    relative[key] = same ? allowed[key] : null;
+  }
+  return participantScope.matchesCriteria(relative, context);
+}
+
 function buildExpectedTemplateWeightsByTarget(planRows, targetSnapshots, currentTemplateWeights) {
   const expectedByTarget = new Map();
   if (!Array.isArray(planRows) || !planRows.length || !(targetSnapshots instanceof Map)) {
@@ -445,6 +504,9 @@ function buildExpectedTemplateWeightsByTarget(planRows, targetSnapshots, current
           matches = parsePolicyList(policyValue(plan, 'groupNames', 'group_names', []))
             .includes(safeString(policyValue(context, 'groupName', 'group_name', '')));
         }
+      } else if (scopeType === 'criteria' || scopeType === 'assignments'
+        || plan.scorerSelection === 'criteria' || plan.scorerSelection === 'assignments') {
+        matches = historicalScopeMatches(plan, target, scopeType);
       } else if (natureCondition.matches(policyValue(plan, 'clauseNatureIds', 'clause_nature_ids', null), context)) {
         const scorerDepartmentId = safeString(policyValue(plan, 'scorerDepartmentId', 'scorer_department_id', ''));
         if (scopeType === 'same_department_identity') {
@@ -496,6 +558,7 @@ async function computeValidScoreMap(activityId, orgId, options = {}) {
     options.diagnosticRecordIds ? Array.from(options.diagnosticRecordIds).sort() : null,
     expectedSignature,
     weightSignature,
+    expectedSignature === null ? options.currentTemplateWeights?.planRows : null,
     (options.currentTemplateWeights?.objectiveItems || []).map(item => [item.id, item.revision, [...item.targetIds]]),
     options.activityUnknownRatioPolicy
       ? [options.activityUnknownRatioPolicy.id, Number(options.activityUnknownRatioPolicy.maxPercent)]

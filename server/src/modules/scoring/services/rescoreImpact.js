@@ -1,4 +1,6 @@
 'use strict';
+const participantScope = require('../utils/participantScope');
+
 
 const crypto = require('crypto');
 const { safeString } = require('../../../utils/helpers');
@@ -42,6 +44,7 @@ function sortPolicies(policies) {
 function clauseBasis(clause, policies = []) {
   const configs = Array.isArray(clause.templateConfigs) ? clause.templateConfigs : [];
   return {
+    ...(['criteria', 'assignments'].includes(clause.scopeType) ? participantScope.targetFields(clause) : {}),
     scopeType: safeString(clause.scopeType),
     targetIdentityId: safeString(clause.targetIdentityId),
     natureIds: natureList(clause.natureIds),
@@ -64,7 +67,8 @@ function ruleBasisFromInput(input) {
   ).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
   return {
     activityId: safeString(input.activityId),
-    scorerSelection: input.scorerSelection === 'assignments' ? 'assignments' : 'conditions',
+    scorerSelection: input.scorerSelection || 'conditions',
+    ...(input.scorerSelection === 'criteria' ? participantScope.scorerFields(input) : {}),
     scorerAssignmentIds: input.scorerSelection === 'assignments' ? stringList(input.scorerAssignmentIds) : [],
     scorerDepartmentId: input.scorerSelection === 'assignments' ? '' : safeString(input.scorerDepartmentId),
     scorerIdentityId: input.scorerSelection === 'assignments' ? '' : safeString(input.scorerIdentityId),
@@ -110,14 +114,16 @@ async function loadStoredRuleBasis(connection, orgId, ruleId) {
   });
   return {
     activityId: rule[0].activity_id,
-    scorerSelection: rule[0].scorer_selection === 'assignments' ? 'assignments' : 'conditions',
+    scorerSelection: rule[0].scorer_selection || 'conditions',
+    ...(rule[0].scorer_selection === 'criteria' ? participantScope.scorerFields(rule[0]) : {}),
     scorerAssignmentIds: rule[0].scorer_selection === 'assignments'
       ? stringList(rule[0].scorer_assignment_ids) : [],
-    scorerDepartmentId: rule[0].scorer_selection === 'assignments' ? '' : rule[0].scorer_department_id,
-    scorerIdentityId: rule[0].scorer_selection === 'assignments' ? '' : rule[0].scorer_identity_id,
+    scorerDepartmentId: rule[0].scorer_selection === 'assignments' ? '' : safeString(rule[0].scorer_department_id),
+    scorerIdentityId: rule[0].scorer_selection === 'assignments' ? '' : safeString(rule[0].scorer_identity_id),
     natureIds: rule[0].scorer_selection === 'assignments' ? null : natureList(rule[0].nature_ids),
     allowSelfAssessment: Number(rule[0].allow_self_assessment) !== 0,
     clauses: clauses.map((clause) => clauseBasis({
+      ...participantScope.targetFields(clause),
       scopeType: clause.scope_type,
       targetIdentityId: clause.target_identity_id,
       natureIds: clause.nature_ids,

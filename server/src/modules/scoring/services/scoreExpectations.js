@@ -2,7 +2,6 @@
 
 const pool = require('../../../config/db');
 const { safeString } = require('../../../utils/helpers');
-const natureCondition = require('../utils/natureCondition');
 const scoreActivity = require('../models/scoreActivity');
 const scoringTargets = require('../models/scoringTargets');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
@@ -22,42 +21,11 @@ function parseList(value, keepEmpty = false) {
   }
 }
 
-function matchesScorer(rule, participant) {
-  if (!rule || !participant) return false;
-  if (rule.scorerSelection === 'assignments') {
-    return rule.scorerAssignmentIds.includes(safeString(participant.assignmentId || participant.assignment_id || participant.id));
-  }
-  return safeString(participant.departmentId || participant.department_id) === safeString(rule.scorerDepartmentId)
-    && safeString(participant.identityId || participant.identity_id) === safeString(rule.scorerIdentityId)
-    && natureCondition.matches(rule.natureIds, participant);
-}
+const { matchesScorer, matchesTarget: matchesPerson } = require('../utils/participantScope');
 
 function matchesTarget(clause, scorer, target) {
   if (scoringTargets.isObject(target)) return scoringTargets.matchesObjectClause(clause, target);
-  if (!natureCondition.matches(clause.natureIds, target)) return false;
-  const departmentId = safeString(target.departmentId);
-  const identityId = safeString(target.identityId);
-  const workGroupId = safeString(target.workGroupId);
-  const scorerDepartmentId = safeString(scorer.departmentId);
-  const scorerWorkGroupId = safeString(scorer.workGroupId);
-  if (clause.scopeType === 'same_department_identity') {
-    return Boolean(departmentId && departmentId === scorerDepartmentId
-      && identityId === safeString(clause.targetIdentityId));
-  }
-  if (clause.scopeType === 'same_department_all') {
-    return Boolean(departmentId && departmentId === scorerDepartmentId);
-  }
-  if (clause.scopeType === 'same_work_group_identity') {
-    return Boolean(workGroupId && departmentId === scorerDepartmentId && workGroupId === scorerWorkGroupId
-      && identityId === safeString(clause.targetIdentityId));
-  }
-  if (clause.scopeType === 'same_work_group_all') {
-    return Boolean(workGroupId && departmentId === scorerDepartmentId && workGroupId === scorerWorkGroupId);
-  }
-  if (clause.scopeType === 'identity_only') {
-    return Boolean(identityId && identityId === safeString(clause.targetIdentityId));
-  }
-  return clause.scopeType === 'all_people';
+  return matchesPerson(clause, scorer, target);
 }
 
 function buildExpectedTemplateWeights(scorers, targets, rules, currentWeights) {
@@ -99,7 +67,7 @@ async function loadExpectedTemplateWeights(activityId, orgId, activity, connecti
   for (const row of weights.planRows) {
     if (!rules.has(row.ruleId)) rules.set(row.ruleId, {
       id: row.ruleId,
-      scorerSelection: row.scorerSelection,
+      scorerSelection: row.scorerSelection, scorerCriteria: row.scorerCriteria,
       scorerAssignmentIds: parseList(row.scorerAssignmentIds),
       scorerDepartmentId: row.scorerDepartmentId,
       scorerIdentityId: row.scorerIdentityId,
@@ -109,6 +77,7 @@ async function loadExpectedTemplateWeights(activityId, orgId, activity, connecti
     });
     if (!clauses.has(row.clauseId)) {
       const clause = {
+        targetCriteria: row.targetCriteria, targetAssignmentIds: row.targetAssignmentIds,
         scopeType: row.scopeType, targetIdentityId: row.targetIdentityId,
         natureIds: row.clauseNatureIds, objectIds: parseList(row.objectIds),
         groupNames: parseList(row.groupNames, true), templateConfigs: []

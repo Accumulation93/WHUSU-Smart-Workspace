@@ -9,6 +9,7 @@ import responseMessages from '../../src/locales/zh-CN/shared/responseMessages.js
 import utilityCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/adminUtils.js';
 import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
 import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
+import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import objective from '../../src/locales/zh-CN/shared/objectiveScoring.js';
 const config=(id='t1',name='Template A')=>({templateId:id,templateName:name,weight:1,sortOrder:1,calculationMethod:'weighted_average',trimHighCount:0,trimLowCount:0});
 const clause=()=>({natureIds:['staff'],scopeType:'all_people',targetIdentityId:'',targetIdentity:'',requireAllComplete:false,templateConfigs:[config()]});
@@ -22,7 +23,7 @@ async function setup(page){
   await page.route('**/api/listDepartments',route=>fulfill(route,{status:'success',departments:[{id:'d1',name:'Department A'},{id:'d2',name:'Department B'}]}));
   await page.route('**/api/listIdentities',route=>fulfill(route,{status:'success',identities:[{id:'i1',name:'Identity A',natureIds:['staff']}]}));
   await page.route('**/api/listScoreTemplates',route=>fulfill(route,{status:'success',list:[{id:'t1',name:'Template A',questions:[]},{id:'t2',name:'Template B',questions:[]}]}));
-  await page.route('**/api/listRateRules',route=>{state.reads++;return fulfill(route,state.failRead?{status:'forbidden',message:'Rule read failed'}:{status:'success',rules:state.rules,configurationCandidates:{assignmentNatures:[{id:'staff',name:'Nature A'},{id:'liaison',name:'Nature B'}]}});});
+  await page.route('**/api/listRateRules',route=>{state.reads++;return fulfill(route,state.failRead?{status:'forbidden',message:'Rule read failed'}:{status:'success',rules:state.rules,configurationCandidates:{...state.extraCandidates,assignmentNatures:[{id:'staff',name:'Nature A'},{id:'liaison',name:'Nature B'}]}});});
   for(const name of ['saveRateRule','batchSaveRateRules','generateRateTargetRules','deleteRateRule'])await page.route('**/api/'+name,route=>{
     const body=route.request().postDataJSON();state.writes.push({name,body});if(state.reject)return fulfill(route,{status:'conflict',...(name==='deleteRateRule'?{code:'scoring_rule_referenced'}:{}),message:'Rule rejected'});
     if(name==='saveRateRule'){const saved={...body,id:body.id||'r-new'};state.rules=state.rules.filter(row=>row.id!==saved.id).concat(saved);}
@@ -213,4 +214,118 @@ test('nature change keeps identity until explicit clear confirmation and cancel 
  await page.getByRole('button',{name:'Nature A',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:relations.clearIncompatibleSelection,exact:true}).click();
  await expect(page.getByLabel(ui.copy_bf4cf396ad,{exact:true})).toHaveValue('');
  await expect(page.getByLabel(ui.copy_bf4cf396ad,{exact:true}).locator('option[value="i1"]')).toHaveCount(0);
+});
+
+const scopeText = extension.participantScope;
+const blank = { natureIds: null, departmentIds: null, identityIds: null, workGroupIds: null };
+async function setupScopes(page) {
+  const state = await setup(page);
+  state.extraCandidates = {
+    workGroups: [{id:'g1', departmentId:'d1', name:'Media'}, {id:'g2', departmentId:'d2', name:'Press'}],
+    assignments: ['Office', 'Team'].map((department, i) => ({
+      id:'a'+i, assignmentId:'a'+i, personId:'p', name:'Casey', assignmentLabel:department,
+      department, identityCategory:'Member', identity:'Member', assignmentNatureLabel:'Nature A'
+    }))
+  };
+  return state;
+}
+const modeButton = (scope, key, name) => scope.locator('[data-scope="' + key + '"]').getByRole('button', { name, exact: true });
+const chooseScope = (page, type) => page.getByLabel(ui.copy_4a52d5ce73, { exact:true }).selectOption(type);
+const editRule = (page, name) => row(page, name).getByRole('button', { name:ui.copy_e040ae3016, exact:true }).click();
+const addClause = page => page.getByRole('button', { name:ui.copy_80708ed559, exact:true }).click();
+async function addTemplate(page) {
+  await page.getByRole('button', { name:ui.copy_104a8f33bb, exact:true }).click();
+  await page.locator('.template-editor').getByLabel(ui.copy_5a49161fd7, { exact:true }).selectOption('t1');
+}
+
+test('four independent dimensions and same-as-scorer survive a round trip', async ({page}, testInfo) => {
+  const state = await setupScopes(page);
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const editor = page.locator('.scope-fields').first();
+  await modeButton(editor, 'identityIds', scopeText.specified).click();
+  await modeButton(editor, 'identityIds', 'Identity A').click();
+  await modeButton(editor, 'departmentIds', scopeText.specified).click();
+  await modeButton(editor, 'departmentIds', 'Department A').click();
+  await modeButton(editor, 'departmentIds', 'Department B').click();
+  await modeButton(editor, 'workGroupIds', scopeText.specified).click();
+  await saveCategory(page).click();
+  await expect(page.getByText(scopeText.incomplete)).toBeVisible();
+  expect(state.writes).toHaveLength(0);
+  await modeButton(editor, 'workGroupIds', scopeText.summary(['Department B', 'Press'])).click();
+  await addClause(page);
+  const target = page.locator('.scope-fields').nth(1);
+  for(const key of ['departmentIds', 'natureIds', 'identityIds']) await modeButton(target, key, scopeText.same).click();
+  await modeButton(target, 'workGroupIds', scopeText.specified).click();
+  await modeButton(target, 'workGroupIds', scopeText.summary(['Department B', 'Press'])).click();
+  await addTemplate(page);
+  await saveCategory(page).click();
+  await expect.poll(() => state.reads).toBe(2);
+  expect(state.writes[0].body).toMatchObject({
+    scopeVersion:2, scorerSelection:'criteria',
+    scorerCriteria:{...blank, departmentIds:['d1','d2'], identityIds:['i1'], workGroupIds:['g2']},
+    clauses:[{scopeType:'criteria',targetCriteria:{departmentIds:'same',workGroupIds:['g2'],identityIds:'same',natureIds:'same'}}]
+  });
+  await editRule(page, 'Press');
+  await expect(modeButton(editor,'identityIds','Identity A')).toHaveAttribute('aria-pressed','true');
+  await page.locator('article.rule-row.list-row').getByRole('button',{ name:ui.copy_e040ae3016, exact:true }).click();
+  await expect(modeButton(target,'natureIds',scopeText.same)).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await editor.screenshot({path:testInfo.outputPath('scorer.png')});
+  await target.screenshot({path:testInfo.outputPath('target.png')});
+});
+
+test('common personnel picker distinguishes assignments, cancellation and clearance on both sides', async ({page}) => {
+  const state = await setupScopes(page);
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await expect(page.locator('.scope-fields')).toHaveCount(1);
+  await page.getByLabel(extension.scorerScope,{exact:true}).selectOption('assignments');
+  const dialog = page.getByRole('dialog');
+  const choose = title => page.getByRole('button', {name:title,exact:true}).click();
+  const pick = department => dialog.locator('.personnel-option').filter({hasText:department}).click();
+  const confirm = () => dialog.getByRole('button',{name:picker.confirm,exact:true}).click();
+  await choose(extension.chooseScorers);
+  await pick('Office'); await confirm();
+  await addClause(page);
+  await chooseScope(page, 'assignments');
+  await choose(scopeText.chooseTargets);
+  await pick('Team'); await confirm();
+  await choose(scopeText.chooseTargets);
+  await pick('Team'); await dialog.getByRole('button',{name:picker.cancelSelection,exact:true}).click();
+  await expect(page.locator('.readonly-person-table').last()).toContainText('Team');
+  await choose(scopeText.chooseTargets);
+  await pick('Team'); await confirm();
+  await addTemplate(page);
+  await saveCategory(page).click();
+  await expect(page.getByText(scopeText.targetsRequired)).toBeVisible();
+  expect(state.writes).toHaveLength(0);
+  await choose(scopeText.chooseTargets);
+  await pick('Team'); await confirm();
+  await saveCategory(page).click();
+  await expect.poll(() => state.reads).toBe(2);
+  expect(state.writes[0].body).toMatchObject({scopeVersion:2, scorerSelection:'assignments',scorerAssignmentIds:['a0'],
+    clauses:[{scopeType:'assignments',targetAssignmentIds:['a1']}]});
+  await editRule(page,'Office');
+  await expect(page.locator('.readonly-person-table').nth(1)).toContainText('Team');
+});
+
+test('legacy null nature restrictions stay null and applying to mixed categories retains selection', async ({page}) => {
+  const state = await setupScopes(page);
+  state.rules[0].natureIds=null;
+  state.rules[0].clauses[0].natureIds=null;
+  Object.assign(state.rules[1], {scorerSelection:'criteria',scorerCriteria:{...blank,workGroupIds:['g2']}});
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await editRule(page, 'Department A');
+  await saveCategory(page).click();
+  await expect.poll(() => state.reads).toBe(2);
+  expect(state.writes[0].body).toMatchObject({scopeVersion:2,scorerSelection:'conditions',natureIds:null,
+    clauses:[{scopeType:'all_people',natureIds:null}]});
+  await editRule(page, 'Department A');
+  await row(page,'Department A').click();
+  await row(page,'Press').click();
+  await page.getByRole('button',{name:ui.applyToSelectedScorerCategories,exact:true}).click();
+  await expect.poll(() => state.reads).toBe(3);
+  expect(state.writes[1].body.rules).toEqual(expect.arrayContaining([
+    expect.objectContaining({scopeVersion:2,scorerSelection:'conditions',natureIds:null,allowSelfAssessment:false}),
+    expect.objectContaining({scopeVersion:2,scorerSelection:'criteria',scorerCriteria:{...blank,workGroupIds:['g2']},allowSelfAssessment:true})
+  ]));
 });

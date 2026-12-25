@@ -70,19 +70,22 @@ function sorted(values) {
 }
 
 function describe(input, clause, config) {
-  const scorer = { scorerSelection: input.scorerSelection, scorerAssignmentIds: sorted(input.scorerAssignmentIds),
+  const scorer = { ...(input.scorerSelection === 'criteria' ? { scorerCriteria: input.scorerCriteria } : {}),
+    scorerSelection: input.scorerSelection, scorerAssignmentIds: sorted(input.scorerAssignmentIds),
     scorerDepartmentId: input.scorerDepartmentId, scorerIdentityId: input.scorerIdentityId,
     natureIds: sorted(input.natureIds), allowSelfAssessment: input.allowSelfAssessment };
-  const target = { scopeType: clause.scopeType, targetIdentityId: clause.targetIdentityId,
+  const target = { ...require('../utils/participantScope').targetFields(clause), scopeType: clause.scopeType, targetIdentityId: clause.targetIdentityId,
     natureIds: sorted(clause.natureIds), objectIds: sorted(clause.objectIds), groupNames: sorted(clause.groupNames) };
   return { scorer, clause: target, templateId: config.templateId, sortOrder: config.sortOrder,
     categoryName: input.scorerSelection === 'assignments' ? labels.scorerByAssignments
-      : [input.scorerDepartmentName, input.scorerIdentityName].filter(Boolean).join(' / ') };
+      : input.scorerSelection === 'criteria' ? input.scorerLabel || labels.participantScope.all
+        : [input.scorerDepartmentName, input.scorerIdentityName].filter(Boolean).join(' / ') };
 }
 
 function key(data) {
   const c = data.clause;
-  return JSON.stringify([data.templateId, c.scopeType, c.targetIdentityId, c.natureIds, c.objectIds, c.groupNames]);
+  return JSON.stringify([data.templateId, c.scopeType, c.targetIdentityId, c.natureIds, c.objectIds, c.groupNames,
+    c.scopeType === 'criteria' ? require('../utils/participantScope').normalize(c.targetCriteria, true) : null, c.targetAssignmentIds]);
 }
 
 async function prepare(connection, orgId, ruleId, input, reject) {

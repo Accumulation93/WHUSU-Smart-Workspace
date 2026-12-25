@@ -62,10 +62,14 @@ const connection = {
     if (normalized.startsWith('SELECT * FROM rate_target_rules WHERE org_id=?')) {
       return [state.rules.filter(row => row.org_id === params[0] && row.activity_id === params[1] && row.id !== params[2])];
     }
+    if (normalized.startsWith('SELECT r.id FROM rate_target_rules r LEFT JOIN')) {
+      return [state.rules.filter(row => row.org_id === params[0] && row.id === params[1]
+        && (row.scorer_selection === 'criteria' || state.clauses.some(c => c.rule_id === row.id && ['criteria','assignments'].includes(c.scope_type))))];
+    }
     if (normalized.startsWith('UPDATE rate_target_rules SET scorer_selection=')) {
-      const row = state.rules.find(item => item.id === params[2] && item.org_id === params[3]);
+      const row = state.rules.find(item => item.id === params[3] && item.org_id === params[4]);
       assert(row);
-      Object.assign(row, { scorer_selection: params[0], scorer_assignment_ids: params[1] });
+      Object.assign(row, { scorer_selection: params[0], scorer_assignment_ids: params[1], scorer_criteria: params[2] });
       return [{ affectedRows: 1 }];
     }
     if (normalized.startsWith('SELECT id, nature_ids FROM rate_target_rules')) {

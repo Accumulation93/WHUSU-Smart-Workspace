@@ -11,13 +11,27 @@
           @picking="picking = $event" @notice="objective.notice = $event" @save="objective.save" @cancel="cancelObjective" />
       </div>
       <template v-if="showSubjectiveEditor">
-      <label class="field"><span class="field-label">{{ extension.scorerScope }}</span><select v-model="form.scorerSelection" class="field-input" :disabled="blocked"><option value="conditions">{{ extension.scorerByConditions }}</option><option value="assignments">{{ extension.scorerByAssignments }}</option></select></label>
-      <div v-if="form.scorerSelection==='assignments'" class="stack"><ReadonlyPersonTable :people="scorerPeople" /><button class="btn btn-secondary" :disabled="blocked" @click="scorerPicker=true">{{ extension.chooseScorers }}</button></div>
+      <label class="field"><span class="field-label">{{ extension.scorerScope }}</span>
+        <select :value="form.scorerSelection === 'assignments' ? 'assignments' : supportsScope ? 'criteria' : 'conditions'"
+          class="field-input" :aria-label="extension.scorerScope" :disabled="blocked" @change="setScorerMode($event.target.value)">
+          <option :value="supportsScope ? 'criteria' : 'conditions'">{{ supportsScope ? scopeCopy.conditions : extension.scorerByConditions }}</option>
+          <option value="assignments">{{ scopeCopy.assignments }}</option>
+        </select>
+      </label>
+      <div v-if="form.scorerSelection === 'assignments'" class="stack-tight">
+        <div class="panel-head"><span class="chip chip-blue">{{ scopeCopy.assignmentCount(scorerPeople.length) }}</span>
+          <button type="button" class="btn-quiet" :disabled="blocked" @click="scorerPicker=true">{{ extension.chooseScorers }}</button></div>
+        <ReadonlyPersonTable v-if="scorerPeople.length" :people="scorerPeople" />
+      </div>
+      <ScoringParticipantScope v-else-if="supportsScope" :model-value="form.scorerCriteria || blankCriteria()"
+        :dictionaries="dictionaries" :disabled="blocked" @update:model-value="setScorerCriteria" />
+      <template v-else>
       <div v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.legacyNature">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card" :class="{'selection-option-card-selected':(form.natureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.natureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,false)">{{ nature.name }}</button></div></div>
       <label v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ ui.copy_2c2a412327 }}</span><select v-model="form.scorerDepartmentId" class="field-input" :aria-label="ui.copy_2c2a412327" :disabled="blocked" @change="form.scorerDepartment=departments.find(row=>row.id===form.scorerDepartmentId)?.name || ''"><option value="">{{ ui.copy_eada426deb }}</option><option v-for="department in departments" :key="department.id" :value="department.id">{{ department.name }}</option></select></label>
       <label v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ ui.copy_bf4cf396ad }}</span><select v-model="form.scorerIdentityId" class="field-input" :aria-label="ui.copy_bf4cf396ad" :disabled="blocked || !form.natureIds?.length" @change="form.scorerIdentity=identities.find(row=>row.id===form.scorerIdentityId)?.name || ''"><option value="">{{ form.natureIds?.length ? relations.selectIdentity : relations.chooseNatureFirst }}</option><option v-for="identity in scorerIdentities" :key="identity.id" :value="identity.id">{{ identity.name }}</option></select></label>
+      </template>
       <div class="rule-actions"><button type="button" class="btn btn-primary" :disabled="blocked" @click="save">{{ ui.saveScorerCategory }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="reset">{{ ui.createScorerCategory }}</button><button v-if="canUpdateRecord" type="button" class="btn btn-secondary" :disabled="blocked" @click="apply">{{ ui.applyToSelectedScorerCategories }}</button><button v-if="canCreateRecord" type="button" class="btn btn-secondary" :disabled="blocked" @click="generate">{{ ui.copy_40f8a2873c }}</button></div>
-      <ScoringGuidance v-if="canCreateRecord">{{ ui.generateScorerCategoriesHelp }}</ScoringGuidance>
+
       <div v-if="!isObject" class="switch-row"><div class="stack-tight"><span class="field-label">{{ ui.copy_b2c24eb575 }}</span></div><UiSwitch :checked="form.allowSelfAssessment" :label="ui.copy_b2c24eb575" :disabled="blocked" @change="form.allowSelfAssessment=$event.target.checked" /></div>
       <div v-if="canCreateRecord || canUpdateRecord" class="ratio-activity-row">
         <label class="field"><span class="field-label">{{ extension.unknownRatio.policy.activityTotal.label }}</span><input v-model="activityUnknownRatioMaxPercent" class="field-input" inputmode="decimal" :aria-label="extension.unknownRatio.policy.activityTotal.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
@@ -31,17 +45,28 @@
       <div class="panel-head"><span class="list-row-title">{{ isObject ? extension.objectScopeTitle : ui.copy_ec62916da5 }}</span><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause()">{{ isObject ? extension.addObjectScopeRule : ui.copy_80708ed559 }}</button></div>
       <p v-if="!form.clauses.length" class="empty-state">{{ isObject ? extension.objectRuleRequired : ui.copy_1f4cbedfa9 }}</p>
       <article v-for="(clause,index) in form.clauses" :key="index" class="list-row rule-row stack">
-        <div v-if="!isObject" class="row row-wrap"><span class="field-label">{{ relations.nature }}</span><span v-if="clause.natureIds===null" class="chip chip-blue">{{ relations.legacyScope }}</span><span v-for="id in clause.natureIds" :key="id" class="chip chip-blue">{{ natures.find(item=>item.id===id)?.name || relations.natureMissing }}</span></div>
-        <strong>{{ isObject ? scopeLabel(clause.scopeType) : (clause.targetIdentity || ui.copy_c2453e59bf) }}</strong><div class="row row-wrap"><span class="chip chip-blue">{{ scopeLabel(clause.scopeType) }}</span><span v-if="!isObject" class="chip chip-sky">{{ clause.targetIdentity || ui.copy_05686d877c }}</span><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
+        <strong>{{ isObject ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</strong>
+        <ReadonlyPersonTable v-if="clause.scopeType === 'assignments'" :people="peopleFor(clause.targetAssignmentIds)" />
+        <div class="row row-wrap"><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
         <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes' && config.trimHighCount != null && config.trimLowCount != null" class="chip chip-orange">{{ trimLabel(config) }}</span></div></div>
         <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause(index)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeClause(index)">{{ ui.copy_acc985cabc }}</button></div>
       </article>
     </section>
     <section v-if="showSubjectiveEditor && form.isRuleClauseEditorVisible" ref="clauseEditor" class="card stack">
       <div class="panel-head"><div class="stack-tight"><span class="list-row-title">{{ isObject ? extension.objectScopeEditorTitle : ui.copy_7616809fea }}</span><span class="chip chip-blue">{{ isObject ? (form.clauseEditingIndex>=0 ? extension.objectScopeEditing : extension.objectScopeNewPrompt) : (form.clauseEditingIndex>=0 ? ui.copy_75d14ce844 : ui.copy_67055d67dc) }}</span></div><button type="button" class="btn-quiet" :disabled="blocked" @click="openConfig(form.clauseTemplateConfigs.length)">{{ ui.copy_104a8f33bb }}</button></div>
-      <label class="field"><span class="field-label">{{ isObject ? extension.objectScopeField : ui.copy_4a52d5ce73 }}</span><select v-model="form.clauseScope" class="field-input" :aria-label="isObject ? extension.objectScopeField : ui.copy_4a52d5ce73" :disabled="blocked"><option v-for="scope in scopeOptions" :key="scope.value" :value="scope.value">{{ scope.label }}</option></select></label>
+      <label class="field"><span class="field-label">{{ isObject ? extension.objectScopeField : ui.copy_4a52d5ce73 }}</span><select :value="form.clauseScope" @change="setClauseMode($event.target.value)" class="field-input" :aria-label="isObject ? extension.objectScopeField : ui.copy_4a52d5ce73" :disabled="blocked"><option v-for="scope in scopeOptions" :key="scope.value" :value="scope.value">{{ scope.label }}</option></select></label>
+      <div v-if="!isObject && form.clauseScope === 'assignments'" class="stack-tight">
+        <div class="panel-head"><span class="chip chip-blue">{{ scopeCopy.assignmentCount(targetPeople.length) }}</span>
+          <button type="button" class="btn-quiet" :disabled="blocked" @click="targetPicker=true">{{ scopeCopy.chooseTargets }}</button></div>
+        <ReadonlyPersonTable v-if="targetPeople.length" :people="targetPeople" />
+      </div>
+      <ScoringParticipantScope v-else-if="!isObject && supportsScope" target
+        :model-value="form.clauseTargetCriteria || blankCriteria()" :dictionaries="dictionaries"
+        :disabled="blocked" @update:model-value="setTargetCriteria" />
+      <template v-else-if="!isObject">
       <div v-if="!isObject" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.clauseNatureIds===null">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card" :class="{'selection-option-card-selected':(form.clauseNatureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.clauseNatureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,true)">{{ nature.name }}</button></div></div>
       <label v-if="!isObject" class="field"><span class="field-label">{{ ui.copy_ca92a29121 }}</span><select v-model="form.clauseTargetIdentityId" class="field-input" :aria-label="ui.copy_ca92a29121" :disabled="blocked || !form.clauseNatureIds?.length" @change="form.clauseTargetIdentity=identities.find(row=>row.id===form.clauseTargetIdentityId)?.name || ''"><option value="">{{ form.clauseNatureIds?.length ? relations.selectIdentity : relations.chooseNatureFirst }}</option><option v-for="identity in targetIdentities" :key="identity.id" :value="identity.id">{{ identity.name }}</option></select></label>
+      </template>
       <div v-if="isObject && form.clauseScope==='specific_objects'" class="stack"><div class="row row-wrap"><span v-for="id in form.clauseObjectIds" :key="id" class="chip chip-blue">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span></div><button class="btn btn-secondary" :disabled="blocked" @click="objectPicker=true">{{ extension.chooseObjects }}</button></div>
       <div v-if="isObject && form.clauseScope==='object_groups'" class="rule-actions"><button v-for="group in objectGroups" :key="group" class="selection-option-card" :class="{'selection-option-card-selected':form.clauseGroupNames.includes(group)}" :disabled="blocked" @click="toggleGroup(group)">{{ group || extension.noGroup }}</button></div>
       <div class="switch-row"><div class="stack-tight"><span class="field-label">{{ ui.copy_6a286f4221 }}</span></div><UiSwitch :checked="form.clauseRequireAllComplete" :label="ui.copy_6a286f4221" :disabled="blocked" @change="form.clauseRequireAllComplete=$event.target.checked" /></div>
@@ -82,10 +107,11 @@
       </template>
       <div class="list">
         <article v-for="row in filtered" :key="'subjective:' + row.id" class="selection-option-card rule-row stack-tight" :class="{'selection-option-card-selected':state.selected.includes(row.id)}" role="checkbox" :aria-checked="state.selected.includes(row.id)" :aria-disabled="blocked" tabindex="0" @click="toggle(row.id)" @keydown.enter.self.prevent="toggle(row.id)" @keydown.space.self.prevent="toggle(row.id)">
-          <div v-if="row.scorerSelection!=='assignments'" class="row row-wrap"><span class="field-label">{{ relations.nature }}</span><span v-if="row.natureIds==null" class="chip chip-blue">{{ relations.legacyScope }}</span><span v-for="id in row.natureIds" :key="id" class="chip chip-blue">{{ natures.find(item=>item.id===id)?.name || relations.natureMissing }}</span></div>
-          <strong>{{ row.scorerSelection==='assignments' ? extension.scorerByAssignments : row.scorerDepartment + ' / ' + row.scorerIdentity }}</strong><ReadonlyPersonTable v-if="row.scorerSelection==='assignments'" :people="peopleFor(row.scorerAssignmentIds)" /><span class="chip chip-blue">{{ isObject ? extension.objectScopeRuleCount.replace('{count}', row.clauses.length) : row.clauses.length + ' ' + ui.copy_7c4117217c }}</span>
+          <strong>{{ scorerSummary(row) }}</strong>
+          <ReadonlyPersonTable v-if="row.scorerSelection==='assignments'" :people="peopleFor(row.scorerAssignmentIds)" /><span class="chip chip-blue">{{ isObject ? extension.objectScopeRuleCount.replace('{count}', row.clauses.length) : row.clauses.length + ' ' + ui.copy_7c4117217c }}</span>
           <div v-if="row.scorerUnknownRatioPolicy" class="row row-wrap"><span class="chip chip-sky">{{ extension.unknownRatio.policy.summary.scorerTotal({ maxPercent: row.scorerUnknownRatioPolicy.maxPercent }) }}</span></div>
-          <div v-for="(clause,clauseIndex) in row.clauses" :key="clauseIndex" class="row row-wrap"><span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky">{{ policySummary(policy,clause) }}</span></div>
+          <div v-for="(clause,clauseIndex) in row.clauses" :key="clauseIndex" class="row row-wrap">
+            <span v-if="supportsScope && !isObject" class="chip chip-sky scope-chip">{{ targetSummary(clause) }}</span><span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky">{{ policySummary(policy,clause) }}</span></div>
           <div class="card-actions" @click.stop><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="remove(row)">{{ ui.copy_acc985cabc }}</button></div>
         </article>
         <p v-if="!filtered.length && rows.length && !loadNotice && !loading" class="muted">{{ modeCopy.noMatchingSubjective }}</p>
@@ -96,7 +122,10 @@
       </div>
     </section>
     <ScoringObjectPicker v-if="objectPicker" :options="objects" :value="form.clauseObjectIds" @cancel="objectPicker=false" @confirm="form.clauseObjectIds=$event;objectPicker=false" />
-    <PersonnelPicker v-if="scorerPicker" mode="assignment" :options="scorerOptions" :value="scorerPeople" @cancel="scorerPicker=false" @confirm="form.scorerAssignmentIds=$event.map(row=>row.assignmentId);scorerPicker=false" />
+    <PersonnelPicker v-if="targetPicker" mode="assignment" :title="scopeCopy.chooseTargets"
+      :options="targetOptions" :value="targetPeople" @cancel="targetPicker=false"
+      @confirm="form.clauseTargetAssignmentIds=$event.map(row=>row.assignmentId);targetPicker=false" />
+    <PersonnelPicker v-if="scorerPicker" mode="assignment" :title="extension.chooseScorers" :options="scorerOptions" :value="scorerPeople" @cancel="scorerPicker=false" @confirm="form.scorerAssignmentIds=$event.map(row=>row.assignmentId);scorerPicker=false" />
     <Teleport to="body"><article v-if="drag.state.active" class="list-row question-ghost rule-row" :style="drag.state.style"><strong>{{ drag.state.question.templateName }}</strong></article></Teleport>
   </div>
 </template>
@@ -107,6 +136,8 @@ function trimLabel({ trimHighCount: high, trimLowCount: low }) {
   if (low > 0) return ui.trimLowest.replace('{low}', low);
   return ui.keepScores;
 }
+import ScoringParticipantScope from './ScoringParticipantScope.vue';
+import { blankCriteria, forScorer, forTarget, validateCriteria, criteriaSummary, scorerPayload } from '@/runtime/scoringParticipantScope.js';
 import ScoringGuidance from './ScoringGuidance.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import PersonnelPicker from './PersonnelPicker.vue';
@@ -153,12 +184,95 @@ const categoryEditor=ref(null),clauseEditor=ref(null),configPane=ref(null);
 const natures=ref([]),objects=ref([]),assignments=ref([]),objectPicker=ref(false),scorerPicker=ref(false);
 const isObject=computed(()=>activity.value?.targetKind==='object');
 const objectScopes=[{value:'all_objects',label:extension.allObjects},{value:'object_groups',label:extension.objectGroups},{value:'specific_objects',label:extension.specifiedObjects}];
-const scopeOptions=computed(()=>isObject.value?objectScopes:RULE_SCOPE_OPTIONS);
+const scopeCopy = extension.participantScope;
+const supportsScope = ref(false), workGroups = ref([]), targetPicker = ref(false);
+const newModes = ['criteria', 'assignments'].map(value => ({ value, label: getScopeLabel(value) }));
+const scopeOptions = computed(() => isObject.value ? objectScopes : supportsScope.value ? [...newModes,...RULE_SCOPE_OPTIONS] : RULE_SCOPE_OPTIONS);
+const indexed = list => new Map(list.map(item => [item.id, item]));
+const dictionaries = computed(() => ({
+  natureIds: indexed(natures.value), departmentIds: indexed(departments.value),
+  identityIds: indexed(identities.value), workGroupIds: indexed(workGroups.value)
+}));
+const assignmentMap = computed(() => new Map(assignments.value.map(item => [item.assignmentId, item])));
+function scorerSummary(row) {
+  if (row.scorerSelection === 'assignments') return scopeCopy.assignmentCount(row.scorerAssignmentIds.length);
+  if (!supportsScope.value) return row.scorerDepartment + ' / ' + row.scorerIdentity;
+  if (row.scorerSelection !== 'criteria') {
+    const parts = [row.scorerDepartment || dictionaries.value.departmentIds.get(row.scorerDepartmentId)?.name,
+      row.scorerIdentity || dictionaries.value.identityIds.get(row.scorerIdentityId)?.name];
+    if (row.natureIds?.length) parts.unshift(scopeCopy.values(row.natureIds.map(id => dictionaries.value.natureIds.get(id)?.name || relations.natureMissing)));
+    return scopeCopy.summary(parts.filter(Boolean));
+  }
+  return criteriaSummary(forScorer(row), dictionaries.value);
+}
+function targetSummary(clause) {
+  if (clause.scopeType === 'assignments') return scopeCopy.assignmentCount(clause.targetAssignmentIds.length);
+  return criteriaSummary(forTarget(clause), dictionaries.value);
+}
+function setScorerMode(mode) {
+  if (blocked.value) return;
+  form.value.scorerSelection = mode;
+  if (mode === 'criteria' && !form.value.scorerCriteria) form.value.scorerCriteria = blankCriteria();
+}
+function setScorerCriteria(value) {
+  form.value.scorerSelection = 'criteria';
+  form.value.scorerCriteria = value;
+}
+function setTargetCriteria(value) {
+  form.value.clauseScope = 'criteria';
+  form.value.clauseTargetCriteria = value;
+}
+function setClauseMode(mode) {
+  if (blocked.value) return;
+  form.value.clauseScope = mode;
+  if (!supportsScope.value || isObject.value || mode === 'assignments' || mode === 'criteria') return;
+  const criteria = forTarget({ scopeType: mode });
+  if (form.value.clauseTargetCriteria?.natureIds !== 'same') {
+    criteria.natureIds = form.value.clauseTargetCriteria?.natureIds ?? null;
+  }
+  if (criteria.identityIds && Array.isArray(form.value.clauseTargetCriteria?.identityIds)) {
+    criteria.identityIds = form.value.clauseTargetCriteria.identityIds.slice();
+  }
+  form.value.clauseTargetCriteria = criteria;
+  form.value.clauseNatureIds = criteria.natureIds;
+  form.value.clauseTargetIdentityId = criteria.identityIds?.[0] || '';
+  form.value.clauseTargetIdentity = dictionaries.value.identityIds.get(form.value.clauseTargetIdentityId)?.name || '';
+  if (criteria.identityIds?.length > 1) form.value.clauseScope = 'criteria';
+}
+function validatePeople(ids, missing) {
+  if (!ids?.length) return missing;
+  return ids.some(id => !assignmentMap.value.has(id)) ? scopeCopy.unavailable : '';
+}
+function validateScorer(row) {
+  if (row.scorerSelection === 'assignments') return validatePeople(row.scorerAssignmentIds, extension.scorersRequired);
+  if (row.scorerSelection === 'criteria') return validateCriteria(row.scorerCriteria, dictionaries.value);
+  if (!supportsScope.value && !row.natureIds?.length) return relations.selectNatureRequired;
+  if (!row.scorerDepartmentId || !row.scorerIdentityId) return messages.copy_f6ace868f2;
+  return supportsScope.value ? validateCriteria(forScorer(row), dictionaries.value) : '';
+}
+function validateTargets(clauses) {
+  if (isObject.value) return '';
+  for (const clause of clauses) {
+    if (clause.scopeType === 'assignments') {
+      const error = validatePeople(clause.targetAssignmentIds, scopeCopy.targetsRequired);
+      if (error) return error;
+    } else if (supportsScope.value) {
+      const error = validateCriteria(forTarget(clause), dictionaries.value, true);
+      if (error) return error;
+    } else if (!clause.natureIds?.length) return relations.selectNatureRequired;
+  }
+  return '';
+}
 const objectGroups=computed(()=>[...new Set(objects.value.map(row=>row.groupName || ''))]);
-function peopleFor(ids){return (ids||[]).map(id=>{const person=assignments.value.find(row=>row.assignmentId===id);return person?{...person,positions:[{identityCategory:person.identityCategory||person.identity,department:person.department,workGroup:person.workGroup}]}:{assignmentId:id,name:extension.unavailableAssignment};});}
+function peopleFor(ids){return (ids||[]).map(id=>{const person=assignmentMap.value.get(id);return person?{...person,positions:[{identityCategory:person.identityCategory||person.identity,department:person.department,workGroup:person.workGroup}]}:{assignmentId:id,name:extension.unavailableAssignment};});}
 function policySummary(policy,clause){if(policy.scopeType==='clause_all')return extension.unknownRatio.policy.summary.clauseAll({maxPercent:policy.maxPercent});const ids=new Set(policy.templateIds||[]);const names=(clause.templateConfigs||[]).filter(item=>ids.has(item.templateId)).map(item=>item.templateName||extension.targetUnavailable).join('、');return extension.unknownRatio.policy.summary.partial({templateNames:names||extension.targetUnavailable,maxPercent:policy.maxPercent});}
 const scorerPeople=computed(()=>peopleFor(form.value.scorerAssignmentIds));
-const scorerOptions=computed(()=>assignments.value.concat(scorerPeople.value.filter(row=>!assignments.value.some(item=>item.assignmentId===row.assignmentId))));
+function optionsFor(people) {
+  return assignments.value.concat(people.filter(row => !assignmentMap.value.has(row.assignmentId)));
+}
+const scorerOptions = computed(() => optionsFor(scorerPeople.value));
+const targetPeople = computed(() => peopleFor(form.value.clauseTargetAssignmentIds));
+const targetOptions = computed(() => optionsFor(targetPeople.value));
 function toggleGroup(group){form.value.clauseGroupNames=form.value.clauseGroupNames.includes(group)?form.value.clauseGroupNames.filter(value=>value!==group):form.value.clauseGroupNames.concat(group);}
 
 const scorerIdentities=computed(()=>identities.value.filter(item=>(item.natureIds||[]).some(id=>(form.value.natureIds||[]).includes(id))));
@@ -180,14 +294,35 @@ const picking = ref(false), objectiveBusy = ref(false);
 const blocked=computed(()=>props.disabled || objectiveBusy.value || picking.value || loading.value || busy.value || !!loadNotice.value || !activity.value || props.state.pending);
 const activitySwitchBlocked=computed(()=>props.disabled || objectiveBusy.value || picking.value || loading.value || busy.value || props.state.pending);
 const drag=useQuestionDrag(configPane,configs,blocked,moveConfig,{pageScroll:true});
-const filtered=computed(()=>rows.value.filter(row=>(!props.state.filters.department || row.scorerDepartment===props.state.filters.department) && (!props.state.filters.identity || row.scorerIdentity===props.state.filters.identity)));
-const filterDepartments=computed(()=>[...new Set(rows.value.map(row=>row.scorerDepartment))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'zh-CN')));
-const filterIdentities=computed(()=>[...new Set(rows.value.map(row=>row.scorerIdentity))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'zh-CN')));
+function filterNames(row, department) {
+  const key = department ? 'departmentIds' : 'identityIds';
+  if (row.scorerSelection === 'assignments') {
+    return (row.scorerAssignmentIds || []).map(id => assignmentMap.value.get(id)?.[department ? 'department' : 'identity']).filter(Boolean);
+  }
+  if (row.scorerSelection !== 'criteria') return [department ? row.scorerDepartment : row.scorerIdentity].filter(Boolean);
+  const values = row.scorerCriteria[key];
+  if (department && !values && row.scorerCriteria.workGroupIds) {
+    return row.scorerCriteria.workGroupIds.map(id => dictionaries.value.workGroupIds.get(id)?.departmentId)
+      .map(id => dictionaries.value.departmentIds.get(id)?.name).filter(Boolean);
+  }
+  return (values || []).map(id => dictionaries.value[key].get(id)?.name).filter(Boolean);
+}
+const filterIndex = computed(() => rows.value.map(row => ({
+  row, departments: filterNames(row, true), identities: filterNames(row, false)
+})));
+const filtered = computed(() => filterIndex.value.filter(item =>
+  (!props.state.filters.department || item.departments.includes(props.state.filters.department))
+  && (!props.state.filters.identity || item.identities.includes(props.state.filters.identity))).map(item => item.row));
+const filterDepartments=computed(()=>[...new Set(filterIndex.value.flatMap(item=>item.departments))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'zh-CN')));
+const filterIdentities=computed(()=>[...new Set(filterIndex.value.flatMap(item=>item.identities))].filter(Boolean).sort((a,b)=>a.localeCompare(b,'zh-CN')));
 const allSelected=computed(()=>filtered.value.length>0 && filtered.value.every(row=>props.state.selected.includes(row.id)));
 const scopeLabel=getScopeLabel;let generation=0,disposed=false,seed=0;
 const scope=()=>[session.context?.organizationId,session.context?.contextId].join('|');const current=expected=>!disposed && expected===scope();
 function withKey(config){return {...createTemplateConfig(config),key:++seed};}
-function reset(){Object.assign(form.value,emptyRuleForm());objectPicker.value=false;scorerPicker.value=false;props.state.configIndex=-1;actionNotice.value='';editNotice.value='';}
+function freshForm() {
+  return emptyRuleForm(supportsScope.value);
+}
+function reset(){Object.assign(form.value,freshForm());targetPicker.value=false;objectPicker.value=false;scorerPicker.value=false;props.state.configIndex=-1;actionNotice.value='';editNotice.value='';}
 async function reveal(editor){await nextTick();editor.value?.scrollIntoView({block:'nearest'});}
 const activityOptions=ref([]);
 const objective = ref(null), objectiveVersion = ref(0), objectiveEditor = ref(null);
@@ -221,7 +356,7 @@ async function cancelObjective() {
 }
 async function selectActivity(id) {
   if (activitySwitchBlocked.value || id === selectedActivity.value || !combinedActivities.value.some(row => row.id === id)) return;
-  const confirmed = (!objectiveEditor.value?.dirty && (!canWriteRecord.value || JSON.stringify(form.value) === JSON.stringify(emptyRuleForm())))
+  const confirmed = (!objectiveEditor.value?.dirty && (!canWriteRecord.value || JSON.stringify(form.value) === JSON.stringify(freshForm())))
     || await confirmAction({ title: extension.switchActivityTitle, body: extension.switchActivityConfirm, confirmText: extension.confirmSwitch, cancelText: extension.cancelSwitch });
   if (!confirmed || activitySwitchBlocked.value) return;
   objective.value?.cancel();
@@ -242,9 +377,17 @@ async function load(){
     if(!Array.isArray(activities.list)||!Array.isArray(departmentData.departments)||!Array.isArray(identityData.identities)||!Array.isArray(templateData.list))throw new Error();
     activityOptions.value=activities.list;const active=activities.list.find(row=>row.id===props.state.activityId) || (objective.value?.activities.some(row => row.id === props.state.activityId) ? null : activities.list.find(row=>row.isCurrent===true) || activities.list[0] || null);
     const result=active?requireSuccess(await callApi('listRateRules',{activityId:active.id})):{rules:[]};if(!current(expected)||request!==generation)return;
-    if(!Array.isArray(result.rules)||result.rules.some(row=>!row?.id || !Array.isArray(row.clauses)||row.clauses.some(clause=>![...RULE_SCOPE_OPTIONS,...objectScopes].some(option=>option.value===clause?.scopeType)||!Array.isArray(clause.templateConfigs))))throw new Error();
+    if(!Array.isArray(result.rules)||result.rules.some(row=>!row?.id || !Array.isArray(row.clauses)||row.clauses.some(clause=>![...RULE_SCOPE_OPTIONS,...objectScopes,...newModes].some(option=>option.value===clause?.scopeType)||!Array.isArray(clause.templateConfigs))))throw new Error();
+    supportsScope.value = Array.isArray(result.configurationCandidates?.workGroups);
+    workGroups.value = result.configurationCandidates?.workGroups || [];
+    if (result.rules.some(row => (row.scorerSelection === 'criteria' && !row.scorerCriteria)
+      || (row.scorerSelection === 'assignments' && !Array.isArray(row.scorerAssignmentIds))
+      || row.clauses.some(c => (c.scopeType === 'criteria' && !c.targetCriteria)
+        || (c.scopeType === 'assignments' && !Array.isArray(c.targetAssignmentIds)))
+      || !['conditions','criteria','assignments'].includes(row.scorerSelection || 'conditions') ||
+      (!supportsScope.value && (row.scorerSelection === 'criteria' || row.clauses.some(c => ['criteria', 'assignments'].includes(c.scopeType)))))) throw new Error();
     natures.value=result.configurationCandidates?.assignmentNatures||[];objects.value=result.configurationCandidates?.objects||[];assignments.value=result.configurationCandidates?.assignments||[];
-    if(active && props.state.activityId!==active.id){reset();props.state.activityId=active?.id||'';props.state.selected=[];props.state.filters={department:'',identity:''};}
+    if(active && (props.state.activityId!==active.id || (supportsScope.value && !form.value.id && !form.value.scorerCriteria))){reset();props.state.activityId=active?.id||'';props.state.selected=[];props.state.filters={department:'',identity:''};}
     activity.value=active;activityUnknownRatioMaxPercent.value=result.activityUnknownRatioPolicy?String(result.activityUnknownRatioPolicy.maxPercent):'';departments.value=enforced?(result.configurationCandidates?.departments||[]):departmentData.departments;identities.value=enforced?(result.configurationCandidates?.identities||[]):identityData.identities;templates.value=enforced?(result.configurationCandidates?.templates||[]):templateData.list;rows.value=result.rules;props.state.selected=props.state.selected.filter(id=>rows.value.some(row=>row.id===id));loadNotice.value='';
     if(props.state.pending){props.state.pending=false;if(props.state.resetAfterRead){reset();props.state.resetAfterRead=false;}}
   }catch(error){if(current(expected)&&request===generation)loadNotice.value=errorText(error,messages.copy_58d149dfbb);}finally{if(current(expected)&&request===generation)loading.value=false;}
@@ -254,8 +397,8 @@ function toggleAll(){if(blocked.value)return;const selected=new Set(props.state.
 function invert(){if(blocked.value)return;for(const row of filtered.value)toggle(row.id);}
 function clearConfig(){Object.assign(form.value,{clauseTemplateId:'',clauseTemplateName:'',clauseTemplateMode:'subjective',clauseTemplateWeight:'1',clauseCalculationMethod:'weighted_average',clauseTrimHighCount:0,clauseTrimLowCount:0,clauseTemplateConfigEditingIndex:-1});props.state.configIndex=-1;}
 function cancelConfig(){if(blocked.value)return;clearConfig();editNotice.value='';}
-function cancelClause(){if(blocked.value)return;const blank=emptyRuleForm();for(const key of Object.keys(blank).filter(key=>(key.startsWith('clause') && key!=='clauses')||key.startsWith('is')))form.value[key]=blank[key];clearConfig();editNotice.value='';}
-async function openClause(index=-1){if(blocked.value)return;cancelClause();form.value.isRuleClauseEditorVisible=true;if(isObject.value)form.value.clauseScope='all_objects';if(index>=0){const clause=normalizeClauseForEdit(form.value.clauses[index]);const clauseAll=clause.unknownRatioPolicies.find(policy=>policy.scopeType==='clause_all');Object.assign(form.value,{clauseObjectIds:clause.objectIds || [],clauseGroupNames:clause.groupNames || [],clauseNatureIds:clause.natureIds,clauseEditingIndex:index,clauseScope:clause.scopeType,clauseTargetIdentityId:clause.targetIdentityId,clauseTargetIdentity:clause.targetIdentity,clauseRequireAllComplete:clause.requireAllComplete,clauseUnknownRatioMaxPercent:clauseAll?String(clauseAll.maxPercent):'',clauseUnknownRatioSubsetPolicies:clause.unknownRatioPolicies.filter(policy=>policy.scopeType==='clause_templates').map(policy=>({maxPercent:String(policy.maxPercent),templateIds:(policy.templateIds||[]).slice()})),clauseTemplateConfigs:clause.templateConfigs.map(withKey)});}await reveal(clauseEditor);}
+function cancelClause(){if(blocked.value)return;const blank=freshForm();for(const key of Object.keys(blank).filter(key=>(key.startsWith('clause') && key!=='clauses')||key.startsWith('is')))form.value[key]=blank[key];clearConfig();editNotice.value='';}
+async function openClause(index=-1){if(blocked.value)return;cancelClause();form.value.isRuleClauseEditorVisible=true;if(isObject.value)form.value.clauseScope='all_objects';else if(supportsScope.value)form.value.clauseScope='criteria';if(index>=0){const clause=normalizeClauseForEdit(form.value.clauses[index]);const clauseAll=clause.unknownRatioPolicies.find(policy=>policy.scopeType==='clause_all');Object.assign(form.value,{clauseTargetCriteria:forTarget(clause),clauseTargetAssignmentIds:clause.targetAssignmentIds || [],clauseObjectIds:clause.objectIds || [],clauseGroupNames:clause.groupNames || [],clauseNatureIds:clause.natureIds,clauseEditingIndex:index,clauseScope:clause.scopeType,clauseTargetIdentityId:clause.targetIdentityId,clauseTargetIdentity:clause.targetIdentity,clauseRequireAllComplete:clause.requireAllComplete,clauseUnknownRatioMaxPercent:clauseAll?String(clauseAll.maxPercent):'',clauseUnknownRatioSubsetPolicies:clause.unknownRatioPolicies.filter(policy=>policy.scopeType==='clause_templates').map(policy=>({maxPercent:String(policy.maxPercent),templateIds:(policy.templateIds||[]).slice()})),clauseTemplateConfigs:clause.templateConfigs.map(withKey)});}await reveal(clauseEditor);}
 function addPartialRatioPolicy(){if(blocked.value || form.value.clauseUnknownRatioSubsetPolicies.length>=20)return;form.value.clauseUnknownRatioSubsetPolicies.push({maxPercent:'',templateIds:[]});}
 function removePartialRatioPolicy(index){if(blocked.value)return;form.value.clauseUnknownRatioSubsetPolicies.splice(index,1);}
 function togglePartialTemplate(policyIndex,templateId){if(blocked.value)return;const policy=form.value.clauseUnknownRatioSubsetPolicies[policyIndex];if(!policy)return;const selected=new Set(policy.templateIds||[]);if(selected.has(templateId))selected.delete(templateId);else selected.add(templateId);policy.templateIds=[...selected];}
@@ -274,19 +417,94 @@ function saveConfig(){
 }
 function moveConfig(from,to){if(blocked.value)return;const [config]=configs.value.splice(from,1);configs.value.splice(to,0,config);form.value.clauseTemplateConfigs=refreshTemplateConfigSortOrder(configs.value);clearConfig();}
 function removeConfig(index){if(blocked.value)return;const removed=configs.value[index];configs.value.splice(index,1);form.value.clauseTemplateConfigs=refreshTemplateConfigSortOrder(configs.value);if(removed){form.value.clauseUnknownRatioSubsetPolicies=form.value.clauseUnknownRatioSubsetPolicies.map(policy=>({...policy,templateIds:(policy.templateIds||[]).filter(id=>id!==removed.templateId)})).filter(policy=>policy.templateIds.length);}clearConfig();}
-async function saveClause(){if(blocked.value)return;if(!isObject.value&&!form.value.clauseNatureIds?.length){editNotice.value=relations.selectNatureRequired;return;}if(!isObject.value&&form.value.clauseScope!=='all_people' && !form.value.clauseScope.endsWith('_all') && !form.value.clauseTargetIdentityId){editNotice.value=messages.copy_7151fd51a0;return;}const result=buildRuleClausesForSave(form.value);if(!result.ok){editNotice.value=result.message;return;}if(form.value.clauseEditingIndex<0 && result.clauses.length===form.value.clauses.length){editNotice.value=messages.copy_7aed7111ba;return;}const added=result.clauses[form.value.clauseEditingIndex>=0?form.value.clauseEditingIndex:result.clauses.length-1];if(!added?.templateConfigs.length){editNotice.value=messages.copy_0752b95158;return;}if(!isObject.value&&form.value.clauseEditingIndex>=0&&form.value.clauses[form.value.clauseEditingIndex].natureIds==null&&!await confirmScope(form.value.clauseNatureIds))return;form.value.clauses=result.clauses;cancelClause();}
+async function saveClause() {
+  if (blocked.value) return;
+  if (!isObject.value && !supportsScope.value && !form.value.clauseNatureIds?.length) {
+    editNotice.value = relations.selectNatureRequired;
+    return;
+  }
+  if (!isObject.value && !supportsScope.value && form.value.clauseScope !== 'all_people' &&
+      !form.value.clauseScope.endsWith('_all') && !form.value.clauseTargetIdentityId) {
+    editNotice.value = messages.copy_7151fd51a0;
+    return;
+  }
+  const result = buildRuleClausesForSave(form.value);
+  const message = result.ok ? validateTargets(result.clauses) : result.message;
+  if (message) { editNotice.value = message; return; }
+  const index = form.value.clauseEditingIndex;
+  if (index < 0 && result.clauses.length === form.value.clauses.length) {
+    editNotice.value = messages.copy_7aed7111ba;
+    return;
+  }
+  const added = result.clauses[index >= 0 ? index : result.clauses.length - 1];
+  if (!added?.templateConfigs.length) { editNotice.value = messages.copy_0752b95158; return; }
+  const previous = form.value.clauses[index];
+  if (!isObject.value && previous && !await confirmTargetNatureChange(previous, added)) return;
+  form.value.clauses = result.clauses;
+  cancelClause();
+}
 function removeClause(index){if(blocked.value)return;form.value.clauses.splice(index,1);if(form.value.clauseEditingIndex===index)cancelClause();else if(form.value.clauseEditingIndex>index)form.value.clauseEditingIndex--;}
-async function edit(row){if(blocked.value || !await discardEditor() || blocked.value)return;objective.value?.cancel();reset();Object.assign(form.value,{id:row.id,scorerSelection:row.scorerSelection || 'conditions',scorerAssignmentIds:row.scorerAssignmentIds || [],natureIds:row.natureIds||[],legacyNature:row.natureIds==null,scorerDepartmentId:row.scorerDepartmentId,scorerDepartment:row.scorerDepartment,scorerIdentityId:row.scorerIdentityId,scorerIdentity:row.scorerIdentity,allowSelfAssessment:row.allowSelfAssessment!==false,scorerUnknownRatioMaxPercent:row.scorerUnknownRatioPolicy?String(row.scorerUnknownRatioPolicy.maxPercent):'',clauses:row.clauses.map(normalizeClauseForEdit)});await reveal(categoryEditor);}
-async function write(name,data,{resetForm=false,success=messages.copy_d2758f01a6}={}){if(blocked.value)return;const expected=scope();busy.value=true;actionNotice.value='';try{let payload=data,result=null;while(true){result=await callApi(name,payload);if(result?.status!=='rescore_required')break;const impact=result.impact||{};const confirmed=await confirmAction({title:extension.rescoreRequiredTitle,body:extension.rescoreRequiredBody(impact),confirmText:extension.rescoreRequiredConfirm,cancelText:copy.common.cancel,danger:true});if(!confirmed||!current(expected))return;payload={...data,confirmRescore:true,rescoreToken:impact.rescoreToken};}requireSuccess(result);if(!current(expected))return;props.state.pending=true;props.state.resetAfterRead=resetForm;await Promise.all([load(),objective.value?.reload()]);if(current(expected))showToast(success);}catch(error){if(current(expected))actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(current(expected))busy.value=false;}}
+async function edit(row){if(blocked.value || !await discardEditor() || blocked.value)return;objective.value?.cancel();reset();Object.assign(form.value,{id:row.id,scorerCriteria:forScorer(row),scorerSelection:row.scorerSelection || 'conditions',scorerAssignmentIds:row.scorerAssignmentIds || [],natureIds:row.natureIds??(supportsScope.value?null:[]),legacyNature:(!row.scorerSelection || row.scorerSelection==='conditions') && row.natureIds==null,scorerDepartmentId:row.scorerDepartmentId,scorerDepartment:row.scorerDepartment,scorerIdentityId:row.scorerIdentityId,scorerIdentity:row.scorerIdentity,allowSelfAssessment:row.allowSelfAssessment!==false,scorerUnknownRatioMaxPercent:row.scorerUnknownRatioPolicy?String(row.scorerUnknownRatioPolicy.maxPercent):'',clauses:row.clauses.map(normalizeClauseForEdit)});await reveal(categoryEditor);}
+async function write(name,data,{resetForm=false,success=messages.copy_d2758f01a6}={}){if(blocked.value)return;const expected=scope();busy.value=true;actionNotice.value='';try{let payload=data,result=null;while(true){result=await callApi(name,payload);if(result?.status!=='rescore_required')break;const impact=result.impact||{};const confirmed=await confirmAction({title:extension.rescoreRequiredTitle,body:extension.rescoreRequiredBody(impact),confirmText:extension.rescoreRequiredConfirm,cancelText:copy.common.cancel,danger:true});if(!confirmed||!current(expected))return;payload={...data,confirmRescore:true,rescoreToken:impact.rescoreToken};}requireSuccess(result);if(!current(expected))return;props.state.pending=true;props.state.resetAfterRead=resetForm;await Promise.all([load(),objective.value?.reload()]);if(current(expected) && !loadNotice.value)showToast(success);}catch(error){if(current(expected))actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(current(expected))busy.value=false;}}
 async function confirmScope(values){const expected=scope(),baseline=JSON.stringify(form.value);const confirmed=await confirmAction({title:relations.legacyScopeChangeTitle,body:relations.legacyScopeChangeHelp(natures.value.filter(item=>values.includes(item.id)).map(item=>item.name)),confirmText:relations.confirmScopeChange,cancelText:copy.common.cancel});return confirmed&&current(expected)&&baseline===JSON.stringify(form.value);}
-async function save(){if(blocked.value)return;const result=buildRuleClausesForSave(form.value);if((form.value.scorerSelection!=='assignments'&&!form.value.natureIds?.length)||(!isObject.value&&result.clauses.some(clause=>!clause.natureIds?.length))){actionNotice.value=relations.selectNatureRequired;return;}if(form.value.scorerSelection==='assignments'&&!form.value.scorerAssignmentIds.length){actionNotice.value=extension.scorersRequired;return;}if(form.value.scorerSelection!=='assignments'&&(!form.value.scorerDepartmentId||!form.value.scorerIdentityId)){actionNotice.value=messages.copy_f6ace868f2;return;}if(!result.ok||!result.clauses.length){actionNotice.value=result.message||messages.copy_b9e48da987;return;}const ratio=buildScorerUnknownRatioPolicy(result.clauses.some(clause=>clause.templateConfigs.some(isSubjective)) ? form.value.scorerUnknownRatioMaxPercent : null);if(!ratio.ok){actionNotice.value=ratio.message;return;}if(form.value.scorerSelection!=='assignments'&&form.value.legacyNature&&!await confirmScope(form.value.natureIds))return;const previous=form.value.clauseEditingIndex>=0&&form.value.clauses[form.value.clauseEditingIndex];if(!isObject.value&&previous&&previous.natureIds==null&&!await confirmScope(form.value.clauseNatureIds))return;return write('saveRateRule',{id:form.value.id,scorerSelection:form.value.scorerSelection,scorerAssignmentIds:form.value.scorerAssignmentIds,natureIds:form.value.scorerSelection==='assignments'?null:form.value.natureIds,activityId:activity.value.id,activityName:activity.value.name,scorerDepartmentId:form.value.scorerDepartmentId,scorerIdentityId:form.value.scorerIdentityId,allowSelfAssessment:form.value.allowSelfAssessment,scorerUnknownRatioPolicy:ratio.policy,clauses:result.clauses},{resetForm:true});}
+async function confirmTargetNatureChange(previous, next) {
+  const natures = forTarget(next).natureIds;
+  if (previous.scopeType === 'assignments' || forTarget(previous).natureIds !== null ||
+      !Array.isArray(natures) || !natures.length) return true;
+  return confirmScope(natures);
+}
+async function save() {
+  if (blocked.value) return;
+  const draft = form.value;
+  const result = buildRuleClausesForSave(draft);
+  const message = validateScorer(draft) || result.message || validateTargets(result.clauses);
+  if (message || !result.ok || !result.clauses.length) {
+    actionNotice.value = message || messages.copy_b9e48da987;
+    return;
+  }
+  if (result.clauses.some(clause => !clause.templateConfigs.length)) {
+    actionNotice.value = messages.copy_0752b95158;
+    return;
+  }
+  const ratio = buildScorerUnknownRatioPolicy(result.clauses.some(clause =>
+    clause.templateConfigs.some(isSubjective)) ? draft.scorerUnknownRatioMaxPercent : null);
+  if (!ratio.ok) { actionNotice.value = ratio.message; return; }
+  const selectedNatures = draft.scorerSelection === 'criteria' ? draft.scorerCriteria.natureIds : draft.natureIds;
+  if (draft.scorerSelection !== 'assignments' && draft.legacyNature && selectedNatures?.length &&
+      !await confirmScope(selectedNatures)) return;
+  const previous = draft.clauses[draft.clauseEditingIndex];
+  if (!isObject.value && previous && !await confirmTargetNatureChange(previous, result.clauses[draft.clauseEditingIndex])) return;
+  return write('saveRateRule', { ...scorerPayload(draft), activityId: activity.value.id, activityName: activity.value.name,
+    scorerUnknownRatioPolicy: ratio.policy, clauses: result.clauses }, { resetForm: true });
+}
 function saveActivityUnknownRatioPolicy(){if(blocked.value)return;const ratio=buildScorerUnknownRatioPolicy(activityUnknownRatioMaxPercent.value);if(!ratio.ok){actionNotice.value=ratio.message;return;}return write('saveActivityUnknownRatioPolicy',{activityId:activity.value.id,maxPercent:ratio.policy?ratio.policy.maxPercent:null},{success:messages.copy_d2758f01a6});}
-function apply(){if(blocked.value)return;const result=buildRuleClausesForBatchApply(form.value);const selected=rows.value.filter(row=>props.state.selected.includes(row.id));if(!selected.length){actionNotice.value=messages.copy_78e3986a7f;return;}if(selected.some(row=>row.scorerSelection!=='assignments'&&!row.natureIds?.length)||(!isObject.value&&result.clauses.some(clause=>!clause.natureIds?.length))){actionNotice.value=relations.selectNatureRequired;return;}if(!result.ok){actionNotice.value=result.message;return;}return write('batchSaveRateRules',{rules:selected.map(row=>({id:row.id,scorerSelection:row.scorerSelection || 'conditions',scorerAssignmentIds:row.scorerAssignmentIds || [],natureIds:row.scorerSelection==='assignments'?null:row.natureIds,activityId:activity.value.id,activityName:activity.value.name,scorerDepartmentId:row.scorerDepartmentId,scorerIdentityId:row.scorerIdentityId,allowSelfAssessment:row.allowSelfAssessment!==false,clauses:result.clauses,mode:'replace'}))},{success:messages.copy_3bf6e80d99});}
+function apply() {
+  if (blocked.value) return;
+  const result = buildRuleClausesForBatchApply(form.value);
+  const selected = rows.value.filter(row => props.state.selected.includes(row.id));
+  if (!selected.length) { actionNotice.value = messages.copy_78e3986a7f; return; }
+  const message = result.message || validateTargets(result.clauses) || selected.map(validateScorer).find(Boolean);
+  if (!result.ok || message) { actionNotice.value = message; return; }
+  return write('batchSaveRateRules', {
+    rules: selected.map(row => ({ ...scorerPayload(row), activityId: activity.value.id, activityName: activity.value.name,
+      clauses: result.clauses, mode: 'replace' }))
+  }, { success: messages.copy_3bf6e80d99 });
+}
 function generate(){return write('generateRateTargetRules',{activityId:activity.value?.id},{success:messages.copy_7ca6a5ec8a});}
-async function remove(row){if(blocked.value)return;const target={id:row.id,label:row.scorerDepartment+' / '+row.scorerIdentity},expected=scope();busy.value=true;let confirmed=false;try{confirmed=await confirmAction({title:messages.copy_492761e445,body:target.label+'\n'+messages.copy_06219d4706,danger:true,confirmText:copy.common.confirm,cancelText:copy.common.cancel});}finally{if(current(expected))busy.value=false;}if(confirmed && current(expected) && !props.disabled)return write('deleteRateRule',{id:target.id},{success:messages.copy_5398fec054});}
-watch(()=>busy.value||objectiveBusy.value||picking.value||drag.state.active||scorerPicker.value||objectPicker.value,value=>emit('busy',value),{flush:'sync'});watch([scope,()=>props.subjective],load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation++;emit('busy',false);});
+async function remove(row){if(blocked.value)return;const target={id:row.id,label:row.scorerSelection === 'assignments' ? scopeCopy.summary([scorerSummary(row), scopeCopy.values(peopleFor(row.scorerAssignmentIds).map(person => scopeCopy.summary([person.name, person.assignmentLabel].filter(Boolean))))]) : scorerSummary(row)},expected=scope();busy.value=true;let confirmed=false;try{confirmed=await confirmAction({title:messages.copy_492761e445,body:target.label+'\n'+messages.copy_06219d4706,danger:true,confirmText:copy.common.confirm,cancelText:copy.common.cancel});}finally{if(current(expected))busy.value=false;}if(confirmed && current(expected) && !props.disabled)return write('deleteRateRule',{id:target.id},{success:messages.copy_5398fec054});}
+watch(scope, () => {
+  generation++;
+  rows.value = [];
+  assignments.value = [];
+  props.state.selected = [];
+  props.state.filters = {department:'',identity:''};
+  reset();
+});
+watch(()=>busy.value||objectiveBusy.value||picking.value||drag.state.active||scorerPicker.value||targetPicker.value||objectPicker.value,value=>emit('busy',value),{flush:'sync'});watch([scope,()=>props.subjective],load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation++;emit('busy',false);});
 </script>
 <style scoped>
+.scope-chip { max-width:100%;white-space:normal;overflow-wrap:anywhere; }
+.rule-row strong { overflow-wrap:anywhere; }
 .rule-row { flex-direction:column;align-items:stretch;flex:none;min-width:0; }
 .ratio-activity-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--ui-inline-gap);align-items:end; }
 .ratio-activity-row .field { min-width:0; }
