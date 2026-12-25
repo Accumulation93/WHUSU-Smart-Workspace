@@ -249,12 +249,15 @@ async function countUsage(kind, id, organizationId, connection = pool, options =
     add(category, lockRows ? rows.length : Number(rows[0] && rows[0].total || 0));
   }
   for (const [table, column, category] of JSON_USAGE[normalizedKind] || []) {
-    if (table === 'score_activities' && !(await tableHasColumns(table, [column, 'org_id'], connection))) continue;
+    // 旧库仅有上面的直接外键。迁移后投影出的旧条件也仍由外键计数，避免重复。
+    const modeColumn = table === 'rate_target_rules' ? 'scorer_selection'
+      : table === 'rate_rule_clauses' ? 'scope_type' : '';
+    if ((modeColumn || table === 'score_activities') && !(await tableHasColumns(table, [column, 'org_id'], connection))) continue;
     if (table.startsWith('calendar_') && !(await tableExists(table, connection))) continue;
     const [rows] = await connection.query(
       `SELECT id, ${column} AS condition_json FROM ${table}
-        WHERE org_id = ? AND ${column} IS NOT NULL AND ${column} <> ''${lockRows ? ' FOR UPDATE' : ''}`,
-      [orgId]
+        WHERE org_id = ? AND ${column} IS NOT NULL AND ${column} <> ''${modeColumn ? ' AND ' + modeColumn + ' = ?' : ''}${lockRows ? ' FOR UPDATE' : ''}`,
+      modeColumn ? [orgId, 'criteria'] : [orgId]
     );
     const matching = rows.filter((row) => containsJsonReference(row.condition_json, normalizedKind, normalizedId));
     matching.forEach(row => record(table, row.id));

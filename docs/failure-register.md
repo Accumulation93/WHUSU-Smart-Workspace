@@ -2591,3 +2591,5 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 ## 2026-12-26 独立管理页指定人员后只显示数量
 
 独立页和嵌入页使用同一份模板，各自注册组件。独立页漏注册名单表和三个规则详情组件，选择后看不到已选岗位。两个入口现已对齐，运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js` 比对组件注册，再在微信开发者工具分别打开两个入口核对名单和回显。
+
+旧版通讯录测试库尚无评分条件列。字典引用检查需先检查列是否存在，迁移后的旧规则仅按原外键计数，新条件按实际选择模式读取。运行 `node server/test/contactDirectoryIntegration.test.js` 与 `node server/test/auditTemplateSaveIntegration.test.js` 分别覆盖两种结构。

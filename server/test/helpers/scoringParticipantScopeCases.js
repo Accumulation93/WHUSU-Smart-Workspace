@@ -30,7 +30,14 @@ module.exports = async function checkScope({ pool, post, ruleForm, scoringTodos,
   assert.deepEqual((await readRule()).clauses[0].targetAssignmentIds, [assignment]);
   const grouped = { ...input, scorerCriteria: { ...criteria, departmentIds: null, identityIds: null },
     clauses: [{ ...clause, scopeType: 'criteria', targetCriteria: { ...targetCriteria, workGroupIds: ['scope-test-group'] } }] };
+  const usage = async (type, id) => {
+    const rows = await require('../../src/core/services/dictionaryUsage').countUsage(type, id, 'submit-a', pool);
+    return rows.find(row => row.category === 'scoring_rules')?.count || 0;
+  };
+  assert.equal(await usage('work_group', 'scope-test-group'), 0);
   await save(grouped);
+  assert.equal(await usage('work_group', 'scope-test-group'), 1);
+  const beforeRestore = await usage('department', 'audit-department');
   assert.equal((await scoringTodos(true)).length, 1);
   const form = await post('getScoreFormData', { targetId: assignment });
   assert.equal(form.status, 'success', JSON.stringify(form));
@@ -48,6 +55,8 @@ module.exports = async function checkScope({ pool, post, ruleForm, scoringTodos,
   const warning = await post('saveRateRule', restore);
   assert.equal(warning.status, 'rescore_required', JSON.stringify(warning));
   await save({ ...restore, confirmRescore: true, rescoreToken: warning.impact.rescoreToken });
+  assert.equal(await usage('department', 'audit-department'), beforeRestore + 1);
+  assert.equal(await usage('work_group', 'scope-test-group'), 0);
   await pool.query("UPDATE membership_assignments SET work_group_id=NULL WHERE id=? AND org_id='submit-a'", [assignment]);
   await pool.query("DELETE FROM work_groups WHERE id='scope-test-group' AND org_id='submit-a'");
   await revoke(access);
