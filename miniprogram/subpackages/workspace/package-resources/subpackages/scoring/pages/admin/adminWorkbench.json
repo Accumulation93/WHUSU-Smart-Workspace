@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
+    "approval-conditions": "/subpackages/workspace/package-resources/components/approval-conditions/approval-conditions",
     "objective-panel": "/subpackages/workspace/package-resources/components/objective-panel/objective-panel",
     "objective-result": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult",
     "publication-rule-details": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/publicationRuleDetails/publicationRuleDetails",

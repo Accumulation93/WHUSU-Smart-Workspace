@@ -2587,3 +2587,7 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 原规则将评分人绑定到部门和身份，待办、结果、录入各自判断范围，指定岗位或跨组发卷可能出现不同名单。新版保存四项独立条件或指定岗位，按实际工作角色匹配，空组不互认。迁移保留旧字段和历史成绩，旧客户端不得覆盖新版范围。
 
 运行 `node server/test/scoringSnapshotWriteDatabaseIntegration.test.js` 两次应用迁移并比对历史范围，运行 `node server/test/auditTemplateSaveIntegration.test.js` 验证指定、同岗条件、冲突、待办、保存回读和重新评分确认。两项均使用隔离数据库。网页运行 `web/tests/e2e/admin-rule.spec.js`，小程序核对通用人员选择器的选择、取消、清空与编辑回显。
+
+## 2026-12-26 独立管理页指定人员后只显示数量
+
+独立页和嵌入页使用同一份模板，各自注册组件。独立页漏注册名单表和三个规则详情组件，选择后看不到已选岗位。两个入口现已对齐，运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js` 比对组件注册，再在微信开发者工具分别打开两个入口核对名单和回显。

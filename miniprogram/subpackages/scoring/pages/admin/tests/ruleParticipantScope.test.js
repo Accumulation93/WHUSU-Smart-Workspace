@@ -6,6 +6,16 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const utils = require('../modules/adminUtils');
 
+test('standalone and embedded administration register the shared template components',()=>{
+  const components = file => JSON.parse(fs.readFileSync(path.resolve(__dirname,file),'utf8')).usingComponents;
+  const standalone = components('../../../../workspace/pages/admin/admin.json');
+  const embedded = components('../adminWorkbench.json');
+  assert.deepEqual(Object.keys(standalone).sort(),Object.keys(embedded).sort());
+  for (const key of ['readonly-person-table','personnel-picker','unknown-ratio-rule-editor']) {
+    assert.ok(standalone[key] && embedded[key]);
+  }
+});
+
 function setup() {
   const filename = path.resolve(__dirname,'../modules/ruleBehavior.js');
   const writes = [], notices = [];
