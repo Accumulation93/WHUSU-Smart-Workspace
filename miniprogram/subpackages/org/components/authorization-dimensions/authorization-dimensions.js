@@ -2,6 +2,7 @@
 const ui = require('../../../../locales/zh-CN/authorization');
 const presentation = require('../../utils/authorizationPresentation');
 Component({
+  options: { styleIsolation: 'apply-shared' },
   properties: {
     value: { type: Object, value: {}, observer: 'refresh' },
     directory: { type: Object, value: {}, observer: 'refresh' },
@@ -24,7 +25,8 @@ Component({
           const identity = key === 'identityCategoryId' ? identities.find(item => item.id === id) : null;
           const allowed = key !== 'identityCategoryId' || !natureMissing && identity && Array.isArray(identity.natureIds)
             && identity.natureIds.some(value => nature === 'same' || nature.includes(value));
-          if (allowed || chosen) items.push({ id, name, selected: chosen, incompatible: !allowed });
+          if (allowed || chosen) items.push({ id, name, selected: chosen, incompatible: !allowed,
+            departmentName: key === 'workGroupId' ? indexes.workGroupDepartments.get(id) || '' : '' });
         });
         return { key, label: labels[key], same: selected === 'same', blocked: key === 'identityCategoryId' && natureMissing,
           incompatible: items.some(item => item.selected && item.incompatible),

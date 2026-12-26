@@ -733,21 +733,27 @@
   align-items: flex-start;
   gap: var(--ui-list-gap);
   width: 100%;
+  min-width: 0;
   padding: var(--ui-list-padding-y) var(--ui-list-padding-x);
-  border: 1px solid var(--ui-list-border);
+  border: var(--ui-list-border);
   border-radius: var(--ui-list-radius);
   background: var(--ui-list-bg);
   box-shadow: var(--ui-list-shadow);
+  -webkit-backdrop-filter: var(--ui-surface-blur);
+  backdrop-filter: var(--ui-surface-blur);
   color: var(--ui-text);
   font-family: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.selection-option-card-selected {
-  border-color: var(--ui-line-blue);
-  background: linear-gradient(135deg, rgba(219, 234, 254, 0.78) 0%, rgba(239, 246, 255, 0.7) 100%);
-  box-shadow: 0 6px 12px rgba(37, 99, 235, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+.selection-option-card-selected,
+.list-row.selection-option-card-selected {
+  border-color: var(--ui-blue-700);
+  background-color: var(--ui-chip-blue-bg);
+  background-image: var(--ui-option-selected-bg);
+  box-shadow: var(--ui-list-shadow);
 }
 
 .selection-option-body {

@@ -42,7 +42,7 @@
           <label class="field"><span class="field-label">{{ kind === 'scheme' ? ui.schemeName : kind === 'delegation' ? ui.delegationName : ui.ruleName }}</span><input v-model="draft.name" class="field-input" maxlength="80" :placeholder="kind === 'scheme' ? ui.identityExample : ''" :disabled="busy" required /></label>
           <div v-if="kind === 'rule'" class="stack">
             <span class="field-label">{{ ui.effect }}</span>
-            <div class="choice-grid" :aria-label="ui.effect"><button v-for="value in ['allow', 'deny']" :key="value" type="button" class="choice-card" :class="{ selected: draft.policy.effect === value }" :aria-pressed="draft.policy.effect === value" :disabled="busy" @click="draft.policy.effect = value">{{ ui[value] }}</button></div>
+            <div class="choice-grid" :aria-label="ui.effect"><button v-for="value in ['allow', 'deny']" :key="value" type="button" class="choice-card compact-choice" :class="{ selected: draft.policy.effect === value }" :aria-pressed="draft.policy.effect === value" :disabled="busy" @click="draft.policy.effect = value">{{ ui[value] }}</button></div>
             <div class="switch-row"><span class="field-label">{{ draft.policy.enabled ? ui.enabled : ui.disabled }}</span><UiSwitch :checked="draft.policy.enabled" :label="ui.state" :disabled="busy" @change="draft.policy.enabled = $event.target.checked" /></div>
           </div>
         </section>
@@ -53,7 +53,7 @@
           <div v-if="unified && kind === 'rule' && assignmentMode && !delegation" class="stack-tight">
             <span class="field-label">{{ ui.unified.assignmentMode }}</span>
             <div class="button-row">
-              <button v-for="mode in ['fixed', 'dynamic']" :key="mode" type="button" class="choice-card" :class="{ selected: assignmentMode === mode }" :disabled="busy || (assignmentMode !== mode && draft.policy.subjects.length > 0)" :aria-pressed="assignmentMode === mode" @click="setAssignmentMode(mode)">{{ mode === 'fixed' ? ui.unified.snapshotAssignment : ui.unified.dynamicAssignment }}</button>
+              <button v-for="mode in ['fixed', 'dynamic']" :key="mode" type="button" class="choice-card compact-choice" :class="{ selected: assignmentMode === mode }" :disabled="busy || (assignmentMode !== mode && draft.policy.subjects.length > 0)" :aria-pressed="assignmentMode === mode" @click="setAssignmentMode(mode)">{{ mode === 'fixed' ? ui.unified.snapshotAssignment : ui.unified.dynamicAssignment }}</button>
             </div>
             <p class="muted">{{ assignmentMode === 'fixed' ? ui.unified.snapshotHelp : ui.unified.dynamicHelp }}</p>
             <p v-if="draft.policy.subjects.length" class="muted">{{ assignmentMode === 'fixed' ? ui.unified.selectedPostCount(selectedPostCount) : ui.unified.matchedCurrentPosts(matchedPostCount) }}</p>
@@ -82,7 +82,7 @@
             <label class="search-bar"><UiIcon name="search" tone="muted" size-role="row-leading" /><input v-model="operationQuery" type="search" class="search-input" :placeholder="ui.unified.permissionSearchPlaceholder" :aria-label="ui.unified.permissionSearchPlaceholder" /></label>
             <div class="authorization-picker-tools">
               <div v-if="!draft.schemeId" class="authorization-picker-filters">
-                <button v-for="filter in permissionFilters" :key="filter.selected" type="button" class="btn btn-secondary btn-small" :class="{ selected: selectedOnly === filter.selected }" :aria-pressed="selectedOnly === filter.selected" @click="selectPermissionFilter(filter.selected)">{{ filter.label }}</button>
+                <button v-for="filter in permissionFilters" :key="filter.selected" type="button" class="btn btn-secondary btn-small compact-choice" :class="{ selected: selectedOnly === filter.selected }" :aria-pressed="selectedOnly === filter.selected" @click="selectPermissionFilter(filter.selected)">{{ filter.label }}</button>
               </div>
               <span class="chip chip-blue" aria-live="polite">{{ ui.selectedOperations(draft.policy.capabilities.length) }}</span>
             </div>
@@ -128,7 +128,7 @@
                   </div>
                   <div v-if="permissionGroupOpen(module, group) && draft.schemeId" class="row row-wrap"><span v-for="item in group.items" :key="item.key" class="chip chip-sky">{{ item.label }}</span></div>
                   <div v-else-if="permissionGroupOpen(module, group)" class="choice-grid">
-                    <button v-for="item in group.items" :key="item.key" type="button" class="choice-card" :class="{ selected: item.selected }" :aria-pressed="item.selected" :disabled="busy" @click="draft = editor.toggleCapability(draft, item.key, state.catalog)">{{ item.label }}</button>
+                    <button v-for="item in group.items" :key="item.key" type="button" class="choice-card compact-choice" :class="{ selected: item.selected }" :aria-pressed="item.selected" :disabled="busy" @click="draft = editor.toggleCapability(draft, item.key, state.catalog)">{{ item.label }}</button>
                   </div>
                 </section>
               </div>
@@ -159,7 +159,7 @@
               <template v-if="scope.kind === 'records'"><span v-for="line in recordScopeLines(index)" :key="line.key">{{ line.label }} · {{ line.value }}</span><p v-if="delegation" class="muted">{{ ui.recordsSummaryHelp }}</p></template>
               <template v-if="scope.kind === 'people'"><span v-for="line in recordScopeLines(index)" :key="line.key">{{ line.value }}</span></template>
             </div>
-            <div v-if="!delegation" class="choice-grid"><button v-for="value in scopeKinds" :key="value" type="button" class="btn btn-secondary" :class="{ selected: draft.policy.scopes.some(item => item.kind === value) }" :aria-pressed="draft.policy.scopes.some(item => item.kind === value)" :disabled="busy" @click="addScope(value)">{{ scopeLabel(value) }}</button></div>
+            <div v-if="!delegation" class="choice-grid"><button v-for="value in scopeKinds" :key="value" type="button" class="btn btn-secondary compact-choice" :class="{ selected: draft.policy.scopes.some(item => item.kind === value) }" :aria-pressed="draft.policy.scopes.some(item => item.kind === value)" :disabled="busy" @click="addScope(value)">{{ scopeLabel(value) }}</button></div>
           </section>
           <section v-if="delegation && delegation.envelope.fields !== null" class="card stack"><h2 class="section-title">{{ ui.delegationFieldsSummary }}</h2><p class="muted">{{ ui.inheritedFieldsHelp }}</p><span v-for="label in fieldNames(draft.policy)" :key="label">{{ label }}</span></section>
           <section v-if="inheritedPeriods.length" class="card stack"><h2 class="section-title">{{ ui.delegationPeriodSummary }}</h2><p class="muted">{{ ui.inheritedPeriodHelp }}</p><span v-for="key in inheritedPeriods" :key="key">{{ ui[key] }} · {{ formatListTime(draft.policy[key]) }}</span></section>
@@ -167,8 +167,8 @@
             <h2 class="section-title">{{ kind === 'delegation' ? ui.delegationFieldsTitle : draft.policy.effect === 'deny' ? ui.denyFieldsTitle : ui.allowFieldsTitle }}</h2>
             <p class="muted">{{ kind === 'delegation' ? ui.delegationFieldsHelp : draft.policy.effect === 'deny' ? ui.denyFieldsHelp : ui.allowFieldsHelp }}</p>
             <div class="choice-grid">
-              <button type="button" class="choice-card" :class="{ selected: draft.policy.fields === null }" :aria-pressed="draft.policy.fields === null" :disabled="busy" @click="draft = editor.allFields(draft)">{{ ui.allFields }}</button>
-              <button v-for="field in fieldOptions" :key="field" type="button" class="choice-card" :class="{ selected: draft.policy.fields?.includes(field) }" :aria-pressed="!!draft.policy.fields?.includes(field)" :disabled="busy" @click="draft = editor.toggleField(draft, field, state.catalog, unified)">{{ fieldLabel(field) }}</button>
+              <button type="button" class="choice-card compact-choice" :class="{ selected: draft.policy.fields === null }" :aria-pressed="draft.policy.fields === null" :disabled="busy" @click="draft = editor.allFields(draft)">{{ ui.allFields }}</button>
+              <button v-for="field in fieldOptions" :key="field" type="button" class="choice-card compact-choice" :class="{ selected: draft.policy.fields?.includes(field) }" :aria-pressed="!!draft.policy.fields?.includes(field)" :disabled="busy" @click="draft = editor.toggleField(draft, field, state.catalog, unified)">{{ fieldLabel(field) }}</button>
             </div>
             <p v-if="draft.policy.fields && !draft.policy.fields.length" class="notice-line">{{ ui.noFieldSelected }}</p>
             <p v-if="draft.policy.fields?.some(field => !fieldOptions.includes(field))" class="notice-line">{{ ui.incompatibleFields }}</p>
@@ -506,7 +506,7 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .impact-columns { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 520px) { .impact-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .choice-card { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--ui-compact-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); color: var(--ui-text); font: inherit; line-height: var(--ui-leading-control); text-align: center; cursor: pointer; }
-.choice-card.selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
+
 details > summary { cursor: pointer; }
 @media (min-width: 900px) { .choice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>

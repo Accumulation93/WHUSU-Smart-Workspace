@@ -198,7 +198,7 @@ Component({
           summary: clause[dimension.same] ? copy[dimension.same] : ((clause[dimension.key] || []).length ? copy.selectedOptions.replace('{count}', String(clause[dimension.key].length)) : copy.any),
           sameLabel: copy[dimension.same], isSame: Boolean(clause[dimension.same]),
           choices: (metadata[dimension.options] || []).filter(option => dimension.key !== 'identityCategoryIds' || !(clause.natureIds || []).length || (option.natureIds || []).some(id => clause.natureIds.includes(id))).map(option => ({ id: option.id,
-            name: copy.optionWithDepartment(option.name, departments.get(option.departmentId)),
+            name: option.name, departmentName: departments.get(option.departmentId) || '',
             selected: (clause[dimension.key] || []).includes(option.id) }))
         }))
       })) }));

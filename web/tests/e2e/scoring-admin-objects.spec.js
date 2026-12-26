@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
+import controls from '../../src/locales/zh-CN/shared/controlLayout.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 
 const assignments = [{id:'assignment-1',assignmentId:'assignment-1',personId:'person-1',name:'Scorer One',department:'Office',identity:'Member',assignmentLabel:'Member Office'}];
@@ -19,7 +20,7 @@ test.afterEach(async ({ page }) => {
   expect(runtimeProblems.get(page), 'The activity and rule pages must render without component resolution or runtime errors').toEqual([]);
   await expect(page.locator('uiswitch')).toHaveCount(0);
 });
-async function setup(page, kind) {
+async function setup(page, kind, candidates = objects) {
   await mockApi(page,{activeContextId:'ctx-assignment'});
   const capabilities = kind==='activity' ? ['scoring.activities.read','scoring.activities.create','scoring.activities.update'] : ['scoring.rules.read','scoring.rules.create','scoring.rules.update'];
   await page.route('**/api/getCurrentAuthorizationAccess',route=>route.fulfill({json:{status:'success',mode:'enforced',organizationId:'org-1',contextId:'ctx-assignment',role:'user',capabilities,grantedCapabilities:capabilities}}));
@@ -29,7 +30,7 @@ async function setup(page, kind) {
   await page.route('**/api/getScoreObjectCandidates',route=>route.fulfill({json:{status:'success',types:['hr.departments'],items:route.request().postDataJSON().sourceType?[{sourceType:'hr.departments',sourceId:'department-1',name:'Source department'}]:[],hasMore:false,nextAfter:''}}));
   await page.route('**/api/saveScoreActivity',route=>{const body=route.request().postDataJSON();state.writes.push(body);state.saved={...body,id:'activity-1'};return route.fulfill({json:{status:'success',id:'activity-1'}});});
   await page.route('**/api/listAccessibleScoreActivities',route=>route.fulfill({json:{status:'success',list:[{id:'activity-1',name:'Object activity',targetKind:'object'}]}}));
-  await page.route('**/api/listRateRules',route=>{state.reads++;return route.fulfill({json:{status:'success',rules:state.rules,configurationCandidates:{departments:[],identities:[],assignmentNatures:[],templates:[{id:'template-1',name:'Template'}],objects,assignments}}});});
+  await page.route('**/api/listRateRules',route=>{state.reads++;return route.fulfill({json:{status:'success',rules:state.rules,configurationCandidates:{departments:[],identities:[],assignmentNatures:[],templates:[{id:'template-1',name:'Template'}],objects:candidates,assignments}}});});
   await page.route('**/api/saveRateRule',route=>{const body=route.request().postDataJSON();state.writes.push(body);state.rules=[{...body,id:'rule-1'}];return route.fulfill({json:{status:'success'}});});
   return state;
 }
@@ -176,4 +177,31 @@ test('object editors open one at a time and collapsed cards preserve draft field
   await expect(page.locator('.activity-object-fields')).toHaveCount(0);
   await cards.first().getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
   await expect(cards.first().getByLabel(extension.objectDescription,{exact:true})).toHaveValue('Changed description');
+});
+
+test('object group selection keeps the ungrouped key in a saved scoring rule',async({page},info)=>{
+  const state=await setup(page,'rules',[...objects,{id:'object-2',name:'Other',groupName:''}]);
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await page.getByRole('combobox',{name:extension.scorerScope,exact:true}).selectOption('assignments');
+  await page.getByRole('button',{name:extension.chooseScorers,exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.locator('.personnel-option').click();
+  await expect(dialog.locator('.personnel-option')).toHaveCSS('border-top-color','rgb(37, 99, 235)');
+  await dialog.getByRole('button',{name:picker.expandSelected,exact:true}).click();
+  await expect(dialog.locator('.selection-chosen')).toContainText('Scorer One');
+  await dialog.screenshot({path:info.outputPath('personnel-selected.png'),scale:'css'});
+  await dialog.getByRole('button',{name:picker.confirm,exact:true}).click();
+  await page.getByRole('button',{name:extension.addObjectScopeRule,exact:true}).click();
+  await page.getByLabel(extension.objectScopeField,{exact:true}).selectOption('object_groups');
+  await page.getByRole('button',{name:extension.chooseObjectGroups,exact:true}).click();
+  await dialog.getByRole('button',{name:extension.noGroup,exact:true}).click();
+  await dialog.getByRole('button',{name:picker.expandSelected,exact:true}).click();
+  await dialog.screenshot({path:info.outputPath('empty-group.png'),scale:'css'});
+  await dialog.getByRole('button',{name:controls.confirmSelection,exact:true}).click();
+  await page.getByRole('button',{name:ui.copy_104a8f33bb,exact:true}).click();
+  await page.locator('.template-editor').getByLabel(ui.copy_5a49161fd7,{exact:true}).selectOption('template-1');
+  await page.getByRole('button',{name:ui.saveScorerCategory,exact:true}).click();
+  await expect(page.locator('article[role="checkbox"]')).toHaveCount(1);
+  expect(state.writes[0].clauses[0]).toMatchObject({scopeType:'object_groups',groupNames:['']});
+  expect(state.reads).toBeGreaterThan(1);
 });

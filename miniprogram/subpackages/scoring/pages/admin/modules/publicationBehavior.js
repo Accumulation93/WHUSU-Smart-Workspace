@@ -17,7 +17,12 @@ const natureCopy = require('../../../../../locales/zh-CN/identityNatureRelations
 const objectScopes = [{ value: 'all_objects', label: extension.allObjects }, { value: 'object_groups', label: extension.objectGroups }, { value: 'specific_objects', label: extension.specifiedObjects }];
 function isObject(page) { return page.data.publicationTargetKind === 'object'; }
 function objectMatches(clause, row) { return clause.scopeType === 'all_objects' || clause.scopeType === 'specific_objects' && (clause.objectIds || []).indexOf(row.id) >= 0 || clause.scopeType === 'object_groups' && (clause.groupNames || []).indexOf(row.groupName) >= 0; }
-function objectClause(form) { return { objectIds: form.clauseObjectIds || [], groupNames: form.clauseGroupNames || [] }; }
+function objectClause(form) {
+  return {
+    objectIds: form.clauseScopeType === 'specific_objects' ? form.clauseObjectIds || [] : [],
+    groupNames: form.clauseScopeType === 'object_groups' ? form.clauseGroupNames || [] : []
+  };
+}
 function draftSignature(page) { return JSON.stringify([page.data.publicationForm, page.data.pubViewRuleForm, page.data.pubMeritRuleForm]); }
 function natureFields(page, form) {
   const value = form || {}, natures = page.data.publicationNatures || [], identities = page.data.identityList || [];
@@ -26,7 +31,7 @@ function natureFields(page, form) {
     natureIds: selected, clauseNatureIds: clauseSelected, clauseObjectQuotaText: extension.exactObjectQuota.replace('{count}', value.clauseQuotaLimit || 0),
     clauseObjectIds: value.clauseObjectIds || [], clauseGroupNames: value.clauseGroupNames || [],
     clauseSelectedObjects: (page.data.publicationObjectCandidates || []).filter(item => (value.clauseObjectIds || []).indexOf(item.id) >= 0),
-    clauseGroupOptions: (page.data.publicationObjectGroups || []).map(name => ({ name, selected: (value.clauseGroupNames || []).indexOf(name) >= 0 })),
+    clauseGroupSummary: (value.clauseGroupNames || []).length ? utils.objectGroupSummary(value.clauseGroupNames) : extension.chooseObjectGroups,
     natureOptions: natures.map(item => Object.assign({}, item, { selected: selected.indexOf(item.id) >= 0 })),
     clauseNatureOptions: natures.map(item => Object.assign({}, item, { selected: clauseSelected.indexOf(item.id) >= 0 })),
     applicableIdentities: identities.filter(item => (item.natureIds || []).some(id => selected.indexOf(id) >= 0)),
@@ -858,29 +863,46 @@ module.exports = Behavior({
       } catch (_) { appToast.showToast({ title: localeCopy.copy_e52119b17e, icon: 'none' }); }
     },
 
-    closeDesignationPicker() { this.setData({ showDesignationPicker: false, publicationObjectPickerMode: '' }); },
+    closeDesignationPicker() {
+      this._publicationPicker = null;
+      this.setData({ showDesignationPicker: false, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
+    },
 
     validatePublicationObjectClause(form) {
       if (form.clauseScopeType === 'specific_objects' && !(form.clauseObjectIds || []).length || form.clauseScopeType === 'object_groups' && !(form.clauseGroupNames || []).length) { appToast.showToast({ title: extension.errors.invalidObjectScope, icon: 'none' }); return false; }
       return true;
     },
-    togglePublicationObjectGroup(e) {
-      const name = e.currentTarget.dataset.form, group = e.currentTarget.dataset.name;
-      const form = this.data[name]; if (!form) return;
-      const selected = form.clauseGroupNames || [];
-      this.setData({ [name]: natureFields(this, { ...form, clauseGroupNames: selected.indexOf(group) >= 0 ? selected.filter(item => item !== group) : [...selected, group] }) });
-    },
     openPublicationObjectPicker(e) {
       const name = e.currentTarget.dataset.form, form = this.data[name];
-      if (!form || !requirePublicationWrite(this, 'update')) return;
-      this.setData({ showDesignationPicker: true, publicationObjectPickerMode: 'clause', publicationObjectPickerForm: name, publicationObjectPickerOptions: this.data.publicationObjectCandidates || [], publicationObjectPickerValue: (form.clauseObjectIds || []).slice() });
+      if (!form || !isObject(this) || this.data.showDesignationPicker || !requirePublicationWrite(this, 'update')) return;
+      const groups = form.clauseScopeType === 'object_groups';
+      const choices = groups
+        ? utils.objectGroupChoices((this.data.publicationObjectGroups || []).filter(Boolean), form.clauseGroupNames)
+        : {options: this.data.publicationObjectCandidates || [], value: (form.clauseObjectIds || []).slice()};
+      this._publicationPicker = {activity: this._publicationLoadedActivity, id: form.id, index: form.clauseEditingIndex, scope: form.clauseScopeType};
+      this.setData({ showDesignationPicker: true, publicationObjectPickerMode: groups ? 'groups' : 'clause',
+        publicationObjectPickerForm: name, publicationObjectPickerOptions: choices.options, publicationObjectPickerValue: choices.value });
     },
     confirmPublicationObjectPicker(e) {
-      const ids = Array.isArray(e.detail.ids) ? e.detail.ids.slice() : [];
-      if (this.data.publicationObjectPickerMode === 'clause') {
-        const name = this.data.publicationObjectPickerForm, form = this.data[name];
-        this.setData({ [name]: natureFields(this, { ...form, clauseObjectIds: ids }), showDesignationPicker: false, publicationObjectPickerMode: '' });
-      } else this.setData({ designationPickerSelectedIds: ids }, () => this.saveDesignations());
+      if (!e.detail || !Array.isArray(e.detail.ids)) return showActionIssue('changed');
+      const ids = [...new Set(e.detail.ids)];
+      const mode = this.data.publicationObjectPickerMode;
+      if (mode === 'designation') {
+        this.setData({ designationPickerSelectedIds: ids }, () => this.saveDesignations());
+        return;
+      }
+      const name = this.data.publicationObjectPickerForm, form = this.data[name], context = this._publicationPicker;
+      if (!context || !this.data.showDesignationPicker) return;
+      if (!form || !isObject(this) || context.activity !== this._publicationLoadedActivity || context.id !== form.id
+          || context.index !== form.clauseEditingIndex || context.scope !== form.clauseScopeType || !requirePublicationWrite(this, 'update')) {
+        return this.closeDesignationPicker();
+      }
+      const groups = mode === 'groups';
+      const values = groups ? utils.objectGroupNames(this.data.publicationObjectPickerOptions, ids) : ids;
+      if (!values) return showActionIssue('changed');
+      this._publicationPicker = null;
+      this.setData({ [name]: natureFields(this, { ...form, [groups ? 'clauseGroupNames' : 'clauseObjectIds']: values }),
+        showDesignationPicker: false, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
     },
 
     confirmSharedDesignationPicker(e) {

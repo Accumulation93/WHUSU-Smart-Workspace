@@ -38,11 +38,24 @@ test('不同部门的同名职能组分别带所属部门，不按名称合并�
   } };
   const indexes = presentation.makeIndexes(source);
   assert.equal(indexes.dimensions.workGroupId.size, 2);
-  assert.equal(indexes.dimensions.workGroupId.get('group-a'), '甲部门 · 宣传组');
-  assert.equal(indexes.dimensions.workGroupId.get('group-b'), '乙部门 · 宣传组');
+  assert.equal(indexes.dimensions.workGroupId.get('group-a'), '宣传组');
+  assert.equal(indexes.dimensions.workGroupId.get('group-b'), '宣传组');
+  assert.equal(indexes.workGroupDepartments.get('group-a'), '甲部门');
+  assert.equal(indexes.workGroupDepartments.get('group-b'), '乙部门');
+  assert.deepEqual(presentation.allocationOptions({}, source, copy).workGroupId.slice(1), [
+    { id: 'group-a', name: '宣传组', departmentName: '甲部门' },
+    { id: 'group-b', name: '宣传组', departmentName: '乙部门' }
+  ]);
   const lines = presentation.dimensionLines({ workGroupId: ['group-b'] }, indexes, copy);
   assert.equal(lines[0].value, copy.legacyNatureScope);
-  assert.equal(lines.find(item => item.key === 'workGroupId').value, '乙部门 · 宣传组');
+  const groupLine = lines.find(item => item.key === 'workGroupId');
+  assert.equal(groupLine.value, '宣传组');
+  assert.deepEqual(groupLine.workGroups, [{ id: 'group-b', name: '宣传组', departmentName: '乙部门' }]);
+  const scoped = { ...rule, policy: { ...rule.policy, subjects: [{ kind: 'assignmentScope', dimensions: { workGroupId: ['group-b'] } }] } };
+  assert.equal(presentation.ruleCards([scoped], source, catalog, copy, '甲部门').length, 0);
+  assert.equal(presentation.ruleCards([scoped], source, catalog, copy, '乙部门 · 宣传组').length, 1);
+  assert.equal(presentation.allocationCards({ rules: [scoped], catalog }, source, copy, '乙部门').length, 1);
+  assert.equal(presentation.makeIndexes({ assignments: [{ workGroupId: 'g', workGroupName: '甲组', departmentName: '旧部门' }] }).workGroupDepartments.get('g'), '旧部门');
 });
 
 test('两端展示保留同名不同岗位，失效引用不泄露内部编号', () => {

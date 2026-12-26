@@ -1,9 +1,9 @@
 <template>
   <div ref="panel" class="time-keyboard stack-tight" role="group" :aria-label="label" tabindex="0" @keydown="keyDown">
     <div class="time-keyboard-display">
-      <button type="button" class="btn btn-secondary" :class="{ selected: field === 'hour' && selected }" :aria-label="ui.copy_7bbe7387fa" :aria-pressed="field === 'hour'" @click="select('hour')">{{ hour || '--' }}</button>
+      <button type="button" class="btn btn-secondary compact-choice" :class="{ selected: field === 'hour' && selected }" :aria-label="ui.copy_7bbe7387fa" :aria-pressed="field === 'hour' && selected" @click="select('hour')">{{ hour || '--' }}</button>
       <span>:</span>
-      <button type="button" class="btn btn-secondary" :class="{ selected: field === 'minute' && selected }" :aria-label="ui.copy_9feed17479" :aria-pressed="field === 'minute'" @click="select('minute')">{{ minute || '--' }}</button>
+      <button type="button" class="btn btn-secondary compact-choice" :class="{ selected: field === 'minute' && selected }" :aria-label="ui.copy_9feed17479" :aria-pressed="field === 'minute' && selected" @click="select('minute')">{{ minute || '--' }}</button>
       <button type="button" class="btn btn-primary" @click="confirm">{{ ui.copy_bd24ac5b0c }}</button>
     </div>
     <div class="time-keyboard-grid">
@@ -61,5 +61,5 @@ onMounted(() => panel.value?.focus());
 .time-keyboard { width: 100%; min-width: 0; }
 .time-keyboard-display { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--ui-inline-gap); }
 .time-keyboard-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
-.selected { background: var(--ui-chip-blue-bg); border-color: var(--ui-blue-700); color: var(--ui-blue-800); }
+
 </style>

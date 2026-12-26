@@ -1,6 +1,7 @@
 {
   "navigationStyle": "custom",
   "usingComponents": {
+    "list-filter-row": "/subpackages/org/package-resources/components/list-filter-row/list-filter-row",
     "personnel-picker": "/subpackages/org/package-resources/components/personnel-picker/personnel-picker",
     "ui-icon": "/components/ui-icon/ui-icon",
     "ui-navbar": "/components/ui-navbar/ui-navbar"

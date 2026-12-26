@@ -809,18 +809,6 @@ button, input, textarea, picker, view, text, scroll-view {
   line-height: var(--ui-leading-relaxed, 1.7);
 }
 
-.dialog-actions {
-  display: flex;
-  gap: var(--ui-inline-gap);
-  margin-top: 0;
-}
-
-.dialog-btn {
-  flex: 1;
-  min-width: 0;
-  margin-bottom: 0 !important;
-}
-
 .message-switch-badge {
   border-radius: var(--ui-compact-radius, 18rpx);
 }

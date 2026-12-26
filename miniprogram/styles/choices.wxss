@@ -1,0 +1,91 @@
+/* 表单短选项。点击事件、选择数量与网格列数仍由调用方管理。 */
+.ui-choice,
+.calendar-actions > .selection-option-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--ui-control-height);
+  padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
+  border: 0;
+  border-radius: var(--ui-control-radius);
+  color: var(--ui-secondary-text);
+  font-size: var(--ui-type-control);
+  line-height: var(--ui-leading-control, 1.35);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 同一行内的短名称双轴居中，长名称允许换行。保留整卡原有的左对齐。 */
+.selection-options-grid > .selection-option-card,
+.nature-choice-grid > .nature-choice,
+.calendar-condition-options > .selection-option-card,
+.calendar-actions > .selection-option-card,
+.directory-options > .selection-option-card,
+.copy-field > .selection-option-card,
+.signing-save-option.selection-option-card,
+.object-picker-grid .object-picker-card:not(.object-picker-detail) {
+  display: flex;
+  align-items: center !important;
+  justify-content: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.signing-save-option.selection-option-card { border-radius: var(--ui-compact-radius); }
+
+/* 兼容已有点击目标。整行卡片也使用 selection-option-card，必须按上级网格限定。
+   原整卡规则含 !important，短选项保留原边框占位，避免切换时文字移动。 */
+.ui-choice,
+.selection-options-grid > .selection-option-card,
+.nature-choice-grid > .nature-choice,
+.calendar-condition-options > .selection-option-card,
+.calendar-actions > .selection-option-card,
+.directory-options > .selection-option-card,
+.copy-field > .selection-option-card,
+.signing-save-option.selection-option-card,
+.object-picker-grid .object-picker-card:not(.object-picker-detail),
+.authorization-option,
+.applicability-option,
+.ratio-policy-template-card,
+.score-option-choice,
+.unknown-option,
+.audit-designation-option,
+.hr-profile-export-format-option,
+.chip-row > .chip.ui-motion-chip,
+.duration-chip {
+  border-color: transparent !important;
+  background: var(--ui-choice-fill) !important;
+  box-shadow: var(--ui-choice-shadow) !important;
+}
+
+.ui-choice.is-selected,
+.selection-options-grid > .selection-option-card.selection-option-card-selected,
+.nature-choice-grid > .nature-choice.selection-option-card-selected,
+.calendar-condition-options > .selection-option-card.selection-option-card-selected,
+.calendar-actions > .selection-option-card.selection-option-card-selected,
+.directory-options > .selection-option-card.selection-option-card-selected,
+.copy-field > .selection-option-card.selection-option-card-selected,
+.signing-save-option.selection-option-card.selection-option-card-selected,
+.object-picker-grid .object-picker-card.personnel-picker-card-selected:not(.object-picker-detail),
+.authorization-option.authorization-option-selected,
+.applicability-option.applicability-option-selected,
+.ratio-policy-template-card.ratio-policy-template-card-selected,
+.score-option-choice.score-option-choice-selected,
+.unknown-option.unknown-option-selected,
+.audit-designation-option.audit-designation-option-active,
+.hr-profile-export-format-option.is-active,
+.chip-row > .chip.ui-motion-chip.active,
+.duration-chip.duration-chip-active {
+  border-color: transparent !important;
+  background: var(--ui-choice-selected-fill) !important;
+  box-shadow: var(--ui-choice-selected-shadow) !important;
+  color: var(--ui-choice-selected-text) !important;
+  font-weight: 700 !important;
+}
+
+.object-picker-grid .object-picker-card.personnel-picker-card-selected:not(.object-picker-detail) .personnel-picker-name {
+  color: var(--ui-choice-selected-text);
+}

@@ -2,13 +2,16 @@
   <div :role="interactive ? 'button' : undefined" :tabindex="interactive && !disabled ? 0 : undefined" :aria-disabled="interactive && disabled" class="result-rank-card" :class="`rank-${tone}`" @click="interactive && !disabled && $emit('open')" @keydown.enter.self.prevent="interactive && !disabled && $emit('open')" @keydown.space.self.prevent="interactive && !disabled && $emit('open')">
     <span v-if="mode !== 'grade' && hasFinalScore" class="result-rank-badge">{{ medals[rank - 1] || rank }}</span>
     <div class="result-member">
-      <strong><span v-if="member.targetKind === 'object'">{{ member.name }}</span><PersonLink v-else :name="member.name" :assignment-id="member.targetAssignmentId || member.assignmentId" :hr-id="member.targetHrId" /></strong><span v-if="member.targetKind !== 'object' || member.groupName">{{ member.targetKind === 'object' ? member.groupName : [member.identity, member.department, member.workGroup].filter(Boolean).join(' · ') }}</span>
+      <strong><span v-if="member.targetKind === 'object'">{{ member.name }}</span><PersonLink v-else :name="member.name" :assignment-id="member.targetAssignmentId || member.assignmentId" :hr-id="member.targetHrId" /></strong>
+      <AssignmentTags v-if="member.targetKind !== 'object'" :assignment="member" />
+      <span v-else-if="member.groupName">{{ member.groupName }}</span>
       <slot />
     </div>
     <div class="result-score" :class="{ 'result-score-empty': mode !== 'grade' && !hasFinalScore }"><strong>{{ value }}</strong><span>{{ mode === 'grade' ? home.grade : home.earnedScore }}</span></div>
   </div>
 </template>
 <script setup>
+import AssignmentTags from '@/components/AssignmentTags.vue';
 import { computed } from 'vue';
 import homeCopy from '@/locales/zh-CN/shared/home.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';

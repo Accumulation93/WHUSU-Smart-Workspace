@@ -55,21 +55,56 @@
 }
 
 .personnel-picker-footer {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--ui-inline-gap);
   border-top: 1rpx solid rgba(219,229,241,0.72);
   background: transparent;
 }
 
-.personnel-picker-footer.button-row > .primary-btn,
-.personnel-picker-footer.button-row > .secondary-btn {
-  flex: none;
+.object-picker-actions.button-row {
+  margin: 0 0 var(--ui-list-gap);
+}
+.personnel-picker-shell .object-picker-actions.button-row > .secondary-btn {
+  font-size: var(--ui-type-meta);
+  color: var(--ui-blue-700);
+  min-height: var(--ui-control-height);
+  border-radius: var(--ui-compact-radius);
+}
+.object-picker-feedback { grid-column: 1 / -1; min-width: 0; }
+.object-picker-feedback:empty { display: none; }
+.personnel-picker-selected-head .object-picker-count { margin: 0 auto 0 0; color: var(--ui-blue-700); font-weight: 600; }
+.object-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-list-gap);
+  padding: 2px 2px 4px;
   box-sizing: border-box;
-  width: 100%;
   min-width: 0;
-  max-width: 100%;
+}
+.object-picker-grid .personnel-picker-card {
+  min-width: 0;
   margin: 0;
+  align-items: center;
+  gap: var(--ui-inline-gap);
+  min-height: var(--ui-control-height);
+}
+.object-picker-grid .personnel-picker-card:only-child,
+.object-picker-grid .object-picker-detail { grid-column: 1 / -1; }
+.object-picker-grid .personnel-picker-name { overflow-wrap: anywhere; }
+.object-picker-grid .personnel-picker-card-selected .personnel-picker-name { color: var(--ui-blue-700); }
+.object-picker-description {
+  margin-top: var(--ui-label-gap);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.object-picker-inactive { opacity: .6; }
+@media (min-width: 520px) {
+  .object-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) {
+  .object-picker-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .object-picker-grid .object-picker-detail { grid-column: span 2; }
 }
 
 .personnel-picker-context {
@@ -135,28 +170,6 @@
   margin-top: var(--ui-inline-gap, 12rpx);
 }
 
-.personnel-picker-card {
-  flex: none;
-  display: flex;
-  align-items: flex-start;
-  gap: 16rpx;
-  width: 100%;
-  margin-bottom: var(--ui-list-gap, 12rpx);
-  padding: var(--ui-list-padding-y, 18rpx) var(--ui-list-padding-x, 20rpx);
-  border-radius: var(--ui-list-radius, 22rpx);
-  background: linear-gradient(135deg, rgba(255,255,255,0.96), rgba(246,249,255,0.88));
-  border: 1rpx solid rgba(219,229,241,0.96);
-  box-shadow: 0 10rpx 22rpx rgba(15,23,42,0.045), inset 0 1rpx 0 rgba(255,255,255,0.86);
-  backdrop-filter: blur(24rpx);
-  box-sizing: border-box;
-}
-
-.personnel-picker-card.personnel-picker-card-selected {
-  border-color: #3b82f6;
-  background: linear-gradient(135deg, rgba(219,234,254,0.76), rgba(239,246,255,0.92));
-  box-shadow: inset 0 0 0 1px rgba(59,130,246,0.36), inset 0 1rpx 0 rgba(255,255,255,0.86);
-}
-
 .personnel-picker-card-content {
   flex: 1;
   display: flex;
@@ -178,31 +191,24 @@
   overflow-wrap: anywhere;
 }
 
-.personnel-picker-assignment-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8rpx;
-  margin-top: 8rpx;
-}
-
+.personnel-picker-assignment-list,
 .personnel-picker-assignment {
-  display: inline-flex;
-  max-width: 100%;
-  margin-top: 8rpx;
-  padding: 6rpx 12rpx;
-  box-sizing: border-box;
-  border-radius: var(--ui-compact-radius, 18rpx);
-  color: #2563eb;
-  font-size: var(--ui-type-meta);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-  background: linear-gradient(135deg, rgba(219,234,254,0.84), rgba(239,246,255,0.72));
-  border: 1rpx solid rgba(147,197,253,0.64);
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  gap: var(--ui-label-gap, 6px);
+  flex-wrap: wrap;
+  align-items: center;
 }
-
-.personnel-picker-assignment-list .personnel-picker-assignment {
-  margin-top: 0;
+.personnel-picker-assignment-list {
+  margin-top: var(--ui-label-gap, 6px);
+}
+.personnel-picker-assignment + .personnel-picker-assignment {
+  padding-top: var(--ui-label-gap, 6px);
+  border-top: 1px solid var(--ui-line-blue);
+}
+.object-picker-grid .object-picker-card:not(.object-picker-detail) .personnel-picker-assignment {
+  justify-content: center;
 }
 
 .personnel-picker-empty,
@@ -231,7 +237,6 @@
   .personnel-picker-shell .personnel-picker-option-list { max-height: min(56vh, 560px); }
   .personnel-picker-shell .personnel-picker-selected-list { max-height: min(22vh, 200px); }
   .personnel-picker-chevron { width: 6px; height: 6px; border-width: 1px; }
-  .personnel-picker-card { gap: 12px; }
   .personnel-picker-card-content { gap: 10px; }
 }
 
@@ -244,6 +249,5 @@
   .personnel-picker-shell .personnel-picker-option-list { max-height: min(56vh, 480px); }
   .personnel-picker-shell .personnel-picker-selected-list { max-height: min(22vh, 180px); }
   .personnel-picker-chevron { width: 6px; height: 6px; border-width: 1px; }
-  .personnel-picker-card { gap: 10px; }
   .personnel-picker-card-content { gap: 8px; }
 }

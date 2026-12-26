@@ -4,7 +4,7 @@
     <div class="field template-mode" role="group" :aria-label="modeCopy.modeLabel">
       <span class="field-label">{{ modeCopy.modeLabel }}</span>
       <div class="editor-actions">
-        <button v-for="option in modes" :key="option.value" type="button" class="selection-option-card"
+        <button v-for="option in modes" :key="option.value" type="button" class="selection-option-card compact-choice"
           :class="{ 'selection-option-card-selected': form.clauseTemplateMode === option.value }"
           :aria-pressed="form.clauseTemplateMode === option.value" :disabled="disabled"
           @click="form.clauseTemplateMode = option.value">{{ option.label }}</button>
@@ -28,7 +28,7 @@ defineProps({form:{type:Object,required:true},templates:Array,disabled:Boolean})
 <style scoped>
 .template-editor { flex-direction:column;align-items:stretch;min-width:0; }
 .template-mode button { display:flex;align-items:center;justify-content:center;text-align:center; }
-.template-mode .selection-option-card-selected { border:1px solid var(--ui-blue-500);color:var(--ui-chip-blue-text);font-weight:600; }
+
 .weight-help { color:var(--ui-text-muted);font-size:var(--ui-type-meta);line-height:var(--ui-leading-body);overflow-wrap:anywhere; }
 .number-fields,.editor-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-inline-gap); }
 </style>

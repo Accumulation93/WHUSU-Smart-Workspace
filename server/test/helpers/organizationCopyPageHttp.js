@@ -72,9 +72,7 @@ module.exports = async function organizationCopyPageHttp(post, admin) {
   source.startShare(event({}));
   assert.equal(source.data.sharing, true);
   source.openOrganizations();
-  source.toggleOrganization(event({ id: 'b' }));
-  source.toggleOrganization(event({ id: 'c' }));
-  source.confirmOrganizations();
+  source.confirmOrganizations({ detail: { ids: ['b', 'c'] } });
   assert.equal(source.data.organizationPicker, false);
   assert.equal(source.data.selectedOrganizations.length, 2);
   assert.equal(requests.filter(row => row.name === 'shareOrganizationConfigurationBatch').length, 0);

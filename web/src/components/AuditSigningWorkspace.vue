@@ -29,7 +29,7 @@
       <button class="btn-quiet" :class="{'btn-quiet-primary': erasing}" :aria-pressed="erasing" @click="erasing = !erasing">{{ text.erase }}</button>
     </div>
     <div v-if="mode === 'pen'" class="signing-width-heading">{{ erasing ? text.eraserWidth : text.width }}</div>
-    <div v-if="mode === 'pen'" class="signing-widths" role="radiogroup" :aria-label="erasing ? text.eraserWidth : text.width"><button v-for="option in widthOptions" :key="option.value" class="signing-width-option" :class="{'signing-width-option--active': penWidth === option.value}" :aria-pressed="penWidth === option.value" @click="penWidth = option.value"><span class="signing-width-stroke" :style="{height:option.height+'px'}"></span><span>{{ option.label }}</span></button></div>
+    <div v-if="mode === 'pen'" class="signing-widths" role="radiogroup" :aria-label="erasing ? text.eraserWidth : text.width"><button v-for="option in widthOptions" :key="option.value" class="signing-width-option compact-choice" :class="{'signing-width-option--active': penWidth === option.value}" :aria-pressed="penWidth === option.value" @click="penWidth = option.value"><span class="signing-width-stroke" :style="{height:option.height+'px'}"></span><span>{{ option.label }}</span></button></div>
     <div v-if="custom && (mode === 'pen' || mode === 'move')" class="signing-color-panel">
       <label class="field"><span class="field-label">{{ text.hex }}</span><input v-model="colorInput" class="field-input" maxlength="7" @change="applyColor" /></label>
       <label v-for="(label,index) in channelLabels" :key="label" class="field"><span class="field-label">{{ label }}</span><input :value="channels[index]" type="range" min="0" max="255" @input="setChannel(index,$event.target.value)" /></label>
@@ -285,7 +285,7 @@ onBeforeUnmount(()=>{alive=false;sequence+=1;requests.dispose();if(observer)obse
 .signing-palette, .signing-pen-styles, .signing-widths, .signing-layer-toolbar { display: grid; gap: var(--ui-signing-tool-gap); }
 .signing-palette { grid-template-columns: repeat(3,var(--ui-signing-tool-height)) minmax(0,1fr); }
 .signing-swatch { width: var(--ui-signing-swatch-size); height: var(--ui-signing-swatch-size); border-radius: var(--ui-compact-radius); }
-.signing-color[aria-pressed=true], .signing-width-option--active { border-color: var(--ui-blue-700); background: var(--ui-option-selected-bg); color: var(--ui-blue-700); }
+
 .signing-pen-styles, .signing-layer-toolbar { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .signing-pen-styles--single { grid-template-columns: minmax(0,1fr); }
 .signing-widths { grid-template-columns: repeat(5,minmax(0,1fr)); }
@@ -296,7 +296,7 @@ onBeforeUnmount(()=>{alive=false;sequence+=1;requests.dispose();if(observer)obse
   border: 1px solid var(--ui-line); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg);
   color: var(--ui-text-muted); font-size: var(--ui-type-micro); line-height: var(--ui-leading-control); cursor: pointer;
 }
-.signing-width-option--active { border-color: var(--ui-blue-700); background: var(--ui-option-selected-bg); color: var(--ui-blue-700); }
+
 .signing-width-stroke { display: block; width: 26px; min-height: 1px; border-radius: 999px; background: currentColor; }
 .signing-color-panel { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--ui-field-gap); }
 .signing-color-panel .field { min-width: 0; }

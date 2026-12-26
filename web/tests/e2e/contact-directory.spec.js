@@ -24,9 +24,11 @@ test('directory only renders granted values and navigates visible positions', as
   await page.getByRole('button', { name: ui.title, exact: true }).click();
   await expect(page.locator('.directory-position')).toHaveCount(2);
   const memberCard = page.locator('#contact-a');
-  await expect(memberCard.locator('.info-head .chip')).toHaveText('Member');
-  await expect(memberCard.locator('.muted')).toHaveText('Department A · Student outreach and event coordination');
-  await expect(page.locator('#contact-b .muted')).toHaveText('Department B');
+  await expect(memberCard.locator('.assignment-tags .chip-sky')).toHaveText('Member');
+  await expect(memberCard.locator('.assignment-tags .chip-blue')).toHaveText('Department A');
+  await expect(memberCard.locator('.assignment-tags .chip-green')).toHaveText('Student outreach and event coordination');
+  await expect(memberCard.locator('.assignment-tags .chip-orange')).toHaveText('Staff role');
+  await expect(page.locator('#contact-b .assignment-tags .chip-blue')).toHaveText('Department B');
   expect(await memberCard.evaluate(card => {
     const bounds = card.getBoundingClientRect();
     return Array.from(card.querySelectorAll('.chip, img')).every(child => {
@@ -47,6 +49,9 @@ test('directory only renders granted values and navigates visible positions', as
   expect(detailReads).toBe(0);
   const filterBox = page.locator('.tag-filter');
   await expect(filterBox.locator('.tag-filter-row')).toHaveCount(4);
+  const groupChoice = filterBox.getByRole('group', { name: ui.workGroup, exact: true }).locator('.work-group-label');
+  await expect(groupChoice.locator('strong')).toHaveText('Student outreach and event coordination');
+  await expect(groupChoice.locator('.chip-blue')).toHaveText('Department A');
   const department = filterBox.getByRole('group', { name: ui.department, exact: true });
   const identity = filterBox.getByRole('group', { name: ui.identity, exact: true });
   const departmentOption = department.getByRole('button', { name: 'Department A', exact: true });

@@ -538,7 +538,7 @@ module.exports = Behavior({
         // 完整人员数据只保留在逻辑层；它同时供模板条件和管理员候选检索使用，
         // 直接放入 data 会把上千人的完整岗位对象无意义地传给视图层。
         this._hrList = hrList;
-        this.refreshAdminCandidates(this.data.adminCandidateKeyword);
+        if (this.data.adminCandidatePickerVisible && !this.data.authorizationEnforced) this.openAdminCandidatePicker();
       } catch (error) {
         if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
         appToast.showToast({

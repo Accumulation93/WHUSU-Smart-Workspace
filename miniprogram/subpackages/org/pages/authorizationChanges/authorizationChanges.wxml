@@ -1,4 +1,5 @@
 <page-meta page-style="--ui-navbar-height: {{navTopPx}}px;"></page-meta>
+<import src="../authorization/authorizationLine.wxml" />
 <ui-navbar title="{{ui.previewChanges}}" />
 <view class="page permission-page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{ui.appName}}" page-name="{{ui.previewChanges}}" tone="{{heroTone}}" />
@@ -28,10 +29,10 @@
           <view class="authorization-label">{{item.before.allocationSubjectsTitle}}</view>
           <view wx:for="{{item.before.allocationSubjects}}" wx:for-item="subject" wx:key="key">
             <view>{{subject.label}}</view>
-            <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view>
+            <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
           </view>
         </view>
-        <block wx:for="{{item.before.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view></block>
+        <block wx:for="{{item.before.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
       </view>
       <view wx:if="{{item.after}}">
         <view class="authorization-label">{{ui.afterChange}} · {{item.after.effectText}}</view>
@@ -40,10 +41,10 @@
           <view class="authorization-label">{{item.after.allocationSubjectsTitle}}</view>
           <view wx:for="{{item.after.allocationSubjects}}" wx:for-item="subject" wx:key="key">
             <view>{{subject.label}}</view>
-            <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view>
+            <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
           </view>
         </view>
-        <block wx:for="{{item.after.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view></block>
+        <block wx:for="{{item.after.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
       </view>
       <view wx:else class="authorization-label">{{deletingDelegation ? ui.delegationWillBeRemoved : ui.ruleWillBeRemoved}}</view>
       </view>

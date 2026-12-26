@@ -11,8 +11,6 @@ const authContext = require('../../../../../utils/authContext');
 const personnelCopy = require('../../../../../locales/zh-CN/adminPersonnel');
 const { filterAdminCandidates } = require('./adminCandidateView');
 
-const ADMIN_CANDIDATE_RENDER_LIMIT = 80;
-
 module.exports = Behavior({
   data: {
     adminCandidatePickerVisible: false,
@@ -24,23 +22,6 @@ module.exports = Behavior({
     canExportAdmins: false
   },
   methods: {
-    filterAdminCandidates(keyword) {
-      const sourceList = this._hrList || [];
-      return filterAdminCandidates(
-        sourceList,
-        keyword,
-        ADMIN_CANDIDATE_RENDER_LIMIT,
-        personnelCopy
-      );
-    },
-
-    refreshAdminCandidates(keyword = this.data.adminCandidateKeyword) {
-      this.setData({
-        adminCandidateKeyword: keyword,
-        adminCandidateList: this.filterAdminCandidates(keyword)
-      });
-    },
-
     async loadAdminList() {
       const request = orgSession.beginRequest(this, 'adminList');
       this.setLoading('admins', true);
@@ -95,43 +76,16 @@ module.exports = Behavior({
       });
     },
 
-    onAdminCandidateKeyword(e) {
-      this.refreshAdminCandidates(e.detail.value);
-    },
-
-    onAdminCandidateConfirm(e) {
-      this.refreshAdminCandidates(e.detail.value);
-    },
-
-    pickAdminCandidate(e) {
-      const detailIndex = e && e.detail ? e.detail.index : undefined;
-      const datasetIndex = e && e.currentTarget && e.currentTarget.dataset
-        ? e.currentTarget.dataset.index
-        : undefined;
-      const index = Number(detailIndex !== undefined ? detailIndex : datasetIndex);
-      const item = this.data.adminCandidateList[index];
-      if (!item) {
+    async openAdminCandidatePicker() {
+      if (this.data.adminForm.id) return;
+      if (!(this.data.authorizationEnforced ? this.data.canCreateAdmins : this.data.canWriteAdmins)) return showActionIssue('forbidden');
+      if (!this.data.authorizationEnforced) {
+        const candidates = filterAdminCandidates(this._hrList || [], '', 0, personnelCopy)
+          .map(({id,name,assignments}) => ({id,hrId:id,name,assignments}));
+        this.setData({adminCandidatePickerVisible:true,adminAccountCandidates:candidates,adminAccountCandidatesLoading:false,
+          adminAccountCandidatesError:'',adminAccountCandidateValue:this.data.adminForm.hrId ? [this.data.adminForm.hrId] : []});
         return;
       }
-
-      this.setData({
-        adminForm: {
-          ...this.data.adminForm,
-          hrId: item.id,
-          name: item.name,
-          studentId: item.studentId
-        }
-      });
-
-      appToast.showToast({
-        title: localeCopy.copy_87c8c6a02a,
-        icon: 'none'
-      });
-    },
-
-    async openAdminCandidatePicker() {
-      if (!this.data.authorizationEnforced || this.data.adminForm.id) return;
-      if (!this.data.canCreateAdmins) return showActionIssue('forbidden');
       const request = orgSession.beginRequest(this, 'adminAccountCandidates');
       this.setData({ adminCandidatePickerVisible: true, adminAccountCandidates: [], adminAccountCandidatesLoading: true,
         adminAccountCandidatesError: '', adminAccountCandidateValue: this.data.adminForm.hrId ? [this.data.adminForm.hrId] : [] });
@@ -154,10 +108,11 @@ module.exports = Behavior({
 
     confirmAdminCandidatePicker(e) {
       if (this.data.adminForm.id || !this.data.adminCandidatePickerVisible) return;
-      if (!this.data.canCreateAdmins) return showActionIssue('forbidden');
+      if (!(this.data.authorizationEnforced ? this.data.canCreateAdmins : this.data.canWriteAdmins)) return showActionIssue('forbidden');
       const key = (e.detail.keys || [])[0];
       const item = (this.data.adminAccountCandidates || []).find(candidate => candidate.id === key);
-      this.setData({ 'adminForm.hrId': item ? item.hrId : '', 'adminForm.name': item ? item.name : '', 'adminForm.studentId': '' });
+      const legacy = !this.data.authorizationEnforced && item && (this._hrList || []).find(row => row.id === item.hrId);
+      this.setData({ 'adminForm.hrId': item ? item.hrId : '', 'adminForm.name': item ? item.name : '', 'adminForm.studentId': legacy ? legacy.studentId : '' });
       this.closeAdminCandidatePicker();
     },
 

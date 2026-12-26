@@ -10,7 +10,7 @@ const orgSession=require('../../../../../../../../utils/orgSession');
 const{createResultError}=require('../../../../../../../../utils/api');
 const{emptyActivityForm}=utils;
 function visibilityPerson(row){
-const position={identityCategory:row.identityCategoryName||row.identityCategory||row.identity||'',department:row.departmentName||row.department||'',workGroup:row.workGroupName||row.workGroup||''};
+const position={assignmentNatureLabel:row.assignmentNatureLabel||row.assignmentNatureName||row.natureName||'',identityCategory:row.identityCategoryName||row.identityCategory||row.identity||'',department:row.departmentName||row.department||'',workGroup:row.workGroupName||row.workGroup||''};
 const known=position.identityCategory||position.department||position.workGroup;
 return Object.assign({},row,{positions:known?[position]:[],positionNotice:known?'':extension.unavailableAssignmentHelp});
 }

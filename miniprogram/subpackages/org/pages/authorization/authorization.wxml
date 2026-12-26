@@ -1,11 +1,12 @@
 <page-meta page-style="{{(picker ? 'overflow:hidden;' : '') + '--ui-navbar-height:' + navTopPx + 'px;'}}"></page-meta>
+<import src="./authorizationLine.wxml" />
 <import src="./authorizationPermissionTree.wxml" />
 <ui-navbar title="{{ui.title}}" />
 <template name="grantDetails">
   <view class="authorization-details">
     <view class="authorization-chips"><text wx:for="{{grant.capabilityLabels}}" wx:key="*this" class="authorization-chip">{{item}}</text></view>
-    <block wx:if="{{grant.allocationSubjects.length}}"><view class="authorization-label">{{grant.allocationSubjectsTitle}}</view><view wx:for="{{grant.allocationSubjects}}" wx:for-item="subject" wx:key="key"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view></view></block>
-    <view class="authorization-label">{{ui.scopes}}</view><block wx:for="{{grant.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view></block>
+    <block wx:if="{{grant.allocationSubjects.length}}"><view class="authorization-label">{{grant.allocationSubjectsTitle}}</view><view wx:for="{{grant.allocationSubjects}}" wx:for-item="subject" wx:key="key"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></view></block>
+    <view class="authorization-label">{{ui.scopes}}</view><block wx:for="{{grant.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
     <view class="authorization-label">{{ui.fields}}</view><view wx:for="{{grant.fieldLabels}}" wx:key="*this" class="permission-admin-meta">{{item}}</view>
     <view class="authorization-label">{{ui.conditions}}</view><view wx:if="{{!grant.startsAtText && !grant.endsAtText}}">{{ui.noConditions}}</view><view wx:if="{{grant.startsAtText}}">{{ui.startsAt}} · {{grant.startsAtText}}</view><view wx:if="{{grant.endsAtText}}">{{ui.endsAt}} · {{grant.endsAtText}}</view>
   </view>
@@ -45,7 +46,10 @@
         <view class="authorization-filter-row">
           <block wx:if="{{!showRules}}">
             <block wx:for="{{allocationFilterFields}}" wx:key="key">
-              <view wx:if="{{!item.more || moreAllocationFilters}}" class="authorization-allocation-filter">
+              <view wx:if="{{item.key === 'workGroupId' && moreAllocationFilters}}" class="authorization-work-group-filter">
+                <list-filter-row label="{{item.label}}" range="{{item.options}}" range-key="name" value="{{item.index}}" data-key="{{item.key}}" bindchange="filterAllocations" />
+              </view>
+              <view wx:elif="{{!item.more || moreAllocationFilters}}" class="authorization-allocation-filter">
                 <view class="authorization-label">{{item.label}}</view>
                 <picker range="{{item.options}}" range-key="name" value="{{item.index}}" data-key="{{item.key}}" bindchange="filterAllocations"><view class="picker-value">{{item.options[item.index].name}}</view></picker>
               </view>
@@ -82,7 +86,7 @@
                 <view>{{recipient.name}}<text wx:if="{{recipient.detail}}" class="permission-admin-meta"> · {{recipient.detail}}</text></view>
                 <block wx:if="{{expanded['allocation:' + grant.id] && recipient.lines.length}}">
                   <view class="permission-admin-meta">{{ui.allocation.conditionalHelp}}</view>
-                  <view wx:for="{{recipient.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view>
+                  <view wx:for="{{recipient.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
                 </block>
               </block>
             </view>
@@ -115,9 +119,9 @@
         <view class="authorization-disclosure ui-motion-card" data-id="{{item.id}}" catchtap="toggleDetails" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160"><view class="authorization-summary">{{item.capabilityCountText}}</view><ui-icon name="chevron-right" sizeRole="row-leading" /></view>
         <view wx:if="{{expanded[item.id]}}" class="authorization-details">
           <view class="authorization-label">{{ui.subjects}}</view>
-          <block wx:for="{{item.subjects}}" wx:for-item="subject" wx:key="key"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view></block>
+          <block wx:for="{{item.subjects}}" wx:for-item="subject" wx:key="key"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
           <view class="authorization-label">{{ui.scopes}}</view>
-          <block wx:for="{{item.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta">{{line.label}} {{line.value}}</view></block>
+          <block wx:for="{{item.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
           <view class="authorization-label">{{ui.fields}}</view>
           <view wx:for="{{item.fieldLabels}}" wx:for-item="label" wx:key="*this" class="permission-admin-meta">{{label}}</view>
         </view>
@@ -176,7 +180,7 @@
             <view wx:if="{{unified}}" class="authorization-chips"><text class="authorization-chip">{{entry.categoryLabel}}</text><text wx:if="{{entry.roleName}}" class="authorization-chip">{{entry.roleName}}</text></view>
             <view wx:for="{{entry.rules}}" wx:for-item="rule" wx:key="id" class="authorization-group authorization-section"><view class="authorization-label">{{rule.name}}</view>
               <view class="authorization-chip">{{rule.sections.effectText}}</view>
-              <view class="authorization-label">{{ui.scopes}}</view><view wx:for="{{rule.sections.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key">{{line.label}} {{line.value}}</view></view>
+              <view class="authorization-label">{{ui.scopes}}</view><view wx:for="{{rule.sections.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key"><template is="authorizationLine" data="{{line}}" /></view></view>
               <block wx:if="{{entry.supportsFields}}"><view class="authorization-label">{{ui.fields}}</view><view wx:if="{{!rule.displayFields.length}}">{{ui.effectiveNoVisibleFields}}</view><view wx:for="{{rule.sections.fieldLabels}}" wx:for-item="label" wx:key="*this">{{label}}</view><view class="permission-admin-meta">{{ui.effectiveFieldsHelp}}</view></block>
               <view class="authorization-label">{{ui.conditions}}</view><view wx:if="{{!rule.startsAtText && !rule.endsAtText}}">{{ui.noConditions}}</view><view wx:if="{{rule.startsAtText}}">{{ui.startsAt}} · {{rule.startsAtText}}</view><view wx:if="{{rule.endsAtText}}">{{ui.endsAt}} · {{rule.endsAtText}}</view>
             </view>

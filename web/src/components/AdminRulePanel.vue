@@ -21,12 +21,12 @@
       <div v-if="form.scorerSelection === 'assignments'" class="stack-tight">
         <div class="panel-head"><span class="chip chip-blue">{{ scopeCopy.assignmentCount(scorerPeople.length) }}</span>
           <button type="button" class="btn-quiet" :disabled="blocked" @click="scorerPicker=true">{{ extension.chooseScorers }}</button></div>
-        <ReadonlyPersonTable v-if="scorerPeople.length" :people="scorerPeople" />
+        <div v-if="scorerPeople.length" class="rule-scroll"><ReadonlyPersonTable :people="scorerPeople" /></div>
       </div>
       <ScoringParticipantScope v-else-if="supportsScope" :model-value="form.scorerCriteria || blankCriteria()"
-        :dictionaries="dictionaries" :disabled="blocked" @update:model-value="setScorerCriteria" />
+        :dictionaries="dictionaries" :disabled="blocked" @picking="scopePicking = $event" @update:model-value="setScorerCriteria" />
       <template v-else>
-      <div v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.legacyNature">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card" :class="{'selection-option-card-selected':(form.natureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.natureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,false)">{{ nature.name }}</button></div></div>
+      <div v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.legacyNature">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card compact-choice" :class="{'selection-option-card-selected':(form.natureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.natureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,false)">{{ nature.name }}</button></div></div>
       <label v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ ui.copy_2c2a412327 }}</span><select v-model="form.scorerDepartmentId" class="field-input" :aria-label="ui.copy_2c2a412327" :disabled="blocked" @change="form.scorerDepartment=departments.find(row=>row.id===form.scorerDepartmentId)?.name || ''"><option value="">{{ ui.copy_eada426deb }}</option><option v-for="department in departments" :key="department.id" :value="department.id">{{ department.name }}</option></select></label>
       <label v-if="form.scorerSelection!=='assignments'" class="field"><span class="field-label">{{ ui.copy_bf4cf396ad }}</span><select v-model="form.scorerIdentityId" class="field-input" :aria-label="ui.copy_bf4cf396ad" :disabled="blocked || !form.natureIds?.length" @change="form.scorerIdentity=identities.find(row=>row.id===form.scorerIdentityId)?.name || ''"><option value="">{{ form.natureIds?.length ? relations.selectIdentity : relations.chooseNatureFirst }}</option><option v-for="identity in scorerIdentities" :key="identity.id" :value="identity.id">{{ identity.name }}</option></select></label>
       </template>
@@ -44,13 +44,17 @@
     <section v-if="showSubjectiveEditor" class="card stack">
       <div class="panel-head"><span class="list-row-title">{{ isObject ? extension.objectScopeTitle : ui.copy_ec62916da5 }}</span><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause()">{{ isObject ? extension.addObjectScopeRule : ui.copy_80708ed559 }}</button></div>
       <p v-if="!form.clauses.length" class="empty-state">{{ isObject ? extension.objectRuleRequired : ui.copy_1f4cbedfa9 }}</p>
-      <article v-for="(clause,index) in form.clauses" :key="index" class="list-row rule-row stack">
-        <strong>{{ isObject ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</strong>
-        <ReadonlyPersonTable v-if="clause.scopeType === 'assignments'" :people="peopleFor(clause.targetAssignmentIds)" />
-        <div class="row row-wrap"><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
-        <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes' && config.trimHighCount != null && config.trimLowCount != null" class="chip chip-orange">{{ trimLabel(config) }}</span></div></div>
-        <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause(index)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeClause(index)">{{ ui.copy_acc985cabc }}</button></div>
-      </article>
+      <div v-else class="list rule-scroll target-list" role="region" tabindex="0"
+        :aria-label="isObject ? extension.objectScopeTitle : ui.copy_ec62916da5">
+        <article v-for="(clause,index) in form.clauses" :key="index" class="list-row rule-row stack">
+          <ScoringWorkGroups v-if="!isObject && scopedGroups(clause.targetCriteria)" :criteria="clause.targetCriteria" :dictionaries="dictionaries" />
+          <strong v-else>{{ isObject ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</strong>
+          <ReadonlyPersonTable v-if="clause.scopeType === 'assignments'" :people="peopleFor(clause.targetAssignmentIds)" />
+          <div class="row row-wrap"><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
+          <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes' && config.trimHighCount != null && config.trimLowCount != null" class="chip chip-orange">{{ trimLabel(config) }}</span></div></div>
+          <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause(index)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeClause(index)">{{ ui.copy_acc985cabc }}</button></div>
+        </article>
+      </div>
     </section>
     <section v-if="showSubjectiveEditor && form.isRuleClauseEditorVisible" ref="clauseEditor" class="card stack">
       <div class="panel-head"><div class="stack-tight"><span class="list-row-title">{{ isObject ? extension.objectScopeEditorTitle : ui.copy_7616809fea }}</span><span class="chip chip-blue">{{ isObject ? (form.clauseEditingIndex>=0 ? extension.objectScopeEditing : extension.objectScopeNewPrompt) : (form.clauseEditingIndex>=0 ? ui.copy_75d14ce844 : ui.copy_67055d67dc) }}</span></div><button type="button" class="btn-quiet" :disabled="blocked" @click="openConfig(form.clauseTemplateConfigs.length)">{{ ui.copy_104a8f33bb }}</button></div>
@@ -58,20 +62,23 @@
       <div v-if="!isObject && form.clauseScope === 'assignments'" class="stack-tight">
         <div class="panel-head"><span class="chip chip-blue">{{ scopeCopy.assignmentCount(targetPeople.length) }}</span>
           <button type="button" class="btn-quiet" :disabled="blocked" @click="targetPicker=true">{{ scopeCopy.chooseTargets }}</button></div>
-        <ReadonlyPersonTable v-if="targetPeople.length" :people="targetPeople" />
+        <div v-if="targetPeople.length" class="rule-scroll"><ReadonlyPersonTable :people="targetPeople" /></div>
       </div>
       <ScoringParticipantScope v-else-if="!isObject && supportsScope" target
         :model-value="form.clauseTargetCriteria || blankCriteria()" :dictionaries="dictionaries"
-        :disabled="blocked" @update:model-value="setTargetCriteria" />
+        :disabled="blocked" @picking="scopePicking = $event" @update:model-value="setTargetCriteria" />
       <template v-else-if="!isObject">
-      <div v-if="!isObject" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.clauseNatureIds===null">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card" :class="{'selection-option-card-selected':(form.clauseNatureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.clauseNatureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,true)">{{ nature.name }}</button></div></div>
+      <div v-if="!isObject" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.clauseNatureIds===null">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card compact-choice" :class="{'selection-option-card-selected':(form.clauseNatureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.clauseNatureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,true)">{{ nature.name }}</button></div></div>
       <label v-if="!isObject" class="field"><span class="field-label">{{ ui.copy_ca92a29121 }}</span><select v-model="form.clauseTargetIdentityId" class="field-input" :aria-label="ui.copy_ca92a29121" :disabled="blocked || !form.clauseNatureIds?.length" @change="form.clauseTargetIdentity=identities.find(row=>row.id===form.clauseTargetIdentityId)?.name || ''"><option value="">{{ form.clauseNatureIds?.length ? relations.selectIdentity : relations.chooseNatureFirst }}</option><option v-for="identity in targetIdentities" :key="identity.id" :value="identity.id">{{ identity.name }}</option></select></label>
       </template>
-      <div v-if="isObject && form.clauseScope==='specific_objects'" class="stack"><div class="row row-wrap"><span v-for="id in form.clauseObjectIds" :key="id" class="chip chip-blue">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span></div><button class="btn btn-secondary" :disabled="blocked" @click="objectPicker=true">{{ extension.chooseObjects }}</button></div>
-      <div v-if="isObject && form.clauseScope==='object_groups'" class="rule-actions"><button v-for="group in objectGroups" :key="group" class="selection-option-card" :class="{'selection-option-card-selected':form.clauseGroupNames.includes(group)}" :disabled="blocked" @click="toggleGroup(group)">{{ group || extension.noGroup }}</button></div>
+      <div v-if="isObject && form.clauseScope==='specific_objects'" class="stack"><div class="row row-wrap rule-scroll"><span v-for="id in form.clauseObjectIds" :key="id" class="chip chip-blue">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span></div><button class="btn btn-secondary" :disabled="blocked" @click="objectPicker=true">{{ extension.chooseObjects }}</button></div>
+      <div v-if="isObject && form.clauseScope==='object_groups'" class="stack-tight">
+        <span class="muted">{{ controls.selectedItems(form.clauseGroupNames.length) }}</span>
+        <button type="button" class="btn btn-secondary" :disabled="blocked" @click="objectPicker='groups'">{{ extension.chooseObjectGroups }}</button>
+      </div>
       <div class="switch-row"><div class="stack-tight"><span class="field-label">{{ ui.copy_6a286f4221 }}</span></div><UiSwitch :checked="form.clauseRequireAllComplete" :label="ui.copy_6a286f4221" :disabled="blocked" @change="form.clauseRequireAllComplete=$event.target.checked" /></div>
       <span v-if="configs.length || state.configIndex>=0" class="list-row-title">{{ ui.copy_2f04d84ba3 }}</span>
-      <div ref="configPane" class="config-pane stack">
+      <div ref="configPane" class="config-pane stack" :class="{ 'rule-scroll': state.configIndex < 0 }">
         <div v-for="(config,index) in configs" :key="config.key" class="stack">
           <article class="list-row rule-row stack-tight" :data-question-key="config.key" :class="{'rule-dragging':drag.state.active && drag.state.source===index}">
             <div class="row"><button type="button" class="btn-quiet drag-handle" :disabled="blocked" :aria-label="config.templateName" @pointerdown="drag.down($event,index)" @pointermove="drag.move" @pointerup="drag.up" @pointercancel="drag.cancel" @lostpointercapture="drag.cancel">≡</button><button type="button" class="btn-quiet" :disabled="blocked || index===0" @click="moveConfig(index,index-1)">↑</button><button type="button" class="btn-quiet" :disabled="blocked || index===configs.length-1" @click="moveConfig(index,index+1)">↓</button></div>
@@ -91,7 +98,7 @@
           <input v-model="policy.maxPercent" class="field-input" inputmode="decimal" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" />
           <span class="field-label">{{ extension.unknownRatio.policy.partial.templateSelection }}</span>
           <div class="rule-actions">
-            <button v-for="config in subjectiveConfigs" :key="config.templateId" type="button" class="selection-option-card" :class="{'selection-option-card-selected':policy.templateIds.includes(config.templateId)}" :aria-pressed="policy.templateIds.includes(config.templateId)" :disabled="blocked" @click="togglePartialTemplate(policyIndex,config.templateId)">{{ config.templateName }}</button>
+            <button v-for="config in subjectiveConfigs" :key="config.templateId" type="button" class="selection-option-card compact-choice" :class="{'selection-option-card-selected':policy.templateIds.includes(config.templateId)}" :aria-pressed="policy.templateIds.includes(config.templateId)" :disabled="blocked" @click="togglePartialTemplate(policyIndex,config.templateId)">{{ config.templateName }}</button>
           </div>
         </article>
       </section>
@@ -105,13 +112,15 @@
       <div class="rule-actions"><label class="field"><span class="field-label">{{ ui.copy_1a978b0d52 }}</span><select v-model="state.filters.department" class="field-input" :aria-label="ui.copy_1a978b0d52" :disabled="blocked"><option value="">{{ messages.copy_31d4595959 }}</option><option v-for="name in filterDepartments" :key="name">{{ name }}</option></select></label><label class="field"><span class="field-label">{{ ui.copy_12367d56b7 }}</span><select v-model="state.filters.identity" class="field-input" :aria-label="ui.copy_12367d56b7" :disabled="blocked"><option value="">{{ messages.copy_31d4595959 }}</option><option v-for="name in filterIdentities" :key="name">{{ name }}</option></select></label></div>
       <div class="rule-actions"><button type="button" class="btn btn-secondary" :disabled="blocked" @click="toggleAll">{{ allSelected ? ui.copy_cc82c2aee6 : ui.copy_e1d94e445d }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="invert">{{ ui.reverseFilteredRules }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="state.filters={department:'',identity:''}">{{ ui.copy_cec32bdb96 }}</button></div>
       </template>
-      <div class="list">
+      <div class="list rule-scroll category-list" role="region" tabindex="0" :aria-label="ui.copy_fd2708bef0">
         <article v-for="row in filtered" :key="'subjective:' + row.id" class="selection-option-card rule-row stack-tight" :class="{'selection-option-card-selected':state.selected.includes(row.id)}" role="checkbox" :aria-checked="state.selected.includes(row.id)" :aria-disabled="blocked" tabindex="0" @click="toggle(row.id)" @keydown.enter.self.prevent="toggle(row.id)" @keydown.space.self.prevent="toggle(row.id)">
-          <strong>{{ scorerSummary(row) }}</strong>
+          <ScoringWorkGroups v-if="scopedGroups(row.scorerCriteria)" :criteria="row.scorerCriteria" :dictionaries="dictionaries" />
+          <strong v-else>{{ scorerSummary(row) }}</strong>
           <ReadonlyPersonTable v-if="row.scorerSelection==='assignments'" :people="peopleFor(row.scorerAssignmentIds)" /><span class="chip chip-blue">{{ isObject ? extension.objectScopeRuleCount.replace('{count}', row.clauses.length) : row.clauses.length + ' ' + ui.copy_7c4117217c }}</span>
           <div v-if="row.scorerUnknownRatioPolicy" class="row row-wrap"><span class="chip chip-sky">{{ extension.unknownRatio.policy.summary.scorerTotal({ maxPercent: row.scorerUnknownRatioPolicy.maxPercent }) }}</span></div>
           <div v-for="(clause,clauseIndex) in row.clauses" :key="clauseIndex" class="row row-wrap">
-            <span v-if="supportsScope && !isObject" class="chip chip-sky scope-chip">{{ targetSummary(clause) }}</span><span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky">{{ policySummary(policy,clause) }}</span></div>
+            <ScoringWorkGroups v-if="!isObject && scopedGroups(clause.targetCriteria)" :criteria="clause.targetCriteria" :dictionaries="dictionaries" />
+            <span v-else-if="supportsScope && !isObject" class="chip chip-sky scope-chip">{{ targetSummary(clause) }}</span><span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky">{{ policySummary(policy,clause) }}</span></div>
           <div class="card-actions" @click.stop><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="remove(row)">{{ ui.copy_acc985cabc }}</button></div>
         </article>
         <p v-if="!filtered.length && rows.length && !loadNotice && !loading" class="muted">{{ modeCopy.noMatchingSubjective }}</p>
@@ -121,7 +130,9 @@
         <p v-if="!rows.length && !objectiveCount && !incomplete" class="empty-state">{{ ui.copy_9511306804 }}</p>
       </div>
     </section>
-    <ScoringObjectPicker v-if="objectPicker" :options="objects" :value="form.clauseObjectIds" @cancel="objectPicker=false" @confirm="form.clauseObjectIds=$event;objectPicker=false" />
+    <DictionaryPicker v-if="objectPicker==='groups'" :title="extension.chooseObjectGroups" :options="objectGroups"
+      :value="form.clauseGroupNames" @cancel="objectPicker=false" @confirm="form.clauseGroupNames=$event;objectPicker=false" />
+    <ScoringObjectPicker v-else-if="objectPicker" :options="objects" :value="form.clauseObjectIds" @cancel="objectPicker=false" @confirm="form.clauseObjectIds=$event;objectPicker=false" />
     <PersonnelPicker v-if="targetPicker" mode="assignment" :title="scopeCopy.chooseTargets"
       :options="targetOptions" :value="targetPeople" @cancel="targetPicker=false"
       @confirm="form.clauseTargetAssignmentIds=$event.map(row=>row.assignmentId);targetPicker=false" />
@@ -139,6 +150,9 @@ function trimLabel({ trimHighCount: high, trimLowCount: low }) {
 import ScoringParticipantScope from './ScoringParticipantScope.vue';
 import { blankCriteria, forScorer, forTarget, validateCriteria, criteriaSummary, scorerPayload } from '@/runtime/scoringParticipantScope.js';
 import ScoringGuidance from './ScoringGuidance.vue';
+import DictionaryPicker from './DictionaryPicker.vue';
+import controls from '@/locales/zh-CN/shared/controlLayout.js';
+import ScoringWorkGroups from './ScoringWorkGroups.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
@@ -194,6 +208,7 @@ const dictionaries = computed(() => ({
   identityIds: indexed(identities.value), workGroupIds: indexed(workGroups.value)
 }));
 const assignmentMap = computed(() => new Map(assignments.value.map(item => [item.assignmentId, item])));
+const scopedGroups = value => Array.isArray(value?.workGroupIds) && value.workGroupIds.length > 0;
 function scorerSummary(row) {
   if (row.scorerSelection === 'assignments') return scopeCopy.assignmentCount(row.scorerAssignmentIds.length);
   if (!supportsScope.value) return row.scorerDepartment + ' / ' + row.scorerIdentity;
@@ -263,7 +278,7 @@ function validateTargets(clauses) {
   }
   return '';
 }
-const objectGroups=computed(()=>[...new Set(objects.value.map(row=>row.groupName || ''))]);
+const objectGroups=computed(()=>[...new Set(objects.value.map(row=>row.groupName || ''))].map(id=>({id,name:id || extension.noGroup})));
 function peopleFor(ids){return (ids||[]).map(id=>{const person=assignmentMap.value.get(id);return person?{...person,positions:[{identityCategory:person.identityCategory||person.identity,department:person.department,workGroup:person.workGroup}]}:{assignmentId:id,name:extension.unavailableAssignment};});}
 function policySummary(policy,clause){if(policy.scopeType==='clause_all')return extension.unknownRatio.policy.summary.clauseAll({maxPercent:policy.maxPercent});const ids=new Set(policy.templateIds||[]);const names=(clause.templateConfigs||[]).filter(item=>ids.has(item.templateId)).map(item=>item.templateName||extension.targetUnavailable).join('、');return extension.unknownRatio.policy.summary.partial({templateNames:names||extension.targetUnavailable,maxPercent:policy.maxPercent});}
 const scorerPeople=computed(()=>peopleFor(form.value.scorerAssignmentIds));
@@ -273,7 +288,7 @@ function optionsFor(people) {
 const scorerOptions = computed(() => optionsFor(scorerPeople.value));
 const targetPeople = computed(() => peopleFor(form.value.clauseTargetAssignmentIds));
 const targetOptions = computed(() => optionsFor(targetPeople.value));
-function toggleGroup(group){form.value.clauseGroupNames=form.value.clauseGroupNames.includes(group)?form.value.clauseGroupNames.filter(value=>value!==group):form.value.clauseGroupNames.concat(group);}
+
 
 const scorerIdentities=computed(()=>identities.value.filter(item=>(item.natureIds||[]).some(id=>(form.value.natureIds||[]).includes(id))));
 const targetIdentities=computed(()=>identities.value.filter(item=>(item.natureIds||[]).some(id=>(form.value.clauseNatureIds||[]).includes(id))));
@@ -290,10 +305,10 @@ async function toggleNature(id,target){
   }
   form.value[field]=next;
 }
-const picking = ref(false), objectiveBusy = ref(false);
+const picking = ref(false), scopePicking = ref(false), objectiveBusy = ref(false);
 const blocked=computed(()=>props.disabled || objectiveBusy.value || picking.value || loading.value || busy.value || !!loadNotice.value || !activity.value || props.state.pending);
 const activitySwitchBlocked=computed(()=>props.disabled || objectiveBusy.value || picking.value || loading.value || busy.value || props.state.pending);
-const drag=useQuestionDrag(configPane,configs,blocked,moveConfig,{pageScroll:true});
+const drag=useQuestionDrag(configPane,configs,blocked,moveConfig,{get pageScroll(){return props.state.configIndex >= 0;}});
 function filterNames(row, department) {
   const key = department ? 'departmentIds' : 'identityIds';
   if (row.scorerSelection === 'assignments') {
@@ -500,11 +515,19 @@ watch(scope, () => {
   props.state.filters = {department:'',identity:''};
   reset();
 });
-watch(()=>busy.value||objectiveBusy.value||picking.value||drag.state.active||scorerPicker.value||targetPicker.value||objectPicker.value,value=>emit('busy',value),{flush:'sync'});watch([scope,()=>props.subjective],load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation++;emit('busy',false);});
+watch(()=>busy.value||objectiveBusy.value||picking.value||scopePicking.value||drag.state.active||scorerPicker.value||targetPicker.value||objectPicker.value,value=>emit('busy',value),{flush:'sync'});watch([scope,()=>props.subjective],load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation++;emit('busy',false);});
 </script>
 <style scoped>
 .scope-chip { max-width:100%;white-space:normal;overflow-wrap:anywhere; }
 .rule-row strong { overflow-wrap:anywhere; }
+.rule-scroll {
+  min-width:0; max-height:var(--ui-template-list-max-height);
+  overflow-y:auto; overscroll-behavior:contain;
+}
+.rule-scroll > * { flex-shrink:0; min-width:0; }
+.rule-scroll .chip { max-width:100%;white-space:normal;overflow-wrap:anywhere; }
+.rule-scroll .rule-row > .chip { align-self:flex-start; }
+.rule-scroll .rule-row > * { min-width:0;flex-shrink:0; }
 .rule-row { flex-direction:column;align-items:stretch;flex:none;min-width:0; }
 .ratio-activity-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--ui-inline-gap);align-items:end; }
 .ratio-activity-row .field { min-width:0; }

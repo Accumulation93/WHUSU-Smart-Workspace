@@ -86,13 +86,16 @@ test('无账号成员可初始化口令且保存表单使用标准详情按钮�
   const formEnd = wxml.indexOf('<view class="hr-account-devices"', formStart);
   assert.ok(formStart >= 0 && formEnd > formStart);
   const form = wxml.slice(formStart, formEnd);
-  assert.match(form, /button-row hr-account-security-form-actions/);
+  assert.match(form, /button-row ui-action-pair hr-account-security-form-actions/);
   assert.match(form, /localeCopy\.savePassphrase/);
   assert.doesNotMatch(form, /compact-action/);
   assert.match(authBehavior, /authMemberConfirmMessage: reset \? governanceCopy\.resetPassphraseConfirmation : governanceCopy\.setPassphraseConfirmation/);
   assert.match(authBehavior, /'detailHrSecurity\.accountExists': true/);
   assert.match(authBehavior, /rowPatch: \{ accountId: String\(result\.accountId/);
-  assert.match(adminWxss, /\.auth-member-confirm-dialog \.auth-dialog-actions button\s*\{[^}]*box-sizing: border-box;[^}]*width: 100%;[^}]*min-width: 0;[^}]*max-width: 100%;/);
+  assert.match(wxml, /auth-member-confirm-dialog[\s\S]*?button-row ui-action-pair ui-dialog-footer[\s\S]*?confirmAuthMemberAction/);
+  const appStyles = fs.readFileSync(path.resolve(adminRoot, '../../../../app.wxss'), 'utf8');
+  assert.match(appStyles, /\.button-row\.ui-action-pair\s*\{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(appStyles, /\.button-row\.ui-action-pair > button\.danger-btn\s*\{[^}]*box-sizing: border-box;[^}]*width: 100%;[^}]*min-width: 0;[^}]*max-width: 100%;/);
 });
 
 test('认证码和恢复码撤销冻结目标并统一经过受控确认', () => {
@@ -318,7 +321,8 @@ test('岗位筛选使用字典 ID 且同名职能组按部门区分', () => {
   }];
   const options = buildHrProfileFilterOptions(rows);
   assert.deepEqual(options.workGroups.map((item) => item.value).sort(), ['group-a', 'group-b']);
-  assert.deepEqual(options.workGroups.map((item) => item.label).sort(), ['项目组 · 乙部门', '项目组 · 甲部门'].sort());
+  assert.deepEqual(options.workGroups.map(item => item.label), ['项目组', '项目组']);
+  assert.deepEqual(options.workGroups.map(item => item.departmentName).sort(), ['甲部门', '乙部门'].sort());
   const filters = emptyHrProfileFilters();
   filters.departments = ['department-a'];
   filters.workGroups = ['group-b'];

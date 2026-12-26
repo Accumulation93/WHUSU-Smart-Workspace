@@ -33,7 +33,7 @@ Page({
   clear: function(preserveNavigation) {
     this._active = false; orgSession.invalidateRequests(this); this._state = null; this._directory = null;
     this._inspectionTarget = null;
-    this.setData({ allocations: [], allocationFilters: {}, moreAllocationFilters: false, allocationPage: 1, allocationPages: 1, allocationPageText: '', showRules: false,
+    this.setData({ allocations: [], allocationFilters: {}, allocationFilterFields: [], moreAllocationFilters: false, allocationPage: 1, allocationPages: 1, allocationPageText: '', showRules: false,
       selecting: false, selectedRules: {}, selectedCount: 0, selectedText: '', unified: false,
       inspectionLabel: ui.ownRole, picker: '', pickerOptions: [], pickerValue: [], candidateLoading: false, inspectionLoaded: false, inspectionUnavailable: false, inspectingOther: false, controlledEffective: [],
       ready: false, canCopy: false, keyword: preserveNavigation ? this.data.keyword : '',

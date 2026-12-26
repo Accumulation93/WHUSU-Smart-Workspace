@@ -29,6 +29,7 @@
               <label v-for="filter in visibleFilterFields" :key="filter.key" class="authorization-allocation-filter stack-tight">
                 <span class="field-label">{{ filter.label }}</span>
                 <select v-model="allocationFilters[filter.key]" class="field-input" :aria-label="filter.label"><option v-for="option in filter.options" :key="option.id" :value="option.id">{{ option.name }}</option></select>
+                <span v-if="filter.key === 'workGroupId' && activeGroupDepartment" class="chip chip-blue">{{ activeGroupDepartment }}</span>
               </label>
             </template>
             <div class="row row-wrap authorization-filter-actions">
@@ -231,6 +232,8 @@ const filterFields = computed(() => {
   const labels = { schemeId: ui.allocation.filterRole, application: ui.allocation.filterApplication, state: ui.allocation.filterState, scope: ui.allocation.filterScope, effect: ui.allocation.filterEffect, natureId: ui.nature, departmentId: ui.department, identityCategoryId: ui.identityCategory, workGroupId: ui.workGroup };
   return Object.keys(labels).map((key, index) => ({ key, label: labels[key], options: options[key], more: index > 3 }));
 });
+const activeGroupDepartment = computed(() => filterFields.value.find(filter => filter.key === 'workGroupId')?.options
+  .find(option => option.id === allocationFilters.value.workGroupId)?.departmentName);
 const visibleFilterFields = computed(() => filterFields.value.filter(item => !item.more || moreAllocationFilters.value));
 const hasAllocationFilters = computed(() => Object.values(allocationFilters.value).some(Boolean));
 const filteredAllocations = computed(() => presentation.allocationCards(state.value, directory.value, ui, query.value, allocationFilters.value));

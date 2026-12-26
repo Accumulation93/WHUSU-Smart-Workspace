@@ -12,6 +12,7 @@ Component({
       this.setData({ options: (range || []).map((item, index) => ({
         index,
         label: rangeKey ? item[rangeKey] : item,
+        departmentName: rangeKey && item.departmentName || '',
         selected: multiple && item.selected === true
       })) });
     }

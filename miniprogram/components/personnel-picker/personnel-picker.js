@@ -4,6 +4,13 @@ const localeCopy = require('../../locales/zh-CN/personnelPicker');
 const relations = require('../../locales/zh-CN/identityNatureRelations');
 const model = require('./personnelPickerModel');
 
+function workGroupFilter(options, department, previous) {
+  const workGroupOptions = model.workGroupOptions(options, localeCopy.all, department);
+  const workGroupIndex = previous ? Math.max(0, workGroupOptions.findIndex((row, i) =>
+    i > 0 && row.label === previous.label && row.departmentName === previous.departmentName)) : 0;
+  return { workGroupOptions, workGroupIndex, workGroup: workGroupIndex ? workGroupOptions[workGroupIndex] : '' };
+}
+
 Component({
   behaviors: [require('../../utils/dialogFocus').dialogFocusBehavior],
   options: {
@@ -87,29 +94,36 @@ Component({
     },
 
     _refreshOptions: function(keys, changes) {
-      const normalized = model.normalizeOptions(this.properties.options, this.properties.selectionLevel).map(function(item) {
-        return Object.assign({}, item, {
-          _displayName: item.name || localeCopy.unnamed,
-          _assignmentText: [item.assignmentNatureLabel || relations.natureMissing, item.assignmentLabel || localeCopy.assignmentUnavailable].join(' · ')
-        });
-      });
+      const normalized = model.normalizeOptions(this.properties.options, this.properties.selectionLevel);
       this._options = normalized;
       this._byKey = new Map();
       this._orderByKey = new Map();
-      normalized.forEach((item, index) => { this._byKey.set(item.selectionKey, item); this._orderByKey.set(item.selectionKey, index); });
+      this._cards = new Map();
+      normalized.forEach((item, index) => {
+        this._byKey.set(item.selectionKey, item);
+        this._orderByKey.set(item.selectionKey, index);
+        this._cards.set(item.selectionKey, {
+          selectionKey: item.selectionKey,
+          _displayName: item.name || localeCopy.unnamed,
+          _roleRows: model.roleRows(item, relations.natureMissing, localeCopy.assignmentUnavailable)
+        });
+      });
       const allLabel = localeCopy.all;
       const departmentOptions = [allLabel].concat(model.optionNames(normalized, 'departmentName'));
       const identityOptions = [allLabel].concat(model.optionNames(normalized, 'identityCategoryName'));
-      const workGroupOptions = [allLabel].concat(model.optionNames(normalized, 'workGroupName'));
+      const state = Object.assign({}, this.data, changes);
+      const departmentIndex = state.department ? Math.max(0, departmentOptions.indexOf(state.department, 1)) : 0;
+      const department = departmentIndex ? departmentOptions[departmentIndex] : '';
       this._applyView(keys || this.data.draftKeys, Object.assign({
         optionCount: normalized.length,
         natureOptions: [allLabel].concat(model.optionNames(normalized, 'assignmentNatureLabel')),
         departmentOptions,
         identityOptions,
-        workGroupOptions,
+        departmentIndex,
+        department,
         selectedHeading: this.properties.selectionLevel === 'person' ? localeCopy.selectedPersonTitle : localeCopy.selectedTitle,
         candidateHeading: this.properties.selectionLevel === 'person' ? localeCopy.candidatePersonTitle : localeCopy.candidateTitle
-      }, changes || {}));
+      }, changes, workGroupFilter(normalized, department, state.workGroup)));
     },
 
     _applyView: function(keys, changes, selectionOnly) {
@@ -132,17 +146,20 @@ Component({
           if (index !== undefined) patch['filteredOptions[' + index + ']._selected'] = selectedSet.has(key);
         });
       } else {
-        patch.filteredOptions = model.filterOptions(this._options || [], filters).map(item => Object.assign({}, item, { _selected: selectedSet.has(item.selectionKey) }));
+        patch.filteredOptions = model.filterOptions(this._options || [], filters).map(item =>
+          Object.assign({}, this._cards.get(item.selectionKey), { _selected: selectedSet.has(item.selectionKey) }));
         this._visibleIndex = new Map();
         patch.filteredOptions.forEach((item, index) => this._visibleIndex.set(item.selectionKey, index));
       }
-      const selected = (keys || []).filter(key => this._byKey && this._byKey.has(key));
-      selected.sort((a, b) => this._orderByKey.get(a) - this._orderByKey.get(b));
-      this.setData(Object.assign(patch, {
-        selectedItems: selected.map(key => Object.assign({}, this._byKey.get(key), { _selected: true })),
-        draftKeys: keys || [],
-        selectedCountText: (this.properties.selectionLevel === 'person' ? localeCopy.selectedPeopleCount : localeCopy.selectedAssignmentCount)((keys || []).length)
-      }));
+      if (selectionOnly || patch.optionCount !== undefined) {
+        const selected = (keys || []).filter(key => this._byKey && this._byKey.has(key));
+        selected.sort((a, b) => this._orderByKey.get(a) - this._orderByKey.get(b));
+        patch.selectedItems = selected.map(key => this._cards.get(key));
+        patch.draftKeys = keys || [];
+        patch.selectedCountText = (this.properties.selectionLevel === 'person'
+          ? localeCopy.selectedPeopleCount : localeCopy.selectedAssignmentCount)(patch.draftKeys.length);
+      }
+      this.setData(patch);
     },
 
     toggleOption: function(event) {
@@ -157,10 +174,23 @@ Component({
     toggleSelectedExpanded: function() {
       this.setData({ selectedExpanded: !this.data.selectedExpanded });
     },
+    onPickerAction: function(event) {
+      if (event.currentTarget.dataset.action === 'retry') this.retry();
+    },
+    onPickerFilter: function(event) {
+      switch (event.currentTarget.dataset.filter) {
+        case 'nature': return this.onNatureChange(event);
+        case 'department': return this.onDepartmentChange(event);
+        case 'identity': return this.onIdentityChange(event);
+        case 'workGroup': return this.onWorkGroupChange(event);
+      }
+    },
 
     onDepartmentChange: function(event) {
       const index = Number(event.detail.value) || 0;
-      this._applyView(this.data.draftKeys, { departmentIndex: index, department: index ? this.data.departmentOptions[index] : '' });
+      const department = index ? this.data.departmentOptions[index] : '';
+      this._applyView(this.data.draftKeys, Object.assign({ departmentIndex: index, department },
+        workGroupFilter(this._options, department, this.data.workGroup)));
     },
     onNatureChange: function(event) {
       const index=Number(event.detail.value)||0, nature=index?this.data.natureOptions[index]:'';
@@ -176,7 +206,8 @@ Component({
 
     onWorkGroupChange: function(event) {
       const index = Number(event.detail.value) || 0;
-      this._applyView(this.data.draftKeys, { workGroupIndex: index, workGroup: index ? this.data.workGroupOptions[index] : '' });
+      const selected = this.data.workGroupOptions[index];
+      this._applyView(this.data.draftKeys, { workGroupIndex: selected ? index : 0, workGroup: index && selected ? selected : '' });
     },
 
     onKeywordInput: function(event) {
@@ -192,13 +223,7 @@ Component({
       if (this.properties.confirmLoading || this.properties.confirmDisabled) return;
       this.triggerEvent('confirm', {
         keys: this.data.draftKeys.slice(),
-        items: this.data.selectedItems.map(function(item) {
-          const copy = Object.assign({}, item);
-          delete copy._selected;
-          delete copy._displayName;
-          delete copy._assignmentText;
-          return copy;
-        })
+        items: this.data.selectedItems.map(item => Object.assign({}, this._byKey.get(item.selectionKey)))
       });
     },
 

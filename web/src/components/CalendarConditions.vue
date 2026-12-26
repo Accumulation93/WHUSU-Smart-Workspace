@@ -14,13 +14,13 @@
       <template v-if="clause.type==='scope'">
         <p v-if="clause.natureIds == null && !clause.sameNature" class="notice-line">{{ relations.legacyScopeHelp }}</p>
         <label v-if="!audience" class="row"><input type="checkbox" :checked="clause.sameNature" :disabled="disabled" @change="setSame(index,{same:'sameNature',key:'natureIds'},$event.target.checked)" />{{ relations.calendarSameNatureSummary }}</label>
-        <div class="field"><span class="field-label">{{ relations.nature }}</span><div class="calendar-options"><label v-for="option in metadata.natures || []" :key="option.id" class="selection-option-card" :class="{'personnel-option-selected':(clause.natureIds || []).includes(option.id)}"><input type="checkbox" :checked="(clause.natureIds || []).includes(option.id)" :disabled="disabled" @change="toggle(index,'natureIds',option.id)" /><span>{{ option.name }}</span></label></div></div>
+        <div class="field"><span class="field-label">{{ relations.nature }}</span><div class="calendar-options"><label v-for="option in metadata.natures || []" :key="option.id" class="selection-option-card compact-choice" :class="{'personnel-option-selected':(clause.natureIds || []).includes(option.id)}"><input type="checkbox" :checked="(clause.natureIds || []).includes(option.id)" :disabled="disabled" @change="toggle(index,'natureIds',option.id)" /><span>{{ option.name }}</span></label></div></div>
         <details v-for="dimension in dimensions" :key="dimension.key" class="calendar-condition">
           <summary><span>{{ copy[dimension.label] }}</span><span class="muted">{{ dimensionSummary(dimension,clause) }}</span></summary>
           <label v-if="!audience" class="row"><input type="checkbox" :checked="clause[dimension.same]" :disabled="disabled" @change="setSame(index,dimension,$event.target.checked)" />{{ copy[dimension.same] }}</label>
           <div v-if="!clause[dimension.same]" class="calendar-options">
-            <label v-for="option in dimensionOptions(dimension,clause)" :key="option.id" class="selection-option-card" :class="{'personnel-option-selected':(clause[dimension.key] || []).includes(option.id)}">
-              <input type="checkbox" :checked="(clause[dimension.key] || []).includes(option.id)" :disabled="disabled" @change="toggle(index,dimension.key,option.id)" /><span>{{ option.name }}{{ department(option) }}</span>
+            <label v-for="option in dimensionOptions(dimension,clause)" :key="option.id" class="selection-option-card compact-choice" :class="{'personnel-option-selected':(clause[dimension.key] || []).includes(option.id)}">
+              <input type="checkbox" :checked="(clause[dimension.key] || []).includes(option.id)" :disabled="disabled" @change="toggle(index,dimension.key,option.id)" /><WorkGroupLabel v-if="dimension.options === 'workGroups'" :name="option.name" :department="department(option)" /><span v-else>{{ option.name }}</span>
             </label>
           </div>
         </details>
@@ -33,6 +33,7 @@
   </section>
 </template>
 <script setup>
+import WorkGroupLabel from './WorkGroupLabel.vue';
 import {computed,nextTick,ref} from 'vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
@@ -65,7 +66,7 @@ function remove(index) { if(props.disabled||(!props.allowEmpty&&props.modelValue
 function confirm(items) { patch(picker.value,clause=>{clause.personIds=items.map(item=>item.id);});picker.value=null;activeIndex.value=-1; }
 function selectedPeople(ids) { return directory.selectedPeopleRows(ids,props.metadata.people,copy.staleReferences); }
 function missingPeople(ids) { return (ids || []).length > selectedPeople(ids).length; }
-function department(option) { return option.departmentId ? ' · '+(props.metadata.departments.find(item=>item.id===option.departmentId)?.name || '') : ''; }
+function department(option) { return option.departmentName || props.metadata.departments.find(item=>item.id===option.departmentId)?.name || ''; }
 </script>
 <style scoped>
 .calendar-condition-stack,.calendar-condition-card { display:flex;flex-direction:column;align-items:stretch;gap:var(--ui-field-gap); }
@@ -80,5 +81,5 @@ function department(option) { return option.departmentId ? ' · '+(props.metadat
 .calendar-condition summary { cursor:pointer;min-height:var(--ui-control-height);display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-inline-gap); }
 .calendar-options { display:flex;flex-wrap:wrap;gap:var(--ui-inline-gap); }
 .calendar-options label { display:flex;align-items:center;gap:var(--ui-inline-gap);min-height:var(--ui-field-control-height);border:1px solid var(--ui-line-blue);border-radius:var(--ui-compact-radius);padding:var(--ui-compact-padding-y) var(--ui-compact-padding-x); }
-.calendar-options .personnel-option-selected { background:var(--ui-option-selected-bg); }
+
 </style>

@@ -40,6 +40,31 @@ function harness(api) {
   page.onLoad(); page._active = true;
   return page;
 }
+function recipientPicker(page) {
+  const file = path.resolve(__dirname, '../../miniprogram/components/scoring-object-picker/scoring-object-picker.js');
+  const localRequire = createRequire(file);
+  let definition;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    Component(value) { definition = value; },
+    require(name) { return name.endsWith('/dialogFocus') ? {} : localRequire(name); }
+  }, {filename: file});
+  assert.equal(page.data.organizationPicker, true);
+  const properties = { visible: true, criterion: true, filteredBulk: true, allowClearAll: true,
+    options: page.data.organizations, value: page.data.organizationPickerValue, departments: [] };
+  const picker = { ...definition.methods, properties, data: { ...definition.data, ...properties }, setData: page.setData,
+    triggerEvent(name, detail) {
+      if (name === 'confirm') page.confirmOrganizations({detail});
+      if (name === 'cancel') page.cancelOrganizations();
+    } };
+  definition.observers['visible,value'].call(picker, true, properties.value);
+  return picker;
+}
+function confirmAllRecipients(page) {
+  const picker = recipientPicker(page);
+  picker.onPickerAction(tap({action: 'all'}));
+  picker.confirmSelection();
+}
+
 const event = index => ({ currentTarget: { dataset: { index } } });
 
 const tap = data => ({ currentTarget: { dataset: data } });
@@ -63,7 +88,7 @@ test('来源分页完整读尽，跨组全选和搜索保留选择，多组织�
   page.selectVisible(tap({})); assert.equal(page.data.selectedCount, 2);
   page.search({ detail: { value: 'Meeting' } }); assert.equal(page.data.groups.length, 1); assert.equal(page.data.selectedCount, 2);
   page.startShare(tap({})); assert.equal(page.data.shareItems.length, 2);
-  page.openOrganizations(); page.selectOrganizations(tap({})); assert.equal(page.data.organizationDraftCount, 2); assert.equal(page.data.targetCount, 0); page.confirmOrganizations(); assert.equal(page.data.targetCount, 2);
+  page.openOrganizations(); const picker = recipientPicker(page); picker.onPickerAction(tap({action: 'all'})); assert.equal(picker.data.selected.length, 2); assert.equal(page.data.targetCount, 0); picker.confirmSelection(); assert.equal(page.data.targetCount, 2);
   assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
   await page.share();
   const writes = calls.filter(call => call.name === 'shareOrganizationConfigurationBatch');
@@ -92,7 +117,7 @@ test('分享配置逐项展开结构详情，选择组织返回保留展开且�
   page.toggleShareConfiguration(event(0));
   assert.equal(page.data.shareItems[0].expanded, true); assert.equal(page.data.shareItems[1].expanded, false);
   assert.ok(page.data.shareItems[0].preview.sections.some(section => section.rows.some(row => row.values.includes('0'))));
-  page.openOrganizations(); page.toggleOrganization(tap({ id: 'target' })); page.confirmOrganizations();
+  page.openOrganizations(); page.confirmOrganizations({ detail: { ids: ['target'] } });
   assert.equal(page.data.shareItems[0].expanded, true); assert.equal(page.data.targetCount, 1);
   page.data.busy = true; page.toggleShareConfiguration(event(0)); assert.equal(page.data.shareItems[0].expanded, true); page.data.busy = false;
   assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
@@ -108,11 +133,11 @@ test('分享入口与组织弹窗全程保持背景，取消草稿不写回，�
   const page = harness(async ({ name, data }) => { calls.push({ name, data: clone(data) }); return { status: 'success', items: [source('one', 'venue.purposes', 'Meeting')], organizations: [{ id: 'target', name: 'Target' }] }; });
   await page.load(); page.selectVisible(tap({})); page.search({ detail: { value: 'Meeting' } });
   const scrollCount = page.scrolls.length, groups = clone(page.data.groups);
-  page.startShare(tap({})); page.openOrganizations(); page.selectOrganizations(tap({}));
-  assert.equal(page.data.targetCount, 0); page.cancelOrganizations(); assert.equal(page.data.targetCount, 0); assert.equal(page.data.sharing, true);
-  page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations(); assert.equal(page.data.targetCount, 1);
-  page.openOrganizations(); page.clearOrganizations(); page.cancelOrganizations(); assert.equal(page.data.targetCount, 1);
-  page.openOrganizations(); page.clearOrganizations(); page.confirmOrganizations(); assert.equal(page.data.targetCount, 0);
+  page.startShare(tap({})); page.openOrganizations(); const draft = recipientPicker(page); draft.onPickerAction(tap({action: 'all'}));
+  assert.equal(page.data.targetCount, 0); draft.cancelSelection(); assert.equal(page.data.targetCount, 0); assert.equal(page.data.sharing, true);
+  page.openOrganizations(); confirmAllRecipients(page); assert.equal(page.data.targetCount, 1);
+  page.openOrganizations(); const clear = recipientPicker(page); clear.onPickerAction(tap({action: 'clearAll'})); clear.cancelSelection(); assert.equal(page.data.targetCount, 1);
+  page.openOrganizations(); page.confirmOrganizations({detail: {ids: []}}); assert.equal(page.data.targetCount, 0);
   assert.equal(page.data.organizationPicker, false); assert.equal(page.data.sharing, true);
   assert.deepEqual(clone(page.data.groups), groups); assert.equal(page.data.query, 'Meeting');
   page.cancelShare(); assert.equal(page.data.selectedCount, 1); assert.equal(page.data.query, 'Meeting');
@@ -125,7 +150,7 @@ test('最终分享直接一次写入，处理中冻结配置和目标并禁止�
     if (name === 'shareOrganizationConfigurationBatch') { writes.push(clone(data)); return new Promise(resolve => { release = resolve; }); }
     return { status: 'success', items: data.tab === 'source' ? [source('one', 'venue.purposes', 'Meeting')] : [incoming()], organizations: [{ id: 'target', name: 'Target' }] };
   });
-  await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations();
+  await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); confirmAllRecipients(page);
   const pending = page.share(); assert.equal(page.data.confirmation, null); assert.equal(page.data.busy, true);
   page.data.shareItems[0].sourceRevision = 'b'.repeat(64); page._targets = {};
   page.cancelShare(); page.openOrganizations(); await page.share();
@@ -147,6 +172,39 @@ test('撤销确认展示该批配置与接收组织，取消不跳页且不发�
   assert.deepEqual(calls, ['getOrganizationConfigurationBatchWorkspace']);
 });
 
+test('组织选择仅接受当前名册，拒绝错误回调与迟到确认，保留分享草稿和请求号', async () => {
+  const page = harness(async () => ({ status: 'success', items: [source('one', 'venue.purposes', 'Meeting')],
+    organizations: [{id: 'a', name: 'First'}, {id: 'b', name: 'Second'}] }));
+  await page.load();
+  page.startShare(tap({key: 'venue.purposes:one'}));
+  page.openOrganizations();
+  page.confirmOrganizations({detail: {ids: ['b', 'a', 'b']}});
+  assert.deepEqual(Array.from(page.data.selectedOrganizations, org => org.id), ['a', 'b']);
+  page._shareRequest = 'request';
+  page.openOrganizations();
+  assert.deepEqual(Array.from(page.data.organizationPickerValue), ['a', 'b']);
+  for (const detail of [{}, {ids: ['a', 'unknown']}]) {
+    page.confirmOrganizations({detail});
+    assert.equal(page.data.organizationPicker, true);
+    assert.equal(page.data.targetCount, 2);
+  }
+  page.confirmOrganizations({detail: {ids: ['b', 'a']}});
+  assert.equal(page._shareRequest, 'request');
+  page.confirmOrganizations({detail: {ids: []}});
+  assert.equal(page.data.targetCount, 2);
+  page.openOrganizations();
+  page.confirmOrganizations({detail: {ids: ['b']}});
+  assert.equal(page._shareRequest, null);
+  page.openOrganizations();
+  page._shareSnapshot = 'stale';
+  page.confirmOrganizations({detail: {ids: ['a']}});
+  assert.equal(page.data.selectedOrganizations[0].id, 'b');
+  page.onHide();
+  page.confirmOrganizations({detail: {ids: ['a']}});
+  assert.equal(page.data.organizationPickerValue.length, 0);
+  assert.equal(page.data.targetCount, 0);
+});
+
 test('全选切换只影响当前结果，清空已选移除筛选外配置和组织', async () => {
   const page = harness(async () => ({ status: 'success', items: [source('one', 'venue.purposes', 'One'), source('two', 'venue.purposes', 'Two')], organizations: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }] }));
   await page.load(); page.selectVisible(tap({})); assert.equal(page.data.allVisibleSelected, true);
@@ -154,10 +212,17 @@ test('全选切换只影响当前结果，清空已选移除筛选外配置和�
   assert.equal(page.data.selectedCount, 1); assert.equal(page.data.allVisibleSelected, false);
   page.clearSelection(); assert.equal(page.data.selectedCount, 0);
   page.search({ detail: { value: '' } }); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations();
-  page.selectOrganizations(tap({})); assert.equal(page.data.allOrganizationsSelected, true);
-  page.searchOrganizations({ detail: { value: 'Alpha' } }); page.selectOrganizations(tap({ clear: page.data.allOrganizationsSelected }));
-  assert.equal(page.data.organizationDraftCount, 1); assert.equal(page.data.targetCount, 0); assert.equal(page.data.allOrganizationsSelected, false);
-  page.clearOrganizations(); assert.equal(page.data.organizationDraftCount, 0); page.confirmOrganizations(); assert.equal(page.data.targetCount, 0);
+  const picker = recipientPicker(page);
+  picker.onPickerAction(tap({action: 'all'}));
+  assert.deepEqual(Array.from(picker.data.selected), ['a', 'b']);
+  picker.onKeywordInput({detail: {value: 'Alpha'}});
+  picker.onPickerAction(tap({action: 'clear'}));
+  assert.deepEqual(Array.from(picker.data.selected), ['b']);
+  assert.equal(page.data.targetCount, 0);
+  picker.onPickerAction(tap({action: 'clearAll'}));
+  assert.equal(picker.data.selected.length, 0);
+  picker.confirmSelection();
+  assert.equal(page.data.targetCount, 0);
 });
 
 test('接收搜索命中单项仍保留全批，展开不按配置类型拆分', async () => {
@@ -204,11 +269,16 @@ test('分享与撤销使用同一标准弹窗，背景页面不被确认条件�
   const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
   assert.ok(template.includes('<viewport-portal wx:if="{{confirmation}}">'));
   assert.ok(template.includes('sharing || organizationPicker || picker || confirmation'));
-  assert.ok(template.includes('<viewport-portal wx:if="{{sharing}}">'));
+  assert.ok(template.includes('<viewport-portal wx:if="{{sharing && !organizationPicker}}">'));
   assert.ok(!template.includes('wx:elif="{{sharing}}"'));
-  assert.ok(template.includes('adjust-position="{{false}}"'));
+  const picker = require('../../scripts/lib/miniprogramSource').readMarkup(path.resolve(__dirname, '../../miniprogram/components/scoring-object-picker/scoring-object-picker.wxml'));
+  assert.ok(picker.includes('adjust-position="{{false}}"'));
   assert.ok(template.includes('--kb-height:'));
-  assert.ok(template.includes('personnelPickerText.confirm'));
+  assert.ok(template.includes('<scoring-object-picker visible="{{organizationPicker}}"'));
+  assert.ok(template.includes('filtered-bulk="{{true}}" allow-clear-all="{{true}}"'));
+  assert.ok(template.includes('bindconfirm="confirmOrganizations"'));
+  assert.ok(!template.includes('visibleOrganizations'));
+  assert.ok(picker.includes('confirmSelection'));
   assert.ok(template.includes('ui-dialog-shell--grid'));
   assert.ok(template.includes('ui-dialog-scroll--natural'));
   assert.ok(template.includes('confirmation.items')); assert.ok(template.includes('confirmation.organizations'));
@@ -273,7 +343,7 @@ test('分享结果未知时解除确认，重试只读取分享记录并保留�
     if (name === 'shareOrganizationConfigurationBatch') throw new Error('network');
     return { status: 'success', items: data.tab === 'source' ? [source('one', 'venue.purposes', 'Meeting')] : [incoming()], organizations: [{ id: 'org-a', name: 'Target A' }] };
   });
-  await page.load(); page.selectVisible(tap({})); page.startShare(tap({})); page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations(); await page.share();
+  await page.load(); page.selectVisible(tap({})); page.startShare(tap({})); page.openOrganizations(); confirmAllRecipients(page); await page.share();
   const request = page._shareRequest;
   assert.equal(page.data.confirmation, null); assert.equal(page.mutationLocked(), false); assert.equal(page.data.shareUnknown, true); await page.share();
   await page.retry();
@@ -344,7 +414,7 @@ test('超额全选保持完整选择，提前说明上限且不发送任何分�
     return { status: 'success', items: [source('one', 'venue.purposes', 'One'), source('two', 'venue.purposes', 'Two')], maxItems: 1, maxTargets: 1, organizations: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] };
   });
   await page.load(); page.selectVisible(tap({})); page.startShare(tap({})); assert.equal(page.data.selectedCount, 2); assert.equal(page.data.sharing, false); assert.match(page.data.notice, /1 项/);
-  page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations(); await page.share(); assert.equal(page.data.targetCount, 2); assert.equal(page.data.confirmation, null); assert.match(page.data.notice, /1 个/); assert.equal(writes, 0);
+  page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); confirmAllRecipients(page); await page.share(); assert.equal(page.data.targetCount, 2); assert.equal(page.data.confirmation, null); assert.match(page.data.notice, /1 个/); assert.equal(writes, 0);
 });
 
 
@@ -365,7 +435,7 @@ for (const status of ['internal_error', 'server_error', 'network_failed']) test(
     if (name === 'shareOrganizationConfigurationBatch') { writes.push(clone(data)); return { status: succeed ? 'success' : status }; }
     return { status: 'success', items: data.tab === 'source' ? [{ ...source('one', 'venue.purposes', 'Meeting'), sourceRevision: revision }] : [incoming()], organizations: [{ id: 'target', name: 'Target' }] };
   });
-  await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations(); await page.share();
+  await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); confirmAllRecipients(page); await page.share();
   assert.equal(page.data.shareUnknown, true); page.openOrganizations(); assert.equal(page.data.organizationPicker, false); await page.share(); assert.equal(writes.length, 1);
   revision = 'b'.repeat(64); await page.retry(); assert.equal(writes.length, 1); page.changeTab(tap({ tab: 'source' })); await tick();
   assert.equal(page.data.sharing, true); assert.equal(page.data.shareItems[0].sourceRevision, 'a'.repeat(64)); assert.equal(page.data.targetCount, 1);
@@ -379,10 +449,10 @@ test('明确业务拒绝保留分享编辑，修改目标生成新请求而非�
     if (name === 'shareOrganizationConfigurationBatch') { writes.push(clone(data)); return { status: 'config_copy_conflict' }; }
     return { status: 'success', items: [source('one', 'venue.purposes', 'Meeting')], organizations: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] };
   });
-  await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); page.toggleOrganization(tap({ id: 'a' })); page.confirmOrganizations(); await page.share();
+  await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); page.confirmOrganizations({ detail: { ids: ['a'] } }); await page.share();
   assert.equal(page.data.shareUnknown, false); assert.equal(page.data.sharing, true); assert.equal(page.data.notice, 'config_copy_conflict');
   await page.share(); assert.equal(writes[0].requestId, writes[1].requestId);
-  page.openOrganizations(); page.toggleOrganization(tap({ id: 'b' })); page.confirmOrganizations(); await page.share();
+  page.openOrganizations(); page.confirmOrganizations({ detail: { ids: ['a', 'b'] } }); await page.share();
   assert.notEqual(writes[1].requestId, writes[2].requestId); assert.deepEqual(writes[2].targetOrganizationIds, ['a', 'b']);
 });
 
@@ -392,7 +462,7 @@ test('关闭未知结果后相同参数仍用原请求号，隐藏释放键盘�
     if (name === 'shareOrganizationConfigurationBatch') { writes.push(clone(data)); throw new Error('network'); }
     return { status: 'success', items: [source('one', 'venue.purposes', 'Meeting')], organizations: [{ id: 'a', name: 'A' }] };
   });
-  const open = () => { page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations(); };
+  const open = () => { page.startShare(tap({ key: 'venue.purposes:one' })); page.openOrganizations(); confirmAllRecipients(page); };
   await page.load(); open(); await page.share(); page.cancelShare(); open(); await page.share(); assert.deepEqual(writes[0], writes[1]);
   assert.equal(page.keyboardListeners.size, 1); for (const listener of page.keyboardListeners) listener({ height: 260 }); assert.equal(page.data.dialogKeyboardHeight, 260);
   page.onHide(); assert.equal(page.keyboardListeners.size, 0); assert.equal(page.data.dialogKeyboardHeight, 0); assert.equal(page.data.sharing, false); assert.equal(page.data.organizationPicker, false); assert.equal(Object.keys(page._shareRequestIds).length, 0);
@@ -402,14 +472,14 @@ test('关闭未知结果后相同参数仍用原请求号，隐藏释放键盘�
 test('分享和组织切换只定位弹窗正文，入口与退出清空定位目标', async () => {
   const page = harness(async () => ({ status: 'success', items: [source('one', 'venue.purposes', 'Meeting')], organizations: [{ id: 'a', name: 'A' }] }));
   await page.load(); page.startShare(tap({ key: 'venue.purposes:one' })); assert.equal(page.data.shareScrollTarget, '');
-  page.openOrganizations(); assert.equal(page.data.shareScrollTarget, 'copy-organization-search');
+  page.openOrganizations(); assert.equal(page.data.shareScrollTarget, ''); assert.equal(page.data.organizationPicker, true);
   page.cancelOrganizations(); assert.equal(page.data.shareScrollTarget, 'copy-recipient-field');
-  page.openOrganizations(); page.selectOrganizations(tap({})); page.confirmOrganizations(); assert.equal(page.data.shareScrollTarget, 'copy-recipient-field');
+  page.openOrganizations(); confirmAllRecipients(page); assert.equal(page.data.shareScrollTarget, 'copy-recipient-field');
   page.cancelShare(); assert.equal(page.data.shareScrollTarget, ''); page.startShare(tap({ key: 'venue.purposes:one' })); assert.equal(page.data.shareScrollTarget, '');
   page.openOrganizations(); page.clear(); assert.equal(page.data.shareScrollTarget, ''); assert.equal(page.scrolls.length, 0);
   const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
   assert.ok(template.includes('scroll-into-view="{{shareScrollTarget}}"'));
-  assert.ok(template.includes('id="copy-organization-search"')); assert.ok(template.includes('id="copy-recipient-field"'));
+  assert.ok(template.includes('keyword-placeholder="{{batchText.searchOrganizations}}"')); assert.ok(template.includes('id="copy-recipient-field"'));
 });
 
 test('来源卡片详情独立展开，筛选勾选和取消分享保留，失效来源及上下文清除', async () => {

@@ -26,14 +26,52 @@ const governanceCopy = require('../../../../../locales/zh-CN/adminGovernance');
 const stampCopy = require('../../../../../locales/zh-CN/stampAuthorization');
 const feedbackCopy = require('../../../../../locales/zh-CN/requestFeedback');
 const { buildImageDataUrl, MAX_IMAGE_BYTES: MAX_STAMP_IMAGE_BYTES } = require('../../../../../utils/imageDataUrl');
-const {
-  ALL_FILTER_KEY,
-  buildAuditPersonnelFilterOptions,
-  filterAuditPersonnel
-} = require('./auditPersonnelView');
+const selectionCopy = require('../../../../../locales/zh-CN/scoringExtension');
 const { showShortToast, getErrorText } = utils;
 
-const AUDIT_PERSONNEL_RENDER_LIMIT = 80;
+function auditIds(value) {
+  return [...new Set(String(value || '').split(',').map(id => id.trim()).filter(Boolean))];
+}
+
+function auditGroupOptions(data) {
+  const names = new Map((data.departmentList || []).map(item => [String(item.id), item.name]));
+  return (data.workGroupList || []).map(group => {
+    const deptId = String(group.departmentId || '');
+    const departmentName = names.get(deptId) || group.departmentName || (deptId ? selectionCopy.visibilityGroups.unavailableOption : '');
+    return { id: String(group.id), name: group.name, deptId, departmentName };
+  });
+}
+
+function selectedAuditGroups(data, value) {
+  const options = new Map(auditGroupOptions(data).map(item => [item.id, item]));
+  return auditIds(value).map(id => options.get(id) || { id, name: selectionCopy.visibilityGroups.unavailableOption });
+}
+
+function auditGroupIssue(data, form) {
+  if (form.conditionType !== 'identity_scope' || form.workGroupScope !== 'specific') return '';
+  if (data.authorizationEnforced && !data.auditTemplateDirectoryReady) return feedbackCopy.readFailed;
+  const ids = new Set(auditIds(form.specificWorkGroupId));
+  if (!ids.size) return localeCopy.copy_4c3b518dca;
+  const options = auditGroupOptions(data);
+  const selected = options.filter(item => ids.has(item.id));
+  if (selected.length !== ids.size) return selectionCopy.participantScope.unavailable;
+  if (form.departmentScope !== 'specific') return '';
+  const departments = new Set(auditIds(form.specificDepartmentId));
+  if (!departments.size) return localeCopy.copy_4c3b518dca;
+  if (selected.some(item => !departments.has(item.deptId))) return selectionCopy.participantScope.groupMismatch;
+  const covered = new Set(selected.map(item => item.deptId));
+  const missing = options.find(item => departments.has(item.deptId) && !covered.has(item.deptId));
+  return missing ? localeCopy.departmentWorkGroupRequired(missing.departmentName) : '';
+}
+
+function assignmentName(item) {
+  return [item.name, item.assignmentLabel].filter(Boolean).join(' · ');
+}
+
+function conditionNature(form) {
+  // 指定岗位和提交人没有工作性质控件。空数组不符合接口约定，旧规则的非空限制保留。
+  return form.conditionType === 'identity_scope' || (form.natureIds || []).length ? form.natureIds : null;
+}
 
 module.exports = Behavior({
   data: {
@@ -94,21 +132,17 @@ module.exports = Behavior({
     },
     auditStarterConditionEditingIndex: -1,
 
-    // ── Unified Multi-Select Picker (replaces personnel + identity pickers) ──
+    auditAssignmentPickerVisible: false,
+    auditAssignmentPickerOptions: [],
+    auditAssignmentPickerValue: [],
+    auditAssignmentPickerHint: '',
     auditMultiPickerVisible: false,
-    auditMultiPickerTarget: '',          // 'personHr'|'department'|'workGroup'|'identity'
+    auditMultiPickerTarget: '',
     auditMultiPickerTitle: '',
-    auditMultiPickerItems: [],           // [{id, name, extra}]
-    auditMultiPickerSelectedIds: {},     // {id: true}
-    auditMultiPickerSearchKeyword: '',
-    auditMultiPickerFilterDept: localeCopy.copy_31d4595959,
-    auditMultiPickerFilterIdent: localeCopy.copy_31d4595959,
-    auditMultiPickerFilteredList: [],
-    auditMultiPickerDeptOptions: [localeCopy.copy_31d4595959],
-    auditMultiPickerIdentOptions: [localeCopy.copy_31d4595959],
-    // Department tabs for work group picker (when specific depts are selected)
+    auditMultiPickerItems: [],
+    auditMultiPickerValue: [],
+    auditMultiPickerFilters: [],
     auditMultiPickerDeptTabs: [],
-    auditMultiPickerActiveDeptTab: '',
 
     // ── Stamps ──
     stamps: [],
@@ -144,22 +178,6 @@ module.exports = Behavior({
     auditPersonnelPickerTarget: '',
     auditPersonnelPickerLabel: '',
     auditPersonnelPickerSelectedId: '',
-    auditPersonnelSearchKeyword: '',
-    auditPersonnelFilterDeptIndex: 0,
-    auditPersonnelFilterIdentIndex: 0,
-    auditPersonnelFilterWorkGroupIndex: 0,
-    auditPersonnelDeptOptions: [{ key: ALL_FILTER_KEY, label: localeCopy.copy_31d4595959 }],
-    auditPersonnelIdentOptions: [{ key: ALL_FILTER_KEY, label: localeCopy.copy_31d4595959 }],
-    auditPersonnelWorkGroupOptions: [{ key: ALL_FILTER_KEY, label: localeCopy.copy_31d4595959 }],
-    auditPersonnelFilteredList: [],
-
-    // ── Identity Picker (single / multi) ──
-    auditIdentityPickerVisible: false,
-    auditIdentityPickerTarget: '',
-    auditIdentityPickerLabel: '',
-    auditIdentityPickerMulti: false,
-    auditIdentityPickerSelectedIds: {},
-    auditIdentityPickerSelectedCount: 0,
 
     // ── Template step expand/collapse ──
     auditExpandedTemplateId: '',
@@ -237,31 +255,24 @@ module.exports = Behavior({
 
     /** 指定人员条件按具体在职岗位选择，禁止退化为人员级授权。 */
     _auditAssignmentOptions() {
-      const options = [];
-      (this._hrList || []).forEach(function (person) {
-        (person.assignments || []).forEach(function (assignment) {
-          const assignmentId = String(assignment.assignmentId || '').trim();
-          if (!assignmentId) return;
-          const label = String(assignment.assignmentLabel || '').trim();
-          options.push({
-            id: assignmentId,
-            hrId: String(person.id || ''),
-            name: person.name || '',
-            assignmentLabel: label,
-            extra: label,
-            deptId: String(assignment.departmentId || ''),
-            identId: String(assignment.identityCategoryId || assignment.identityId || '')
+      const options = new Map();
+      for (const person of this._hrList || []) {
+        const hrId = String(person.id || '').trim();
+        if (!hrId) continue;
+        for (const job of person.assignments || []) {
+          const assignmentId = String(job.assignmentId || '').trim();
+          if (!assignmentId) continue;
+          options.set(assignmentId, {
+            hrId, assignmentId, name: person.name || '',
+            assignmentLabel: job.assignmentLabel || '',
+            assignmentNatureLabel: job.assignmentNatureName || job.assignmentNatureLabel || '',
+            departmentName: job.department || job.departmentName || '',
+            workGroupName: job.workGroup || job.workGroupName || '',
+            identityCategoryName: job.identity || job.identityCategoryName || ''
           });
-        });
-      });
+        }
+      }
       return options;
-    },
-
-    _auditAssignmentName(id) {
-      const found = this._auditAssignmentOptions().find(function (item) {
-        return String(item.id) === String(id);
-      });
-      return found ? [found.name, found.assignmentLabel].filter(Boolean).join(' · ') : '';
     },
 
     /** Derive display name from departmentList by id — NEVER returns raw ID */
@@ -280,18 +291,6 @@ module.exports = Behavior({
         return String(item.id) === String(id);
       });
       return found ? found.name : '';
-    },
-
-    /** Build department options for personnel picker */
-    _auditBuildDeptOptions() {
-      const depts = this.data.departmentList || [];
-      return [localeCopy.copy_31d4595959].concat(depts.map(function (d) { return d.name; }));
-    },
-
-    /** Build identity options for personnel picker */
-    _auditBuildIdentOptions() {
-      const idents = this.data.identityList || [];
-      return [localeCopy.copy_31d4595959].concat(idents.map(function (i) { return i.name; }));
     },
 
     // ═══════════════════════════════════════════════════════
@@ -504,6 +503,7 @@ module.exports = Behavior({
             workGroupScope: cond.workGroupScope || 'all',
             specificWorkGroupId: cond.specificWorkGroupId || '',
             specificWorkGroupName: cond._wgName || cond.specificWorkGroupName || this._auditWgName(cond.specificWorkGroupId),
+            selectedGroups: selectedAuditGroups(this.data, cond.specificWorkGroupId),
             identityScope: cond.identityScope || 'all',
             specificIdentityId: cond.specificIdentityId || '',
             specificIdentityName: cond._identName || cond.specificIdentityName || this._auditIdentityName(cond.specificIdentityId),
@@ -551,9 +551,11 @@ module.exports = Behavior({
 
     async confirmStepCondition() {
       let cond = this.data.auditStepConditionForm;
+      const issue = auditGroupIssue(this.data, cond);
+      if (issue) return showShortToast(issue);
       if(cond.conditionType === 'identity_scope' && !await this._confirmAuditNature(cond)) return;
       let newCond = {
-        conditionType: cond.conditionType, natureIds: cond.natureIds
+        conditionType: cond.conditionType, natureIds: conditionNature(cond)
       };
 
       if (cond.conditionType === 'person') {
@@ -563,11 +565,6 @@ module.exports = Behavior({
         }
         newCond.personHrIds = cond.personHrIds;
         newCond.assignmentIds = cond.assignmentIds;
-        let assignmentIds = cond.assignmentIds.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-        newCond._assignmentNames = assignmentIds.map(function (id) { return this._auditAssignmentName(id); }.bind(this)).filter(Boolean);
-        newCond.assignmentNames = newCond._assignmentNames.join('、');
-        newCond.personHrNames = newCond.assignmentNames;
-        newCond._personNames = newCond._assignmentNames.slice();
       } else if (cond.conditionType === 'identity_scope') {
         // identity_scope — always resolve names from master lists, handling comma-separated IDs
         newCond.departmentScope = cond.departmentScope;
@@ -630,14 +627,13 @@ module.exports = Behavior({
     _auditResolveCondition(c) {
       let r = Object.assign({}, c);
       if (c.conditionType === 'person') {
-        if (c.assignmentIds) {
-          let ids = c.assignmentIds.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-          r._assignmentNames = ids.map(function (id) { return this._auditAssignmentName(id); }.bind(this)).filter(Boolean);
-          r._personNames = r._assignmentNames.slice();
-        } else {
-          r._assignmentNames = [];
-          r._personNames = [];
-        }
+        const available = this._auditAssignmentOptions();
+        const ids = auditIds(c.assignmentIds);
+        r._assignmentNames = ids.map(id => available.has(id) ? assignmentName(available.get(id)) : '').filter(Boolean);
+        r.assignmentNames = ids.map(id => available.has(id) && assignmentName(available.get(id)) || selectionCopy.unavailableAssignment).join('、');
+        if (!ids.length && c.personHrIds) r.assignmentNames = selectionCopy.unavailableAssignment;
+        r.personHrNames = r.assignmentNames;
+        r._personNames = r._assignmentNames.slice();
       } else {
         // Handle comma-separated IDs for specific fields
         if (c.departmentScope === 'specific' && c.specificDepartmentId) {
@@ -680,303 +676,142 @@ module.exports = Behavior({
       return r;
     },
 
-    // ── Open unified multi-picker for step condition fields ──
     openStepConditionPicker(e) {
-      let target = e.currentTarget.dataset.target;
-      let title = e.currentTarget.dataset.title || localeCopy.copy_c47f370afa;
-      let list = [];
-      let deptOpts = this._auditBuildDeptOptions();
-      let identOpts = this._auditBuildIdentOptions();
-
-      // Determine which list to show
-      switch (target) {
-        case 'specificDepartmentId':
-          list = (this.data.departmentList || []).map(function(d) { return { id: d.id, name: d.name, extra: d.description || '' }; });
-          break;
-        case 'specificWorkGroupId':
-          list = (this.data.workGroupList || []).map(function(w) { return { id: w.id, name: w.name, extra: w.departmentName || '', deptId: w.departmentId || '' }; });
-          break;
-        case 'specificIdentityId':
-          list = (this.data.identityList || []).filter(item => (item.natureIds || []).some(id => (this.data.auditStepConditionForm.natureIds || []).includes(id))).map(function(i) { return { id: i.id, name: i.name, extra: i.description || '' }; });
-          break;
-        case 'personHrIds':
-          list = this._auditAssignmentOptions();
-          break;
-      }
-
-      // Build department tabs for work group picker when specific depts are selected
-      let deptTabs = [];
-      let activeDeptTab = '';
-      if (target === 'specificWorkGroupId') {
-        let condForm = this.data.auditStepConditionForm || {};
-        if (condForm.departmentScope === 'specific' && condForm.specificDepartmentId) {
-          let selectedDeptIds = condForm.specificDepartmentId.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
-          let deptMap = {};
-          list.forEach(function(wg) {
-            if (wg.deptId && selectedDeptIds.indexOf(wg.deptId) >= 0) {
-              if (!deptMap[wg.deptId]) deptMap[wg.deptId] = { deptId: wg.deptId, deptName: wg.extra || localeCopy.copy_de00c3e48a, workGroups: [], selectedCount: 0 };
-              deptMap[wg.deptId].workGroups.push(wg);
-            }
-          });
-          deptTabs = selectedDeptIds.map(function(did) {
-            return deptMap[did] || { deptId: did, deptName: localeCopy.copy_de00c3e48a, workGroups: [], selectedCount: 0 };
-          });
-          if (deptTabs.length) activeDeptTab = deptTabs[0].deptId;
-        }
-      }
-
-      // Pre-populate selected IDs
-      let selectedIds = {};
-      let currentVal = target === 'personHrIds'
-        ? (this.data.auditStepConditionForm.assignmentIds || '')
-        : (this.data.auditStepConditionForm[target] || '');
-      if (currentVal) {
-        currentVal.split(',').forEach(function(id) {
-          let trimmed = id.trim();
-          if (trimmed) selectedIds[String(trimmed)] = true;
-        });
-      }
-
-      // Initialize per-tab selected counts
-      if (deptTabs.length) {
-        deptTabs = deptTabs.map(function(tab) {
-          let count = tab.workGroups.filter(function(wg) { return selectedIds[String(wg.id)]; }).length;
-          return Object.assign({}, tab, { selectedCount: count });
-        });
-      }
-
-      this.setData({
-        auditMultiPickerVisible: true,
-        auditMultiPickerTarget: target,
-        auditMultiPickerTitle: title,
-        auditMultiPickerItems: list,
-        auditMultiPickerSelectedIds: selectedIds,
-        auditMultiPickerSearchKeyword: '',
-        auditMultiPickerFilterDept: localeCopy.copy_31d4595959,
-        auditMultiPickerFilterIdent: localeCopy.copy_31d4595959,
-        auditMultiPickerDeptOptions: deptOpts,
-        auditMultiPickerIdentOptions: identOpts,
-        auditMultiPickerFilteredList: [],
-        auditMultiPickerSelectedCount: Object.keys(selectedIds).length,
-        auditMultiPickerDeptTabs: deptTabs,
-        auditMultiPickerActiveDeptTab: activeDeptTab
-      });
-      this._applyAuditMultiPickerFilters();
+      this._openAuditConditionPicker(e, 'step');
     },
 
-    closeAuditMultiPicker() {
-      this.setData({ auditMultiPickerVisible: false });
+    openStarterConditionPicker(e) {
+      this._openAuditConditionPicker(e, 'starter');
     },
 
-    onAuditMultiPickerDeptTab(e) {
-      this.setData({ auditMultiPickerActiveDeptTab: e.currentTarget.dataset.dept }, () => {
-        this._applyAuditMultiPickerFilters();
-      });
-    },
-
-    onAuditMultiPickerSearch(e) {
-      this.setData({ auditMultiPickerSearchKeyword: e.detail.value }, () => {
-        this._applyAuditMultiPickerFilters();
-      });
-    },
-
-    onAuditMultiPickerFilterDept(e) {
-      let idx = e.detail.value;
-      let options = this.data.auditMultiPickerDeptOptions;
-      this.setData({ auditMultiPickerFilterDept: options[idx] || localeCopy.copy_31d4595959 }, () => {
-        this._applyAuditMultiPickerFilters();
-      });
-    },
-
-    onAuditMultiPickerFilterIdent(e) {
-      let idx = e.detail.value;
-      let options = this.data.auditMultiPickerIdentOptions;
-      this.setData({ auditMultiPickerFilterIdent: options[idx] || localeCopy.copy_31d4595959 }, () => {
-        this._applyAuditMultiPickerFilters();
-      });
-    },
-
-    _applyAuditMultiPickerFilters() {
-      let items = this.data.auditMultiPickerItems;
-      let target = this.data.auditMultiPickerTarget;
-      let keyword = (this.data.auditMultiPickerSearchKeyword || '').trim().toLowerCase();
-      let filterDept = this.data.auditMultiPickerFilterDept;
-      let filterIdent = this.data.auditMultiPickerFilterIdent;
-
-      // Department/identity filters only apply to personnel picker
+    _openAuditConditionPicker(e, owner) {
+      if (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady) return showActionIssue('unavailable');
+      const { target, title } = e.currentTarget.dataset;
+      const form = owner === 'starter' ? this.data.auditStarterConditionForm : this.data.auditStepConditionForm;
       if (target === 'personHrIds') {
-        if (filterDept !== localeCopy.copy_31d4595959) {
-          let deptId = this._auditDeptIdByName(filterDept);
-          items = items.filter(function(item) { return String(item.deptId || '') === String(deptId || ''); });
+        const source = this._auditAssignmentOptions();
+        const selected = auditIds(form.assignmentIds);
+        const unavailable = selected.filter(id => !source.has(id));
+        const options = [...source.values()];
+        for (const id of unavailable) {
+          options.push({ assignmentId: id, name: selectionCopy.unavailableAssignment });
         }
-        if (filterIdent !== localeCopy.copy_31d4595959) {
-          let identId = this._auditIdentIdByName(filterIdent);
-          items = items.filter(function(item) { return String(item.identId || '') === String(identId || ''); });
-        }
-      }
-
-      // Department tab filter for work group picker
-      if (target === 'specificWorkGroupId' && this.data.auditMultiPickerDeptTabs.length) {
-        let activeTab = this.data.auditMultiPickerActiveDeptTab;
-        items = items.filter(function(item) { return String(item.deptId || '') === String(activeTab || ''); });
-      }
-
-      if (keyword) {
-        items = items.filter(function(item) {
-          return [item.name, item.extra].some(function(v) {
-            return String(v || '').toLowerCase().indexOf(keyword) !== -1;
-          });
+        this.setData({
+          _auditConditionTarget: owner,
+          auditAssignmentPickerOptions: options,
+          auditAssignmentPickerValue: selected,
+          auditAssignmentPickerHint: unavailable.length || (!selected.length && form.personHrIds)
+            ? selectionCopy.unavailableAssignmentHelp : '',
+          auditAssignmentPickerVisible: true
         });
-      }
-
-      this.setData({ auditMultiPickerFilteredList: items });
-    },
-
-    _auditDeptIdByName(name) {
-      let found = (this.data.departmentList || []).find(function(d) { return d.name === name; });
-      return found ? found.id : '';
-    },
-
-    _auditIdentIdByName(name) {
-      let found = (this.data.identityList || []).find(function(i) { return i.name === name; });
-      return found ? found.id : '';
-    },
-
-    onAuditMultiPickerToggle(e) {
-      let id = String(e.currentTarget.dataset.id);
-      let selected = Object.assign({}, this.data.auditMultiPickerSelectedIds);
-      // All pickers support multi-select
-      if (selected[id]) {
-        delete selected[id];
-      } else {
-        selected[id] = true;
-      }
-
-      // Update per-tab selected counts
-      let deptTabs = this.data.auditMultiPickerDeptTabs;
-      if (deptTabs.length) {
-        deptTabs = deptTabs.map(function(tab) {
-          let count = tab.workGroups.filter(function(wg) {
-            return selected[String(wg.id)];
-          }).length;
-          return Object.assign({}, tab, { selectedCount: count });
-        });
-      }
-
-      this.setData({
-        auditMultiPickerSelectedIds: selected,
-        auditMultiPickerSelectedCount: Object.keys(selected).length,
-        auditMultiPickerDeptTabs: deptTabs
-      });
-    },
-
-    onAuditMultiPickerSelectAll() {
-      let filtered = this.data.auditMultiPickerFilteredList;
-      if (!filtered.length) return;
-      let selected = Object.assign({}, this.data.auditMultiPickerSelectedIds);
-      filtered.forEach(function(item) {
-        selected[String(item.id)] = true;
-      });
-
-      // Update per-tab selected counts
-      let deptTabs = this.data.auditMultiPickerDeptTabs;
-      if (deptTabs.length) {
-        deptTabs = deptTabs.map(function(tab) {
-          let count = tab.workGroups.filter(function(wg) {
-            return selected[String(wg.id)];
-          }).length;
-          return Object.assign({}, tab, { selectedCount: count });
-        });
-      }
-
-      this.setData({
-        auditMultiPickerSelectedIds: selected,
-        auditMultiPickerSelectedCount: Object.keys(selected).length,
-        auditMultiPickerDeptTabs: deptTabs
-      });
-    },
-
-    onAuditMultiPickerDeselectAll() {
-      // When dept tabs active, only deselect current tab
-      let deptTabs = this.data.auditMultiPickerDeptTabs;
-      let selected = Object.assign({}, this.data.auditMultiPickerSelectedIds);
-      if (deptTabs.length) {
-        let activeTab = this.data.auditMultiPickerActiveDeptTab;
-        // Remove selections for the active tab only
-        deptTabs.forEach(function(tab) {
-          if (tab.deptId === activeTab) {
-            tab.workGroups.forEach(function(wg) {
-              delete selected[String(wg.id)];
-            });
-          }
-        });
-        deptTabs = deptTabs.map(function(tab) {
-          let count = tab.workGroups.filter(function(wg) {
-            return selected[String(wg.id)];
-          }).length;
-          return Object.assign({}, tab, { selectedCount: count });
-        });
-      } else {
-        selected = {};
-      }
-      this.setData({
-        auditMultiPickerSelectedIds: selected,
-        auditMultiPickerSelectedCount: Object.keys(selected).length,
-        auditMultiPickerDeptTabs: deptTabs
-      });
-    },
-
-    confirmAuditMultiPicker() {
-      let target = this.data.auditMultiPickerTarget;
-      let selectedIds = this.data.auditMultiPickerSelectedIds;
-      let ids = Object.keys(selectedIds);
-      let items = this.data.auditMultiPickerItems;
-      let condTarget = this.data._auditConditionTarget || 'step';
-      let formPrefix = condTarget === 'starter' ? 'auditStarterConditionForm' : 'auditStepConditionForm';
-
-      if (!ids.length) {
-        showShortToast(localeCopy.copy_4c3b518dca);
         return;
       }
 
-      // Per-department validation for work group picker with department tabs
-      if (target === 'specificWorkGroupId' && this.data.auditMultiPickerDeptTabs.length) {
-        let tabs = this.data.auditMultiPickerDeptTabs;
-        for (let i = 0; i < tabs.length; i++) {
-          let tab = tabs[i];
-          if (!tab.workGroups.length) continue; // skip empty depts
-          let hasSelection = tab.workGroups.some(function(wg) { return selectedIds[String(wg.id)]; });
-          if (!hasSelection) {
-            showShortToast(tab.deptName ? localeCopy.departmentWorkGroupRequired(tab.deptName) : auditConditionsCopy.approverRangeUnavailable);
-            return;
+      let items;
+      let departments = [];
+      const filters = [];
+      if (target === 'specificDepartmentId') {
+        items = this.data.departmentList || [];
+      } else if (target === 'specificIdentityId') {
+        const natures = new Set(form.natureIds || []);
+        if (!natures.size) return showShortToast(natureCopy.selectNatureRequired);
+        items = (this.data.identityList || []).filter(item => (item.natureIds || []).some(id => natures.has(id)));
+      } else if (target === 'specificWorkGroupId') {
+        const names = new Map((this.data.departmentList || []).map(item => [String(item.id), item.name]));
+        const groups = new Map();
+        if (form.departmentScope === 'specific') {
+          for (const deptId of auditIds(form.specificDepartmentId)) {
+            groups.set(deptId, {deptId, deptName: names.get(deptId) || selectionCopy.visibilityGroups.unavailableOption, workGroups: []});
           }
         }
-      }
-
-      let selectedItems = ids.map(function(id) {
-        let found = items.find(function(item) { return String(item.id) === String(id); });
-        return found || null;
-      }).filter(Boolean);
-      let names = selectedItems.map(function(item) {
-        return target === 'personHrIds'
-          ? [item.name, item.assignmentLabel].filter(Boolean).join(' · ')
-          : item.name;
-      }).filter(Boolean).join('、');
-
-      let updateObj = {};
-      if (target === 'personHrIds') {
-        updateObj[formPrefix + '.personHrIds'] = Array.from(new Set(selectedItems.map(function(item) {
-          return String(item.hrId || '');
-        }).filter(Boolean))).join(',');
-        updateObj[formPrefix + '.personHrNames'] = names;
-        updateObj[formPrefix + '.assignmentIds'] = ids.join(',');
-        updateObj[formPrefix + '.assignmentNames'] = names;
+        items = [];
+        for (const group of auditGroupOptions(this.data)) {
+          const deptId = group.deptId;
+          if (groups.size && !groups.has(deptId)) continue;
+          items.push(group);
+          if (groups.has(deptId)) groups.get(deptId).workGroups.push({id: String(group.id)});
+        }
+        departments = [...groups.values()];
+        if (!departments.length) {
+          const labels = new Map();
+          for (const item of items) {
+            if (item.deptId) labels.set(item.deptId, item.departmentName);
+          }
+          if (labels.size) filters.push({
+            key: 'deptId', label: selectionCopy.participantScope.department,
+            options: [...labels].map(([id, name]) => ({id, name}))
+          });
+        }
       } else {
-        updateObj[formPrefix + '.' + target] = ids.join(',');
-        updateObj[formPrefix + '.' + target.replace('Id', 'Name')] = names;
+        return showActionIssue('changed');
       }
-      this.setData(updateObj);
-      this.closeAuditMultiPicker();
+
+      const selected = auditIds(form[target]);
+      const options = target === 'specificWorkGroupId' ? items : items.map(item => ({
+        id: String(item.id), name: item.name, extra: item.extra || item.description || ''
+      }));
+      const available = new Set(options.map(item => item.id));
+      for (const id of selected) {
+        if (!available.has(id)) options.push({ id, name: selectionCopy.visibilityGroups.unavailableOption, removeOnly: true });
+      }
+      this.setData({
+        _auditConditionTarget: owner,
+        auditMultiPickerTarget: target,
+        auditMultiPickerTitle: title || localeCopy.copy_c47f370afa,
+        auditMultiPickerItems: options,
+        auditMultiPickerValue: selected,
+        auditMultiPickerFilters: filters,
+        auditMultiPickerDeptTabs: departments,
+        auditMultiPickerVisible: true
+      });
+    },
+
+    closeAuditAssignmentPicker() {
+      this.setData({auditAssignmentPickerVisible: false, auditAssignmentPickerOptions: [], auditAssignmentPickerValue: [], auditAssignmentPickerHint: ''});
+    },
+
+    confirmAuditAssignmentPicker(e) {
+      if (!this.data.auditAssignmentPickerVisible || (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady)) return showActionIssue('unavailable');
+      if (!e.detail || !Array.isArray(e.detail.keys)) return showActionIssue('changed');
+      const ids = [...new Set(e.detail.keys)];
+      const source = this._auditAssignmentOptions();
+      const selected = ids.map(id => source.get(id));
+      if (selected.some(item => !item)) return showShortToast(selectionCopy.participantScope.unavailable);
+      const prefix = this.data._auditConditionTarget === 'starter' ? 'auditStarterConditionForm' : 'auditStepConditionForm';
+      const names = selected.map(assignmentName).join('、');
+      this.setData({
+        [prefix + '.assignmentIds']: ids.join(','),
+        [prefix + '.personHrIds']: [...new Set(selected.map(item => item.hrId))].join(','),
+        [prefix + '.assignmentNames']: names,
+        [prefix + '.personHrNames']: names,
+        auditAssignmentPickerVisible: false, auditAssignmentPickerOptions: [], auditAssignmentPickerValue: [], auditAssignmentPickerHint: ''
+      });
+    },
+
+    closeAuditMultiPicker() {
+      this.setData({auditMultiPickerVisible: false, auditMultiPickerItems: [], auditMultiPickerValue: [], auditMultiPickerFilters: [], auditMultiPickerDeptTabs: []});
+    },
+
+    confirmAuditMultiPicker(e) {
+      if (!this.data.auditMultiPickerVisible || (this.data.authorizationEnforced && !this.data.auditTemplateDirectoryReady)) return showActionIssue('unavailable');
+      const target = this.data.auditMultiPickerTarget;
+      const selected = new Set(e.detail && Array.isArray(e.detail.ids) ? e.detail.ids : []);
+      if (!selected.size) return showShortToast(localeCopy.copy_4c3b518dca);
+      const items = new Map(this.data.auditMultiPickerItems.filter(item => !item.removeOnly).map(item => [item.id, item]));
+      const ids = [...selected];
+      if (ids.some(id => !items.has(id))) return showShortToast(selectionCopy.participantScope.unavailable);
+      for (const tab of this.data.auditMultiPickerDeptTabs) {
+        if (tab.workGroups.length && !tab.workGroups.some(group => selected.has(group.id))) {
+          return showShortToast(localeCopy.departmentWorkGroupRequired(tab.deptName));
+        }
+      }
+      const prefix = this.data._auditConditionTarget === 'starter' ? 'auditStarterConditionForm' : 'auditStepConditionForm';
+      this.setData({
+        [prefix + '.' + target]: ids.join(','),
+        ...(target === 'specificWorkGroupId' ? { [prefix + '.selectedGroups']: ids.map(id => items.get(id)) } : {}),
+        [prefix + '.' + target.replace(/Id(s?)$/, 'Name$1')]: ids.map(id => items.get(id).name).join('、'),
+        auditMultiPickerVisible: false, auditMultiPickerItems: [], auditMultiPickerValue: [], auditMultiPickerFilters: [], auditMultiPickerDeptTabs: []
+      });
     },
 
     // Clear a field in the condition form (e.g., personHrIds)
@@ -984,7 +819,8 @@ module.exports = Behavior({
       let field = e.currentTarget.dataset.field;
       let update = {};
       update['auditStepConditionForm.' + field] = '';
-      update['auditStepConditionForm.' + field.replace('Id', 'Name')] = '';
+      if (field === 'specificWorkGroupId') update['auditStepConditionForm.selectedGroups'] = [];
+      update['auditStepConditionForm.' + field.replace(/Id(s?)$/, 'Name$1')] = '';
       if (field === 'personHrIds') {
         update['auditStepConditionForm.assignmentIds'] = '';
         update['auditStepConditionForm.assignmentNames'] = '';
@@ -1018,6 +854,7 @@ module.exports = Behavior({
             workGroupScope: c.workGroupScope || 'all',
             specificWorkGroupId: c.specificWorkGroupId || '',
             specificWorkGroupName: c._wgName || c.specificWorkGroupName || this._auditWgName(c.specificWorkGroupId),
+            selectedGroups: selectedAuditGroups(this.data, c.specificWorkGroupId),
             identityScope: c.identityScope || 'all',
             specificIdentityId: c.specificIdentityId || '',
             specificIdentityName: c._identName || c.specificIdentityName || this._auditIdentityName(c.specificIdentityId),
@@ -1063,18 +900,15 @@ module.exports = Behavior({
 
     async confirmStarterCondition() {
       let cond = this.data.auditStarterConditionForm;
+      const issue = auditGroupIssue(this.data, cond);
+      if (issue) return showShortToast(issue);
       if(cond.conditionType === 'identity_scope' && !await this._confirmAuditNature(cond)) return;
-      let newCond = { conditionType: cond.conditionType, natureIds: cond.natureIds };
+      let newCond = { conditionType: cond.conditionType, natureIds: conditionNature(cond) };
 
       if (cond.conditionType === 'person') {
-        if (!cond.personHrIds || !cond.assignmentIds) { showShortToast(localeCopy.copy_e5d78a79f7); return; }
+        if (!cond.personHrIds || !cond.assignmentIds) { showShortToast(localeCopy.copy_4c3b518dca); return; }
         newCond.personHrIds = cond.personHrIds;
         newCond.assignmentIds = cond.assignmentIds;
-        let assignmentIds = cond.assignmentIds.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
-        newCond._assignmentNames = assignmentIds.map(function(id) { return this._auditAssignmentName(id); }.bind(this)).filter(Boolean);
-        newCond.assignmentNames = newCond._assignmentNames.join('、');
-        newCond.personHrNames = newCond.assignmentNames;
-        newCond._personNames = newCond._assignmentNames.slice();
       } else {
         newCond.departmentScope = cond.departmentScope;
         newCond.specificDepartmentId = cond.departmentScope === 'specific' ? cond.specificDepartmentId : '';
@@ -1118,94 +952,13 @@ module.exports = Behavior({
       this.setData({ 'auditTemplateForm.starterConditions': conditions });
     },
 
-    // Open the unified multi-picker for a starter condition field
-    openStarterConditionPicker(e) {
-      let target = e.currentTarget.dataset.target;
-      let title = e.currentTarget.dataset.title || localeCopy.copy_c47f370afa;
-      let list = [];
-      let deptOpts = this._auditBuildDeptOptions();
-      let identOpts = this._auditBuildIdentOptions();
-
-      switch (target) {
-        case 'specificDepartmentId':
-          list = (this.data.departmentList || []).map(function(d) { return { id: d.id, name: d.name, extra: d.description || '' }; });
-          break;
-        case 'specificWorkGroupId':
-          list = (this.data.workGroupList || []).map(function(w) { return { id: w.id, name: w.name, extra: w.departmentName || '', deptId: w.departmentId || '' }; });
-          break;
-        case 'specificIdentityId':
-          list = (this.data.identityList || []).filter(item => (item.natureIds || []).some(id => (this.data.auditStarterConditionForm.natureIds || []).includes(id))).map(function(i) { return { id: i.id, name: i.name, extra: i.description || '' }; });
-          break;
-        case 'personHrIds':
-          list = this._auditAssignmentOptions();
-          break;
-      }
-
-      // Build department tabs for work group picker when specific depts are selected
-      let deptTabs = [];
-      let activeDeptTab = '';
-      if (target === 'specificWorkGroupId') {
-        let starterForm = this.data.auditStarterConditionForm || {};
-        if (starterForm.departmentScope === 'specific' && starterForm.specificDepartmentId) {
-          let selectedDeptIds = starterForm.specificDepartmentId.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
-          let deptMap = {};
-          list.forEach(function(wg) {
-            if (wg.deptId && selectedDeptIds.indexOf(wg.deptId) >= 0) {
-              if (!deptMap[wg.deptId]) deptMap[wg.deptId] = { deptId: wg.deptId, deptName: wg.extra || localeCopy.copy_de00c3e48a, workGroups: [], selectedCount: 0 };
-              deptMap[wg.deptId].workGroups.push(wg);
-            }
-          });
-          deptTabs = selectedDeptIds.map(function(did) {
-            return deptMap[did] || { deptId: did, deptName: localeCopy.copy_de00c3e48a, workGroups: [], selectedCount: 0 };
-          });
-          if (deptTabs.length) activeDeptTab = deptTabs[0].deptId;
-        }
-      }
-
-      let selectedIds = {};
-      let currentVal = target === 'personHrIds'
-        ? (this.data.auditStarterConditionForm.assignmentIds || '')
-        : (this.data.auditStarterConditionForm[target] || '');
-      if (currentVal) {
-        currentVal.split(',').forEach(function(id) {
-          let trimmed = id.trim();
-          if (trimmed) selectedIds[String(trimmed)] = true;
-        });
-      }
-
-      // Initialize per-tab selected counts
-      if (deptTabs.length) {
-        deptTabs = deptTabs.map(function(tab) {
-          let count = tab.workGroups.filter(function(wg) { return selectedIds[String(wg.id)]; }).length;
-          return Object.assign({}, tab, { selectedCount: count });
-        });
-      }
-
-      this.setData({
-        auditMultiPickerVisible: true,
-        auditMultiPickerTarget: target,
-        auditMultiPickerTitle: title,
-        auditMultiPickerItems: list,
-        auditMultiPickerSelectedIds: selectedIds,
-        auditMultiPickerSearchKeyword: '',
-        auditMultiPickerFilterDept: localeCopy.copy_31d4595959,
-        auditMultiPickerFilterIdent: localeCopy.copy_31d4595959,
-        auditMultiPickerDeptOptions: deptOpts,
-        auditMultiPickerIdentOptions: identOpts,
-        auditMultiPickerFilteredList: [],
-        auditMultiPickerDeptTabs: deptTabs,
-        auditMultiPickerActiveDeptTab: activeDeptTab,
-        _auditConditionTarget: 'starter'
-      });
-      this._applyAuditMultiPickerFilters();
-    },
-
     // Clear a field in the starter condition form
     onStarterConditionFieldClear(e) {
       let field = e.currentTarget.dataset.field;
       let update = {};
       update['auditStarterConditionForm.' + field] = '';
-      update['auditStarterConditionForm.' + field.replace('Id', 'Name')] = '';
+      if (field === 'specificWorkGroupId') update['auditStarterConditionForm.selectedGroups'] = [];
+      update['auditStarterConditionForm.' + field.replace(/Id(s?)$/, 'Name$1')] = '';
       if (field === 'personHrIds') {
         update['auditStarterConditionForm.assignmentIds'] = '';
         update['auditStarterConditionForm.assignmentNames'] = '';
@@ -2009,7 +1762,6 @@ module.exports = Behavior({
       else if (target === 'stepHrId') selectedId = this.data.auditTemplateStepForm.approverHrId;
       else if (target === 'grantHrId') selectedId = this.data.verificationGrantHrId;
 
-      const filterOptions = buildAuditPersonnelFilterOptions(candidates, localeCopy.copy_31d4595959);
       this.setData({
         auditPersonnelPickerVisible: true,
         auditPersonnelPickerTarget: target,
@@ -2018,21 +1770,13 @@ module.exports = Behavior({
         auditPersonnelPickerValue: selectedId
           ? candidates.filter(function(item) { return String(item.id) === String(selectedId); })
           : [],
-        auditPersonnelPickerOptions: candidates,
-        auditPersonnelSearchKeyword: '',
-        auditPersonnelFilterDeptIndex: 0,
-        auditPersonnelFilterIdentIndex: 0,
-        auditPersonnelFilterWorkGroupIndex: 0,
-        auditPersonnelDeptOptions: filterOptions.departments,
-        auditPersonnelIdentOptions: filterOptions.identities,
-        auditPersonnelWorkGroupOptions: filterOptions.workGroups
+        auditPersonnelPickerOptions: candidates
       });
-      this._applyAuditPersonnelFilters();
     },
 
     closeAuditPersonnelPicker() {
       this._auditPersonnelSource = [];
-      this.setData({ auditPersonnelPickerVisible: false, auditPersonnelPickerOptions: [], auditPersonnelFilteredList: [] });
+      this.setData({ auditPersonnelPickerVisible: false, auditPersonnelPickerOptions: [], auditPersonnelPickerValue: [] });
     },
 
     confirmSharedAuditPersonnelPicker(e) {
@@ -2040,49 +1784,6 @@ module.exports = Behavior({
       const items = e.detail && Array.isArray(e.detail.items) ? e.detail.items : [];
       const selected = items[0] || {};
       this.setData({ auditPersonnelPickerSelectedId: selected.hrId || selected.id || keys[0] || '' }, () => this.confirmAuditPersonnelPicker());
-    },
-
-    onAuditPersonnelSearch(e) {
-      this.setData({ auditPersonnelSearchKeyword: e.detail.value });
-      this._applyAuditPersonnelFilters();
-    },
-
-    onAuditPersonnelFilterDept(e) {
-      const idx = Number(e.detail.value) || 0;
-      this.setData({ auditPersonnelFilterDeptIndex: idx });
-      this._applyAuditPersonnelFilters();
-    },
-
-    onAuditPersonnelFilterIdent(e) {
-      const idx = Number(e.detail.value) || 0;
-      this.setData({ auditPersonnelFilterIdentIndex: idx });
-      this._applyAuditPersonnelFilters();
-    },
-
-    onAuditPersonnelFilterWorkGroup(e) {
-      const idx = Number(e.detail.value) || 0;
-      this.setData({ auditPersonnelFilterWorkGroupIndex: idx });
-      this._applyAuditPersonnelFilters();
-    },
-
-    _applyAuditPersonnelFilters() {
-      const department = this.data.auditPersonnelDeptOptions[this.data.auditPersonnelFilterDeptIndex] || {};
-      const identity = this.data.auditPersonnelIdentOptions[this.data.auditPersonnelFilterIdentIndex] || {};
-      const workGroup = this.data.auditPersonnelWorkGroupOptions[this.data.auditPersonnelFilterWorkGroupIndex] || {};
-      this.setData({
-        auditPersonnelFilteredList: filterAuditPersonnel(this._auditPersonnelSource || [], {
-          departmentKey: department.key || ALL_FILTER_KEY,
-          identityKey: identity.key || ALL_FILTER_KEY,
-          workGroupKey: workGroup.key || ALL_FILTER_KEY
-        }, this.data.auditPersonnelSearchKeyword, AUDIT_PERSONNEL_RENDER_LIMIT)
-      });
-    },
-
-    onAuditPersonnelToggle(e) {
-      let hrId = String(e.currentTarget.dataset.hrId);
-      let current = this.data.auditPersonnelPickerSelectedId;
-      // Toggle: if already selected, deselect; otherwise select
-      this.setData({ auditPersonnelPickerSelectedId: current === hrId ? '' : hrId });
     },
 
     confirmAuditPersonnelPicker() {
@@ -2146,121 +1847,6 @@ module.exports = Behavior({
       }
     },
 
-    // ═══════════════════════════════════════════════════════
-    // Identity Picker (single / multi, confirm pattern)
-    // ═══════════════════════════════════════════════════════
-
-    openAuditIdentityPicker(e) {
-      let target = e.currentTarget.dataset.target;
-      let label = e.currentTarget.dataset.label || localeCopy.copy_43c26e4c16;
-      let multi = e.currentTarget.dataset.multi === 'true';
-
-      // Pre-populate selected IDs from the current target field
-      let selectedIds = {};
-      let currentIds = '';
-      if (target === 'starterIdentityId') {
-        currentIds = this.data.auditTemplateForm.starterIdentityId || '';
-      } else if (target === 'stepIdentityId') {
-        currentIds = this.data.auditTemplateStepForm.approverIdentityId || '';
-      }
-      if (currentIds) {
-        currentIds.split(',').forEach(function (id) {
-          let trimmed = id.trim();
-          if (trimmed) selectedIds[trimmed] = true;
-        });
-      }
-
-      this.setData({
-        auditIdentityPickerVisible: true,
-        auditIdentityPickerTarget: target,
-        auditIdentityPickerLabel: label,
-        auditIdentityPickerMulti: multi,
-        auditIdentityPickerSelectedIds: selectedIds,
-        auditIdentityPickerSelectedCount: Object.keys(selectedIds).length
-      });
-    },
-
-    closeAuditIdentityPicker() {
-      this.setData({
-        auditIdentityPickerVisible: false,
-        auditIdentityPickerSelectedIds: {},
-        auditIdentityPickerSelectedCount: 0
-      });
-    },
-
-    onAuditIdentityToggle(e) {
-      let id = String(e.currentTarget.dataset.id);
-      let selectedIds = Object.assign({}, this.data.auditIdentityPickerSelectedIds);
-
-      if (this.data.auditIdentityPickerMulti) {
-        if (selectedIds[id]) {
-          delete selectedIds[id];
-        } else {
-          selectedIds[id] = true;
-        }
-      } else {
-        // Single select: clear all, then toggle
-        Object.keys(selectedIds).forEach(function (key) { delete selectedIds[key]; });
-        if (!selectedIds[id]) {
-          selectedIds[id] = true;
-        }
-      }
-
-      this.setData({
-        auditIdentityPickerSelectedIds: selectedIds,
-        auditIdentityPickerSelectedCount: Object.keys(selectedIds).length
-      });
-    },
-
-    confirmAuditIdentityPicker() {
-      let selectedIds = this.data.auditIdentityPickerSelectedIds;
-      let identityList = this.data.identityList || [];
-      let target = this.data.auditIdentityPickerTarget;
-      let ids = Object.keys(selectedIds);
-
-      if (!ids.length) {
-        showShortToast(localeCopy.copy_ada965777d);
-        return;
-      }
-
-      let names = ids.map(function (id) {
-        let found = identityList.find(function (item) { return String(item.id) === id; });
-        return found ? found.name : id;
-      }).join('、');
-
-      if (target === 'starterIdentityId') {
-        this.setData({
-          'auditTemplateForm.starterIdentityId': ids.join(','),
-          'auditTemplateForm.starterIdentityName': names
-        });
-      } else if (target === 'stepIdentityId') {
-        this.setData({
-          'auditTemplateStepForm.approverIdentityId': ids.join(','),
-          'auditTemplateStepForm.approverIdentityName': names
-        });
-      }
-
-      this.setData({
-        auditIdentityPickerVisible: false,
-        auditIdentityPickerSelectedIds: {},
-        auditIdentityPickerSelectedCount: 0
-      });
-    },
-
-    clearAuditIdentity(e) {
-      let target = e.currentTarget.dataset.target;
-      if (target === 'starterIdentityId') {
-        this.setData({
-          'auditTemplateForm.starterIdentityId': '',
-          'auditTemplateForm.starterIdentityName': ''
-        });
-      } else if (target === 'stepIdentityId') {
-        this.setData({
-          'auditTemplateStepForm.approverIdentityId': '',
-          'auditTemplateStepForm.approverIdentityName': ''
-        });
-      }
-    },
 
   }
 });

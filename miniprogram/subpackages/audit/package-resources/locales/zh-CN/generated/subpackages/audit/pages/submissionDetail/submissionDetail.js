@@ -164,7 +164,6 @@ module.exports = Object.freeze({
   copy_9a766011a1: '确认撤回',
   copy_9aa3c3673c: "添加",
   copy_9ab49ffac1: "左转",
-  copy_9b3c1f7a01: '全体',
   copy_9b8709737d: "文件预览",
   copy_9baefe7c49: '未到达',
   copy_9ecea0b582: "审核状态",

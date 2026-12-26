@@ -77,7 +77,11 @@ test('source tab exposes independent configuration details before sharing', asyn
   await choice.click();
   await expect(choice).toHaveAttribute('aria-pressed', 'true');
   await expect(first).toHaveCSS('border-top-color', 'rgb(37, 99, 235)');
-  await expect(first).toHaveClass(/copy-selection-selected/);
+  await expect(first).toHaveClass(/selection-option-card-selected/);
+  await expect(first).toHaveCSS('border-top-color','rgb(37, 99, 235)');
+  await expect(first).toHaveCSS('background-image',/linear-gradient/);
+  await expect(choice).toHaveCSS('background-color','rgba(0, 0, 0, 0)');
+  expect(await choice.locator('strong').evaluate(node=>getComputedStyle(node).overflowWrap)).toBe('anywhere');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await page.getByLabel(batch.searchSource).fill('Training');
   await expect(cards).toHaveCount(1);
@@ -493,7 +497,7 @@ test('native source cards keep disclosure and share controls complete at every w
     expect(metrics[0].width + metrics[1].width).toBeLessThan((await row.boundingBox()).width * .85);
   }
   const selected = page.locator('.copy-source-item-selected');
-  await expect(selected).toHaveCSS('border-top-color', 'rgb(37, 99, 235)');
+  await expect(selected).toHaveCSS('border-top-color', 'rgb(59, 130, 246)');
   expect(await selected.evaluate(node => getComputedStyle(node).backgroundImage)).toContain('219, 234, 254');
   await expect(selected.locator('.copy-source-choice')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(selected.locator('.copy-source-choice')).toHaveCSS('border-top-width', '0px');
@@ -520,18 +524,45 @@ test('native configuration field tables keep labels, long values and tags comple
 test('native copy dialogs project complete fields, selected cards and reachable bottom controls', async ({ page }, testInfo) => {
   const width = page.viewportSize().width, base = 'miniprogram/subpackages/org/pages/organizationCopy/organizationCopy';
   const template = fs.readFileSync(path.join(nativeRoot, base + '.wxml'), 'utf8');
-  expect(template).toContain('copy-confirmation copy-share-dialog'); expect(template).toContain('personnelPickerText.confirm');
+  expect(template).toContain('copy-confirmation copy-share-dialog');
+  expect(template).toContain('button-row ui-action-pair ui-dialog-footer');
+  expect(template).toContain('<scoring-object-picker visible="{{organizationPicker}}"');
+  expect(template).toContain('bindcancel="cancelOrganizations" bindconfirm="confirmOrganizations"');
+  const objectPicker = 'miniprogram/components/scoring-object-picker/scoring-object-picker';
+  expect(fs.readFileSync(path.join(nativeRoot, objectPicker + '.wxml'), 'utf8')).toContain('../personnel-picker/personnel-picker.wxml');
+  const shared = fs.readFileSync(path.join(nativeRoot,'miniprogram/components/personnel-picker/personnel-picker.wxml'),'utf8');
+  for (const hook of ['localeCopy.confirm','personnel-picker-footer button-row ui-action-pair ui-dialog-footer','object-picker-grid','personnel-picker-option-list']) expect(shared).toContain(hook);
   const css = copyNativeCss('miniprogram/app.wxss', width) + copyNativeCss(base + '.wxss', width);
   for (const state of ['empty', 'selected', 'organizations']) {
     const organizations = state === 'organizations';
-    const records = Array.from({ length: organizations ? 24 : 3 }, (_, index) => `<view class="${organizations ? 'selection-option-card selection-option-card-selected' : 'copy-record'}">${organizations ? 'Recipient organization with a long descriptive name ' + index : '<view class="copy-summary-title">Configuration ' + index + '</view><view class="authorization-chip">' + ui.resources['venue.purposes'] + '</view>'}</view>`).join('');
+    const records = Array.from({length: organizations ? 24 : 3}, (_, index) => organizations
+      ? `<view class="ui-choice-row is-selected personnel-picker-card selection-option-card personnel-picker-card-selected object-picker-card"><view class="personnel-picker-card-content"><view class="personnel-picker-main"><view class="personnel-picker-name">Recipient organization with a long descriptive name ${index}</view></view></view></view>`
+      : `<view class="copy-record"><view class="copy-summary-title">Configuration ${index}</view><view class="authorization-chip">${ui.resources['venue.purposes']}</view></view>`).join('');
     const content = organizations
-      ? `<view class="copy-stack"><view class="ui-list-filter-search"><input class="ui-list-filter-input" placeholder="${batch.searchOrganizations}"></view><view class="copy-toolbar"><button class="secondary-btn">${batch.clearVisible}</button><button class="secondary-btn">${batch.clearSelection}</button></view><view class="copy-muted">${batch.selectedOrganizations(24)}</view><view class="copy-selection-grid">${records}</view></view>`
+      ? `<view class="personnel-picker-section personnel-picker-selection-summary ui-dialog-list-panel"><view class="personnel-picker-section-head personnel-picker-selected-head"><text class="personnel-picker-count object-picker-count">${batch.selectedOrganizations(24)}</text><text class="personnel-picker-expand link">${batch.clearSelection}</text><text class="personnel-picker-expand link">${personnelText.expandSelected}</text></view></view>
+        <view class="personnel-picker-toolbar ui-dialog-toolbar ui-list-filter ui-list-filter-stack"><view class="ui-list-filter-search"><input class="ui-list-filter-input" placeholder="${batch.searchOrganizations}"></view></view>
+        <view class="personnel-picker-section ui-dialog-list-panel"><view class="object-picker-actions button-row ui-action-pair"><button class="secondary-btn">${batch.selectVisible}</button><button class="secondary-btn">${batch.clearVisible}</button></view>
+        <scroll-view class="personnel-picker-list personnel-picker-option-list ui-dialog-scroll--pane ui-dialog-selection-options"><view class="object-picker-grid">${records}</view><view class="scroll-tail-space"></view></scroll-view></view>`
       : `<view class="ui-dialog-section copy-stack copy-share-configurations"><view class="copy-summary-title">${batch.configurations}</view><view class="copy-record-list">${records}</view></view><view class="ui-dialog-section copy-stack copy-share-recipients"><view class="copy-summary-title">${batch.recipients}</view><view class="picker-display ui-field-control"><text>${state === 'empty' ? text.choose : batch.selectedOrganizations(2)}</text><span>›</span></view>${state === 'selected' ? '<view class="copy-record-list"><view class="copy-record"><view class="copy-summary-title">Recipient organization with a long descriptive name A</view></view><view class="copy-record"><view class="copy-summary-title">Recipient organization B</view></view></view>' : ''}</view>`;
-    await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view,scroll-view{display:block}scroll-view{overflow-y:auto}button,input{font:inherit}${css}*{animation:none!important;transition:none!important}</style><page><view class="ui-overlay copy-confirmation copy-share-dialog ${organizations ? 'copy-organizations' : ''}"><view class="ui-overlay-blocker"></view><view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid"><view class="ui-dialog-header"><view class="ui-dialog-title">${organizations ? batch.recipients : text.share}</view></view><scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural"><view class="ui-dialog-scroll-content">${content}</view></scroll-view><view class="ui-dialog-footer"><button class="secondary-btn">${ui.cancel}</button><button class="primary-btn">${organizations ? personnelText.confirm : batch.confirmShare}</button></view></view></view></page>`);
+    const surfaceCss = organizations ? copyNativeCss('miniprogram/app.wxss',width) + copyNativeCss(objectPicker + '.wxss',width) : css;
+    await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view,scroll-view{display:block}scroll-view{overflow-y:auto}button,input{font:inherit}${surfaceCss}*{animation:none!important;transition:none!important}</style><page>
+      <view class="ui-overlay ${organizations ? 'personnel-picker-overlay' : 'copy-confirmation copy-share-dialog'}">
+        <view class="ui-overlay-blocker"></view>
+        <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid ${organizations ? 'personnel-picker-shell' : ''}">
+          <view class="ui-dialog-header ${organizations ? 'personnel-picker-header popup-header' : ''}"><view class="ui-dialog-title">${organizations ? batch.recipients : text.share}</view></view>
+          <scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural ${organizations ? 'personnel-picker-body' : ''}"><view class="ui-dialog-scroll-content ${organizations ? 'personnel-picker-stack ui-dialog-stack' : ''}">${content}</view></scroll-view>
+          <view class="button-row ui-action-pair ui-dialog-footer ${organizations ? 'personnel-picker-footer' : ''}">${organizations ? '<view class="object-picker-feedback"></view>' : ''}<button class="secondary-btn">${ui.cancel}</button><button class="primary-btn">${organizations ? personnelText.confirm : batch.confirmShare}</button></view>
+        </view>
+      </view></page>`);
     expect(await page.evaluate(() => innerWidth)).toBe(width);
     const body = page.locator('.ui-dialog-body'); await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
     const last = organizations ? page.locator('.selection-option-card').last() : page.locator('.copy-share-recipients');
+    if (organizations) {
+      const list = page.locator('.personnel-picker-option-list');
+      await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      const current = await last.boundingBox(), pane = await list.boundingBox();
+      expect(current.y + current.height).toBeLessThanOrEqual(pane.y + pane.height + 1);
+    }
     const bounds = await last.boundingBox(), viewport = await body.boundingBox();
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.y + viewport.height + 1);
     const footer = await page.locator('.ui-dialog-footer').boundingBox(); expect(footer.y + footer.height).toBeLessThanOrEqual(page.viewportSize().height);
@@ -542,8 +573,12 @@ test('native copy dialogs project complete fields, selected cards and reachable 
       expect(metrics.align).toBe('center'); expect(metrics.justify).toBe('center'); expect(metrics.height).toBeGreaterThanOrEqual(40); expect(metrics.height).toBeLessThan(80); expect(metrics.complete).toBe(true);
     }
     if (organizations) {
-      await expect(page.locator('.selection-option-card').first()).toHaveCSS('border-top-color', 'rgb(37, 99, 235)');
-      const columns = await page.locator('.copy-selection-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length); expect(columns).toBe(width < 520 ? 1 : 2);
+      const compact = page.locator('.selection-option-card').first();
+      await expect(compact).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+      await expect(compact).toHaveCSS('background-image', /linear-gradient/);
+      await expect(compact).toHaveCSS('box-shadow', /inset/);
+      await expect(compact).toHaveCSS('font-weight', '700');
+      const columns = await page.locator('.object-picker-grid').evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length); expect(columns).toBe(width < 520 ? 2 : width < 900 ? 3 : 4);
     } else {
       const field = page.locator('.picker-display'); await expect(field).toBeVisible(); expect(await field.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().height >= 40)).toBe(true);
     }

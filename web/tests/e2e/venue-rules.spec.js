@@ -3,6 +3,7 @@ import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import flowCopy from '../../src/locales/zh-CN/shared/venueFlowManagement.js';
+import authorization from '../../src/locales/zh-CN/shared/authorization.js';
 import controls from '../../src/locales/zh-CN/shared/controlLayout.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import calendarCopy from '../../src/locales/zh-CN/shared/calendar.js';
@@ -276,7 +277,11 @@ test('specified approver picker saves the chosen assignment and reopens the save
   await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
   await page.getByRole('button', { name: 'Reviewer · Identity category · Department', exact: true }).click();
   const picker = page.getByRole('dialog').last();
-  await picker.getByRole('button', { name: /Second reviewer.*Second position/ }).click();
+  const reviewer = picker.locator('.personnel-option').filter({ has: page.getByText('Second reviewer', { exact: true }) });
+  await expect(reviewer.locator('.chip-blue')).toHaveText('Department');
+  await expect(reviewer.locator('.chip-sky')).toHaveText('Identity category');
+  await reviewer.click();
+  await expect(reviewer).toHaveAttribute('aria-pressed', 'true');
   await picker.locator('.dialog-footer').getByRole('button').last().click();
   await expect(page.getByRole('button', { name: 'Second reviewer · Second position', exact: true })).toBeVisible();
   await save(page).click();
@@ -435,7 +440,7 @@ test('dictionary choices cancel their draft and work groups follow selected depa
   await page.getByLabel(ui.copy_02419589be, { exact: true }).selectOption('specific'); await page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true }).click(); await page.getByRole('button', { name: 'Department two', exact: true }).click(); await page.getByRole('dialog').last().getByRole('button', { name: ui.copy_06dbb49961, exact: true }).click(); await expect(page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true })).toBeVisible();
   await page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true }).click(); await page.getByLabel(ui.copy_cea1da7603, { exact: true }).fill('one'); await page.getByRole('button', { name: ui.copy_00c8a8f256, exact: true }).click(); await page.getByRole('dialog').last().getByRole('button', { name: controls.confirmSelection, exact: true }).click();
   await page.getByLabel(ui.copy_303b7a8611, { exact: true }).selectOption('specific'); await page.getByRole('button', { name: ui.copy_e5b5701d94, exact: true }).click(); const dialog = page.getByRole('dialog').last(); await expect(dialog).toContainText('Group one'); await expect(dialog).not.toContainText('Group two');
-  await dialog.getByRole('button', { name: ui.copy_00c8a8f256, exact: true }).click(); await expect(dialog.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'true'); await dialog.getByRole('button', { name: ui.copy_961862242a, exact: true }).click(); await expect(dialog.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'false'); await dialog.getByRole('button', { name: controls.confirmSelection, exact: true }).click(); await expect(page.getByRole('button', { name: ui.copy_e5b5701d94, exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: ui.copy_00c8a8f256, exact: true }).click(); await expect(dialog.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'true'); await dialog.getByRole('button', { name: authorization.configurationCopy.batch.clearVisible, exact: true }).click(); await expect(dialog.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'false'); await dialog.getByRole('button', { name: controls.confirmSelection, exact: true }).click(); await expect(page.getByRole('button', { name: ui.copy_e5b5701d94, exact: true })).toBeVisible();
 });
 
 test('malformed flow conditions fail closed and reference failures retain the draft with a working retry', async ({ page }) => {

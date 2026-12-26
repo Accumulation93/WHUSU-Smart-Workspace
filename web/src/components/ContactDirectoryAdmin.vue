@@ -50,15 +50,15 @@
             <p class="muted">{{ copy.scopeOptionalHelp }}</p><p v-if="section === 'targets'" class="muted">{{ copy.sameScopeHelp }}</p>
             <label v-if="section==='targets'" class="row"><input v-model="clause.sameNature" type="checkbox" :disabled="blocked" @change="clause.natureIds=[]" />{{ relations.directorySameNatureSummary }}</label>
             <div class="field"><span class="field-label">{{ relations.nature }}</span><div class="directory-options">
-              <button type="button" class="selection-option-card directory-nature-any" :class="{'personnel-option-selected':!clause.natureIds.length && !clause.sameNature}" :aria-pressed="!clause.natureIds.length && !clause.sameNature" :disabled="blocked" @click="clearNature(clause)">{{ copy.any }}</button>
-              <label v-for="option in metadata.natures || []" :key="option.id" class="selection-option-card" :class="{'personnel-option-selected':clause.natureIds.includes(option.id)}"><input type="checkbox" :checked="clause.natureIds.includes(option.id)" :disabled="blocked" @change="toggleNature(clause,option.id)" />{{ option.name }}</label>
+              <button type="button" class="selection-option-card directory-nature-any compact-choice" :class="{'personnel-option-selected':!clause.natureIds.length && !clause.sameNature}" :aria-pressed="!clause.natureIds.length && !clause.sameNature" :disabled="blocked" @click="clearNature(clause)">{{ copy.any }}</button>
+              <label v-for="option in metadata.natures || []" :key="option.id" class="selection-option-card compact-choice" :class="{'personnel-option-selected':clause.natureIds.includes(option.id)}"><input type="checkbox" :checked="clause.natureIds.includes(option.id)" :disabled="blocked" @change="toggleNature(clause,option.id)" />{{ option.name }}</label>
             </div></div>
             <details v-for="dimension in dimensions" :key="dimension.key" class="directory-filter stack-tight">
               <summary><span class="field-label">{{ copy[dimension.label] }}</span><span class="muted">{{ clause[dimension.same] ? copy[dimension.same] : (clause[dimension.key].length ? format(copy.selectedOptions, clause[dimension.key].length) : copy.any) }}</span></summary>
               <label v-if="section === 'targets'" class="row"><input v-model="clause[dimension.same]" type="checkbox" :disabled="blocked" @change="clause[dimension.key] = []" />{{ copy[dimension.same] }}</label>
               <div v-if="!clause[dimension.same]" class="directory-options">
-                <label v-for="option in dimensionOptions(dimension,clause)" :key="option.id" class="selection-option-card" :class="{ 'personnel-option-selected': clause[dimension.key].includes(option.id) }">
-                  <input v-model="clause[dimension.key]" type="checkbox" :value="option.id" :disabled="blocked" />{{ option.name }}<span v-if="option.departmentId"> · {{ departmentName(option.departmentId) }}</span>
+                <label v-for="option in dimensionOptions(dimension,clause)" :key="option.id" class="selection-option-card compact-choice" :class="{ 'personnel-option-selected': clause[dimension.key].includes(option.id) }">
+                  <input v-model="clause[dimension.key]" type="checkbox" :value="option.id" :disabled="blocked" /><WorkGroupLabel v-if="dimension.options === 'workGroups'" :name="option.name" :department="option.departmentName || departmentName(option.departmentId)" /><span v-else>{{ option.name }}</span>
                 </label>
               </div>
             </details>
@@ -72,7 +72,7 @@
       <section class="directory-section stack"><h3 class="section-title">{{ copy.columns }}</h3><p class="muted">{{ sectionSummary('fields').groups[0].lines[0] }}</p><p class="muted">{{ copy.baseColumns }}</p><div v-if="activeSection !== 'fields'" class="card-actions directory-small-actions"><button type="button" class="btn btn-secondary" @click="activeSection = 'fields'">{{ copy.editColumns }}</button></div>
       <template v-if="activeSection === 'fields'"><p class="muted">{{ copy.columnsHelp }}</p>
       <p v-if="!metadata.fields.length" class="muted">{{ copy.noFields }}</p>
-      <div class="directory-options"><label v-for="field in metadata.fields" :key="field.id" class="selection-option-card" :class="{ 'personnel-option-selected': draft.fieldIds.includes(field.id) }"><input v-model="draft.fieldIds" type="checkbox" :value="field.id" :disabled="blocked" />{{ field.label }}</label></div>
+      <div class="directory-options"><label v-for="field in metadata.fields" :key="field.id" class="selection-option-card compact-choice" :class="{ 'personnel-option-selected': draft.fieldIds.includes(field.id) }"><input v-model="draft.fieldIds" type="checkbox" :value="field.id" :disabled="blocked" />{{ field.label }}</label></div>
       <div class="card-actions directory-small-actions"><button type="button" class="btn btn-secondary" @click="activeSection = ''">{{ copy.finishSection }}</button></div></template></section>
       <label class="row"><input v-model="draft.enabled" type="checkbox" :disabled="blocked" />{{ copy.enable }}</label>
       <p class="muted">{{ copy.ruleEffectHelp }}</p>
@@ -88,6 +88,7 @@
   </section>
 </template>
 <script setup>
+import WorkGroupLabel from './WorkGroupLabel.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
@@ -236,7 +237,7 @@ onBeforeUnmount(() => { disposed = true; clear(); emit('busy', false); document.
 .directory-head > .btn { flex: 0 0 auto; width: auto; }
 .directory-options { display: grid; gap: var(--ui-field-gap); grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
 .selection-option-card { display: flex; align-items: center; gap: var(--ui-field-gap); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); min-height: var(--ui-control-height); box-sizing: border-box; border: 1px solid var(--ui-line-blue); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); cursor: pointer; overflow-wrap: anywhere; }
-.personnel-option-selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
+
 .directory-nature-any { width: 100%; color: var(--ui-text-body); text-align: left; }
 .directory-filter { border: var(--ui-field-border); border-radius: var(--ui-field-radius); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); background: var(--ui-field-bg); }
 .directory-filter > summary { cursor: pointer; line-height: var(--ui-leading-body); }

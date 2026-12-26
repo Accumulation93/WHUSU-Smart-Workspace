@@ -4,7 +4,10 @@
     <div v-else-if="notice" class="stack"><p class="notice-line">{{ notice }}</p><button class="btn btn-secondary" @click="load">{{ directory.retry }}</button></div>
     <div v-else-if="detail" class="stack">
       <div class="detail-identity"><h2>{{ detail.profile.name }}</h2><span class="muted">{{ detail.profile.studentId }}</span><span v-if="profileStatus.statusText" class="chip">{{ profileStatus.statusText }}</span><span v-if="profileStatus.completenessText" class="chip">{{ profileStatus.completenessText }}</span></div>
-      <div v-if="assignments.length" class="stack-tight"><span class="section-title">{{ copy.hr.assignmentLabel }}</span><div v-for="(assignment,index) in assignments" :key="index" class="chip chip-blue">{{ [assignment.identityCategoryName, assignment.department, assignment.workGroup].filter(Boolean).join(' · ') }}</div></div>
+      <div v-if="assignments.length" class="stack-tight">
+        <span class="section-title">{{ copy.hr.assignmentLabel }}</span>
+        <AssignmentTags v-for="(assignment,index) in assignments" :key="assignment.assignmentId || index" :assignment="assignment" />
+      </div>
       <p v-else class="muted">{{ directory.noPosition }}</p>
       <form id="hr-person-profile" class="detail-fields" @submit.prevent="save">
         <label v-for="field in fields" :key="field.id" class="detail-field">
@@ -25,6 +28,7 @@
   </GlassDialog>
 </template>
 <script setup>
+import AssignmentTags from '@/components/AssignmentTags.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import GlassDialog from './GlassDialog.vue';
 import HrDateField from './HrDateField.vue';

@@ -1,5 +1,7 @@
 @import './styles/list-filters.wxss';
 @import './styles/workspace-tabs.wxss';
+@import './styles/selection-rows.wxss';
+@import './styles/choices.wxss';
 
 /*
  * WHUSU Smart Workspace 前端 UI Kit（2026-08）
@@ -18,6 +20,11 @@ page,
   --ui-blue-700: #2563eb;
   --ui-blue-500: #3b82f6;
   --ui-blue-400: #60a5fa;
+  --ui-choice-fill: linear-gradient(135deg, rgba(255,255,255,.98), rgba(242,247,255,.94));
+  --ui-choice-shadow: inset 0 1px 0 rgba(255,255,255,.94), 0 2px 6px rgba(35,73,122,.08);
+  --ui-choice-selected-fill: linear-gradient(135deg, #e0f0ff 0%, #c5e1ff 56%, #d9ecff 100%);
+  --ui-choice-selected-shadow: inset 0 1px 0 rgba(255,255,255,.96), 0 3px 9px rgba(37,99,235,.14);
+  --ui-choice-selected-text: #174c98;
   --ui-text: #0f172a;
   --ui-secondary-text: #1e293b;
   --ui-text-body: #334155;
@@ -758,7 +765,6 @@ text.disabled,
 .dept-tab-active,
 .hour-chip-active,
 .min-chip-active,
-.duration-chip-active,
 .role-pill-active {
   color: #ffffff;
   background: linear-gradient(135deg, #2563eb 0%, #3b82f6 58%, #60a5fa 100%);
@@ -3699,4 +3705,35 @@ page .ui-overlay .ui-dialog-shell:focus-within {
     padding: 4px 10px;
     border-radius: 8px;
   }
+}
+
+/* 双列操作组：保留原生按钮事件和语义。列宽已扣除间距，禁止按钮再按父级宽度分配。 */
+.button-row.ui-action-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--ui-action-gap, 8px);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.button-row.ui-action-pair > button.primary-btn,
+.button-row.ui-action-pair > button.secondary-btn,
+.button-row.ui-action-pair > button.danger-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--ui-control-height);
+  margin: 0;
+  padding: var(--ui-control-padding-y) var(--ui-inline-gap);
+  line-height: var(--ui-leading-control);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

@@ -26,8 +26,8 @@ const dictionaryUsageDialogWxss = fs.readFileSync(
   path.join(adminRoot, 'components', 'dictionaryUsageDialog', 'dictionaryUsageDialog.wxss'),
   'utf8'
 );
-const adminCandidateListWxml = fs.readFileSync(
-  path.join(adminRoot, 'components', 'adminCandidateList', 'adminCandidateList.wxml'),
+const personnelPickerWxml = fs.readFileSync(
+  path.join(adminRoot, '../../../../components/personnel-picker/personnel-picker.wxml'),
   'utf8'
 );
 const personnelCopy = require('../../../../../locales/zh-CN/adminPersonnel');
@@ -125,10 +125,16 @@ test('管理员候选检索遍历全部岗位元组且不读取顶层旧岗位�
   assert.equal(filterAdminCandidates(source, '学院对接岗位', 80, personnelCopy).length, 1);
   assert.equal(filterAdminCandidates(source, '旧部门快照', 80, personnelCopy).length, 0);
 
-  assert.match(adminManagementBehavior, /filterAdminCandidates\(\s*sourceList,[\s\S]*personnelCopy/);
+  assert.match(adminManagementBehavior, /filterAdminCandidates\(this\._hrList[\s\S]*personnelCopy/);
   assert.doesNotMatch(adminManagementBehavior, /item\.department|item\.identity|item\.workGroup/);
-  assert.match(wxml, /candidates="\{\{adminCandidateList\}\}"/);
-  assert.match(adminCandidateListWxml, /wx:for="\{\{item\.assignments\}\}"/);
-  assert.match(adminCandidateListWxml, /assignmentItem\.assignmentLabel/);
-  assert.doesNotMatch(adminCandidateListWxml, /item\.identity|item\.department|item\.workGroup/);
+  assert.doesNotMatch(wxml, /admin-candidate-list/);
+  assert.match(wxml, /personnel-picker visible="\{\{adminCandidatePickerVisible\}\}"[^\n]+selectionLevel="person"/);
+  const pickerModel = require('../../../../../components/personnel-picker/personnelPickerModel');
+  const [candidate] = pickerModel.normalizeOptions(secondPositionMatch, 'person');
+  const rows = pickerModel.roleRows(candidate);
+  assert.deepEqual(rows.map(row => row.key), ['assignment-1', 'assignment-2']);
+  assert.deepEqual(rows[1].tags.map(tag => tag.text), ['学院对接工作角色', '权益部', '调研组', '部门负责人']);
+  assert.equal((personnelPickerWxml.match(/wx:for="\{\{item\._roleRows\}\}"/g) || []).length, 2);
+  assert.equal((personnelPickerWxml.match(/wx:for="\{\{role\.tags\}\}"/g) || []).length, 2);
+  assert.doesNotMatch(personnelPickerWxml, /studentId|item\.identity|item\.department|item\.workGroup/);
 });

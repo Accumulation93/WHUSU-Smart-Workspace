@@ -11,7 +11,7 @@
     </section>
     <form v-if="canWriteRecord && (kind !== 'identities' || relationEnabled)" ref="editor" class="card stack" @submit.prevent="save">
       <span class="section-title">{{ form.id ? config.edit : config.create }}</span>
-      <div v-if="kind === 'identities'" class="field"><span class="field-label">{{ relations.applicableNatures }}</span><div class="stack-tight"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card" :class="{'is-selected': (form.natureIds || []).includes(nature.id)}" :aria-pressed="(form.natureIds || []).includes(nature.id)" :disabled="blocked" @click="toggleNature(nature.id)">{{ nature.name }}</button></div></div>
+      <div v-if="kind === 'identities'" class="field"><span class="field-label">{{ relations.applicableNatures }}</span><div class="stack-tight"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card compact-choice" :class="{'is-selected': (form.natureIds || []).includes(nature.id)}" :aria-pressed="(form.natureIds || []).includes(nature.id)" :disabled="blocked" @click="toggleNature(nature.id)">{{ nature.name }}</button></div></div>
       <label class="field">
         <span class="field-label">{{ config.name }}</span>
         <input v-model="form.name" class="field-input" :placeholder="config.namePlaceholder" :disabled="blocked" />
@@ -41,8 +41,10 @@
         <article v-for="row in visibleRows" :key="row.id" class="list-row dictionary-row">
           <div class="list-row-main stack-tight">
             <span v-if="kind === 'identities' && relationEnabled" class="chip">{{ natureNames(row.natureIds) || relations.pending }}</span>
-            <span class="list-row-title break-all">{{ row.name }}</span>
-            <span v-if="kind === 'workGroups' && row.departmentName" class="muted break-all"><strong>{{ ui.copy_405f619b06 }}</strong> {{ row.departmentName }}</span>
+            <WorkGroupLabel v-if="kind === 'workGroups'" class="list-row-title break-all" :name="row.name"
+              :department="row.departmentName || departments.find(item => item.id === row.departmentId)?.name" />
+            <span v-else class="list-row-title break-all">{{ row.name }}</span>
+
             <span v-if="row.description" class="muted break-all">{{ row.description }}</span>
           </div>
           <div class="card-actions">
@@ -58,7 +60,7 @@
         <p v-if="identityPreview.mode === 'merge'">{{ relations.mergeHelp(pendingPayload.name) }}</p>
         <div class="stack-tight"><span class="field-label">{{ identityPreview.mode === 'merge' ? relations.mergedNatures : relations.applicableNatures }}</span><span>{{ natureNames(identityPreview.natureIds) }}</span></div>
         <div v-if="identityPreview.addedNatureIds?.length" class="stack-tight"><span class="field-label">{{ relations.addedNatures }}</span><span>{{ natureNames(identityPreview.addedNatureIds) }}</span><p class="notice-line">{{ relations.addedNatureHelp }}</p></div>
-        <section v-if="identityPreview.descriptionConflict" class="stack"><strong>{{ relations.descriptionConflictTitle }}</strong><button type="button" class="selection-option-card stack-tight" :class="{'is-selected': descriptionChoice === 'existing'}" :disabled="busy" @click="descriptionChoice='existing'"><strong>{{ relations.keepExisting }}</strong><span class="break-all">{{ identityPreview.existingDescription || relations.emptyDescription }}</span></button><button type="button" class="selection-option-card stack-tight" :class="{'is-selected': descriptionChoice === 'incoming'}" :disabled="busy" @click="descriptionChoice='incoming'"><strong>{{ relations.useIncoming }}</strong><span class="break-all">{{ identityPreview.incomingDescription || relations.emptyDescription }}</span></button></section>
+        <section v-if="identityPreview.descriptionConflict" class="stack"><strong>{{ relations.descriptionConflictTitle }}</strong><button type="button" class="selection-option-card stack-tight" :class="{'selection-option-card-selected': descriptionChoice === 'existing'}" :aria-pressed="descriptionChoice === 'existing'" :disabled="busy" @click="descriptionChoice='existing'"><strong>{{ relations.keepExisting }}</strong><span class="break-all">{{ identityPreview.existingDescription || relations.emptyDescription }}</span></button><button type="button" class="selection-option-card stack-tight" :class="{'selection-option-card-selected': descriptionChoice === 'incoming'}" :aria-pressed="descriptionChoice === 'incoming'" :disabled="busy" @click="descriptionChoice='incoming'"><strong>{{ relations.useIncoming }}</strong><span class="break-all">{{ identityPreview.incomingDescription || relations.emptyDescription }}</span></button></section>
         <section v-if="identityPreview.usages?.length" class="stack-tight"><strong>{{ relations.affectedTitle }}</strong><section v-for="(item,index) in identityPreview.usages" :key="index" class="glass-panel stack-tight"><div class="panel-head"><span>{{ usageLabel(item.kind) }}</span><span>{{ item.count }}</span></div><div v-for="detail in item.details || []" :key="detail.id" class="stack-tight break-all"><span v-if="detail.natureName" class="muted">{{ detail.natureName }}</span><span v-if="detail.assignmentLabel">{{ detail.assignmentLabel }}</span><span v-if="detail.title">{{ detail.title }}</span></div><p v-if="item.hiddenCount > 0" class="muted">{{ relations.hiddenDetailCount(item.hiddenCount) }}</p></section></section>
         <p v-if="forceStage" class="notice-line">{{ relations.forceHelp(natureNames(identityPreview.removedNatureIds), pendingPayload.name) }}</p>
         <p v-if="actionNotice" class="notice-line" role="alert">{{ actionNotice }}</p>
@@ -80,6 +82,7 @@
 </template>
 
 <script setup>
+import WorkGroupLabel from './WorkGroupLabel.vue';
 import { useAdminCapability, useAdminAuthorizationAccess } from '@/runtime/adminCapabilities.js';
 const authorizationAccess = useAdminAuthorizationAccess();
 const resource = () => ({ departments: 'hr.departments', workGroups: 'hr.workGroups', identities: 'hr.identities' })[props.kind];
@@ -271,8 +274,8 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 
 <style scoped>
 .dictionary-row { flex-direction: column; align-items: stretch; }
-.selection-option-card { text-align: left; padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-control-radius); background: var(--ui-card-bg); min-height: var(--ui-control-height); }
-.selection-option-card.is-selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
+.selection-option-card { min-height: var(--ui-control-height); }
+
 .button-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
 form { scroll-margin-top: var(--ui-navbar-height); }
 </style>

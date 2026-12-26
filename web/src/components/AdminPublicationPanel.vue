@@ -39,18 +39,21 @@
     <form v-if="form" ref="editor" class="card stack" @submit.prevent="saveRule">
       <strong>{{ kinds.find(kind=>kind.key===form.kind).label }}</strong>
       <ScoringGuidance v-if="form.legacyNatureScope">{{ natureCopy.legacyScopeHelp }}</ScoringGuidance>
-      <div class="field"><span class="field-label">{{ form.kind === 'view' ? natureCopy.resultViewerNatures : natureCopy.meritDesignatorNatures }}</span><div class="chip-group"><button v-for="item in natures" :key="item.id" type="button" class="chip" :class="{'is-active':form.natureIds.includes(item.id)}" :aria-pressed="form.natureIds.includes(item.id)" :disabled="busy" @click="toggleNature(form,item.id,false)">{{ item.name }}</button></div></div>
+      <div class="field"><span class="field-label">{{ form.kind === 'view' ? natureCopy.resultViewerNatures : natureCopy.meritDesignatorNatures }}</span><div class="row row-wrap"><button v-for="item in natures" :key="item.id" type="button" class="btn-quiet compact-choice" :class="{'is-active':form.natureIds.includes(item.id)}" :aria-pressed="form.natureIds.includes(item.id)" :disabled="busy" @click="toggleNature(form,item.id,false)">{{ item.name }}</button></div></div>
       <label class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultViewerDepartments : ui.meritDesignatorDepartments }}</span><select v-model="form.granteeDepartmentId" required class="field-input" :disabled="busy"><option value="">—</option><option v-for="item in departments" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
       <label class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultViewerIdentity : ui.meritDesignatorIdentity }}</span><select v-model="form.granteeIdentityId" required class="field-input" :disabled="busy || !form.natureIds.length"><option value="">{{ natureCopy.selectIdentity }}</option><option v-for="item in applicableIdentities(form.natureIds)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
       <ScoringGuidance v-if="!objectMode && form.kind === 'merit'">{{ ui.meritScopeHelp }}</ScoringGuidance>
       <article v-for="(clause,index) in form.clauses" :key="index" class="list-row stack">
         <ScoringGuidance v-if="!objectMode && clause.legacyNatureScope">{{ natureCopy.legacyScopeHelp }}</ScoringGuidance>
-        <div v-if="!objectMode" class="field"><span class="field-label">{{ form.kind === 'view' ? natureCopy.resultTargetNatures : natureCopy.meritTargetNatures }}</span><div class="chip-group"><button v-for="item in natures" :key="item.id" type="button" class="chip" :class="{'is-active':clause.natureIds.includes(item.id)}" :aria-pressed="clause.natureIds.includes(item.id)" :disabled="busy" @click="toggleNature(clause,item.id,true)">{{ item.name }}</button></div></div>
+        <div v-if="!objectMode" class="field"><span class="field-label">{{ form.kind === 'view' ? natureCopy.resultTargetNatures : natureCopy.meritTargetNatures }}</span><div class="row row-wrap"><button v-for="item in natures" :key="item.id" type="button" class="btn-quiet compact-choice" :class="{'is-active':clause.natureIds.includes(item.id)}" :aria-pressed="clause.natureIds.includes(item.id)" :disabled="busy" @click="toggleNature(clause,item.id,true)">{{ item.name }}</button></div></div>
         <label class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultViewScopeTitle : ui.meritTargetScopeTitle }}</span><select v-model="clause.scopeType" class="field-input" :disabled="busy"><option v-for="scope in clauseScopes(form.kind, clause.scopeType)" :key="scope.value" :value="scope.value">{{ scope.label }}</option></select></label>
         <ScoringGuidance v-if="!objectMode && form.kind === 'view'">{{ ui.resultScopeReferenceHelp }}</ScoringGuidance>
         <ScoringGuidance v-if="form.kind === 'view' && sameWorkGroupScopes.includes(clause.scopeType)">{{ ui.sameWorkGroupScopeHelp }}</ScoringGuidance>
         <label v-if="!objectMode && (form.kind==='merit'||identityScopes.includes(clause.scopeType))" class="field"><span class="field-label">{{ form.kind === 'view' ? ui.resultTargetIdentity : ui.meritTargetIdentity }}</span><select v-model="clause.targetIdentityId" required class="field-input" :disabled="busy || !clause.natureIds.length"><option value="">{{ natureCopy.selectIdentity }}</option><option v-for="item in applicableIdentities(clause.natureIds)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-        <div v-if="objectMode && clause.scopeType === 'object_groups'" class="field"><span class="field-label">{{ extension.chooseObjectGroups }}</span><div class="chip-group"><button v-for="name in objectGroups" :key="name" type="button" class="chip" :class="{'is-active':clause.groupNames.includes(name)}" :aria-pressed="clause.groupNames.includes(name)" :disabled="busy" @click="toggleGroup(clause,name)">{{ name }}</button></div></div>
+        <div v-if="objectMode && clause.scopeType === 'object_groups'" class="stack-tight">
+          <span class="muted">{{ controls.selectedItems(clause.groupNames.length) }}</span>
+          <button type="button" class="btn btn-secondary" :disabled="busy" @click="objectPicker={groups:true,clause}">{{ extension.chooseObjectGroups }}</button>
+        </div>
         <div v-if="objectMode && clause.scopeType === 'specific_objects'" class="field"><span class="field-label">{{ extension.specifiedObjects }}</span><div class="row row-wrap"><span v-for="item in targetRows(clause)" :key="item.id" class="chip chip-blue">{{ item.name }}</span></div><button type="button" class="btn btn-secondary" :disabled="busy" @click="selectClauseObjects(clause)">{{ extension.chooseObjects }}</button></div>
         <template v-if="form.kind==='view'"><label class="field"><span class="field-label">{{ ui.copy_41f0769610 }}</span><select v-model="clause.displayMode" class="field-input" :disabled="busy"><option value="score">{{ ui.copy_8a8b68c027 }}</option><option value="grade">{{ ui.copy_23eefbcaad }}</option></select></label><template v-if="clause.displayMode==='grade'"><article v-for="(band,bandIndex) in clause.gradeBands" :key="bandIndex" class="stack-tight"><label class="field"><span class="field-label">{{ ui.copy_23eefbcaad }}</span><input v-model="band.gradeName" required class="field-input" :disabled="busy" /></label><label v-for="key in ['minScore','maxScore']" :key="key" class="field"><span class="field-label">{{ key==='minScore'?ui.copy_c536f98c27:ui.copy_c7710f6c1e }}</span><input v-model.number="band[key]" required type="number" step="any" class="field-input" :disabled="busy" /></label><button type="button" class="btn-quiet btn-quiet-danger" :disabled="busy" @click="clause.gradeBands.splice(bandIndex,1)">{{ ui.copy_acc985cabc }}</button></article><button type="button" class="btn-quiet" :disabled="busy" @click="clause.gradeBands.push({gradeName:'',minScore:0,maxScore:100})">{{ ui.copy_5c1dc295d8 }}</button></template></template>
         <template v-else><label class="field"><span class="field-label">{{ ui.copy_f1dc48a65c }}</span><input v-model.number="clause.quotaLimit" type="number" min="0" step="1" required class="field-input" :disabled="busy" /></label><label class="row"><input v-model="clause.requireExactQuota" type="checkbox" :disabled="busy" />{{ objectMode ? extension.exactObjectQuota.replace('{count}', clause.quotaLimit) : ui.copy_063079dbec }}</label></template>
@@ -58,7 +61,10 @@
       </article>
       <div class="card-actions"><button type="button" class="btn btn-secondary" :disabled="busy" @click="form.clauses.push(newClause(form.kind))">{{ form.kind==='view'?ui.copy_7ab8854c73:ui.copy_7844b14771 }}</button><button type="submit" class="btn btn-primary" :disabled="busy || !form.clauses.length">{{ form.kind === 'view' ? ui.saveResultViewRule : ui.saveMeritDesignationRule }}</button><button type="button" class="btn btn-secondary" :disabled="busy" @click="form=null">{{ copy.common.cancel }}</button></div>
     </form>
-    <ScoringObjectPicker v-if="objectPicker" :title="objectPicker.clause ? extension.chooseObjects : extension.objectAwardList" :options="objectPicker.options" :value="objectPicker.selected" :busy="busy" @cancel="objectPicker=null" @confirm="confirmObjects" />
+    <DictionaryPicker v-if="objectPicker?.groups" :title="extension.chooseObjectGroups" :options="objectGroups"
+      :value="objectPicker.clause.groupNames" :busy="busy" @cancel="objectPicker=null"
+      @confirm="objectPicker.clause.groupNames=$event;objectPicker=null" />
+    <ScoringObjectPicker v-else-if="objectPicker" :title="objectPicker.clause ? extension.chooseObjects : extension.objectAwardList" :options="objectPicker.options" :value="objectPicker.selected" :busy="busy" @cancel="objectPicker=null" @confirm="confirmObjects" />
     <PersonnelPicker v-if="picker" mode="assignment" :title="ui.copy_74b0241999" :options="picker.options" :value="picker.selected" @cancel="picker=null" @confirm="saveDesignations" />
   </div>
 </template>
@@ -67,6 +73,8 @@ import ScoringGuidance from './ScoringGuidance.vue';
 import { computed, ref, reactive, nextTick, watch, onBeforeUnmount } from 'vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
+import DictionaryPicker from './DictionaryPicker.vue';
+import controls from '@/locales/zh-CN/shared/controlLayout.js';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
@@ -98,11 +106,11 @@ const canExport = computed(() => exportCapability.value && (!enforced.value
 const activities=ref([]),activityId=ref(''),publication=ref(null),published=ref(false),loading=ref(false),busy=ref(false),notice=ref(''),departments=ref([]),identities=ref([]),summary=ref([]),designations=ref([]),candidates=ref([]),form=ref(null),editor=ref(null),picker=ref(null);
 const objects = ref([]), objectPicker = ref(null), publicationTargetKind = ref('person');
 const objectMode = computed(() => publicationTargetKind.value === 'object' || selectedActivity.value?.targetKind === 'object');
-const objectGroups = computed(() => [...new Set(objects.value.map(item => item.groupName).filter(Boolean))]);
+const objectGroups = computed(() => [...new Set(objects.value.map(item => item.groupName).filter(Boolean))].map(id => ({id, name: id})));
 const objectScopes = [{value:'all_objects',label:extension.allObjects},{value:'object_groups',label:extension.objectGroups},{value:'specific_objects',label:extension.specifiedObjects}];
 const sourceLabel = type => extension.sourceTypes[type] || extension.customObjects;
 function targetRows(clause) { return objects.value.filter(item => clause.scopeType === 'all_objects' || clause.scopeType === 'object_groups' && (clause.groupNames || []).includes(item.groupName) || clause.scopeType === 'specific_objects' && (clause.objectIds || []).includes(item.id)); }
-function toggleGroup(clause, name) { clause.groupNames = (clause.groupNames || []).includes(name) ? clause.groupNames.filter(item => item !== name) : [...(clause.groupNames || []), name]; }
+
 function selectClauseObjects(clause) { objectPicker.value = { clause, options: objects.value, selected: (clause.objectIds || []).slice() }; }
 async function confirmObjects(ids) { const current=objectPicker.value;if(!current)return;if(current.clause){current.clause.objectIds=ids.slice();objectPicker.value=null;return;}await write('saveMeritListDesignations',{clauseId:current.clauseId,publicationId:publication.value.id,designationObjectIds:ids.slice()},canUpdate.value); }
 async function selectActivity(id) {
@@ -137,7 +145,8 @@ async function toggleNature(target,id,clause){
 }
 async function confirmNatureScopes(value){
   const entries=objectMode.value?[value]:[value,...value.clauses];
-  if(objectMode.value&&value.clauses.some(clause=>clause.scopeType==='specific_objects'&&!(clause.objectIds||[]).length||clause.scopeType==='object_groups'&&!(clause.groupNames||[]).length)){notice.value=extension.errors.invalidObjectScope;return false;}
+  if(objectMode.value&&value.clauses.some(clause=>clause.scopeType==='object_groups'&&!(clause.groupNames||[]).length)){notice.value=extension.objectGroupsRequired;return false;}
+  if(objectMode.value&&value.clauses.some(clause=>clause.scopeType==='specific_objects'&&!(clause.objectIds||[]).length)){notice.value=extension.errors.invalidObjectScope;return false;}
   if(entries.some(item=>!item.natureIds?.length)){notice.value=natureCopy.selectNatureRequired;return false;}
   const expected=scope();
   for(const item of entries.filter(row=>row.legacyNatureScope)){

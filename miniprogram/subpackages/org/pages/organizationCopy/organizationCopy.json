@@ -4,6 +4,7 @@
     "configuration-detail": "/subpackages/org/components/configuration-detail/configuration-detail",
     "configuration-tree": "/subpackages/org/components/configuration-tree/configuration-tree",
     "ui-icon": "/components/ui-icon/ui-icon",
+    "scoring-object-picker": "/subpackages/org/package-resources/components/scoring-object-picker/scoring-object-picker",
     "personnel-picker": "/subpackages/org/package-resources/components/personnel-picker/personnel-picker",
     "ui-navbar": "/components/ui-navbar/ui-navbar"
   }

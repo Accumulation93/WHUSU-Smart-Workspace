@@ -349,11 +349,6 @@
   transition:color 0.16s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.2s ease, transform 0.16s ease;
 }
 .duration-chip:active { transform:scale(0.94); }
-.duration-chip-active {
-  background:linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
-  color:#fff; border-color:transparent;
-  box-shadow:0 6rpx 16rpx rgba(37,99,235,0.20);
-}
 
 /* ── Summary row ── */
 .time-summary {
@@ -1165,14 +1160,6 @@ page {
 .duration-chip {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(247, 250, 255, 0.82));
   border-color: rgba(226, 237, 247, 0.86);
-}
-
-/* 激活态必须放在通用白底规则之后，防止出现白底白字。 */
-.duration-chip.duration-chip-active {
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%) !important;
-  color: #ffffff !important;
-  border-color: rgba(37, 99, 235, 0.72) !important;
-  box-shadow: 0 6rpx 16rpx rgba(37, 99, 235, 0.18) !important;
 }
 
 .tt-time-header,

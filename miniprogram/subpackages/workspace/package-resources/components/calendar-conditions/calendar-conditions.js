@@ -17,6 +17,7 @@ rebuild:function(){
 const types=this.properties.audience?['people','scope']:['self','people','scope'];
 const people=directory.peopleOptions(this.properties.metadata.people);
 const value=this.properties.value,metadata=this.properties.metadata;
+const departments=new Map((metadata.departments||[]).map(item=>[item.id,item.name]));
 const peopleIds=new Set((metadata.people||[]).map(person=>person.personId));
 if(!this._initialized&&value.length){this._initialized=true;const empty=value.findIndex(clause=>clause.type==='people'&&!(clause.personIds||[]).length||clause.type==='scope'&&Array.isArray(clause.natureIds)&&!clause.natureIds.length&&!clause.sameNature);if(empty>=0)this.setData({activeIndex:empty});}
 const rows=this.properties.value.map((clause,index)=>({index,type:clause.type,typeIndex:types.indexOf(clause.type),
@@ -28,7 +29,7 @@ selectedText:copy.participantPeopleCount.replace('{count}',String((clause.person
 count:(clause.personIds||[]).length,dimensions:dimensions.map(dimension=>({key:dimension.key,same:dimension.same,label:copy[dimension.label],sameLabel:copy[dimension.same],
 summary:clause[dimension.same]?copy[dimension.same]:!(clause[dimension.key]||[]).length?copy.unlimited:(clause[dimension.key]||[]).map(id=>{const option=(metadata[dimension.options]||[]).find(item=>item.id===id);return option?option.name:copy.staleReferences;}).join('、'),
 checked:Boolean(clause[dimension.same]),expanded:Boolean(this._expanded&&this._expanded[index+dimension.key]),
-count:(clause[dimension.key]||[]).length,options:(this.properties.metadata[dimension.options]||[]).filter(option=>dimension.key!=='identityCategoryIds'||clause.sameNature||(option.natureIds||[]).some(id=>(clause.natureIds||[]).includes(id))).map(option=>({id:option.id,name:option.name+(option.departmentId?' · '+((this.properties.metadata.departments||[]).find(item=>item.id===option.departmentId)||{}).name:''),
+count:(clause[dimension.key]||[]).length,options:(this.properties.metadata[dimension.options]||[]).filter(option=>dimension.key!=='identityCategoryIds'||clause.sameNature||(option.natureIds||[]).some(id=>(clause.natureIds||[]).includes(id))).map(option=>({id:option.id,name:option.name,departmentName:departments.get(option.departmentId)||'',
 selected:(clause[dimension.key]||[]).includes(option.id)}))}))}));
 this._types=types;this.setData({rows,people,types:types.map(type=>copy[type==='people'?'choosePeople':type==='scope'?'chooseScope':'self'])},()=>{
 if(this._scrollPending==null)return;

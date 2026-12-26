@@ -663,22 +663,6 @@
       },
       {
         "type": "file",
-        "value": "subpackages/scoring/pages/admin/components/adminCandidateList/adminCandidateList.js"
-      },
-      {
-        "type": "file",
-        "value": "subpackages/scoring/pages/admin/components/adminCandidateList/adminCandidateList.json"
-      },
-      {
-        "type": "file",
-        "value": "subpackages/scoring/pages/admin/components/adminCandidateList/adminCandidateList.wxml"
-      },
-      {
-        "type": "file",
-        "value": "subpackages/scoring/pages/admin/components/adminCandidateList/adminCandidateList.wxss"
-      },
-      {
-        "type": "file",
         "value": "subpackages/scoring/pages/admin/components/dictionaryLoadFailure/dictionaryLoadFailure.js"
       },
       {
@@ -908,10 +892,6 @@
       {
         "type": "file",
         "value": "subpackages/scoring/pages/admin/modules/auditBehavior.js"
-      },
-      {
-        "type": "file",
-        "value": "subpackages/scoring/pages/admin/modules/auditPersonnelView.js"
       },
       {
         "type": "file",

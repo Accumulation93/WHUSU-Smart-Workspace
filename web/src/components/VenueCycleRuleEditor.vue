@@ -79,7 +79,7 @@ function addRange() {
 }
 </script>
 <style scoped>
-.selected { color: var(--ui-blue-800); border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
+.period-choice.selected { color: var(--ui-blue-800); border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
 .period-choice { width: 100%; text-align: left; font: inherit; cursor: pointer; }
 .year-range > .field-input { flex: 1; width: 0; min-width: 0; }
 .cycle-datetime { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); }

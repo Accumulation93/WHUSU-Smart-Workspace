@@ -190,7 +190,7 @@
 
       <view class="list-card">
         <view class="list-title">{{localeCopy.copy_c0ad13da27}}</view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}" class="scoring-catalog-scroll" scroll-y>
           <view class="card-loading-overlay" wx:if="{{loadingMap.templates}}">
             <app-loading compact="{{true}}" />
           </view>
@@ -208,7 +208,7 @@
             </view>
           </view>
           </block>
-        </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
+        </scroll-view>
       </view>
     </view>
 
@@ -263,7 +263,7 @@
         </view>
           </view>
         </scroll-view>
-        <view class="modal-footer csv-mapping-footer ui-dialog-footer">
+        <view class="button-row ui-action-pair ui-dialog-footer">
           <button class="secondary-btn ui-motion-button" catchtap="cancelTemplateCsvImport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           <button class="primary-btn ui-motion-button" catchtap="confirmTemplateCsvImport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b35531a5fd}}</button>
         </view>
@@ -280,24 +280,27 @@
         <view class="field"><view class="field-label">{{scoringExtension.scorerScope}}</view><picker range="{{ruleScorerSelectionOptions}}" value="{{ruleForm.scorerSelection === 'assignments' ? 1 : 0}}" bindchange="onRuleScorerSelection"><view class="picker-value">{{ruleForm.scorerSelection === 'assignments' ? scoringExtension.participantScope.assignments : scoringExtension.participantScope.conditions}}</view></picker></view>
         <view wx:if="{{ruleForm.scorerSelection === 'assignments'}}" class="field">
           <view class="rule-tag-row"><text class="rule-tag tag-scope">{{ruleScorerCount}}</text></view>
-          <readonly-person-table wx:if="{{ruleScorerPeople.length}}" people="{{ruleScorerPeople}}" />
+          <scroll-view wx:if="{{ruleScorerPeople.length}}" class="rule-bounded-scroll rule-selection-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}">
+            <readonly-person-table people="{{ruleScorerPeople}}" />
+          </scroll-view>
           <button class="secondary-btn ui-motion-button" data-side="scorer" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseScorers}}</button>
         </view>
         <view wx:else class="rule-criteria">
           <view class="rule-criterion" wx:for="{{ruleScorerRows}}" wx:key="key" wx:for-item="dimension">
-            <view class="rule-criterion-line">
+            <view class="rule-criterion-line {{dimension.mode === 1 ? 'rule-criterion-line--specified' : ''}}">
               <view class="field-label">{{dimension.label}}</view>
               <picker range="{{dimension.modes}}" value="{{dimension.mode}}" data-key="{{dimension.key}}" data-side="scorer" bindchange="updateRuleCriterion">
                 <view class="picker-value">{{dimension.modes[dimension.mode]}}</view>
               </picker>
-            </view>
-            <view wx:if="{{dimension.mode === 1}}" class="selection-options-grid scoring-template-modes">
-              <view wx:for="{{dimension.options}}" wx:key="id" class="selection-option-card {{item.checked ? 'selection-option-card-selected' : ''}} ui-motion-card" aria-role="checkbox" aria-checked="{{item.checked}}" data-key="{{dimension.key}}" data-side="scorer" data-id="{{item.id}}" catchtap="updateRuleCriterion" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}</view>
-              <view wx:if="{{!dimension.options.length}}" class="rule-empty">{{scoringExtension.participantScope.empty}}</view>
+              <view wx:if="{{dimension.mode === 1}}" class="rule-criterion-summary ui-motion-card" aria-role="button" aria-label="{{dimension.label}} {{dimension.summary}}" data-key="{{dimension.key}}" data-side="scorer" catchtap="openRuleCriterion" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                <text>{{dimension.summary}}</text>
+                <text class="ui-role-tag ui-role-tag-department" wx:if="{{dimension.departmentName}}">{{dimension.departmentName}}</text>
+                <ui-icon name="chevron-right" tone="muted" sizeRole="context-trailing" />
+              </view>
             </view>
           </view>
         </view>
-        <view class="button-row scoring-category-action-grid">
+        <view class="button-row ui-action-pair scoring-category-action-grid">
           <button wx:if="{{!authorizationEnforced || (ruleForm.id ? actionCapabilities['scoring.rules.update'] : actionCapabilities['scoring.rules.create'])}}" class="primary-btn ui-motion-button" disabled="{{loadingMap.saveRule}}" bindtap="saveRuleCategory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveRule}}" />{{localeCopy.saveScorerCategory}}</button>
           <button wx:if="{{!authorizationEnforced || actionCapabilities['scoring.rules.create']}}" class="secondary-btn ui-motion-button" bindtap="startCreateRuleCategory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.createScorerCategory}}</button>
           <button wx:if="{{!authorizationEnforced || actionCapabilities['scoring.rules.update']}}" class="secondary-btn ui-motion-button" disabled="{{loadingMap.batchSaveRules}}" bindtap="applyClausesToSelectedRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.applyToSelectedScorerCategories}}</button>
@@ -329,6 +332,8 @@
           <button class="secondary-btn mini-action-btn ui-motion-button" bindtap="openNewRuleClauseEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{currentActivityTargetKind === 'object' ? scoringExtension.addObjectScopeRule : localeCopy.copy_80708ed559}}</button>
         </view>
         <view class="rule-empty" wx:if="{{!ruleForm.clauses.length}}">{{localeCopy.copy_1f4cbedfa9}}</view>
+        <scroll-view wx:else class="rule-bounded-scroll rule-scope-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}">
+          <view class="rule-scroll-content">
         <view class="rule-clause-card" wx:for="{{ruleForm.clauses}}" wx:key="index">
           <view class="rule-clause-main">
             <view class="rule-clause-title">{{currentActivityTargetKind === 'object' ? item.scopeLabel : ruleTargetSummaries[index]}}</view>
@@ -353,6 +358,8 @@
             <text class="pill-close ui-motion-chip" data-index="{{index}}" bindtap="removeRuleClause" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
           </view>
         </view>
+          </view>
+        </scroll-view>
       </view>
 
       <view id="scoring-rule-clause-editor" class="rule-panel" wx:if="{{!objectiveEditing && ruleForm.isRuleClauseEditorVisible}}">
@@ -372,26 +379,39 @@
         <block wx:if="{{currentActivityTargetKind !== 'object'}}">
         <view wx:if="{{ruleForm.clauseScope === 'assignments'}}" class="field">
           <view class="rule-tag-row"><text class="rule-tag tag-scope">{{ruleTargetCount}}</text></view>
-          <readonly-person-table wx:if="{{ruleTargetPeople.length}}" people="{{ruleTargetPeople}}" />
+          <scroll-view wx:if="{{ruleTargetPeople.length}}" class="rule-bounded-scroll rule-selection-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}">
+            <readonly-person-table people="{{ruleTargetPeople}}" />
+          </scroll-view>
           <button class="secondary-btn ui-motion-button" data-side="target" bindtap="openRuleScorerPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.participantScope.chooseTargets}}</button>
         </view>
         <view wx:else class="rule-criteria">
           <view class="rule-criterion" wx:for="{{ruleTargetRows}}" wx:key="key" wx:for-item="dimension">
-            <view class="rule-criterion-line">
+            <view class="rule-criterion-line {{dimension.mode === 1 ? 'rule-criterion-line--specified' : ''}}">
               <view class="field-label">{{dimension.label}}</view>
               <picker range="{{dimension.modes}}" value="{{dimension.mode}}" data-key="{{dimension.key}}" data-side="target" bindchange="updateRuleCriterion">
                 <view class="picker-value">{{dimension.modes[dimension.mode]}}</view>
               </picker>
-            </view>
-            <view wx:if="{{dimension.mode === 1}}" class="selection-options-grid scoring-template-modes">
-              <view wx:for="{{dimension.options}}" wx:key="id" class="selection-option-card {{item.checked ? 'selection-option-card-selected' : ''}} ui-motion-card" aria-role="checkbox" aria-checked="{{item.checked}}" data-key="{{dimension.key}}" data-side="target" data-id="{{item.id}}" catchtap="updateRuleCriterion" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}</view>
-              <view wx:if="{{!dimension.options.length}}" class="rule-empty">{{scoringExtension.participantScope.empty}}</view>
+              <view wx:if="{{dimension.mode === 1}}" class="rule-criterion-summary ui-motion-card" aria-role="button" aria-label="{{dimension.label}} {{dimension.summary}}" data-key="{{dimension.key}}" data-side="target" catchtap="openRuleCriterion" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                <text>{{dimension.summary}}</text>
+                <text class="ui-role-tag ui-role-tag-department" wx:if="{{dimension.departmentName}}">{{dimension.departmentName}}</text>
+                <ui-icon name="chevron-right" tone="muted" sizeRole="context-trailing" />
+              </view>
             </view>
           </view>
         </view>
         </block>
-        <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'specific_objects'}}" class="field"><view class="rule-tag-row"><text wx:for="{{ruleObjectNames}}" wx:key="id" class="rule-tag tag-target">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" bindtap="openRuleObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
-        <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'object_groups'}}" class="selection-options-grid"><view wx:for="{{ruleGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}} ui-motion-card" data-name="{{item.name}}" aria-role="checkbox" aria-checked="{{item.selected}}" catchtap="toggleRuleObjectGroup" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</view></view>
+        <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'specific_objects'}}" class="field">
+          <scroll-view wx:if="{{ruleObjectNames.length}}" class="rule-bounded-scroll rule-selection-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}">
+            <view class="rule-tag-row"><text wx:for="{{ruleObjectNames}}" wx:key="id" class="rule-tag tag-target">{{item.name}}</text></view>
+          </scroll-view>
+          <button class="secondary-btn ui-motion-button" bindtap="openRuleObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button>
+        </view>
+        <view wx:if="{{currentActivityTargetKind === 'object' && ruleForm.clauseScope === 'object_groups'}}" class="field">
+          <view class="object-group-summary ui-motion-card" aria-role="button" aria-label="{{scoringExtension.objectGroup}} {{ruleGroupSummary}}" catchtap="openRuleObjectPicker" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+            <text>{{ruleGroupSummary || scoringExtension.chooseObjectGroups}}</text>
+            <ui-icon name="chevron-right" tone="muted" sizeRole="context-trailing" />
+          </view>
+        </view>
         <view class="rule-switch-row">
           <view class="field-label">{{localeCopy.copy_6a286f4221}}</view>
           <switch checked="{{ruleForm.clauseRequireAllComplete}}" color="#2563eb" bindchange="onClauseRequireAllCompleteChange" />
@@ -474,7 +494,7 @@
                       <input class="field-input" data-field="clauseTrimLowCount" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTrimLowCount}}" placeholder="{{localeCopy.numericZeroPlaceholder}}" type="number" adjust-position="{{false}}" cursor-spacing="24" />
                     </view>
                   </view>
-                  <view class="button-row compact-row">
+                  <view class="button-row ui-action-pair compact-row">
                     <button class="secondary-btn ui-motion-button" bindtap="saveClauseTemplateConfigInline" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_7e4100d002}}</button>
                     <button class="secondary-btn ui-motion-button" bindtap="cancelClauseTemplateConfigInline" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
                   </view>
@@ -516,14 +536,14 @@
                 <input class="field-input" data-field="clauseTrimLowCount" bindinput="onRuleFieldInput" value="{{ruleForm.clauseTrimLowCount}}" placeholder="{{localeCopy.numericZeroPlaceholder}}" type="number" adjust-position="{{false}}" cursor-spacing="24" />
               </view>
             </view>
-            <view class="button-row compact-row">
+            <view class="button-row ui-action-pair compact-row">
               <button class="secondary-btn ui-motion-button" bindtap="saveClauseTemplateConfigInline" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_7e4100d002}}</button>
               <button class="secondary-btn ui-motion-button" bindtap="cancelClauseTemplateConfigInline" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
             </view>
           </view>
         </view>
 
-        <view class="button-row compact-row">
+        <view class="button-row ui-action-pair compact-row">
           <button class="secondary-btn ui-motion-button" bindtap="addRuleClause" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{currentActivityTargetKind === 'object' ? (ruleForm.clauseEditingIndex >= 0 ? scoringExtension.saveObjectScope : scoringExtension.addObjectScope) : (ruleForm.clauseEditingIndex >= 0 ? localeCopy.copy_374780cd3d : localeCopy.copy_8d32562588)}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="cancelRuleClauseEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{currentActivityTargetKind === 'object' ? ruleCommon.actions.cancel : localeCopy.copy_6dd2900f2a}}</button>
         </view>
@@ -544,7 +564,8 @@
           <button class="secondary-btn ui-motion-button" bindtap="reverseSelectVisibleRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.reverseFilteredRules}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="resetRuleFilters" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_cec32bdb96}}</button>
         </view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}" class="rule-bounded-scroll rule-category-scroll" scroll-y>
+          <view class="rule-scroll-content">
           <view class="card-loading-overlay" wx:if="{{loadingMap.rules}}">
             <app-loading compact="{{true}}" />
           </view>
@@ -591,7 +612,8 @@
             </view>
           </view>
           <view class="empty-inline" wx:if="{{!loadingMap.rules && rulesLoadedFor === currentActivityId && objectiveReady && !ruleList.length && !objectiveCategories.length}}">{{localeCopy.copy_9511306804}}</view>
-        </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
+          </view>
+        </scroll-view>
       </view>
     </view>
 
@@ -690,7 +712,11 @@
                   <view class="member-name" wx:if="{{resultTargetKind === 'object'}}">{{item.name}}</view>
                   <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
                   <view class="member-detail" wx:if="{{resultTargetKind === 'object'}}"><text wx:if="{{item.groupName}}">{{item.groupName}}</text><text wx:if="{{item.groupName && item.sourceTypeLabel}}"> · </text><text>{{item.sourceTypeLabel}}</text></view>
-                  <view class="member-detail" wx:else>{{item.identity}}<text wx:if="{{item.department}}"> · {{item.department}}</text><text wx:if="{{item.workGroup}}"> · {{item.workGroup}}</text></view>
+                  <view class="member-detail ui-role-tags" wx:else>
+                    <text wx:if="{{item.department}}" class="ui-role-tag ui-role-tag-department">{{item.department}}</text>
+                    <text wx:if="{{item.workGroup}}" class="ui-role-tag ui-role-tag-workGroup">{{item.workGroup}}</text>
+                    <text wx:if="{{item.identity}}" class="ui-role-tag ui-role-tag-identity">{{item.identity}}</text>
+                  </view>
                   <!-- Progress bar inline -->
                   <view class="progress-row">
                     <view class="progress-track">
@@ -869,7 +895,7 @@
           <view class="field-label">{{localeCopy.copy_80fba348b7}}</view>
           <input class="field-input" data-field="studentId" bindinput="onHrFieldInput" value="{{hrForm.studentId}}" placeholder="{{localeCopy.copy_f4094dd21d}}" adjust-position="{{false}}" cursor-spacing="24" />
         </view>
-        <view class="button-row compact-row">
+        <view class="button-row ui-action-pair compact-row">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveHr}}" bindtap="saveHr" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveHr}}" />{{localeCopy.copy_6ee4bd4f78}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="resetHrForm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_a7f220a4a7}}</button>
         </view>
@@ -1116,9 +1142,9 @@
         <view class="hr-profile-export-content ui-dialog-scroll-content">
         <view class="hr-profile-export-toolbar">
           <text class="hr-profile-export-count">{{localeCopy.copy_801a88e4a1}} {{hrProfileExportSelectedCount}} {{localeCopy.copy_4a8754e628}}</text>
-          <view class="hr-profile-export-quick-actions">
-            <button class="primary-btn hr-profile-export-action ui-motion-button" catchtap="selectAllHrProfileExportColumns" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_00c8a8f256}}</button>
-            <button class="secondary-btn hr-profile-export-action ui-motion-button" catchtap="clearHrProfileExportColumns" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6888d59833}}</button>
+          <view class="button-row ui-action-pair hr-profile-export-quick-actions">
+            <button class="primary-btn ui-motion-button" catchtap="selectAllHrProfileExportColumns" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_00c8a8f256}}</button>
+            <button class="secondary-btn ui-motion-button" catchtap="clearHrProfileExportColumns" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6888d59833}}</button>
           </view>
         </view>
           <checkbox-group bindchange="onHrProfileExportColumnChange">
@@ -1142,7 +1168,7 @@
         </view>
         </view>
         </scroll-view>
-        <view class="button-row hr-profile-export-footer ui-dialog-footer">
+        <view class="button-row ui-action-pair hr-profile-export-footer ui-dialog-footer">
           <button class="secondary-btn ui-motion-button" catchtap="closeHrProfileExport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           <button class="primary-btn ui-motion-button"  disabled="{{!hrProfileExportSelectedCount}}" catchtap="confirmHrProfileExport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.exportHrProfiles}}" />{{localeCopy.copy_8bad1e0cda}}</button>
         </view>
@@ -1200,7 +1226,7 @@
           <view class="scroll-tail-space"></view>
           </view>
         </scroll-view>
-        <view class="button-row hr-template-switch-footer ui-dialog-footer">
+        <view class="button-row ui-action-pair hr-template-switch-footer ui-dialog-footer">
           <button class="secondary-btn ui-motion-button" bindtap="closeHrProfileTemplateSwitch" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.previewHrTemplateSwitch || loadingMap.applyHrTemplateSwitch}}" bindtap="previewHrProfileTemplateSwitch" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.previewHrTemplateSwitch || loadingMap.applyHrTemplateSwitch}}" />{{localeCopy.copy_4a0e80e55b}}</button>
         </view>
@@ -1235,7 +1261,7 @@
           <view class="scroll-tail-space"></view>
           </view>
         </scroll-view>
-        <view class="button-row hr-template-switch-block-footer ui-dialog-footer">
+        <view class="button-row ui-action-pair hr-template-switch-block-footer ui-dialog-footer">
           <button class="secondary-btn ui-motion-button" bindtap="closeHrTemplateSwitchBlock" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.hrTemplateSwitchIncompatibleBackToEdit}}</button>
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.applyHrTemplateSwitch}}" bindtap="applyHrTemplateSwitchIgnoringInvalid" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.applyHrTemplateSwitch}}" />{{localeCopy.hrTemplateSwitchIncompatibleApplyAnyway}}</button>
         </view>
@@ -1348,7 +1374,7 @@
               <view id="member-credential" class="hr-account-security-form" wx:if="{{showDetailPassphraseForm}}">
                 <input data-kb="member" data-kb-group="member-credential" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" id="member-passphrase" class="field-input" password="{{true}}" maxlength="-1" disabled="{{!!authActionLoadingKey || savingDetailHr}}" value="{{detailHrPassphraseInput}}" bindinput="onDetailPassphraseInput" placeholder="{{localeCopy.copy_10c21cf3bc}}" adjust-position="{{false}}" cursor-spacing="24" />
                 <view class="field-hint" wx:if="{{detailPassphraseError}}">{{detailPassphraseError}}</view>
-                <view class="button-row hr-account-security-form-actions">
+                <view class="button-row ui-action-pair hr-account-security-form-actions">
                   <button class="primary-btn ui-motion-button" disabled="{{!!authActionLoadingKey || savingDetailHr}}" catchtap="saveDetailMemberPassphrase" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-passphrase-save'}}" />{{localeCopy.savePassphrase}}</button>
                   <button class="secondary-btn ui-motion-button" catchtap="toggleDetailPassphraseForm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_06dbb49961}}</button>
                 </view>
@@ -1499,7 +1525,7 @@
                 </picker>
               </view>
               </view>
-              <view class="button-row compact-row">
+              <view class="button-row ui-action-pair compact-row">
                 <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveMembershipAssignment}}" catchtap="saveMembershipAssignment" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveMembershipAssignment}}" />{{localeCopy.copy_1b38edadcc}}</button>
                 <button class="secondary-btn ui-motion-button" catchtap="cancelMembershipAssignmentEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
               </view>
@@ -1666,7 +1692,7 @@
             </view>
             </view>
           </scroll-view>
-          <view class="button-row ui-dialog-footer">
+          <view class="button-row ui-action-pair ui-dialog-footer">
             <button class="secondary-btn ui-motion-button" catchtap="closeProfileRejectDialog" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_06dbb49961}}</button>
             <button class="danger-btn ui-motion-button" disabled="{{loadingMap.reviewHrProfile}}" catchtap="confirmProfileRejection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{loadingMap.reviewHrProfile}}" />{{localeCopy.hrSubmitRejection}}</button>
           </view>
@@ -1740,7 +1766,7 @@
             </checkbox-group>
             </view>
           </scroll-view>
-          <view class="button-row ui-dialog-footer">
+          <view class="button-row ui-action-pair ui-dialog-footer">
             <button class="secondary-btn ui-motion-button" catchtap="closePersonCorrection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_06dbb49961}}</button>
             <button class="{{personCorrectionPreview.mergeRequired ? 'danger-btn' : 'primary-btn'}} ui-motion-button"  disabled="{{!personCorrectionConfirmed}}" catchtap="confirmPersonCorrection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{savingDetailHr}}" />{{personCorrectionPreview.mergeRequired ? localeCopy.hrCorrectionMerge : localeCopy.hrCorrectionApply}}</button>
           </view>
@@ -1799,7 +1825,7 @@
         </view>
           </view>
         </scroll-view>
-        <view class="modal-footer csv-mapping-footer ui-dialog-footer">
+        <view class="button-row ui-action-pair ui-dialog-footer">
           <button class="secondary-btn ui-motion-button" catchtap="closeCsvMappingDialog" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           <button class="primary-btn ui-motion-button" disabled="{{csvImportLoading}}" catchtap="confirmCsvMapping" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{csvImportLoading}}" />{{localeCopy.copy_72a40b3f52}}</button>
         </view>
@@ -1893,7 +1919,7 @@
           <view class="scroll-tail-space"></view>
           </view>
         </scroll-view>
-        <view class="modal-footer csv-mapping-footer ui-dialog-footer">
+        <view class="button-row ui-action-pair ui-dialog-footer">
           <button class="secondary-btn ui-motion-button" catchtap="cancelHrImportPreview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_034ae84999}}</button>
           <button class="primary-btn ui-motion-button" disabled="{{!hrImportPreview.canImport}}"  catchtap="confirmHrTableImport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{csvImportLoading}}" />{{localeCopy.copy_b35531a5fd}}</button>
         </view>
@@ -1959,25 +1985,11 @@
           <view class="field-value" wx:else>{{adminForm.adminLevel === 'super_admin' ? localeCopy.copy_ccd219e5f1 : localeCopy.copy_fd31650797}}</view>
         </view>
 
-        <view class="field" wx:if="{{!authorizationEnforced}}">
-          <view class="field-label">{{localeCopy.copy_e7c1936709}}</view>
-          <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input class="ui-list-filter-input" bindinput="onAdminCandidateKeyword" bindconfirm="onAdminCandidateConfirm" confirm-type="search" value="{{adminCandidateKeyword}}" placeholder="{{localeCopy.copy_634a8d035c}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
-        </view>
-
-        <admin-candidate-list
-          wx:if="{{!authorizationEnforced}}"
-          candidates="{{adminCandidateList}}"
-          title="{{localeCopy.copy_809f3d3dd3}}"
-          no-position-text="{{localeCopy.adminCandidateNoPosition}}"
-          position-prefix="{{localeCopy.adminCandidatePositionPrefix}}"
-          action-text="{{localeCopy.copy_56eeb3e076}}"
-          bindselect="pickAdminCandidate"
-        />
-        <view wx:if="{{authorizationEnforced && !adminForm.id}}" class="field">
+        <view wx:if="{{!adminForm.id}}" class="field">
           <view class="field-label">{{localeCopy.copy_e7c1936709}}</view>
           <view class="picker-value ui-motion-chip" bindtap="openAdminCandidatePicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{adminForm.name || localeCopy.copy_809f3d3dd3}}</view>
         </view>
-        <view class="button-row compact-row">
+        <view class="button-row ui-action-pair compact-row">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveAdmin}}" bindtap="saveAdmin" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveAdmin}}" />{{adminForm.id ? localeCopy.copy_cc7425f62e : localeCopy.copy_cc6356670c}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="resetAdminForm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
         </view>
@@ -2019,7 +2031,7 @@
           <view class="scroll-tail-space"></view>
             </view>
           </scroll-view>
-          <view class="ui-dialog-footer auth-dialog-actions"><button class="secondary-btn ui-motion-button" bindtap="exportAuthIssuedCodes" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.authCodeExportAction}}</button><button class="primary-btn ui-motion-button" bindtap="closeAuthCodeDialog" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_d5e4a3193a}}</button></view>
+          <view class="button-row ui-action-pair ui-dialog-footer"><button class="secondary-btn ui-motion-button" bindtap="exportAuthIssuedCodes" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.authCodeExportAction}}</button><button class="primary-btn ui-motion-button" bindtap="closeAuthCodeDialog" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_d5e4a3193a}}</button></view>
         </view>
       </view>
     </viewport-portal>
@@ -2030,7 +2042,7 @@
         <view class="modal-card auth-recovery-dialog ui-dialog-shell ui-dialog-shell--compact" catchtap="noop">
           <view class="modal-header ui-dialog-header"><view class="modal-title">{{localeCopy.copy_d98f6ae430}}</view><text class="modal-close ui-motion-chip" catchtap="closeAuthRecoveryDialog" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_09614cef6c}}</text></view>
           <view class="ui-dialog-body ui-dialog-content ui-dialog-compact-content"><view class="auth-recovery-person">{{pendingAuthRecovery.name}} · {{pendingAuthRecovery.studentId}}</view><view class="auth-dialog-subtitle">{{localeCopy.copy_67b12abfd3}}</view></view>
-          <view class="ui-dialog-footer auth-dialog-actions"><button class="secondary-btn ui-motion-button" bindtap="closeAuthRecoveryDialog" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button><button class="primary-btn ui-motion-button" disabled="{{authActionLoadingKey === 'recovery-' + pendingAuthRecovery.id}}" bindtap="approveAuthRecovery" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'recovery-' + pendingAuthRecovery.id}}" />{{localeCopy.copy_a25637362e}}</button></view>
+          <view class="button-row ui-action-pair ui-dialog-footer"><button class="secondary-btn ui-motion-button" bindtap="closeAuthRecoveryDialog" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button><button class="primary-btn ui-motion-button" disabled="{{authActionLoadingKey === 'recovery-' + pendingAuthRecovery.id}}" bindtap="approveAuthRecovery" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'recovery-' + pendingAuthRecovery.id}}" />{{localeCopy.copy_a25637362e}}</button></view>
         </view>
       </view>
     </viewport-portal>
@@ -2047,7 +2059,7 @@
             <view class="auth-recovery-person">{{authMemberConfirmName}}</view>
             <view class="auth-dialog-subtitle">{{authMemberConfirmMessage}}</view>
           </view>
-          <view class="ui-dialog-footer auth-dialog-actions">
+          <view class="button-row ui-action-pair ui-dialog-footer">
             <button class="secondary-btn ui-motion-button" catchtap="closeAuthMemberConfirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
             <button class="{{authMemberConfirmAction === 'passphrase-save' && !detailHrSecurity.passphraseSet ? 'primary-btn' : 'danger-btn'}} ui-motion-button" catchtap="confirmAuthMemberAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bd24ac5b0c}}{{authMemberConfirmActionLabel || localeCopy.copy_b86e259dd7}}</button>
           </view>
@@ -2071,7 +2083,7 @@
           <view class="field-label">{{localeCopy.copy_c0a872bff0}}</view>
           <textarea class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onDepartmentFieldInput" value="{{departmentForm.description}}" placeholder="{{localeCopy.copy_91459a2ebc}}" adjust-position="{{false}}" cursor-spacing="24" />
         </view>
-        <view class="button-row">
+        <view class="button-row ui-action-pair">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveDepartment}}" bindtap="saveDepartment" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveDepartment}}" />{{localeCopy.copy_9d34006a03}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="startCreateDepartment" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_01ed24e9b5}}</button>
         </view>
@@ -2127,7 +2139,7 @@
           <view class="field-label">{{localeCopy.copy_aa523247a6}}</view>
           <textarea class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onWorkGroupFieldInput" value="{{workGroupForm.description}}" placeholder="{{localeCopy.copy_88ae76e6fe}}" adjust-position="{{false}}" cursor-spacing="24" />
         </view>
-        <view class="button-row">
+        <view class="button-row ui-action-pair">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveWorkGroup}}" bindtap="saveWorkGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveWorkGroup}}" />{{localeCopy.copy_397a0808d4}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="startCreateWorkGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_4b357a97b6}}</button>
         </view>
@@ -2270,7 +2282,7 @@
           <view class="field"><view class="field-label">{{publicationNatureCopy.resultViewerNatures}}</view><view wx:if="{{pubViewRuleForm.legacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.natureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.resultViewerDepartments}}</view><picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, pubViewRuleForm.granteeDepartmentId)}}" bindchange="onPubViewRuleDeptChange"><view class="picker-value">{{pubViewRuleForm.granteeDepartment || localeCopy.copy_eada426deb}}</view></picker></view>
           <view class="field"><view class="field-label">{{localeCopy.resultViewerIdentity}}</view><picker disabled="{{!pubViewRuleForm.natureIds.length}}" range="{{pubViewRuleForm.applicableIdentities}}" range-key="name" value="{{pk.idx(pubViewRuleForm.applicableIdentities, pubViewRuleForm.granteeIdentityId)}}" bindchange="onPubViewRuleIdentChange"><view class="picker-value">{{pubViewRuleForm.natureIds.length ? (pubViewRuleForm.granteeIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
-          <view class="button-row publication-action-grid">
+          <view class="button-row ui-action-pair publication-action-grid">
             <button class="primary-btn ui-motion-button" disabled="{{loadingMap.savePubViewRule}}" bindtap="savePubViewRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.savePubViewRule}}" />{{localeCopy.saveResultViewRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="startNewPubViewRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.newResultViewRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="batchSavePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.applySelectedViewRules}}</button>
@@ -2295,7 +2307,12 @@
           <view class="field"><view class="field-label">{{localeCopy.copy_dee3b2111f}}</view><picker range="{{viewScopeOptions}}" range-key="label" value="{{pk.idx(viewScopeOptions, pubViewRuleForm.clauseScopeType)}}" bindchange="onPubViewClauseScopeChange"><view class="picker-value">{{pubViewRuleForm.clauseScopeLabel || localeCopy.copy_4fd2c90e08}}</view></picker></view>
           <view class="scoring-guidance publication-guidance" wx:if="{{publicationTargetKind !== 'object'}}"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationReferenceLabel}}</view><view class="scoring-guidance-value"><view>{{localeCopy.resultScopeReferenceHelp}}</view><view wx:if="{{pubViewRuleForm.clauseScopeType === 'same_work_group_all' || pubViewRuleForm.clauseScopeType === 'same_work_group_identity'}}" class="publication-guidance-followup">{{localeCopy.sameWorkGroupScopeHelp}}</view></view></view></view>
           <view class="field" wx:if="{{pubViewRuleForm.clauseScopeType === 'same_department_identity' || pubViewRuleForm.clauseScopeType === 'same_work_group_identity'}}"><view class="field-label">{{localeCopy.copy_c8eafec97e}}</view><picker disabled="{{!pubViewRuleForm.clauseNatureIds.length}}" range="{{pubViewRuleForm.clauseApplicableIdentities}}" range-key="name" value="{{pk.idx(pubViewRuleForm.clauseApplicableIdentities, pubViewRuleForm.clauseTargetIdentityId)}}" bindchange="onPubViewClauseTargetIdentChange"><view class="picker-value">{{pubViewRuleForm.clauseNatureIds.length ? (pubViewRuleForm.clauseTargetIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
-          <view class="field" wx:if="{{publicationTargetKind === 'object' && pubViewRuleForm.clauseScopeType === 'object_groups'}}"><view class="field-label">{{scoringExtension.chooseObjectGroups}}</view><view class="selection-options-grid"><view wx:for="{{pubViewRuleForm.clauseGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubViewRuleForm" data-name="{{item.name}}" aria-checked="{{item.selected}}" catchtap="togglePublicationObjectGroup">{{item.name}}</view></view></view>
+          <view class="field" wx:if="{{publicationTargetKind === 'object' && pubViewRuleForm.clauseScopeType === 'object_groups'}}">
+            <view class="object-group-summary ui-motion-card" aria-role="button" aria-label="{{scoringExtension.objectGroup}} {{pubViewRuleForm.clauseGroupSummary}}" data-form="pubViewRuleForm" catchtap="openPublicationObjectPicker" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+              <text>{{pubViewRuleForm.clauseGroupSummary || scoringExtension.chooseObjectGroups}}</text>
+              <ui-icon name="chevron-right" tone="muted" sizeRole="context-trailing" />
+            </view>
+          </view>
           <view class="field" wx:if="{{publicationTargetKind === 'object' && pubViewRuleForm.clauseScopeType === 'specific_objects'}}"><view class="field-label">{{scoringExtension.specifiedObjects}}</view><view class="rule-tag-row"><text class="rule-tag tag-target" wx:for="{{pubViewRuleForm.clauseSelectedObjects}}" wx:key="id">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" data-form="pubViewRuleForm" bindtap="openPublicationObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
           <view class="field"><view class="field-label">{{localeCopy.copy_41f0769610}}</view><picker range="{{displayModeOptions}}" range-key="label" value="{{pk.idx(displayModeOptions, pubViewRuleForm.clauseDisplayMode)}}" bindchange="onPubViewClauseDisplayModeChange"><view class="picker-value">{{pubViewRuleForm.clauseDisplayMode === 'grade' ? localeCopy.copy_23eefbcaad : localeCopy.copy_8a8b68c027}}</view></picker></view>
           <!-- 等第区间编辑器（仅等第模式，每条条款独立配置） -->
@@ -2326,10 +2343,10 @@
                   <view class="button-row compact-row"><button class="secondary-btn ui-motion-button" data-index="{{index}}" bindtap="removeClauseGradeBand" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b8139ca252}}</button></view>
                 </view>
               </view>
-              <view class="button-row"><button class="secondary-btn ui-motion-button" bindtap="addClauseGradeBand" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_5c1dc295d8}}</button><button class="secondary-btn ui-motion-button" bindtap="generateClauseDefaultGradeBands" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9a74f620ee}}</button></view>
+              <view class="button-row ui-action-pair"><button class="secondary-btn ui-motion-button" bindtap="addClauseGradeBand" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_5c1dc295d8}}</button><button class="secondary-btn ui-motion-button" bindtap="generateClauseDefaultGradeBands" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9a74f620ee}}</button></view>
             </view>
           </view>
-          <view class="button-row compact-row"><button class="secondary-btn ui-motion-button" bindtap="addPubViewClause" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubViewRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_31b3c65645 : localeCopy.copy_0bc13740e4}}</button><button class="secondary-btn ui-motion-button" bindtap="cancelPubViewClauseEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_02a9c01344}}</button></view>
+          <view class="button-row ui-action-pair compact-row"><button class="secondary-btn ui-motion-button" bindtap="addPubViewClause" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubViewRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_31b3c65645 : localeCopy.copy_0bc13740e4}}</button><button class="secondary-btn ui-motion-button" bindtap="cancelPubViewClauseEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_02a9c01344}}</button></view>
         </view>
 
         <view class="list-card rule-list-card">
@@ -2338,7 +2355,7 @@
             <list-filter-row label="{{localeCopy.copy_02419589be}}" range="{{pubViewRuleFilterOptions.departments}}" value="{{pk.idx(pubViewRuleFilterOptions.departments, pubViewRuleFilters.department)}}" data-field="department" bindchange="onPubViewRuleFilterChange" />
             <list-filter-row label="{{localeCopy.copy_c1965e0690}}" range="{{pubViewRuleFilterOptions.identities}}" value="{{pk.idx(pubViewRuleFilterOptions.identities, pubViewRuleFilters.identity)}}" data-field="identity" bindchange="onPubViewRuleFilterChange" />
           </view>
-          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row compact-row publication-action-grid"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubViewRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3b7c76c871}}</button></view>
+          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row ui-action-pair compact-row publication-action-grid"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubViewRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubViewRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3b7c76c871}}</button></view>
           <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" scroll-y class="target-scroll target-scroll--limited">
             <view class="list-item rule-list-item selection-rule-card selection-option-card {{pubViewRuleSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="togglePubViewRuleSelection" aria-role="{{publicationAccess.update || publicationAccess.delete ? 'checkbox' : ''}}" aria-checked="{{!!pubViewRuleSelectedIds[item.id]}}" hover-class="{{publicationAccess.update || publicationAccess.delete ? 'ui-press-card' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{pubViewRuleListView}}" wx:key="id">
               <view class="selection-rule-summary"><view class="list-main"><view class="rule-list-info"><view class="rule-list-main-line"><text class="rule-info-text">{{item.granteeDepartment}} / {{item.granteeIdentity}}</text></view><view class="rule-list-meta"><text class="rule-tag tag-scope">{{item.clauseCount || item.clauses.length || 0}} {{localeCopy.copy_fc5b4ba39e}}</text></view></view></view></view>
@@ -2356,7 +2373,7 @@
           <view class="field"><view class="field-label">{{publicationNatureCopy.meritDesignatorNatures}}</view><view wx:if="{{pubMeritRuleForm.legacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.natureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{localeCopy.meritDesignatorDepartments}}</view><picker range="{{departmentList}}" range-key="name" value="{{pk.idx(departmentList, pubMeritRuleForm.granteeDepartmentId)}}" bindchange="onPubMeritRuleDeptChange"><view class="picker-value">{{pubMeritRuleForm.granteeDepartment || localeCopy.copy_eada426deb}}</view></picker></view>
           <view class="field"><view class="field-label">{{localeCopy.meritDesignatorIdentity}}</view><picker disabled="{{!pubMeritRuleForm.natureIds.length}}" range="{{pubMeritRuleForm.applicableIdentities}}" range-key="name" value="{{pk.idx(pubMeritRuleForm.applicableIdentities, pubMeritRuleForm.granteeIdentityId)}}" bindchange="onPubMeritRuleIdentChange"><view class="picker-value">{{pubMeritRuleForm.natureIds.length ? (pubMeritRuleForm.granteeIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
-          <view class="button-row publication-action-grid">
+          <view class="button-row ui-action-pair publication-action-grid">
             <button class="primary-btn ui-motion-button" disabled="{{loadingMap.savePubMeritRule}}" bindtap="savePubMeritRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.savePubMeritRule}}" />{{localeCopy.saveMeritDesignationRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="startNewPubMeritRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.newMeritDesignationRule}}</button>
             <button class="secondary-btn ui-motion-button" bindtap="batchSavePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.applySelectedMeritRules}}</button>
@@ -2380,12 +2397,17 @@
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{publicationNatureCopy.meritTargetNatures}}</view><view wx:if="{{pubMeritRuleForm.clauseLegacyNatureScope}}" class="scoring-guidance">{{publicationNatureCopy.legacyScopeHelp}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.clauseNatureOptions}}" wx:key="id" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-clause="true" data-id="{{item.id}}" aria-checked="{{item.selected}}" catchtap="togglePublicationNature">{{item.name}}</view></view></view>
           <view class="field"><view class="field-label">{{publicationTargetKind === 'object' ? localeCopy.publicationObjectScopeTitle : localeCopy.meritTargetScopeTitle}}</view><picker range="{{meritScopeOptions}}" range-key="label" value="{{pk.idx(meritScopeOptions, pubMeritRuleForm.clauseScopeType)}}" bindchange="onPubMeritClauseScopeChange"><view class="picker-value">{{pubMeritRuleForm.clauseScopeLabel || localeCopy.meritScopeUnknown}}</view></picker><view class="scoring-guidance publication-guidance" wx:if="{{publicationTargetKind !== 'object'}}"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationReferenceLabel}}</view><view class="scoring-guidance-value">{{localeCopy.meritScopeHelp}}</view></view></view></view>
           <view class="field" wx:if="{{publicationTargetKind !== 'object'}}"><view class="field-label">{{localeCopy.copy_31e8aaf67d}}</view><picker disabled="{{!pubMeritRuleForm.clauseNatureIds.length}}" range="{{pubMeritRuleForm.clauseApplicableIdentities}}" range-key="name" value="{{pk.idx(pubMeritRuleForm.clauseApplicableIdentities, pubMeritRuleForm.clauseTargetIdentityId)}}" bindchange="onPubMeritClauseTargetIdentChange"><view class="picker-value">{{pubMeritRuleForm.clauseNatureIds.length ? (pubMeritRuleForm.clauseTargetIdentity || publicationNatureCopy.selectIdentity) : publicationNatureCopy.chooseNatureFirst}}</view></picker></view>
-          <view class="field" wx:if="{{publicationTargetKind === 'object' && pubMeritRuleForm.clauseScopeType === 'object_groups'}}"><view class="field-label">{{scoringExtension.chooseObjectGroups}}</view><view class="selection-options-grid"><view wx:for="{{pubMeritRuleForm.clauseGroupOptions}}" wx:key="name" class="selection-option-card {{item.selected ? 'selection-option-card-selected' : ''}}" data-form="pubMeritRuleForm" data-name="{{item.name}}" aria-checked="{{item.selected}}" catchtap="togglePublicationObjectGroup">{{item.name}}</view></view></view>
+          <view class="field" wx:if="{{publicationTargetKind === 'object' && pubMeritRuleForm.clauseScopeType === 'object_groups'}}">
+            <view class="object-group-summary ui-motion-card" aria-role="button" aria-label="{{scoringExtension.objectGroup}} {{pubMeritRuleForm.clauseGroupSummary}}" data-form="pubMeritRuleForm" catchtap="openPublicationObjectPicker" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+              <text>{{pubMeritRuleForm.clauseGroupSummary || scoringExtension.chooseObjectGroups}}</text>
+              <ui-icon name="chevron-right" tone="muted" sizeRole="context-trailing" />
+            </view>
+          </view>
           <view class="field" wx:if="{{publicationTargetKind === 'object' && pubMeritRuleForm.clauseScopeType === 'specific_objects'}}"><view class="field-label">{{scoringExtension.specifiedObjects}}</view><view class="rule-tag-row"><text class="rule-tag tag-target" wx:for="{{pubMeritRuleForm.clauseSelectedObjects}}" wx:key="id">{{item.name}}</text></view><button class="secondary-btn ui-motion-button" data-form="pubMeritRuleForm" bindtap="openPublicationObjectPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.chooseObjects}}</button></view>
           <view class="field"><view class="field-label">{{localeCopy.copy_f1dc48a65c}}</view><input class="field-input" type="number" value="{{pubMeritRuleForm.clauseQuotaLimit}}" bindinput="onPubMeritClauseQuotaInput" placeholder="{{localeCopy.copy_cd42443afc}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
           <view class="rule-switch-row publication-switch-row"><view class="field-label">{{localeCopy.copy_fa66c182e7}}</view><switch checked="{{pubMeritRuleForm.clauseRequireExactQuota}}" color="#2563eb" bindchange="onPubMeritClauseExactToggle"/></view>
           <view class="scoring-guidance publication-guidance"><view class="scoring-guidance-row"><view class="scoring-guidance-label">{{localeCopy.publicationQuotaLabel}}</view><view class="scoring-guidance-value">{{localeCopy.publicationQuotaHelp}}</view></view></view>
-          <view class="button-row compact-row"><button class="secondary-btn ui-motion-button" bindtap="addPubMeritClause" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_31b3c65645 : localeCopy.copy_0bc13740e4}}</button><button class="secondary-btn ui-motion-button" bindtap="cancelPubMeritClauseEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_02a9c01344}}</button></view>
+          <view class="button-row ui-action-pair compact-row"><button class="secondary-btn ui-motion-button" bindtap="addPubMeritClause" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_31b3c65645 : localeCopy.copy_0bc13740e4}}</button><button class="secondary-btn ui-motion-button" bindtap="cancelPubMeritClauseEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_02a9c01344}}</button></view>
         </view>
 
         <view class="list-card rule-list-card">
@@ -2394,7 +2416,7 @@
             <list-filter-row label="{{localeCopy.copy_02419589be}}" range="{{pubMeritRuleFilterOptions.departments}}" value="{{pk.idx(pubMeritRuleFilterOptions.departments, pubMeritRuleFilters.department)}}" data-field="department" bindchange="onPubMeritRuleFilterChange" />
             <list-filter-row label="{{localeCopy.copy_c1965e0690}}" range="{{pubMeritRuleFilterOptions.identities}}" value="{{pk.idx(pubMeritRuleFilterOptions.identities, pubMeritRuleFilters.identity)}}" data-field="identity" bindchange="onPubMeritRuleFilterChange" />
           </view>
-          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row compact-row publication-action-grid"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b5c6b6df78}}</button></view>
+          <view wx:if="{{!publicationLoadFailed && (publicationAccess.update || publicationAccess.delete)}}" class="button-row ui-action-pair compact-row publication-action-grid"><button class="secondary-btn ui-motion-button" bindtap="toggleSelectAllPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pubMeritRuleAllSelected ? localeCopy.copy_fb3cdc524b : localeCopy.copy_034e4a532e}}</button><button class="secondary-btn ui-motion-button" bindtap="reverseSelectPubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba3a4b8440}}</button><button class="secondary-btn ui-motion-button" wx:if="{{publicationAccess.delete}}" bindtap="batchDeletePubMeritRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b5c6b6df78}}</button></view>
           <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" scroll-y class="target-scroll target-scroll--limited">
             <view class="list-item rule-list-item selection-rule-card selection-option-card {{pubMeritRuleSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" data-id="{{item.id}}" catchtap="togglePubMeritRuleSelection" aria-role="{{publicationAccess.update || publicationAccess.delete ? 'checkbox' : ''}}" aria-checked="{{!!pubMeritRuleSelectedIds[item.id]}}" hover-class="{{publicationAccess.update || publicationAccess.delete ? 'ui-press-card' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" wx:for="{{pubMeritRuleListView}}" wx:key="id">
               <view class="selection-rule-summary"><view class="list-main"><view class="rule-list-info"><view class="rule-list-main-line"><text class="rule-info-text">{{item.granteeDepartment}} / {{item.granteeIdentity}}</text></view><view class="rule-list-meta"><text class="rule-tag tag-scope">{{item.clauseCount || item.clauses.length || 0}} {{localeCopy.copy_219552c39c}}</text></view></view></view></view>
@@ -2556,7 +2578,7 @@
         <view class="button-row compact-row">
           <button class="secondary-btn ui-motion-button" bindtap="openAuditTemplateStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9595c13a29}}</button>
         </view>
-        <view class="button-row audit-button-row--spaced">
+        <view class="button-row ui-action-pair audit-button-row--spaced">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveAuditTemplate}}" bindtap="saveAuditFlowTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveAuditTemplate}}" />{{localeCopy.copy_c34e8a16c0}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="startCreateAuditTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1f48adb58b}}</button>
         </view>
@@ -2688,7 +2710,7 @@
                 <view class="field">
                   <view class="field-label">{{localeCopy.copy_ab3797ac2c}}</view>
                   <view class="picker-value ui-motion-chip" data-target="personHrIds" data-title="{{localeCopy.auditSelectAssignments}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionForm.assignmentNames || localeCopy.auditSelectAssignmentsHint}}</view>
-                  <text class="link danger-clear-link ui-motion-chip" wx:if="{{auditStepConditionForm.personHrIds}}" catchtap="onStepConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+                  <text class="link danger-clear-link ui-motion-chip" wx:if="{{auditStepConditionForm.personHrIds || auditStepConditionForm.assignmentIds}}" catchtap="onStepConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
                 </view>
               </block>
 
@@ -2715,7 +2737,15 @@
                 </view>
                 <view class="field" wx:if="{{auditStepConditionForm.workGroupScope === 'specific'}}">
                   <view class="field-label">{{localeCopy.copy_237707b205}}</view>
-                  <view class="picker-value ui-motion-chip" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStepConditionForm.specificWorkGroupName || localeCopy.copy_e5b5701d94}}</view>
+                  <view class="picker-value ui-motion-chip audit-group-field" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStepConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                    <block wx:if="{{auditStepConditionForm.selectedGroups.length}}">
+                      <view wx:for="{{auditStepConditionForm.selectedGroups}}" wx:for-item="group" wx:key="id" class="audit-group-label">
+                        <text>{{group.name}}</text>
+                        <text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+                      </view>
+                    </block>
+                    <block wx:else>{{auditStepConditionForm.specificWorkGroupName || localeCopy.copy_e5b5701d94}}</block>
+                  </view>
                 </view>
 
                 <view class="field">
@@ -2762,8 +2792,8 @@
             <block wx:if="{{auditStarterConditionForm.conditionType === 'person'}}">
               <view class="field">
                 <view class="field-label">{{localeCopy.copy_ab3797ac2c}}</view>
-                <view class="picker-value ui-motion-chip" data-target="personHrIds" data-title="{{localeCopy.auditSelectAssignments}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.assignmentNames || localeCopy.auditSelectAssignmentsHint}}</view>
-                <text class="link danger-clear-link ui-motion-chip" wx:if="{{auditStarterConditionForm.personHrIds}}" catchtap="onStarterConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+                <view class="picker-value ui-motion-chip" data-target="personHrIds" data-title="{{scoringExtension.visibilityGroups.chooseAssignments}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.assignmentNames || scoringExtension.visibilityGroups.chooseAssignments}}</view>
+                <text class="link danger-clear-link ui-motion-chip" wx:if="{{auditStarterConditionForm.personHrIds || auditStarterConditionForm.assignmentIds}}" catchtap="onStarterConditionFieldClear" data-field="personHrIds" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
               </view>
             </block>
             <block wx:else>
@@ -2788,7 +2818,15 @@
               </view>
               <view class="field" wx:if="{{auditStarterConditionForm.workGroupScope === 'specific'}}">
                 <view class="field-label">{{localeCopy.copy_f4a56e89fa}}</view>
-                <view class="picker-value ui-motion-chip" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionForm.specificWorkGroupName || localeCopy.copy_e5b5701d94}}</view>
+                <view class="picker-value ui-motion-chip audit-group-field" data-target="specificWorkGroupId" data-title="{{localeCopy.copy_a4d0a5c326}}" catchtap="openStarterConditionPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                    <block wx:if="{{auditStarterConditionForm.selectedGroups.length}}">
+                      <view wx:for="{{auditStarterConditionForm.selectedGroups}}" wx:for-item="group" wx:key="id" class="audit-group-label">
+                        <text>{{group.name}}</text>
+                        <text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+                      </view>
+                    </block>
+                    <block wx:else>{{auditStarterConditionForm.specificWorkGroupName || localeCopy.copy_e5b5701d94}}</block>
+                  </view>
                 <text class="link danger-clear-link ui-motion-chip" wx:if="{{auditStarterConditionForm.specificWorkGroupId}}" catchtap="onStarterConditionFieldClear" data-field="specificWorkGroupId" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
               </view>
               <view class="field">
@@ -2805,7 +2843,7 @@
             </block>
             </view>
           </scroll-view>
-          <view class="button-row compact-row ui-dialog-footer">
+          <view class="button-row ui-action-pair compact-row ui-dialog-footer">
             <button class="primary-btn ui-motion-button" catchtap="confirmStarterCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{auditStarterConditionEditingIndex >= 0 ? localeCopy.copy_764be134e6 : localeCopy.copy_4d3b682ec9}}</button>
             <button class="secondary-btn ui-motion-button" catchtap="closeStarterConditionEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           </view>
@@ -2831,7 +2869,7 @@
           <button class="secondary-btn ui-motion-button"  disabled="{{stampImageReading}}" bindtap="chooseStampImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{stampImageReading}}" />{{stampImageReading ? stampCopy.imageReading : (stampImagePreview ? localeCopy.copy_cb81018d6d : localeCopy.copy_393f873d06)}}</button>
           <view class="field-hint stamp-form-error" wx:if="{{stampFormError}}">{{stampFormError}}</view>
         </view>
-        <view class="button-row">
+        <view class="button-row ui-action-pair">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveStamp}}" bindtap="saveStamp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveStamp}}" />{{localeCopy.copy_2278d2da18}}</button>
           <button class="secondary-btn ui-motion-button" bindtap="startCreateStamp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_21c539e0f9}}</button>
         </view>
@@ -3053,91 +3091,12 @@
 
   </view>
 
-  <!-- ══════════════ Unified Multi-Select Picker (step conditions) ══════════════ -->
-  <viewport-portal wx:if="{{auditMultiPickerVisible}}">
-  <view class="popup-mask ui-overlay" wx:if="{{auditMultiPickerVisible}}" bindtap="closeAuditMultiPicker">
-    <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card desig-popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
-      <view class="popup-header ui-dialog-header"><view class="popup-title">{{auditMultiPickerTitle}}</view><text class="popup-close ui-motion-chip" catchtap="closeAuditMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <scroll-view id="kb-auditSearch" scroll-top="{{dialogFieldScroll.auditSearch}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
-      <view class="ui-dialog-scroll-content">
-      <!-- Search -->
-      <view class="rule-filter-row ui-dialog-filter-row ui-inline-field-row">
-        <view class="rule-filter-field rule-filter-field--grow"><view class="ui-list-filter-title">{{localeCopy.copy_cea1da7603}}</view><view class="ui-list-filter-search"><input id="field-auditSearch-11" data-kb="auditSearch" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="ui-list-filter-input" placeholder="{{localeCopy.copy_d71ef091dd}}" value="{{auditMultiPickerSearchKeyword}}" bindinput="onAuditMultiPickerSearch" adjust-position="{{false}}" cursor-spacing="24" /></view></view>
-      </view>
-      <!-- Filters (only for personnel picker) -->
-      <view class="ui-list-filter ui-list-filter-stack" wx:if="{{auditMultiPickerTarget === 'personHrIds'}}">
-        <list-filter-row label="{{localeCopy.copy_02419589be}}" range="{{auditMultiPickerDeptOptions}}" value="{{pk.idx(auditMultiPickerDeptOptions, auditMultiPickerFilterDept)}}" bindchange="onAuditMultiPickerFilterDept" />
-        <list-filter-row label="{{localeCopy.copy_c1965e0690}}" range="{{auditMultiPickerIdentOptions}}" value="{{pk.idx(auditMultiPickerIdentOptions, auditMultiPickerFilterIdent)}}" bindchange="onAuditMultiPickerFilterIdent" />
-      </view>
-      <!-- Department tabs (for work group picker with specific depts) -->
-      <view class="ui-list-filter ui-list-filter-row" wx:if="{{auditMultiPickerDeptTabs.length}}">
-        <scroll-view scroll-x enhanced show-scrollbar="{{false}}" class="ui-list-filter-scroll ui-dialog-scroll--x">
-          <view class="ui-list-filter-track">
-            <view class="ui-list-filter-chip {{auditMultiPickerActiveDeptTab === item.deptId ? 'is-active' : ''}} ui-motion-chip"
-                  wx:for="{{auditMultiPickerDeptTabs}}" wx:key="deptId"
-                  data-dept="{{item.deptId}}" catchtap="onAuditMultiPickerDeptTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              {{item.deptName}}<text class="dept-tab-count">{{localeCopy.copy_c38fbdddf0}}{{item.selectedCount}}）</text>
-            </view>
-          </view>
-        </scroll-view>
-      </view>
-      <!-- Select-all / Deselect-all -->
-      <view class="button-row compact-row ui-dialog-compact-actions">
-        <button class="secondary-btn ui-motion-button" catchtap="onAuditMultiPickerSelectAll" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_5faa13ae7e}}</button>
-        <button class="secondary-btn ui-motion-button" catchtap="onAuditMultiPickerDeselectAll" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_961862242a}}</button>
-      </view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="desig-inner-scroll desig-candidate-scroll ui-dialog-scroll--pane ui-dialog-selection-options">
-        <view class="list-item selection-option-card {{auditMultiPickerSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" wx:for="{{auditMultiPickerFilteredList}}" wx:key="id" data-id="{{item.id}}" catchtap="onAuditMultiPickerToggle" aria-role="checkbox" aria-checked="{{!!auditMultiPickerSelectedIds[item.id]}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-          <view class="list-main">
-            <view class="list-name">{{item.name}}</view>
-            <view class="list-desc">{{item.extra}}</view>
-          </view>
-        </view>
-        <view class="empty-inline" wx:if="{{!auditMultiPickerFilteredList.length}}">{{localeCopy.copy_cbbf92860a}}</view>
-        <view class="scroll-tail-space"></view>
-      </scroll-view>
-      </view>
-      </scroll-view>
-      <view class="button-row ui-dialog-footer">
-        <button class="secondary-btn ui-motion-button" catchtap="closeAuditMultiPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-        <button class="primary-btn ui-motion-button" catchtap="confirmAuditMultiPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{controlLayoutCopy.confirmSelection}}</button>
-        <view class="ui-action-summary">{{controlLayoutCopy.selected}} {{auditMultiPickerSelectedCount}} {{controlLayoutCopy.items}}</view>
-      </view>
-    </view>
-  </view>
-  </viewport-portal>
+  <!-- 审批步骤与发起条件共用岗位、字典选择器 -->
+  <personnel-picker visible="{{auditAssignmentPickerVisible}}" title="{{_auditConditionTarget === 'starter' ? scoringExtension.visibilityGroups.chooseAssignments : localeCopy.auditSelectAssignments}}" options="{{auditAssignmentPickerOptions}}" value="{{auditAssignmentPickerValue}}" contextText="{{auditAssignmentPickerHint}}" selectionLevel="assignment" multiple="{{true}}" bindcancel="closeAuditAssignmentPicker" bindconfirm="confirmAuditAssignmentPicker" />
+  <scoring-object-picker visible="{{auditMultiPickerVisible}}" criterion="{{true}}" filtered-bulk="{{true}}" departments="{{auditMultiPickerDeptTabs}}" filters="{{auditMultiPickerFilters}}" title="{{auditMultiPickerTitle}}" options="{{auditMultiPickerItems}}" value="{{auditMultiPickerValue}}" keyword-placeholder="{{localeCopy.copy_d71ef091dd}}" no-match-text="{{localeCopy.copy_cbbf92860a}}" bindcancel="closeAuditMultiPicker" bindconfirm="confirmAuditMultiPicker" />
 
   <!-- ══════════════ Shared audit personnel picker ══════════════ -->
   <personnel-picker visible="{{auditPersonnelPickerVisible}}" title="{{localeCopy.copy_21d0297fd5}} — {{auditPersonnelPickerLabel}}" options="{{auditPersonnelPickerOptions}}" value="{{auditPersonnelPickerValue}}" selectionLevel="person" multiple="{{false}}" bindconfirm="confirmSharedAuditPersonnelPicker" bindcancel="closeAuditPersonnelPicker" />
-  <!-- ══════════════ Audit Identity Picker (page level) ══════════════ -->
-  <viewport-portal wx:if="{{auditIdentityPickerVisible}}">
-  <view class="popup-mask ui-overlay" wx:if="{{auditIdentityPickerVisible}}" bindtap="closeAuditIdentityPicker">
-    <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card desig-popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
-      <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_e8b001bfef}} — {{auditIdentityPickerLabel}}</view><text class="popup-close ui-motion-chip" catchtap="closeAuditIdentityPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
-      <view class="ui-dialog-scroll-content">
-      <view class="list-desc ui-dialog-help-text">{{auditIdentityPickerMulti ? localeCopy.copy_23a586a08a : localeCopy.copy_2376d5dfcb}}</view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="desig-inner-scroll desig-candidate-scroll ui-dialog-scroll--pane ui-dialog-selection-options">
-        <view class="list-item selection-option-card {{auditIdentityPickerSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" wx:for="{{identityList}}" wx:key="id" data-id="{{item.id}}" catchtap="onAuditIdentityToggle" aria-role="checkbox" aria-checked="{{!!auditIdentityPickerSelectedIds[item.id]}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-          <view class="list-main">
-            <view class="list-name">{{item.name}}</view>
-          </view>
-        </view>
-        <view class="empty-inline" wx:if="{{!identityList.length}}">{{localeCopy.copy_3188e61141}}</view>
-        <view class="scroll-tail-space"></view>
-      </scroll-view>
-      </view>
-      </scroll-view>
-      <view class="button-row ui-dialog-footer">
-        <button class="secondary-btn ui-motion-button" catchtap="closeAuditIdentityPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-        <button class="primary-btn ui-motion-button" catchtap="confirmAuditIdentityPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{controlLayoutCopy.confirmSelection}}</button>
-        <view wx:if="{{auditIdentityPickerMulti}}" class="ui-action-summary">{{controlLayoutCopy.selected}} {{auditIdentityPickerSelectedCount}} {{controlLayoutCopy.items}}</view>
-      </view>
-    </view>
-  </view>
-  </viewport-portal>
 
   <!-- Shared designation personnel picker -->
   <personnel-picker visible="{{adminCandidatePickerVisible}}" title="{{localeCopy.copy_809f3d3dd3}}" options="{{adminAccountCandidates}}" value="{{adminAccountCandidateValue}}" selectionLevel="person" multiple="{{false}}" loading="{{adminAccountCandidatesLoading}}" errorText="{{adminAccountCandidatesError}}" bindconfirm="confirmAdminCandidatePicker" bindcancel="closeAdminCandidatePicker" bindretry="openAdminCandidatePicker" />
@@ -3244,7 +3203,7 @@
         <view class="context-switch-guard-title">{{identityActionConfirmTitle}}</view>
         <view class="context-switch-guard-desc">{{identityActionConfirmText}}</view>
       </view>
-      <view class="button-row identity-action-confirm-actions ui-dialog-footer">
+      <view class="button-row ui-action-pair identity-action-confirm-actions ui-dialog-footer">
         <button class="secondary-btn ui-motion-button" catchtap="closeIdentityActionConfirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_06dbb49961}}</button>
         <button class="danger-btn ui-motion-button" catchtap="confirmIdentityAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_bd24ac5b0c}}</button>
       </view>
@@ -3260,7 +3219,7 @@
         <view class="modal-title">{{localeCopy.copy_12627736fc}}</view>
         <view class="modal-desc">{{adminDeleteConfirmName ? localeCopy.copy_c6b23c03db + adminDeleteConfirmName + localeCopy.copy_26d18e7955 : localeCopy.copy_b1f975e018}}</view>
       </view>
-      <view class="button-row identity-action-confirm-actions ui-dialog-footer">
+      <view class="button-row ui-action-pair identity-action-confirm-actions ui-dialog-footer">
         <button class="secondary-btn ui-motion-button" catchtap="closeAdminDeleteConfirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_06dbb49961}}</button>
         <button class="danger-btn ui-motion-button" catchtap="confirmDeleteAdmin" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_acc985cabc}}</button>
       </view>
@@ -3291,6 +3250,6 @@
 <scoring-object-picker visible="{{activitySourcePicker}}" title="{{scoringExtension.chooseSystemObjects}}" options="{{activitySourceObjects}}" value="{{activitySourceValue}}" bindcancel="closeActivitySourcePicker" bindconfirm="confirmActivitySourcePicker" />
 
 <personnel-picker id="rule-personnel" visible="{{ruleScorerPicker}}" selectionLevel="assignment" multiple="{{true}}" title="{{rulePickingTarget ? scoringExtension.participantScope.chooseTargets : scoringExtension.chooseScorers}}" options="{{ruleScorerOptions}}" value="{{ruleScorerValue}}" bindcancel="closeRuleScorerPicker" bindconfirm="confirmRuleScorerPicker" />
-<scoring-object-picker visible="{{ruleObjectPicker}}" title="{{scoringExtension.chooseObjects}}" options="{{ruleObjectOptions}}" value="{{ruleObjectValue}}" bindcancel="closeRuleObjectPicker" bindconfirm="confirmRuleObjectPicker" />
+<scoring-object-picker id="rule-options" visible="{{ruleObjectPicker}}" criterion="{{!!ruleCriterionTitle}}" keyword-placeholder="{{localeCopy.copy_d71ef091dd}}" no-match-text="{{localeCopy.copy_cbbf92860a}}" title="{{ruleCriterionTitle || scoringExtension.chooseObjects}}" options="{{ruleObjectOptions}}" filters="{{ruleObjectFilters}}" value="{{ruleObjectValue}}" bindcancel="closeRuleObjectPicker" bindconfirm="confirmRuleObjectPicker" />
 
-<scoring-object-picker wx:if="{{publicationTargetKind === 'object'}}" visible="{{showDesignationPicker}}" title="{{publicationObjectPickerMode === 'clause' ? scoringExtension.chooseObjects : scoringExtension.objectAwardList}}" options="{{publicationObjectPickerOptions}}" value="{{publicationObjectPickerValue}}" busy="{{loadingMap.saveDesignations || loadingMap.publications}}" bindconfirm="confirmPublicationObjectPicker" bindcancel="closeDesignationPicker" />
+<scoring-object-picker wx:if="{{publicationTargetKind === 'object'}}" visible="{{showDesignationPicker}}" criterion="{{publicationObjectPickerMode === 'groups'}}" keyword-placeholder="{{localeCopy.copy_d71ef091dd}}" no-match-text="{{localeCopy.copy_cbbf92860a}}" title="{{publicationObjectPickerMode === 'groups' ? scoringExtension.chooseObjectGroups : (publicationObjectPickerMode === 'clause' ? scoringExtension.chooseObjects : scoringExtension.objectAwardList)}}" options="{{publicationObjectPickerOptions}}" value="{{publicationObjectPickerValue}}" busy="{{loadingMap.saveDesignations || loadingMap.publications}}" bindconfirm="confirmPublicationObjectPicker" bindcancel="closeDesignationPicker" />

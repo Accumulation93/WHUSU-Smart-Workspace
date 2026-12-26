@@ -66,7 +66,7 @@ function fixture() {
 }
 
 test('原生授权模板的条件分支不与循环同标签，避免官方编译失去前置条件', () => {
-  for (const template of ['authorization/authorization', 'authorization/authorizationPermissionTree',
+  for (const template of ['authorization/authorization', 'authorization/authorizationPermissionTree', 'authorization/authorizationLine',
     'authorizationEditor/authorizationEditor', 'authorizationChanges/authorizationChanges']) {
     const source = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/org/pages', template + '.wxml'), 'utf8');
     let cursor = 0;
@@ -184,8 +184,7 @@ test('迁移生成的角色正常进入原生编辑、发布、分配和复制�
   await workspace.load();
   workspace.startShare({ currentTarget: { dataset: { key: 'authorization.schemes:' + role.id } } });
   workspace.openOrganizations();
-  workspace.toggleOrganization({ currentTarget: { dataset: { id: 'org-b' } } });
-  workspace.confirmOrganizations();
+  workspace.confirmOrganizations({ detail: { ids: ['org-b'] } });
   assert.equal(calls.filter(call => call.name === 'shareOrganizationConfigurationBatch').length, 0);
   await workspace.share();
   const shared = JSON.parse(JSON.stringify(calls.find(call => call.name === 'shareOrganizationConfigurationBatch').data));
@@ -745,6 +744,41 @@ test('删除委托先显示具体分配人和范围，取消不写入，确认�
   assert.deepEqual(deletionPreview, { id: delegation.id, version: 3, expectedRevision: 1 });
 });
 
+
+test('授权维度和分配筛选单列部门标签，同名组按原 ID 独立选择、取消与筛选', async () => {
+  const data = fixture();
+  data.directory.dimensions = { workGroupId: [
+    { id: 'a', name: '联络组', departmentName: '甲部' }, { id: 'b', name: '联络组', departmentName: '乙部' }
+  ] };
+  Object.assign(data.directory.assignments[0], { workGroupId: 'a', workGroupName: '联络组', departmentName: '甲部' });
+  const file = path.join(__dirname, '../../miniprogram/subpackages/org/components/authorization-dimensions/authorization-dimensions.js');
+  let definition;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Component(value) { definition = value; }, require: createRequire(file) }, { filename: file });
+  const component = { ...definition.methods, data: {}, properties: { value: {}, directory: data.directory },
+    setData(patch) { Object.assign(this.data, patch); },
+    triggerEvent(type, detail) { assert.equal(type, 'change'); this.properties.value = detail.value; this.refresh(); } };
+  component.refresh();
+  const options = () => component.data.groups.find(item => item.key === 'workGroupId').items;
+  assert.deepEqual(Array.from(options(), item => [item.id, item.name, item.departmentName]), [['a', '联络组', '甲部'], ['b', '联络组', '乙部']]);
+  const toggle = id => component.choose({ currentTarget: { dataset: { key: 'workGroupId', id } } });
+  toggle('b');
+  assert.deepEqual(Array.from(component.properties.value.workGroupId), ['b']);
+  assert.deepEqual(Array.from(options(), item => item.selected), [false, true]);
+  toggle('b');
+  assert.equal(component.properties.value.workGroupId, undefined);
+
+  data.state.rules = [{ id: 'r', policy: { effect: 'allow', enabled: true, subjects: [{kind: 'assignments', ids: ['job-a']}],
+    capabilities: ['venue.bookings.read'], scopes: [{ kind: 'self' }] } }];
+  const page = pageHarness(data.api, {}, 'authorization');
+  await page.load();
+  const filter = value => page.filterAllocations({ currentTarget: { dataset: { key: 'workGroupId' } }, detail: { value } });
+  filter('2'); assert.equal(page.data.allocationFilters.workGroupId, 'b'); assert.equal(page.data.allocations.length, 0);
+  filter('1'); assert.equal(page.data.allocationFilters.workGroupId, 'a'); assert.equal(page.data.allocations.length, 1);
+  filter('0'); assert.equal(page.data.allocationFilters.workGroupId, ''); assert.equal(page.data.allocations.length, 1);
+  page.onHide();
+  assert.equal(page.data.allocationFilterFields.length, 0);
+  assert.equal(page._directory, null);
+});
 
 test('分配组合筛选与翻页清空批量选择，删除前排除隐藏和只读记录', async () => {
   const data = fixture();

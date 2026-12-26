@@ -4,6 +4,7 @@ const calendarDateTime = require('../../../../utils/dateTime');
 const factsCopy = require('../../../../locales/zh-CN/venueFacts');
 const calendarCopy = require('../../../../locales/zh-CN/calendar');
 const natureCopy = require('../../../../locales/zh-CN/identityNatureRelations');
+const pickerCopy = require('../../../../locales/zh-CN/personnelPicker');
 function readNatureIds(rule) {
   const value=rule.natureIds==null?rule.nature_ids:rule.natureIds;
   if(value==null)return null;
@@ -396,12 +397,9 @@ module.exports = Behavior({
     condMultiPickerTarget: '',
     condMultiPickerTitle: '',
     condMultiPickerItems: [],
-    condMultiPickerSelectedIds: {},
-    condMultiPickerSelectedCount: 0,
-    condMultiPickerSearch: '',
-    condMultiPickerFilteredList: [],
+    condMultiPickerValues: [],
     condMultiPickerDeptTabs: [],
-    condMultiPickerActiveDeptTab: '',
+    condMultiPickerFilters: [],
     bookingWindowForm: emptyBookingWindow(),
     advanceHourOptions: Array.from({ length: 721 }, (_, index) => String(index) + localeCopy.copy_7bbe7387fa),
     advanceMinuteOptions: Array.from({ length: 60 }, (_, index) => localeCopy.advanceMinuteOption(String(index).padStart(2, '0'))),
@@ -2773,172 +2771,54 @@ module.exports = Behavior({
   // ── Condition Multi-Picker (replicates audit multi-picker pattern) ──
 
   openCondMultiPicker(e) {
-    const target = e.currentTarget.dataset.target; // 'dept' | 'wg' | 'ident'
-    let title, items, idField, nameField, selectedIdsArray;
-    if (target === 'dept') {
-      title = localeCopy.copy_6ee8d85d0a; items = this.data.allDepartments; idField = 'id'; nameField = 'name';
-      selectedIdsArray = this.data.ruleForm._editingCondition.deptIds || [];
-    } else if (target === 'wg') {
-      title = localeCopy.copy_eed7859498; items = this.data.allWorkGroups; idField = 'id'; nameField = 'name';
-      selectedIdsArray = this.data.ruleForm._editingCondition.wgIds || [];
-    } else {
-      title = localeCopy.copy_43c26e4c16; items = this.data.allIdentities.filter(item=>(item.natureIds||[]).some(id=>(this.data.ruleForm._editingCondition.natureIds||[]).includes(id))); idField = 'id'; nameField = 'name';
-      selectedIdsArray = this.data.ruleForm._editingCondition.identIds || [];
-    }
-
-    const selectedIds = {};
-    selectedIdsArray.forEach(id => { selectedIds[String(id)] = true; });
-
-    // Build items with deptId for work group target
-    let mappedItems;
-    if (target === 'wg') {
-      mappedItems = items.map(it => ({
-        id: it[idField] || it.id,
-        name: it[nameField] || it.name,
-        extra: it.departmentName || '',
-        deptId: it.departmentId || ''
-      }));
-    } else {
-      mappedItems = items.map(it => ({ id: it[idField] || it.id, name: it[nameField] || it.name, extra: '' }));
-    }
-
-    // Build department tabs if specific departments are selected
-    let deptTabs = [];
-    let activeDeptTab = '';
-    const cond = this.data.ruleForm._editingCondition || {};
-    if (target === 'wg' && cond.deptScope === 'specific' && cond.deptIds && cond.deptIds.length) {
-      const selectedDeptIds = cond.deptIds.map(function(s) { return String(s).trim(); }).filter(Boolean);
-      const deptMap = {};
-      mappedItems.forEach(function(wg) {
-        if (selectedDeptIds.indexOf(wg.deptId) >= 0) {
-          if (!deptMap[wg.deptId]) deptMap[wg.deptId] = { deptId: wg.deptId, deptName: wg.extra || localeCopy.copy_de00c3e48a, workGroups: [], selectedCount: 0 };
-          deptMap[wg.deptId].workGroups.push(wg);
-        }
-      });
-      deptTabs = selectedDeptIds.map(function(did) {
-        return deptMap[did] || { deptId: did, deptName: localeCopy.copy_de00c3e48a, workGroups: [], selectedCount: 0 };
-      });
-      // Initialize per-tab selected counts
-      deptTabs = deptTabs.map(function(tab) {
-        let count = tab.workGroups.filter(function(wg) { return selectedIds[String(wg.id)]; }).length;
-        return Object.assign({}, tab, { selectedCount: count });
-      });
-      if (deptTabs.length) activeDeptTab = deptTabs[0].deptId;
-    }
-
-    this.setData({
-      condMultiPickerVisible: true,
-      condMultiPickerTarget: target,
-      condMultiPickerTitle: title,
-      condMultiPickerItems: mappedItems,
-      condMultiPickerSelectedIds: selectedIds,
-      condMultiPickerSelectedCount: selectedIdsArray.length,
-      condMultiPickerSearch: '',
-      condMultiPickerDeptTabs: deptTabs,
-      condMultiPickerActiveDeptTab: activeDeptTab
+    const target = e.currentTarget.dataset.target;
+    const cond = this.data.ruleForm._editingCondition;
+    if (!cond || this.data.condMultiPickerVisible) return;
+    const data = this.data;
+    const groups = target === 'wg';
+    const departments = groups && cond.deptScope === 'specific' ? (cond.deptIds || []).map(String) : [];
+    const catalog = {
+      dept: [localeCopy.copy_6ee8d85d0a, data.allDepartments, cond.deptIds],
+      wg: [localeCopy.copy_eed7859498, data.allWorkGroups, cond.wgIds],
+      ident: [localeCopy.copy_43c26e4c16, data.allIdentities, cond.identIds]
+    };
+    const [title, source, selected] = catalog[target];
+    const items = (source || []).filter(item => {
+      if (target === 'ident') return (item.natureIds || []).some(id => (cond.natureIds || []).includes(id));
+      return !departments.length || departments.includes(String(item.departmentId));
+    }).map(item => ({
+      id: String(item.id), name: item.name,
+      departmentName: groups ? item.departmentName || '' : '',
+      deptId: groups ? String(item.departmentId || '') : ''
+    }));
+    const tabs = departments.map(deptId => {
+      const dept = (data.allDepartments || []).find(row => String(row.id) === deptId);
+      const workGroups = items.filter(item => item.deptId === deptId);
+      return {deptId,deptName:dept && dept.name || (workGroups[0] || {}).departmentName || localeCopy.copy_de00c3e48a,workGroups};
     });
-    this._applyCondMultiPickerFilters();
+    const byDept = new Map((data.allDepartments || []).map(dept => [String(dept.id),dept.name]));
+    const withGroups = new Set();
+    if (groups) for (const item of items) {
+      item.departmentName = item.departmentName || byDept.get(item.deptId) || '';
+      withGroups.add(item.deptId);
+    }
+    const filters = groups && !tabs.length ? [{key:'deptId',label:pickerCopy.department,
+      options:Array.from(byDept, ([id,name]) => ({id,name})).filter(item => withGroups.has(item.id))}] : [];
+    this.setData({
+      condMultiPickerVisible:true,condMultiPickerTarget:target,condMultiPickerTitle:title,
+      condMultiPickerFilters:filters,
+      condMultiPickerItems:items,condMultiPickerValues:(selected || []).map(String),condMultiPickerDeptTabs:tabs
+    });
   },
 
   closeCondMultiPicker() { this.setData({ condMultiPickerVisible: false }); },
 
-  onCondMultiPickerDeptTab(e) {
-    this.setData({ condMultiPickerActiveDeptTab: e.currentTarget.dataset.dept });
-    this._applyCondMultiPickerFilters();
-  },
-
-  onCondMultiPickerSearch(e) {
-    this.setData({ condMultiPickerSearch: e.detail.value });
-    this._applyCondMultiPickerFilters();
-  },
-
-  onCondMultiPickerToggle(e) {
-    const id = String(e.currentTarget.dataset.id);
-    const selected = { ...this.data.condMultiPickerSelectedIds };
-    if (selected[id]) { delete selected[id]; } else { selected[id] = true; }
-
-    // Update per-tab selected counts
-    let deptTabs = this.data.condMultiPickerDeptTabs;
-    if (deptTabs.length) {
-      deptTabs = deptTabs.map(tab => ({
-        ...tab,
-        selectedCount: tab.workGroups.filter(wg => selected[String(wg.id)]).length
-      }));
-    }
-
-    this.setData({
-      condMultiPickerSelectedIds: selected,
-      condMultiPickerSelectedCount: Object.keys(selected).length,
-      condMultiPickerDeptTabs: deptTabs
-    });
-  },
-
-  onCondMultiPickerSelectAll() {
-    const selected = { ...this.data.condMultiPickerSelectedIds };
-    this.data.condMultiPickerFilteredList.forEach(item => { selected[String(item.id)] = true; });
-
-    // Update per-tab selected counts
-    let deptTabs = this.data.condMultiPickerDeptTabs;
-    if (deptTabs.length) {
-      deptTabs = deptTabs.map(tab => ({
-        ...tab,
-        selectedCount: tab.workGroups.filter(wg => selected[String(wg.id)]).length
-      }));
-    }
-
-    this.setData({
-      condMultiPickerSelectedIds: selected,
-      condMultiPickerSelectedCount: Object.keys(selected).length,
-      condMultiPickerDeptTabs: deptTabs
-    });
-  },
-
-  onCondMultiPickerDeselectAll() {
-    // When dept tabs active, only deselect current tab
-    let deptTabs = this.data.condMultiPickerDeptTabs;
-    let selected = { ...this.data.condMultiPickerSelectedIds };
-    if (deptTabs.length) {
-      const activeTab = this.data.condMultiPickerActiveDeptTab;
-      deptTabs.forEach(tab => {
-        if (tab.deptId === activeTab) {
-          tab.workGroups.forEach(wg => { delete selected[String(wg.id)]; });
-        }
-      });
-      deptTabs = deptTabs.map(tab => ({
-        ...tab,
-        selectedCount: tab.workGroups.filter(wg => selected[String(wg.id)]).length
-      }));
-    } else {
-      selected = {};
-    }
-    this.setData({
-      condMultiPickerSelectedIds: selected,
-      condMultiPickerSelectedCount: Object.keys(selected).length,
-      condMultiPickerDeptTabs: deptTabs
-    });
-  },
-
-  _applyCondMultiPickerFilters() {
-    const keyword = (this.data.condMultiPickerSearch || '').trim().toLowerCase();
-    let filtered = this.data.condMultiPickerItems || [];
-
-    // Department tab filter for work group picker
-    if (this.data.condMultiPickerTarget === 'wg' && this.data.condMultiPickerDeptTabs.length) {
-      const activeTab = this.data.condMultiPickerActiveDeptTab;
-      filtered = filtered.filter(item => item.deptId === activeTab);
-    }
-
-    if (keyword) {
-      filtered = filtered.filter(item => (item.name || '').toLowerCase().indexOf(keyword) >= 0);
-    }
-    this.setData({ condMultiPickerFilteredList: filtered });
-  },
-
-  confirmCondMultiPicker() {
+  confirmCondMultiPicker(e) {
     const target = this.data.condMultiPickerTarget;
-    const selected = this.data.condMultiPickerSelectedIds || {};
-    const ids = Object.keys(selected);
-    const currentCondition = this.data.ruleForm._editingCondition || {};
+    const currentCondition = this.data.ruleForm._editingCondition;
+    if (!this.data.condMultiPickerVisible || !currentCondition || !Array.isArray(e.detail.ids)) return;
+    const selected = new Set(e.detail.ids);
+    const ids = this.data.condMultiPickerItems.filter(row => selected.has(row.id)).map(row => row.id);
     if (target === 'dept') {
       this.setData({
         'ruleForm._editingCondition': this._decorateEditingCondition({
@@ -2952,7 +2832,7 @@ module.exports = Behavior({
       if (this.data.condMultiPickerDeptTabs.length) {
         for (const tab of this.data.condMultiPickerDeptTabs) {
           if (!tab.workGroups.length) continue;
-          const hasSelection = tab.workGroups.some(wg => selected[String(wg.id)]);
+          const hasSelection = tab.workGroups.some(wg => selected.has(wg.id));
           if (!hasSelection) {
             appToast.showToast({ title: localeCopy.departmentWorkGroupRequired(tab.deptName || localeCopy.copy_de00c3e48a), icon: 'none' });
             return;

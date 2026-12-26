@@ -12,7 +12,6 @@ function harness(actions, respond, { enforced = true } = {}) {
   const context = { module: { exports: {} }, Behavior: value => value,
     require(name) {
       if (name.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
-      if (name.endsWith('/auditPersonnelView')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/adminUtils')) return { showShortToast: value => toasts.push(value), getErrorText: error => error.message };
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
       if (name.endsWith('/api')) return require(path.resolve(path.dirname(filename), name));

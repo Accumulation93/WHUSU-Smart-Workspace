@@ -3,73 +3,91 @@
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="personnel-picker-shell popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid">
       <view class="personnel-picker-header popup-header ui-dialog-header">
-        <view class="personnel-picker-title popup-title">{{title}}</view>
-        <text class="personnel-picker-close popup-close ui-motion-chip" catchtap="cancelSelection" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.close}}</text>
+        <view class="personnel-picker-title popup-title">{{title || (objectMode ? copy.chooseObjects : '')}}</view>
+        <text class="personnel-picker-close popup-close ui-motion-chip" catchtap="cancelSelection" aria-disabled="{{!!busy}}" hover-class="{{busy ? 'none' : 'ui-press-chip'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.close}}</text>
       </view>
-
       <scroll-view id="kb-personnel" scroll-top="{{dialogFieldScroll.personnel}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="personnel-picker-body ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural">
         <view class="personnel-picker-stack ui-dialog-stack ui-dialog-scroll-content">
           <view class="personnel-picker-context ui-dialog-summary" wx:if="{{contextText}}">{{contextText}}</view>
-
           <view class="personnel-picker-section personnel-picker-selection-summary ui-dialog-list-panel">
             <view class="personnel-picker-section-head personnel-picker-selected-head">
-              <text>{{selectedHeading}}</text>
-              <text class="personnel-picker-count">{{selectedCountText}}</text>
-              <text wx:if="{{selectedItems.length}}" class="personnel-picker-expand link ui-motion-chip" catchtap="toggleSelectedExpanded" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{selectedExpanded ? localeCopy.collapseSelected : localeCopy.expandSelected}}</text>
+              <text wx:if="{{selectedHeading}}">{{selectedHeading}}</text>
+              <text class="personnel-picker-count {{objectMode ? 'object-picker-count' : ''}}">{{selectedCountText}}</text>
+              <text wx:if="{{objectMode && allowClearAll && selected.length}}" class="personnel-picker-expand link ui-motion-chip" data-action="clearAll" catchtap="onPickerAction" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{selection.clearSelection}}</text>
+              <text wx:if="{{objectMode ? selected.length : selectedItems.length}}" class="personnel-picker-expand link ui-motion-chip" catchtap="toggleSelectedExpanded" aria-expanded="{{selectedExpanded}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{selectedExpanded ? localeCopy.collapseSelected : localeCopy.expandSelected}}</text>
             </view>
             <scroll-view wx:if="{{selectedExpanded && selectedItems.length}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="personnel-picker-list personnel-picker-selected-list ui-dialog-scroll--pane ui-dialog-selection-current">
-              <view class="personnel-picker-card personnel-picker-card-selected selection-option-card ui-motion-chip" wx:for="{{selectedItems}}" wx:key="selectionKey" data-key="{{item.selectionKey}}" catchtap="toggleOption" aria-role="checkbox" aria-checked="{{true}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                <view class="personnel-picker-card-content">
-                  <view class="personnel-picker-main">
-                    <view class="personnel-picker-name">{{item._displayName}}</view>
-                    <view class="personnel-picker-assignment" wx:if="{{selectionLevel === 'assignment'}}">{{item._assignmentText}}</view>
-                    <view class="personnel-picker-assignment-list" wx:else>
-                      <view class="personnel-picker-assignment" wx:for="{{item.assignments}}" wx:key="assignmentId" wx:for-item="assignment">{{assignment.assignmentNatureLabel || relations.natureMissing}} · {{assignment.assignmentLabel || localeCopy.assignmentUnavailable}}</view>
+              <view class="{{objectMode ? 'object-picker-grid' : ''}}">
+                <view class="personnel-picker-card personnel-picker-card-selected selection-option-card ui-choice-row is-selected ui-motion-chip {{objectMode ? 'object-picker-current object-picker-card' : ''}} {{objectMode && item.description ? 'object-picker-detail' : ''}}" wx:for="{{selectedItems}}" wx:key="selectionKey" data-key="{{item.selectionKey}}" data-current="{{true}}" catchtap="toggleOption" aria-role="checkbox" aria-checked="{{true}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                  <view class="personnel-picker-card-content">
+                    <view class="personnel-picker-main">
+                      <view class="personnel-picker-name">{{item._displayName}}</view>
+                      <view class="personnel-picker-assignment-list" wx:if="{{item._roleRows.length}}">
+                        <view class="personnel-picker-assignment" wx:for="{{item._roleRows}}" wx:key="key" wx:for-item="role">
+                          <text wx:for="{{role.tags}}" wx:key="kind" wx:for-item="tag" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                        </view>
+                      </view>
                     </view>
                   </view>
+                  <ui-icon wx:if="{{objectMode}}" name="x" tone="primary" sizeRole="context-trailing" />
                 </view>
               </view>
               <view class="scroll-tail-space"></view>
             </scroll-view>
           </view>
-
           <view class="personnel-picker-toolbar ui-dialog-toolbar ui-list-filter ui-list-filter-stack">
-            <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input id="field-personnel-0" data-kb="personnel" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="ui-list-filter-input" value="{{keyword}}" bindinput="onKeywordInput" placeholder="{{localeCopy.searchPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
-            <list-filter-row label="{{relations.nature}}" range="{{natureOptions}}" value="{{natureIndex}}" bindchange="onNatureChange" />
-            <list-filter-row label="{{localeCopy.department}}" range="{{departmentOptions}}" value="{{departmentIndex}}" bindchange="onDepartmentChange" />
-            <list-filter-row label="{{localeCopy.identity}}" range="{{identityOptions}}" value="{{identityIndex}}" bindchange="onIdentityChange" />
-            <list-filter-row label="{{localeCopy.workGroup}}" range="{{workGroupOptions}}" value="{{workGroupIndex}}" bindchange="onWorkGroupChange" />
+            <view class="ui-list-filter-search">
+              <ui-icon name="search" tone="muted" sizeRole="row-leading" />
+              <input id="field-personnel-0" data-kb="personnel" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="ui-list-filter-input" value="{{objectMode ? query : keyword}}" bindinput="onKeywordInput" placeholder="{{objectMode ? (keywordPlaceholder || copy.objectSearch) : localeCopy.searchPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" disabled="{{!!busy}}" />
+            </view>
+            <block wx:if="{{objectMode}}">
+              <list-filter-row class="object-picker-filter" wx:for="{{filterRows}}" wx:key="key" label="{{item.label}}" range="{{item.labels}}" value="{{item.index}}" data-filter="{{item.key}}" bindchange="onPickerFilter" />
+            </block>
+            <block wx:else>
+              <list-filter-row label="{{relations.nature}}" range="{{natureOptions}}" value="{{natureIndex}}" data-filter="nature" bindchange="onPickerFilter" />
+              <list-filter-row label="{{localeCopy.department}}" range="{{departmentOptions}}" value="{{departmentIndex}}" data-filter="department" bindchange="onPickerFilter" />
+              <list-filter-row label="{{localeCopy.identity}}" range="{{identityOptions}}" value="{{identityIndex}}" data-filter="identity" bindchange="onPickerFilter" />
+              <list-filter-row label="{{localeCopy.workGroup}}" range="{{workGroupOptions}}" range-key="label" value="{{workGroupIndex}}" data-filter="workGroup" bindchange="onPickerFilter" />
+            </block>
           </view>
-
           <slot name="extra"></slot>
-
           <view class="personnel-picker-section ui-dialog-list-panel">
-            <view class="personnel-picker-section-head">{{candidateHeading}}</view>
+            <view wx:if="{{objectMode}}" class="object-picker-actions button-row ui-action-pair">
+              <button class="secondary-btn ui-motion-button" disabled="{{busy || !canSelect}}" data-action="all" catchtap="onPickerAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{selection.selectVisible}}</button>
+              <button class="secondary-btn ui-motion-button" disabled="{{busy || !canClear}}" data-action="clear" catchtap="onPickerAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{filteredBulk ? selection.clearVisible : selection.clearSelection}}</button>
+            </view>
+            <view wx:else class="personnel-picker-section-head">{{candidateHeading}}</view>
             <view class="personnel-picker-empty" wx:if="{{loading}}"><app-loading text="{{selectionLevel === 'assignment' ? localeCopy.loadingAssignments : localeCopy.loading}}" /></view>
-            <view class="personnel-picker-error" wx:elif="{{errorText}}"><text>{{errorText}}</text><text class="link ui-motion-chip" catchtap="retry" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.retry}}</text></view>
+            <view class="personnel-picker-error" wx:elif="{{errorText}}"><text>{{errorText}}</text><text class="link ui-motion-chip" catchtap="onPickerAction" data-action="retry" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.retry}}</text></view>
             <scroll-view wx:else enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="personnel-picker-list personnel-picker-option-list ui-dialog-scroll--pane ui-dialog-selection-options">
-              <view class="personnel-picker-card selection-option-card ui-motion-chip {{item._selected ? 'personnel-picker-card-selected' : ''}}" wx:for="{{filteredOptions}}" wx:key="selectionKey" data-key="{{item.selectionKey}}" catchtap="toggleOption" aria-role="checkbox" aria-checked="{{item._selected}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                <view class="personnel-picker-card-content">
-                  <view class="personnel-picker-main">
-                    <view class="personnel-picker-name">{{item._displayName}}</view>
-                    <view class="personnel-picker-assignment" wx:if="{{selectionLevel === 'assignment'}}">{{item._assignmentText}}</view>
-                    <view class="personnel-picker-assignment-list" wx:else>
-                      <view class="personnel-picker-assignment" wx:for="{{item.assignments}}" wx:key="assignmentId" wx:for-item="assignment">{{assignment.assignmentNatureLabel || relations.natureMissing}} · {{assignment.assignmentLabel || localeCopy.assignmentUnavailable}}</view>
+              <view class="{{objectMode ? 'object-picker-grid' : ''}}">
+                <view class="personnel-picker-card selection-option-card ui-choice-row ui-motion-chip {{item._selected ? 'personnel-picker-card-selected is-selected' : ''}} {{objectMode ? 'object-picker-card' : ''}} {{objectMode && item.description ? 'object-picker-detail' : ''}} {{busy || (item.removeOnly && !item._selected) ? 'object-picker-inactive' : ''}}" wx:for="{{objectMode ? rows : filteredOptions}}" wx:key="selectionKey" data-key="{{item.selectionKey}}" catchtap="toggleOption" aria-role="checkbox" aria-checked="{{item._selected}}" aria-disabled="{{!!busy || (item.removeOnly && !item._selected)}}" hover-class="{{busy || (item.removeOnly && !item._selected) ? 'none' : 'ui-press-chip'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                  <view class="personnel-picker-card-content">
+                    <view class="personnel-picker-main">
+                      <view class="personnel-picker-name">{{item._displayName}}</view>
+                      <view class="personnel-picker-assignment-list" wx:if="{{item._roleRows.length}}">
+                        <view class="personnel-picker-assignment" wx:for="{{item._roleRows}}" wx:key="key" wx:for-item="role">
+                          <text wx:for="{{role.tags}}" wx:key="kind" wx:for-item="tag" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                        </view>
+                      </view>
+                      <view class="object-picker-description" wx:if="{{objectMode && item.description}}">{{item.description}}</view>
                     </view>
                   </view>
+                  <ui-icon wx:if="{{objectMode && item._selected}}" name="check" tone="primary" sizeRole="context-trailing" />
                 </view>
               </view>
-              <view class="personnel-picker-empty" wx:if="{{!optionCount}}">{{selectionLevel === 'assignment' ? localeCopy.emptyAssignments : localeCopy.empty}}</view>
-              <view class="personnel-picker-empty" wx:elif="{{!filteredOptions.length}}">{{selectionLevel === 'assignment' ? localeCopy.noMatchingAssignments : localeCopy.noMatch}}</view>
+              <view class="personnel-picker-empty" wx:if="{{!optionCount}}">{{objectMode ? (emptyText || (criterion ? copy.participantScope.empty : copy.noMatchingObjects)) : (selectionLevel === 'assignment' ? localeCopy.emptyAssignments : localeCopy.empty)}}</view>
+              <view class="personnel-picker-empty" wx:elif="{{objectMode ? !rows.length : !filteredOptions.length}}">{{objectMode ? (noMatchText || copy.noMatchingObjects) : (selectionLevel === 'assignment' ? localeCopy.noMatchingAssignments : localeCopy.noMatch)}}</view>
               <view class="scroll-tail-space"></view>
             </scroll-view>
           </view>
+          <slot wx:if="{{objectMode}}"></slot>
         </view>
       </scroll-view>
-
-      <view class="personnel-picker-footer button-row ui-dialog-footer">
-        <button class="secondary-btn ui-motion-button" catchtap="cancelSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.close}}</button>
-        <button class="primary-btn ui-motion-button" disabled="{{confirmLoading || confirmDisabled}}" catchtap="confirmSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{confirmLoading}}" />{{localeCopy.confirm}}</button>
+      <view class="personnel-picker-footer button-row ui-action-pair ui-dialog-footer">
+        <view wx:if="{{objectMode}}" class="object-picker-feedback"><slot name="footerFeedback"></slot></view>
+        <button class="secondary-btn ui-motion-button" disabled="{{!!busy}}" catchtap="cancelSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{objectMode ? localeCopy.cancelSelection : localeCopy.close}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{busy || confirmLoading || confirmDisabled}}" catchtap="confirmSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{!!confirmLoading}}" />{{localeCopy.confirm}}</button>
       </view>
     </view>
   </view>

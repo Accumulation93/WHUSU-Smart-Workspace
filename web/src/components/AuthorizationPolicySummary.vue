@@ -10,21 +10,39 @@
         <h3 class="field-label">{{ delegation ? ui.delegationSubjects : ui.subjects }}</h3>
         <div v-for="section in sections.subjects" :key="section.key" class="stack-tight">
           <strong>{{ section.label }}</strong>
-          <span v-for="line in section.lines" :key="line.key" class="muted">{{ line.label ? ui.dimensionLabel(line.label, line.value) : line.value }}</span>
+          <span v-for="line in section.lines" :key="line.key" class="muted">
+            <template v-if="line.workGroups?.length">
+              <span>{{ line.label }}</span>
+              <WorkGroupLabel v-for="group in line.workGroups" :key="group.id" :name="group.name" :department="group.departmentName" />
+            </template>
+            <template v-else>{{ line.label ? ui.dimensionLabel(line.label, line.value) : line.value }}</template>
+          </span>
         </div>
       </section>
       <section v-if="sections.allocationSubjects?.length" class="stack-tight">
         <h3 class="field-label">{{ sections.allocationSubjectsTitle }}</h3>
         <div v-for="section in sections.allocationSubjects" :key="section.key" class="stack-tight">
           <strong>{{ section.label }}</strong>
-          <span v-for="line in section.lines" :key="line.key" class="muted">{{ line.label ? ui.dimensionLabel(line.label, line.value) : line.value }}</span>
+          <span v-for="line in section.lines" :key="line.key" class="muted">
+            <template v-if="line.workGroups?.length">
+              <span>{{ line.label }}</span>
+              <WorkGroupLabel v-for="group in line.workGroups" :key="group.id" :name="group.name" :department="group.departmentName" />
+            </template>
+            <template v-else>{{ line.label ? ui.dimensionLabel(line.label, line.value) : line.value }}</template>
+          </span>
         </div>
       </section>
       <section class="stack-tight">
         <h3 class="field-label">{{ delegation ? ui.delegationScopeTitle : ui.scopes }}</h3>
         <div v-for="section in sections.scopes" :key="section.key" class="stack-tight">
           <strong>{{ section.label }}</strong>
-          <span v-for="line in section.lines" :key="line.key" class="muted">{{ ui.dimensionLabel(line.label, line.value) }}</span>
+          <span v-for="line in section.lines" :key="line.key" class="muted">
+            <template v-if="line.workGroups?.length">
+              <span>{{ line.label }}</span>
+              <WorkGroupLabel v-for="group in line.workGroups" :key="group.id" :name="group.name" :department="group.departmentName" />
+            </template>
+            <template v-else>{{ ui.dimensionLabel(line.label, line.value) }}</template>
+          </span>
         </div>
       </section>
     </div>
@@ -44,6 +62,7 @@
   </div>
 </template>
 <script setup>
+import WorkGroupLabel from './WorkGroupLabel.vue';
 import { computed } from 'vue';
 import presentation from '@/shared/authorizationPresentation.js';
 import ui from '@/locales/zh-CN/shared/authorization.js';

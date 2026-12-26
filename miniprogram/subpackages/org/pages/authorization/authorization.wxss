@@ -17,6 +17,9 @@
 .authorization-filter-row, .authorization-allocation-pager { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-inline-gap); }
 .authorization-allocation-pager { justify-content: center; }
 .authorization-allocation-filter { flex: 1 1 140px; min-width: 0; }
+.authorization-work-group-filter { flex: 0 0 100%; min-width: 0; }
+.authorization-group-name { display: inline-flex; flex-wrap: wrap; align-items: center; max-width: 100%; gap: 4px; overflow-wrap: anywhere; vertical-align: middle; }
+.authorization-group-name + .authorization-group-name { margin-left: var(--ui-inline-gap); }
 .authorization-filter-actions { display: flex; flex-wrap: wrap; align-items: center; flex: 0 1 auto; gap: var(--ui-inline-gap); max-width: 100%; }
 .authorization-allocation-filter > picker { display: block; }
 .authorization-allocation-filter .picker-value { min-width: 0; overflow-wrap: anywhere; }

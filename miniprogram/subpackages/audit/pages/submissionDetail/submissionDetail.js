@@ -38,6 +38,50 @@ function normalizeApprovalStepForView(step, index) {
   });
 }
 
+function emptyGroupOptions() {
+  return [{ id: '', name: localeCopy.copy_e986e973a2 }];
+}
+
+function changeIdentityDepartment(page, field, index) {
+  const data = page.data;
+  if (data[field + 'DeptIndex'] === index) return;
+  const department = data.identityPickerDeptOptions[index];
+  const groups = department && department.id ? data.allWorkGroups
+    .filter(group => group.id && group.name && group.departmentId === department.id)
+    .map(group => ({ id: group.id, name: group.name }))
+    .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')) : [];
+  page.setData({
+    [field + 'DeptIndex']: index,
+    [field + 'WgIndex']: 0,
+    [field + 'WgOptions']: emptyGroupOptions().concat(groups)
+  });
+}
+
+function identityScope(data, field) {
+  const scopeType = data.identityPickerScopeValues[data[field + 'ScopeIndex']] || 'all';
+  const scope = { scopeType, scopeDepartmentId: '', scopeDepartmentName: '', scopeWorkGroupId: '', scopeWorkGroupName: '' };
+  if (scopeType !== 'specific_department' && scopeType !== 'specific_work_group') return scope;
+  const departmentIndex = data[field + 'DeptIndex'];
+  const department = data.identityPickerDeptOptions[departmentIndex];
+  if (!department || !department.id || !data.allDepartments.some(item => item.id === department.id)) {
+    showShortToast(departmentIndex ? localeCopy.copy_9f09d6a2b3 : localeCopy.copy_eada426deb);
+    return null;
+  }
+  scope.scopeDepartmentId = department.id;
+  scope.scopeDepartmentName = department.name;
+  if (scopeType !== 'specific_work_group') return scope;
+  const groupIndex = data[field + 'WgIndex'];
+  const selected = data[field + 'WgOptions'][groupIndex];
+  const group = selected && selected.id && data.allWorkGroups.find(item => item.id === selected.id && item.departmentId === department.id);
+  if (!group) {
+    showShortToast(groupIndex ? localeCopy.copy_c4f6a0088b : localeCopy.copy_ec3b03ecc7);
+    return null;
+  }
+  scope.scopeWorkGroupId = group.id;
+  scope.scopeWorkGroupName = group.name;
+  return scope;
+}
+
 function decorateAdHocSteps(steps) {
   return steps.map((step, index) => {
     let fact;
@@ -127,9 +171,9 @@ Page({
     identityPickerScopeOptions: [localeCopy.copy_76d431a4dc, localeCopy.copy_4cecd19152, localeCopy.copy_b3cdc001ce, localeCopy.copy_17f5307ade, localeCopy.copy_5c499d7608],
     identityPickerScopeValues: ['all', 'same_department', 'same_work_group', 'specific_department', 'specific_work_group'],
     identityPickerDeptIndex: 0,
-    identityPickerDeptOptions: [localeCopy.copy_68f7277730],
+    identityPickerDeptOptions: [{ id: '', name: localeCopy.copy_68f7277730 }],
     identityPickerWgIndex: 0,
-    identityPickerWgOptions: [localeCopy.copy_e986e973a2],
+    identityPickerWgOptions: emptyGroupOptions(),
     identityPickerIdentIndex: 0,
     identityPickerIdentOptions: [localeCopy.copy_55780718f9],
 
@@ -169,6 +213,7 @@ Page({
     editIdentityPickerScopeIndex: 0,
     editIdentityPickerDeptIndex: 0,
     editIdentityPickerWgIndex: 0,
+    editIdentityPickerWgOptions: emptyGroupOptions(),
     editIdentityPickerIdentIndex: 0,
     editPersonPickerVisible: false,
     editPersonPickerDept: localeCopy.copy_31d4595959,
@@ -328,6 +373,7 @@ Page({
     this._pageActive = true;
     if (!orgSession.consume(this).changed) {
       this.refreshActiveWorkContext();
+      if (this._retryReferenceData) this.loadReferenceData();
       if (this._signingDraft) this.restoreSigningMaterials();
       return;
     }
@@ -361,6 +407,8 @@ Page({
   // ═══════════════════════════════════════════════
 
   async loadReferenceData() {
+    this._retryReferenceData = false;
+    const request = orgSession.beginRequest(this, 'auditReferenceData');
     try {
       const safeCall = promise => promise.catch(() => ({ status: 'error' }));
       const [deptRes, identRes, wgRes] = await Promise.all([
@@ -368,13 +416,19 @@ Page({
         safeCall(callFunction({ name: 'listIdentities', data: {} })),
         safeCall(callFunction({ name: 'listWorkGroups', data: {} }))
       ]);
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (this._pageActive === false) {
+        this._retryReferenceData = true;
+        return;
+      }
 
       const departments = (deptRes.status === 'success' ? deptRes.departments : []) || [];
       const identities = (identRes.status === 'success' ? identRes.identities : []) || [];
       const workGroups = (wgRes.status === 'success' ? wgRes.workGroups : []) || [];
 
-      const deptNames = [...new Set(departments.map(d => d.name).filter(Boolean))]
-        .sort((a, b) => a.localeCompare(b, 'zh-CN'));
+      const departmentOptions = departments.filter(item => item.id && item.name).map(item => ({ id: item.id, name: item.name }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+      const deptNames = [...new Set(departmentOptions.map(item => item.name))];
       const identNames = [...new Set(identities.map(i => i.name).filter(Boolean))];
       const wgNames = [...new Set(workGroups.map(w => w.name).filter(Boolean))]
         .sort((a, b) => a.localeCompare(b, 'zh-CN'));
@@ -383,8 +437,9 @@ Page({
         allDepartments: departments,
         allIdentities: identities,
         allWorkGroups: workGroups,
-        identityPickerDeptOptions: [localeCopy.copy_68f7277730, ...deptNames],
-        identityPickerWgOptions: [localeCopy.copy_e986e973a2, ...wgNames],
+        identityPickerDeptOptions: [{ id: '', name: localeCopy.copy_68f7277730 }, ...departmentOptions],
+        identityPickerDeptIndex: 0, identityPickerWgIndex: 0, identityPickerWgOptions: emptyGroupOptions(),
+        editIdentityPickerDeptIndex: 0, editIdentityPickerWgIndex: 0, editIdentityPickerWgOptions: emptyGroupOptions(),
         identityPickerIdentOptions: [localeCopy.copy_55780718f9, ...identNames],
         personPickerDeptOpts: [localeCopy.copy_31d4595959, ...deptNames],
         personPickerIdentOpts: [localeCopy.copy_31d4595959, ...identNames],
@@ -654,6 +709,7 @@ Page({
       identityPickerScopeIndex: 0,
       identityPickerDeptIndex: 0,
       identityPickerWgIndex: 0,
+      identityPickerWgOptions: emptyGroupOptions(),
       identityPickerIdentIndex: 0
     });
   },
@@ -692,7 +748,7 @@ Page({
 
   onIdentityDeptChange(e) {
     const idx = parseInt(e.detail.value);
-    this.setData({ identityPickerDeptIndex: idx });
+    changeIdentityDepartment(this, 'identityPicker', idx);
   },
 
   onIdentityWgChange(e) {
@@ -868,8 +924,6 @@ Page({
   confirmAdHocStep() {
     const sf = this.data.adHocStepForm;
     const identities = this.data.allIdentities;
-    const departments = this.data.allDepartments;
-    const workGroups = this.data.allWorkGroups;
 
     // Resolve identity from picker
     const identIdx = this.data.identityPickerIdentIndex;
@@ -887,43 +941,8 @@ Page({
       return;
     }
 
-    // Resolve scope
-    const scopeIdx = this.data.identityPickerScopeIndex;
-    const scopeValues = this.data.identityPickerScopeValues;
-    const scopeType = scopeValues[scopeIdx] || 'all';
-
-    let scopeDepartmentId = '';
-    let scopeDepartmentName = '';
-    let scopeWorkGroupId = '';
-    let scopeWorkGroupName = '';
-
-    if (scopeType === 'specific_department' || scopeType === 'specific_work_group') {
-      const deptIdx = this.data.identityPickerDeptIndex;
-      const deptOpts = this.data.identityPickerDeptOptions;
-      if (deptIdx <= 0) {
-        showShortToast(localeCopy.copy_eada426deb);
-        return;
-      }
-      const deptName = deptOpts[deptIdx];
-      const dept = departments.find(d => d.name === deptName);
-      if (!dept) { showShortToast(localeCopy.copy_9f09d6a2b3); return; }
-      scopeDepartmentId = dept.id;
-      scopeDepartmentName = dept.name;
-    }
-
-    if (scopeType === 'specific_work_group') {
-      const wgIdx = this.data.identityPickerWgIndex;
-      const wgOpts = this.data.identityPickerWgOptions;
-      if (wgIdx <= 0) {
-        showShortToast(localeCopy.copy_ec3b03ecc7);
-        return;
-      }
-      const wgName = wgOpts[wgIdx];
-      const wg = workGroups.find(w => w.name === wgName);
-      if (!wg) { showShortToast(localeCopy.copy_c4f6a0088b); return; }
-      scopeWorkGroupId = wg.id;
-      scopeWorkGroupName = wg.name;
-    }
+    const scope = identityScope(this.data, 'identityPicker');
+    if (!scope) return;
 
     const steps = [...this.data.adHocSteps];
     steps.push({
@@ -934,11 +953,7 @@ Page({
       approverHrId: '',
       approverHrName: '',
       actionType: sf.actionType,
-      scopeType: scopeType,
-      scopeDepartmentId: scopeDepartmentId,
-      scopeDepartmentName: scopeDepartmentName,
-      scopeWorkGroupId: scopeWorkGroupId,
-      scopeWorkGroupName: scopeWorkGroupName
+      ...scope
     });
 
     this.setData({
@@ -949,6 +964,7 @@ Page({
       identityPickerScopeIndex: 0,
       identityPickerDeptIndex: 0,
       identityPickerWgIndex: 0,
+      identityPickerWgOptions: emptyGroupOptions(),
       identityPickerIdentIndex: 0
     });
   },
@@ -988,14 +1004,6 @@ Page({
     if (actionType === 'either') return signingCopy.either;
     if (actionType === 'both') return localeCopy.copy_a63d02480e;
     return actionType || localeCopy.copy_8e2f75159e;
-  },
-
-  getScopeLabel(scopeType, scopeDepartmentName, scopeWorkGroupName) {
-    if (scopeType === 'same_department') return localeCopy.copy_37ad645951;
-    if (scopeType === 'same_work_group') return localeCopy.copy_2c67faf1c7;
-    if (scopeType === 'specific_department' && scopeDepartmentName) return scopeDepartmentName;
-    if (scopeType === 'specific_work_group' && scopeWorkGroupName) return (scopeDepartmentName || '') + ' · ' + scopeWorkGroupName;
-    return localeCopy.copy_9b3c1f7a01;
   },
 
   inferAuditFileMime(fileName, base64) {
@@ -2995,6 +3003,7 @@ Page({
       editIdentityPickerScopeIndex: 0,
       editIdentityPickerDeptIndex: 0,
       editIdentityPickerWgIndex: 0,
+      editIdentityPickerWgOptions: emptyGroupOptions(),
       editIdentityPickerIdentIndex: 0
     });
   },
@@ -3025,48 +3034,23 @@ Page({
   },
 
   onEditIdentityScopeChange(e) { this.setData({ editIdentityPickerScopeIndex: parseInt(e.detail.value) }); },
-  onEditIdentityDeptChange(e) { this.setData({ editIdentityPickerDeptIndex: parseInt(e.detail.value) }); },
+  onEditIdentityDeptChange(e) { changeIdentityDepartment(this, 'editIdentityPicker', Number(e.detail.value)); },
   onEditIdentityWgChange(e) { this.setData({ editIdentityPickerWgIndex: parseInt(e.detail.value) }); },
   onEditIdentityIdentChange(e) { this.setData({ editIdentityPickerIdentIndex: parseInt(e.detail.value) }); },
 
   confirmEditIdentityStep() {
     let sf = this.data.editStepForm;
     let identities = this.data.allIdentities;
-    let departments = this.data.allDepartments;
-    let workGroups = this.data.allWorkGroups;
     let identIdx = this.data.editIdentityPickerIdentIndex;
     let identOpts = this.data.identityPickerIdentOptions;
-    let scopeIdx = this.data.editIdentityPickerScopeIndex;
-    let scopeValues = this.data.identityPickerScopeValues;
 
     if (identIdx <= 0) { showShortToast(localeCopy.copy_d1856227b6); return; }
     let identName = identOpts[identIdx];
     let identity = identities.find(function(i) { return i.name === identName; });
     if (!identity) { showShortToast(localeCopy.copy_10d3269bb4); return; }
 
-    let scopeType = scopeValues[scopeIdx] || 'all';
-    let scopeDepartmentId = '', scopeDepartmentName = '', scopeWorkGroupId = '', scopeWorkGroupName = '';
-
-    if (scopeType === 'specific_department' || scopeType === 'specific_work_group') {
-      let deptIdx = this.data.editIdentityPickerDeptIndex;
-      let deptOpts = this.data.identityPickerDeptOptions;
-      if (deptIdx <= 0) { showShortToast(localeCopy.copy_eada426deb); return; }
-      let deptName = deptOpts[deptIdx];
-      let dept = departments.find(function(d) { return d.name === deptName; });
-      if (!dept) { showShortToast(localeCopy.copy_9f09d6a2b3); return; }
-      scopeDepartmentId = dept.id;
-      scopeDepartmentName = dept.name;
-    }
-    if (scopeType === 'specific_work_group') {
-      let wgIdx = this.data.editIdentityPickerWgIndex;
-      let wgOpts = this.data.identityPickerWgOptions;
-      if (wgIdx <= 0) { showShortToast(localeCopy.copy_ec3b03ecc7); return; }
-      let wgName = wgOpts[wgIdx];
-      let wg = workGroups.find(function(w) { return w.name === wgName; });
-      if (!wg) { showShortToast(localeCopy.copy_c4f6a0088b); return; }
-      scopeWorkGroupId = wg.id;
-      scopeWorkGroupName = wg.name;
-    }
+    const scope = identityScope(this.data, 'editIdentityPicker');
+    if (!scope) return;
 
     let steps = [...this.data.editSteps];
     steps.push({
@@ -3077,11 +3061,7 @@ Page({
       approverHrId: '',
       approverHrName: '',
       actionType: sf.actionType,
-      scopeType: scopeType,
-      scopeDepartmentId: scopeDepartmentId,
-      scopeDepartmentName: scopeDepartmentName,
-      scopeWorkGroupId: scopeWorkGroupId,
-      scopeWorkGroupName: scopeWorkGroupName
+      ...scope
     });
 
     this.setData({

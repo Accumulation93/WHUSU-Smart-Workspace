@@ -61,7 +61,12 @@ test('booking opens in place with schedule, purpose, flow and first approver', a
   await dialog.getByLabel(ui.copy_3bc010171a).selectOption('flow-1');
   await dialog.getByRole('button', { name: ui.copy_6986f4a5fd }).click();
   const selection = page.getByRole('dialog', { name: ui.copy_0522689efc });
-  await selection.getByRole('button', { name: 'Approver ' + relations.natureMissing + ' · Role B', exact:true }).click();
+  const candidate = selection.locator('.personnel-option');
+  await expect(candidate.locator('.list-row-title')).toHaveText('Approver');
+  await expect(candidate.locator('.chip-orange')).toHaveText(relations.natureMissing);
+  await expect(candidate.locator('.chip-blue')).toHaveText('Role B');
+  await candidate.click();
+  await expect(candidate).toHaveAttribute('aria-pressed', 'true');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   await dialog.getByRole('button', { name: ui.copy_02ef2f799d }).click();
   await expect.poll(state.reads).toBe(1);

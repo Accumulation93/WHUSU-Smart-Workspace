@@ -108,7 +108,9 @@ for(const group of groups||[]){
 for(const item of group.items||[]){
 for(const tag of item.tags||[]){
 const category=indexed.get(tag.category);
-if(category&& !category.options.some(option=>option.key===tag.key))category.options.push(tag);
+if(category&& !category.options.some(option=>option.key===tag.key)){
+category.options.push(tag.category==='workGroup'?{...tag,departmentName:item.departmentName||''}:tag);
+}
 }
 }
 }
@@ -171,8 +173,7 @@ return[relations?copy.scopeFieldLine(relations.nature,nature):nature].concat([['
 .map(([key,options,same,label])=>copy.scopeFieldLine(copy[label],(clause[same]?copy[same]:(clause[key]||[]).map(id=>{
 const option=(metadata[options]||[]).find(item=>item.id===id);
 if(!option)return copy.unnamed;
-const department=option.departmentId&&metadata.departments.find(item=>item.id===option.departmentId);
-return copy.optionWithDepartment(option.name,department&&department.name);
+return option.name;
 }).join('、')))));
 };
 return['audience','targets'].map(key=>({key,title:copy[key],hint:copy[key+'Help'],groups:rule[key].map((clause,index)=>({

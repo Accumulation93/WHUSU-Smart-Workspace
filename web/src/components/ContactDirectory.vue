@@ -10,8 +10,11 @@
         <div v-for="category in tagGroups" :key="category.key" class="tag-filter-row">
           <span class="tag-filter-label">{{ category.label }}</span>
           <div class="tag-options" role="group" :aria-label="category.label">
-            <button type="button" class="tag-option" :class="{ 'tag-option-active': !category.selectedCount }" :aria-pressed="!category.selectedCount" @click="clearTagGroup(category)">{{ pickerCopy.all }}</button>
-            <button v-for="option in category.options" :key="option.key" type="button" class="tag-option" :class="{ 'tag-option-active': option.selected }" :aria-pressed="option.selected" @click="toggleTag(option.key)">{{ option.label }}</button>
+            <button type="button" class="tag-option compact-choice" :class="{ 'tag-option-active': !category.selectedCount }" :aria-pressed="!category.selectedCount" @click="clearTagGroup(category)">{{ pickerCopy.all }}</button>
+            <button v-for="option in category.options" :key="option.key" type="button" class="tag-option compact-choice" :class="{ 'tag-option-active': option.selected }" :aria-pressed="option.selected" @click="toggleTag(option.key)">
+              <WorkGroupLabel v-if="option.departmentName" :name="option.label" :department="option.departmentName" />
+              <template v-else>{{ option.label }}</template>
+            </button>
           </div>
         </div>
         <button v-if="tagsSelected" type="button" class="tag-option tag-clear" @click="clearTags">{{ copy.clearTagFilters }}</button>
@@ -28,15 +31,15 @@
           <article v-for="item in group.items" :id="'contact-' + item.key" :key="item.key" class="list-row person-summary-row directory-position" role="button" tabindex="0" @click="openContact(item.key)" @keydown.enter.prevent="openContact(item.key)" @keydown.space.prevent="openContact(item.key)">
             <div class="info-head">
               <strong>{{ item.name }}</strong>
-              <span v-if="item.identityCategoryName" class="chip chip-blue">{{ item.identityCategoryName }}</span>
+
             </div>
-            <span v-if="item.hasAssignment !== false && (item.departmentName || item.workGroupName)" class="muted">{{ [item.departmentName, item.workGroupName].filter(Boolean).join(' · ') }}</span>
+            <AssignmentTags v-if="item.hasAssignment !== false" :assignment="item" />
           </article>
         </div>
       </section>
     </template>
     <section v-else ref="detailPanel" class="stack">
-      <div class="card directory-identity"><div class="stack-tight"><span class="muted">{{ copy.details }}</span><h2 class="section-title">{{ contact?.name }}</h2><div class="directory-tags"><span class="chip chip-blue">{{ contact?.departmentName }}</span><span v-if="contact?.identityCategoryName" class="chip">{{ contact.identityCategoryName }}</span><span v-if="contact?.workGroupName" class="chip">{{ contact.workGroupName }}</span></div></div><button v-if="!detailLoading && !detailNotice" class="btn btn-secondary directory-icon-action" :aria-label="copy.copyContact" :title="copy.copyContact" @click="copyValue(contact.copyText)"><UiIcon name="copy" size-role="context-leading" /></button></div>
+      <div class="card directory-identity"><div class="stack-tight"><span class="muted">{{ copy.details }}</span><h2 class="section-title">{{ contact?.name }}</h2><AssignmentTags v-if="contact" class="directory-tags" :assignment="contact" /></div><button v-if="!detailLoading && !detailNotice" class="btn btn-secondary directory-icon-action" :aria-label="copy.copyContact" :title="copy.copyContact" @click="copyValue(contact.copyText)"><UiIcon name="copy" size-role="context-leading" /></button></div>
       <AppLoading v-if="detailLoading" :text="copy.loadingDetail" />
       <p v-if="copyNotice" class="notice-line" role="status">{{ copyNotice }}</p>
       <p v-if="detailNotice" class="notice-line" role="alert">{{ detailNotice }}</p>
@@ -60,6 +63,8 @@
   </section>
 </template>
 <script setup>
+import AssignmentTags from '@/components/AssignmentTags.vue';
+import WorkGroupLabel from '@/components/WorkGroupLabel.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import copy from '@/locales/zh-CN/shared/contactDirectory.js';
 import pickerCopy from '@/locales/zh-CN/shared/personnelPicker.js';
@@ -144,7 +149,7 @@ onBeforeUnmount(() => { disposed = true; generation++; clearDetail(); groups.val
 .tag-filter-label { color: var(--ui-text-muted); font-size: var(--ui-type-label); font-weight: 700; }
 .tag-options { display: flex; align-items: center; gap: var(--ui-label-gap); min-width: 0; overflow-x: auto; }
 .tag-option { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: var(--ui-compact-height); padding-inline: var(--ui-inline-gap); border: 1px solid var(--ui-line-blue); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); color: var(--ui-text-body); font-size: var(--ui-type-label); line-height: var(--ui-leading-control); white-space: nowrap; cursor: pointer; }
-.tag-option-active { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); color: var(--ui-blue-700); }
+
 .tag-clear { justify-self: start; }
 .directory-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-field-gap); }
 .directory-position { cursor: pointer; }

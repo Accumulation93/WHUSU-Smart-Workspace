@@ -141,14 +141,14 @@
             </view>
             <view class="field" wx:if="{{identityPickerScopeValues[identityPickerScopeIndex] === 'specific_department' || identityPickerScopeValues[identityPickerScopeIndex] === 'specific_work_group'}}">
               <view class="field-label">{{localeCopy.copy_f1643742d1}}</view>
-        <picker range="{{identityPickerDeptOptions}}" value="{{identityPickerDeptIndex}}" bindchange="onIdentityDeptChange">
-                <view class="picker-value">{{identityPickerDeptOptions[identityPickerDeptIndex] || localeCopy.copy_eada426deb}}</view>
+        <picker range="{{identityPickerDeptOptions}}" range-key="name" value="{{identityPickerDeptIndex}}" bindchange="onIdentityDeptChange">
+                <view class="picker-value">{{identityPickerDeptOptions[identityPickerDeptIndex].name || localeCopy.copy_eada426deb}}</view>
               </picker>
             </view>
             <view class="field" wx:if="{{identityPickerScopeValues[identityPickerScopeIndex] === 'specific_work_group'}}">
               <view class="field-label">{{localeCopy.copy_237707b205}}</view>
-        <picker range="{{identityPickerWgOptions}}" value="{{identityPickerWgIndex}}" bindchange="onIdentityWgChange">
-                <view class="picker-value">{{identityPickerWgOptions[identityPickerWgIndex] || localeCopy.copy_ec3b03ecc7}}</view>
+        <picker range="{{identityPickerWgOptions}}" range-key="name" value="{{identityPickerWgIndex}}" bindchange="onIdentityWgChange">
+                <view class="picker-value">{{identityPickerWgOptions[identityPickerWgIndex].name || localeCopy.copy_ec3b03ecc7}}</view>
               </picker>
             </view>
             <view class="field">
@@ -628,14 +628,14 @@
               </view>
               <view class="field" wx:if="{{identityPickerScopeValues[editIdentityPickerScopeIndex] === 'specific_department' || identityPickerScopeValues[editIdentityPickerScopeIndex] === 'specific_work_group'}}">
                 <view class="field-label">{{localeCopy.copy_f1643742d1}}</view>
-        <picker range="{{identityPickerDeptOptions}}" value="{{editIdentityPickerDeptIndex}}" bindchange="onEditIdentityDeptChange">
-                  <view class="picker-value">{{identityPickerDeptOptions[editIdentityPickerDeptIndex] || localeCopy.copy_eada426deb}}</view>
+        <picker range="{{identityPickerDeptOptions}}" range-key="name" value="{{editIdentityPickerDeptIndex}}" bindchange="onEditIdentityDeptChange">
+                  <view class="picker-value">{{identityPickerDeptOptions[editIdentityPickerDeptIndex].name || localeCopy.copy_eada426deb}}</view>
                 </picker>
               </view>
               <view class="field" wx:if="{{identityPickerScopeValues[editIdentityPickerScopeIndex] === 'specific_work_group'}}">
                 <view class="field-label">{{localeCopy.copy_237707b205}}</view>
-        <picker range="{{identityPickerWgOptions}}" value="{{editIdentityPickerWgIndex}}" bindchange="onEditIdentityWgChange">
-                  <view class="picker-value">{{identityPickerWgOptions[editIdentityPickerWgIndex] || localeCopy.copy_ec3b03ecc7}}</view>
+        <picker range="{{editIdentityPickerWgOptions}}" range-key="name" value="{{editIdentityPickerWgIndex}}" bindchange="onEditIdentityWgChange">
+                  <view class="picker-value">{{editIdentityPickerWgOptions[editIdentityPickerWgIndex].name || localeCopy.copy_ec3b03ecc7}}</view>
                 </picker>
               </view>
               <view class="field">

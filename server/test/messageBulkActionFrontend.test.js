@@ -163,6 +163,44 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
   return { page, calls, toasts, modals };
 }
 
+function testOrganizationScopePicker() {
+  const base = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter';
+  const view = fs.readFileSync(path.join(projectRoot, base + '.wxml'), 'utf8');
+  const styles = fs.readFileSync(path.join(projectRoot, base + '.wxss'), 'utf8');
+  assert.equal(view.split('class="button-row ui-action-pair ui-dialog-footer"').length - 1, 2);
+  assert.ok(view.includes('ui-choice-row organization-picker-item'));
+  assert.ok(view.includes("pendingOrganizationIndex === index ? 'is-selected'"));
+  assert.ok(view.includes('aria-role="radio" aria-checked="{{pendingOrganizationIndex === index}}"'));
+  assert.doesNotMatch(styles, /\.(message-dialog-btn|organization-picker-actions|message-switch-actions|organization-picker-option-active)\b/);
+  const { page } = loadPage(base + '.js', {});
+  page.data.organizationOptions = page.buildOrganizationOptions([{id: 'a', name: 'Alpha'}, {id: 'b', name: 'Beta'}]);
+  const reads = [];
+  page.loadOverview = () => reads.push(clone(page.selectedOrganizationData()));
+  const select = index => page.selectOrganizationOption({currentTarget: {dataset: {index}}});
+  page.openOrganizationPicker();
+  select(1);
+  select(2);
+  assert.equal(page.data.pendingOrganizationIndex, 2);
+  assert.equal(page.data.selectedOrganizationId, '');
+  page.closeOrganizationPicker();
+  assert.equal(page.data.organizationPickerVisible, false);
+  page.openOrganizationPicker();
+  assert.equal(page.data.pendingOrganizationIndex, 0);
+  select(2);
+  page.confirmOrganizationPicker();
+  assert.equal(page.data.selectedOrganizationName, 'Beta');
+  page.openOrganizationPicker();
+  select(2);
+  page.confirmOrganizationPicker();
+  assert.deepEqual(reads, [{organizationId: 'b'}]);
+  page.openOrganizationPicker();
+  select(0);
+  page.confirmOrganizationPicker();
+  assert.equal(page.data.selectedOrganizationId, '');
+  assert.equal(page.data.selectedOrganizationName, locale.messageCenter.messages.allOrganizations);
+  assert.deepEqual(reads, [{organizationId: 'b'}, {}]);
+}
+
 function seedNotifications(page) {
   page.data.notifications = [{ id: 'notice-before', isRead: false }];
   page.data.notificationTotal = 1;
@@ -471,6 +509,7 @@ function testRegistrationAndServerContract() {
 }
 
 (async function run() {
+  testOrganizationScopePicker();
   testRegistrationAndServerContract();
   await testUnavailableMessageClicksStayOnPage();
   await testMessageCenterMarkAllPartialRefreshesTruth();

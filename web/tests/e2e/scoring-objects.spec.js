@@ -4,8 +4,10 @@ import scoreCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scor
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import personnelCopy from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import { sessionPayload } from './fixtures.js';
+import authorization from '../../src/locales/zh-CN/shared/authorization.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 
+const batch = authorization.configurationCopy.batch;
 const activities = [{id:'people',name:'人员活动',isCurrent:true,targetKind:'person'}, {id:'objects',name:'场地评价',targetKind:'object'}];
 async function mock(page) {
   const calls = [];
@@ -110,4 +112,52 @@ test('ungrouped objects omit group headings and result summaries while table cel
   await expect(page.locator('.data-table tbody tr').filter({hasText:'Ungrouped object'}).locator('td').nth(1)).toHaveText('');
   await expect(page.locator('.data-table tbody tr').filter({hasText:'Named object'}).locator('td').nth(1)).toHaveText('Gallery');
   await expect(page.getByText(extension.noGroup,{exact:true})).toHaveCount(0);
+});
+
+test('object merit feedback and expanded selection leave both actions clear and reachable',async({page},info)=>{
+  await mock(page);
+  const objects=Array.from({length:19},(_,index)=>({
+    id:'item-'+index,objectId:'item-'+index,targetKind:'object',name:'Artwork '+index,clauseIds:['merit'],
+    groupName:index===0?'Hall':'Gallery',description:index===0?'External reference '.repeat(6):''
+  }));
+  const writes=[];
+  await page.route('**/api/getPublicMeritList',route=>route.fulfill({json:{
+    status:'success',targetKind:'object',canDesignate:true,canViewMeritList:true,publicationId:'pub',
+    clauses:[{id:'merit',ruleId:'rule',scopeType:'all_objects',quotaLimit:1}],designationCandidates:objects,
+    meritList:writes.length?[{...objects[0],clauseId:'merit'}]:[]
+  }}));
+  await page.route('**/api/submitMeritListDesignations',route=>{
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({json:{status:'success'}});
+  });
+  await page.goto('/web/scoring/tasks?activityId=objects');
+  await page.getByRole('tab',{name:homeCopy.text.meritList,exact:true}).click();
+  await page.getByRole('button',{name:homeCopy.text.edit,exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  const confirm=dialog.getByRole('button',{name:personnelCopy.confirm,exact:true});
+  await dialog.locator('.object-option').first().click();
+  await dialog.getByLabel(extension.objectGroup).selectOption('Gallery');
+  await dialog.getByRole('button',{name:batch.selectVisible,exact:true}).click();
+  await dialog.getByRole('button',{name:personnelCopy.expandSelected,exact:true}).click();
+  await expect(dialog.locator('.selection-chosen > .chip')).toHaveCount(19);
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toHaveText(extension.selectFewerObjects.replace('{count}',18));
+  expect(writes).toHaveLength(0);
+  await dialog.locator('.dialog-body').evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await expect(dialog.locator('.object-option').last()).toBeInViewport({ratio:1});
+  await expect(confirm).toBeInViewport({ratio:1});
+  expect(await dialog.evaluate(node=>{
+    const [cancel,confirm]=[...node.querySelectorAll('.selection-footer .btn')].map(el=>el.getBoundingClientRect());
+    const feedback=node.querySelector('[role=alert]').getBoundingClientRect();
+    const body=node.querySelector('.dialog-body').getBoundingClientRect();
+    return node.scrollWidth<=node.clientWidth && body.bottom<=feedback.top && feedback.bottom<cancel.top
+      && cancel.right<confirm.left && confirm.right<=node.getBoundingClientRect().right && cancel.top===confirm.top;
+  })).toBe(true);
+  await dialog.screenshot({path:info.outputPath('object-quota-footer.png'),scale:'css'});
+  await dialog.getByRole('button',{name:batch.clearVisible,exact:true}).click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(dialog.locator('.selection-chosen > .chip')).toHaveCount(1);
+  await confirm.click();
+  await expect(page.locator('.data-table tbody')).toContainText('Artwork 0');
+  expect(writes).toMatchObject([{designationObjectIds:['item-0']}]);
 });

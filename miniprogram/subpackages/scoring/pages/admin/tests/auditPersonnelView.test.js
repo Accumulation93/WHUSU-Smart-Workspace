@@ -2,11 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const {
-  ALL_FILTER_KEY,
-  buildAuditPersonnelFilterOptions,
-  filterAuditPersonnel
-} = require('../modules/auditPersonnelView');
+const { normalizeOptions, optionNames, filterOptions } = require('../../../../../components/personnel-picker/personnelPickerModel');
 
 const people = [{
   id: 'person-1',
@@ -27,6 +23,7 @@ const people = [{
     },
     {
       assignmentId: 'assignment-2',
+      assignmentLabel: '部门负责人 · 权益部 · 调研组',
       departmentId: 'dept-b',
       department: '权益部',
       identityCategoryId: 'identity-leader',
@@ -38,32 +35,20 @@ const people = [{
 }];
 
 test('自然人授权候选展示全部岗位并提供三类岗位筛选', () => {
-  const options = buildAuditPersonnelFilterOptions(people, '全部');
-  assert.equal(options.departments.length, 3);
-  assert.equal(options.identities.length, 3);
-  assert.equal(options.workGroups.length, 3);
-  assert.equal(options.workGroups[2].label.includes(' · '), true);
-
-  const result = filterAuditPersonnel(people, {
-    departmentKey: 'dept-b',
-    identityKey: 'identity-leader',
-    workGroupKey: 'group-research'
-  }, '', 80);
+  const options = normalizeOptions(people, 'person');
+  assert.deepEqual(optionNames(options, 'departmentName'), ['秘书处', '权益部']);
+  assert.deepEqual(optionNames(options, 'identityCategoryName'), ['普通成员', '部门负责人']);
+  assert.deepEqual(optionNames(options, 'workGroupName'), ['文案组', '调研组']);
+  const result = filterOptions(options, {department: '权益部', identity: '部门负责人', workGroup: '调研组'});
   assert.equal(result.length, 1);
   assert.equal(result[0].assignments.length, 2);
   assert.equal(result[0].assignments[1].assignmentLabel, '部门负责人 · 权益部 · 调研组');
+  assert.equal('studentId' in result[0], false);
 });
 
 test('部门、身份类别、职能组必须由同一岗位共同满足', () => {
-  assert.equal(filterAuditPersonnel(people, {
-    departmentKey: 'dept-a',
-    identityKey: 'identity-leader',
-    workGroupKey: ALL_FILTER_KEY
-  }, '', 80).length, 0);
-  assert.equal(filterAuditPersonnel(people, {
-    departmentKey: ALL_FILTER_KEY,
-    identityKey: ALL_FILTER_KEY,
-    workGroupKey: 'group-research'
-  }, '调研组', 80).length, 1);
-  assert.equal(filterAuditPersonnel(people, {}, '旧职能组快照', 80).length, 0);
+  const options = normalizeOptions(people, 'person');
+  assert.equal(filterOptions(options, {department: '秘书处', identity: '部门负责人'}).length, 0);
+  assert.equal(filterOptions(options, {workGroup: '调研组', keyword: '调研组'}).length, 1);
+  assert.equal(filterOptions(options, {keyword: '旧职能组快照'}).length, 0);
 });

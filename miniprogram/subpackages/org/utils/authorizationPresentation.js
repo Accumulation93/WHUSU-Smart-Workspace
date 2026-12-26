@@ -6,23 +6,26 @@ const DIMENSION_LABELS = { natureId: 'nature', departmentId: 'department', ident
 const NAME_KEYS = { natureId: 'natureName', departmentId: 'departmentName', identityCategoryId: 'identityCategoryName', workGroupId: 'workGroupName' };
 
 function makeIndexes(directory) {
-  const result = { assignments: new Map(), adminGrants: new Map(), people: new Map(), dimensions: {} };
+  const result = { assignments: new Map(), adminGrants: new Map(), people: new Map(), dimensions: {}, workGroupDepartments: new Map() };
   for (const dimension of DIMENSIONS) result.dimensions[dimension] = new Map();
   for (const item of directory.assignments || []) {
     result.assignments.set(item.assignmentId, item);
     if (item.personId && item.name) result.people.set(item.personId, item.name);
     for (const dimension of DIMENSIONS) {
       if (item[dimension] && item[NAME_KEYS[dimension]]) {
-        const name = dimension === 'workGroupId' ? [item.departmentName, item.workGroupName].filter(Boolean).join(' · ') : item[NAME_KEYS[dimension]];
-        result.dimensions[dimension].set(item[dimension], name);
+        result.dimensions[dimension].set(item[dimension], item[NAME_KEYS[dimension]]);
+        if (dimension === 'workGroupId' && item.departmentName) result.workGroupDepartments.set(item.workGroupId, item.departmentName);
       }
     }
   }
   for (const item of directory.adminGrants || []) result.adminGrants.set(item.adminGrantId, item);
   for (const dimension of DIMENSIONS) {
     for (const item of directory.dimensions && directory.dimensions[dimension] || []) {
-      const department = item.departmentName || result.dimensions.departmentId.get(item.departmentId);
-      result.dimensions[dimension].set(item.id, dimension === 'workGroupId' ? [department, item.name].filter(Boolean).join(' · ') : item.name);
+      result.dimensions[dimension].set(item.id, item.name);
+      if (dimension === 'workGroupId') {
+        const department = item.departmentName || result.dimensions.departmentId.get(item.departmentId);
+        if (department) result.workGroupDepartments.set(item.id, department);
+      }
     }
   }
   return result;
@@ -68,12 +71,24 @@ function permissionSearchText(value) {
   return String(value || '').trim().toLowerCase().replace(/\s*·\s*/g, '');
 }
 
+function dimensionOption(key, id, name, indexes) {
+  return key === 'workGroupId' ? { id, name, departmentName: indexes.workGroupDepartments.get(id) || '' } : { id, name };
+}
+
+function lineSearchText(line) {
+  return line.workGroups ? line.workGroups.map(group => group.departmentName + group.name).join('、') : line.value;
+}
+
 function dimensionLines(dimensions, indexes, copy) {
   const lines = DIMENSIONS.filter(key => Object.prototype.hasOwnProperty.call(dimensions || {}, key)).map(key => {
     const selected = dimensions[key];
     const names = selected === 'same' ? copy.sameAsViewer : Array.isArray(selected) && selected.length
       ? selected.map(id => indexes.dimensions[key].get(id) || copy.unavailableReference).join('、') : copy.unavailableReference;
-    return { key, label: copy[DIMENSION_LABELS[key]], value: names };
+    const line = { key, label: copy[DIMENSION_LABELS[key]], value: names };
+    if (key === 'workGroupId' && Array.isArray(selected) && selected.length) {
+      line.workGroups = selected.map(id => dimensionOption(key, id, indexes.dimensions[key].get(id) || copy.unavailableReference, indexes));
+    }
+    return line;
   });
   if (!Object.prototype.hasOwnProperty.call(dimensions || {}, 'natureId')) {
     lines.unshift({ key: 'natureId', label: copy.nature, value: copy.legacyNatureScope });
@@ -124,7 +139,7 @@ function ruleCards(rules, directory, catalog, copy, query = '') {
   return rules.map(rule => ({ ...rule, ...policySections(rule.policy, directory, catalog, copy) })).filter(rule => {
     if (!needle) return true;
     const words = [rule.name].concat(rule.capabilityLabels);
-    for (const subject of rule.subjects) for (const line of subject.lines) words.push(line.value);
+    for (const subject of rule.subjects) for (const line of subject.lines) words.push(lineSearchText(line));
     return permissionSearchText(words.join(' ')).includes(needle);
   });
 }
@@ -141,7 +156,7 @@ function allocationOptions(management, directory, copy) {
     effect: all.concat([{ id: 'allow', name: copy.allow }, { id: 'deny', name: copy.deny }])
   };
   const indexes = makeIndexes(directory);
-  for (const key of DIMENSIONS) result[key] = all.concat([...indexes.dimensions[key]].map(([id, name]) => ({ id, name })));
+  for (const key of DIMENSIONS) result[key] = all.concat([...indexes.dimensions[key]].map(([id, name]) => dimensionOption(key, id, name, indexes)));
   return result;
 }
 
@@ -197,9 +212,9 @@ function allocationCards(management, directory, copy, query = '', selection = {}
     if (dimensions.length && !row.matchedAssignments.some(item => dimensions.every(key => item[key] === filters[key]))) return false;
     if (!needle) return true;
     const values = [row.roleName, row.name, ...row.scopeNames, ...(row.capabilityLabels || [])];
-    for (const recipient of row.recipientRows) values.push(recipient.name, recipient.detail, ...(recipient.lines || []).map(line => line.value));
-    for (const subject of row.allocationSubjects) for (const line of subject.lines) values.push(line.label, line.value);
-    for (const scope of row.scopes) for (const line of scope.lines) values.push(line.label, line.value);
+    for (const recipient of row.recipientRows) values.push(recipient.name, recipient.detail, ...(recipient.lines || []).map(lineSearchText));
+    for (const subject of row.allocationSubjects) for (const line of subject.lines) values.push(line.label, lineSearchText(line));
+    for (const scope of row.scopes) for (const line of scope.lines) values.push(line.label, lineSearchText(line));
     return permissionSearchText(values.join(' ')).includes(needle);
   });
 }

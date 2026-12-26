@@ -19,9 +19,11 @@ const groups = {
 
 for (const width of [375, 768, 1024]) {
   test(`native publication action projection preserves two rows at ${width}px`, async ({ page }, testInfo) => {
+    const template = fs.readFileSync(path.join(root,'miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'),'utf8');
+    for (const group of ['publication-action-grid','scoring-category-action-grid']) expect(template).toContain('button-row ui-action-pair ' + group);
     await page.setViewportSize({ width, height: 1200 });
     const styles = css('miniprogram/app.wxss', width) + css('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss', width);
-    const panels = Object.entries(groups).map(([name, labels]) => `<view class="${name === 'category' ? 'scoring-rules-section' : 'publication-relations'}"><view class="rule-panel"><view class="button-row ${name === 'category' ? 'scoring-category-action-grid' : 'publication-action-grid'}" data-group="${name}">${labels.map((label, index) => `<button class="${index === 0 ? 'primary-btn' : 'secondary-btn'} ui-motion-button">${label}</button>`).join('')}</view></view></view>`).join('');
+    const panels = Object.entries(groups).map(([name, labels]) => `<view class="${name === 'category' ? 'scoring-rules-section' : 'publication-relations'}"><view class="rule-panel"><view class="button-row ui-action-pair ${name === 'category' ? 'scoring-category-action-grid' : 'publication-action-grid'}" data-group="${name}">${labels.map((label, index) => `<button class="${index === 0 ? 'primary-btn' : 'secondary-btn'} ui-motion-button">${label}</button>`).join('')}</view></view></view>`).join('');
     await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}button{font:inherit}${styles}</style><page><view class="page"><view class="admin-workbench"><view class="section-stack">${panels}</view></view></view></page>`);
     const measurements = {};
     for (const name of Object.keys(groups)) {

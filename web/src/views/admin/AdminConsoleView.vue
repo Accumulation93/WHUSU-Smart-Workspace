@@ -92,7 +92,7 @@
             </span>
             <details v-if="row.assignments?.length" class="stack-tight">
               <summary>{{ copy.hr.assignmentLabel }} {{ row.assignments.length }}</summary>
-              <span v-for="assignment in row.assignments" :key="assignment.assignmentId" class="muted break-all">{{ [assignment.identityCategoryName, assignment.department, assignment.workGroup].filter(Boolean).join(' · ') }}</span>
+              <AssignmentTags v-for="assignment in row.assignments" :key="assignment.assignmentId" :assignment="assignment" />
             </details>
             <button v-if="canReadGovernance && row.personId" class="btn-quiet" :disabled="actionBusy" @click="router.replace({name:'adminConsole',query:{subApp:'hr',tab:'hrInfo',hrId:row.hrId||row.id}})">{{ copy.admin.memberDetailTitle }}</button>
           </div>
@@ -112,6 +112,7 @@
 </template>
 
 <script setup>
+import AssignmentTags from '@/components/AssignmentTags.vue';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import ContactDirectoryAdmin from '@/components/ContactDirectoryAdmin.vue';

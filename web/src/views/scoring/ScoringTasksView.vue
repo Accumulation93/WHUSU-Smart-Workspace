@@ -34,13 +34,11 @@
           :tabindex="canOpenScore(target) ? 0 : -1" :aria-disabled="!canOpenScore(target)" @click="openScore(target)"
           @keydown.enter.prevent="openScore(target)" @keydown.space.prevent="openScore(target)">
           <div class="target-main"><span class="target-name break-all">{{ target.name }}</span>
-            <span class="target-tags"><span v-if="target.identity" class="chip chip-blue">{{ target.identity }}</span>
+            <span class="target-tags">
               <span class="chip" :class="isScored(target) ? 'chip-green' : 'chip-orange'">{{ isScored(target) ? copy.scoring.scoreStatusScored : copy.scoring.scoreStatusPending }}</span>
             </span>
           </div>
-          <span v-if="target.department" class="target-meta break-all">{{ target.department }}</span>
-          <span v-if="target.workGroup" class="target-meta break-all">{{ target.workGroup }}</span>
-          <span v-if="target.needsAssignmentDisambiguation && target.assignmentId" class="chip chip-sky assignment-chip">{{ assignmentText(target) }}</span>
+          <AssignmentTags v-if="target.targetKind !== 'object'" :class="{ 'assignment-chip': target.needsAssignmentDisambiguation && target.assignmentId }" :assignment="assignmentFor(target)" />
         </div>
       </div>
     </section>
@@ -52,6 +50,7 @@
 </template>
 
 <script setup>
+import AssignmentTags from '@/components/AssignmentTags.vue';
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
@@ -103,12 +102,11 @@ const groups = computed(() => {
   }
   return Array.from(result, ([identity, items]) => ({ identity, targets: items }));
 });
-function assignmentText(target) {
+function assignmentFor(target) {
   const label = typeof target.assignmentLabel === 'object' && target.assignmentLabel ? target.assignmentLabel : {};
   const nature = label.assignmentNature || target.assignmentNature || target.assignmentKind;
-  return [{ staff: home.assignmentNatureStaff, liaison: home.assignmentNatureLiaison, other: home.assignmentNatureOther }[nature] || nature,
-    label.department || target.department, label.identityCategory || target.identityCategory || target.identity,
-    label.workGroup || target.workGroup].filter(Boolean).join(' · ');
+  return { ...target, ...label, assignmentNatureLabel: label.assignmentNatureLabel || target.assignmentNatureLabel
+    || { staff: home.assignmentNatureStaff, liaison: home.assignmentNatureLiaison, other: home.assignmentNatureOther }[nature] || nature };
 }
 function goWorkRole() { router.push({ name: 'workRole' }); }
 async function changeActivity(id) {
@@ -181,6 +179,6 @@ onBeforeUnmount(() => { active = false; generation++; targets.value = []; activi
 .target-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-list-gap); }
 .target-name { min-width: 0; font-size: var(--ui-type-value); font-weight: 700; }
 .target-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-inline-gap); min-width: 0; }
-.target-meta { color: var(--ui-text-muted); font-size: var(--ui-type-label); line-height: var(--ui-leading-body); }
+
 .target-card:focus-visible { outline: var(--ui-line-blue) solid 2px; outline-offset: 2px; }
 </style>

@@ -295,6 +295,45 @@ button:disabled,
   box-shadow: var(--ui-compact-primary-shadow);
 }
 
+/* Compact options use aria-pressed or a real checkbox. Full rows retain their own selected border. */
+.compact-choice {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+:root button.compact-choice[aria-pressed="true"],
+:root button.btn-quiet[aria-pressed="true"],
+:root label.compact-choice:has(input:checked),
+.authorization-workspace .choice-grid .selected,
+.authorization-picker-tools .selected {
+  border-color: transparent;
+  color: var(--ui-blue-800);
+  background: var(--ui-option-selected-bg);
+  box-shadow: var(--ui-field-shadow);
+  font-weight: 700;
+}
+button.compact-choice[aria-pressed="true"] .list-row-title { color: inherit; }
+button.compact-choice:focus-visible,
+button.btn-quiet[aria-pressed]:focus-visible,
+button.selection-option-card:focus-visible,
+label.compact-choice:has(input:focus-visible) {
+  outline: 2px solid var(--ui-blue-700);
+  outline-offset: -2px;
+}
+
+.selection-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-list-gap);
+}
+.selection-actions > button {
+  min-width: 0;
+  min-height: var(--ui-control-height);
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .btn-quiet-danger {
   border-color: rgba(254, 202, 202, 0.9);
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(254, 242, 242, 0.84));

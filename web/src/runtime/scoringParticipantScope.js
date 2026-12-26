@@ -62,9 +62,12 @@ export function validateCriteria(criteria, dictionaries, target = false) {
 export function optionName(dictionaries, key, id) {
   const item = dictionaries[key].get(id);
   if (!item) return extension.visibilityGroups.unavailableOption;
-  if (key !== 'workGroupIds') return item.name;
-  const department = dictionaries.departmentIds.get(item.departmentId);
-  return department ? text.summary([department.name, item.name]) : item.name;
+  return item.name;
+}
+
+export function groupDepartment(dictionaries, id) {
+  const item = dictionaries.workGroupIds.get(id);
+  return item?.departmentName || dictionaries.departmentIds.get(item?.departmentId)?.name || '';
 }
 
 export function criteriaSummary(criteria, dictionaries) {
@@ -74,9 +77,7 @@ export function criteriaSummary(criteria, dictionaries) {
     if (value === null) continue;
     if (value === 'same') parts.push(same);
     else if (Array.isArray(value) && value.length) {
-      parts.push(text.values(value.map(id => key === 'workGroupIds' && criteria.departmentIds?.length === 1
-        ? dictionaries[key].get(id)?.name || extension.visibilityGroups.unavailableOption
-        : optionName(dictionaries, key, id))));
+      parts.push(text.values(value.map(id => optionName(dictionaries, key, id))));
     } else return text.incomplete;
   }
   return parts.length ? text.summary(parts) : text.all;

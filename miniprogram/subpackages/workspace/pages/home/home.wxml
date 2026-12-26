@@ -208,7 +208,11 @@
                   <view class="member-name" wx:if="{{publicationTargetKind === 'object'}}">{{m.name}}</view>
                   <view class="member-name" wx:else><person-link name="{{m.name}}" assignment-id="{{m.targetAssignmentId || m.assignmentId}}" hr-id="{{m.targetHrId}}" /></view>
                   <view class="{{m.groupName || m.description ? 'member-detail' : ''}}" wx:if="{{publicationTargetKind === 'object'}}"><text wx:if="{{m.groupName}}" class="result-group-mode-chip">{{m.groupName}}</text><view wx:if="{{m.description}}">{{m.description}}</view></view>
-                  <view class="member-detail" wx:else>{{m.identity}}<text wx:if="{{m.department}}"> · {{m.department}}</text><text wx:if="{{m.workGroup}}"> · {{m.workGroup}}</text></view>
+                  <view class="member-detail ui-role-tags" wx:else>
+                    <text wx:if="{{m.department}}" class="ui-role-tag ui-role-tag-department">{{m.department}}</text>
+                    <text wx:if="{{m.workGroup}}" class="ui-role-tag ui-role-tag-workGroup">{{m.workGroup}}</text>
+                    <text wx:if="{{m.identity}}" class="ui-role-tag ui-role-tag-identity">{{m.identity}}</text>
+                  </view>
                 </view>
                 <view class="score-display">
                   <view class="score-value">{{group.displayMode === 'grade' ? (m.grade || copy.unrated) : m.finalScore}}</view>
@@ -239,7 +243,11 @@
             <view class="member-name" wx:if="{{publicationTargetKind === 'object'}}">{{item.name}}</view>
             <view class="member-name" wx:else><person-link name="{{item.name}}" assignment-id="{{item.targetAssignmentId || item.assignmentId}}" hr-id="{{item.targetHrId}}" /></view>
             <view class="{{item.groupName || item.description ? 'member-detail' : ''}}" wx:if="{{publicationTargetKind === 'object'}}"><text wx:if="{{item.groupName}}" class="result-group-mode-chip">{{item.groupName}}</text><view wx:if="{{item.description}}">{{item.description}}</view></view>
-            <view class="member-detail" wx:else>{{item.identity}}<text wx:if="{{item.department}}"> · {{item.department}}</text><text wx:if="{{item.workGroup}}"> · {{item.workGroup}}</text></view>
+            <view class="member-detail ui-role-tags" wx:else>
+              <text wx:if="{{item.department}}" class="ui-role-tag ui-role-tag-department">{{item.department}}</text>
+              <text wx:if="{{item.workGroup}}" class="ui-role-tag ui-role-tag-workGroup">{{item.workGroup}}</text>
+              <text wx:if="{{item.identity}}" class="ui-role-tag ui-role-tag-identity">{{item.identity}}</text>
+            </view>
           </view>
           <view class="score-display">
             <view class="score-value">{{displayMode === 'grade' ? item.grade : item.finalScore}}</view>

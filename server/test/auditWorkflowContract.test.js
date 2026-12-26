@@ -37,6 +37,7 @@ const adminRouteSource = hydrateLocale(
 );
 const behaviorSource = fs.readFileSync(behaviorPath, 'utf8');
 const personnelPickerWxmlSource = fs.readFileSync(personnelPickerWxmlPath, 'utf8');
+const objectPickerWxml = require('../../scripts/lib/miniprogramSource').readMarkup(path.resolve(__dirname, '../../miniprogram/components/scoring-object-picker/scoring-object-picker.wxml'));
 const adminCopy = require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const adminWxmlSource = hydrateLocale(
   require('../../scripts/lib/miniprogramSource').readMarkup(adminWxmlPath),
@@ -102,11 +103,16 @@ assert.deepStrictEqual(stepConditions[1], [{
 
 assert(behaviorSource.includes("_auditConditionTarget: 'step'"),
   '打开步骤条件编辑器必须明确写入步骤表单，不能沿用发起条件表单');
-assert(behaviorSource.includes('auditMultiPickerSelectedCount: Object.keys(selectedIds).length'),
-  '选择器打开时必须同步已选数量');
+assert(adminWxmlSource.includes('value="{{auditMultiPickerValue}}"')
+  && adminWxmlSource.includes('departments="{{auditMultiPickerDeptTabs}}"')
+  && adminWxmlSource.includes('filtered-bulk="{{true}}"')
+  && behaviorSource.includes('auditMultiPickerValue: selected')
+  && objectPickerWxml.includes('selectedCountText'),
+  '审批字典必须向共享对象选择器传入原选择、部门分区及筛选范围，并显示实际已选数量');
 assert(behaviorSource.includes("cond.assignmentIds = c.assignmentIds")
   && behaviorSource.includes('_auditAssignmentOptions()')
-  && behaviorSource.includes("updateObj[formPrefix + '.assignmentIds']"),
+  && behaviorSource.includes("[prefix + '.assignmentIds']")
+  && behaviorSource.includes("[prefix + '.personHrIds']"),
   '模板指定人员必须按具体岗位选择并同时提交人员与岗位 ID');
 assert(adminWxmlSource.includes('auditStepConditionForm.assignmentNames')
   && adminWxmlSource.includes('auditStarterConditionForm.assignmentNames'),
@@ -136,14 +142,21 @@ assert(templateStepModelSource.includes('allow_approver_designation')
 for (const visibleState of [
   'auditTemplateStepEditorVisible',
   'auditStarterConditionEditorVisible',
-  'auditSubmissionDetailVisible',
-  'auditMultiPickerVisible',
-  'auditIdentityPickerVisible'
+  'auditSubmissionDetailVisible'
 ]) {
   const portalPattern = new RegExp(`<viewport-portal\\s+wx:if="\\{\\{${visibleState}\\}\\}">[\\s\\S]*?<view\\s+class="popup-mask ui-overlay"\\s+wx:if="\\{\\{${visibleState}\\}\\}"`);
   assert(portalPattern.test(adminWxmlSource),
     `${visibleState} 必须由按需创建的 viewport-portal 提升到页面根层，关闭时必须销毁原生脱离层`);
 }
+assert(adminWxmlSource.includes('<scoring-object-picker visible="{{auditMultiPickerVisible}}" criterion="{{true}}"')
+  && objectPickerWxml.includes('<viewport-portal wx:if="{{visible}}">')
+  && !adminWxmlSource.includes('auditIdentityPickerVisible')
+  && !adminWxmlSource.includes('auditMultiPickerFilteredList'),
+  '审批字典只允许使用带独立遮罩的共享对象选择器');
+assert(adminWxmlSource.includes('<personnel-picker visible="{{auditAssignmentPickerVisible}}"')
+  && adminWxmlSource.includes('selectionLevel="assignment" multiple="{{true}}" bindcancel="closeAuditAssignmentPicker"')
+  && !adminWxmlSource.includes("auditMultiPickerTarget === 'personHrIds'"),
+  '审批步骤与发起条件指定岗位必须走公共人员组件');
 assert(/<personnel-picker\s+visible="\{\{auditPersonnelPickerVisible\}\}"/.test(adminWxmlSource)
   && /<viewport-portal\s+wx:if="\{\{visible\}\}"/.test(personnelPickerWxmlSource),
   '审核人员选择必须复用按需创建 viewport-portal 的全局 personnel-picker');

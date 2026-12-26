@@ -42,7 +42,15 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   await expect(page).toHaveURL(admin ? /\/venue\/manage$/ : /\/venue\/pending$/);
   await dialog.getByRole('button', { name: ui.copy_6986f4a5fd }).click();
   const selection = page.getByRole('dialog', { name: ui.copy_1f13a570b9 });
-  await selection.getByRole('button', { name: 'Person A ' + relations.natureMissing + ' · Role B', exact: true }).click();
+  async function chooseAssignment(department) {
+    const row = selection.locator('.personnel-option').filter({ has: page.getByText(department, { exact: true }) });
+    await expect(row.locator('.list-row-title')).toHaveText('Person A');
+    await expect(row.locator('.chip-orange')).toHaveText(relations.natureMissing);
+    await expect(row.locator('.chip-blue')).toHaveText(department);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+  }
+  await chooseAssignment('Department B');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   const choice = dialog.getByRole('button', { name: ui.copy_6986f4a5fd, exact: true });
   const table = dialog.locator('.readonly-person-table');
@@ -50,7 +58,7 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   await expect(table).toContainText('Role B');
   await expect(choice).toHaveText(ui.copy_6986f4a5fd);
   await choice.click();
-  await selection.getByRole('button', { name: 'Person A ' + relations.natureMissing + ' · Role A', exact: true }).click();
+  await chooseAssignment('Department A');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   await expect(table.locator('tbody tr')).toHaveCount(2);
   await choice.scrollIntoViewIfNeeded();
@@ -65,7 +73,7 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   await expect(table).toHaveCount(0);
   await choice.click();
-  await selection.getByRole('button', { name: 'Person A ' + relations.natureMissing + ' · Role B', exact: true }).click();
+  await chooseAssignment('Department B');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   await dialog.getByLabel(ui.copy_bddb855314).fill('Approved by current role');
   await expect(dialog.getByLabel(ui.copy_bddb855314)).not.toHaveCSS('border-radius', '0px');

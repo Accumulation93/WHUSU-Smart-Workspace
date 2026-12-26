@@ -423,7 +423,7 @@ onBeforeUnmount(() => { active = false; generation++; clearMeritEditor(); result
 .publication-filter-row > .field-label { flex: none; }
 .publication-filter-scroll { display: flex; gap: var(--ui-inline-gap); overflow-x: auto; min-width: 0; }
 .publication-filter-scroll > button { flex: none; }
-.publication-filter-scroll > button[aria-pressed="true"] { color: var(--ui-chip-blue-text); background: var(--ui-chip-blue-bg); border-color: var(--ui-blue-700); }
+
 .publication-group { border: var(--ui-card-border); border-radius: var(--ui-card-radius); background: var(--ui-card-bg); box-shadow: var(--ui-card-shadow); }
 .publication-group-head { width: 100%; display: flex; align-items: center; gap: var(--ui-inline-gap); padding: var(--ui-list-padding-y) var(--ui-list-padding-x); color: var(--ui-text); font: inherit; border: 0; border-radius: var(--ui-card-radius); background: transparent; cursor: pointer; text-align: left; }
 .publication-group-label { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import text from '../../src/locales/zh-CN/shared/scoringExtension.js';
+import controls from '../../src/locales/zh-CN/shared/controlLayout.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 
 async function setup(page) {
@@ -91,4 +92,26 @@ test('object designation summaries do not invent a group or leave a separator fo
   const row=page.locator('.publication-object-row').filter({hasText:'Object without group'});
   await expect(row.locator('span')).toHaveText('');
   await expect(page.getByText(text.noGroup,{exact:true})).toHaveCount(0);
+});
+
+test('publication object groups use a shared draft and only confirmed groups are saved',async({page})=>{
+  const state=await setup(page);
+  await page.goto('/web/admin?subApp=scoring&tab=publications');
+  await page.getByRole('button',{name:ui.newResultViewRule,exact:true}).click();
+  await page.getByRole('button',{name:'Staff',exact:true}).click();
+  await page.getByRole('combobox',{name:ui.resultViewerDepartments,exact:true}).selectOption('dept');
+  await page.getByRole('combobox',{name:ui.resultViewerIdentity,exact:true}).selectOption('identity');
+  await page.getByRole('combobox',{name:ui.resultViewScopeTitle,exact:true}).selectOption('object_groups');
+  const open=page.getByRole('button',{name:text.chooseObjectGroups,exact:true});
+  const dialog=page.getByRole('dialog',{name:text.chooseObjectGroups});
+  await open.click();
+  await dialog.getByRole('button',{name:'Exhibition',exact:true}).click();
+  await dialog.getByRole('button',{name:controls.confirmSelection,exact:true}).click();
+  await open.click();
+  await dialog.getByRole('button',{name:'Projects',exact:true}).click();
+  await dialog.getByRole('button',{name:picker.cancelSelection,exact:true}).click();
+  await page.getByRole('button',{name:ui.saveResultViewRule,exact:true}).click();
+  await expect(page.locator('form')).toHaveCount(0);
+  expect(state.writes[0].value.clauses[0]).toMatchObject({scopeType:'object_groups',groupNames:['Exhibition'],objectIds:[]});
+  expect(state.reads).toBeGreaterThan(1);
 });

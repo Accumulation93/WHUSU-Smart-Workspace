@@ -25,7 +25,6 @@
     "hr-template-editor": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/hrTemplateEditor/hrTemplateEditor",
     "hr-profile-applicability": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/hrProfileApplicability/hrProfileApplicability",
     "hr-permanent-deletion-dialog": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/hrPermanentDeletionDialog/hrPermanentDeletionDialog",
-    "admin-candidate-list": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/adminCandidateList/adminCandidateList",
     "dictionary-load-failure": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/dictionaryLoadFailure/dictionaryLoadFailure",
     "dictionary-usage-dialog": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/dictionaryUsageDialog/dictionaryUsageDialog",
     "hr-import-issue-list": "/subpackages/workspace/package-resources/subpackages/scoring/pages/admin/components/hrImportIssueList/hrImportIssueList",

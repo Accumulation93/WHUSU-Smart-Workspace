@@ -12,8 +12,8 @@
 | assignments | 指定人员 | 两端通用人员选择器的入口选项。一人有多个岗位时分别选择 |
 | any | 不限 | 当前这一项无条件限制 |
 | same | 与评分人相同 | 仅用于被评分人。参照实际评分岗位，避免把“自己”误读为正在编辑的管理员 |
-| specified | 指定 | 当前这一项展开候选并允许多选 |
-| empty | 暂无可选项 | 展开指定项后无候选。此时不判断原选择是否失效 |
+| specified | 指定 | 打开当前条件的多选弹窗。确认后，表单上只显示该项摘要 |
+| empty | 暂无可选项 | 当前条件没有可选项。搜索后无匹配项另用搜索提示 |
 | nature | 工作角色性质 | 与人员选择器、组织人事设置同名 |
 | department | 部门 | 部门条件 |
 | workGroup | 职能组 | 职能组条件 |
@@ -71,3 +71,37 @@
 已检查小程序、网页和服务端的语料引用。Chrome 的手机、平板和桌面三档各核对了评分人与被评分人两张条件区截图，共 6 张。4 项条件标题、2 种评分人匹配方式和 3 种被评分人匹配方式均显示完整。微信开发者工具的评分人截图也显示了 4 项条件，均选中“不限”。截图使用模拟数据，未覆盖全部空态、服务端拒绝提示或实体设备。
 
 核对旧版与新版调用后，移除评分管理页已无引用的 4 个键。原列表的 `copy_0fe86822a1` 和 `copy_ad183b164d` 会将有意不限制的条件显示为未设置部门或身份，现由完整条件摘要替代。成绩明细中表示历史资料缺失的同名键仍保留。原被评标题 `copy_c2453e59bf` 无法反映指定岗位和其他条件，改由被评摘要显示。原 `ruleBehavior.copy_aee0e7df2d` 和 `copy_f6ace868f2` 内容相同，前者仅用于已移除的部门、身份必填判断。旧版校验仍使用后者。
+
+## 条件多选弹窗与列表复核
+
+评分人与被评分人表单共用以下用语，逐项复核后放行。选择“指定”或点击摘要时打开弹窗。弹窗内修改的只是本次选择，确认后才写回表单。保存类别时仍须校验全部条件。
+
+| 位置 | 复用键及定稿 | 核对结果 |
+| --- | --- | --- |
+| 弹窗标题 | `participantScope.nature` 工作角色性质、`department` 部门、`workGroup` 职能组、`identity` 身份类别 | 与当前操作项同名，不重复解释筛选方式 |
+| 条件摘要与弹窗计数 | 小程序 `personnelPicker.selectedCount(count)`、网页 `controlLayout.selectedItems(count)` | count 表示选项数。单选时行内显示名称，多选时如“已选 2 项”。选择具体人员仍按工作角色计数 |
+| 搜索与空态 | 两端选择器各自的 `copy_d71ef091dd` 输入关键词、`copy_cbbf92860a` 没有符合筛选条件的选项 | 原本没有候选时用 `participantScope.empty` 的“暂无可选项”。搜索不清除之前选中的其他项 |
+| 小程序批量操作 | `authorization.configurationCopy.batch.selectVisible` 全选、`clearSelection` 清空已选 | 全选作用于当前搜索结果，清空已选作用于本次弹窗内所有已选项 |
+| 网页批量操作 | `authorization.configurationCopy.batch.selectVisible` 全选、`clearVisible` 取消全选 | 两个操作均只作用于当前筛选结果 |
+| 小程序底栏 | `personnelPicker.cancelSelection` 取消、`personnelPicker.confirm` 确认 | 取消保留原值，确认写回所选项 |
+| 网页底栏 | `personnelPicker.cancelSelection` 取消、`controlLayout.confirmSelection` 确认选择 | 关闭与取消均保留原值。计数单独显示 |
+| 清空后确认 | 两端计数函数显示“已选 0 项” | 仍为“指定”，可点摘要重选。保存时由 `participantScope.incomplete` 提示补全条件，不能自动扩大范围 |
+
+本次另核对了 14 张模拟数据截图。微信开发者工具的 5 张截图位于 `tmp/scoring-scope/layout/`。其中 `ide-admin-scorer.png`、`ide-admin-window.png`、`ide-admin-target.png` 显示单项名称、“已选 2 项”、职能组弹窗和“与评分人相同”。`ide-admin-rule-scope-scroll.png` 显示第 12 个被评范围及编辑、删除按钮。`ide-admin-rule-category-scroll.png` 显示第 20 个评分人类别及其后的独立录入类别，末尾“新增规则”完整可见。两处列表保留原有标题，未增加滚动说明。
+
+Chrome 的 9 张截图位于 `tmp/learning-44/pickweb-final/`。手机、平板和桌面三档的 `scorer.png` 与 `target.png` 均只在条件旁显示选中名称或数量。`picker-bottom.png` 中最后一个职能组选项、取消、确认选择及“已选 2 项”均完整可见。清空、取消和无搜索结果分支依据源码核对，截图未覆盖这些状态。实体手机与平板未完成现场验证。
+
+## 共用选择窗口复核
+
+微信开发者工具使用模拟数据，逐张核对了 `tmp/scoring-scope/layout/` 下的 6 张截图。
+
+| 截图 | 核对结果 |
+| --- | --- |
+| `ide-admin-filter-before.png` | 窗口标题为“职能组”。两个同名的“文编组”分别带“模拟部门”和“协作部门”标签。组名不拼接部门名。 |
+| `ide-admin-dept-filter.png` | 用“部门”筛选候选项。改选“模拟部门”后，另一部门的选择仍计入“已选 1 项”。筛选中的“全部”只表示展示全部部门。 |
+| `ide-admin-window.png` | “已选 2 项”与“展开”同排。两项均已选中时，“全选”停用，“清空已选”仍可操作。底栏为“取消”和“确认”。 |
+| `ide-admin-expanded.png` | “展开”切换为“收起”。已选区和候选区的组名及部门标签一致，移除与选中标记分开显示。 |
+| `ide-admin-scorer.png` | 表单将工作角色性质、部门、职能组和身份类别分成 4 行。单项显示名称，多项显示“已选 2 项”。“不限”表示该项不限制评分人的范围。 |
+| `ide-admin-picker.png` | “选择被评分人”按工作角色计数。姓名下方按顺序显示橙色工作角色性质、蓝色部门、绿色职能组、天蓝色身份类别。职能组筛选行显示组名和独立部门标签。底栏为“关闭”和“确认”。 |
+
+人员和对象筛选均复用 `personnelPicker.department` 和 `personnelPicker.all`。展开与收起复用 `personnelPicker.expandSelected` 和 `personnelPicker.collapseSelected`。Chrome 在手机、平板和桌面三档各核对了 `tmp/learning-44/objweb-roles2/` 下的 `role-tags.png`、`workgroup-filter.png`、`personnel-selected.png` 和 `audit-selection.png`，共 12 张。候选及已选区域的名称、部门标签与筛选标题一致。以上截图未覆盖实体手机或平板。

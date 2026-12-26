@@ -8,10 +8,13 @@
       <details v-for="dimension in dimensions" :key="dimension.key" class="visibility-dimension">
         <summary class="field-input"><span class="field-label">{{ dimension.label }}</span><span class="chip chip-blue">{{ group[dimension.key]?.length ? picker.selectedCount(group[dimension.key].length) : text.visibilityGroups.noRestriction }}</span></summary>
         <div class="stack-tight visibility-options">
-          <div v-if="group[dimension.key]?.length" class="row row-wrap"><span v-for="item in selectedOptions(group, dimension)" :key="item.id" class="chip chip-blue">{{ item.name }}</span></div>
-          <button type="button" class="selection-option-card" :class="{ 'selection-option-card-selected': !group[dimension.key]?.length }" :aria-pressed="!group[dimension.key]?.length" :disabled="disabled" @click="setValues(index, dimension.key, [])">{{ text.visibilityGroups.noRestriction }}</button>
+          <div v-if="group[dimension.key]?.length" class="row row-wrap"><span v-for="item in selectedOptions(group, dimension)" :key="item.id" class="chip chip-blue"><WorkGroupLabel v-if="dimension.key === 'workGroupIds'" :name="item.name" :department="department(item)" /><template v-else>{{ item.name }}</template></span></div>
+          <button type="button" class="selection-option-card compact-choice" :class="{ 'selection-option-card-selected': !group[dimension.key]?.length }" :aria-pressed="!group[dimension.key]?.length" :disabled="disabled" @click="setValues(index, dimension.key, [])">{{ text.visibilityGroups.noRestriction }}</button>
           <div class="visibility-choice-grid">
-            <button v-for="item in dimensionOptions(group, dimension)" :key="item.id" type="button" class="selection-option-card" :class="{ 'selection-option-card-selected': group[dimension.key]?.includes(item.id) }" :aria-pressed="!!group[dimension.key]?.includes(item.id)" :disabled="disabled" @click="toggle(index, dimension.key, item.id)">{{ item.name }}</button>
+            <button v-for="item in dimensionOptions(group, dimension)" :key="item.id" type="button" class="selection-option-card compact-choice" :class="{ 'selection-option-card-selected': group[dimension.key]?.includes(item.id) }" :aria-pressed="!!group[dimension.key]?.includes(item.id)" :disabled="disabled" @click="toggle(index, dimension.key, item.id)">
+              <WorkGroupLabel v-if="dimension.key === 'workGroupIds'" :name="item.name" :department="department(item)" />
+              <span v-else>{{ item.name }}</span>
+            </button>
           </div>
         </div>
       </details>
@@ -21,6 +24,7 @@
 </template>
 
 <script setup>
+import WorkGroupLabel from './WorkGroupLabel.vue';
 import ScoringGuidance from './ScoringGuidance.vue';
 import text from '@/locales/zh-CN/shared/scoringExtension.js';
 import picker from '@/locales/zh-CN/shared/personnelPicker.js';
@@ -33,6 +37,7 @@ const dimensions = [
   { key: 'identityCategoryIds', dictionary: 'identities', label: picker.identity },
   { key: 'workGroupIds', dictionary: 'workGroups', label: picker.workGroup }
 ];
+function department(item) { return item.departmentName || props.dictionaries.departments?.find(row => row.id === item.departmentId)?.name; }
 function add() { if (!props.disabled) emit('update:groups', [...props.groups, Object.fromEntries(dimensions.map(item => [item.key, []]))]); }
 function setValues(index, key, values) { if (!props.disabled) emit('update:groups', props.groups.map((group, current) => current === index ? { ...group, [key]: values } : group)); }
 function toggle(index, key, id) { const selected = props.groups[index][key] || []; setValues(index, key, selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]); }

@@ -20,11 +20,13 @@
     <div v-if="condition" ref="conditionEditor" class="list-row step-card">
       <strong>{{ conditionIndex < 0 ? ui.copy_64af7c9964 : ui.copy_49c0b6fb34 }}</strong><span>{{ step.name }}</span>
       <p v-if="legacyNature" class="notice-line">{{ relations.legacyScopeHelp }}</p>
-      <div class="field"><span class="field-label">{{ relations.nature }}</span><button v-for="item in references.natures" :key="item.id" type="button" class="list-row nature-option" :class="{'nature-option-selected':(condition.natureIds || []).includes(item.id)}" :aria-pressed="(condition.natureIds || []).includes(item.id)" :disabled="disabled" @click="toggleNature(item.id)">{{ item.name }}</button></div>
+      <div class="field"><span class="field-label">{{ relations.nature }}</span><button v-for="item in references.natures" :key="item.id" type="button" class="list-row nature-option compact-choice" :class="{'nature-option-selected':(condition.natureIds || []).includes(item.id)}" :aria-pressed="(condition.natureIds || []).includes(item.id)" :disabled="disabled" @click="toggleNature(item.id)">{{ item.name }}</button></div>
       <div v-for="field in fields" :key="field.key" class="field">
         <span class="field-label">{{ field.label }}</span><span class="muted">{{ field.hint }}</span>
         <select :value="condition[field.scope]" class="field-input" :aria-label="field.label" :disabled="disabled" @change="condition[field.scope] = $event.target.value; condition[field.ids] = ''"><option value="all">{{ ui.copy_31d4595959 }}</option><option value="same">{{ field.same }}</option><option value="specific">{{ field.specific }}</option></select>
-        <div v-if="condition[field.scope] === 'specific'" class="row"><button type="button" class="field-input scope-picker" :disabled="disabled || referenceLoading || !!referenceNotice" @click="picker = field">{{ summary(condition, field) || field.choose }}</button><button type="button" class="btn-quiet" :disabled="disabled" @click="condition[field.ids] = ''">{{ ui.copy_2a0e50c5f6 }}</button></div>
+        <div v-if="condition[field.scope] === 'specific'" class="row"><button type="button" class="field-input scope-picker" :disabled="disabled || referenceLoading || !!referenceNotice" @click="picker = field"><template v-if="field.key === 'workGroups' && selectedGroups.length">
+          <WorkGroupLabel v-for="item in selectedGroups" :key="item.id" :name="item.name" :department="item.departmentName" />
+        </template><template v-else>{{ summary(condition, field) || field.choose }}</template></button><button type="button" class="btn-quiet" :disabled="disabled" @click="condition[field.ids] = ''">{{ ui.copy_2a0e50c5f6 }}</button></div>
       </div>
       <div class="editor-actions"><button type="button" class="btn btn-secondary" :disabled="disabled" @click="condition = null">{{ ui.copy_06dbb49961 }}</button><button type="button" class="btn btn-primary" :disabled="disabled || referenceLoading || !!referenceNotice" @click="saveCondition">{{ ui.copy_f7597cecf5 }}</button></div>
     </div>
@@ -32,11 +34,14 @@
     <p v-if="notice" role="alert" class="notice-line">{{ notice }}</p><slot />
     <template #footer><button type="button" class="btn btn-primary" :disabled="disabled || !!step || !!condition || referenceLoading || !!referenceNotice" @click="$emit('save')">{{ ui.copy_f7597cecf5 }}</button></template>
   </GlassDialog>
-  <DictionaryPicker v-if="picker" :title="picker.title" :options="picker.key === 'identities' ? references.identities.filter(item => (item.natureIds || []).some(id => (condition.natureIds || []).includes(id))) : references[picker.key]" :value="ids(condition[picker.ids])" :departments="picker.key === 'workGroups' && condition.departmentScope === 'specific' ? references.departments.filter(item => ids(condition.specificDepartmentId).includes(item.id)) : []" @cancel="picker = null" @confirm="condition[picker.ids] = $event.join(','); picker = null" />
+  <DictionaryPicker v-if="picker" :title="picker.title" :options="pickerOptions" :filters="pickerFilters"
+    :value="ids(condition[picker.ids])" @cancel="picker = null" @confirm="condition[picker.ids] = $event.join(','); picker = null" />
 </template>
 <script setup>
-import { nextTick, onBeforeUnmount, ref } from 'vue';
+import WorkGroupLabel from './WorkGroupLabel.vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import GlassDialog from '@/components/GlassDialog.vue';
+import { workGroupFilters } from '@/runtime/objectPickerFilters.js';
 import DictionaryPicker from '@/components/DictionaryPicker.vue';
 import copy from '@/locales/zh-CN/index.js';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
@@ -60,6 +65,25 @@ const legacyNature = ref(false);
 const stepEditor = ref(null), conditionEditor = ref(null);
 const scope = () => [session.context?.organizationId, session.context?.contextId].join('|'); const originalScope = scope(); let disposed = false, generation = 0;
 const ids = text => String(text || '').split(',').map(value => value.trim()).filter(Boolean);
+const allowedDepartments = computed(() => condition.value?.departmentScope === 'specific' ? ids(condition.value.specificDepartmentId) : null);
+const pickerFilters = computed(() => picker.value?.key === 'workGroups'
+  ? workGroupFilters(references.value.departments, allowedDepartments.value)
+  : []);
+const groupedOptions = computed(() => references.value.workGroups.map(item => ({...item,
+  departmentName: item.departmentName || references.value.departments.find(row => row.id === item.departmentId)?.name
+})));
+const selectedGroups = computed(() => groupedOptions.value.filter(row => ids(condition.value?.specificWorkGroupId).includes(row.id)));
+const pickerOptions = computed(() => {
+  const key = picker.value?.key;
+  if (!key) return [];
+  const options = key === 'workGroups' ? groupedOptions.value : references.value[key];
+  if (key === 'identities') return options.filter(item => (item.natureIds || []).some(id => (condition.value.natureIds || []).includes(id)));
+  if (key === 'workGroups' && allowedDepartments.value) {
+    const allowed = new Set(allowedDepartments.value);
+    return options.filter(item => allowed.has(item.departmentId));
+  }
+  return options;
+});
 function natureSummary(rule){return rule.natureIds==null?relations.legacyScope:(rule.natureIds||[]).map(id=>references.value.natures.find(item=>item.id===id)?.name||relations.mappingInvalid).join(controls.listSeparator);}
 function summary(rule, field) {
   if (rule[field.scope] === 'same') return field.same;
@@ -108,5 +132,5 @@ loadReferences(); onBeforeUnmount(() => { disposed = true; generation++; });
 .venue-inline-add { align-self: flex-start; width: auto; max-width: 100%; min-height: var(--ui-compact-height); }
 .scope-picker { flex: 1; min-width: 0; text-align: left; cursor: pointer; white-space: normal; }
 .nature-option { width: 100%; text-align:left; color:var(--ui-text); font:inherit; }
-.nature-option-selected { border-color:var(--ui-blue-700);background:var(--ui-chip-blue-bg); }
+
 </style>

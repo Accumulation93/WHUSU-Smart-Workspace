@@ -199,6 +199,9 @@
   --ui-chip-green-border: rgba(110, 231, 183, 0.58);
   --ui-chip-orange-bg: rgba(255, 237, 213, 0.78);
   --ui-chip-orange-text: #c2410c;
+  --ui-role-label-text: #6d28a1;
+  --ui-role-label-border: rgba(167, 139, 250, 0.36);
+  --ui-role-label-bg: linear-gradient(135deg, rgba(250, 245, 255, 0.96), rgba(237, 233, 254, 0.9));
   --ui-chip-orange-border: rgba(253, 186, 116, 0.58);
   --ui-chip-sky-bg: rgba(224, 242, 254, 0.76);
   --ui-chip-sky-text: #0369a1;

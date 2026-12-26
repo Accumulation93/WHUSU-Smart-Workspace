@@ -1,3 +1,4 @@
+import { activeFilters, matchesFilters } from '../../src/runtime/objectPickerFilters.js';
 import { expect,test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
@@ -9,6 +10,7 @@ import responseMessages from '../../src/locales/zh-CN/shared/responseMessages.js
 import utilityCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/adminUtils.js';
 import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
 import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
+import controls from '../../src/locales/zh-CN/shared/controlLayout.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import objective from '../../src/locales/zh-CN/shared/objectiveScoring.js';
 const config=(id='t1',name='Template A')=>({templateId:id,templateName:name,weight:1,sortOrder:1,calculationMethod:'weighted_average',trimHighCount:0,trimLowCount:0});
@@ -238,25 +240,36 @@ async function addTemplate(page) {
   await page.locator('.template-editor').getByLabel(ui.copy_5a49161fd7, { exact:true }).selectOption('t1');
 }
 
+async function confirmDimension(page, labels) {
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  for (const name of labels) await dialog.getByRole('button', { name, exact:true }).click();
+  await dialog.getByRole('button', { name:controls.confirmSelection, exact:true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
 test('four independent dimensions and same-as-scorer survive a round trip', async ({page}, testInfo) => {
   const state = await setupScopes(page);
   await page.goto('/web/admin?subApp=scoring&tab=rules');
   const editor = page.locator('.scope-fields').first();
   await modeButton(editor, 'identityIds', scopeText.specified).click();
-  await modeButton(editor, 'identityIds', 'Identity A').click();
+  await confirmDimension(page, ['Identity A']);
   await modeButton(editor, 'departmentIds', scopeText.specified).click();
-  await modeButton(editor, 'departmentIds', 'Department A').click();
-  await modeButton(editor, 'departmentIds', 'Department B').click();
+  await confirmDimension(page, ['Department A','Department B']);
+  await expect(modeButton(editor,'departmentIds',controls.selectedItems(2))).toBeVisible();
+  await expect(editor.getByText('Department A', { exact:true })).toHaveCount(0);
   await modeButton(editor, 'workGroupIds', scopeText.specified).click();
+  await confirmDimension(page, []);
   await saveCategory(page).click();
   await expect(page.getByText(scopeText.incomplete)).toBeVisible();
   expect(state.writes).toHaveLength(0);
-  await modeButton(editor, 'workGroupIds', scopeText.summary(['Department B', 'Press'])).click();
+  await modeButton(editor, 'workGroupIds', controls.selectedItems(0)).click();
+  await confirmDimension(page, ['Press Department B']);
   await addClause(page);
   const target = page.locator('.scope-fields').nth(1);
   for(const key of ['departmentIds', 'natureIds', 'identityIds']) await modeButton(target, key, scopeText.same).click();
   await modeButton(target, 'workGroupIds', scopeText.specified).click();
-  await modeButton(target, 'workGroupIds', scopeText.summary(['Department B', 'Press'])).click();
+  await confirmDimension(page, ['Press Department B']);
   await addTemplate(page);
   await saveCategory(page).click();
   await expect.poll(() => state.reads).toBe(2);
@@ -266,7 +279,11 @@ test('four independent dimensions and same-as-scorer survive a round trip', asyn
     clauses:[{scopeType:'criteria',targetCriteria:{departmentIds:'same',workGroupIds:['g2'],identityIds:'same',natureIds:'same'}}]
   });
   await editRule(page, 'Press');
-  await expect(modeButton(editor,'identityIds','Identity A')).toHaveAttribute('aria-pressed','true');
+  await expect(modeButton(editor,'identityIds',scopeText.specified)).toHaveAttribute('aria-pressed','true');
+  await expect(modeButton(editor,'identityIds','Identity A')).toBeVisible();
+  await modeButton(editor,'identityIds','Identity A').click();
+  await expect(page.getByRole('dialog').getByRole('button',{name:'Identity A'})).toHaveAttribute('aria-pressed','true');
+  await page.keyboard.press('Escape');
   await page.locator('article.rule-row.list-row').getByRole('button',{ name:ui.copy_e040ae3016, exact:true }).click();
   await expect(modeButton(target,'natureIds',scopeText.same)).toHaveAttribute('aria-pressed','true');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -328,4 +345,233 @@ test('legacy null nature restrictions stay null and applying to mixed categories
     expect.objectContaining({scopeVersion:2,scorerSelection:'conditions',natureIds:null,allowSelfAssessment:false}),
     expect.objectContaining({scopeVersion:2,scorerSelection:'criteria',scorerCriteria:{...blank,workGroupIds:['g2']},allowSelfAssessment:true})
   ]));
+});
+
+test('specified scope uses a reversible multi-select dialog and keeps offscreen choices', async ({ page }, testInfo) => {
+  const state = await setupScopes(page);
+  state.extraCandidates.workGroups = Array.from({ length:42 }, (_, index) => ({
+    id:'g'+index, name:'Group '+index, departmentId:'d1'
+  }));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const editor = page.locator('.scope-fields').first();
+  const specified = modeButton(editor, 'workGroupIds', scopeText.specified);
+  const dialog = page.getByRole('dialog');
+  const first = 'Group 0 Department A';
+  const last = 'Group 41 Department A';
+  await specified.click();
+  await expect(dialog).toHaveAccessibleName(scopeText.workGroup);
+  await dialog.getByRole('button', {name:first, exact:true}).click();
+  await dialog.getByRole('button', {name:picker.cancelSelection, exact:true}).click();
+  await expect(modeButton(editor, 'workGroupIds', scopeText.any)).toHaveAttribute('aria-pressed','true');
+  await expect(editor.locator('.scope-summary')).toHaveCount(0);
+  await specified.click();
+  await dialog.getByRole('button', {name:first, exact:true}).click();
+  await dialog.getByRole('textbox').fill('Group 41');
+  await expect(dialog.locator('.dictionary-option')).toHaveCount(1);
+  await confirmDimension(page, [last]);
+  const summary = modeButton(editor, 'workGroupIds', controls.selectedItems(2));
+  await summary.click();
+  await expect(dialog.getByRole('button', {name:first, exact:true})).toHaveAttribute('aria-pressed','true');
+  const lastOption = dialog.getByRole('button', {name:last, exact:true});
+  await expect(lastOption).toHaveAttribute('aria-pressed','true');
+  await dialog.locator('.dialog-body').evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await expect(lastOption).toBeInViewport({ratio:1});
+  await expect(dialog.getByRole('button', { name:controls.confirmSelection })).toBeInViewport({ratio:1});
+  await expect(dialog.locator('.dialog-body')).toHaveJSProperty('scrollLeft', 0);
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.screenshot({path:testInfo.outputPath('picker-bottom.png')});
+  await lastOption.click();
+  await page.keyboard.press('Escape');
+  await expect(summary).toBeVisible();
+  await addClause(page);
+  const target = page.locator('.scope-fields').nth(1);
+  await modeButton(target, 'natureIds', scopeText.same).click();
+  await modeButton(target, 'natureIds', scopeText.specified).click();
+  await dialog.getByRole('button',{name:'Nature A',exact:true}).click();
+  await dialog.getByRole('button',{name:picker.close,exact:true}).click();
+  await expect(modeButton(target, 'natureIds', scopeText.same)).toHaveAttribute('aria-pressed','true');
+  await addTemplate(page);
+  await saveCategory(page).click();
+  await expect.poll(() => state.reads).toBe(2);
+  expect(state.writes[0].body).toMatchObject({
+    scorerCriteria:{...blank, workGroupIds:['g0','g41']},
+    clauses:[{targetCriteria:{...blank, natureIds:'same'}}]
+  });
+});
+
+test('long category and clause lists scroll independently and keep final actions usable', async ({ page }, testInfo) => {
+  const state = await setupScopes(page);
+  state.rules=Array.from({length:25},(_,index)=>rule('r'+index,'Category '+index));
+  state.rules.at(-1).clauses=Array.from({length:18},(_,i)=>({
+    ...clause(),templateConfigs:[config('t'+i,'Form '+i)]
+  }));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  async function lastAction(selector, label) {
+    const list = page.locator(selector);
+    await expect(list).toBeVisible();
+    await list.scrollIntoViewIfNeeded();
+    const region = await list.evaluate(node => {
+      const before = window.scrollY;
+      node.scrollTop = node.scrollHeight;
+      return { inner: node.clientHeight, outer: window.innerHeight, scroll: node.scrollTop, moved: window.scrollY !== before };
+    });
+    expect(region.scroll).toBeGreaterThan(0);
+    expect(region.inner).toBeLessThan(region.outer / 2);
+    expect(region.moved).toBe(false);
+    const item = list.locator('article').filter({hasText:label});
+    const action = item.getByRole('button',{name:ui.copy_e040ae3016,exact:true});
+    await expect(action).toBeInViewport({ratio:1});
+    expect(await item.evaluate(card => card.scrollHeight <= card.clientHeight + 1 && card.scrollWidth <= card.clientWidth + 1)).toBe(true);
+    await list.screenshot({path:testInfo.outputPath(selector.slice(1)+'.png')});
+    await action.click();
+  }
+  await lastAction('.category-list', 'Category 24');
+  await lastAction('.target-list', 'Form 17');
+  await expect(page.locator('.config-pane')).toContainText('Form 17');
+  await page.getByRole('button',{name:ui.copy_6dd2900f2a,exact:true}).click();
+  await expect(page.locator('.target-list > article')).toHaveCount(18);
+  expect(state.writes).toHaveLength(0);
+});
+
+test('compact choices use the same fill and visible keyboard focus in forms and dialogs', async ({page}, info) => {
+  await setupScopes(page);
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const scope = page.locator('.scope-fields').first();
+  const any = modeButton(scope,'natureIds',scopeText.any);
+  const specified = modeButton(scope,'natureIds',scopeText.specified);
+  async function assertChoice(choice) {
+    await expect(choice).toHaveAttribute('aria-pressed','true');
+    const style=await choice.evaluate(el=>{
+      const css=getComputedStyle(el);
+      return {color:css.color, border:css.borderTopColor, background:css.backgroundImage, shadow:css.boxShadow, weight:Number(css.fontWeight)};
+    });
+    expect(style.border).toBe('rgba(0, 0, 0, 0)');
+    expect(style.background).toContain('linear-gradient');
+    expect(style.shadow).toContain('inset');
+    expect(style.color).toBe('rgb(29, 78, 216)');
+    expect(style.weight).toBeGreaterThanOrEqual(700);
+  }
+  await assertChoice(any);
+  await any.focus();
+  await page.keyboard.press('Tab');
+  await expect(specified).toBeFocused();
+  expect(await specified.evaluate(node=>getComputedStyle(node).outlineStyle)).toBe('solid');
+  await page.keyboard.press('Space');
+  const dialog=page.getByRole('dialog');
+  const selected=dialog.locator('.dictionary-option').first();
+  await selected.click();
+  await expect(selected).toHaveAttribute('aria-pressed','true');
+  await assertChoice(selected);
+  await dialog.getByRole('button',{name:controls.confirmSelection,exact:true}).click();
+  await assertChoice(specified);
+  await addClause(page);
+  const same=modeButton(page.locator('.scope-fields').nth(1),'natureIds',scopeText.same);
+  await same.click();
+  await assertChoice(same);
+  await addTemplate(page);
+  await assertChoice(page.locator('.template-mode [aria-pressed="true"]'));
+  await scope.screenshot({path:info.outputPath('compact-choice.png'),scale:'css'});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('work groups keep their own title and can be searched and filtered by permitted department',async({page},info)=>{
+  const state=await setupScopes(page);
+  state.extraCandidates.workGroups[1].name='Media';
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const editor=page.locator('.scope-fields').first();
+  const dialog=page.getByRole('dialog');
+  const groups=dialog.locator('.dictionary-option');
+  const department=dialog.getByRole('combobox',{name:picker.department,exact:true});
+  await modeButton(editor,'workGroupIds',scopeText.specified).click();
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first().locator('strong')).toHaveText('Media');
+  await expect(groups.first().locator('.chip-blue')).toHaveText('Department A');
+  await department.selectOption('d1');
+  await expect(groups).toHaveCount(1);
+  await groups.first().click();
+  await department.selectOption('d2');
+  await expect(groups.first()).toHaveAttribute('aria-pressed','false');
+  await dialog.getByRole('textbox').fill('Department A');
+  await expect(groups).toHaveCount(0);
+  await department.selectOption('');
+  await expect(groups.first()).toHaveAttribute('aria-pressed','true');
+  await dialog.screenshot({path:info.outputPath('workgroup-filter.png'),scale:'css'});
+  await confirmDimension(page,[]);
+  await expect(editor.locator('.work-group-label strong')).toHaveText('Media');
+  await expect(editor.locator('.work-group-label .chip-blue')).toHaveText('Department A');
+  await addClause(page);
+  const target=page.locator('.scope-fields').nth(1);
+  await modeButton(target,'departmentIds',scopeText.specified).click();
+  await expect(department).toHaveCount(0);
+  await confirmDimension(page,['Department B']);
+  await modeButton(target,'workGroupIds',scopeText.specified).click();
+  await expect(department.locator('option')).toHaveCount(2);
+  await expect(groups).toHaveCount(1);
+  await expect(groups.first().locator('.chip-blue')).toHaveText('Department B');
+  await groups.first().click();
+  await confirmDimension(page,[]);
+  await addTemplate(page);
+  await saveCategory(page).click();
+  await expect.poll(()=>state.reads).toBe(2);
+  expect(state.writes[0].body.scorerCriteria.workGroupIds).toEqual(['g1']);
+  expect(state.writes[0].body.clauses[0].targetCriteria.workGroupIds).toEqual(['g2']);
+  await expect(page.locator('article[role=checkbox] .work-group-label strong')).toHaveText(['Media','Media']);
+});
+
+test('role tags are per assignment and department search does not rely on the combined label',async({page},info)=>{
+  const state=await setupScopes(page);
+  state.extraCandidates.assignments=state.extraCandidates.assignments.map((item,index)=>({
+    ...item, assignmentLabel:'Legacy', workGroup:'Studio '+index, roleName:item.identity
+  }));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await page.getByLabel(extension.scorerScope,{exact:true}).selectOption('assignments');
+  await page.getByRole('button',{name:extension.chooseScorers,exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  const rows=dialog.locator('.personnel-option');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('.assignment-tags .chip')).toHaveText(['Nature A','Office','Studio 0','Member']);
+  await expect(rows.last().locator('.assignment-tags .chip')).toHaveText(['Nature A','Team','Studio 1','Member']);
+  await dialog.screenshot({path:info.outputPath('role-tags.png'),scale:'css'});
+  await dialog.getByRole('textbox').fill('Office');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first().locator('.chip-green')).toHaveText('Studio 0');
+  await expect(rows.first().locator('.chip-blue')).toHaveText('Office');
+  await expect(rows.first().locator('.chip-sky')).toHaveText('Member');
+  await expect(rows.first().locator('.chip-orange')).toHaveText('Nature A');
+});
+
+test('same-name work groups remain distinct across departments and reset without clearing selections', async ({page}) => {
+  const state = await setupScopes(page);
+  for (const assignment of state.extraCandidates.assignments) assignment.workGroup = 'Studio';
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await page.getByLabel(extension.scorerScope, {exact:true}).selectOption('assignments');
+  await page.getByRole('button', {name:extension.chooseScorers, exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  const rows = dialog.locator('.personnel-option');
+  const groups = dialog.getByRole('combobox', {name:picker.workGroup, exact:true});
+  const departments = dialog.getByRole('combobox', {name:picker.department, exact:true});
+  await expect(groups.locator('optgroup option')).toHaveText(['Studio', 'Studio']);
+  const office = groups.locator('optgroup[label="Office"] option');
+  await groups.selectOption(await office.getAttribute('value'));
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('.chip-blue')).toHaveText('Office');
+  await rows.click();
+  await departments.selectOption('Team');
+  await expect(groups).toHaveValue('');
+  await expect(groups.locator('optgroup')).toHaveCount(1);
+  await expect(groups.locator('optgroup')).toHaveAttribute('label', 'Team');
+  await expect(rows.locator('.chip-blue')).toHaveText('Team');
+  await expect(rows).toHaveAttribute('aria-pressed', 'false');
+  await departments.selectOption('Office');
+  await expect(rows).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('object filters match intersecting scalar and list IDs and treat empty filters as unrestricted',()=>{
+  const definitions=[{key:'departmentId',options:[{id:'a'},{id:'b'}]},{key:'roles',options:[{id:'1'},{id:'2'}]}];
+  const rows=[{departmentId:'a',roles:[1,2]},{departmentId:'a',roles:[2]},{departmentId:'b',roles:[1]}];
+  const filter=(a,b)=>rows.filter(item=>matchesFilters(item,activeFilters(definitions,new Map([['departmentId',a],['roles',b]]))));
+  expect(filter('a','1')).toEqual([rows[0]]);
+  expect(filter('','1')).toEqual([rows[0],rows[2]]);
+  expect(filter('b','2')).toEqual([]);
+  expect(filter('','')).toEqual(rows);
 });

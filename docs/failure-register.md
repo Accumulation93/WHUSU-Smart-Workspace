@@ -2593,3 +2593,21 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 独立页和嵌入页使用同一份模板，各自注册组件。独立页漏注册名单表和三个规则详情组件，选择后看不到已选岗位。两个入口现已对齐，运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js` 比对组件注册，再在微信开发者工具分别打开两个入口核对名单和回显。
 
 旧版通讯录测试库尚无评分条件列。字典引用检查需先检查列是否存在，迁移后的旧规则仅按原外键计数，新条件按实际选择模式读取。运行 `node server/test/contactDirectoryIntegration.test.js` 与 `node server/test/auditTemplateSaveIntegration.test.js` 分别覆盖两种结构。
+
+## 2026-12-26 评分条件与名单挤出编辑区
+
+评分人和被评分人选择“指定”时，所有候选直接加入表单。被评范围没有滚动层，类别列表沿用了取消限高的样式。现将四类候选放入可搜索的多选弹窗，确认才写入，旧值失效时仅可移除。范围和类别使用独立限高列表，标题、筛选及新增操作在滚动区域外。活动、模板和指定人员回显同步限制长列表高度。网页字典选择器末项曾因小数像素舍入显示不全，现为末项保留底部间距。
+
+运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleListLayout.test.js miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js`，核对独立滚动、确认、取消、失效项和跨活动草稿。网页运行 `admin-rule.spec.js`、`venue-rules.spec.js`，覆盖 42 个候选、25 个类别、18 个范围及共用选择器。微信开发者工具分别检查独立与嵌入管理端，实际滚到末行并核对操作区边界、外页位置和保存回读。实体手机、Pad 竖屏及横屏需另外现场验证。
+
+## 2026-12-26 对象弹窗按钮重叠、短选项和人员卡相互覆盖
+
+页面复制了多套选择窗口。双列按钮继承了最小宽度与额外内边距，窄屏时越过列间距。短选项和整行卡复用同一个选中类，改一处会连带改变另一种卡片。两类选择窗口现共用人员模板。双列操作使用 `ui-action-pair`，每列扣除间距、最小宽度为零，按钮使用边框盒和自然高度。整行与短项由不同的全局样式负责。
+
+运行 `node scripts/ui-audit.js --strict` 检查选择器注册、共用模板、确认取消事件、样式顺序和按钮组。运行 `node scripts/button-alignment-test.js` 及网页 `native-picker-alignment.spec.js`、`native-scoring-publication-controls.spec.js`、`organization-copy.spec.js`，验证操作区和卡片的实际边界。设备端仍需分别核对手机、Pad 竖屏和横屏。
+
+## 2026-12-26 跨部门同名职能组误选
+
+职能组缺少独立部门筛选。部分审核表单只按名称去重或取第一条匹配，可能提交另一个部门的同名组。现在以组名为标题、单独展示部门标签，按当前范围筛选并以实际 ID 写回。个人的多项条件须在同一岗位内同时满足。选择窗口按已授权候选生成筛选项，切换部门不丢失其他选择。
+
+运行 `node scripts/personnel-picker-test.js`，并运行 `server/test` 下的 `scoringObjectPickerMini`、`auditSubmissionActionPage`、`auditConditionPickerMini`、`authorizationPresentation`、`authorizationMiniPage` 测试和管理端 `ruleParticipantScope.test.js`。检查同名组、新建与编辑、部门切换后的冲突、撤销、清空、失效项、组别重排及提交参数。

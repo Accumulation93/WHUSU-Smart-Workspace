@@ -73,7 +73,7 @@
           <view class="field"><view class="field-label">{{localeCopy.copy_25e1199dc3}}</view><textarea id="field-venue-2" data-kb="venue" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{editDesc}}" data-field="editDesc" bindinput="onFieldInput" placeholder="{{localeCopy.copy_8516d4b714}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
         </view>
       </scroll-view>
-      <view class="venue-edit-actions ui-dialog-footer">
+      <view class="button-row ui-action-pair ui-dialog-footer">
         <button class="secondary-btn ui-motion-button" catchtap="cancelEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
         <button class="primary-btn ui-motion-button" disabled="{{loading}}" catchtap="saveVenue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_c701dd2fcc}}</button>
       </view>
@@ -150,7 +150,7 @@
           <view class="booking-item-meta">{{item.timeRangeText}}</view>
           <view class="booking-item-meta" wx:if="{{item.description}}">{{item.description}}</view>
           <view class="booking-item-meta" wx:if="{{item.approvalComment}}"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{item.approvalComment}}</view>
-          <view class="booking-actions" wx:if="{{canApproveVenue && item.status === 'pending' && item.userCanApprove}}">
+          <view class="button-row ui-action-pair" wx:if="{{canApproveVenue && item.status === 'pending' && item.userCanApprove}}">
             <button class="primary-btn approve-btn ui-motion-button" data-id="{{item.id}}" catchtap="openApprovePopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1bb7eb3e1a}}</button>
             <button class="danger-btn reject-btn ui-motion-button" data-id="{{item.id}}" catchtap="openRejectPopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0c90eb0204}}</button>
           </view>
@@ -554,7 +554,7 @@
                     <view wx:else class="field-hint">{{localeCopy.copy_7ae01e1929}}</view>
                     <button class="secondary-btn sm flow-add-rule-btn ui-motion-button" catchtap="openAddRuleFlowCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">+ {{localeCopy.copy_e36c6c6875}}</button>
                   </view>
-                  <view class="button-row">
+                  <view class="button-row ui-action-pair">
                     <button class="secondary-btn ui-motion-button" catchtap="cancelRuleFlowStepEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
                     <button class="primary-btn ui-motion-button" catchtap="saveRuleFlowStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2fda3d6579}}</button>
                   </view>
@@ -605,7 +605,7 @@
                     </view>
                   </view>
 
-                  <view class="button-row">
+                  <view class="button-row ui-action-pair">
                     <button class="secondary-btn ui-motion-button" catchtap="cancelRuleFlowCondEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
                     <button class="primary-btn ui-motion-button" catchtap="saveRuleFlowCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f7597cecf5}}</button>
                   </view>
@@ -843,55 +843,11 @@
   </view>
   </viewport-portal>
 
-  <!-- ═══ Condition Multi-Picker (replicates audit multi-picker pattern) ═══ -->
-  <viewport-portal wx:if="{{condMultiPickerVisible}}">
-  <view class="popup-mask ui-overlay" wx:if="{{condMultiPickerVisible}}" bindtap="closeCondMultiPicker">
-    <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
-      <view class="popup-header ui-dialog-header"><view class="popup-title">{{condMultiPickerTitle}}</view><text class="popup-close ui-motion-chip" catchtap="closeCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <scroll-view id="kb-condition" scroll-top="{{dialogFieldScroll.condition}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
-      <view class="ui-dialog-scroll-content">
-      <!-- Search -->
-      <view class="rule-filter-row rule-filter-row--dialog ui-inline-field-row">
-        <view class="rule-filter-field rule-filter-field--grow"><view class="ui-list-filter-title">{{localeCopy.copy_cea1da7603}}</view><view class="ui-list-filter-search"><input id="field-condition-15" data-kb="condition" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="ui-list-filter-input" placeholder="{{localeCopy.copy_d71ef091dd}}" value="{{condMultiPickerSearch}}" bindinput="onCondMultiPickerSearch" adjust-position="{{false}}" cursor-spacing="24" /></view></view>
-      </view>
-      <!-- Department tabs (for work group picker with specific depts) -->
-      <view class="ui-list-filter ui-list-filter-row" wx:if="{{condMultiPickerDeptTabs.length}}">
-        <scroll-view scroll-x enhanced show-scrollbar="{{false}}" class="ui-list-filter-scroll ui-dialog-scroll--x">
-          <view class="ui-list-filter-track">
-            <view class="ui-list-filter-chip {{condMultiPickerActiveDeptTab === item.deptId ? 'is-active' : ''}} ui-motion-chip"
-                  wx:for="{{condMultiPickerDeptTabs}}" wx:key="deptId"
-                  data-dept="{{item.deptId}}" catchtap="onCondMultiPickerDeptTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              {{item.deptName}}<text class="dept-tab-count">{{localeCopy.copy_c38fbdddf0}}{{item.selectedCount}}）</text>
-            </view>
-          </view>
-        </scroll-view>
-      </view>
-      <!-- Select-all / Deselect-all -->
-      <view class="button-row compact-row compact-row--dialog">
-        <button class="secondary-btn ui-motion-button" catchtap="onCondMultiPickerSelectAll" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_00c8a8f256}}</button>
-        <button class="secondary-btn ui-motion-button" catchtap="onCondMultiPickerDeselectAll" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_961862242a}}</button>
-      </view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-scroll--pane ui-dialog-selection-options">
-        <view class="list-item selection-option-card {{condMultiPickerSelectedIds[item.id] ? 'selection-option-card-selected' : ''}} ui-motion-card" wx:for="{{condMultiPickerFilteredList}}" wx:key="id" data-id="{{item.id}}" catchtap="onCondMultiPickerToggle" aria-role="checkbox" aria-checked="{{!!condMultiPickerSelectedIds[item.id]}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-          <view class="list-main">
-            <view class="list-name">{{item.name}}</view>
-            <view class="list-desc" wx:if="{{item.extra}}">{{item.extra}}</view>
-          </view>
-        </view>
-        <view class="empty-inline" wx:if="{{!condMultiPickerFilteredList.length}}">{{localeCopy.copy_cbbf92860a}}</view>
-        <view class="scroll-tail-space"></view>
-      </scroll-view>
-      </view>
-      </scroll-view>
-      <view class="button-row ui-dialog-footer">
-        <button class="secondary-btn ui-motion-button" catchtap="closeCondMultiPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-        <button class="primary-btn ui-motion-button" catchtap="confirmCondMultiPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{controlLayoutCopy.confirmSelection}}</button>
-        <view class="ui-action-summary">{{controlLayoutCopy.selected}} {{condMultiPickerSelectedCount}} {{controlLayoutCopy.items}}</view>
-      </view>
-    </view>
-  </view>
-  </viewport-portal>
+  <scoring-object-picker visible="{{condMultiPickerVisible}}" criterion="{{true}}" filtered-bulk="{{true}}"
+    title="{{condMultiPickerTitle}}" departments="{{condMultiPickerDeptTabs}}" filters="{{condMultiPickerFilters}}"
+    options="{{condMultiPickerItems}}" value="{{condMultiPickerValues}}"
+    keyword-placeholder="{{localeCopy.copy_d71ef091dd}}" no-match-text="{{localeCopy.copy_cbbf92860a}}"
+    bindcancel="closeCondMultiPicker" bindconfirm="confirmCondMultiPicker" />
 
   <!-- ═══ Approval Popup (step-aware approve/reject with comment) ═══ -->
   <viewport-portal wx:if="{{approvalPopupVisible}}">
@@ -946,7 +902,7 @@
           </view>
         </view>
       </scroll-view>
-      <view class="button-row ui-dialog-footer">
+      <view class="button-row ui-action-pair ui-dialog-footer">
         <button class="secondary-btn ui-motion-button" catchtap="closeApprovalPopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
         <button class="{{approvalPopupAction === 'approve' ? 'primary-btn' : 'danger-btn'}} ui-motion-button" disabled="{{loading}}" catchtap="submitApprovalAction" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />
           {{approvalPopupAction === 'approve' ? localeCopy.copy_49ef170f0b : localeCopy.copy_cd42af3f87}}

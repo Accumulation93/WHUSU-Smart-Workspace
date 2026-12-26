@@ -53,12 +53,18 @@
             <view wx:for="{{group.dimensions}}" wx:for-item="dimension" wx:key="key" class="field">
               <view class="field-label">{{dimension.label}}</view>
               <view wx:if="{{!dimension.selectedCount}}" class="status-chip">{{scoringExtension.visibilityGroups.noRestriction}}</view>
-              <view class="selection-options-grid"><view wx:for="{{dimension.options}}" wx:for-item="option" wx:key="id" class="selection-option-card ui-motion-chip {{option.selected ? 'selection-option-card-selected' : ''}}" data-index="{{group.index}}" data-key="{{dimension.key}}" data-id="{{option.id}}" aria-role="checkbox" aria-checked="{{option.selected}}" catchtap="toggleActivityVisibilityCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{option.name}}</view></view>
+              <view class="selection-options-grid"><view wx:for="{{dimension.options}}" wx:for-item="option" wx:key="id" class="selection-option-card ui-motion-chip {{option.selected ? 'selection-option-card-selected' : ''}}" data-index="{{group.index}}" data-key="{{dimension.key}}" data-id="{{option.id}}" aria-role="checkbox" aria-checked="{{option.selected}}" catchtap="toggleActivityVisibilityCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="ui-role-tags"><text>{{option.name}}</text><text wx:if="{{option.departmentName}}" class="ui-role-tag ui-role-tag-department">{{option.departmentName}}</text></view></view></view>
             </view>
             <view class="card-actions"><button class="secondary-btn mini-action-btn ui-motion-button" data-index="{{group.index}}" disabled="{{loadingMap.saveActivity}}" bindtap="removeActivityVisibilityGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.visibilityGroups.remove}}</button></view>
           </view>
           <view class="card-actions"><button class="secondary-btn mini-action-btn ui-motion-button" disabled="{{loadingMap.saveActivity}}" bindtap="addActivityVisibilityGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.visibilityGroups.add}}</button></view>
-          <view class="field visibility-assignments"><view class="field-label">{{scoringExtension.visibilityAssignments}}</view><readonly-person-table people="{{activityVisiblePeople}}" empty-text="{{scoringExtension.visibilityGroups.noAssignments}}" /><button class="secondary-btn ui-motion-button" disabled="{{loadingMap.saveActivity}}" bindtap="openActivityVisibility" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.visibilityGroups.chooseAssignments}}</button></view>
+          <view class="field visibility-assignments">
+            <view class="field-label">{{scoringExtension.visibilityAssignments}}</view>
+            <scroll-view class="scoring-catalog-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}">
+              <readonly-person-table people="{{activityVisiblePeople}}" empty-text="{{scoringExtension.visibilityGroups.noAssignments}}" />
+            </scroll-view>
+            <button class="secondary-btn ui-motion-button" disabled="{{loadingMap.saveActivity}}" bindtap="openActivityVisibility" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{scoringExtension.visibilityGroups.chooseAssignments}}</button>
+          </view>
           <view wx:if="{{!visibilityGroupRows.length && !activityForm.visibility.assignmentIds.length}}" class="scoring-guidance">{{scoringExtension.visibilityGroups.nobodyHelp}}</view>
         </view>
         <view class="field" wx:if="{{activityForm.targetKind !== 'object'}}">
@@ -73,7 +79,7 @@
 
       <view class="list-card">
         <view class="list-title">{{localeCopy.copy_01e16cdd90}}</view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll medium-scroll" scroll-y>
+        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{false}}" class="scoring-catalog-scroll" scroll-y>
           <view class="card-loading-overlay" wx:if="{{loadingMap.activities}}">
             <app-loading compact="{{true}}" />
           </view>
@@ -100,6 +106,6 @@
             </view>
           </view>
           </block>
-        </scroll-view><view class="scroll-hint"><view class="scroll-hint-dot"></view></view>
+        </scroll-view>
       </view>
     </view>

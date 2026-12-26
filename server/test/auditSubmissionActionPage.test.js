@@ -17,6 +17,7 @@ vm.runInNewContext(fs.readFileSync(source, 'utf8'), {
   Page(value) { definition = value; }, console, setTimeout, clearTimeout,
   wx: {
     navigateBack() { calls.push('back'); },
+    redirectTo({ url }) { calls.push({ url }); },
     getFileSystemManager() {
       return { readFile({ filePath, success, fail }) {
         if (filePath === 'unreadable') return fail({ errMsg: 'not-public' });
@@ -142,4 +143,78 @@ function page(allowed) {
     assert.equal(form.data[listKey].length, 3);
   }
   console.log('PASS 新建和编辑申请保留已有附件并逐项反馈读取、格式、大小错误，允许重试');
+
+  const reference = { status: 'success', identities: [{ id: 'i', name: 'Officer' }],
+    departments: [{ id: 'b', name: 'Beta' }, { id: 'a', name: 'Alpha' }],
+    workGroups: [{ id: 'a1', name: 'Group', departmentId: 'a' }, { id: 'b1', name: 'Group', departmentId: 'b' },
+      { id: 'a2', name: 'Team', departmentId: 'a' }] };
+  const changing = page(true);
+  const pending = [];
+  respond = () => new Promise(resolve => pending.push(resolve));
+  const previous = changing.loadReferenceData();
+  respond = async () => reference;
+  await changing.loadReferenceData();
+  for (const finish of pending) finish({ status: 'success', workGroups: [{ id: 'old' }] });
+  await previous;
+  assert.equal(changing.data.allWorkGroups[0].id, 'a1');
+  changing._pageActive = false;
+  respond = async () => ({ status: 'success', workGroups: [{ id: 'hidden' }] });
+  await changing.loadReferenceData();
+  assert.equal(changing.data.allWorkGroups[0].id, 'a1');
+  assert.equal(changing._retryReferenceData, true);
+  for (const editing of [false, true]) {
+    const form = page(true);
+    respond = async () => reference;
+    await form.loadReferenceData();
+    const prefix = editing ? 'editIdentityPicker' : 'identityPicker';
+    const open = () => editing ? form.openEditStepEditor() : form.openAdHocStepEditor();
+    const change = (key, value) => form[(editing ? 'onEditIdentity' : 'onIdentity') + key + 'Change']({ detail: { value: String(value) } });
+    const confirm = () => editing ? form.confirmEditIdentityStep() : form.confirmAdHocStep();
+    const steps = () => editing ? form.data.editSteps : form.data.adHocSteps;
+    const groups = () => Array.from(form.data[prefix + 'WgOptions'], item => item.id);
+    open();
+    change('Ident', 1); change('Scope', 4);
+    assert.deepEqual(groups(), ['']);
+    confirm(); assert.equal(notices.pop(), copy.copy_eada426deb);
+    change('Dept', 1); assert.deepEqual(groups(), ['', 'a1', 'a2']);
+    change('Wg', 1); change('Dept', 1); assert.equal(form.data[prefix + 'WgIndex'], 1);
+    change('Dept', 2); assert.deepEqual(groups(), ['', 'b1']);
+    assert.equal(form.data[prefix + 'WgIndex'], 0);
+    confirm(); assert.equal(notices.pop(), copy.copy_ec3b03ecc7);
+    change('Wg', 1);
+    const current = form.data.allWorkGroups;
+    form.data.allWorkGroups = current.map(item => ({ ...item, departmentId: 'a' }));
+    confirm(); assert.equal(notices.pop(), copy.copy_c4f6a0088b); assert.equal(steps().length, 0);
+    form.data.allWorkGroups = current;
+    confirm();
+    assert.equal(steps().length, 1);
+    assert.equal(steps()[0].scopeDepartmentId, 'b');
+    assert.equal(steps()[0].scopeWorkGroupId, 'b1');
+    assert.equal(steps()[0].scopeWorkGroupName, 'Group');
+    open(); assert.deepEqual(groups(), ['']);
+    change('Ident', 1); change('Scope', 3); change('Dept', 1);
+    confirm(); assert.equal(steps()[1].scopeDepartmentId, 'a'); assert.equal(steps()[1].scopeWorkGroupId, '');
+    const writes = [];
+    respond = async input => {
+      if (input.name === 'uploadAuditFile') return { status: 'success', fileId: 'attachment' };
+      writes.push(input);
+      return { status: 'success', id: 'submission' };
+    };
+    if (editing) {
+      form.setData({ editType: 'ad_hoc', editTitle: 'Edit', editFiles: [{ id: 'attachment' }] });
+      await form.saveEdit();
+      assert.equal(calls.at(-1), 'reload');
+    } else {
+      form.setData({ createMode: 'ad_hoc', createTitle: 'New', uploadedFiles: [{ fileName: 'a.pdf', base64: 'JVBERi0xLjQ=', mimeType: 'application/pdf' }] });
+      await form.submitAudit();
+      assert.ok(calls.at(-1).url.endsWith('?id=submission'));
+    }
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].name, editing ? 'updateAuditSubmission' : 'startAdHocAudit');
+    assert.deepEqual(Array.from(writes[0].data.steps, step => [step.scopeType, step.scopeDepartmentId, step.scopeWorkGroupId, step.approverIdentityId]), [
+      ['specific_work_group', 'b', 'b1', 'i'], ['specific_department', 'a', '', 'i']
+    ]);
+    assert.equal('scopeWorkGroupName' in writes[0].data.steps[0], false);
+  }
+  console.log('PASS 新建与编辑审批步骤按部门筛选职能组，切换部门清空旧选择并复核同名组编号');
 })().catch(error => { console.error(error); process.exitCode = 1; });

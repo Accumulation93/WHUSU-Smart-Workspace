@@ -12,7 +12,7 @@ function setup() {
     if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
     if (name.endsWith('/orgSession')) return { isCurrent: () => true, getSnapshot: () => snapshot };
     if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
-    if (name === './editorNavigation') return require(path.resolve(path.dirname(file), name));
+    if (name === './editorNavigation' || name === './adminUtils') return require(path.resolve(path.dirname(file), name));
     return {};
   } };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);
@@ -42,13 +42,53 @@ test('object publication clauses preserve groups and IDs, do not demand target p
   assert.equal(calls[1].read, 'activity');
   page.openPubMeritClauseEditor();
   page.data.pubMeritRuleForm.clauseScopeType = 'object_groups';
-  page.togglePublicationObjectGroup({ currentTarget: { dataset: { form: 'pubMeritRuleForm', name: 'G' } } });
+  page.openPublicationObjectPicker({ currentTarget: { dataset: { form: 'pubMeritRuleForm' } } });
+  assert.equal(page.data.publicationObjectPickerMode, 'groups');
+  page.confirmPublicationObjectPicker({ detail: { ids: [page.data.publicationObjectPickerOptions[0].id] } });
+  assert.equal(page.data.pubMeritRuleForm.clauseGroupSummary, 'G');
   page.addPubMeritClause();
   await page.savePubMeritRule();
   assert.deepEqual(Array.from(calls[2].data.clauses[0].groupNames), ['G']);
   assert.equal(calls[2].data.clauses[0].targetIdentityId, '');
   assert.equal(calls[3].read, 'activity');
 });
+for (const part of ['View', 'Merit']) {
+  test('object group ' + part + ' preserves legacy choices, isolates cancel, clears only on confirm and saves raw names', async () => {
+    const { page, calls } = setup();
+    const name = 'pub' + part + 'RuleForm';
+    const data = page.data;
+    data.publicationObjectGroups.push('', 'G');
+    const open = () => page.openPublicationObjectPicker({currentTarget: {dataset: {form: name}}});
+    const confirm = ids => page.confirmPublicationObjectPicker({detail: {ids}});
+    page['openPub' + part + 'ClauseEditor']();
+    data[name].clauseScopeType = 'object_groups';
+    data[name].clauseGroupNames = ['G', 'old'];
+    open();
+    assert.deepEqual(Array.from(data.publicationObjectPickerOptions, item => item.name), ['G', 'H', 'old']);
+    assert.equal(data.publicationObjectPickerOptions[2].removeOnly, true);
+    assert.equal(data.publicationObjectPickerValue.length, 2);
+    page.closeDesignationPicker();
+    confirm([]);
+    assert.deepEqual(Array.from(data[name].clauseGroupNames), ['G', 'old']);
+    open();
+    confirm([]);
+    assert.equal(data[name].clauseGroupNames.length, 0);
+    page['addPub' + part + 'Clause']();
+    assert.equal(data[name].clauses.length, 0);
+    open();
+    confirm(data.publicationObjectPickerOptions.map(item => item.id));
+    assert.equal(data[name].clauseGroupSummary, require('../../miniprogram/locales/zh-CN/personnelPicker').selectedCount(2));
+    page['addPub' + part + 'Clause']();
+    page['editPub' + part + 'Clause']({currentTarget: {dataset: {index: 0}}});
+    open();
+    assert.equal(data.publicationObjectPickerValue.length, 2);
+    page.closeDesignationPicker();
+    page['addPub' + part + 'Clause']();
+    await page['savePub' + part + 'Rule']();
+    assert.deepEqual(Array.from(calls[0].data.clauses[0].groupNames), ['G', 'H']);
+    assert.deepEqual(Array.from(calls[0].data.clauses[0].objectIds), []);
+  });
+}
 test('object designation uses object IDs, denied scope and cancel preserve writes', async () => {
   const { page, calls } = setup();
   page.data.designationPickerClauseId = 'clause'; page.data.designationPickerPubId = 'pub'; page.data.publicationObjectPickerMode = 'designation';

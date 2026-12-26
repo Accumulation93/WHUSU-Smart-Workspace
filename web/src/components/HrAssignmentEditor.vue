@@ -3,7 +3,7 @@
     <article v-for="organization in organizations" :key="organization.organizationId" class="list-row stack">
       <strong>{{ organization.organizationName }}</strong>
       <div v-for="assignment in organization.assignments" :key="assignment.id" class="row row-wrap">
-        <span>{{ [assignment.assignmentNatureLabel,assignment.identityCategoryName||assignment.identity,assignment.department,assignment.workGroup].filter(Boolean).join(' · ') }}</span>
+        <AssignmentTags :assignment="assignment" />
         <span v-if="assignment.configurationStatus === 'pending'" class="chip chip-orange">{{ relations.positionPaused }}</span>
         <p v-if="assignment.configurationStatus === 'pending'" class="notice-line">{{ relations.adminPositionPausedHelp }}</p>
         <button v-if="editable(organization,assignment)" type="button" class="btn-quiet" :disabled="busy" @click="edit(organization,assignment)">{{ ui.copy_e040ae3016 }}</button>
@@ -26,6 +26,7 @@
   </section>
 </template>
 <script setup>
+import AssignmentTags from '@/components/AssignmentTags.vue';
 import { ref,computed,watch,onBeforeUnmount } from 'vue';
 import { callApi,requireSuccess,errorText } from '@/runtime/api.js';
 import { session } from '@/runtime/session.js';

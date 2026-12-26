@@ -1,4 +1,5 @@
 const appToast=require('../../../../../../../../utils/appToast');
+const groupPickerCopy=require('../../../../../../../../locales/zh-CN/personnelPicker');
 const extension=require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils');
 const{format:localeFormat}=require('../../../../../locales/runtime');
@@ -459,6 +460,30 @@ return templateConfigs.map((item,index)=>({
 ...item,
 sortOrder:String(index+1)
 }));
+}
+
+// 分组名可为空，也可能与“未分组”的展示名同名。选择键仅用于弹窗。
+function objectGroupChoices(names,selected){
+const active=new Set(names);
+const original=[...new Set(selected||[])];
+const options=[...new Set([...active,...original])].map(group=>({
+id:'g:'+group,name:group||extension.noGroup,group,
+removeOnly:!active.has(group),extra:active.has(group)?'':extension.visibilityGroups.unavailableOption
+}));
+return{options,value:original.map(group=>'g:'+group)};
+}
+
+function objectGroupNames(options,ids){
+if(!Array.isArray(ids))return null;
+const groups=new Map(options.map(row=>[row.id,row.group]));
+if(ids.some(id=> !groups.has(id)))return null;
+return[...new Set(ids.map(id=>groups.get(id)))];
+}
+
+function objectGroupSummary(names){
+const values=[...new Set(names||[])];
+if(!values.length)return extension.chooseObjectGroups;
+return values.length===1?values[0]||extension.noGroup:groupPickerCopy.selectedCount(values.length);
 }
 
 function getScopeLabel(value){
@@ -958,11 +983,11 @@ const tuple=normalizeAssignmentFilterTuple(assignment);
 addFilterOption(assignmentNatures,tuple.assignmentNature,tuple.assignmentNatureLabel||legacyNatureLabels[tuple.assignmentNature]);
 addFilterOption(departments,tuple.departmentValue,tuple.department);
 addFilterOption(identities,tuple.identityValue,tuple.identity);
-addFilterOption(
-workGroups,
-tuple.workGroupValue,
-tuple.workGroup&&tuple.department?tuple.workGroup+' · '+tuple.department:tuple.workGroup
-);
+if(tuple.workGroupValue&&tuple.workGroup&& !workGroups.has(tuple.workGroupValue)){
+workGroups.set(tuple.workGroupValue,{
+value:tuple.workGroupValue,label:tuple.workGroup,departmentName:tuple.department
+});
+}
 });
 });
 
@@ -1530,6 +1555,7 @@ values:mapping.values
 
 
 module.exports={
+objectGroupChoices,objectGroupNames,objectGroupSummary,
 TAB_LIST,
 TIMEZONE_OPTIONS,
 RULE_SCOPE_OPTIONS,

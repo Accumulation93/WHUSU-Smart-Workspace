@@ -1,4 +1,5 @@
 <page-meta page-style="{{(picker ? 'overflow:hidden;' : '') + '--ui-navbar-height:' + navTopPx + 'px;'}}"></page-meta>
+<import src="../authorization/authorizationLine.wxml" />
 <import src="../authorization/authorizationPermissionTree.wxml" />
 <ui-navbar title="{{ui.title}}" />
 <view class="page permission-page" style="min-height: calc(100vh - {{navTopPx}}px)">
@@ -17,21 +18,21 @@
       <view wx:if="{{originalSections}}" class="permission-card authorization-section">
         <view class="permission-section-title">{{ui.beforeChange}}</view>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationSubjects : ui.subjects}}</view>
-        <view wx:for="{{originalSections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view>
-        <block wx:if="{{originalSections.allocationSubjects.length}}"><view class="authorization-label">{{originalSections.allocationSubjectsTitle}}</view><view wx:for="{{originalSections.allocationSubjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view></block>
+        <view wx:for="{{originalSections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view>
+        <block wx:if="{{originalSections.allocationSubjects.length}}"><view class="authorization-label">{{originalSections.allocationSubjectsTitle}}</view><view wx:for="{{originalSections.allocationSubjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view></block>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationScopeTitle : ui.scopes}}</view>
-        <view wx:for="{{originalSections.scopes}}" wx:key="key" wx:for-item="scope" class="authorization-group"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view>
+        <view wx:for="{{originalSections.scopes}}" wx:key="key" wx:for-item="scope" class="authorization-group"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view>
       </view>
       <view class="permission-card authorization-section">
         <view wx:if="{{originalSections}}" class="permission-section-title">{{ui.afterChange}}</view>
         <view class="authorization-chips"><text class="authorization-chip">{{sections.effectText}}</text><text class="authorization-chip">{{kind === 'delegation' ? (draft.delegationEnabled ? ui.enabled : ui.disabled) : sections.enabledText}}</text></view>
         <block wx:if="{{kind === 'delegation'}}"><view class="authorization-label">{{ui.delegateRecipients}}</view><view wx:for="{{recipientNames}}" wx:key="key">{{item.value}}</view></block>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationSubjects : ui.subjects}}</view>
-        <view wx:for="{{sections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view>
-        <block wx:if="{{sections.allocationSubjects.length}}"><view class="authorization-label">{{sections.allocationSubjectsTitle}}</view><view wx:for="{{sections.allocationSubjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view></block>
+        <view wx:for="{{sections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view>
+        <block wx:if="{{sections.allocationSubjects.length}}"><view class="authorization-label">{{sections.allocationSubjectsTitle}}</view><view wx:for="{{sections.allocationSubjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view></block>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationCapabilities : ui.capabilities}}</view><view wx:for="{{sections.capabilityLabels}}" wx:key="*this">{{item}}</view>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationScopeTitle : ui.scopes}}</view>
-        <view wx:for="{{sections.scopes}}" wx:key="key" wx:for-item="scope" class="authorization-group"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view>
+        <view wx:for="{{sections.scopes}}" wx:key="key" wx:for-item="scope" class="authorization-group"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationFieldsTitle : ui.fields}}</view><view wx:for="{{sections.fieldLabels}}" wx:key="*this">{{item}}</view>
         <view class="authorization-label">{{ui.conditions}}</view><view wx:if="{{!previewPeriods.length}}">{{ui.noConditions}}</view><view wx:for="{{previewPeriods}}" wx:key="key">{{item.label}} · {{item.value}}</view>
       </view>
@@ -50,7 +51,7 @@
         <view class="permission-section-title">{{ui.delegationChoiceTitle}}</view><view class="permission-admin-meta">{{ui.delegationChoiceHelp}}</view>
         <picker wx:if="{{delegationOptions.length > 2}}" range="{{delegationOptions}}" range-key="name" value="{{delegationIndex}}" disabled="{{busy}}" bindchange="changeDelegation"><view class="authorization-input">{{delegationOptions[delegationIndex].name}}</view></picker>
         <block wx:if="{{delegation}}"><view wx:if="{{delegationOptions.length === 2}}">{{delegation.name}}</view><view class="authorization-disclosure ui-motion-card" data-key="delegationSummary" bindtap="toggleGroup" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160"><view>{{ui.delegationScopeSummary}}</view><ui-icon name="chevron-right" sizeRole="row-leading" /></view>
-          <view wx:if="{{expanded.delegationSummary}}" class="authorization-section"><view class="authorization-label">{{ui.delegationSubjectsSummary}}</view><view wx:for="{{delegationSections.subjects}}" wx:key="key" wx:for-item="subject"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view><view class="authorization-label">{{ui.delegationCapabilitiesSummary}}</view><view wx:for="{{delegationSections.capabilityLabels}}" wx:key="*this">{{item}}</view><view class="authorization-label">{{ui.delegationRecordsSummary}}</view><view wx:for="{{delegationSections.scopes}}" wx:key="key" wx:for-item="scope"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></view></view>
+          <view wx:if="{{expanded.delegationSummary}}" class="authorization-section"><view class="authorization-label">{{ui.delegationSubjectsSummary}}</view><view wx:for="{{delegationSections.subjects}}" wx:key="key" wx:for-item="subject"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view><view class="authorization-label">{{ui.delegationCapabilitiesSummary}}</view><view wx:for="{{delegationSections.capabilityLabels}}" wx:key="*this">{{item}}</view><view class="authorization-label">{{ui.delegationRecordsSummary}}</view><view wx:for="{{delegationSections.scopes}}" wx:key="key" wx:for-item="scope"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view></view>
         </block>
       </view>
       <block wx:if="{{formAvailable}}">
@@ -73,7 +74,7 @@
         <view wx:for="{{sections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group">
           <view class="permission-section-head"><view class="authorization-label">{{subject.label}}</view><button wx:if="{{!delegation || draft.policy.subjects[index].kind !== 'assignmentScope'}}" class="secondary-btn ui-motion-button" data-part="subjects" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
           <authorization-dimensions wx:if="{{draft.policy.subjects[index].kind === 'assignmentScope'}}" value="{{draft.policy.subjects[index].dimensions}}" directory="{{directory}}" disabled="{{busy || !!delegation}}" data-part="subjects" data-index="{{index}}" bind:change="dimensions" />
-          <block wx:else><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></block>
+          <block wx:else><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></block>
         </view>
         <button wx:if="{{advanced && !delegation && (!unified || kind !== 'rule' || assignmentMode === 'dynamic')}}" class="secondary-btn ui-motion-button" data-part="subjects" disabled="{{busy}}" bindtap="addGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.addConditionGroup}}</button>
       </view>
@@ -138,7 +139,7 @@
         <view wx:for="{{sections.allocationSubjects}}" wx:key="key" wx:for-item="subject" class="authorization-group">
           <view class="permission-section-head"><view class="authorization-label">{{subject.label}}</view><button class="secondary-btn ui-motion-button" data-part="allocationSubjects" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
           <authorization-dimensions wx:if="{{draft.policy.allocationSubjects[index].kind === 'assignmentScope'}}" value="{{draft.policy.allocationSubjects[index].dimensions}}" directory="{{allocationDirectory}}" disabled="{{busy}}" data-part="allocationSubjects" data-index="{{index}}" bind:change="dimensions" />
-          <block wx:else><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></block>
+          <block wx:else><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></block>
         </view>
         <button class="secondary-btn ui-motion-button" data-part="allocationSubjects" disabled="{{busy}}" bindtap="addGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.addConditionGroup}}</button>
       </view>
@@ -148,7 +149,7 @@
         <view wx:for="{{sections.scopes}}" wx:key="key" wx:for-item="scope" class="authorization-group">
           <view class="permission-section-head"><view class="authorization-label">{{scope.label}}</view><button wx:if="{{!delegation}}" class="secondary-btn ui-motion-button" data-part="scopes" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
           <authorization-dimensions wx:if="{{draft.policy.scopes[index].kind === 'assignmentScope'}}" value="{{draft.policy.scopes[index].dimensions}}" directory="{{directory}}" relative="{{allowRelative}}" disabled="{{busy || !!delegation}}" data-part="scopes" data-index="{{index}}" bind:change="dimensions" />
-          <block wx:else><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line">{{line.label}} {{line.value}}</view></block>
+          <block wx:else><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></block>
           <view wx:if="{{delegation && draft.policy.scopes[index].kind === 'records'}}" class="permission-admin-meta">{{ui.recordsSummaryHelp}}</view>
         </view>
         <button wx:if="{{assignmentScope && !delegation}}" class="secondary-btn ui-motion-button" data-part="scopes" disabled="{{busy}}" bindtap="addGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.addConditionGroup}}</button>

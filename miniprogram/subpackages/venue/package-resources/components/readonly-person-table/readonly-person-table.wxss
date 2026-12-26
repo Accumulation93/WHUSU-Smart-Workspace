@@ -6,7 +6,7 @@
 .readonly-person-table-name { color:#0f172a;font-size:var(--ui-type-body);font-weight:600;line-height:1.6; }
 .readonly-person-table-roles { display:flex;flex-direction:column;gap:var(--ui-inline-gap); }
 .readonly-person-table-position + .readonly-person-table-position { padding-top:var(--ui-inline-gap);border-top:1px solid rgba(226,237,247,.8); }
-.readonly-person-table-role { color:#334155;font-size:var(--ui-type-body);line-height:1.6; }
+.readonly-person-table-position { display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-inline-gap);min-width:0; }
 .readonly-person-table-note,.readonly-person-table-empty { color:#64748b;font-size:var(--ui-type-meta);line-height:1.6;overflow-wrap:anywhere; }
 @media (min-width:520px) and (max-width:899px) {
   .readonly-person-table-head,.readonly-person-table-row { grid-template-columns:120px minmax(0,1fr); }

@@ -109,11 +109,41 @@ function scanCompactVisualContract() {
     if (!pattern.test(source)) findings.push({ file, message: '页面局部横屏密度未按设备独立收紧' });
   }
 
+  const choiceFile = 'miniprogram/styles/choices.wxss';
+  const choiceStyle = fs.readFileSync(path.join(ROOT, choiceFile), 'utf8');
+  const choiceRule = choiceStyle.match(/\.ui-choice\.is-selected\s*,([^{]+)\{([^}]+)\}/);
+  const choiceSelectors = choiceRule ? choiceRule[1].split(',').map(item => item.trim()) : [];
+  const choiceSelected = choiceRule ? choiceRule[2] : '';
+  if (!/@import\s+['"]\.\/styles\/choices\.wxss['"]/.test(GLOBAL_STYLE) ||
+      GLOBAL_STYLE.indexOf('styles/choices.wxss') < GLOBAL_STYLE.indexOf('styles/selection-rows.wxss') ||
+      !/--ui-choice-selected-fill:\s*linear-gradient\(/.test(GLOBAL_STYLE) ||
+      !/--ui-choice-selected-text:\s*#174c98;/i.test(GLOBAL_STYLE) ||
+      !/--ui-choice-selected-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,[^;]+,\s*0 3px 9px/.test(GLOBAL_STYLE)) {
+    findings.push({ file: 'miniprogram/app.wxss', message: '短选项缺少共享浅蓝渐变、深蓝文字、白色高光或轻投影' });
+  }
+  const selectedSurfaces = [
+    '.selection-options-grid > .selection-option-card.selection-option-card-selected',
+    '.nature-choice-grid > .nature-choice.selection-option-card-selected',
+    '.calendar-condition-options > .selection-option-card.selection-option-card-selected',
+    '.directory-options > .selection-option-card.selection-option-card-selected',
+    '.copy-field > .selection-option-card.selection-option-card-selected',
+    '.object-picker-grid .object-picker-card.personnel-picker-card-selected:not(.object-picker-detail)',
+    '.duration-chip.duration-chip-active'
+  ];
+  if (!selectedSurfaces.every(selector => choiceSelectors.includes(selector)) ||
+      !/border-color:\s*transparent\s*!important/.test(choiceSelected) ||
+      !/background:\s*var\(--ui-choice-selected-fill\)\s*!important/.test(choiceSelected) ||
+      !/box-shadow:\s*var\(--ui-choice-selected-shadow\)\s*!important/.test(choiceSelected) ||
+      !/color:\s*var\(--ui-choice-selected-text\)\s*!important/.test(choiceSelected) ||
+      !/font-weight:\s*700/.test(choiceSelected) ||
+      /^\s*\.(?:selection-option-card|personnel-picker-card|object-picker-card|tab)\b/m.test(choiceStyle)) {
+    findings.push({ file: choiceFile, message: '短选项应统一无描边、深蓝粗体选中态，不得覆盖整卡或页签' });
+  }
   const pageContracts = [
     [
       'miniprogram/subpackages/venue/pages/venueBooking/venueBooking.wxss',
-      /\.duration-chip\.duration-chip-active\s*\{[\s\S]*?background:[^;]+!important[\s\S]*?color:\s*#ffffff\s*!important/,
-      '场地快捷时长选中态必须保持蓝底白字，不能被通用白底规则覆盖'
+      /^(?![\s\S]*\.duration-chip-active\s*\{[^}]*(?:background|color)\s*:[^;]*!important)/,
+      '场地快捷时长不得用局部强制颜色覆盖共享短选项，避免浅底白字'
     ],
     [
       'miniprogram/subpackages/main/styles/home.wxss',
@@ -1432,6 +1462,54 @@ const wxmlFiles = walk(MINI_ROOT, '.wxml');
 const controls = wxmlFiles.flatMap(scanWxml);
 const controlSurfaceIssues = wxmlFiles.flatMap(scanControlSurfaceContracts);
 const selectionCardIssues = wxmlFiles.flatMap(scanSelectionCardContracts);
+const pickerUsage = { 'personnel-picker': 0, 'scoring-object-picker': 0 };
+let actionPairs = 0;
+for (const file of wxmlFiles) {
+  const location = relative(file);
+  if (location.includes('/package-resources/')) continue;
+  const source = fs.readFileSync(file, 'utf8');
+  const fail = (token, message) => selectionCardIssues.push({ file:location, line:lineAt(source,token.index), message });
+  for (const token of tokenizeWxml(source)) {
+    const raw = token.raw;
+    if (raw.startsWith('<!--') || raw.startsWith('</')) continue;
+    if (hasClass(attrValue(raw, 'class'), 'ui-action-pair')) actionPairs++;
+    if (/^<admin-candidate-list\b/.test(raw) ||
+        /^<viewport-portal\b/.test(raw) && /(?:auditMultiPickerVisible|auditIdentityPickerVisible|condMultiPickerVisible|adminCandidatePickerVisible)/.test(raw)) {
+      fail(token,'禁止恢复私有人员或对象候选弹窗');
+    }
+    const match = raw.match(/^<(personnel-picker|scoring-object-picker)\b/);
+    if (!match) continue;
+    const tag = match[1];
+    pickerUsage[tag]++;
+    if (['confirm','cancel'].some(event => !attrValue(raw,'bind' + event) && !attrValue(raw,'bind:' + event))) {
+      fail(token,'选择器缺少确认或取消回调');
+    }
+    const base = location.slice('miniprogram/'.length,-5);
+    const hosts = base.endsWith('adminWorkbenchContent')
+      ? [base.slice(0,-'Content'.length),'subpackages/workspace/pages/admin/admin']
+      : base.endsWith('venueManagementContent') ? [base.slice(0,-'Content'.length),base.slice(0,-'mentContent'.length)] : [base];
+    for (const host of hosts) {
+      const configPath = path.join(MINI_ROOT,host + '.json');
+      const config = fs.existsSync(configPath) && JSON.parse(fs.readFileSync(configPath,'utf8'));
+      const entry = config && (config.usingComponents || {})[tag] || '';
+      const resolved = entry.startsWith('/') ? entry.slice(1) : path.posix.join(path.posix.dirname(host),entry);
+      if (packageResources.canonical(resolved) !== 'components/' + tag + '/' + tag) {
+        fail(token,host + ' 必须注册全局 ' + tag);
+      }
+    }
+  }
+}
+const objectBase = path.join(MINI_ROOT,'components','scoring-object-picker','scoring-object-picker');
+const objectTemplate = fs.readFileSync(objectBase + '.wxml','utf8').trim();
+const objectStyle = fs.readFileSync(objectBase + '.wxss','utf8').trim();
+if (objectTemplate !== '<include src="../personnel-picker/personnel-picker.wxml" />' ||
+    objectStyle !== '@import "../personnel-picker/personnel-picker.wxss";') {
+  selectionCardIssues.push({file:'miniprogram/components/scoring-object-picker/',message:'对象选择器必须复用人员选择器的模板和样式'});
+}
+if (!/\.button-row\.ui-action-pair\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/.test(GLOBAL_STYLE) ||
+    !/\.ui-action-pair > button\.danger-btn\s*\{[^}]*box-sizing:\s*border-box;[^}]*min-width:\s*0;[^}]*height:\s*auto;/.test(GLOBAL_STYLE)) {
+  selectionCardIssues.push({file:'miniprogram/app.wxss',message:'双列操作组必须平分可用宽度，按钮内边距不得挤占相邻格'});
+}
 for (const file of walk(MINI_ROOT, '.wxss')) {
   if (relative(file) === 'miniprogram/app.wxss') continue;
   const source = fs.readFileSync(file, 'utf8');
@@ -1474,6 +1552,7 @@ if (!/\.popup-mask,[\s\S]*?background:\s*rgba\(15,23,42,0\.34\)/.test(GLOBAL_STY
 const personnelPickerBase = path.join(MINI_ROOT, 'components', 'personnel-picker', 'personnel-picker');
 const personnelPickerMarkup = fs.readFileSync(`${personnelPickerBase}.wxml`, 'utf8');
 const personnelPickerStyle = fs.readFileSync(`${personnelPickerBase}.wxss`, 'utf8');
+const selectionRows = fs.readFileSync(path.join(MINI_ROOT, 'styles', 'selection-rows.wxss'), 'utf8');
 const personnelPickerPages = [
   'subpackages/audit/pages/submissionDetail/submissionDetail',
   'subpackages/workspace/pages/admin/admin',
@@ -1489,7 +1568,9 @@ if (!/<viewport-portal\b/.test(personnelPickerMarkup) ||
     !/class="[^"]*ui-dialog-body[^"]*"/.test(personnelPickerMarkup) ||
     !/class="[^"]*ui-dialog-footer[^"]*"/.test(personnelPickerMarkup) ||
     /selection-card-toggle|personnel-picker-avatar|studentId|_initial/.test(personnelPickerMarkup) ||
-    !/\.personnel-picker-card\.personnel-picker-card-selected\s*\{[^}]*border-color:\s*#3b82f6;[^}]*background:\s*linear-gradient/s.test(personnelPickerStyle) ||
+    !/@import\s+['"]\.\/styles\/selection-rows\.wxss['"]/.test(GLOBAL_STYLE) ||
+    !/\.ui-choice-row\.is-selected\s*\{[^}]*border-color:\s*#3b82f6[^}]*background:\s*linear-gradient/s.test(selectionRows) ||
+    tokenizeWxml(personnelPickerMarkup).filter(token => token.raw.includes('catchtap="toggleOption"') && token.raw.includes('ui-choice-row') && token.raw.includes('is-selected')).length !== 2 ||
     !/\.personnel-picker-shell\.popup-card\s*\{[^}]*padding:\s*var\(--ui-dialog-padding[^}]*background:\s*linear-gradient[^}]*box-shadow:/s.test(personnelPickerStyle) ||
     !/\.personnel-picker-stack\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*var\(--ui-dialog-section-gap/s.test(personnelPickerStyle) ||
     !/\.personnel-picker-card-content\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;/s.test(personnelPickerStyle) ||
@@ -1704,8 +1785,8 @@ const missingTabSizeSystem = !(
   /\.workspace-secondary-tabs\s*>\s*\.tab\s*\{[^}]*flex:\s*1 1 0;[^}]*min-width:\s*0;[^}]*white-space:\s*nowrap;/s.test(workspaceTabStyle)
 );
 const homeStyle = fs.readFileSync(path.join(MINI_ROOT, 'subpackages', 'main', 'styles', 'home.wxss'), 'utf8');
-if (!/\.selection-option-card\.selection-option-card-selected\s*\{[^}]*border-color:\s*#3b82f6[^}]*background:\s*linear-gradient/s.test(homeStyle)) {
-  selectionCardIssues.push({ file: 'miniprogram/subpackages/main/styles/home.wxss',
+if (!/\.selection-option-card\.selection-option-card-selected[^{}]*\{[^}]*border-color:\s*#3b82f6[^}]*background:\s*linear-gradient/s.test(selectionRows)) {
+  selectionCardIssues.push({ file: 'miniprogram/styles/selection-rows.wxss',
     message: '缺少全仓选择卡片科技蓝边框与淡蓝背景共享样式' });
 }
 if (!/\.section-control-card\s*\{[\s\S]*?background:\s*linear-gradient/.test(homeStyle)) {
@@ -1968,6 +2049,9 @@ const report = {
     pickerValueIssues: pickerValueIssues.length,
     dialogScrollLockIssues: dialogScrollLockIssues.length,
     selectionCardIssues: selectionCardIssues.length,
+    personnelPickerCalls: pickerUsage['personnel-picker'],
+    objectPickerCalls: pickerUsage['scoring-object-picker'],
+    actionPairs,
     controlSurfaceIssues: controlSurfaceIssues.length,
     important: styles.reduce((sum, item) => sum + item.important, 0),
     missingTabletPortrait: styles.filter(item => !item.media520).length,

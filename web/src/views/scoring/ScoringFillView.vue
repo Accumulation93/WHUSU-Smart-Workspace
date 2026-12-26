@@ -68,7 +68,7 @@
               <div class="score-value-row">
                 <span v-if="!form.readOnly && unknownAnswers[question.id]" class="chip chip-sky">{{ extension.unknownRatio.fill.selected }}</span>
                 <div v-if="question.isDiscrete && !form.readOnly" class="discrete-score-options">
-                  <button v-for="option in question.scoreOptions" :key="option" type="button" class="btn btn-secondary discrete-score-option" :class="{ 'discrete-score-selected': !unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option) }" :disabled="submitting" :aria-pressed="!unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option)" @click.stop="chooseDiscrete(question, scoreOptionsTool.formatScoreNumber(option))">{{ scoreOptionsTool.formatScoreNumber(option) }}</button>
+                  <button v-for="option in question.scoreOptions" :key="option" type="button" class="btn btn-secondary discrete-score-option compact-choice" :class="{ 'discrete-score-selected': !unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option) }" :disabled="submitting" :aria-pressed="!unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option)" @click.stop="chooseDiscrete(question, scoreOptionsTool.formatScoreNumber(option))">{{ scoreOptionsTool.formatScoreNumber(option) }}</button>
                 </div>
                 <input
                   v-if="!form.readOnly && !question.isDiscrete && !unknownAnswers[question.id]"
@@ -537,7 +537,7 @@ onBeforeUnmount(() => { disposed = true; generation++; window.removeEventListene
 .score-value-row { display: flex; align-items: center; gap: var(--ui-inline-gap); flex-wrap: wrap; }
 .discrete-score-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(58px, 1fr)); gap: var(--ui-score-key-gap); flex: 1 1 100%; min-width: 0; }
 .discrete-score-option { min-width: 0; }
-.discrete-score-selected { color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); border-color: var(--ui-blue-500); }
+
 .score-answer-error { margin: 0; color: var(--ui-danger); font-size: var(--ui-type-meta); line-height: var(--ui-leading-body); }
 .unknown-answer-button { flex: none; min-height: var(--ui-compact-action-height); white-space: nowrap; }
 .unknown-ratio-line { margin-top: calc(var(--ui-inline-gap) * -0.5); }

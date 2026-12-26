@@ -89,9 +89,6 @@ function loadStampUploadRuntime() {
     if (name.endsWith('fileIO')) return { inputFile: options => sandbox.wx.chooseImage({ ...options, sizeType: ['original'] }) };
     if (name.endsWith('stampAuthorization')) return require('../../../../../locales/zh-CN/stampAuthorization');
     if (name.endsWith('imageDataUrl')) return require('../../../../../utils/imageDataUrl');
-    if (name.endsWith('auditPersonnelView')) {
-      return { ALL_FILTER_KEY: 'all', buildAuditPersonnelFilterOptions: () => ({}), filterAuditPersonnel: () => [] };
-    }
     if (name.endsWith('adminUtils')) {
       return {
         showShortToast: (text) => toasts.push(text),

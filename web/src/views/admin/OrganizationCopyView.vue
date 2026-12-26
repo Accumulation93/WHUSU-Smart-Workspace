@@ -28,7 +28,7 @@
             <optgroup v-if="choicesFor(item, reference).some(value => value.batchItemId)" :label="batch.batchReference"><option v-for="choice in choicesFor(item, reference).filter(value => value.batchItemId)" :key="choice.id" :value="choice.id">{{ choice.name }}</option></optgroup>
           </select>
         </div>
-        <div v-if="editors[item.id].requiresNatureSelection" class="stack-tight"><strong>{{ ui.resources['hr.assignmentNatures'] }}</strong><button v-for="choice in editors[item.id].candidates.choices?.nature || []" :key="choice.id" type="button" class="list-row copy-selection" :class="{ 'copy-selection-selected': editors[item.id].natureIds.includes(choice.id) }" :aria-pressed="editors[item.id].natureIds.includes(choice.id)" :disabled="busy" @click="toggleNature(item, choice.id)">{{ choice.name }}<span v-if="choice.batchItemId" class="muted"> · {{ batch.batchReference }}</span></button></div>
+        <div v-if="editors[item.id].requiresNatureSelection" class="stack-tight"><strong>{{ ui.resources['hr.assignmentNatures'] }}</strong><button v-for="choice in editors[item.id].candidates.choices?.nature || []" :key="choice.id" type="button" class="list-row copy-selection compact-choice" :class="{ 'copy-selection-selected': editors[item.id].natureIds.includes(choice.id) }" :aria-pressed="editors[item.id].natureIds.includes(choice.id)" :disabled="busy" @click="toggleNature(item, choice.id)">{{ choice.name }}<span v-if="choice.batchItemId" class="muted"> · {{ batch.batchReference }}</span></button></div>
       </article>
       <section class="card stack">
         <p v-if="!complete && detailReady" class="muted">{{ batch.chooseAll }}</p>
@@ -47,7 +47,7 @@
       <template v-if="tab === 'source'">
         <section v-for="group in sourceGroups" :key="group.kind" class="card stack copy-source-group">
           <div class="panel-head"><h2 class="section-title">{{ ui.resources[group.kind] }}</h2><div class="copy-toolbar"><span class="muted">{{ batch.itemCount(group.items.length) }}</span><button type="button" class="btn copy-compact-button" :class="group.items.every(item => selectedKeys.includes(sourceKey(item))) ? 'btn-secondary' : 'btn-primary'" :disabled="!ready || busy" @click="toggleSources(group.items)">{{ group.items.every(item => selectedKeys.includes(sourceKey(item))) ? batch.clearGroup : batch.selectGroup }}</button></div></div>
-          <article v-for="item in group.items" :key="sourceKey(item)" class="list-row copy-source-item" :class="{ 'copy-selection-selected': selectedKeys.includes(sourceKey(item)) }">
+          <article v-for="item in group.items" :key="sourceKey(item)" class="list-row selection-option-card copy-source-item" :class="{ 'selection-option-card-selected': selectedKeys.includes(sourceKey(item)) }">
             <button type="button" class="copy-source-choice" :aria-pressed="selectedKeys.includes(sourceKey(item))" :disabled="!ready || busy" @click="toggleSource(item)"><strong>{{ item.name }}</strong><span v-if="item.payload?.sourceVenueName" class="muted">{{ item.payload.sourceVenueName }}</span></button>
             <div v-if="sourceExpanded[sourceKey(item)]" class="copy-source-detail"><ConfigurationDetail :sections="item.preview.sections" /></div>
             <div class="card-actions">
@@ -87,21 +87,12 @@
         <p v-if="ready && !visibleBatches.length" class="empty-state">{{ search || statusFilter ? batch.emptySearch : text.emptyByTab[tab] }}</p>
       </template>
     </template>
-    <GlassDialog v-if="composer" :title="organizationPicker ? batch.recipients : text.share" :busy="busy" @close="closeShareDialog">
-      <div v-if="organizationPicker" ref="organizationBody" class="stack copy-organizations">
-        <input ref="organizationInput" v-model="organizationSearch" class="field-input" :placeholder="batch.searchOrganizations" :aria-label="batch.searchOrganizations" />
-        <div class="copy-toolbar">
-          <button type="button" class="btn copy-compact-button" :class="allOrganizationsSelected ? 'btn-secondary' : 'btn-primary'" :disabled="!visibleOrganizations.length" @click="toggleOrganizations">{{ allOrganizationsSelected ? batch.clearVisible : batch.selectVisible }}</button>
-          <button type="button" class="btn btn-secondary copy-compact-button" :disabled="!organizationDraft.length" @click="organizationDraft = []">{{ batch.clearSelection }}</button>
-        </div>
-        <p class="muted">{{ batch.selectedOrganizations(organizationDraft.length) }}</p>
-        <p v-if="organizationSearch.trim()" class="muted">{{ batch.visibleSelectionHelp }}</p>
-        <div class="copy-selection-grid">
-          <button v-for="org in visibleOrganizations" :key="org.id" type="button" class="list-row copy-selection" :class="{ 'copy-selection-selected': organizationDraft.includes(org.id) }" :aria-pressed="organizationDraft.includes(org.id)" @click="toggleOrganization(org.id)">{{ org.name }}</button>
-        </div>
-        <p v-if="!visibleOrganizations.length" class="empty-state">{{ batch.emptyOrganizationSearch }}</p>
-      </div>
-      <div v-else ref="composerBody" class="stack copy-composer">
+    <ObjectSelectionDialog v-if="composer && organizationPicker" organizations :title="batch.recipients" :busy="busy"
+      :options="organizations" :value="selectedOrganizations" :search-label="batch.searchOrganizations"
+      :count-label="batch.selectedOrganizations" :no-match="batch.emptyOrganizationSearch" option-class="copy-selection"
+      @cancel="closeOrganizations" @confirm="confirmOrganizations" />
+    <GlassDialog v-else-if="composer" :title="text.share" :busy="busy" @close="closeShareDialog">
+      <div ref="composerBody" class="stack copy-composer">
         <section class="stack copy-configurations copy-confirmation-section">
           <div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue">{{ batch.itemCount(composer.length) }}</span></div>
           <div class="stack-tight"><section v-for="item in composer" :key="sourceKey(item)" class="list-row copy-share-item">
@@ -121,8 +112,7 @@
       </div>
       <template #footer><div class="copy-actions">
         <button type="button" class="btn btn-secondary" :disabled="busy" @click="closeShareDialog">{{ ui.cancel }}</button>
-        <button v-if="organizationPicker" type="button" class="btn btn-primary" @click="confirmOrganizations">{{ personnelText.confirm }}</button>
-        <button v-else type="button" class="btn btn-primary" :disabled="busy || shareUnknown || !selectedOrganizations.length" :aria-busy="busy" @click="share">{{ batch.confirmShare }}</button>
+        <button type="button" class="btn btn-primary" :disabled="busy || shareUnknown || !selectedOrganizations.length" :aria-busy="busy" @click="share">{{ batch.confirmShare }}</button>
       </div></template>
     </GlassDialog>
     <GlassDialog v-if="confirmation" :title="confirmation.danger ? text.revoke : batch.confirmShare" @close="settleConfirmation(false)">
@@ -146,7 +136,7 @@ import GlassDialog from '@/components/GlassDialog.vue';
 import ConfigurationDetail from '@/components/ConfigurationDetail.vue';
 import UiIcon from '@/components/UiIcon.vue';
 import ui from '@/locales/zh-CN/shared/authorization.js';
-import personnelText from '@/locales/zh-CN/shared/personnelPicker.js';
+import ObjectSelectionDialog from '@/components/ObjectSelectionDialog.vue';
 import natureText from '@/locales/zh-CN/shared/identityNatureRelations.js';
 import scoringText from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/templateBehavior.js';
 import scoringExtension from '@/locales/zh-CN/shared/scoringExtension.js';
@@ -164,10 +154,10 @@ const maxItems = ref(100), maxTargets = ref(100);
 const loading = ref(false), busy = ref(false), ready = ref(false), notice = ref(''), failedCopyItem = ref(null);
 const search = ref(''), statusFilter = ref(''), selectedKeys = ref([]), expanded = ref({});
 const expandedCategories = ref({}), expandedConfigurations = ref({}), confirmation = ref(null);
-const composer = ref(null), organizationSearch = ref(''), selectedOrganizations = ref([]);
-const organizationPicker = ref(false), organizationDraft = ref([]), shareUnknown = ref(false);
+const composer = ref(null), selectedOrganizations = ref([]);
+const organizationPicker = ref(false), shareUnknown = ref(false);
 const shareExpanded = ref({}), sourceExpanded = ref({});
-const composerBody = ref(null), organizationBody = ref(null), organizationField = ref(null), organizationInput = ref(null);
+const composerBody = ref(null), organizationField = ref(null);
 let composerScroll = 0;
 const shareRecovery = ref(null);
 const detail = ref(null), detailReady = ref(false), editors = ref({}), picker = ref(null);
@@ -187,8 +177,6 @@ const sourceGroups = computed(() => {
   return Array.from(groups, ([kind, rows]) => ({ kind, items: rows }));
 });
 const allSourcesSelected = computed(() => visibleSources.value.length > 0 && visibleSources.value.every(item => selectedKeys.value.includes(sourceKey(item))));
-const visibleOrganizations = computed(() => organizations.value.filter(org => matches([org.name], organizationSearch.value)));
-const allOrganizationsSelected = computed(() => visibleOrganizations.value.length > 0 && visibleOrganizations.value.every(org => organizationDraft.value.includes(org.id)));
 const chosenOrganizations = computed(() => organizations.value.filter(org => selectedOrganizations.value.includes(org.id)));
 const visibleBatches = computed(() => items.value.filter(item => matchesStatus(item) && matches([item.sourceOrganizationName, ...(item.targetOrganizations || []).map(org => org.name), ...(item.items || []).map(entry => entry.name)], search.value)));
 function matchesStatus(item) {
@@ -214,44 +202,35 @@ function toggleSourceDetails(item) {
   const key = sourceKey(item);
   sourceExpanded.value[key] = !sourceExpanded.value[key];
 }
-function toggleOrganization(id) { if (!busy.value && organizationPicker.value && organizations.value.some(org => org.id === id)) organizationDraft.value = organizationDraft.value.includes(id) ? organizationDraft.value.filter(value => value !== id) : [...organizationDraft.value, id]; }
-function toggleOrganizations() {
-  if (busy.value || !organizationPicker.value) return;
-  const selected = new Set(organizationDraft.value), remove = allOrganizationsSelected.value;
-  for (const org of visibleOrganizations.value) { if (remove) selected.delete(org.id); else selected.add(org.id); }
-  organizationDraft.value = [...selected];
-}
-async function openOrganizations() {
+function openOrganizations() {
   if (busy.value || !composer.value || shareUnknown.value) return;
   composerScroll = composerBody.value?.closest('.dialog-body')?.scrollTop || 0;
-  organizationDraft.value = [...selectedOrganizations.value]; organizationSearch.value = ''; organizationPicker.value = true;
-  await nextTick();
-  const body = organizationBody.value?.closest('.dialog-body'); if (body) body.scrollTop = 0;
-  organizationInput.value?.focus({ preventScroll: true });
+  organizationPicker.value = true;
 }
 async function closeOrganizations() {
   if (busy.value) return;
-  organizationPicker.value = false; organizationDraft.value = []; organizationSearch.value = '';
+  organizationPicker.value = false;
   await nextTick();
   const body = composerBody.value?.closest('.dialog-body'); if (body) body.scrollTop = composerScroll;
   organizationField.value?.focus({ preventScroll: true });
 }
-function confirmOrganizations() {
+function confirmOrganizations(ids) {
   if (busy.value || !organizationPicker.value) return;
-  selectedOrganizations.value = organizations.value.filter(org => organizationDraft.value.includes(org.id)).map(org => org.id);
+  const selected = new Set(ids);
+  selectedOrganizations.value = organizations.value.filter(org => selected.has(org.id)).map(org => org.id);
   closeOrganizations();
 }
 function closeShareDialog() {
   if (busy.value) return;
   if (organizationPicker.value) { closeOrganizations(); return; }
-  composer.value = null; shareExpanded.value = {}; selectedOrganizations.value = []; organizationDraft.value = []; organizationSearch.value = ''; shareUnknown.value = false; shareRecovery.value = null; notice.value = ''; uncertainMutation = '';
+  composer.value = null; shareExpanded.value = {}; selectedOrganizations.value = []; shareUnknown.value = false; shareRecovery.value = null; notice.value = ''; uncertainMutation = '';
 }
 function startShare(item) {
   if (busy.value || !ready.value || composer.value) return;
   const rows = item ? [item] : items.value.filter(row => selectedKeys.value.includes(sourceKey(row)));
   if (!rows.length) { notice.value = batch.chooseItems; return; }
   if (rows.length > maxItems.value) { notice.value = batch.itemLimit(maxItems.value); return; }
-  composer.value = JSON.parse(JSON.stringify(rows)).map(row => ({ ...row, preview: describeConfiguration(row.kind, row.payload, ui, { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions }) })); shareExpanded.value = {}; organizationSearch.value = ''; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
+  composer.value = JSON.parse(JSON.stringify(rows)).map(row => ({ ...row, preview: describeConfiguration(row.kind, row.payload, ui, { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions }) })); shareExpanded.value = {}; selectedOrganizations.value = []; organizationPicker.value = false; shareUnknown.value = false; notice.value = ''; failedCopyItem.value = null;
 }
 function current(id) { return !disposed && !document.hidden && id === generation && session.status === 'authenticated'; }
 function clear(keepShare = false) {
@@ -259,7 +238,7 @@ function clear(keepShare = false) {
   settleConfirmation(false);
   items.value = []; organizations.value = []; expanded.value = {}; expandedCategories.value = {}; expandedConfigurations.value = {}; sourceExpanded.value = {}; composer.value = null;
   if (!keepShare) { selectedKeys.value = []; selectedOrganizations.value = []; shareRecovery.value = null; requestIds.clear(); copyRecovery.clear(); }
-  detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null; organizationPicker.value = false; organizationDraft.value = []; shareUnknown.value = false; if (!keepShare) shareExpanded.value = {};
+  detail.value = null; detailReady.value = false; editors.value = {}; picker.value = null; organizationPicker.value = false; shareUnknown.value = false; if (!keepShare) shareExpanded.value = {};
   notice.value = ''; failedCopyItem.value = null; loading.value = false; busy.value = false; ready.value = false; uncertainMutation = '';
 }
 async function read(name, data) { const result = await callApi(name, data); requireSuccess(result); return result; }
@@ -305,7 +284,7 @@ async function load() {
       sourceExpanded.value = Object.fromEntries(Object.entries(sourceExpanded.value).filter(([key]) => validKeys.has(key)));
     }
     if (tab.value === 'source' && shareRecovery.value) {
-      composer.value = shareRecovery.value.items; organizationSearch.value = shareRecovery.value.search; shareRecovery.value = null;
+      composer.value = shareRecovery.value.items; shareRecovery.value = null;
     }
   } catch (error) { if (current(request)) notice.value = errorText(error, ui.operationFailed); }
   finally { if (current(request)) loading.value = false; }
@@ -360,7 +339,7 @@ const pickerValue = computed(() => picker.value ? pickerOptions.value.filter(ite
 function confirmPicker(selected) { if (!picker.value || busy.value) return; editors.value[picker.value.item.id].mapping[picker.value.reference.token] = selected[0]?.id || ''; picker.value = null; }
 function retry() {
   if (uncertainMutation === 'shareOrganizationConfigurationBatch' && composer.value) {
-    shareRecovery.value = { items: composer.value, search: organizationSearch.value };
+    shareRecovery.value = { items: composer.value };
     composer.value = null; tab.value = 'outgoing'; search.value = ''; statusFilter.value = '';
   }
   if (uncertainMutation === 'copyOrganizationConfigurationBatch') { detail.value = null; editors.value = {}; tab.value = 'incoming'; search.value = ''; statusFilter.value = ''; }
@@ -447,10 +426,10 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-multiline { white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy-content-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--ui-inline-gap); }
 .copy-content-row > strong, .copy-content-row > span { min-width: 0; overflow-wrap: anywhere; }
-.copy-selection-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-field-gap); }
 .copy-selection { width: 100%; font: inherit; color: var(--ui-text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.copy-selection-selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
-.copy-source-item { display: block; padding: 0; }
+
+.copy-source-item { display: block; padding: 0; cursor: auto; }
+.copy-source-choice > * { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .copy-source-item > .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-inline-gap); padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
 .copy-source-item > .card-actions > button { flex: none; min-width: 0; width: auto; }
 .copy-source-toggle { gap: var(--ui-label-gap); }
@@ -482,7 +461,5 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-organization-field { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); width: 100%; min-height: var(--ui-field-control-height); text-align: left; cursor: pointer; }
 .copy-organization-field > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .copy-organization-field > :last-child { flex: none; }
-.copy-organizations .copy-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.copy-organizations .copy-toolbar > button { width: 100%; }
-@media (min-width: 520px) { .copy-selection-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .copy-controls > .copy-toolbar { display: flex; } }
+@media (min-width: 520px) { .copy-controls > .copy-toolbar { display: flex; } }
 </style>

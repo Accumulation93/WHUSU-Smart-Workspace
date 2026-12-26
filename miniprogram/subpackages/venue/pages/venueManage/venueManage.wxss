@@ -881,24 +881,6 @@ page {
   flex: 1; min-width: 0;
 }
 
-.booking-actions {
-  display: flex;
-  gap: var(--ui-inline-gap, 10rpx);
-  margin-top: var(--ui-action-gap, 20rpx);
-}
-
-.booking-actions .approve-btn,
-.booking-actions .reject-btn {
-  flex: 1;
-  min-width: 0;
-  min-height: 68rpx; height: auto;
-  line-height: var(--ui-leading-control, 1.35);
-  padding: var(--ui-compact-padding-y, 6rpx) var(--ui-compact-padding-x, 14rpx);
-  text-align: center;
-  border-radius: var(--ui-control-radius, 28rpx);
-  font-size: var(--ui-type-label); font-weight: 700;
-}
-
 /* ═══ Rules tabs — underline style ═══ */
 .rules-tabs {
   display: flex;
@@ -1291,17 +1273,6 @@ page {
   margin-bottom: 0;
 }
 
-.venue-edit-actions {
-  display: flex;
-  gap: var(--ui-inline-gap, 10rpx);
-  margin: 0;
-}
-
-.venue-edit-actions button {
-  flex: 1;
-  margin: 0;
-}
-
 /* ═══ Detail popup ═══ */
 .detail-title {
   margin-bottom: 16rpx;
@@ -1418,25 +1389,6 @@ page {
 .tt-dot.activity { background: rgba(219,234,254,0.94); border: 1rpx solid rgba(147,197,253,0.66); }
 .tt-dot.closed { background: #e2e8f0; border: 1rpx solid #cbd5e1; }
 
-/* ═══ Department tabs (multi-picker) ═══ */
-.dept-tab-scroll { margin: 0 0 var(--ui-inline-gap, 10rpx); }
-.dept-tab-scroll-view { width: 100%; white-space: nowrap; }
-.dept-tab-row { display: inline-flex; gap: 8rpx; }
-
-.dept-tab {
-  display: inline-flex; align-items: center; gap: 4rpx; flex-shrink: 0;
-  font-size: var(--ui-type-meta); padding: 10rpx 18rpx; border-radius: var(--ui-compact-radius, 18rpx); font-weight: 600;
-  background: rgba(241, 245, 249, 0.85); color: #475569;
-  border: 1rpx solid rgba(203, 213, 225, 0.55);
-  transition: color 0.2s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.24s ease, transform 0.2s ease;
-}
-
-.dept-tab-active {
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
-  color: #fff; border-color: transparent;
-  box-shadow: 0 6rpx 16rpx rgba(37, 99, 235, 0.20);
-}
-
 @media (min-width: 520px) {
   .page {
     max-width: 760px;
@@ -1525,8 +1477,6 @@ page {
     margin-bottom: 0;
   }
 }
-
-.dept-tab-count { font-size: var(--ui-type-caption); opacity: 0.85; }
 
 /* ═══ Rule filter row ═══ */
 .rule-filter-row {

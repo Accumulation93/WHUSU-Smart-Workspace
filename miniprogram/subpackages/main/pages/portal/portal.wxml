@@ -214,9 +214,9 @@
         <view class="message-switch-org-name">{{messageSwitchOrganizationName}}</view>
         </view>
       </scroll-view>
-      <view class="dialog-actions ui-dialog-footer">
-        <button class="secondary-btn dialog-btn ui-motion-button" bindtap="closeMessageSwitchDialog" disabled="{{messageSwitchLoading}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
-        <button class="primary-btn dialog-btn ui-motion-button" disabled="{{messageSwitchLoading}}" bindtap="confirmMessageOrganizationSwitch" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{messageSwitchLoading}}" />{{copy.switchAndView}}</button>
+      <view class="button-row ui-action-pair ui-dialog-footer">
+        <button class="secondary-btn ui-motion-button" bindtap="closeMessageSwitchDialog" disabled="{{messageSwitchLoading}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{messageSwitchLoading}}" bindtap="confirmMessageOrganizationSwitch" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{messageSwitchLoading}}" />{{copy.switchAndView}}</button>
       </view>
     </view>
   </view>

@@ -9,16 +9,20 @@
       </summary>
       <div class="dimension-options">
         <p v-if="dimension.key === 'identityCategoryId' && invalidIdentitySelection" class="muted">{{ ui.ruleInvalidCombination }}</p>
-        <button v-if="relative" type="button" class="dimension-option" :class="{ selected: modelValue[dimension.key] === 'same' }"
+        <button v-if="relative" type="button" class="dimension-option compact-choice" :class="{ selected: modelValue[dimension.key] === 'same' }"
           :aria-pressed="modelValue[dimension.key] === 'same'" :disabled="disabled || dimension.key === 'identityCategoryId' && natureMissing" @click="toggleSame(dimension.key)">{{ ui.sameAsViewer }}</button>
-        <button v-for="item in choices(dimension.key)" :key="item.id" type="button" class="dimension-option"
+        <button v-for="item in choices(dimension.key)" :key="item.id" type="button" class="dimension-option compact-choice"
           :class="{ selected: isSelected(dimension.key, item.id) }" :aria-pressed="isSelected(dimension.key, item.id)"
-          :disabled="disabled" @click="toggle(dimension.key, item.id)">{{ item.name }}</button>
+          :disabled="disabled" @click="toggle(dimension.key, item.id)">
+          <WorkGroupLabel v-if="dimension.key === 'workGroupId'" :name="item.name" :department="indexes.workGroupDepartments?.get(item.id)" />
+          <span v-else>{{ item.name }}</span>
+        </button>
       </div>
     </details>
   </div>
 </template>
 <script setup>
+import WorkGroupLabel from './WorkGroupLabel.vue';
 import { computed } from 'vue';
 import presentation from '@/shared/authorizationPresentation.js';
 import ui from '@/locales/zh-CN/shared/authorization.js';
@@ -62,6 +66,6 @@ function toggle(key, id) {
 .dimension-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-inline-gap); cursor: pointer; }
 .dimension-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); margin-top: var(--ui-list-gap); }
 .dimension-option { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--ui-compact-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); color: var(--ui-text); font: inherit; line-height: var(--ui-leading-control); text-align: center; overflow-wrap: anywhere; cursor: pointer; }
-.dimension-option.selected { border-color: var(--ui-blue-700); background: var(--ui-chip-blue-bg); }
+
 @media (min-width: 900px) { .dimension-options { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>

@@ -40,7 +40,7 @@
         <ScoringVisibilityGroups :groups="form.visibility.conditionGroups || []" :dictionaries="visibilityDictionaries" :disabled="blocked || !!candidateNotice" @update:groups="setConditionGroups" />
         <section class="list-row stack activity-row">
           <strong class="section-title">{{ extension.visibilityAssignments }}</strong>
-          <ReadonlyPersonTable :people="visiblePeople" :empty-text="extension.visibilityGroups.noAssignments" />
+          <div class="activity-list"><ReadonlyPersonTable :people="visiblePeople" :empty-text="extension.visibilityGroups.noAssignments" /></div>
           <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openVisibility">{{ extension.visibilityGroups.chooseAssignments }}</button></div>
         </section>
         <ScoringGuidance v-if="!form.visibility.assignmentIds.length && !form.visibility.conditionGroups?.length" warning>{{ extension.visibilityGroups.nobodyHelp }}</ScoringGuidance>
@@ -51,12 +51,12 @@
         <button class="btn btn-secondary" type="button" :disabled="blocked" @click="reset">{{ ui.copy_336944985b }}</button>
       </div>
     </form>
-    <ScoringObjectPicker v-if="sourcePicker" :title="extension.chooseSystemObjects" :options="sourceObjects" :value="[]" :busy="sourcesLoading" @cancel="sourcePicker=false" @confirm="addSystemObjects" />
+    <ScoringObjectPicker v-if="sourcePicker" :title="extension.chooseSystemObjects" :empty-text="extension.noSourceObjects" :options="sourceObjects" :value="[]" :busy="sourcesLoading" @cancel="sourcePicker=false" @confirm="addSystemObjects" />
     <PersonnelPicker v-if="visibilityPicker" :title="extension.visibility" :options="candidates" :value="visiblePeople" :busy="busy" @cancel="visibilityPicker=false" @confirm="confirmVisibility" />
     <section class="card stack">
       <span class="section-title">{{ ui.copy_01e16cdd90 }}</span>
       <p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p>
-      <div v-else class="list">
+      <div v-else class="list activity-list" role="region" tabindex="0" :aria-label="ui.copy_01e16cdd90">
         <article v-for="row in rows" :key="row.id" class="list-row activity-row">
           <div class="list-row-main stack-tight">
             <span class="list-row-title break-all">{{ row.name }}</span>
@@ -255,6 +255,8 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 .activity-dates, .activity-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
 .activity-dates .field-input { width: 100%; min-width: 0; }
 .activity-row { flex-direction: column; align-items: stretch; }
+.activity-list { max-height:var(--ui-template-list-max-height);overflow-y:auto;overscroll-behavior:contain; }
+.activity-list > .activity-row { flex:none; min-width:0; }
 .activity-list-description { color: var(--ui-text-muted); font-size: var(--ui-type-body); line-height: var(--ui-leading-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .activity-date-facts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,3fr); gap: var(--ui-label-gap) var(--ui-inline-gap); margin: 0; padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-field-radius); background: var(--ui-field-bg); font-size: var(--ui-type-body); line-height: var(--ui-leading-body); }
 .activity-date-facts dt { color: var(--ui-text-muted); }

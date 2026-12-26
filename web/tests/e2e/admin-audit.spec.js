@@ -240,3 +240,31 @@ test('stamp assigned people share the roster table and keep inactive assignments
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('stamp-assigned-table.png'), fullPage: true, animations: 'disabled' });
 });
+
+test('audit conditions share the reversible dictionary dialog for departments and groups',async({page},info)=>{
+  await setup(page);
+  await open(page,'auditTemplates');
+  await page.getByRole('button',{name:ui.copy_a59dd7ae8d,exact:true}).click();
+  const editor=page.getByRole('dialog').first();
+  await editor.getByRole('button',{name:'Staff',exact:true}).click();
+  for (const [label, value] of [[personnel.department,'Office'],[personnel.workGroup,'Group'],[personnel.identity,'Member']]) {
+    await editor.getByLabel(label,{exact:true}).selectOption('specific');
+    const trigger=editor.getByRole('button',{name:personnel.choose,exact:true});
+    const dialog=page.getByRole('dialog',{name:label,exact:true});
+    await trigger.click();
+    const option=dialog.locator('.dictionary-option').filter({hasText:value});
+    await option.click();
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeVisible();
+    await trigger.click();
+    await expect(option).toHaveAttribute('aria-pressed','false');
+    await option.click();
+    await dialog.getByRole('button',{name:personnel.expandSelected,exact:true}).click();
+    await expect(dialog.locator('.selection-chosen')).toContainText(value);
+    if (label===personnel.workGroup) await dialog.screenshot({path:info.outputPath('audit-selection.png'),scale:'css'});
+    await dialog.getByRole('button',{name:personnel.confirm,exact:true}).click();
+    await expect(editor.getByRole('button',{name:label===personnel.workGroup?'Group Office':value,exact:true})).toBeVisible();
+  }
+  await editor.getByRole('button',{name:personnel.confirm,exact:true}).click();
+  await expect(editor).toHaveCount(0);
+});
