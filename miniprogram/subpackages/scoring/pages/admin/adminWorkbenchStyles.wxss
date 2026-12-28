@@ -1660,15 +1660,13 @@ page {
   --dash-ring: 94px;
   --dash-gap: 12px;
   --dash-meter: 8px;
+  --ui-compact-height: max(34px, var(--ui-tab-min-height));
+  --ui-compact-padding-y: 7px;
+  font-variant-numeric: tabular-nums;
 }
 .score-dash .ui-static-badge {
   --ui-badge-min-height: 32px;
   --ui-badge-padding-y: 7px;
-}
-.score-dash, .score-dash ~ .edit-box .ui-list-filter {
-  --ui-compact-height: max(34px, var(--ui-tab-min-height));
-  --ui-compact-padding-y: 7px;
-  font-variant-numeric: tabular-nums;
 }
 .score-dash-heading, .score-dash-line, .score-dash-counts, .score-dash-primary {
   display: flex;

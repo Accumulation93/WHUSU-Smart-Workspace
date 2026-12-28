@@ -124,6 +124,13 @@ sorts.choose(3);
 assert.deepEqual(sorts.events, [{ name: 'change', detail: { value: '3' } }]);
 
 // 全局横滑样式使 scroll-view 占满父级。它与标签直接并排时，滑到底仍会被裁掉标签宽度。
+// 看板与下方的普通筛选复用同一控件。增大看板触控区域不得覆盖相邻筛选行。
+const workbench = fs.readFileSync(path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss'), 'utf8');
+const dashboardRules = Array.from(workbench.matchAll(/([^{}]+)\{([^{}]*)\}/g))
+  .filter(([, selector, body]) => selector.includes('.score-dash') && /--ui-compact-(height|padding-y)\s*:/.test(body));
+assert.ok(dashboardRules.length > 0);
+for (const [, selector] of dashboardRules) assert.equal(selector.trim(), '.score-dash');
+
 const component = path.resolve(__dirname, '../miniprogram/components/list-filter-row/list-filter-row');
 const markup = fs.readFileSync(component + '.wxml', 'utf8').split(/\s+/).join(' ');
 const styles = fs.readFileSync(path.resolve(__dirname, '../miniprogram/styles/list-filters.wxss'), 'utf8');

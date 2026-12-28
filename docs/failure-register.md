@@ -11,6 +11,7 @@
 - AUTH-32-08　审核印章顺带读取身份字典，只有任务权限也加载成绩或无关目录，隐藏后旧导出打扰新操作。按页面实际能力加载，离开清除旧结果。运行 scripts/audit-stamp-access-test.js、scoring-directory-access-test.js、admin-tab-visibility-test.js、submission-feedback-test.js，验证 403、409、重新进入与预览文件返回。
 - DASH-32-01 至 04　统计不能只使用列表前 50 行或丢失筛选。分组对比应区分同名职能组、未录与零分。首版在微信窄屏及网页 520px 宽度存在末项遮挡，长列表滚动条可能挡分数。通用筛选行按需整行排列，保留默认横滑。运行 scripts/score-dashboard-test.js、list-filter-row-test.js、server/test/scoringResultDashboardMini.test.js、scoringResultPresentation.test.js、web/tests/e2e/score-dashboard.spec.js 与 admin-results.spec.js。现场核对首末项、筛选变化、分组标签及滚动位置。
 - DASH-32-05　看板选项和组别标签高度偏低，所有图表使用同色，难以识别大小。切换项使用通用页签高度，静态部门标签保留纵向留白，条形和圆环按原进度色阶渐变。执行 scripts/score-dashboard-test.js，匹配 0、35、65、100 和边界色值，复核微信及浏览器的分组末项和标签高度。
+- DASH-32-06　增加看板切换项高度时，兄弟选择器误把下方筛选条件一起加高。只在 `.score-dash` 内设置高度和内边距，外部筛选使用原有尺寸。执行 `node scripts/list-filter-row-test.js` 并在微信开发者工具核对概览和分组对比。390px 视口下，看板和对比选项高 39px，部门、身份、职能组、显示方式与排序均高 27px。
 - AUTH-32-09　评优保存结果待确认时，若重新读取被拒绝，不得把保存标成失败。运行 scripts/scoring-publication-access-test.js 区分普通草稿与提交后回读的标题和提示。
 
 ## 2026-12-28 评分结果并发变化误报无权
