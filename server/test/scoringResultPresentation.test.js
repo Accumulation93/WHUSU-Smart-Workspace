@@ -91,6 +91,65 @@ assert(rulesRoute.includes('weight <= 0')
 assert(workbenchWxml.includes('scoringExtension.templateWeightHelp'),
   '评分规则编辑页必须直接说明 0.4 代表 40%');
 
+// 任务完成情况按评分岗位统计。视图切换后的旧对象数量不能被重新标为评分人。
+const totals = workbenchWxml.slice(workbenchWxml.indexOf('<view class="stats-grid stats-grid-summary">'),
+  workbenchWxml.indexOf('<unknown-ratio-summary summary="{{scoreResultsRaw.stats.unknownRatio}}"'));
+const template = require('node:vm');
+const tokenizer = {};
+const audit = fs.readFileSync(path.join(root, 'scripts/ui-audit.js'), 'utf8');
+template.runInNewContext(audit.slice(audit.indexOf('function tokenizeWxml('), audit.indexOf('function scanWxml(')), tokenizer);
+const tokens = Array.from(tokenizer.tokenizeWxml(totals));
+const localeCopy = require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
+const scoringExtension = require('../../miniprogram/locales/zh-CN/scoringExtension');
+function summaryLabels(resultTargetKind, viewMode) {
+  const context = { localeCopy, scoringExtension, resultTargetKind, resultFilters: { viewMode } };
+  const evaluate = value => template.runInNewContext('(' + value + ')', context);
+  return tokens.flatMap(({ raw }, index) => {
+    if (!raw.includes('class="stat-card"')) return [];
+    const condition = raw.split('wx:if="{{')[1];
+    if (condition && !evaluate(condition.split('}}"')[0])) return [];
+    const label = tokens[index + 1];
+    assert.ok(label.raw.includes('class="stat-label"'));
+    const expression = totals.slice(label.index + label.raw.length, tokens[index + 2].index);
+    return [evaluate(expression.slice(2, -2))];
+  });
+}
+for (const kind of ['person', 'object']) {
+  assert.deepEqual(summaryLabels(kind, 'completion'), [localeCopy.copy_b9b9929aee, localeCopy.copy_2220286f1c]);
+  assert.deepEqual(summaryLabels(kind, 'overview'), [
+    kind === 'object' ? scoringExtension.objectTotal : localeCopy.copy_54f375d40f,
+    kind === 'object' ? scoringExtension.objectScored : localeCopy.copy_4adc175789,
+    localeCopy.copy_4b11a94d96, localeCopy.copy_e067049fe8
+  ]);
+}
+instance.data.resultFilters.viewMode = 'completion';
+instance.data.scoreResultsRaw.stats = { totalMembers: 17 };
+behaviorDefinition.methods.resetCurrentResultRows.call(instance);
+assert.equal(instance.data.scoreResultsRaw.stats.totalMembers, undefined);
+
+const resultPanelTokens = Array.from(tokenizer.tokenizeWxml(workbenchWxml));
+const exportsPanel = resultPanelTokens.filter(token => token.raw.includes('class="edit-box result-export-actions"'));
+assert.equal(exportsPanel.length, 1);
+const reportButtons = resultPanelTokens.filter(token => token.raw.includes('bindtap="exportScoreResultsUnified"'));
+assert.equal(reportButtons.length, 3);
+for (const canExportScoreResults of [false, true]) {
+  for (const canExportScoreTasks of [false, true]) {
+    const grants = { canExportScoreResults, canExportScoreTasks };
+    const visible = tag => template.runInNewContext(tag.raw.split('wx:if="{{')[1].split('}}"')[0], grants);
+    assert.equal(visible(exportsPanel[0]), canExportScoreResults || canExportScoreTasks);
+    const shown = reportButtons.filter(visible).map(tag => tag.raw.split('data-report="')[1].split('"')[0]);
+    assert.deepEqual(shown, [...(canExportScoreResults ? ['overview', 'detail'] : []),
+      ...(canExportScoreTasks ? ['completion'] : [])]);
+  }
+}
+const departmentHeading = resultPanelTokens.findIndex(token => token.raw.includes('class="list-card"')
+  && token.raw.includes("wx:if=\"{{resultFilters.viewMode === 'completion'}}\""));
+assert.notEqual(departmentHeading, -1, '必须保留评分任务的部门列表');
+const title = resultPanelTokens[departmentHeading + 1];
+assert.ok(title.raw.includes('class="list-title"'), '部门列表需要独立标题');
+assert.equal(workbenchWxml.slice(title.index + title.raw.length, resultPanelTokens[departmentHeading + 2].index).trim(),
+  '{{localeCopy.copy_1a978b0d52}}');
+
 const webRow = fs.readFileSync(path.join(root, 'web/src/components/ScoringResultRow.vue'), 'utf8');
 assert(webRow.includes("extension.unknownRatio.results.noFinalScore")
   && webRow.includes('hasFinalScore'),

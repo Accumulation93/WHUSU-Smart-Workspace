@@ -13,17 +13,27 @@ const sharedStyles = fs.readFileSync(
   'utf8'
 );
 
+test('个人资料的长字段名和选项可换行且不能被类型标签挤出', () => {
+  const css = fs.readFileSync(path.join(pageDir, 'home.wxss'), 'utf8');
+  const rule = css.match(/\.profile-form \.profile-field-title,\s*\.profile-form \.picker-value\s*\{([^}]+)\}/);
+  assert.ok(rule);
+  assert.match(rule[1], /min-width:\s*0/);
+  assert.match(rule[1], /overflow-wrap:\s*anywhere/);
+  assert.match(rule[1], /white-space:\s*normal/);
+});
+
 test('管理员填写的字段说明与自动规则提醒分行显示', () => {
   // 说明来自字段自身（field.hint），规则提醒仍由 buildFieldHint 生成，两者互不覆盖。
   assert.match(pageSource, /hintLine: String\(field\.hint \|\| ''\)\.trim\(\)/);
   assert.match(pageSource, /hintText: buildFieldHint\(field\)/);
   assert.match(templateSource, /class="profile-field-hint" wx:if="\{\{item\.hintLine\}\}"/);
   assert.match(templateSource, /class="field-hint" wx:if="\{\{item\.hintText\}\}"/);
-  // 说明最多 3 行、超出省略，且不挤压输入框。
+  // 外层不能再次裁剪已展开的完整说明。
   const hintRule = sharedStyles.match(/\.profile-field-hint\s*\{([^}]+)\}/);
   assert.ok(hintRule, '缺少填写说明样式');
-  assert.match(hintRule[1], /-webkit-line-clamp:\s*3/);
-  assert.match(hintRule[1], /overflow-wrap:\s*anywhere/);
+  assert.doesNotMatch(hintRule[1], /line-clamp|overflow:\s*hidden/);
+  assert.match(templateSource, /<field-note text="\{\{item\.hintLine\}\}"/);
+  assert.match(hintRule[1], /flex-shrink:\s*0/);
 });
 
 test('补充资料加载失败与成功空状态严格分离并提供原地重试', () => {

@@ -1,6 +1,7 @@
 'use strict';
 const showActionIssue = require('../../../../../../utils/actionFeedback');
 const appToast = require('../../../../../../utils/appToast');
+const workGroupScope = require('../../../../../../utils/workGroupScope');
 
 const copy = require('../../../../../../locales/zh-CN/hrProfileApplicability');
 const authCopy = require('../../../../../../locales/zh-CN/authorization');
@@ -70,11 +71,23 @@ Component({
       const field = this._snapshot && this._snapshot.fields[this.data.fieldIndex];
       const dimension = dimensions[this.data.dimensionIndex];
       const rule = this._rules[groupIndex];
-      const selected = rule && rule[dimension.key] || [];
+      const missing = new Set(rule && rule[dimension.key] || []);
       const options = this._snapshot && rule ? this._snapshot.dimensions[dimension.key] || [] : [];
+      const visible = [];
+      for (const item of options) {
+        const checked = missing.delete(item.id);
+        if (dimension.key === 'workGroupId' && !checked && !workGroupScope.allowed(rule.departmentId, item)) continue;
+        visible.push({ id: item.id, name: item.name, checked,
+          departmentName: dimension.key === 'workGroupId' ? item.departmentName || '' : '' });
+      }
+      // 目录已移除的旧条件只在选中时显示，取消后不再进入候选。
+      if ((dimension.key === 'departmentId' || dimension.key === 'workGroupId')
+        && rule && Array.isArray(this._snapshot.dimensions[dimension.key])) {
+        missing.forEach(id => visible.push({ id, name: authCopy.unavailableReference, checked: true, departmentName: '' }));
+      }
       this.setData({ groupIndex,
         groups: this._rules.map((item, index) => ({ index, text: copy.group(index + 1) })),
-        options: options.map(item => ({ id: item.id, name: item.name, checked: selected.indexOf(item.id) >= 0 })),
+        options: visible,
         dirty: Boolean(field && JSON.stringify(this._rules) !== JSON.stringify(field.rules)) });
     },
     async toggle() {
@@ -155,9 +168,18 @@ Component({
       if (!rule || !this.data.options.some(item => item.id === id)) return;
       const selected = rule[key] || [];
       const next = selected.indexOf(id) >= 0 ? selected.filter(value => value !== id) : selected.concat(id);
-      if (next.length) rule[key] = next;
-      else delete rule[key];
-      this.render(this.data.groupIndex);
+      const commit = kept => {
+        if (this._rules[this.data.groupIndex] !== rule || !this.requireEdit()) return;
+        if (next.length) rule[key] = next;
+        else delete rule[key];
+        if (key === 'departmentId' && kept !== rule.workGroupId) {
+          if (kept.length) rule.workGroupId = kept;
+          else delete rule.workGroupId;
+        }
+        this.render(this.data.groupIndex);
+      };
+      if (key === 'departmentId') return workGroupScope.reconcile(next, rule.workGroupId, this._snapshot.dimensions.workGroupId, commit);
+      commit();
     },
     addGroup() {
       if (!this.requireEdit()) return;

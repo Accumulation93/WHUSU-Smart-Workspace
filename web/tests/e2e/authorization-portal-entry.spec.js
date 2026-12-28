@@ -54,7 +54,8 @@ test('receive-only ordinary role enters authorized kind incoming directly', asyn
   expect(reads[0].kind).toBeUndefined();
   await expect(page.getByLabel(ui.configurationCopy.kind, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: ui.configurationCopy.source, exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: ui.configurationCopy.incoming, exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: ui.configurationCopy.incoming, exact: true })).toBeVisible();
+  await expect(page.locator('nav.tabs')).toHaveCount(0);
 });
 
 test('no granted governance or copy capability exposes neither portal entry', async ({ page }) => {
@@ -81,7 +82,8 @@ test('unified venue exposes one entry, matches legacy names, and opens permitted
   }
   await venue.click();
   await expect(page).toHaveURL(/venue\/bookings\?area=management/);
-  await expect(page.getByRole('tab', { name: portalCopy.cards.venueManage })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: portalCopy.cards.venueManage })).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(0);
 });
 
 test('calendar rule-only access opens management inside calendar', async ({ page }) => {
@@ -95,4 +97,6 @@ test('calendar rule-only access opens management inside calendar', async ({ page
   await page.getByRole('button', { name: calendarCopy.title, exact: true }).click();
   await expect(page).toHaveURL(/calendar\?area=management$/);
   await expect(page.getByRole('heading', { name: calendarCopy.ruleManage, exact: true })).toBeVisible();
+  await expect(page.locator('.calendar-primary-tabs')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

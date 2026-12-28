@@ -1,5 +1,11 @@
 # 提交入口故障排查与验收记录
 
+## 2026-12-26 评分翻题与提交恢复
+
+小程序与网页都通过 `submitScoreRecord` 提交评分。提交中冻结答案，切后台后只接续同一会话尚未完成的结果处理。明确冲突保留草稿，离开仍须确认。响应丢失或无法判断时只读 `getScoreFormData`，核对活动、岗位、目标、记录版本、模板签名及完整答案，0 分与“不了解”单独核对。信息不全时只提供刷新，不重复写入。
+
+检查脚本和用例见 `scripts/scoring-answer-input-test.js`、`scripts/scoring-question-scroll-test.js`、`web/tests/e2e/scoring-reliability.spec.js`。微信开发者工具采用 10 题模拟表，第一题不了解，其余题为 0 分。在页面隐藏时返回成功，重新显示后应返回原页，写入请求总数为 1。模拟结果不代表真实数据库或实体设备验收。
+
 ## 2026-11-29 组织间复制直接进入业务素材
 
 用户要求取消复制专用的接收草稿、核对、预览与启用流程。新版页面使用 `prepareOrganizationConfigurationBatch` 只读准备必要关联，随后通过 `copyOrganizationConfigurationBatch` 单次事务整批创建；不再调用旧接收、预览、应用或启用接口。旧接口继续用于旧客户端兼容，下面原批次记录描述的是前一版流程。

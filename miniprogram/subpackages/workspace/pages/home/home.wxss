@@ -1,5 +1,16 @@
 @import '../../../main/styles/home.wxss';
 
+.page.objective-scroll-content {
+  min-height: 100%;
+}
+
+.profile-form .profile-field-title,
+.profile-form .picker-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .activity-card .scoring-activity-description {
   margin-top: var(--ui-label-gap);
   padding: 0 var(--ui-control-padding-x);
@@ -11,7 +22,24 @@
   overflow-wrap: anywhere;
 }
 
-.empty-state-card .publication-retry-btn {
+.merit-quota-notice {
+  color: #c2410c;
+  font-size: var(--ui-dialog-meta-size);
+  line-height: var(--ui-leading-body);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* 短横屏的名额提示与确认按钮并排，字号放大换行时仍给搜索框留出高度。 */
+@media (orientation: landscape) {
+  .ui-portal-surface--typing .merit-quota-notice {
+    line-height: var(--ui-leading-control);
+    max-width: 7em;
+    text-wrap: balance;
+  }
+}
+
+.publication-retry-btn.secondary-btn {
   flex: none;
   width: auto;
   min-width: 0;
@@ -28,7 +56,6 @@
   min-width: 0;
   min-height: var(--ui-compact-height);
   margin: 0 0 0 auto;
-  box-shadow: none;
 }
 
 .merit-rule-facts {
@@ -47,6 +74,15 @@
   color: var(--ui-text);
 }
 
+/* 只在有结果且可翻页时，由翻页区承担末张卡片后的间距。 */
+.result-group-body--paged .rank-card:last-child {
+  margin-bottom: 0;
+}
+
+.result-group-body--paged .publication-page-actions {
+  margin-top: var(--ui-action-gap);
+}
+
 .publication-page-actions {
   display: flex;
   justify-content: flex-end;
@@ -61,9 +97,41 @@
   margin: 0;
 }
 
+.targets-card .target-group-label,
+.results-panel-card .member-detail .result-group-mode-chip {
+  box-sizing: border-box;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.results-panel-card .member-detail .result-group-mode-chip {
+  display: inline-block;
+  color: var(--ui-tone-info-text, #075985);
+  background: var(--ui-tone-info-bg, rgba(14,165,233,0.10));
+}
+
+.results-panel-card .member-detail .result-group-mode-chip + view {
+  margin-top: var(--ui-label-gap);
+}
+
 .result-group-head-left {
   flex-wrap: wrap;
   gap: 8rpx 12rpx;
+}
+
+.results-panel-card .rank-card .score-display {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 40%;
+}
+
+.results-panel-card .score-display .score-value {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: var(--ui-leading-body);
+  text-align: right;
 }
 
 .result-group-identity {

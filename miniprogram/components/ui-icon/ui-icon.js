@@ -3,7 +3,7 @@
 const ICON_NAMES = [
   'bell', 'calendar', 'check', 'chevron-left', 'chevron-right', 'clock', 'edit', 'file',
   'grid', 'home', 'list', 'logout', 'plus', 'search', 'shield', 'signature', 'toast-check',
-  'scan', 'toast-info', 'toast-x', 'trash', 'user', 'venue', 'x', 'phone', 'copy', 'filter',
+  'scan', 'star', 'toast-info', 'toast-x', 'trash', 'user', 'venue', 'x', 'phone', 'copy', 'filter',
   'id-card', 'permission-lock', 'role-switch', 'personnel', 'org-transfer', 'settings'
 ];
 

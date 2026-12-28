@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import manage from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
@@ -112,10 +113,45 @@ test('venue rejection preserves the dialog on failure and permits retry', async 
   await expect(dialog.getByRole('button', { name: ui.copy_6986f4a5fd, exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: ui.copy_cd42af3f87 }).click();
   await expect(dialog.getByRole('alert')).toHaveText(feedback.forbidden);
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
   await expect(page.getByText('Rejected request', { exact: true })).toHaveCount(0);
   await dialog.getByRole('button', { name: ui.copy_cd42af3f87 }).click();
   await expect(dialog).toHaveCount(0);
   expect(count).toBe(2);
+});
+
+test('unconfirmed venue rejection reveals the outcome inside a long detail dialog without resending', async ({ page }) => {
+  await mockApi(page);
+  let reads = 0;
+  await page.route('**/api/listPendingVenueApprovals', route => {
+    reads++;
+    return route.fulfill({ json: { status: 'success', pending: reads === 1 ? [pending] : [] } });
+  });
+  const writes = [];
+  await page.route('**/api/rejectVenueBookingStep', route => {
+    writes.push(route.request().postDataJSON());
+    return route.abort('failed');
+  });
+  await page.goto('/web/venue/pending');
+  await page.getByRole('button', { name: ui.copy_0c90eb0204, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: pending.title });
+  const comment = dialog.getByLabel(ui.copy_bddb855314);
+  await comment.fill('Scheduling conflict');
+  await dialog.locator('.dialog-body').evaluate(node => { node.scrollTop = 0; });
+  await dialog.getByRole('button', { name: ui.copy_cd42af3f87 }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(feedback.writeResultUnknown);
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
+  await expect(dialog.getByRole('button', { name: ui.copy_cd42af3f87 })).toBeDisabled();
+  await expect(comment).toHaveValue('Scheduling conflict');
+  await expect(comment).toBeEditable();
+  const cancel = dialog.getByRole('button', { name: ui.copy_06dbb49961 });
+  await expect(cancel).toBeInViewport({ ratio: 0.99 });
+  await cancel.click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(() => reads).toBe(2);
+  await expect(page.getByText(ui.copy_a14c4e583b, { exact: true })).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ id: pending.id, comment: 'Scheduling conflict' });
 });
 
 test('last venue approval step cannot designate another approver', async ({ page }) => {
@@ -142,4 +178,46 @@ test('venue detail is readonly when a different work role is required', async ({
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden');
+});
+
+
+test('refreshed approvers keep hidden selections and require explicit removal of missing assignments', async ({page}, info) => {
+  await mockApi(page);
+  const all = ['A','B','C'].map(name => ({name, assignmentId:'job-'+name, assignmentLabel:'Role '+name}));
+  let candidates = all;
+  await page.route('**/api/listPendingVenueApprovals', route => route.fulfill({json:{status:'success',pending:[pending]}}));
+  await page.route('**/api/listVenueApproverCandidates', route => route.fulfill({json:{status:'success',candidates}}));
+  await page.goto('/web/venue/pending');
+  const button = (root,name) => root.getByRole('button',{name,exact:true});
+  await button(page,ui.copy_1bb7eb3e1a).click();
+  const form = page.getByRole('dialog',{name:pending.title});
+  const dialog = page.getByRole('dialog',{name:ui.copy_1f13a570b9});
+  const open = () => button(form,ui.copy_6986f4a5fd).click();
+  const confirm = button(dialog,picker.confirm);
+  await open();
+  await dialog.locator('.personnel-option').nth(0).click();
+  await dialog.locator('.personnel-option').nth(1).click();
+  await dialog.getByRole('textbox').fill('Role C');
+  await expect(dialog.locator('.selection-missing')).toHaveCount(0);
+  await confirm.click();
+  candidates = all.slice(1);
+  await open();
+  await expect(dialog.getByRole('alert')).toHaveText(extension.participantScope.unavailable);
+  await expect(dialog).not.toContainText('Role A');
+  await expect(confirm).toBeDisabled();
+  await dialog.screenshot({path:info.outputPath('unavailable-approver.png'),scale:'css'});
+  await button(dialog,picker.cancelSelection).click();
+  candidates = all;
+  await open();
+  await expect(dialog.locator('.personnel-option[aria-pressed=true]')).toHaveCount(2);
+  await confirm.click();
+  candidates = [];
+  await open();
+  const remove = button(dialog,extension.visibilityGroups.remove);
+  await expect(remove).toHaveCount(2);
+  await remove.first().click();
+  await expect(confirm).toBeDisabled();
+  await remove.click();
+  await confirm.click();
+  await expect(form.locator('.readonly-person-table')).toHaveCount(0);
 });

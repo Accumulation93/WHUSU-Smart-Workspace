@@ -1,4 +1,5 @@
 const appToast = require('../../../../utils/appToast');
+const feedbackCopy = require('../../../../locales/zh-CN/requestFeedback');
 const signingCopy = require('../../package-resources/locales/zh-CN/auditSigning');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/pendingApprovals/pendingApprovals');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
@@ -7,7 +8,7 @@ const authContext = require('../../../../utils/authContext');
 const workContextView = require('../../utils/workContextView');
 const { formatSystemClock } = require('../../../../utils/dateTime');
 
-const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
+const { navigateToTrustedRoute, reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 Page({
@@ -30,6 +31,7 @@ Page({
     navRefreshing: false,
     localeCopy,
     pending: [],
+    loadError: '',
     loading: false,
     lastUpdateTime: '',
     lastPendingCount: 0,
@@ -43,16 +45,17 @@ Page({
   onShow() {
     this._isPageVisible = true;
     const organizationState = orgSession.consume(this);
+    if (!organizationState.snapshot.token) return reLaunchTrustedRoute('/subpackages/main/pages/login/login');
     if (organizationState.changed) {
       orgSession.invalidateRequests(this);
-      this.setData({ pending: [], lastPendingCount: 0, lastUpdateTime: '', loading: false });
+      this.setData({ pending: [], lastPendingCount: 0, lastUpdateTime: '', loading: false, loadError: '' });
     }
     this.refreshActiveWorkContext();
     if (this.data.hasActiveAssignment) {
       this.loadData();
       this.startPolling();
     } else {
-      this.setData({ pending: [], loading: false, lastPendingCount: 0, lastUpdateTime: '' });
+      this.setData({ pending: [], loading: false, loadError: '', lastPendingCount: 0, lastUpdateTime: '' });
       this.stopPolling();
     }
   },
@@ -61,22 +64,22 @@ Page({
     this._isPageVisible = false;
     orgSession.invalidateRequests(this);
     this.stopPolling();
-    if (this.data.loading) this.setData({ loading: false });
+    if (this.data.loading || this.data.navRefreshing) this.setData({ loading: false, navRefreshing: false });
   },
 
   onUnload() {
+    this._isPageVisible = false;
     this.stopPolling();
     orgSession.invalidateRequests(this);
   },
 
-  // Pull-to-refresh handler
-  onPullDownRefresh() {
-    let that = this;
+  async onPullDownRefresh() {
+    const request = orgSession.beginRequest(this, 'pendingRefresh');
     this.setData({ navRefreshing: true });
-    this.loadData().then(function() {
-      that.setData({ navRefreshing: false });
-      wx.stopPullDownRefresh();
-    });
+    await this.loadData();
+    if (!orgSession.isRequestCurrent(this, request)) return;
+    this.setData({ navRefreshing: false });
+    wx.stopPullDownRefresh();
   },
 
   // ═══ Polling: check every 30s for new pending approvals ═══
@@ -98,19 +101,14 @@ Page({
   },
 
   async checkForUpdates() {
+    if (this.data.loading || this.data.loadError) return;
     const request = orgSession.beginRequest(this, 'pendingApprovalCount');
     try {
-      let res = await callFunction({ name: 'checkPendingCount', data: {} });
-      if (orgSession.isRequestCurrent(this, request) && res.status === 'success') {
-        if (res.count !== this.data.lastPendingCount) {
-          // Count changed — full reload
-          this.loadData();
-        } else if (res.count > 0 && res.latestAt) {
-          // Update the "last update" time even if count didn't change
-          this.setData({
-            lastUpdateTime: this._formatTime()
-          });
-        }
+      const res = await callFunction({ name: 'checkPendingCount', data: {} });
+      // 数量相同不代表列表相同。更新时间仅在实际取回完整列表后变化。
+      if (orgSession.isRequestCurrent(this, request) && !this.data.loading && !this.data.loadError
+        && res.status === 'success' && res.count !== this.data.lastPendingCount) {
+        return this.loadData();
       }
     } catch (e) {
       // Silently ignore poll failures to avoid spamming user with toast
@@ -120,15 +118,15 @@ Page({
   async loadData() {
     if (!this.data.hasActiveAssignment) return;
     const request = orgSession.beginRequest(this, 'pendingApprovals');
-    this.setData({ loading: true });
+    this.setData({ loading: true, loadError: '' });
     try {
-      let res = await callFunction({ name: 'listPendingApprovals', data: {} });
+      const res = await callFunction({ name: 'listPendingApprovals', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
+      if (res && res.status === 'success' && Array.isArray(res.pending)) {
         const current = this.data.activeWorkContext || {};
-        let pending = (res.pending || []).map(function(item) {
+        const pending = res.pending.map(function(item) {
           const row = workContextView.normalizePendingItem(item, current);
-          const action = { pass: localeCopy.copy_8e2f75159e, sign: localeCopy.copy_49cbf30d6b,
+          const action = { pass: localeCopy.reviewOnly, sign: localeCopy.copy_49cbf30d6b,
             estamp: localeCopy.copy_7e6630535d, either: signingCopy.either }[row.actionType] || localeCopy.copy_a63d02480e;
           row.stepSummary = localeCopy.stepSummary(row.sortOrder, action, row.round);
           row.organizationLabel = row.requiredOrganizationName ? localeCopy.organizationLabel(row.requiredOrganizationName) : '';
@@ -140,13 +138,16 @@ Page({
           lastPendingCount: pending.length,
           lastUpdateTime: this._formatTime()
         });
-      } else if (res.status === 'forbidden') {
-        this.showWorkContextGuide(localeCopy.workContextRequiredDescription);
       } else {
-        showShortToast(res.message || localeCopy.copy_e52119b17e);
+        throw res;
       }
     } catch (e) {
-      showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      const denied = workContextView.isContextFailure(e) || (e && e.statusCode === 403);
+      const loadError = denied ? localeCopy.workContextRequiredDescription : getErrorText(e, feedbackCopy.readFailed) || feedbackCopy.readFailed;
+      this.setData({ pending: [], lastPendingCount: 0, lastUpdateTime: '', loadError });
+      if (denied) this.showWorkContextGuide(loadError);
+      else showShortToast(loadError);
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
     }
@@ -186,7 +187,8 @@ Page({
     const item = (this.data.pending || []).find(function(row) {
       return row.submissionId === e.currentTarget.dataset.submissionId;
     });
-    if (item && item.requiresContextSwitch) {
+    if (!item || this.data.loadError || !this.data.hasActiveAssignment) return;
+    if (item.requiresContextSwitch) {
       const contextText = item.eligibleContextLabels.length
         ? localeCopy.switchToEligibleRoles(item.eligibleContextLabels.join(localeCopy.assignmentSeparator))
         : localeCopy.workContextRequiredDescription;

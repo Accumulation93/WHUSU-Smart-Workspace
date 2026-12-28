@@ -15,12 +15,15 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 
 const MANIFEST = [
+  { source: 'shared/scoreFillSummary.js', targets: [{ path: 'miniprogram/utils/scoreFillSummary.js' }, { path: 'web/src/shared/scoreFillSummary.js', format: 'esm' }] },
+  { source: 'shared/workGroupLabels.js', targets: [{ path: 'miniprogram/utils/workGroupLabels.js' }, { path: 'web/src/shared/workGroupLabels.js', format: 'esm' }] },
   { source: 'shared/hrTemplateValidationView.js', targets: [{ path: 'miniprogram/utils/hrTemplateValidationView.js' }, { path: 'web/src/shared/hrTemplateValidationView.js', format: 'esm' }] },
   { source: 'shared/venueFactsView.js', targets: [{ path: 'miniprogram/utils/venueFactsView.js' }, { path: 'web/src/shared/venueFactsView.js', format: 'esm' }] },
   { source: 'shared/legacyPermissionView.js', targets: [{ path: 'miniprogram/utils/legacyPermissionView.js' }, { path: 'web/src/shared/legacyPermissionView.js', format: 'esm' }] },
   { source: 'shared/hrImportIssueView.js', targets: [{ path: 'miniprogram/utils/hrImportIssueView.js' }, { path: 'web/src/shared/hrImportIssueView.js', format: 'esm' }] },
   { source: 'shared/messageFactsView.js', targets: [{ path: 'miniprogram/utils/messageFactsView.js' }, { path: 'web/src/shared/messageFactsView.js', format: 'esm' }] },
   { source: 'shared/scoringPublicationView.js', targets: [{ path: 'miniprogram/utils/scoringPublicationView.js' }, { path: 'web/src/shared/scoringPublicationView.js', format: 'esm' }] },
+  { source: 'shared/scoringObjectChoices.js', targets: [{ path: 'miniprogram/utils/scoringObjectChoices.js' }, { path: 'web/src/shared/scoringObjectChoices.js', format: 'esm' }] },
   { source: 'shared/locales/zh-CN/objectiveScoring.js', targets: [{ path: 'server/src/locales/zh-CN/objectiveScoring.js' }] },
   { source: 'shared/objectiveScoreTable.js', targets: [
     { path: 'miniprogram/utils/objectiveScoreTable.js' },

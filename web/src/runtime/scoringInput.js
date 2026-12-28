@@ -3,27 +3,36 @@ import scoreOptionsTool from '../shared/scoringScoreOptions.js';
 export function quickScores(question) {
   const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
   if (scoreOptions.length) return scoreOptions.map(value => String(value));
-  const min = Number(question.minValue);
-  const max = Number(question.maxValue);
-  const start = Number(question.startValue);
-  const step = Number(question.stepValue);
-  if (![min, max, start, step].every(Number.isFinite) || step <= 0 || start > max) return [];
-  const all = [];
-  const first = Math.max(0, Math.ceil((min - start) / step - 1e-8));
-  for (let offset = 0; offset < 500; offset++) {
-    const index = first + offset;
-    const value = Math.round((start + index * step) * 1000) / 1000;
-    if (value > max + 1e-8) break;
-    if (value >= min && !all.includes(value)) all.push(value);
+  return getQuickScores(question.minValue, question.maxValue, question.startValue, question.stepValue);
+}
+
+function getQuickScores(minValue, maxValue, startValue, stepValue) {
+  const numbers = [minValue, maxValue, startValue, stepValue].map(Number);
+  const units = numbers.map(value => Math.round(value * 1000));
+  if (units.some((value, i) => !Number.isSafeInteger(value) || Math.abs(numbers[i] - value / 1000) > 1e-8)) return [];
+  const [min, max, start, step] = units;
+  if (step <= 0 || start > max || min > max) return [];
+  const first = start + Math.max(0, Math.ceil((min - start) / step)) * step;
+  const intervals = Math.floor((max - first) / step);
+  if (!Number.isSafeInteger(intervals) || intervals < 0) return [];
+  const last = first + intervals * step;
+  const limit = 25;
+  if (intervals < limit) {
+    return Array.from({ length: intervals + 1 }, (_, i) => String((first + i * step) / 1000));
   }
-  if (all.length <= 25) return all.map(String);
-  const integers = all.filter(value => Math.abs(value - Math.round(value)) < 1e-8);
-  const decimals = all.filter(value => Math.abs(value - Math.round(value)) >= 1e-8);
-  const values = integers.slice(0, 25);
-  const remaining = 25 - values.length;
-  if (decimals.length <= remaining) values.push(...decimals);
-  else for (let i = 0; i < remaining; i++) values.push(decimals[remaining === 1 ? 0 : Math.round(i / (remaining - 1) * (decimals.length - 1))]);
-  return [...new Set(values)].sort((a, b) => a - b).map(String);
+
+  let tick;
+  for (let scale = 1; !tick; scale *= 10) {
+    tick = [scale, 2 * scale, 5 * scale].find(size =>
+      Math.ceil(last / size) - Math.floor(first / size) - 1 <= limit - 2);
+  }
+  const values = [first];
+  for (let mark = (Math.floor(first / tick) + 1) * tick; mark < last; mark += tick) {
+    const value = first + Math.round((mark - first) / step) * step;
+    if (value > values[values.length - 1] && value < last) values.push(value);
+  }
+  values.push(last);
+  return values.map(value => String(value / 1000));
 }
 
 export function scoreKey(value, key) {

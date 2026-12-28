@@ -12,6 +12,7 @@ const passwordBindingOffer = require('../../../../utils/passwordBindingOffer');
 const { login: copy } = require('../../../../locales/zh-CN/main');
 const { getPasswordRequiredMessage } = require('./loginValidation');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
+const dialogFocus = require('../../../../utils/dialogFocus');
 
 const WECHAT_LOGIN_TIMEOUT_MS = 10000;
 const WECHAT_SESSION_TIMEOUT_MS = 18000;
@@ -22,6 +23,14 @@ const PORTAL_ROUTE = '/subpackages/main/pages/portal/portal';
 function selectedOrganizationName(organizations, index) {
   const item = organizations[Number(index) || 0];
   return item ? item.name : '';
+}
+
+// 同一抽屉复用多个表单。换步骤前废弃旧字段的迟到测量，避免带入上一步的滚动位置。
+function changeLoginStage(page, patch) {
+  const typing = Boolean(page._dialogFocus || page.data.dialogKeyboardHeight);
+  dialogFocus.stop(page);
+  if (typing && typeof wx.hideKeyboard === 'function') wx.hideKeyboard();
+  page.setData({ ...patch, dialogKeyboardHeight: 0, dialogFieldScroll: { login: 0 } });
 }
 
 function requestWechatLoginCode() {
@@ -239,7 +248,8 @@ Page({
     navTopPx: 0,
     copy: copy.view,
     loading: false,
-    sheetClass: 'sheet',
+    dialogLockKeys: ['showLoginSheet'],
+    showLoginSheet: false,
     stage: 'login',
     organizations: [],
     organizationIndex: 0,
@@ -290,8 +300,8 @@ Page({
   openPortal() {
     if (this._portalNavigating) return;
     this._portalNavigating = true;
-    this.setData({
-      sheetClass: 'sheet',
+    changeLoginStage(this, {
+      showLoginSheet: false,
       stage: 'login',
       name: '',
       studentId: '',
@@ -353,10 +363,11 @@ Page({
   },
 
   openPasswordLogin() {
+    if (this.data.loading || this._portalNavigating || this.data.stage !== 'login') return;
     this._loginStarted = true;
-    this.setData({
+    changeLoginStage(this, {
       authNotice: '',
-      sheetClass: 'sheet sheet-show',
+      showLoginSheet: true,
       stage: 'password',
       passwordStudentId: '',
       password: '',
@@ -403,6 +414,8 @@ Page({
 
   onShow() {
     this.bindDialogKeyboard();
+    // 隐藏时释放滚动锁，返回未关闭的表单时继续保护背景并保留草稿。
+    if (this.data.stage !== 'login' && !this.data.showLoginSheet) this.setData({ showLoginSheet: true });
     if (!this._portalNavigationTimer) this._portalNavigating = false;
   },
 
@@ -454,8 +467,8 @@ Page({
 
   closeSheet() {
     if (this.data.loading) return;
-    this.setData({
-      sheetClass: 'sheet',
+    changeLoginStage(this, {
+      showLoginSheet: false,
       stage: 'login',
       name: '',
       studentId: '',
@@ -540,9 +553,9 @@ Page({
       orgId: '',
       orgName: ''
     });
-    this.setData({
+    changeLoginStage(this, {
       stage: 'claim',
-      sheetClass: 'sheet sheet-show',
+      showLoginSheet: true,
       organizations: organizations,
       organizationIndex: 0,
       organizationName: selectedOrganizationName(organizations, 0),
@@ -556,7 +569,8 @@ Page({
   },
 
   switchToRecovery() {
-    this.setData({
+    if (this.data.loading) return;
+    changeLoginStage(this, {
       stage: 'recovery',
       claimId: '',
       verificationCode: '',
@@ -565,7 +579,8 @@ Page({
   },
 
   switchToClaim() {
-    this.setData({
+    if (this.data.loading) return;
+    changeLoginStage(this, {
       stage: 'claim',
       recoveryRequestId: '',
       recoveryCredential: ''
@@ -593,7 +608,7 @@ Page({
         showShortToast((result && result.message) || copy.messages.submitFailed);
         return;
       }
-      this.setData({
+      changeLoginStage(this, {
         stage: 'verify',
         claimId: result.claimId,
         verificationCode: ''
@@ -677,7 +692,7 @@ Page({
         showShortToast((result && result.message) || copy.messages.submitFailed);
         return;
       }
-      this.setData({
+      changeLoginStage(this, {
         stage: this.data.recoveryMethodValues.length ? 'recoveryVerify' : 'recoveryPending',
         recoveryRequestId: result.recoveryRequestId,
         recoveryCredential: ''
@@ -713,7 +728,7 @@ Page({
       }
       authContext.applyAuthenticatedResult(result);
       if (result.recoveryCode) {
-        this.setData({
+        changeLoginStage(this, {
           stage: 'recoveryRotated',
           rotatedRecoveryCode: result.recoveryCode,
           recoveryCredential: ''

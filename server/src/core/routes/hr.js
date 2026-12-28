@@ -336,6 +336,7 @@ router.post('/listPersonIdentities', async (req, res) => {
       };
       const value = { id: safeString(item.id), name: safeString(item.name) };
       if (kind === 'workGroups') value.departmentId = safeString(item.department_id);
+      if (kind === 'identities') value.natureIds = Array.isArray(item.natureIds) ? item.natureIds : [];
       current[kind].push(value);
       dictionariesByOrg.set(orgId, current);
     };

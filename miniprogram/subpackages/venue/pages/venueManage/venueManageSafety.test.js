@@ -58,3 +58,24 @@ for (const [name, source, loadMethod, channel] of [
     assert.doesNotMatch(source, new RegExp("setTimeout\\(function\\(\\) \\{ (?:that\\.)?" + loadMethod));
   });
 }
+
+test('审批流程仅当前编辑层显示保存操作，步骤和条件切换后旧控件不再可用', () => {
+  const start = manageWxml.indexOf('id="kb-rule"');
+  const footer = manageWxml.indexOf('class="rule-save-bar ', start);
+  const end = manageWxml.indexOf('</viewport-portal>', footer);
+  assert.ok(start > 0 && footer > start && end > footer);
+  const body = manageWxml.slice(start, footer);
+  const actions = manageWxml.slice(footer, end);
+  assert.ok(body.includes("ruleForm._editingStepIdx === null && ruleForm._flowSteps"));
+  assert.ok(body.includes('id="rule-flow-add-step" wx:if="{{ruleForm._editingStepIdx === null}}"'));
+  assert.ok(body.includes('class="ui-choice ui-motion-chip {{ruleForm._editingCondition.natureSelection'));
+  for (const handler of ['saveRuleFlowCondition', 'cancelRuleFlowCondEdit', 'saveRuleFlowStep', 'cancelRuleFlowStepEdit', 'saveRule']) {
+    const binding = 'catchtap="' + handler + '"';
+    assert.ok(!body.includes(binding));
+    assert.equal(actions.split(binding).length, 2);
+    assert.ok(actions.includes('data-rule-revision="{{ruleEditorRevision}}" ' + binding));
+  }
+  assert.ok(actions.includes("wx:if=\"{{ruleForm.ruleType === 'flow' && ruleForm._editingConditionIdx !== null}}\""));
+  assert.ok(actions.includes("wx:elif=\"{{ruleForm.ruleType === 'flow' && ruleForm._editingStepIdx !== null}}\""));
+  assert.ok(actions.includes('<button wx:else '));
+});

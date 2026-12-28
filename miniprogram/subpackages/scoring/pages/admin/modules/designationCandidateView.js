@@ -28,7 +28,7 @@ function filterCandidatesForClause(candidates, clause) {
 
   return rows.filter(function(candidate) {
     if (source.natureIds && source.natureIds.indexOf(candidate.assignmentNature) < 0) return false;
-    if (IDENTITY_REQUIRED_SCOPES.indexOf(scopeType) >= 0
+    if ((targetIdentityId || IDENTITY_REQUIRED_SCOPES.includes(scopeType))
       && candidate.identityId !== targetIdentityId) return false;
     if (scopeType === 'all_people' || scopeType === 'identity_only') return true;
     if (scopeType === 'same_department_identity' || scopeType === 'same_department_all') {

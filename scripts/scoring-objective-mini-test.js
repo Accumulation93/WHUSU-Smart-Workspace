@@ -10,6 +10,7 @@ const copy = require('../shared/locales/zh-CN/objectiveScoring');
 const { buildRows } = require('../shared/objectiveScoreTable');
 const actions = [];
 const dialogs = [];
+const redirects = [];
 let page;
 let agree = true;
 let input = '';
@@ -20,7 +21,10 @@ let timeOut = false;
 let role = 'A';
 let beforeList;
 const manager = { id: 'act', canManage: true, targetKind: 'assignment' };
-const people = [{ id: 'm', assignmentId: 'm', name: 'M' }];
+const people = [{ id: 'm', assignmentId: 'm', name: 'M', label: 'M · D · G · Team',
+  department: 'D', workGroup: 'D · G · Team', identity: 'I', assignmentNatureLabel: 'N' }];
+const expectedTags = [{ kind: 'nature', text: 'N' }, { kind: 'department', text: 'D' },
+  { kind: 'workGroup', text: 'G · Team' }, { kind: 'identity', text: 'I' }];
 const targets = ['A', 'B', 'C'].map((id, index) => ({ id, assignmentId: id, label: 'N-' + id, score: [60, 33, null][index] }));
 const questions = [[], [0, 40, 50]].map((scoreOptions, i) => ({
   question: 'Q' + i, weight: 1, minValue: 0, maxValue: 50, stepValue: 1, startValue: 0, scoreOptions
@@ -30,6 +34,9 @@ const templates = [{ id: 'templateA', name: 'A', signature: 'a', questions },
 let siblings = [];
 let item;
 const event = dataset => ({ currentTarget: { dataset } });
+const entryEvent = (dataset, value) => ({
+  ...event({ ...dataset, entrySession: page.data.manual.entrySession }), detail: { value }
+});
 const select = (...keys) => ({ detail: { keys } });
 
 async function callFunction({ name, data }) {
@@ -75,6 +82,7 @@ global.Component = config => {
 global.wx = {
   getStorageSync(key) { return key === 'token' ? role : ''; },
   pageScrollTo() {},
+  redirectTo({ url }) { redirects.push(url); },
   hideKeyboard({ complete }) { complete(); },
   chooseMessageFile({ success }) { success({ tempFiles: [{ path: '/fixture', name: fileName }] }); },
   getFileSystemManager() { return { readFile({ success }) { success({ data: input }); } }; }
@@ -89,7 +97,7 @@ mock(path.join(root, 'utils/appToast'), {
   showModal: async options => { dialogs.push(options.content); return { confirm: agree }; }
 });
 require(path.join(workspace, 'package-resources/components/objective-panel/objective-panel'));
-const { buildCsv } = require(path.join(root, 'utils/tableFile'));
+const { buildCsv, parseCsvContent } = require(path.join(root, 'utils/tableFile'));
 page.setData = function(patch) {
   for (const [key, value] of Object.entries(patch)) {
     const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.');
@@ -108,6 +116,8 @@ async function checkTabs() {
   home.setData = page.setData;
   home.applySubAppFilter();
   home.rebuildUserTabs();
+  assert.deepEqual(home.data.userTabs.map(tab => tab.key), ['scoring']);
+  home.updateObjectiveAccess(true);
   assert.deepEqual(home.data.userTabs.map(tab => tab.key), ['scoring', 'objective']);
   assert.equal(home.data.userTabs[1].label, copy.title);
   admin.applySubAppFilter({ adminLevel: 'super_admin', permissionKeys: [] });
@@ -144,6 +154,23 @@ async function checkTabs() {
   assert.deepEqual(reads, ['rules']);
   admin.data.activeTab = 'rules';
   admin.data.currentActivityId = 'act';
+  Object.assign(admin.data, { objectiveCategories: [], objectiveReady: false, objectiveByRule: {},
+    objectiveBusy: false, objectivePickerVisible: false, objectiveEditing: false });
+  const inactive = { detail: { visible: false, busy: false, editing: false } };
+  const empty = { detail: { activityId: 'act', ready: false, groups: [], assignments: {} } };
+  const rejectNested = () => assert.fail('initial state must not trigger a nested update');
+  admin.setData = home.setData = rejectNested;
+  admin.onObjectiveCategories(empty);
+  admin.onObjectiveStateChange(inactive);
+  home.onObjectiveStateChange(inactive);
+  admin.setData = home.setData = page.setData;
+  admin.data.objectiveByRule = { stale: [{ id: 'old' }] };
+  admin.onObjectiveCategories(empty);
+  assert.deepEqual(admin.data.objectiveByRule, {});
+  home.onObjectiveStateChange({ detail: { visible: true } });
+  assert.equal(home.data.objectivePickerVisible, true);
+  home.onObjectiveStateChange(inactive);
+  assert.equal(home.data.objectivePickerVisible, false);
   admin.onObjectiveCategories({ detail: { activityId: 'act', groups: [{ key: 'cat' }], ready: true } });
   admin.onObjectiveCategories({ detail: { activityId: 'old', groups: [], ready: true } });
   assert.deepEqual(admin.data.objectiveCategories, [{ key: 'cat' }]);
@@ -152,11 +179,11 @@ async function checkTabs() {
   admin.onObjectiveStateChange({ detail: { busy: false, editing: false } });
   assert.equal(admin.data.objectiveEditing, false);
   admin.applySubAppFilter({ adminLevel: 'admin', permissions: { 'scoring.results': true } });
-  assert.deepEqual(admin.data.visibleTabs, ['rules', 'results']);
+  assert.deepEqual(admin.data.visibleTabs, ['results']);
   assert.equal(admin.data.subjectiveAvailable, false);
   admin.switchTab(event({ tab: 'rules' }));
   assert.equal(home.data.activeTab, 'objective');
-  assert.equal(admin.data.activeTab, 'rules');
+  assert.equal(admin.data.activeTab, 'results');
   assert.equal(actions.length, 0);
   for (const entry of [home, admin]) {
     entry._subApp = 'hr';
@@ -165,10 +192,109 @@ async function checkTabs() {
   home.rebuildUserTabs();
   assert(!home.data.userTabs.some(tab => tab.key === 'objective'));
   assert(!admin.data.visibleTabs.includes('objective'));
+  home._subApp = 'scoring';
+  home.applySubAppFilter();
+  home.rebuildUserTabs();
+  home.selectComponent = selector => selector === '#objective-panel' ? page : null;
+  return home;
+}
+
+function checkPublishedGrades(home) {
+  const member = (id, departmentName, gradeName) => ({
+    assignmentId: id, name: id, displayFacts: { departmentName, workGroupName: 'Studio', gradeName }
+  });
+  const members = [member('A', 'One', 'Excellent'.repeat(10)), member('B', 'Two', 'Good'), member('C', 'Two', '')];
+  const group = { clauseId: 'grades', displayMode: 'grade', memberCount: 3, members };
+  home._publicationGroupPages = {};
+  home.showResultBatch({ groups: [group] }, true);
+  assert.equal(home.data.displayMode, 'grade');
+  assert.deepEqual(home.data.gradeDistribution.map(row => row.count), [1, 1, 1]);
+  const unrated = home.data.gradeDistribution[2].grade;
+  const selectGrade = value => home.onResultFilterGrade(event({ value }));
+  const results = () => home.data.filteredGroups[0].members.map(row => row.name);
+  for (const flag of ['publicationResultsPending', 'publicationResultsFailed']) {
+    home.setData({ [flag]: true });
+    selectGrade('Good');
+    assert.equal(home.data.resultFilterGrade, '');
+    home.setData({ [flag]: false });
+  }
+  selectGrade('Good');
+  assert.deepEqual(results(), ['B']);
+  assert.equal(home.data.gradeDistribution.length, 3);
+  selectGrade(unrated);
+  assert.deepEqual(results(), ['C']);
+  assert.deepEqual(home.data.filteredStatsData, { count: 1, maxScore: '--', avgScore: '--' });
+  home.onResultFilterClear();
+  home.onResultFilterDepartment(event({ value: 'Two' }));
+  home.onResultFilterWorkGroup(event({ value: 'Studio', department: 'One' }));
+  assert.deepEqual(results(), ['B', 'C']);
+  home.onResultFilterWorkGroup(event({ value: 'Studio', department: 'Two' }));
+  home.onResultFilterDepartment(event({ value: 'One' }));
+  assert.equal(home.data.resultFilterWorkGroup, '');
+  assert.deepEqual(results(), ['A']);
+  home.showResultBatch({ groups: [group, { clauseId: 'scores', displayMode: 'score',
+    members: [{ name: 'Delta', finalScore: '0.000' }] }] }, true);
+  assert.equal(home.data.displayMode, 'score');
+  home.onResultSearchInput({ detail: { value: 'C' } });
+  assert.equal(home.data.filteredStatsData.maxScore, '--');
+  home.onResultSearchInput({ detail: { value: 'Delta' } });
+  assert.equal(home.data.filteredStatsData.maxScore, '0.0');
+  home.showResultBatch({ displayMode: 'grade', results: members }, true);
+  assert.equal(home.data.displayMode, 'grade');
+  selectGrade('Good');
+  assert.deepEqual(home.data.filteredResults.map(row => row.name), ['B']);
+}
+
+async function checkDeparture(home, message) {
+  home.setData({ activeTab: 'objective' });
+  const switchTab = () => home.switchUserTab(event({ tab: 'scoring' }));
+  const before = actions.length;
+  const pending = page.data.preview || page.data.manual;
+  const count = dialogs.length;
+  agree = false;
+  await Promise.all([switchTab(), switchTab()]);
+  assert.equal(dialogs.length, count + 1);
+  assert.equal(dialogs.at(-1), message);
+  assert.equal(home.data.activeTab, 'objective');
+  const previous = redirects.length;
+  await home.goPortal();
+  assert.equal(redirects.length, previous);
+  assert.equal(page.data.preview || page.data.manual, pending);
+  agree = true;
+  const leaving = switchTab();
+  page.pageLifetimes.hide.call(page);
+  page.pageLifetimes.show.call(page);
+  await leaving;
+  assert.equal(home.data.activeTab, 'objective');
+  await home.goPortal();
+  assert.equal(redirects.length, previous + 1);
+  await switchTab();
+  assert.equal(home.data.activeTab, 'scoring');
+  assert.equal(actions.length, before);
 }
 
 async function main() {
-  await checkTabs();
+  const home = await checkTabs();
+  const workbench = fs.readFileSync(path.join(workspace, 'pages/home/home.wxml'), 'utf8');
+  const start = workbench.indexOf('<scroll-view id="objective-scroll"');
+  const scroller = workbench.slice(start, workbench.indexOf('</scroll-view>', start));
+  for (const expected of ['height: calc(100vh - {{navTopPx}}px)', 'scroll-y', 'bindscrolltolower="onReachBottom"',
+    'scroll-into-view="{{objectiveScrollAnchor}}"', 'id="objective-top"', 'bindrequesttop="onObjectiveScrollTop"',
+    'id="objective-panel"', 'is="workspaceHeading"', 'is="workspaceFooter"']) assert(scroller.includes(expected), expected);
+  const anchors = [];
+  const body = { ...home, data: { activeTab: 'objective' }, setData(patch, done) {
+    Object.assign(this.data, patch);
+    anchors.push(patch.objectiveScrollAnchor);
+    if (done) done();
+  } };
+  body.data.objectiveScrollTop = 806;
+  body.onObjectiveScrollTop();
+  assert.equal(body.data.objectiveScrollTop, 0);
+  body.onObjectiveScrollTop();
+  body.data.activeTab = 'scoring';
+  body.onObjectiveScrollTop();
+  assert.deepEqual(anchors, ['objective-top', '', 'objective-top', '']);
+  checkPublishedGrades(home);
   const app = require(path.join(root, 'app.json'));
   const scoring = app.subPackages.find(group => group.name === 'scoring');
   assert(!scoring.pages.includes('pages/objective/objective'));
@@ -180,6 +306,33 @@ async function main() {
   }
   const template = fs.readFileSync(path.join(root, 'subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
   const component = fs.readFileSync(path.join(root, 'components/objective-panel/objective-panel.wxml'), 'utf8');
+  assert.ok(component.includes("activity.targetKind === 'assignment' ? peopleSearch : objectSearch"));
+  assert.equal(page.data.peopleSearch, require('../shared/locales/zh-CN/personnelPicker').searchPlaceholder);
+  assert.equal(page.data.objectSearch, require('../shared/locales/zh-CN/scoringExtension').objectSearch);
+  for (const source of [component, template]) assert(source.includes('class="ui-role-tag ui-role-tag-{{tag.kind}}"'));
+  assert(component.includes('wx:for="{{manual.tags}}"'));
+  assert(template.includes('wx:for="{{category.labels}}" wx:key="key"'));
+  assert(component.includes('<draft-leave-guard active="{{!!(personal && (preview || manual.dirty))}}" wx:if="{{personal}}"'));
+  const choice = component.slice(component.indexOf('wx:for="{{question.scoreChoices}}"'), component.indexOf('{{option}}</button>'));
+  assert(component.includes('wx:for="{{manual.questions}}" wx:for-item="question"'));
+  const note = 'selectedItem.questions[question.index].scoreLabel';
+  assert(component.includes('wx:if="{{' + note + '}}">{{' + note + '}}</view>'));
+  assert(component.includes('wx:for="{{[manual.entrySession]}}" wx:for-item="entrySession" wx:key="*this"'));
+  const entryActions = component.split('\n').filter(line => /bind(input|tap)="(answer|saveEntry|closeEntry)"/.test(line));
+  assert.equal(entryActions.length, 5);
+  for (const line of entryActions) assert(line.includes('data-entry-session="{{entrySession}}"'));
+  assert(component.includes('wx:if="{{question.hasOptions}}" aria-role="radiogroup" aria-label="{{question.title}}"'));
+  const rangeLine = component.split('\n').find(line => line.includes('{{question.range}}'));
+  assert(rangeLine && rangeLine.includes('wx:if="{{!question.hasOptions}}"'));
+  for (const key of ['item', 'question']) {
+    assert.ok(component.includes('wx:if="{{' + key + '.rawTitle}}" class="ui-static-badge ui-static-badge--index"'));
+    assert.ok(component.includes('{{' + key + '.rawTitle || ' + key + '.title}}'));
+  }
+  assert.ok(template.includes('ui-static-badge ui-static-badge--score" wx:if="{{!item.scoreOptions.length}}"'));
+  assert(choice.includes("ui-choice ui-motion-button {{question.value === option ? 'is-selected' : ''}}"));
+  assert(choice.includes('aria-role="radio"') && choice.includes('aria-checked="{{question.value === option}}"'));
+  for (const attr of ['disabled="{{busy}}"', 'data-index="{{question.index}}"', 'data-value="{{option}}"', 'bindtap="answer"']) assert(choice.includes(attr));
+  assert(!component.includes('objective-on'));
   assert(!template.includes('objectiveMode'));
   assert(!component.includes('switchMode'));
   assert(!component.includes('bindchange="selectMode"'));
@@ -216,6 +369,29 @@ async function main() {
   assert.equal(directory.groups.length, 1);
   assert.equal(directory.groups[0].rules.length, 1);
   assert.equal(directory.assignments['rule:mixedRule'][0].id, 'mixed');
+  const previewRule = (changes, personal = true) => {
+    const row = { ...siblings[0], templateName: 'Q1', targetCount: 0, importedCount: 0, ...changes };
+    row.progress = copy.progress(row.importedCount, row.targetCount);
+    return page.itemsFor.call({ data: { personal, combined: !personal }, _items: [row] }, manager).groups[0].rules[0];
+  };
+  assert.equal(previewRule({}).templateName, '');
+  assert.equal(previewRule({}).progress, '');
+  assert.equal(previewRule({ templateName: 'Q2' }).templateName, 'Q2');
+  assert.equal(previewRule({ ruleId: '' }).templateName, 'Q1');
+  assert.equal(previewRule({ targetCount: 2 }).progress, copy.progress(0, 2));
+  assert.equal(previewRule({ importedCount: 1 }).progress, copy.progress(1, 0));
+  const managedRule = previewRule({ ruleId: '' }, false);
+  assert.equal(managedRule.templateName, 'Q1');
+  assert.equal(managedRule.progress, copy.progress(0, 0));
+  assert(component.includes('wx:if="{{item.progress}}"'));
+  const listed = page._items[0];
+  listed.importers = [{ ...people[0], kind: 'assignment' }, { kind: 'admin', id: 'm', name: 'A' },
+    { kind: 'assignment', id: 'legacy', label: 'Legacy · Name' }];
+  assert.deepEqual(page.itemsFor(manager).groups[0].labels, [
+    { key: 'assignment:m', label: 'M', tags: expectedTags }, { key: 'admin:m', label: 'A', tags: [] },
+    { key: 'assignment:legacy', label: 'Legacy · Name', tags: [] }
+  ]);
+  listed.importers = [];
   await page.openEditor(event({ id: 'mixed' }));
   assert.equal(dialogs.at(-1), copy.forbidden);
   siblings = [];
@@ -235,10 +411,21 @@ async function main() {
   assert.equal(dialogs.at(-1), copy.invalidImporter);
   page.openPicker(event({ picker: 'assignment' }));
   page.confirmPicker(select('m'));
+  assert.deepEqual(page.data.importerLabels, [{ key: 'assignment:m', label: 'M', tags: expectedTags }]);
+  page.openPicker(event({ picker: 'admin' }));
+  page.confirmPicker(select('admin'));
+  assert.deepEqual(page.data.importerLabels.map(row => row.label), ['M', 'A']);
+  page.openPicker(event({ picker: 'admin' }));
+  page.confirmPicker(select());
+  assert.deepEqual(page.data.importerLabels[0].tags, expectedTags);
   page.selectTemplate({ detail: { value: 0 } });
   assert.equal(page.data.questionViews.length, 2);
+  assert.equal(page.data.questionViews[0].rawTitle, 'Q0');
+  assert.equal(page.data.questionViews[0].title, copy.questionHeader(1, 'Q0'));
+  const beforeSave = dialogs.length;
   await page.save();
-  assert.equal(dialogs.at(-1), copy.saved);
+  assert.equal(dialogs.length, beforeSave + 1);
+  assert.equal(dialogs.at(-1), copy.confirmReset('Before', 2));
   const created = events.filter(event => event.name === 'categories').at(-1).detail;
   assert.equal(created.ready, true);
   assert.equal(created.groups[0].rules[0].name, 'Attendance');
@@ -263,44 +450,226 @@ async function main() {
   assert.equal(page.data.activity.canManage, false);
   assert.equal(page.data.groups[0].rules[0].canManage, false);
   assert.equal(page.data.groups[0].rules[0].canImport, true);
+  assert.deepEqual(page.data.groups[0].labels, []);
+  const rootScroll = wx.pageScrollTo;
+  wx.pageScrollTo = () => assert.fail('Draft must not rely on page scrolling');
+  await page.openScores(event({ id: item.id }));
+  const topCount = () => events.filter(row => row.name === 'requesttop').length;
+  const beforeOpen = topCount();
+  page.openEntry(event({ id: 'A' }));
+  assert.equal(topCount(), beforeOpen + 1);
+  page.answer(entryEvent({ index: 0 }, '0'));
+  assert.equal(page.data.manual.dirty, true);
+  assert.equal(topCount(), beforeOpen + 1);
+  page.closeEntry(entryEvent());
+  page._displayRows = Array.from({ length: 123 }, (_, i) => ({ id: String(i) }));
+  page.setData({ preview: { text: 'preview' }, scoreRows: page._displayRows.slice(0, 60) });
+  body.data.activeTab = 'objective';
+  body.onReachBottom();
+  body.onReachBottom();
+  assert.equal(page.data.scoreRows.length, 123);
+  assert.equal(page.data.scoreRows.at(-1).id, '122');
+  assert.equal(topCount(), beforeOpen + 1);
+  wx.pageScrollTo = rootScroll;
   page.data.personal = false;
   await page.reload();
   targets[0].description = 'Unique Note';
+  Object.assign(targets[0], { name: 'A', department: 'D', work_group: 'D · G · Team', identity: 'I', assignmentNatureLabel: 'N' });
   targets[1].name = 'InternalName';
+  delete targets[1].label;
   const existing = event({ id: item.id });
+  const initial = structuredClone(targets);
+  const raw = 'D · G · Team';
+  const group = require('../shared/locales/zh-CN/personnelPicker').groupWithDepartment('G · Team', '');
+  for (const [index, workGroup] of [raw, 'G · Team'].entries()) {
+    Object.assign(targets[index], { name: 'A', department: 'D', identity: 'I', workGroup,
+      label: ['A', 'I', 'D', workGroup].join(' · '),
+      assignmentLabel: ['I', 'D', workGroup, index ? 'Reserve' : 'Primary'].join(' · ') });
+  }
+  await page.openScores(existing);
+  const roleLabel = (row, kind) => row.tags.find(tag => tag.kind === kind).text;
+  assert.deepEqual(page.data.scoreRows.slice(0, 2).map(row => roleLabel(row, 'workGroup')), [group, 'G · Team']);
+  for (const value of [raw, 'primary']) {
+    page.searchScores({ detail: { value } });
+    assert.deepEqual(page.data.scoreRows.map(row => row.id), ['A']);
+    assert.equal(roleLabel(page.data.scoreRows[0], 'workGroup'), group);
+  }
+  page.openEntry(event({ id: 'A' }));
+  assert.equal(roleLabel(page.data.manual, 'role'), 'Primary');
+  assert.equal(roleLabel(page.data.manual, 'workGroup'), group);
+  page.closeEntry(entryEvent());
+  targets.splice(0, targets.length, ...initial);
+  const targetTags = [...expectedTags, { kind: 'role', text: 'N-A' }];
   await page.openScores(existing);
   page.openEntry(event({ id: 'A' }));
-  page.closeEntry();
+  assert.deepEqual(page.data.manual.tags, targetTags);
+  assert.equal(page.data.manual.title, copy.manualTitle('A'));
+  page.closeEntry(entryEvent());
   const search = value => page.searchScores({ detail: { value } });
+  const retained = { ...targets[0], identity: '', identityCategory: 'ArchivedRole' };
+  assert.equal(page.filteredScores([retained], ' archivedrole ').scoreRows[0].id, retained.id);
+  search('G · Team');
+  assert.deepEqual(page.data.scoreRows, [{ id: 'A', label: 'A', score: 60, tags: targetTags }]);
   search('InternalName');
   assert.deepEqual(page.data.scoreRows.map(target => target.id), ['B']);
+  page.openEntry(event({ id: 'B' }));
+  assert.equal(page.data.manual.label, 'InternalName');
+  assert.equal(page.data.manual.title, copy.manualTitle('InternalName'));
+  page.closeEntry(entryEvent());
   search(' N-C ');
   assert.deepEqual(page.data.scoreRows.map(target => target.id), ['C']);
   search('NOT-PRESENT');
   assert.equal(page.data.scoreRows.length, 0);
   search('unique note');
   assert.deepEqual(page.data.scoreRows.map(target => target.id), ['A']);
+  const originalQuestions = page.data.selectedItem.questions;
+  const repeated = Array.from({ length: 14 }, () => ({ ...originalQuestions[1], scoreOptions: [0, 5, 0] }));
+  repeated[12].question = '';
+  page.setData({ 'selectedItem.questions': repeated });
   page.openEntry(event({ id: 'A' }));
-  const first = value => page.answer({ ...event({ index: 0 }), detail: { value } });
-  const second = value => page.answer(event({ index: 1, value }));
+  const rendered = JSON.parse(JSON.stringify(page.data.manual.questions));
+  assert.equal(rendered.length, 14);
+  assert.equal(rendered[12].rawTitle, '');
+  assert.equal(rendered[12].title, copy.questionNumber(13));
+  assert.equal(rendered[13].rawTitle, originalQuestions[1].question);
+  assert.equal(rendered[13].title, copy.questionHeader(14, originalQuestions[1].question));
+  for (const question of rendered) {
+    assert.equal(question.hasOptions, true);
+    assert.deepEqual(question.scoreChoices, ['0', '5']);
+    assert.equal(question.range, copy.questionOptions([0, 5]));
+  }
+  page.answer(entryEvent({ index: 0, value: '0' }));
+  page.answer(entryEvent({ index: 13, value: '5' }));
+  assert.equal(page.data.manual.questions[0].value, '0');
+  assert.equal(page.data.manual.questions[13].value, '5');
+  assert.deepEqual(repeated[0].scoreOptions, [0, 5, 0]);
+  const oldChoice = entryEvent({ index: 13, value: '0' });
+  page.closeEntry(entryEvent());
+  page.openEntry(event({ id: 'B' }));
+  page.answer(entryEvent({ index: 13, value: '5' }));
+  page.answer(oldChoice);
+  assert.equal(page.data.manual.questions[13].value, '5');
+  page.closeEntry(entryEvent());
+  page.setData({ 'selectedItem.questions': Array.from({ length: 14 }, () => originalQuestions[0]) });
+  page.openEntry(event({ id: 'A' }));
+  const oldInput = entryEvent({ index: 13 }, '9');
+  const oldAction = entryEvent();
+  page.closeEntry(entryEvent());
+  page.openEntry(event({ id: 'B' }));
+  const previousVisit = entryEvent({ index: 13 }, '8');
+  page.closeEntry(entryEvent());
+  page.openEntry(event({ id: 'B' }));
+  page.answer(oldInput);
+  page.answer(previousVisit);
+  assert.equal(page.data.manual.dirty, false);
+  page.answer(entryEvent({ index: 13 }, '7'));
+  const beforeHide = entryEvent({ index: 13 }, '6');
+  page.pageLifetimes.hide.call(page);
+  page.answer(entryEvent({ index: 13 }, '3'));
+  page.pageLifetimes.show.call(page);
+  page.answer(beforeHide);
+  page.answer(oldInput);
+  page.openEntry(event({ id: 'A' }));
+  const counts = [actions.length, dialogs.length];
+  await page.saveEntry(oldAction);
+  page.closeEntry(oldAction);
+  assert.deepEqual([actions.length, dialogs.length], counts);
+  assert.equal(page.data.manual.id, 'B');
+  assert.equal(page.data.manual.questions[13].value, '7');
+  page.answer(entryEvent({ index: 13 }, '4'));
+  assert.equal(page.data.manual.questions[13].value, '4');
+  for (let index = 0; index < 13; index++) page.answer(entryEvent({ index }, '1'));
+  const beforeCancel = entryEvent({ index: 13 }, '9');
+  const previousSave = entryEvent();
+  const initialActions = actions.length;
+  agree = false;
+  const cancelled = page.saveEntry(previousSave);
+  await page.saveEntry(previousSave);
+  await cancelled;
+  assert.equal(actions.length, initialActions + 1);
+  assert.equal(actions.at(-1).data.rows[0].answers[13], 4);
+  assert.equal(actions.at(-1).data.confirm, false);
+  page.answer(entryEvent({ index: 13 }, '7'));
+  page.answer(beforeCancel);
+  await page.saveEntry(previousSave);
+  assert.equal(actions.length, initialActions + 1);
+  assert.equal(page.data.manual.questions[13].value, '7');
+  agree = true;
+  for (const phase of ['hidden', 'returned', 'confirmed']) {
+    const before = [actions.length, dialogs.length];
+    const saving = page.saveEntry(entryEvent());
+    if (phase === 'confirmed') await Promise.resolve();
+    page.pageLifetimes.hide.call(page);
+    if (phase !== 'hidden') page.pageLifetimes.show.call(page);
+    await saving;
+    if (phase === 'hidden') page.pageLifetimes.show.call(page);
+    assert.equal(dialogs.length, before[1] + (phase === 'confirmed' ? 1 : 0), phase);
+    assert.equal(actions.length, before[0] + 1, phase);
+    assert.equal(actions.at(-1).data.confirm, false);
+    assert.equal(page.data.busy, false);
+    assert.equal(page.data.manual.questions[13].value, '7');
+    assert.equal(page.data.manual.dirty, true);
+  }
+  page.closeEntry(entryEvent());
+  page.setData({ 'selectedItem.questions': originalQuestions });
+  page.openEntry(event({ id: 'A' }));
+  assert.equal(page.data.manual.questions[0].hasOptions, false);
+  assert.deepEqual(page.data.manual.questions[0].scoreChoices, []);
+  assert.deepEqual(page.data.manual.questions[1].scoreChoices, ['0', '40', '50']);
+  const first = value => page.answer(entryEvent({ index: 0 }, value));
+  const second = value => page.answer(entryEvent({ index: 1, value }));
   first('30');
-  await page.saveEntry();
+  assert.equal(page.data.manual.dirty, true);
+  await checkDeparture(home, copy.discardConfirm);
+  await page.saveEntry(entryEvent());
   assert.equal(dialogs.at(-1), copy.invalidAnswer(2, 'Q1'));
+  assert.equal(page.data.manual.invalidIndex, 1);
+  const entryError = events.filter(event => event.name === 'entryerror').at(-1);
+  assert.deepEqual(entryError.detail, { index: 1, session: page.data.manual.entrySession });
+  body.data.activeTab = 'objective';
+  body.selectComponent = id => id === '#objective-panel' ? page : null;
+  let measure;
+  const selections = [];
+  body.createSelectorQuery = () => ({
+    select(selector) { selections.push(selector); return this; },
+    boundingClientRect() {}, scrollOffset() {}, exec(callback) { measure = callback; }
+  });
+  const locate = (top = -1100) => measure([{ top: 86, bottom: 844 }, { scrollTop: 2000 }, { top, bottom: top + 180 }]);
+  body.onObjectiveEntryError(entryError);
+  assert.deepEqual(selections, ['#objective-scroll', '#objective-scroll', '#objective-panel >>> #objective-answer-1']);
+  locate();
+  assert.equal(body.data.objectiveScrollTop, 806);
+  body.onObjectiveEntryError(entryError);
+  locate();
+  assert.equal(body.data.objectiveScrollTop, 806.1);
+  body.onObjectiveEntryError(entryError);
+  locate(90);
+  assert.equal(body.data.objectiveScrollTop, 806.1);
+  body.onObjectiveEntryError(entryError);
+  second(0);
+  assert.equal(page.data.manual.invalidIndex, -1);
+  locate(-400);
+  assert.equal(body.data.objectiveScrollTop, 806.1);
+  assert.equal(page.data.manual.questions[1].value, '0');
+  page.setData({ busy: true });
+  second(40);
+  assert.equal(page.data.manual.questions[1].value, '0');
+  page.setData({ busy: false });
   second(50);
   rejected = 'invalidAnswers';
-  await page.saveEntry();
+  await page.saveEntry(entryEvent());
   assert.equal(dialogs.at(-1), copy.invalidAnswer(1, 'Q0'));
   rejected = 'outOfScope';
-  await page.saveEntry();
+  await page.saveEntry(entryEvent());
   assert.equal(dialogs.at(-1), copy.changed);
   rejected = null;
   agree = false;
-  await page.saveEntry();
+  await page.saveEntry(entryEvent());
   assert.equal(dialogs.at(-1), copy.manualConfirm('N-A', true));
   assert.equal(targets[0].score, 60);
   agree = true;
-  await page.saveEntry();
-  assert.equal(dialogs.at(-1), copy.entrySaved);
+  await page.saveEntry(entryEvent());
+  assert.equal(dialogs.at(-1), copy.manualConfirm('N-A', true));
   assert.equal(targets[0].score, 80);
   assert.deepEqual(targets[0].answers, [30, 50]);
   assert.equal(page.data.search, 'unique note');
@@ -314,17 +683,25 @@ async function main() {
   input = buildCsv(multiHeader, multiRows);
   await page.chooseFile();
   assert.equal(page.data.scoreRows[0].incoming, 70);
+  assert.deepEqual(page.data.scoreRows[0].tags, targetTags);
+  const multiConfirm = page.data.preview.text;
   await page.confirmImport();
-  assert.equal(dialogs.at(-1), copy.imported);
+  assert.equal(dialogs.at(-1), multiConfirm);
   assert.equal(targets[0].score, 70);
   assert.equal(targets[1].score, 33);
   page.openEntry(event({ id: 'A' }));
   assert.deepEqual(page.data.manual.questions.map(q => q.value), ['30', '40']);
   second(0);
-  await page.saveEntry();
+  assert.equal(page.data.manual.dirty, true);
+  second(40);
+  first('30.0');
+  assert.equal(page.data.manual.dirty, false);
+  second(0);
+  await page.saveEntry(entryEvent());
   assert.equal(targets[0].score, 30);
   page.cancel();
   await page.openEditor(existing);
+  assert.deepEqual(page.data.importerLabels, [{ key: 'assignment:m', label: 'M', tags: expectedTags }]);
   page.chooseTemplate(event({ id: templates[1].id }));
   agree = false;
   await page.save();
@@ -358,21 +735,36 @@ async function main() {
   await page.reload();
   await page.openScores(existing);
   page.openEntry(event({ id: 'C' }));
-  await page.saveEntry();
+  await page.saveEntry(entryEvent());
   assert.equal(dialogs.at(-1), copy.invalidScore);
-  page.answer({ ...event({}), detail: { value: '0' } });
+  const oldTotal = entryEvent({}, '12');
+  page.closeEntry(entryEvent());
+  page.openEntry(event({ id: 'C' }));
+  page.answer(entryEvent({}, '0'));
+  page.answer(oldTotal);
+  assert.equal(page.data.manual.score, '0');
+  assert.equal(page.data.manual.dirty, true);
   rejected = 'invalidRow';
-  await page.saveEntry();
+  await page.saveEntry(entryEvent());
   assert.equal(dialogs.at(-1), copy.invalidScore);
   rejected = null;
-  page.closeEntry();
+  page.closeEntry(entryEvent());
   const priorWrites = actions.filter(action => action.data.confirm).length;
   const [headers, ...rows] = buildRows(targets, copy);
   rows[0][2] = '80';
   rows[2][2] = '0';
+  const invalid = buildCsv(headers, [rows[0], [], [...rows[2], '99']]);
+  assert.equal(parseCsvContent(invalid).rows[1].length, headers.length);
+  input = invalid;
+  const preflight = actions.length;
+  await page.chooseFile();
+  assert.equal(dialogs.at(-1), copy.invalidRow(4));
+  assert.equal(page.data.preview, null);
+  assert.equal(actions.length, preflight);
   input = buildCsv(headers, rows);
   await page.chooseFile();
   assert.equal(page.data.preview.text, copy.importConfirm(item.name, 2, 1));
+  await checkDeparture(home, copy.discardPreviewConfirm);
   const preview = actions.at(-1).data;
   assert.equal(preview.confirm, false);
   assert.deepEqual(preview.rows, [{ targetId: 'A', score: 80, rowNumber: 2 }, { targetId: 'C', score: 0, rowNumber: 4 }]);
@@ -380,9 +772,12 @@ async function main() {
   await page.confirmImport();
   assert.equal(targets[0].score, 60);
   agree = true;
+  const confirmText = page.data.preview.text;
+  const beforeConfirm = dialogs.length;
   await Promise.all([page.confirmImport(), page.confirmImport()]);
   assert.equal(actions.filter(action => action.data.confirm).length, priorWrites + 1);
-  assert.equal(dialogs.at(-1), copy.imported);
+  assert.equal(dialogs.length, beforeConfirm + 1);
+  assert.equal(dialogs.at(-1), confirmText);
   assert.deepEqual(page.data.scoreRows.map(row => row.score), [80, 33, 0]);
   assert.equal(page.data.preview, null);
   assert.equal(page.data.selectedItem.revision, 2);
@@ -451,6 +846,36 @@ async function main() {
   assert.equal(page.data.activity, null);
   page.lifetimes.detached.call(page);
   assert.deepEqual(events.at(-1), { name: 'statechange', detail: { visible: false, busy: false } });
+  beforeList = null;
+  siblings = [];
+  item = { activityId: 'act', id: 'history', name: 'A', canImport: true, targetCount: 0, recordedCount: 1 };
+  const initialCalls = actions.length;
+  await home.loadObjectiveAccess();
+  assert.equal(home.data.objectiveAvailable, true);
+  home.data.activeTab = 'objective';
+  // 上一条测试的旧实例在等待角色失效的请求，首次挂载使用全新面板状态。
+  page.data.busy = false;
+  page.data.personal = true;
+  page.data.combined = false;
+  global.getCurrentPages = () => [home];
+  try {
+    await page.lifetimes.attached.call(page);
+    assert.equal(page.data.groups[0].rules[0].id, 'history');
+    assert.equal(actions.length - initialCalls, 1, '首次点击直接接收同一页面的个人目录');
+    assert.equal(home.takeObjectiveDirectory(), null);
+    await page.reload();
+    assert.equal(actions.length - initialCalls, 2, '刷新必须重新获取目录');
+    item.recordedCount = 0;
+    await page.reload();
+    assert.equal(page.data.groups.length, 0);
+    const status = events.filter(entry => entry.name === 'directorychange').at(-1);
+    home.onObjectiveDirectoryChange(status);
+    assert.equal(home.data.objectiveAvailable, false);
+    assert.notEqual(home.data.activeTab, 'objective');
+  } finally {
+    page.lifetimes.detached.call(page);
+    delete global.getCurrentPages;
+  }
   console.log('Objective scoring mini-program tab regression passed.');
 }
 

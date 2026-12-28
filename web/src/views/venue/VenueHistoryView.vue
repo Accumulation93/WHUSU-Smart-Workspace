@@ -7,7 +7,7 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <VenueNav active="history" />
+    <VenueNav active="history" @enter="load">
 
     <section class="card stack">
       <div class="panel-head">
@@ -36,6 +36,7 @@
         </div>
       </div>
     </section>
+    </VenueNav>
   </div>
 </template>
 
@@ -48,7 +49,7 @@ import copy from '@/locales/zh-CN/index.js';
 import historyCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueApprovalHistory/venueApprovalHistory.js';
 import bookingCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/components/venueBookingDetail/venueBookingDetail.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
-import { formatListTime, formatTimeRange } from '@/runtime/dateTime.js';
+import { formatTimeRange } from '@/runtime/dateTime.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 import { venueStatusLabel } from '@/runtime/venuePresentation.js';
 
@@ -86,17 +87,21 @@ async function load() {
   loading.value = true;
   loadNotice.value = '';
   try {
-    const result = requireSuccess(await callApi('listVenueApprovalHistory', {}));
+    const result = requireSuccess(await callApi('listVenueApprovalHistory', {}), historyCopy.copy_e52119b17e);
     if (request !== generation) return;
-    items.value = Array.isArray(result.history) ? result.history : [];
+    if (!Array.isArray(result.history) || result.history.some(item => !item?.id)) {
+      loadNotice.value = historyCopy.copy_e52119b17e;
+      return;
+    }
+    items.value = result.history;
   } catch (error) {
     if (request !== generation) return;
-    loadNotice.value = errorText(error, copy.venue.loadFailed);
+    loadNotice.value = errorText(error, historyCopy.copy_e52119b17e);
   } finally {
     if (request === generation) loading.value = false;
   }
 }
 
-watch(() => session.context?.contextId, () => { items.value = []; load(); }, { immediate: true });
+watch(() => session.context?.contextId, () => { generation++; items.value = []; });
 onBeforeUnmount(() => { generation++; });
 </script>

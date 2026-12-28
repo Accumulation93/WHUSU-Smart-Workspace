@@ -1,4 +1,5 @@
 const appToast = require('../../../../../utils/appToast');
+const workGroupScope = require('../../../../../utils/workGroupScope');
 const showActionIssue = require('../../../../../utils/actionFeedback');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
@@ -9,6 +10,7 @@ const templateSaveCopy = require('../../../../../locales/zh-CN/hrTemplateSave');
 const personnelSwitchCopy = require('../../../../../locales/zh-CN/adminPersonnel');
 const validationCopy = require('../../../../../locales/zh-CN/hrValueValidation');
 const identityRelationCopy = require('../../../../../locales/zh-CN/identityNatureRelations');
+const assignmentScopeCopy = require('../../../../../locales/zh-CN/scoringExtension');
 const valueValidation = require('../../../../../utils/hrValueValidation');
 const templateValidationView = require('../../../../../utils/hrTemplateValidationView');
 const { describeProfile } = require('../../../../../utils/hrProfileStatusView');
@@ -26,6 +28,7 @@ const { createLocalError, createResultError } = require('../../../../../utils/ap
 const { formatListTime, formatDetailTime } = require('../../../../../utils/dateTime');
 const {
   formatDateTextOnly,
+  normalizeDateTimeInstant,
   toDatePickerValue,
   formatDateTimeText,
   formatDateTimePickerDate,
@@ -55,6 +58,37 @@ const HR_FIELD_TYPE_KEYWORDS = {
 const HR_FIELD_NUMBER_KEYWORDS = ['数量', '人数', '金额', '分数', '工资', 'number', 'amount', 'count'];
 // 学号、工号、证件号、银行卡号、认证码是标识不是数值，导入时一律按文本，避免前导零被当数字丢掉。
 const HR_FIELD_IDENTIFIER_PATTERN = /[号证卡码]/;
+
+function emptyCorrection() {
+  return { personCorrectionVisible: false, personCorrectionPreview: null,
+    personCorrectionConfirmed: false, personCorrectionProfileValues: {} };
+}
+
+function correctionCurrent(page, target) {
+  return target && page._correctionTarget === target && page._pageVisible !== false
+    && page.data.showHrPersonDetail && page.data.detailHrId === target.hrId
+    && page._hrPersonDetailRequestId === target.detailId
+    && (target.request.snapshot.orgId || page.data.currentOrganizationId || '') === target.organizationId
+    && orgSession.isRequestCurrent(page, target.request);
+}
+
+function canCorrect(data) {
+  return data.canGlobalAccountManage && !data.detailHrReadOnly
+    && (data.authorizationEnforced ? data.detailCanManagePeople : data.canManageHrPeople);
+}
+
+function oldCorrectionEvent(data, e) {
+  const dataset = e && e.currentTarget && e.currentTarget.dataset;
+  return e && (!dataset || Number(dataset.correctionSession) !== data.personCorrectionSession);
+}
+
+// 原生输入或选择回调可能晚于切换成员、同人重开或关闭上层确认。
+function staleMemberField(owner, event) {
+  const data = owner.data;
+  return data.showHrPersonDetail === false || data.savingDetailHr || data.personCorrectionVisible || owner._memberKeyboardWait
+    || data.authMemberConfirmVisible || data.showAuthRecoveryDialog || data.profileRejectVisible || data.memberPassphraseNoticeVisible
+    || Number(event.currentTarget.dataset.memberSession || 0) !== Number(data.memberPassphraseSession || 0);
+}
 
 // 字段类型在导入问题报告中必须显示本地化名称，不能直接暴露 text/date 这类内部值。
 function buildProfileFieldTypeLabel(type) {
@@ -89,16 +123,13 @@ function parseHrFieldOptions(value) {
 
 function findDuplicateHrFieldOptions(options) {
   const seen = new Set();
-  const duplicates = [];
+  const duplicates = new Set();
+  // 成员填写和历史值迁移按原值匹配，大小写不同的选项不能混为一项。
   (options || []).forEach((option) => {
-    const key = option.toLowerCase();
-    if (seen.has(key)) {
-      if (duplicates.indexOf(option) < 0) duplicates.push(option);
-      return;
-    }
-    seen.add(key);
+    if (seen.has(option)) duplicates.add(option);
+    else seen.add(option);
   });
-  return duplicates;
+  return Array.from(duplicates);
 }
 
 /** 展开状态按字段编号记录：排序、删除后仍停在同一个字段上，也不会错位。 */
@@ -112,11 +143,12 @@ function buildHrFieldOptionsSummary(optionsText) {
 function decorateHrTemplateField(field, expandedIds, errors, optionsExpandedIds) {
   const optionsList = parseHrFieldOptions(field.optionsText);
   const duplicates = findDuplicateHrFieldOptions(optionsList);
-  // 选项框高度跟着内容走：空字段留 5 行方便点，一旦有内容就贴合内容（最多 12 行，超过在框内滚动）。
-  const optionsRows = optionsList.length
-    ? Math.min(HR_FIELD_OPTIONS_ROWS_MAX, optionsList.length)
-    : HR_FIELD_OPTIONS_ROWS_MIN;
-  const optionsExpanded = (optionsExpandedIds || []).indexOf(String(field.id)) >= 0;
+  // 预览和保存忽略空行，编辑框仍要为换行后的光标留出位置。
+  const inputRows = String(field.optionsText || '').split('\n').length;
+  const optionsRows = Math.min(HR_FIELD_OPTIONS_ROWS_MAX,
+    optionsList.length ? inputRows : Math.max(inputRows, HR_FIELD_OPTIONS_ROWS_MIN));
+  const optionsExpanded = optionsList.length > HR_FIELD_OPTIONS_VISIBLE_LIMIT
+    && (optionsExpandedIds || []).indexOf(String(field.id)) >= 0;
   const visibleOptions = optionsExpanded ? optionsList : optionsList.slice(0, HR_FIELD_OPTIONS_VISIBLE_LIMIT);
   return Object.assign({}, field, {
     expanded: (expandedIds || []).indexOf(String(field.id)) >= 0,
@@ -378,6 +410,13 @@ function buildHistoricalProfileFields(fields) {
   })).filter((field) => field.id && field.label);
 }
 
+// 对比时保留原值和精度，只有展示才按模板类型转换。
+function formatProfileComparisonValue(type, value) {
+  if (type === 'date') return formatDateTextOnly(value);
+  if (type === 'datetime') return formatDateTimeText(normalizeDateTimeInstant(value)) || value;
+  return value;
+}
+
 function buildProfileReviewHistory(items) {
   const actionLabels = {
     approve: localeCopy.hrReviewActionApproved,
@@ -393,23 +432,136 @@ function buildProfileReviewHistory(items) {
   })).filter((item) => item.id);
 }
 
+function assignmentTarget(data, organizationId, id) {
+  const organization = (data.personIdentityOrganizations || []).find(row => row.organizationId === organizationId);
+  if (!organization || !organization.canEditAssignments) return null;
+  return id ? (organization.assignments || []).find(row => row.id === id) : organization;
+}
+
+function assignmentPickerIndex(data, event) {
+  const dataset = event.currentTarget && event.currentTarget.dataset;
+  if (!data.membershipAssignmentFormVisible || !dataset || Number(dataset.assignmentSession) !== data.assignmentPickerSession) return -1;
+  const value = event.detail && event.detail.value;
+  return typeof value === 'number' || (typeof value === 'string' && value.trim()) ? Number(value) : -1;
+}
+
+function assignmentChoiceName(options, id, original) {
+  if (!id) return '';
+  const selected = options.find(row => String(row.id) === String(id));
+  return selected && selected.name || original || assignmentScopeCopy.visibilityGroups.unavailableOption;
+}
+
+function assignmentIdentityChoices(organization, kind, identityId) {
+  const source = organization && organization.dictionaries && organization.dictionaries.identities;
+  const options = Array.isArray(source) ? source.filter(item => (item.natureIds || []).includes(kind)) : [];
+  const index = options.findIndex(item => item.id === identityId);
+  let notice = '';
+  if (!kind) notice = identityRelationCopy.chooseNatureFirst;
+  else if (!Array.isArray(source)) notice = identityRelationCopy.loadFailed;
+  else if (!options.length) notice = identityRelationCopy.noMatchingIdentity;
+  else if (identityId && index < 0) notice = identityRelationCopy.incompatible;
+  const placeholder = options.length ? adminCopy.copy_d1856227b6
+    : kind && Array.isArray(source) ? identityRelationCopy.noIdentities : notice;
+  return { options, index, notice, placeholder };
+}
+
+function assignmentGroupMoved(organization, form) {
+  if (!form.workGroupId || !form.departmentId) return false;
+  const groups = (organization && organization.dictionaries || {}).workGroups || [];
+  // 授权范围内未列出的组不代表已迁走，只有明确归属其他部门才要求重选。
+  return groups.some(row => String(row.id) === String(form.workGroupId) && row.departmentId
+    && String(row.departmentId) !== String(form.departmentId));
+}
+
+function assignmentWorkGroupChoices(organization, departmentId) {
+  if (!departmentId) return [];
+  const dictionaries = organization && organization.dictionaries || {};
+  const groups = (dictionaries.workGroups || []).filter(row => String(row.departmentId) === String(departmentId));
+  const options = [{ id: '', name: localeCopy.copy_fe59d1afcd }];
+  if (!groups.length) return options;
+  return options.concat(workGroupScope.scopeDirectory({ departments: dictionaries.departments, workGroups: groups }).workGroups);
+}
+
+// 目录重读时按当前草稿的标识重建候选，不用旧序号指向新部门或同名组。
+function assignmentEditorChoices(data, organization, form) {
+  const dictionaries = organization && organization.dictionaries || {};
+  const departments = dictionaries.departments || [];
+  const natures = dictionaries.assignmentNatures || [];
+  const identity = assignmentIdentityChoices(organization, form.assignmentKind, form.identityId);
+  const groups = assignmentWorkGroupChoices(organization, form.departmentId);
+  const index = (options, id) => Math.max(0, options.findIndex(row => String(row.id) === String(id)));
+  return {
+    assignmentPickerSession: Number(data.assignmentPickerSession || 0) + 1,
+    assignmentKindValues: natures.map(row => row.id),
+    assignmentKindOptions: natures.map(row => row.name),
+    assignmentDepartmentOptions: departments, assignmentDepartmentIndex: index(departments, form.departmentId),
+    assignmentIdentityOptions: identity.options, assignmentIdentityIndex: Math.max(0, identity.index),
+    assignmentWorkGroupOptions: groups, assignmentWorkGroupIndex: index(groups, form.workGroupId),
+    membershipAssignmentForm: {
+      ...form,
+      assignmentKindIndex: natures.findIndex(row => row.id === form.assignmentKind),
+      department: assignmentChoiceName(departments, form.departmentId, form.department || form.departmentName),
+      identity: assignmentChoiceName(identity.options, form.identityId, form.identity),
+      identityNotice: identity.notice, identityPlaceholder: identity.placeholder,
+      workGroup: assignmentChoiceName(groups, form.workGroupId, form.workGroup || form.workGroupName),
+      workGroupNotice: (!form.id || form.writable.workGroup) && assignmentGroupMoved(organization, form)
+        ? assignmentScopeCopy.participantScope.groupMismatch : ''
+    }
+  };
+}
+
+function assignmentFields(item, enforced) {
+  const fields = item.writableFields;
+  const allows = key => Array.isArray(fields) ? fields.includes('*') || fields.includes(key) : !enforced;
+  return {
+    nature: allows('assignmentNature'),
+    department: allows('departmentId'),
+    identity: allows('identityCategoryId'),
+    workGroup: allows('workGroupId')
+  };
+}
+
 function decorateFilterOptions(options, filters) {
   const result = {};
   Object.keys(options || {}).forEach((key) => {
     const values = Array.isArray(filters[key]) ? filters[key] : [];
-    result[key] = (options[key] || []).map((item) => Object.assign({}, item, {
+    const available = key === 'workGroups' ? options[key].filter(item => workGroupScope.allowed(filters.departments, item)) : options[key] || [];
+    result[key] = available.map((item) => Object.assign({}, item, {
       selected: values.indexOf(item.value) >= 0
     }));
   });
   return result;
 }
 
+function applyDirectoryDepartmentFilter(filters, options) {
+  if (!filters.workGroups.length) return;
+  const available = new Set((options.workGroups || []).filter(item => workGroupScope.allowed(filters.departments, item)).map(item => item.value));
+  filters.workGroups = filters.workGroups.filter(id => available.has(id));
+}
+
+// 调岗后只保留当前目录中仍能看到和取消的岗位条件。
+function currentDirectoryFilters(filters, options) {
+  const next = { ...filters };
+  for (const key of ['assignmentNatures', 'departments', 'identities']) {
+    const available = new Set((options[key] || []).map(item => item.value));
+    next[key] = (filters[key] || []).filter(id => available.has(id));
+  }
+  applyDirectoryDepartmentFilter(next, options);
+  return next;
+}
+
 function buildActiveFilterChips(options, filters) {
   const chips = [];
   Object.keys(options || {}).forEach((key) => {
-    if (!Array.isArray(filters[key])) return;
-    (options[key] || []).forEach((item) => {
-      if (filters[key].indexOf(item.value) >= 0) chips.push({ id: key + ':' + item.value, category: key, value: item.value, label: item.label });
+    if (!Array.isArray(filters[key]) || !filters[key].length) return;
+    const entries = options[key] || [];
+    const choices = key === 'workGroups' ? workGroupScope.scopeDirectory({
+      workGroups: entries.map(item => ({ ...item, name: item.label }))
+    }).workGroups : entries;
+    choices.forEach((item) => {
+      if (filters[key].indexOf(item.value) < 0) return;
+      chips.push({ id: key + ':' + item.value, category: key, value: item.value,
+        label: key === 'workGroups' ? item.name : item.label, departmentName: item.departmentName || '' });
     });
   });
   return chips;
@@ -825,8 +977,9 @@ module.exports = Behavior({
         const rawRows = this.mergeHrGovernanceRows(result.rows || [], governanceByHrId).map(decorateDirectoryRow);
         const hrProfileFields = template && Array.isArray(template.fields) ? template.fields : [];
         const rawFilterOptions = buildHrProfileFilterOptions(rawRows);
-        const hrProfileFilterOptions = decorateFilterOptions(rawFilterOptions, this.data.hrProfileFilters);
-        const filteredRows = applyHrProfileFilters(rawRows, this.data.hrProfileFilters);
+        const filters = currentDirectoryFilters(this.data.hrProfileFilters, rawFilterOptions);
+        const hrProfileFilterOptions = decorateFilterOptions(rawFilterOptions, filters);
+        const filteredRows = applyHrProfileFilters(rawRows, filters);
         const actionState = this.buildHrMemberActionState(filteredRows);
         const selected = new Set(actionState.selectedHrMemberIds);
         const synchronizedRows = filteredRows.map((item) => Object.assign({}, item, {
@@ -847,10 +1000,11 @@ module.exports = Behavior({
               : [createEmptyProfileField()]
           } : emptyHrProfileTemplateForm(),
           hrProfileFields,
+          hrProfileFilters: filters,
           hrProfileFilterOptions,
-          hrProfileSearchFieldIndex: Math.max(0, rawFilterOptions.searchFields.findIndex((item) => item.value === this.data.hrProfileFilters.searchField)),
-          hrProfileSortIndex: Math.max(0, rawFilterOptions.sortModes.findIndex((item) => item.value === this.data.hrProfileFilters.sortMode)),
-          hrProfileActiveFilterChips: buildActiveFilterChips(rawFilterOptions, this.data.hrProfileFilters),
+          hrProfileSearchFieldIndex: Math.max(0, rawFilterOptions.searchFields.findIndex((item) => item.value === filters.searchField)),
+          hrProfileSortIndex: Math.max(0, rawFilterOptions.sortModes.findIndex((item) => item.value === filters.sortMode)),
+          hrProfileActiveFilterChips: buildActiveFilterChips(rawFilterOptions, filters),
           hrGovernanceUnavailable: governanceUnavailable
         }, actionState, buildHrProfileRenderState(synchronizedRows)));
       } catch (error) {
@@ -886,8 +1040,9 @@ module.exports = Behavior({
           })));
         });
         const rawOptions = buildHrProfileFilterOptions(rows);
-        const options = decorateFilterOptions(rawOptions, this.data.hrProfileFilters);
-        const filteredRows = applyHrProfileFilters(rows, this.data.hrProfileFilters);
+        const filters = currentDirectoryFilters(this.data.hrProfileFilters, rawOptions);
+        const options = decorateFilterOptions(rawOptions, filters);
+        const filteredRows = applyHrProfileFilters(rows, filters);
         const actionState = this.buildHrMemberActionState(filteredRows);
         const selected = new Set(actionState.selectedHrMemberIds);
         const synchronizedRows = filteredRows.map((item) => Object.assign({}, item, {
@@ -899,10 +1054,11 @@ module.exports = Behavior({
         this._hrProfileFilteredRows = synchronizedRows;
         this.setData(Object.assign({
           hrProfileFields: [],
+          hrProfileFilters: filters,
           hrProfileFilterOptions: options,
-          hrProfileSearchFieldIndex: Math.max(0, rawOptions.searchFields.findIndex((item) => item.value === this.data.hrProfileFilters.searchField)),
-          hrProfileSortIndex: Math.max(0, rawOptions.sortModes.findIndex((item) => item.value === this.data.hrProfileFilters.sortMode)),
-          hrProfileActiveFilterChips: buildActiveFilterChips(rawOptions, this.data.hrProfileFilters),
+          hrProfileSearchFieldIndex: Math.max(0, rawOptions.searchFields.findIndex((item) => item.value === filters.searchField)),
+          hrProfileSortIndex: Math.max(0, rawOptions.sortModes.findIndex((item) => item.value === filters.sortMode)),
+          hrProfileActiveFilterChips: buildActiveFilterChips(rawOptions, filters),
           hrGovernanceUnavailable: false
         }, actionState, buildHrProfileRenderState(synchronizedRows)));
       } catch (error) {
@@ -995,9 +1151,9 @@ module.exports = Behavior({
 
     /** 把编辑器顶部或指定字段滚到可见位置。 */
     focusHrTemplateEditor(showHeading, fieldId) {
-      if (this._pageVisible === false || !this.data.showHrTemplateEditor || typeof wx.pageScrollTo !== 'function') return;
-      const anchor = !showHeading && fieldId ? '#hr-template-field-' + fieldId : '.hr-template-editor';
-      wx.pageScrollTo({ selector: anchor, duration: 0 });
+      if (this._pageVisible === false || !this.data.showHrTemplateEditor) return;
+      const editor = this.selectComponent('#hr-template-editor');
+      if (editor) editor.revealField(!showHeading && fieldId ? String(fieldId) : '');
     },
 
     /** 记录“打开时是什么样”，用来判断有没有未保存的修改。 */
@@ -1035,15 +1191,19 @@ module.exports = Behavior({
     },
 
     /** 每次改动后重算字段派生信息（展开状态、选项摘要、行内提示）。 */
-    applyHrTemplateFields(fields, errors) {
-      const expandedIds = this.data.hrTemplateExpandedFieldIds || [];
+    applyHrTemplateFields(fields, errors, changes = {}, done) {
+      const expandedIds = changes.hrTemplateExpandedFieldIds || this.data.hrTemplateExpandedFieldIds || [];
+      const optionIds = changes.hrTemplateExpandedOptionsIds || this.data.hrTemplateExpandedOptionsIds || [];
       const nextErrors = errors || this._hrTemplateFieldErrors || {};
       this._hrTemplateFieldErrors = nextErrors;
-      this.setData({
-        'hrProfileTemplateForm.fields': decorateHrTemplateFields(fields, expandedIds, nextErrors, this.data.hrTemplateExpandedOptionsIds || []),
-        hrTemplateErrorCount: Object.keys(nextErrors).length
-      });
-      this.refreshHrTemplateDirty();
+      const decorated = decorateHrTemplateFields(fields, expandedIds, nextErrors, optionIds);
+      const form = Object.assign({}, this.data.hrProfileTemplateForm, { fields });
+      this.setData(Object.assign({}, changes, {
+        'hrProfileTemplateForm.fields': decorated,
+        hrTemplateExpandedOptionsIds: decorated.filter(field => field.optionsExpanded).map(field => String(field.id)),
+        hrTemplateErrorCount: Object.keys(nextErrors).length,
+        hrTemplateDirty: hrTemplateFormSignature(form) !== this._hrTemplateBaseline
+      }), done);
     },
 
     editHrProfileTemplate(e) {
@@ -1085,6 +1245,7 @@ module.exports = Behavior({
         this.closeHrProfileTemplateEditor();
         return;
       }
+      const draft = this.data.hrProfileTemplateForm;
       appToast.showModal({
         title: templateSaveCopy.discardTitle,
         content: templateSaveCopy.discardMessage,
@@ -1092,7 +1253,7 @@ module.exports = Behavior({
         cancelText: templateSaveCopy.keepEditingAction,
         confirmColor: '#ef4444',
         success: (result) => {
-          if (result.confirm) this.closeHrProfileTemplateEditor();
+          if (result.confirm && this.data.hrProfileTemplateForm === draft) this.closeHrProfileTemplateEditor();
         }
       });
     },
@@ -1130,7 +1291,7 @@ module.exports = Behavior({
       this.setData({
         hrTemplateExpandedFieldIds: expandedIds,
         'hrProfileTemplateForm.fields': decorateHrTemplateFields(
-          this.data.hrProfileTemplateForm.fields || [], expandedIds, {}, this.data.hrTemplateExpandedOptionsIds || [])
+          this.data.hrProfileTemplateForm.fields || [], expandedIds, this._hrTemplateFieldErrors, this.data.hrTemplateExpandedOptionsIds || [])
       }, () => {
         if (expanded) this.focusHrTemplateEditor(false, fieldId);
       });
@@ -1485,10 +1646,16 @@ module.exports = Behavior({
       const detail = e.detail || {};
       const dataset = e.currentTarget && e.currentTarget.dataset || {};
       const field = String(detail.field || dataset.field || '');
-      if (!field || !Array.isArray(this.data.hrProfileFilters[field])) return;
-      const nextFilters = Object.assign({}, this.data.hrProfileFilters, {
-        [field]: (detail.value || []).map(String)
-      });
+      if (!field || !Array.isArray(this.data.hrProfileFilters[field]) || !Array.isArray(detail.value)) return;
+      const values = detail.value.map(String);
+      const options = this.data.hrProfileFilterOptions[field];
+      // 旧选项的迟到事件不能重新写入已不可见的条件，或冲掉当前有效选择。
+      if (Array.isArray(options)) {
+        const available = new Set(options.map(item => item.value));
+        if (values.some(value => !available.has(value))) return;
+      }
+      const nextFilters = Object.assign({}, this.data.hrProfileFilters, { [field]: values });
+      if (field === 'departments') applyDirectoryDepartmentFilter(nextFilters, this.data.hrProfileFilterOptions);
       this.setData({ hrProfileFilters: nextFilters });
       this.refreshHrProfileRows(nextFilters);
     },
@@ -1527,6 +1694,7 @@ module.exports = Behavior({
       const nextFilters = Object.assign({}, this.data.hrProfileFilters, {
         [category]: current.filter((item) => String(item) !== value)
       });
+      if (category === 'departments') applyDirectoryDepartmentFilter(nextFilters, this.data.hrProfileFilterOptions);
       this.setData({ hrProfileFilters: nextFilters });
       this.refreshHrProfileRows(nextFilters);
     },
@@ -1752,7 +1920,17 @@ module.exports = Behavior({
       if (!this.data.canBrowseHrInfo && !canOpenGovernanceDetail) return showActionIssue('forbidden');
       const detailRequestId = Number(this._hrPersonDetailRequestId || 0) + 1;
       this._hrPersonDetailRequestId = detailRequestId;
+      this._correctionTarget = null;
+      this._hrDetailScrollTop = 0;
+      if (this.data.membershipAssignmentFormVisible) orgSession.beginRequest(this, 'assignmentNature');
       this.setData({
+        ...emptyCorrection(),
+        // 详情和任职草稿只属于本次打开的成员。上一成员的岗位目录也不能在读取期间复用。
+        membershipAssignmentFormVisible: false, membershipAssignmentForm: {}, detailScrollTarget: '',
+        assignmentNatureEditing: false, assignmentNatureBusy: false, assignmentNatureName: '',
+        personIdentityOrganizations: [], globalAdminIdentities: [], canAddGlobalSuperAdmin: false,
+        dialogFieldScroll: { ...this.data.dialogFieldScroll, member: 0 },
+        memberPassphraseSession: Number(this.data.memberPassphraseSession || 0) + 1,
         savingDetailHr: false, detailWritableFieldIds: [], detailCanManagePeople: false, detailCanReviewProfiles: false,
         detailHrSecurity: null, detailHrSecurityFailed: false, detailHrPassphraseInput: '',
         showDetailPassphraseForm: false, detailPassphraseError: ''
@@ -1857,29 +2035,22 @@ module.exports = Behavior({
             : []
         } : null;
         const pendingValues = result.pendingValues || {};
-        if (detailHrTemplate && detailHrTemplate.fields.length) {
-          detailHrTemplate.fields.forEach((field) => {
-            if (Object.prototype.hasOwnProperty.call(vals, field.id)) {
-              vals[field.id] = formatDateTextOnly(vals[field.id]);
-            }
-            if (Object.prototype.hasOwnProperty.call(pendingValues, field.id)) {
-              pendingValues[field.id] = formatDateTextOnly(pendingValues[field.id]);
-            }
-          });
-        }
+        const fields = detailHrTemplate && detailHrTemplate.fields || [];
+        const fieldTypes = new Map(fields.map(field => [field.id, field.type]));
         const detailComparisonRows = personnelViewModel.buildProfileComparisonRows(
-          detailHrTemplate && detailHrTemplate.fields || [],
+          fields,
           vals,
           pendingValues,
           this.data.localeCopy.hrProfileNoValue
         ).map((row) => Object.assign({}, row, {
-          effectiveValue: formatDateTextOnly(row.effectiveValue),
-          pendingValue: formatDateTextOnly(row.pendingValue)
+          effectiveValue: formatProfileComparisonValue(fieldTypes.get(row.id), row.effectiveValue),
+          pendingValue: formatProfileComparisonValue(fieldTypes.get(row.id), row.pendingValue)
         }));
         // 序列字段按当前值定位索引；没有值时回落到第一项。
         // 日期字段把工作区文本值转成原生 picker 需要的 YYYY-MM-DD。
         const detailFieldValues = {};
         const detailFieldDates = {};
+        const detailFieldDateTexts = {};
         const detailFieldDateTimes = {};
         if (detailHrTemplate && detailHrTemplate.fields.length) {
           detailHrTemplate.fields.forEach((field) => {
@@ -1893,12 +2064,14 @@ module.exports = Behavior({
               detailFieldValues[field.id] = optionIndex;
             } else if (field.type === 'date') {
               detailFieldDates[field.id] = toDatePickerValue(vals[field.id]);
+              detailFieldDateTexts[field.id] = formatDateTextOnly(vals[field.id] || '');
             } else if (field.type === 'datetime') {
               // 日期时间字段值保持绝对时刻（用于保存），选择器与展示按系统时区换算。
+              const instant = normalizeDateTimeInstant(vals[field.id]);
               detailFieldDateTimes[field.id] = {
-                date: formatDateTimePickerDate(vals[field.id]),
-                time: formatDateTimePickerTime(vals[field.id]),
-                text: formatDateTimeText(vals[field.id])
+                date: formatDateTimePickerDate(instant),
+                time: formatDateTimePickerTime(instant),
+                text: formatDateTimeText(instant)
               };
             }
           });
@@ -1922,6 +2095,7 @@ module.exports = Behavior({
           detailHrValues: vals,
           detailFieldValues,
           detailFieldDates,
+          detailFieldDateTexts,
           detailFieldDateTimes,
           detailHrPendingValues: pendingValues,
           detailHrComparisonRows: detailComparisonRows,
@@ -1974,11 +2148,16 @@ module.exports = Behavior({
           appToast.showToast({ title: result.message || localeCopy.copy_c24b3e04d9, icon: 'none' });
           return;
         }
+        const organizations = personnelViewModel.normalizeAssignments(
+          result.organizations || [], this.data.localeCopy.hrNoPosition,
+          this.data.authorizationEnforced, result.person && result.person.name
+        );
+        const form = this.data.membershipAssignmentForm;
+        const choices = this.data.membershipAssignmentFormVisible
+          ? assignmentEditorChoices(this.data, organizations.find(row => row.organizationId === form.organizationId), form) : {};
         this.setData({
-          personIdentityOrganizations: personnelViewModel.normalizeAssignments(
-            result.organizations || [],
-            this.data.localeCopy.hrNoPosition
-          ),
+          ...choices,
+          personIdentityOrganizations: organizations,
           globalAdminIdentities: result.globalAdminIdentities || [],
           identityManagementOrganizationId: result.managementOrganizationId || '',
           canAddGlobalSuperAdmin: result.canAddGlobalSuperAdmin === true
@@ -1999,33 +2178,15 @@ module.exports = Behavior({
       if (this.data.detailHrReadOnly) return;
       const orgIndex = Number(e && e.currentTarget && e.currentTarget.dataset.orgIndex);
       const organization = (this.data.personIdentityOrganizations || [])[Number.isFinite(orgIndex) ? orgIndex : 0];
-      if (!organization || !organization.canEditAssignments) return showActionIssue('changed');
-      const dictionaries = organization.dictionaries || {};
-      const natures = dictionaries.assignmentNatures || [];
-      const natureIndex = -1;
+      if (!organization || !organization.canEditAssignments || !organization.canAddAssignment) return showActionIssue('changed');
+      if (this.data.savingDetailHr || this.data.assignmentNatureBusy) return;
+      this._assignmentReturnTop = this._hrDetailScrollTop || 0;
       this.setData({
         membershipAssignmentFormVisible: true,
-        assignmentKindValues: natures.map(item => item.id),
-        assignmentKindOptions: natures.map(item => item.name),
-        membershipAssignmentForm: {
-          id: '',
-          assignmentKind: natures[natureIndex] ? natures[natureIndex].id : '',
-          assignmentKindIndex: natureIndex,
-          departmentId: '',
-          department: '',
-          identityId: '',
-          identity: '',
-          workGroupId: '',
-          workGroup: '',
-          organizationId: organization.organizationId,
-          hrId: organization.hrId
-        },
-        assignmentDepartmentOptions: dictionaries.departments || [],
-        assignmentIdentityOptions: [],
-        assignmentDepartmentIndex: 0,
-        assignmentIdentityIndex: 0,
-        assignmentWorkGroupIndex: 0,
-        assignmentWorkGroupOptions: []
+        ...assignmentEditorChoices(this.data, organization, {
+          id: '', assignmentKind: '', departmentId: '', identityId: '', workGroupId: '',
+          organizationId: organization.organizationId, hrId: organization.hrId
+        })
       }, () => { this._scrollHrDetailTo('hr-assignment-editor'); this.loadAssignmentNaturePermission(); });
     },
 
@@ -2035,33 +2196,17 @@ module.exports = Behavior({
       const assignmentIndex = Number(e.currentTarget.dataset.assignmentIndex);
       const organization = (this.data.personIdentityOrganizations || [])[orgIndex];
       const item = organization && (organization.assignments || [])[assignmentIndex];
-      if (!organization || !organization.canEditAssignments || !item) return showActionIssue('changed');
-      const dictionaries = organization.dictionaries || {};
-      const departments = dictionaries.departments || [];
-      const identities = (dictionaries.identities || []).filter(row => (row.natureIds || []).indexOf(item.assignmentKind) >= 0);
-      const natures = dictionaries.assignmentNatures || [];
-      const workGroups = [{ id: '', name: localeCopy.copy_fe59d1afcd }].concat(
-        (dictionaries.workGroups || [])
-          .filter((row) => String(row.departmentId) === String(item.departmentId))
-      );
+      if (!organization || !organization.canEditAssignments || !item || !item.canEdit) return showActionIssue('changed');
+      if (this.data.savingDetailHr || this.data.assignmentNatureBusy) return;
+      this._assignmentReturnTop = this._hrDetailScrollTop || 0;
       this.setData({
         membershipAssignmentFormVisible: true,
-        assignmentKindValues: natures.map(row => row.id),
-        assignmentKindOptions: natures.map(row => row.name),
-        membershipAssignmentForm: {
-          ...item,
+        ...assignmentEditorChoices(this.data, organization, {
+          ...item, writable: assignmentFields(item, this.data.authorizationEnforced),
           identityId: item.identityCategoryId || item.identityId || '',
           identity: item.identityCategoryName || item.identity || '',
-          organizationId: organization.organizationId,
-          hrId: organization.hrId,
-          assignmentKindIndex: natures.findIndex(row => row.id === item.assignmentKind)
-        },
-        assignmentDepartmentOptions: departments,
-        assignmentIdentityOptions: identities,
-        assignmentDepartmentIndex: Math.max(0, departments.findIndex((row) => String(row.id) === String(item.departmentId))),
-        assignmentIdentityIndex: Math.max(0, identities.findIndex((row) => String(row.id) === String(item.identityId))),
-        assignmentWorkGroupIndex: Math.max(0, workGroups.findIndex((row) => String(row.id) === String(item.workGroupId))),
-        assignmentWorkGroupOptions: workGroups
+          organizationId: organization.organizationId, hrId: organization.hrId
+        })
       }, () => { this._scrollHrDetailTo('hr-assignment-editor'); this.loadAssignmentNaturePermission(); });
     },
 
@@ -2069,8 +2214,8 @@ module.exports = Behavior({
       const request = orgSession.beginRequest(this, 'assignmentNature');
       this.setData({ assignmentNatureCanCreate: false, assignmentNatureEditing: false, assignmentNatureName: '', assignmentNatureSavedId: '', assignmentNatureBusy: false, assignmentNatureNotice: '' });
       if (String(this.data.membershipAssignmentForm.organizationId) !== orgSession.getSnapshot().orgId) return;
-      const fields = this.data.membershipAssignmentForm.writableFields;
-      if (this.data.membershipAssignmentForm.id && Array.isArray(fields) && fields.indexOf('*') < 0 && fields.indexOf('assignmentNature') < 0) return;
+      const form = this.data.membershipAssignmentForm;
+      if (form.id && (!form.writable.nature || (form.identityId && !form.writable.identity))) return;
       try {
         const result = await this.callCloud('listAssignmentNatures', {});
         if (orgSession.isRequestCurrent(this, request) && this.data.membershipAssignmentFormVisible) this.setData({ assignmentNatureCanCreate: result.status === 'success' && result.canCreate === true });
@@ -2082,7 +2227,7 @@ module.exports = Behavior({
       this.setData({ assignmentNatureEditing: !this.data.assignmentNatureEditing, assignmentNatureName: '', assignmentNatureNotice: '', assignmentNatureSavedId: '' });
     },
 
-    inputInlineAssignmentNature(e) { if (!this.data.assignmentNatureBusy && !this.data.assignmentNatureSavedId) this.setData({ assignmentNatureName: e.detail.value }); },
+    inputInlineAssignmentNature(e) { if (this.data.membershipAssignmentFormVisible && this.data.assignmentNatureEditing && !this.data.assignmentNatureBusy && !this.data.assignmentNatureSavedId) this.setData({ assignmentNatureName: e.detail.value }); },
 
     async saveInlineAssignmentNature() {
       if (this.data.assignmentNatureBusy || !this.data.membershipAssignmentFormVisible) return;
@@ -2109,19 +2254,27 @@ module.exports = Behavior({
         const natures = organization && organization.dictionaries && organization.dictionaries.assignmentNatures || [];
         const index = natures.findIndex(item => item.id === id);
         if (index < 0) throw createLocalError(personnelSwitchCopy.chooseAssignmentNature);
-        this.setData({ assignmentKindValues: natures.map(item => item.id), assignmentKindOptions: natures.map(item => item.name),
+        this.setData({
+          ...assignmentEditorChoices(this.data, organization, {
+            ...this.data.membershipAssignmentForm, assignmentKind: id, identityId: '', identity: ''
+          }),
           personIdentityOrganizations: (this.data.personIdentityOrganizations || []).map(item => item.organizationId === form.organizationId ? Object.assign({}, item, { dictionaries: organization.dictionaries }) : item),
-          'membershipAssignmentForm.assignmentKind': id, 'membershipAssignmentForm.assignmentKindIndex': index,
-          'membershipAssignmentForm.identityId': '', 'membershipAssignmentForm.identity': '', assignmentIdentityOptions: (organization.dictionaries.identities || []).filter(item => (item.natureIds || []).indexOf(id) >= 0), assignmentIdentityIndex: 0,
           assignmentNatureEditing: false, assignmentNatureSavedId: '', assignmentNatureName: '' });
       } catch (error) { if (current()) this.setData({ assignmentNatureNotice: getErrorText(error, localeCopy.copy_215e3c57da) }); }
       finally { if (current()) this.setData({ assignmentNatureBusy: false }); }
     },
 
+    onHrMemberBodyScroll(e) {
+      this._hrDetailScrollTop = Math.max(0, Number(e.detail.scrollTop) || 0);
+    },
+
     cancelMembershipAssignmentEdit() {
-      if (this.data.assignmentNatureBusy) return;
+      if (this.data.assignmentNatureBusy || !this.data.membershipAssignmentFormVisible) return;
       orgSession.beginRequest(this, 'assignmentNature');
+      const top = this._assignmentReturnTop || 0;
+      const scroll = this.data.dialogFieldScroll || {};
       this.setData({
+        dialogFieldScroll: { ...scroll, member: scroll.member === top ? top + 0.1 : top },
         membershipAssignmentFormVisible: false,
         assignmentNatureEditing: false, assignmentNatureCanCreate: false, assignmentNatureSavedId: '',
         membershipAssignmentForm: {},
@@ -2133,8 +2286,11 @@ module.exports = Behavior({
     },
 
     _scrollHrDetailTo(target) {
+      const session = this.data.assignmentPickerSession;
       this.setData({ detailScrollTarget: '' }, () => {
-        wx.nextTick(() => this.setData({ detailScrollTarget: target }));
+        wx.nextTick(() => {
+          if (this.data.membershipAssignmentFormVisible && this.data.assignmentPickerSession === session) this.setData({ detailScrollTarget: target });
+        });
       });
     },
 
@@ -2146,39 +2302,46 @@ module.exports = Behavior({
 
     onMembershipAssignmentKindChange(e) {
       if (this.data.detailHrReadOnly) return;
-      const index = Number(e.detail.value) || 0;
-      const natureId = (this.data.assignmentKindValues || [])[index] || '';
       const form = this.data.membershipAssignmentForm;
+      if (form.id && !form.writable.nature) return showActionIssue('forbidden');
+      const index = assignmentPickerIndex(this.data, e);
+      const natureId = (this.data.assignmentKindValues || [])[index];
+      if (!natureId || natureId === form.assignmentKind) return;
       const organization = (this.data.personIdentityOrganizations || []).find(item => item.organizationId === form.organizationId);
-      const identities = (((organization || {}).dictionaries || {}).identities || []).filter(item => (item.natureIds || []).indexOf(natureId) >= 0);
-      const selected = identities.findIndex(item => item.id === form.identityId);
+      const { options, index: selected, notice, placeholder } = assignmentIdentityChoices(organization, natureId, form.identityId);
+      if (form.id && selected < 0 && form.identityId && !form.writable.identity) return showActionIssue('forbidden');
       this.setData({
+        assignmentPickerSession: this.data.assignmentPickerSession + 1,
         'membershipAssignmentForm.assignmentKindIndex': index,
         'membershipAssignmentForm.assignmentKind': natureId,
         'membershipAssignmentForm.identityId': selected < 0 ? '' : form.identityId,
         'membershipAssignmentForm.identity': selected < 0 ? '' : form.identity,
-        assignmentIdentityOptions: identities, assignmentIdentityIndex: Math.max(0, selected),
-        assignmentNatureNotice: selected < 0 && form.identityId ? identityRelationCopy.incompatible : ''
+        assignmentIdentityOptions: options, assignmentIdentityIndex: Math.max(0, selected),
+        'membershipAssignmentForm.identityPlaceholder': placeholder,
+        'membershipAssignmentForm.identityNotice': notice
       });
     },
 
     onMembershipAssignmentDepartmentChange(e) {
       if (this.data.detailHrReadOnly) return;
-      const index = Number(e.detail.value) || 0;
-      const department = (this.data.assignmentDepartmentOptions || [])[index] || {};
+      const form = this.data.membershipAssignmentForm;
+      if (form.id && !form.writable.department) return showActionIssue('forbidden');
+      const index = assignmentPickerIndex(this.data, e);
+      const department = (this.data.assignmentDepartmentOptions || [])[index];
+      if (!department || String(department.id) === String(form.departmentId)) return;
       const organization = (this.data.personIdentityOrganizations || []).find((item) => (
         String(item.organizationId) === String(this.data.membershipAssignmentForm.organizationId)
       ));
-      const workGroups = [{ id: '', name: localeCopy.copy_fe59d1afcd }].concat(
-        (((organization && organization.dictionaries) || {}).workGroups || [])
-          .filter((row) => String(row.departmentId) === String(department.id))
-      );
+      const workGroups = assignmentWorkGroupChoices(organization, department.id);
+      if (form.id && form.workGroupId && !form.writable.workGroup) return showActionIssue('forbidden');
       this.setData({
         assignmentDepartmentIndex: index,
+        assignmentPickerSession: this.data.assignmentPickerSession + 1,
         assignmentWorkGroupIndex: 0,
         assignmentWorkGroupOptions: workGroups,
         'membershipAssignmentForm.departmentId': department.id || '',
         'membershipAssignmentForm.department': department.name || '',
+        'membershipAssignmentForm.workGroupNotice': '',
         'membershipAssignmentForm.workGroupId': '',
         'membershipAssignmentForm.workGroup': ''
       });
@@ -2186,10 +2349,15 @@ module.exports = Behavior({
 
     onMembershipAssignmentIdentityChange(e) {
       if (this.data.detailHrReadOnly) return;
-      const index = Number(e.detail.value) || 0;
-      const identity = (this.data.assignmentIdentityOptions || [])[index] || {};
+      const form = this.data.membershipAssignmentForm;
+      if (form.id && !form.writable.identity) return showActionIssue('forbidden');
+      const index = assignmentPickerIndex(this.data, e);
+      const identity = (this.data.assignmentIdentityOptions || [])[index];
+      if (!identity || identity.id === form.identityId) return;
       this.setData({
+        assignmentPickerSession: this.data.assignmentPickerSession + 1,
         assignmentIdentityIndex: index,
+        'membershipAssignmentForm.identityNotice': '',
         'membershipAssignmentForm.identityId': identity.id || '',
         'membershipAssignmentForm.identity': identity.name || ''
       });
@@ -2197,24 +2365,49 @@ module.exports = Behavior({
 
     onMembershipAssignmentWorkGroupChange(e) {
       if (this.data.detailHrReadOnly) return;
-      const index = Number(e.detail.value) || 0;
-      const workGroup = (this.data.assignmentWorkGroupOptions || [])[index] || {};
+      const form = this.data.membershipAssignmentForm;
+      if (form.id && !form.writable.workGroup) return showActionIssue('forbidden');
+      const index = assignmentPickerIndex(this.data, e);
+      const workGroup = (this.data.assignmentWorkGroupOptions || [])[index];
+      if (!workGroup || !form.workGroupNotice && workGroup.id === form.workGroupId) return;
       this.setData({
+        assignmentPickerSession: this.data.assignmentPickerSession + 1,
         assignmentWorkGroupIndex: index,
+        'membershipAssignmentForm.workGroupNotice': '',
         'membershipAssignmentForm.workGroupId': workGroup.id || '',
         'membershipAssignmentForm.workGroup': workGroup.name || ''
       });
     },
 
     async saveMembershipAssignment() {
-      if (this.data.assignmentNatureBusy || this.data.assignmentNatureEditing) return;
       if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
+      if (!this.data.membershipAssignmentFormVisible || (this.data.loadingMap || {}).saveMembershipAssignment
+        || this.data.assignmentNatureBusy || this.data.assignmentNatureEditing) return;
       const form = this.data.membershipAssignmentForm || {};
-      if (!(this.data.assignmentIdentityOptions || []).some(item => item.id === form.identityId && (item.natureIds || []).indexOf(form.assignmentKind) >= 0)) { this.setData({ assignmentNatureNotice: identityRelationCopy.incompatible }); return; }
-      if (!form.departmentId || !form.identityId) {
-        appToast.showToast({ title: localeCopy.copy_2550a901e4, icon: 'none' });
+      const target = assignmentTarget(this.data, form.organizationId, form.id);
+      if (!target || !(form.id ? target.canEdit : target.canAddAssignment)) return showActionIssue('changed');
+      if (form.id) {
+        const fields = assignmentFields(target, this.data.authorizationEnforced);
+        if ((!fields.nature && form.assignmentKind !== target.assignmentKind)
+          || (!fields.department && form.departmentId !== target.departmentId)
+          || (!fields.identity && form.identityId !== (target.identityCategoryId || target.identityId || ''))
+          || (!fields.workGroup && (form.workGroupId || '') !== (target.workGroupId || ''))) return showActionIssue('forbidden');
+      }
+      const organization = (this.data.personIdentityOrganizations || []).find(row => row.organizationId === form.organizationId);
+      if (!this.data.showHrPersonDetail || !organization
+        || String(organization.hrId || this.data.detailHrId) !== String(form.hrId || this.data.detailHrId)) return showActionIssue('changed');
+      if (assignmentGroupMoved(organization, form) && (!form.id || assignmentFields(target, this.data.authorizationEnforced).workGroup)) return showActionIssue('changed');
+      const issue = assignmentIdentityChoices(organization, form.assignmentKind, form.identityId).notice
+        || (!form.departmentId && !form.identityId ? localeCopy.copy_2550a901e4
+          : !form.departmentId ? adminCopy.copy_eada426deb : !form.identityId ? adminCopy.copy_d1856227b6 : '');
+      if (issue) {
+        appToast.showModal({ content: issue, showCancel: false });
         return;
       }
+      const session = this.data.assignmentPickerSession;
+      const detailId = this._hrPersonDetailRequestId;
+      const hrId = this.data.detailHrId;
+      const sameDetail = () => this.data.showHrPersonDetail && this.data.detailHrId === hrId && this._hrPersonDetailRequestId === detailId;
       this.setLoading('saveMembershipAssignment', true);
       try {
         const result = await this.callCloud('saveMembershipAssignment', {
@@ -2230,8 +2423,11 @@ module.exports = Behavior({
           appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return;
         }
-        this.cancelMembershipAssignmentEdit();
-        await this.loadPersonIdentities();
+        // 等待写入时仍能切岗或另选。旧请求只能关闭实际提交的那份草稿。
+        if (sameDetail()) {
+          if (this.data.membershipAssignmentFormVisible && session === this.data.assignmentPickerSession) this.cancelMembershipAssignmentEdit();
+          await this.loadPersonIdentities(hrId, detailId);
+        }
         this.loadHrProfileAdminData();
         appToast.showToast({ title: localeCopy.copy_735e0a8bcf, icon: 'success' });
       } catch (error) {
@@ -2245,7 +2441,8 @@ module.exports = Behavior({
       if (this.data.detailHrReadOnly) return;
       const id = String(e.currentTarget.dataset.id || '');
       const organizationId = String(e.currentTarget.dataset.organizationId || '');
-      if (!id) return;
+      const target = id && assignmentTarget(this.data, organizationId, id);
+      if (!target || !target.canDelete) return showActionIssue('changed');
       this.setData({
         identityActionConfirmVisible: true,
         identityActionConfirmTitle: localeCopy.copy_bc04d9e2e3,
@@ -2333,6 +2530,10 @@ module.exports = Behavior({
       if (!action) return;
       if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       this.closeIdentityActionConfirm();
+      if (action.type === 'deleteAssignment') {
+        const target = action.id && assignmentTarget(this.data, action.organizationId, action.id);
+        if (!target || !target.canDelete) return showActionIssue('changed');
+      }
       if (action.type === 'addSuperAdmin') {
         await this._savePersonAdminIdentity({
           organizationId: action.organizationId,
@@ -2365,8 +2566,10 @@ module.exports = Behavior({
 
     closeHrPersonDetail() {
       if (this.data.assignmentNatureBusy) return;
+      if (this.releaseMemberDetailInput) this.releaseMemberDetailInput();
       orgSession.beginRequest(this, 'assignmentNature');
       this._hrPersonDetailRequestId = Number(this._hrPersonDetailRequestId || 0) + 1;
+      this._correctionTarget = null;
       this._hrPermanentDeletionPreviewSeq = Number(this._hrPermanentDeletionPreviewSeq || 0) + 1;
       this.setData({
         showHrPersonDetail: false,
@@ -2380,6 +2583,7 @@ module.exports = Behavior({
         detailWorkGroupValue: 0,
         detailFieldValues: {},
         detailFieldDates: {},
+        detailFieldDateTexts: {},
         detailFieldDateTimes: {},
         membershipAssignmentList: [],
         personIdentityOrganizations: [],
@@ -2409,20 +2613,20 @@ module.exports = Behavior({
         profileRejectHrId: '',
         profileRejectStudentId: '',
         profileRejectReason: '',
-        personCorrectionVisible: false,
-        personCorrectionPreview: null,
-        personCorrectionConfirmed: false,
-        personCorrectionProfileValues: {}
+        savingDetailHr: false,
+        ...emptyCorrection()
       });
     },
 
     onDetailBasicFieldInput(e) {
       if (!this.data.canGlobalAccountManage || this.data.detailHrReadOnly) return showActionIssue('forbidden');
+      if (staleMemberField(this, e)) return;
       const field = String(e.currentTarget.dataset.field || '');
       this.setData({ ['detailHrValues.' + field]: e.detail.value });
     },
 
     onDetailProfileFieldInput(e) {
+      if (staleMemberField(this, e)) return;
       if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       const field = String(e.currentTarget.dataset.field || '');
       const writable = this.data.authorizationEnforced
@@ -2460,7 +2664,7 @@ module.exports = Behavior({
       }
       if (isDateField) {
         updates['detailFieldDates.' + field] = toDatePickerValue(value);
-        updates['detailHrValues.' + field] = formatDateTextOnly(value);
+        updates['detailFieldDateTexts.' + field] = formatDateTextOnly(value);
       }
       if (isDateTimeField) {
         // 日期时间只能由两个选择器合成：按系统时区把所选墙上时间换算成绝对时刻保存。
@@ -2468,6 +2672,8 @@ module.exports = Behavior({
         const current = this.data.detailFieldDateTimes && this.data.detailFieldDateTimes[field] || {};
         const nextDate = part === 'date' ? value : (current.date || '');
         const nextTime = part === 'time' ? value : (current.time || '00:00');
+        // 重新确认同一分钟时，保留原始秒数。
+        if (current.date === nextDate && current.time === nextTime) return;
         const instant = nextDate ? pickerToUtcIso(nextDate, nextTime || '00:00') : '';
         updates['detailFieldDateTimes.' + field] = {
           date: nextDate,
@@ -2480,6 +2686,8 @@ module.exports = Behavior({
     },
 
     async saveHrPersonDetail() {
+      if (this.data.membershipAssignmentFormVisible || this.data.personCorrectionVisible || this.data.showHrPersonDetail === false) return;
+      if (this._memberKeyboardWait || this.data.memberPassphraseNoticeVisible || this.data.showAuthRecoveryDialog || this.data.profileRejectVisible) return;
       if (this.data.savingDetailHr || this.data.authActionLoadingKey || this.data.authMemberConfirmVisible) return;
       if (this.data.detailHrReadOnly) return showActionIssue('unavailable');
       if (!(this.data.authorizationEnforced ? this.data.detailCanManagePeople : this.data.canManageHrPeople)) return showActionIssue('forbidden');
@@ -2520,14 +2728,18 @@ module.exports = Behavior({
 
       if (personnelViewModel.hasBasicIdentityChange(this.data.detailHrProfile, vals)) {
         if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
+        const request = orgSession.beginRequest(this, 'hrPersonCorrection');
+        const organizationId = request.snapshot.orgId || this.data.currentOrganizationId || '';
+        // 整个预览、确认与后续写入只使用发起时的成员及组织。
+        const target = { request, organizationId, hrId, detailId: this._hrPersonDetailRequestId };
+        this._correctionTarget = target;
         this.setData({ savingDetailHr: true });
         try {
           const previewResult = await this.callCloud('previewPersonIdentityCorrection', {
-            hrId,
-            organizationId: orgSession.getSnapshot().orgId || this.data.currentOrganizationId || '',
-            name,
-            studentId
+            hrId, organizationId, name, studentId
           });
+          if (!correctionCurrent(this, target)) return;
+          if (!canCorrect(this.data)) return showActionIssue('forbidden');
           if (!previewResult || previewResult.status !== 'success' || !previewResult.preview) {
             appToast.showToast({
               title: previewResult && previewResult.message || localeCopy.personCorrectionPreviewFailed,
@@ -2537,6 +2749,7 @@ module.exports = Behavior({
           }
           this.setData({
             personCorrectionVisible: true,
+            personCorrectionSession: Number(this.data.personCorrectionSession || 0) + 1,
             personCorrectionPreview: personnelViewModel.decorateCorrectionPreview(previewResult.preview, {
               active: this.data.localeCopy.hrMembershipActive,
               left: this.data.localeCopy.hrMembershipLeft,
@@ -2552,9 +2765,12 @@ module.exports = Behavior({
             personCorrectionProfileValues: profileValues
           });
         } catch (error) {
-          appToast.showToast({ title: localeCopy.personCorrectionPreviewFailed, icon: 'none' });
+          if (correctionCurrent(this, target)) appToast.showToast({ title: localeCopy.personCorrectionPreviewFailed, icon: 'none' });
         } finally {
-          this.setData({ savingDetailHr: false });
+          if (correctionCurrent(this, target)) {
+            if (!this.data.personCorrectionVisible) this._correctionTarget = null;
+            this.setData({ savingDetailHr: false });
+          }
         }
         return;
       }
@@ -2576,56 +2792,59 @@ module.exports = Behavior({
           return;
         }
         appToast.showToast({ title: governanceCopy.memberProfileSaved, icon: 'success' });
-        this.setData({ showHrPersonDetail: false });
+        this.closeHrPersonDetail();
         this.loadHrProfileAdminData();
         this.loadHrList();
       } catch (err) {
         if (current()) appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
       } finally {
-        if (orgSession.isRequestCurrent(this, request)) this.setData({ savingDetailHr: false });
+        if (current()) this.setData({ savingDetailHr: false });
       }
     },
 
     async _saveCorrectionProfileBeforeMerge(preview) {
+      const target = this._correctionTarget;
+      if (!correctionCurrent(this, target)) return false;
       const profileValues = this.data.personCorrectionProfileValues || {};
       if (!Object.keys(profileValues).length) return true;
       const current = preview && preview.current || {};
       const profile = this.data.detailHrProfile || {};
       try {
         const result = await this.callCloud('saveHrPersonFull', {
-          hrId: this.data.detailHrId,
+          hrId: target.hrId,
           name: current.name || profile.name || '',
           studentId: current.studentId || profile.studentId || '',
           profileValues
         });
+        if (!correctionCurrent(this, target)) return false;
         if (!result || result.status !== 'success') {
           appToast.showToast({ title: result && result.message || localeCopy.copy_215e3c57da, icon: 'none' });
           return false;
         }
         return true;
       } catch (error) {
-        appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
+        if (correctionCurrent(this, target)) appToast.showToast({ title: localeCopy.copy_215e3c57da, icon: 'none' });
         return false;
       }
     },
 
-    closePersonCorrection() {
-      if (this.data.savingDetailHr) return;
-      this.setData({
-        personCorrectionVisible: false,
-        personCorrectionPreview: null,
-        personCorrectionConfirmed: false,
-        personCorrectionProfileValues: {}
-      });
+    closePersonCorrection(e) {
+      if (oldCorrectionEvent(this.data, e) || this.data.savingDetailHr) return;
+      this._correctionTarget = null;
+      this.setData(emptyCorrection());
     },
 
     onPersonCorrectionConfirmChange(e) {
+      if (oldCorrectionEvent(this.data, e) || !this.data.personCorrectionVisible || this.data.savingDetailHr) return;
       this.setData({ personCorrectionConfirmed: Array.isArray(e.detail.value) && e.detail.value.length > 0 });
     },
 
-    async confirmPersonCorrection() {
+    async confirmPersonCorrection(e) {
+      if (oldCorrectionEvent(this.data, e)) return;
       const preview = this.data.personCorrectionPreview;
-      if (preview && !this.data.canGlobalAccountManage) return showActionIssue('forbidden');
+      if (preview && !canCorrect(this.data)) return showActionIssue('forbidden');
+      const target = this._correctionTarget;
+      if (!this.data.personCorrectionVisible || !correctionCurrent(this, target)) return;
       if (!preview || !this.data.personCorrectionConfirmed || this.data.savingDetailHr) {
         if (!this.data.personCorrectionConfirmed) {
           appToast.showToast({ title: this.data.localeCopy.hrCorrectionConfirmRequired, icon: 'none' });
@@ -2634,12 +2853,12 @@ module.exports = Behavior({
       }
       this.setData({ savingDetailHr: true });
       try {
-        const organizationId = orgSession.getSnapshot().orgId || this.data.currentOrganizationId || '';
+        const { organizationId, hrId } = target;
         if (preview.mergeRequired) {
           const profileSaved = await this._saveCorrectionProfileBeforeMerge(preview);
           if (!profileSaved) return;
-          if (this.data.personCorrectionPreview !== preview || this._pageVisible === false) return;
-          if (!this.data.canGlobalAccountManage) return showActionIssue('forbidden');
+          if (!correctionCurrent(this, target)) return;
+          if (!canCorrect(this.data)) return showActionIssue('forbidden');
           const mergeResult = await this.callCloud('mergePersons', {
             sourcePersonId: preview.personId,
             targetPersonId: preview.conflictPerson && preview.conflictPerson.personId,
@@ -2648,46 +2867,52 @@ module.exports = Behavior({
             organizationId,
             confirmed: true
           });
+          if (!correctionCurrent(this, target)) return;
           if (!mergeResult || mergeResult.status !== 'success') {
             appToast.showToast({ title: mergeResult && mergeResult.message || localeCopy.personMergeFailed, icon: 'none' });
             return;
           }
-          this.closePersonCorrection();
-          this.closeHrPersonDetail();
-          await Promise.all([this.loadHrList(), this.loadHrProfileAdminData()]);
           appToast.showToast({ title: this.data.localeCopy.hrCorrectionMerged, icon: 'success' });
+          this.closeHrPersonDetail();
+          this.loadHrList();
+          this.loadHrProfileAdminData();
           return;
         }
         const correctionResult = await this.callCloud('applyPersonIdentityCorrection', {
-          hrId: this.data.detailHrId,
-          organizationId,
+          hrId, organizationId,
           name: preview.proposed && preview.proposed.name,
           studentId: preview.proposed && preview.proposed.studentId,
           version: preview.version
         });
+        if (!correctionCurrent(this, target)) return;
         if (!correctionResult || correctionResult.status !== 'success') {
           appToast.showToast({ title: correctionResult && correctionResult.message || localeCopy.personCorrectionApplyFailed, icon: 'none' });
           return;
         }
         const profileValues = this.data.personCorrectionProfileValues || {};
-        this.setData({ personCorrectionVisible: false, personCorrectionPreview: null, personCorrectionConfirmed: false });
+        this.setData(emptyCorrection());
+        if (!canCorrect(this.data)) return showActionIssue('forbidden');
         await this._saveHrPersonProfile({
-          hrId: this.data.detailHrId,
+          hrId,
           name: preview.proposed.name,
           studentId: preview.proposed.studentId,
           profileValues
         });
       } catch (error) {
-        appToast.showToast({
+        if (correctionCurrent(this, target)) appToast.showToast({
           title: preview.mergeRequired ? localeCopy.personMergeFailed : localeCopy.personCorrectionApplyFailed,
           icon: 'none'
         });
       } finally {
-        this.setData({ savingDetailHr: false });
+        if (correctionCurrent(this, target)) {
+          if (!this.data.personCorrectionVisible) this._correctionTarget = null;
+          this.setData({ savingDetailHr: false });
+        }
       }
     },
 
     async approveDetailHrProfile() {
+      if (this._memberKeyboardWait || this.data.profileRejectVisible) return;
       if (this.data.authorizationEnforced && !this.data.detailCanReviewProfiles) return showActionIssue('forbidden');
       if (!this.data.canReviewHrProfile) return showActionIssue('forbidden');
       const profile = this.data.detailHrProfile || {};
@@ -2719,25 +2944,38 @@ module.exports = Behavior({
 
     openProfileRejectDialog(studentId, hrId) {
       if (!this.data.canReviewHrProfile) return showActionIssue('forbidden');
-      this.setData({
+      if (this.data.profileRejectVisible || this.data.loadingMap.reviewHrProfile) return;
+      const fields = {
         profileRejectVisible: true,
+        profileRejectSession: Number(this.data.profileRejectSession || 0) + 1,
         profileRejectHrId: String(hrId || '').trim(),
         profileRejectStudentId: String(studentId || '').trim(),
         profileRejectReason: ''
-      });
+      };
+      if (this.data.showHrPersonDetail) {
+        if (fields.profileRejectHrId !== this.data.detailHrId) return showActionIssue('changed');
+        return this._openMemberAccountDialog(fields);
+      }
+      this.setData(fields);
     },
 
     closeProfileRejectDialog() {
       if (this.data.loadingMap.reviewHrProfile) return;
+      this.releaseMemberDetailInput();
       this.setData({ profileRejectVisible: false, profileRejectHrId: '', profileRejectStudentId: '', profileRejectReason: '' });
     },
 
     onProfileRejectReasonInput(e) {
+      if (!this.data.profileRejectVisible || this.data.loadingMap.reviewHrProfile
+        || Number(e.currentTarget.dataset.rejectSession) !== this.data.profileRejectSession) return;
       this.setData({ profileRejectReason: e.detail.value });
     },
 
     async confirmProfileRejection() {
-      if (!this.data.canReviewHrProfile) return showActionIssue('forbidden');
+      if (!this.data.profileRejectVisible || this.data.loadingMap.reviewHrProfile) return;
+      if (!this.data.canReviewHrProfile || (this.data.showHrPersonDetail && this.data.authorizationEnforced
+        && !this.data.detailCanReviewProfiles)) return showActionIssue('forbidden');
+      this.releaseMemberDetailInput();
       const studentId = String(this.data.profileRejectStudentId || '').trim();
       const hrId = String(this.data.profileRejectHrId || this.data.detailHrId || '').trim();
       const reason = String(this.data.profileRejectReason || '').trim();
@@ -2883,10 +3121,7 @@ module.exports = Behavior({
       const created = createEmptyProfileField();
       const fields = (this.data.hrProfileTemplateForm.fields || []).concat(created);
       const expandedIds = (this.data.hrTemplateExpandedFieldIds || []).concat(String(created.id));
-      this.setData({
-        hrTemplateExpandedFieldIds: expandedIds
-      }, () => {
-        this.applyHrTemplateFields(fields);
+      this.applyHrTemplateFields(fields, null, { hrTemplateExpandedFieldIds: expandedIds }, () => {
         this.focusHrTemplateEditor(false, String(created.id));
       });
     },
@@ -2935,13 +3170,7 @@ module.exports = Behavior({
       const index = Number(e.currentTarget.dataset.index);
       const fields = [...(this.data.hrProfileTemplateForm.fields || [])];
       if (!fields[index]) return;
-      const seen = new Set();
-      const options = parseHrFieldOptions(fields[index].optionsText).filter((option) => {
-        const key = option.toLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+      const options = Array.from(new Set(parseHrFieldOptions(fields[index].optionsText)));
       fields[index] = Object.assign({}, fields[index], { optionsText: options.join('\n') });
       this.applyHrTemplateFields(fields);
     },
@@ -2988,12 +3217,11 @@ module.exports = Behavior({
       const fieldId = String(field.id);
       const current = this.data.hrTemplateExpandedOptionsIds || [];
       const expanded = current.indexOf(fieldId) < 0;
-      this.setData({
+      this.applyHrTemplateFields(fields, null, {
         hrTemplateExpandedOptionsIds: expanded
           ? current.concat(fieldId)
           : current.filter((id) => id !== fieldId)
       });
-      this.applyHrTemplateFields(fields);
     },
 
     importTableFields() {
@@ -3058,8 +3286,8 @@ module.exports = Behavior({
 
     removeHrProfileField(e) {
       const index = Number(e.currentTarget.dataset.index);
-      const fields = [...(this.data.hrProfileTemplateForm.fields || [])];
-      const field = fields[index];
+      const draft = this.data.hrProfileTemplateForm;
+      const field = (draft.fields || [])[index];
       if (!field) return;
       appToast.showModal({
         title: templateSaveCopy.deleteFieldTitle,
@@ -3068,17 +3296,23 @@ module.exports = Behavior({
         confirmText: templateSaveCopy.deleteFieldAction,
         confirmColor: '#ef4444',
         success: (result) => {
-          if (!result.confirm) return;
+          if (!result.confirm || !this.data.showHrTemplateEditor || this.data.hrProfileTemplateForm !== draft) return;
           const current = [...(this.data.hrProfileTemplateForm.fields || [])];
           const removed = current[index];
-          if (!removed) return;
+          if (!removed || removed.id !== field.id) return;
           current.splice(index, 1);
           const nextFields = current.length ? current : [createEmptyProfileField()];
           const expandedIds = (this.data.hrTemplateExpandedFieldIds || [])
             .filter((id) => id !== String(removed.id));
           if (!current.length) expandedIds.push(String(nextFields[0].id));
-          this.setData({ hrTemplateExpandedFieldIds: expandedIds });
-          this.applyHrTemplateFields(nextFields);
+          const changes = { hrTemplateExpandedFieldIds: expandedIds };
+          const errors = Object.assign({}, this._hrTemplateFieldErrors);
+          if (errors[removed.id]) {
+            delete errors[removed.id];
+            const count = Object.keys(errors).length;
+            changes.hrTemplateFormError = count ? localeFormat(templateSaveCopy.errorSummary, [count]) : '';
+          }
+          this.applyHrTemplateFields(nextFields, errors, changes);
         }
       });
     },
@@ -3089,6 +3323,8 @@ module.exports = Behavior({
       orgSession.beginRequest(this, 'hrTemplateSwitchContext');
       if (this._hrTemplateSaveRequest) appToast.hideLoading();
       this._hrTemplateSaveRequest = null;
+      const loading = this.data.loadingMap || {};
+      if (!loading.saveProfileTemplate && !loading.hrProfileTemplates && !loading.hrTemplateSwitch) return;
       this.setData({ loadingMap: Object.assign({}, this.data.loadingMap, {
         saveProfileTemplate: false,
         hrProfileTemplates: false,

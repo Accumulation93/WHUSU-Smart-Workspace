@@ -1,12 +1,12 @@
-// 字段标题匹配唯一源；副本由 scripts/sync-hr-field-matching.js 生成。
-// 只供导入与模板处理建议，严禁用于自然人唯一键、岗位或权限匹配。
+
+
 //
-// 四层判定，从强到弱：
-//   1. 完全同名（1.0，可默认）
-//   2. 同义组命中（0.95，可默认）——同一类资料的登记写法
-//   3. 去掉括号注释后同名（0.5）/ 互相包含（0.75）——只提示
-//   4. 共享语义中心语（0.72）/ 字符与二元组相似度（≥0.4）——只提示
-// 第 3、4 层永远不默认：紧急联系人手机号、家庭住址、固定电话都要用户确认。
+
+
+
+
+
+
 const GROUPS=[
 ['手机号','手机号码','移动电话','手机','电话','电话号码','联系电话',
 '联系电话号码','移动电话号码','phone','mobile','mobile phone','phone number',
@@ -16,8 +16,8 @@ const GROUPS=[
 ['身份','职位','身份类别','identity','position','job']
 ];
 
-// 语义中心语：中英文归入同一类资料，用于识别「不同名但同类」的字段。
-// 命中只给出可修改建议，不能自动套用：移动电话与固定电话、家庭住址与工作住址仍需人工确认。
+
+
 const HEAD_TERMS=[
 {id:'phone',terms:['电话号码','移动电话','固定电话','联系电话','手机号码','手机号','手机','电话',
 'phonenumber','telephone','mobilephone','cellphone','phone','mobile','cell']},
@@ -44,7 +44,7 @@ const HEAD_TERMS=[
 {id:'status',terms:['状态','status']}
 ];
 
-// 英文词条太短会在长单词里误命中（如 hotel 里的 tel），因此只认 4 个字母以上。
+
 const ASCII_TERM_MIN_LENGTH=4;
 const CJK_RANGE='\u4e00-\u9fff';
 
@@ -58,7 +58,7 @@ function normalizeLabel(value){
 return toHalfWidth(value).trim().toLowerCase().replace(/\s+/g,' ');
 }
 
-// 去掉空格、分隔符、括号等排版符号，只保留可比较的字面内容。
+
 function flatLabel(value){
 return normalizeLabel(value).replace(new RegExp('[^0-9a-z'+CJK_RANGE+']+','g'),'');
 }
@@ -69,8 +69,8 @@ const group=GROUPS.find((items)=>items.some((item)=>flatLabel(item)===key));
 return group?group.slice():[normalizeLabel(value)];
 }
 
-// 按分隔符切出整体词条，只有「每个词条都是同义组登记写法」才算命中：
-// 手机号 / Mobile、mobile phone 命中电话组；phone-contact、紧急联系人手机号这类带修饰的写法不命中。
+
+
 function aliasGroupIds(value){
 const ids=new Set();
 const flat=flatLabel(value);
@@ -78,7 +78,7 @@ if(!flat)return ids;
 const tokens=toHalfWidth(value).toLowerCase().split(new RegExp('[^0-9a-z'+CJK_RANGE+']+')).filter(Boolean);
 for(let index=0;index<GROUPS.length;index+=1){
 const members=new Set(GROUPS[index].map((item)=>flatLabel(item)));
-// 整段等于登记写法（phone number / 联系电话号码），或由若干登记写法用分隔符拼成（手机号 / Mobile）。
+
 if(members.has(flat)||(tokens.length&&tokens.every((token)=>members.has(token))))ids.add(index);
 }
 return ids;
@@ -126,7 +126,7 @@ if(key.length<2)return false;
 if(key.length<ASCII_TERM_MIN_LENGTH&& /^[0-9a-z]+$/.test(key))return false;
 return text.indexOf(key)>=0;
 });
-// 两侧各自命中同一类中心语即可（如 Student ID 与 学号），不要求同一词条字面相同。
+
 if(matchedIn(left)&&matchedIn(right))return group.id;
 }
 return'';
@@ -141,7 +141,7 @@ left.forEach((value)=>{if(right.has(value))intersection+=1;});
 return intersection/(left.size+right.size-intersection);
 }
 
-// 二元组 Dice：中文里「移动电话 / 联系电话」这类词序不同、共享词根的写法比单字 Jaccard 更有辨识度。
+
 function bigramDiceSimilarity(a,b){
 const leftText=flatLabel(a);
 const rightText=flatLabel(b);
@@ -162,7 +162,7 @@ if(!left|| !right)return{score:0,confident:false};
 if(left===right)return{score:1,confident:true};
 if(inSameAliasGroup(left,right))return{score:0.95,confident:true};
 if(baseLabel(left)===baseLabel(right))return{score:0.5,confident:false};
-// 括号注释或中英混写只要仍属于同一同义组，依旧视为同一类资料（如 手机号（本人） / 联系电话）。
+
 if(inSameAliasGroup(baseLabel(left),baseLabel(right)))return{score:0.95,confident:true};
 if(containsLabel(left,right))return{score:0.75,confident:false};
 if(sharedHeadTerm(left,right))return{score:0.72,confident:false};

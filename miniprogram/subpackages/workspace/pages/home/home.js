@@ -1,9 +1,15 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const appToast = require('../../../../utils/appToast');
-const { callFunction, getErrorText, formatAuditTime } = require('../../../../utils/api');
+const workGroupScope = require('../../package-resources/utils/workGroupScope');
+const { callFunction, getErrorText, showShortToast, formatAuditTime } = require('../../../../utils/api');
 const directoryCopy = require('../../../../locales/zh-CN/contactDirectory');
+const { readFailed } = require('../../../../locales/zh-CN/requestFeedback');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
 const objectiveCopy = require('../../package-resources/locales/zh-CN/objectiveScoring');
+const { readPersonalDirectory } = require('../../package-resources/utils/objectiveDirectory');
+const { roleTags } = require('../../package-resources/components/personnel-picker/personnelPickerModel');
+const resultCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 const calendarCopy = require('../../../../locales/zh-CN/calendar');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
@@ -15,7 +21,7 @@ const { describeProfile } = require('../../package-resources/utils/hrProfileStat
 const publicationView = require('../../package-resources/utils/scoringPublicationView');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
-const { managementTabAllowed } = require('../../../../utils/authorizationAccessView');
+const { managementTabAllowed, hasCapability } = require('../../../../utils/authorizationAccessView');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const { formatDateOnly, getSystemDate } = require('../../../../utils/dateTime');
 const {
@@ -116,43 +122,55 @@ function assignmentNatureText(value) {
 
 function decorateScoringTarget(item) {
   const target = Object.assign({}, item || {});
-  const label = target.assignmentLabel && typeof target.assignmentLabel === 'object'
-    ? target.assignmentLabel
-    : {};
-  const parts = [
-    assignmentNatureText(label.assignmentNature || target.assignmentNature || target.assignmentKind),
-    label.department || target.department,
-    label.identityCategory || target.identityCategory || target.identity,
-    label.workGroup || target.workGroup
-  ].filter(Boolean);
-  target._showAssignmentChip = Boolean(target.needsAssignmentDisambiguation && target.assignmentId);
-  target._assignmentChipText = target._showAssignmentChip ? parts.join(' · ') : '';
+  if (target.targetKind === 'object') return target;
+  if (target.historicalAssignmentUnavailable) {
+    target._roleTags = [{ kind: 'role', text: resultCopy.historicalAssignmentUnavailable }];
+    return target;
+  }
+  const label = target.assignmentLabel;
+  const snapshot = label && typeof label === 'object' ? label : {};
+  target._roleTags = roleTags({
+    assignmentNatureLabel: snapshot.assignmentNatureLabel || snapshot.assignmentNatureName || target.assignmentNatureLabel
+      || target.assignmentNatureName || assignmentNatureText(snapshot.assignmentNature || target.assignmentNature || target.assignmentKind),
+    departmentName: snapshot.departmentName || snapshot.department || target.departmentName || target.department,
+    workGroupName: snapshot.workGroupName || snapshot.workGroup || target.workGroupName || target.workGroup,
+    identityCategoryName: snapshot.identityCategoryName || snapshot.identityCategory || snapshot.identity
+      || target.identityCategoryName || target.identityCategory || target.identity,
+    assignmentLabel: typeof label === 'string' ? label : snapshot.assignmentLabel
+  }, target.name);
   return target;
 }
 
-function emptyPublicationState() {
+function clearPublicationRows(page) {
+  page._publicationRows = null;
+  page._publicationGroupPages = {};
+}
+
+function visibleResultPages(page, groups) {
+  const pages = page._publicationGroupPages || {};
+  const visible = groups.map(group => publicationView.resultPage(group, pages[group.clauseId]));
+  // 人数减少时记住当前可见页，避免人数恢复后又跳回不存在的旧页码。
+  page._publicationGroupPages = {};
+  for (const group of visible) {
+    if (group.page) page._publicationGroupPages[group.clauseId] = group.page;
+  }
+  return visible;
+}
+
+function emptyResultState() {
   return {
-    publicationTargetKind: 'person', meritTargetKind: 'person', resultObjectGroups: [], resultFilterObjectGroup: '', userDesigObjectIds: [],
+    publicationTargetKind: 'person', resultObjectGroups: [], resultFilterObjectGroup: '',
+    publicationCountText: '',
     publicationMemberCount: 0,
-    meritRuleGroups: [],
-    meritSummary: {},
-    publicationAccessLoading: false,
-    publicationResultsPending: false,
-    publicationMeritPending: false,
-    publicationResultsFailed: false,
-    publicationMeritFailed: false,
     hasPublication: false,
     hasViewPerm: false,
-    hasMeritPerm: false,
-    canEditMerit: false,
-    savedMeritRefreshText: awardCopy.savedNotRefreshed,
-    userDesigCandidates: [],
     statsData: { count: 0, maxScore: '--', avgScore: '--' },
     displayMode: 'score',
     gradeDistribution: [],
     resultFilterIdentity: '',
     resultFilterDepartment: '',
     resultFilterWorkGroup: '',
+    resultWorkGroupDepartment: '',
     resultFilterGrade: '',
     resultSearchText: '',
     resultIdentities: [],
@@ -161,7 +179,25 @@ function emptyPublicationState() {
     filteredResults: [],
     filteredGroups: [],
     filteredStatsData: { count: 0, maxScore: '--', avgScore: '--' },
-    expandedResultGroupClauseId: '',
+    expandedResultGroupClauseId: ''
+  };
+}
+
+function emptyPublicationState() {
+  return {
+    ...emptyResultState(),
+    meritTargetKind: 'person', userDesigObjectIds: [],
+    meritRuleGroups: [],
+    meritSummary: {},
+    publicationAccessLoading: false,
+    publicationResultsPending: false,
+    publicationMeritPending: false,
+    publicationResultsFailed: false,
+    publicationMeritFailed: false,
+    hasMeritPerm: false,
+    canEditMerit: false,
+    savedMeritRefreshText: awardCopy.savedNotRefreshed,
+    userDesigCandidates: [],
     showUserDesigPopup: false,
     publicationPageLabels: { previous: calendarCopy.previous, next: calendarCopy.next },
     userDesigHrList: [],
@@ -174,14 +210,6 @@ function emptyPublicationState() {
     userDesigSaveUnknown: false,
     savedMeritRefreshFailed: false
   };
-}
-
-function showShortToast(title, icon = 'none') {
-  const t = String(title || '');
-  appToast.showToast({
-    title: t.length > 7 ? t.slice(0, 7) + '…' : t,
-    icon
-  });
 }
 
 function isValidDateString(value) {
@@ -370,6 +398,7 @@ function validateProfileField(field = {}, rawValue) {
 }
 
 Page({
+  behaviors: [pageKeyboardBehavior],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度；
   // Pad 横屏的页签会在页面里吸顶，它的 top 也要跟着顶栏下移。
   applyNavigationBarMetrics() {
@@ -400,22 +429,29 @@ Page({
     scoringActivitiesError: '',
     scoringExtension,
     objectiveBusy: false,
+    objectiveScrollAnchor: '',
+    objectiveScrollTop: 0,
     objectivePickerVisible: false,
     publicationActivity: null,
     currentActivityText: copy.text.loadingDots,
     activityPaused: false,
     activityEnded: false,
-    targetList: [],
     targetGroups: [],
     selectedTargetId: '',
     targetsLoading: false,
     targetsEmptyText: copy.text.loadingDots,
     scoringStats: { total: 0, scored: 0, pending: 0 },
-    // Start with only always-available tabs; results/meritList added after permission check
-    userTabs: [
-      { key: 'scoring', label: copy.text.scoring },
-      { key: 'profile', label: copy.text.hr }
-    ],
+    userTabs: [],
+    scoringEmpty: false,
+    objectiveAvailable: null,
+    objectiveAccessError: '',
+    readFailed,
+    managementAccessError: '',
+    managementResolved: false,
+    directoryAvailable: false,
+    auditSubmissionsAvailable: false,
+    auditPendingAvailable: false,
+    auditHistoryAvailable: false,
     activeTab: 'scoring',
     hrProfile: emptyHrProfileState(),
     accountSecurity: emptyAccountSecurityState(),
@@ -425,6 +461,7 @@ Page({
     auditMyCount: 0,
     auditApprovalHistoryCount: 0,
     auditCanVerify: false,
+    auditVerificationResolved: false,
     canManageSubApp: false,
     managementSubApp: 'scoring',
     managementDialogVisible: false,
@@ -447,13 +484,27 @@ Page({
     const preservedTab = this.data.activeTab;
     if (organizationChanged) {
       orgSession.invalidateRequests(this);
+      this._meritDraft = null;
       this._meritEditor = null;
-      this._publicationRows = null;
+      clearPublicationRows(this);
       this._publicationLoaded = false;
+      this._objectiveEditing = false;
+      this._objectiveRemoved = false;
       this._preferredOrgTab = preservedTab;
       this.setData({
         ...emptyPublicationState(),
         canManageSubApp: false,
+        managementResolved: false,
+        managementAccessError: '',
+        directoryAvailable: false,
+        auditSubmissionsAvailable: false,
+        auditPendingAvailable: false,
+        auditHistoryAvailable: false,
+        objectiveAvailable: null,
+        objectiveAccessError: '',
+        objectiveBusy: false,
+        objectivePickerVisible: false,
+        scoringEmpty: false,
         activeTab: preservedTab,
         currentActivity: null,
         scoringActivities: [],
@@ -465,9 +516,12 @@ Page({
     }
     this.refreshCurrentUser({ resetPageState: firstEntry || organizationChanged });
     this.loadManagementAccess();
+    if (this._subApp === 'scoring' && (snapshot.role === 'user' || snapshot.role === 'admin')) {
+      this.loadObjectiveAccess();
+    }
     if (snapshot.role === 'user') {
       if (this._subApp === 'scoring') {
-        this.loadScoringActivities({ preserveExisting: !organizationChanged && this.data.targetList.length > 0 });
+        this.loadScoringActivities({ preserveExisting: !organizationChanged && this.data.targetGroups.length > 0 });
         this._refreshPublicationOnShow = false;
         this._refreshMeritOnShow = false;
       }
@@ -485,11 +539,14 @@ Page({
     this._requestedScoringActivityId = String(options && options.activityId || '');
     this._subApp = (options && options.subApp) || 'scoring';
     this._openManagementArea = !!(options && options.area === 'management');
-    this.setData({ managementSubApp: this._subApp });
+    const patch = {};
+    if (this.data.managementSubApp !== this._subApp) patch.managementSubApp = this._subApp;
     if (this._subApp === 'hr' && options.tab === 'directory') {
       this._preferredOrgTab = 'directory';
-      this.setData({ activeTab: 'directory', contactKey: /^[a-f0-9]{96}$/.test(options.contactKey || '') ? options.contactKey : '' });
+      patch.activeTab = 'directory';
+      patch.contactKey = /^[a-f0-9]{96}$/.test(options.contactKey || '') ? options.contactKey : '';
     }
+    if (Object.keys(patch).length) this.setData(patch);
     this._focusAccountSecurity = Boolean(options && options.section === 'account');
   },
 
@@ -503,49 +560,59 @@ Page({
     this._subAppAllowedTabs = SUB_APP_USER_TABS[subApp] || SUB_APP_USER_TABS.scoring;
     const SUB_APP_LABELS = { scoring: copy.text.scoring, hr: copy.text.hr, audit: copy.text.audit };
     this._subAppLabel = SUB_APP_LABELS[subApp] || '';
-    this.setData({ navigationTitle: copy.format.navigationTitle(this._subAppLabel) });
+    const navigationTitle = copy.format.navigationTitle(this._subAppLabel);
+    if (navigationTitle !== this.data.navigationTitle) this.setData({ navigationTitle });
   },
 
-  rebuildUserTabs(finalizeOrgFallback) {
+  // 资料、授权和公示可能先后返回。和本次变更一起更新页签，不从布局计算发起业务请求。
+  rebuildUserTabs(finalizeOrgFallback, changes = {}) {
     if (!this._subAppAllowedTabs) this.applySubAppFilter();
+    const state = { ...this.data, ...changes };
     const allowed = this._subAppAllowedTabs || ['scoring', 'objective', 'results', 'meritList'];
     const tabs = [];
-    if (allowed.indexOf('scoring') !== -1) tabs.push({ key: 'scoring', label: copy.text.scoring });
-    if (allowed.includes('objective')) tabs.push({ key: 'objective', label: objectiveCopy.title });
-    if (allowed.indexOf('results') !== -1 && (this.data.hasViewPerm || this.data.publicationResultsPending || this.data.publicationResultsFailed)) {
-      tabs.push({ key: 'results', label: copy.text.results });
+    const results = state.hasViewPerm || (state.activeTab === 'results' && state.publicationResultsPending);
+    const merit = state.hasMeritPerm || (state.activeTab === 'meritList' && state.publicationAccessLoading && state.publicationMeritPending);
+    // 主观目录同时承载活动选择。若没有公示页可切换活动，不能因为一个活动没有任务就丢掉其他活动。
+    const keepSelector = !results && !merit && state.scoringActivities.length > 1;
+    if (allowed.includes('scoring') && state.activeRole !== 'admin'
+      && (!state.scoringEmpty || keepSelector || !(state.objectiveAvailable || results || merit || state.canManageSubApp))) {
+      tabs.push({ key: 'scoring', label: copy.text.scoring });
     }
-    if (allowed.indexOf('meritList') !== -1 && (this.data.hasMeritPerm || this.data.publicationMeritPending || this.data.publicationMeritFailed)) {
-      tabs.push({ key: 'meritList', label: copy.text.meritList });
-    }
-    if (allowed.indexOf('profile') !== -1) tabs.push({ key: 'profile', label: directoryCopy.profile });
-    if (allowed.indexOf('directory') !== -1) tabs.push({ key: 'directory', label: directoryCopy.title });
-    // Always add audit tab for users with HR info
-    if (allowed.indexOf('audit') !== -1 && this.data.hasUser) {
+    if (allowed.includes('objective') && state.objectiveAvailable) tabs.push({ key: 'objective', label: objectiveCopy.title });
+    if (allowed.includes('results') && results) tabs.push({ key: 'results', label: copy.text.results });
+    if (allowed.includes('meritList') && merit) tabs.push({ key: 'meritList', label: copy.text.meritList });
+    if (allowed.includes('profile')) tabs.push({ key: 'profile', label: directoryCopy.profile });
+    if (allowed.includes('directory') && state.directoryAvailable) tabs.push({ key: 'directory', label: directoryCopy.title });
+    if (allowed.includes('audit') && state.hasUser
+      && (state.auditSubmissionsAvailable || state.auditPendingAvailable || state.auditHistoryAvailable || state.auditCanVerify)) {
       tabs.push({ key: 'audit', label: copy.text.audit });
     }
-    if (this.data.canManageSubApp) tabs.push({ key: 'management', label: authorizationCopy.businessManagement });
-    const preferredTab = this._preferredOrgTab || '';
-    const preferredAvailable = !!preferredTab && tabs.some((item) => item.key === preferredTab);
-    const currentAvailable = tabs.some((item) => item.key === this.data.activeTab);
-    let activeTab = this.data.activeTab;
-    if (preferredAvailable) {
-      activeTab = preferredTab;
-    } else if (tabs.length === 1 || ((finalizeOrgFallback || this._subApp === 'hr') && !currentAvailable)) {
-      activeTab = tabs.length ? tabs[0].key : 'scoring';
-    }
-    if (finalizeOrgFallback) {
-      if (preferredTab && !preferredAvailable && activeTab !== preferredTab) {
-        showShortToast(copy.text.noFeatureInOrganization);
-      }
+    if (state.canManageSubApp) tabs.push({ key: 'management', label: authorizationCopy.businessManagement });
+    const preferredTab = this._preferredOrgTab;
+    const canSelect = key => tabs.some(item => item.key === key);
+    const activeTab = preferredTab && canSelect(preferredTab) ? preferredTab
+      : canSelect(state.activeTab) ? state.activeTab : tabs.length ? tabs[0].key : '';
+    if (preferredTab && (preferredTab === activeTab || (finalizeOrgFallback && ['results', 'meritList'].includes(preferredTab)
+      && !state.publicationMeritPending && !state.publicationResultsPending))) {
+      if (preferredTab !== activeTab) showShortToast(copy.text.noFeatureInOrganization);
       this._preferredOrgTab = '';
     }
-    this.setData({ userTabs: tabs, activeTab });
-    // Load audit badge counts
-    if (this.data.hasUser && allowed.indexOf('audit') !== -1) {
-      this.loadAuditBadgeCounts();
-      this.loadAuditVerificationAccess();
+    const previous = this.data.userTabs || [];
+    const patch = {};
+    for (const key of Object.keys(changes)) {
+      if (key !== 'activeTab' && changes[key] !== this.data[key]) patch[key] = changes[key];
     }
+    if (previous.length !== tabs.length || tabs.some((item, i) => item.key !== previous[i].key || item.label !== previous[i].label)) {
+      patch.userTabs = tabs;
+    }
+    if (activeTab !== this.data.activeTab) patch.activeTab = activeTab;
+    if (Object.keys(patch).length) this.setData(patch);
+  },
+
+  refreshAuditEntry() {
+    if (this._subApp !== 'audit' || !this.data.hasUser || this.data.isAdminRole) return;
+    this.loadAuditBadgeCounts();
+    this.loadAuditVerificationAccess();
   },
 
   refreshUserFromCloud() {
@@ -567,7 +634,8 @@ Page({
       const storedProfile = this.updateStoredProfile('user', profile);
 
       if (this.data.activeRole === 'user') {
-        this.setData({
+        const restored = !this.data.hasUser;
+        this.rebuildUserTabs(false, {
           user: storedProfile,
           hasUser: true,
           heroName: storedProfile.name || copy.text.welcome,
@@ -575,28 +643,41 @@ Page({
           heroSubtitle: this._subAppLabel || ''
         });
 
-        this.rebuildUserTabs();
+        if (restored) this.refreshAuditEntry();
       }
     }).catch(() => {});
   },
 
   onHide() {
     this._isPageVisible = false;
+    this._initialObjectiveDirectory = null;
     this._restoreManagementTab = this.data.activeTab === 'management';
     this._managementGeneration = (this._managementGeneration || 0) + 1;
     this._refreshPublicationOnShow = this.data.publicationAccessLoading;
     this._refreshMeritOnShow = this.data.userDesigSaving || this.data.publicationMeritPending;
+    if (this._meritEditor && this.data.showUserDesigPopup) {
+      const editor = this._meritEditor;
+      this._meritDraft = {
+        activityId: (this.data.publicationActivity || {}).id, publicationId: editor.publicationId,
+        kind: this.data.meritTargetKind, clauseIds: editor.clauseIds,
+        selected: this.meritDraftSelection(),
+        submitted: this.data.userDesigSaving || this.data.userDesigSaveUnknown ? editor.submitted : null,
+        error: this.data.userDesigError
+      };
+    }
     this._meritEditor = null;
     this.setData({ managementDialogVisible: false, managementKeyboardHeight: 0,
       publicationAccessLoading: false, publicationResultsPending: false, publicationMeritPending: false,
-      showUserDesigPopup: false, userDesigSaving: false, userDesigHrList: [], userDesigSelectedList: [] });
+      showUserDesigPopup: false, userDesigSaving: false, userDesigSaveUnknown: false,
+      userDesigHrList: [], userDesigSelectedList: [], userDesigObjectIds: [] });
     deviceMetadataReport.cancel(this);
     orgSession.invalidateRequests(this);
   },
 
   onUnload() {
     this.onHide();
-    this._publicationRows = null;
+    this._meritDraft = null;
+    clearPublicationRows(this);
   },
 
   refreshCurrentUser(options) {
@@ -621,50 +702,57 @@ Page({
     };
     if (settings.resetPageState) {
       Object.assign(patch, {
-        targetList: [],
         targetGroups: [],
         selectedTargetId: '',
         targetsEmptyText: copy.text.loadingDots,
         targetsLoading: false,
         scoringStats: { total: 0, scored: 0, pending: 0 },
         hrProfile: emptyHrProfileState(),
-        auditCanVerify: false
+        auditCanVerify: false,
+        auditVerificationResolved: false,
+        auditMyCount: 0,
+        auditPendingCount: 0,
+        auditApprovalHistoryCount: 0
       });
     }
-    this.setData(patch);
-
-    if (currentUser && activeRole === 'user') {
-      // 用户信息现在以 checkLogin 云端合并结果为准，
-      // 不再用本地缓存直接加载被评分人，避免旧缓存缺字段导致误报。
-    }
-
-    // Ensure audit tab is added immediately — don't wait for checkPublication
     if (currentUser && !isAdminRole) {
-      this.rebuildUserTabs();
-    }
+      this.rebuildUserTabs(false, patch);
+      this.refreshAuditEntry();
+    } else this.setData(patch);
   },
 
-  switchUserTab(e) {
+  async confirmObjectiveDeparture() {
+    if (this.data.objectiveBusy || this.data.objectivePickerVisible) return false;
+    const panel = this.selectComponent('#objective-panel');
+    if (!panel) return true;
+    const allowed = await panel.confirmDeparture();
+    return allowed && this.data.activeTab === 'objective' && this.selectComponent('#objective-panel') === panel;
+  },
+
+  async switchUserTab(e) {
     const tab = String(e.currentTarget.dataset.tab || '');
     if (this.data.objectiveBusy || this.data.userDesigSaving || !this.data.userTabs.some(item => item.key === tab) || tab === this.data.activeTab) {
       return;
     }
+    if (this.data.activeTab === 'objective' && (!await this.confirmObjectiveDeparture()
+      || !this.data.userTabs.some(item => item.key === tab))) return;
+    // 授权或目录的迟到结果不能覆盖用户刚刚选定的页签。
+    this._preferredOrgTab = '';
+    this._openManagementArea = false;
     this._restoreManagementTab = false;
 
-    this.setData({
-      activeTab: tab
-    });
+    if (this._objectiveRemoved && this.data.activeTab === 'objective') {
+      this._objectiveRemoved = false;
+      this.rebuildUserTabs(false, { objectiveAvailable: false, activeTab: tab });
+    } else this.setData({ activeTab: tab });
 
-    if (tab === 'profile' && this.data.activeRole === 'user' && !this.data.hrProfile.loaded) {
+    if (tab === 'profile' && this.data.activeRole === 'user' && !this.data.hrProfile.loaded && !this.data.hrProfile.loading) {
       this.loadUserHrProfile();
     }
-    if (tab === 'profile' && this.data.activeRole === 'user' && !this.data.accountSecurity.loaded) {
+    if (tab === 'profile' && this.data.activeRole === 'user' && !this.data.accountSecurity.loaded && !this.data.accountSecurity.loading) {
       this.loadAccountSecurity();
     }
-    if (tab === 'audit') {
-      this.loadAuditBadgeCounts();
-      this.loadAuditVerificationAccess();
-    }
+    if (tab === 'audit') this.refreshAuditEntry();
     if (tab === 'results' || tab === 'meritList') {
       if (this.data.publicationActivity) {
         if (!this._publicationLoaded && !this.data.publicationAccessLoading) this.checkPublication();
@@ -681,30 +769,71 @@ Page({
       audit: ['auditTemplates', 'auditStamps', 'auditSubmissions', 'auditVerification']
     };
     let allowed = false;
+    let access;
     try {
-      const access = await readCurrentAuthorizationAccess();
+      access = await readCurrentAuthorizationAccess();
       const profile = authContext.getRuntimeProfile(orgSession.getSnapshot().role);
       allowed = Boolean(access && (access.role === 'user' || profile && profile.identityModel === 'unified')
         && (groups[this._subApp] || []).some(tab => managementTabAllowed(access, tab)));
     } catch (error) {
-      if (!['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) return;
+      if (!this._isPageVisible || generation !== this._managementGeneration) return;
+      if (!['authorization_forbidden', 'forbidden'].includes(error.code || error.status) && error.statusCode !== 403) {
+        this.setData({ managementAccessError: authorizationCopy.managementUnavailable });
+        return;
+      }
     }
     if (!this._isPageVisible || generation !== this._managementGeneration) return;
-    const patch = { canManageSubApp: allowed };
+    const patch = { canManageSubApp: allowed, managementResolved: true, managementAccessError: '' };
+    if (this._subApp === 'hr') patch.directoryAvailable = hasCapability(access, 'contacts.entries.read');
+    if (this._subApp === 'audit') {
+      const member = access && access.role === 'user';
+      patch.auditHistoryAvailable = Boolean(member && hasCapability(access, 'audit.submissions.read'));
+      patch.auditSubmissionsAvailable = patch.auditHistoryAvailable || Boolean(member && hasCapability(access, 'audit.submissions.create'));
+      patch.auditPendingAvailable = Boolean(member && hasCapability(access, 'audit.submissions.approve'));
+    }
     if (allowed && (this._restoreManagementTab || this._openManagementArea)) patch.activeTab = 'management';
     this._openManagementArea = false;
     this._restoreManagementTab = false;
-    if (!allowed && this.data.activeTab === 'management') patch.activeTab = (this._subAppAllowedTabs || ['scoring'])[0];
-    this.setData(patch);
-    this.rebuildUserTabs();
+    this.rebuildUserTabs(false, patch);
+    if (['management', 'directory'].includes(this._preferredOrgTab)) this._preferredOrgTab = '';
   },
 
   onManagementBusyChange(event) {
-    this.setData({ managementLoadingText: event.detail.text || '' });
+    const managementLoadingText = event.detail.text || '';
+    if (managementLoadingText !== this.data.managementLoadingText) this.setData({ managementLoadingText });
   },
 
   onManagementDialogChange(event) {
-    this.setData({ managementDialogVisible: Boolean(event.detail.visible), managementKeyboardHeight: Number(event.detail.keyboardHeight) || 0 });
+    const managementDialogVisible = Boolean(event.detail.visible);
+    const managementKeyboardHeight = Number(event.detail.keyboardHeight) || 0;
+    if (managementDialogVisible === this.data.managementDialogVisible && managementKeyboardHeight === this.data.managementKeyboardHeight) return;
+    this.setData({ managementDialogVisible, managementKeyboardHeight });
+  },
+
+  onObjectiveEntryError(event) {
+    const { index, session } = event.detail;
+    const panel = this.selectComponent('#objective-panel');
+    if (!panel || this.data.activeTab !== 'objective') return;
+    const current = () => this.data.activeTab === 'objective' && this.selectComponent('#objective-panel') === panel
+      && panel.data.manual && panel.data.manual.entrySession === session && panel.data.manual.invalidIndex === index;
+    const query = this.createSelectorQuery();
+    query.select('#objective-scroll').boundingClientRect();
+    query.select('#objective-scroll').scrollOffset();
+    query.select('#objective-panel >>> #objective-answer-' + index).boundingClientRect();
+    query.exec(result => {
+      if (!current() || !result) return;
+      const [body, offset, row] = result;
+      if (!body || !offset || !row || (row.top >= body.top && row.bottom <= body.bottom)) return;
+      const top = Math.max(0, Math.round(offset.scrollTop + row.top - body.top - 8));
+      this.setData({ objectiveScrollTop: top === this.data.objectiveScrollTop ? top + 0.1 : top });
+    });
+  },
+
+  onObjectiveScrollTop() {
+    if (this.data.activeTab !== 'objective' || this.data.objectiveScrollAnchor) return;
+    this.setData({ objectiveScrollTop: 0, objectiveScrollAnchor: 'objective-top' }, () => {
+      this.setData({ objectiveScrollAnchor: '' });
+    });
   },
 
   onReachBottom() {
@@ -730,9 +859,10 @@ Page({
       const activity = result.list.find(row => row.id === selected)
         || (selected ? null : result.list.find(row => row.isCurrent) || result.list[0]) || null;
       const changed = (this.data.currentActivity || {}).id !== (activity || {}).id;
-      if (changed) { orgSession.beginRequest(this, 'rateTargets'); this._publicationLoaded = false; this._publicationRows = null; this._meritEditor = null; }
+      if (this._meritDraft && this._meritDraft.activityId !== (activity || {}).id) this._meritDraft = null;
+      if (changed) { orgSession.beginRequest(this, 'rateTargets'); this._publicationLoaded = false; clearPublicationRows(this); this._meritEditor = null; }
       this.setData({
-        ...(changed ? emptyPublicationState() : {}),
+        ...(changed ? { ...emptyPublicationState(), scoringEmpty: false } : {}),
         scoringActivities: result.list, currentActivity: activity, publicationActivity: activity,
         currentActivityText: activity ? activity.name : copy.text.noActivity,
         activityPaused: Boolean(activity && activity.isPaused),
@@ -744,20 +874,86 @@ Page({
         if (changed || !this._publicationLoaded || this._refreshPublicationOnShow
           || ['results', 'meritList'].includes(this.data.activeTab)) this.checkPublication();
       } else {
-        this.setData({ targetList: [], targetGroups: [], targetsLoading: false, targetsEmptyText: scoringExtension.noVisibleActivities, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
-        this.rebuildUserTabs(true);
+        this.rebuildUserTabs(true, { scoringEmpty: !selected, targetGroups: [], targetsLoading: false,
+          targetsEmptyText: scoringExtension.noVisibleActivities, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
       }
     } catch (error) {
       if (!orgSession.isRequestCurrent(this, request)) return;
       orgSession.beginRequest(this, 'rateTargets');
-      this.setData({ currentActivity: null, publicationActivity: null, targetList: [], targetGroups: [], scoringActivities: [], scoringActivitiesError: scoringExtension.activityLoadFailed, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
+      clearPublicationRows(this);
+      this.rebuildUserTabs(true, { currentActivity: null, publicationActivity: null, targetGroups: [], scoringEmpty: false,
+        targetsLoading: false, scoringActivities: [], scoringActivitiesError: scoringExtension.activityLoadFailed,
+        scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ scoringActivitiesLoading: false });
     }
   },
 
+  // 刚读过的个人目录只交给本页首次挂载的录入面板一次，不经 setData 传输整套题目。
+  takeObjectiveDirectory() {
+    const initial = this._initialObjectiveDirectory;
+    this._initialObjectiveDirectory = null;
+    if (!initial || this.data.activeTab !== 'objective' || initial.expires < Date.now()
+      || !orgSession.isRequestCurrent(this, initial.request)) return null;
+    return initial.directory;
+  },
+
+  async loadObjectiveAccess() {
+    this._initialObjectiveDirectory = null;
+    const request = orgSession.beginRequest(this, 'objectiveAccess');
+    const expires = Date.now() + 5000;
+    try {
+      const result = await callFunction({ name: 'listObjectiveScoreItems', data: {} });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      const directory = readPersonalDirectory(result);
+      const available = directory.items.length > 0;
+      if (available && this.data.activeTab !== 'objective') this._initialObjectiveDirectory = { directory, request, expires };
+      this.updateObjectiveAccess(available);
+    } catch (error) {
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (error.statusCode === 403 || (error.data || {}).status === 'forbidden') this.updateObjectiveAccess(false);
+      else this.setData({ objectiveAccessError: objectiveCopy.loadFailed });
+    }
+  },
+
+  updateObjectiveAccess(available) {
+    // 从文件选择器等页面回来时，不能让后台目录刷新销毁正在录入的草稿。
+    if (!available && this.data.activeTab === 'objective' && (this._objectiveEditing || this.data.objectiveBusy)) {
+      this._objectiveRemoved = true;
+      return;
+    }
+    this._objectiveRemoved = false;
+    this.rebuildUserTabs(false, { objectiveAvailable: available, objectiveAccessError: '' });
+    if (this._preferredOrgTab === 'objective') this._preferredOrgTab = '';
+  },
+
+  onObjectiveDirectoryChange(event) {
+    if (this.data.activeTab !== 'objective') return;
+    this._initialObjectiveDirectory = null;
+    orgSession.beginRequest(this, 'objectiveAccess');
+    this.updateObjectiveAccess(event.detail.available);
+  },
+
+  onScoringRulesChanged() {
+    if (!this._isPageVisible || this._subApp !== 'scoring') return;
+    this.loadObjectiveAccess();
+    if (this.data.activeRole === 'user') this.loadScoringActivities();
+  },
+
+  retryWorkspaceAccess() {
+    if (this.data.managementAccessError) this.loadManagementAccess();
+    if (this.data.objectiveAccessError) this.loadObjectiveAccess();
+    if (!this.data.publicationAccessLoading && ((this.data.publicationResultsFailed && !this.data.hasViewPerm)
+      || (this.data.publicationMeritFailed && !this.data.hasMeritPerm))) this.retryPublication();
+  },
+
   onObjectiveStateChange(event) {
-    this.setData({ objectiveBusy: Boolean(event.detail.busy), objectivePickerVisible: Boolean(event.detail.visible) });
+    this._objectiveEditing = Boolean(event.detail.editing);
+    if (this.data.objectiveBusy !== Boolean(event.detail.busy) ||
+        this.data.objectivePickerVisible !== Boolean(event.detail.visible)) {
+      this.setData({ objectiveBusy: Boolean(event.detail.busy), objectivePickerVisible: Boolean(event.detail.visible) });
+    }
+    if (this._objectiveRemoved && !this._objectiveEditing && !this.data.objectiveBusy) this.updateObjectiveAccess(false);
   },
 
   onScoringActivityChange(event) {
@@ -810,7 +1006,7 @@ Page({
   loadOrganizationName() {
     const storedName = orgSession.getSnapshot().orgName || '';
     if (storedName) {
-      this.setData({ organizationName: storedName });
+      if (this.data.organizationName !== storedName) this.setData({ organizationName: storedName });
       return;
     }
     callFunction({
@@ -835,9 +1031,10 @@ Page({
   processRateTargetsResult(result, options) {
     const settings = options || {};
     if (result.status !== 'success') {
-      if (settings.preserveExisting && this.data.targetList.length) return;
-      this.setData({
-        targetList: [],
+      const unavailable = ['missing_rule', 'invalid_scorer', 'invalid_role', 'forbidden', 'no_permission'].includes(result.status);
+      if (!unavailable && settings.preserveExisting && this.data.targetGroups.length) return;
+      this.rebuildUserTabs(false, {
+        scoringEmpty: unavailable,
         targetGroups: [],
         targetsEmptyText: result.message || copy.text.noTargets,
         scoringStats: { total: 0, scored: 0, pending: 0 }
@@ -849,13 +1046,15 @@ Page({
       ? this.updateStoredProfile('user', result.scorer)
       : this.data.user;
 
-    const targets = (result.targets || []).map(decorateScoringTarget);
-    const groupMap = {};
+    const targets = result.targets || [];
+    const groupMap = Object.create(null);
     let scoredCount = 0;
     for (let i = 0; i < targets.length; i++) {
-      const identity = targets[i].targetKind === 'object' ? targets[i].groupName || '' : targets[i].identity || copy.text.unclassified;
+      const row = decorateScoringTarget(targets[i]);
+      const identity = row.targetKind === 'object' ? row.groupName || ''
+        : (row._roleTags.find(tag => tag.kind === 'identity') || {}).text || copy.text.unclassified;
       if (!groupMap[identity]) { groupMap[identity] = []; }
-      groupMap[identity].push(targets[i]);
+      groupMap[identity].push(row);
       if (targets[i].scoreStatus === 'scored') scoredCount++;
     }
     const groupKeys = Object.keys(groupMap);
@@ -863,12 +1062,12 @@ Page({
       return { identity: identity, targets: groupMap[identity] };
     });
 
-    this.setData({
+    this.rebuildUserTabs(false, {
+      scoringEmpty: !targets.length && !this.data.activityPaused && !this.data.activityEnded,
       user: currentUser,
       heroName: currentUser ? currentUser.name : this.data.heroName,
       heroIdentity: getDisplayIdentity(currentUser, 'user'),
-      targetList: targets,
-      targetGroups: targetGroups,
+      targetGroups,
       targetsEmptyText: targets.length ? '' : copy.text.noVisibleTargets,
       scoringStats: {
         total: targets.length,
@@ -881,15 +1080,14 @@ Page({
   fetchRateTargets(role, options) {
     const settings = options || {};
     const request = orgSession.beginRequest(this, 'rateTargets');
-    const preserveVisibleTargets = settings.preserveExisting && this.data.targetList.length > 0;
+    const preserveVisibleTargets = settings.preserveExisting && this.data.targetGroups.length > 0;
     const loadingPatch = {
       targetsLoading: !preserveVisibleTargets,
       selectedTargetId: '',
-      targetsEmptyText: this.data.targetList.length ? this.data.targetsEmptyText : copy.text.loadingTargets
+      targetsEmptyText: this.data.targetGroups.length ? this.data.targetsEmptyText : copy.text.loadingTargets
     };
     if (!preserveVisibleTargets) {
       Object.assign(loadingPatch, {
-        targetList: [],
         targetGroups: [],
         scoringStats: { total: 0, scored: 0, pending: 0 }
       });
@@ -905,11 +1103,11 @@ Page({
       },
       fail: (error) => {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        if (error.statusCode === 403 || !settings.preserveExisting || !this.data.targetList.length) {
-          this.setData({
-            targetList: [],
+        if (error.statusCode === 403 || !settings.preserveExisting || !this.data.targetGroups.length) {
+          this.rebuildUserTabs(false, {
+            scoringEmpty: error.statusCode === 403,
             targetGroups: [],
-            targetsEmptyText: copy.text.refreshTargetsLater,
+            targetsEmptyText: error.statusCode === 403 ? copy.text.noPermission : copy.text.refreshTargetsLater,
             scoringStats: { total: 0, scored: 0, pending: 0 }
           });
         }
@@ -1339,7 +1537,8 @@ Page({
     });
   },
 
-  goPortal() {
+  async goPortal() {
+    if (this.data.activeTab === 'objective' && !await this.confirmObjectiveDeparture()) return;
     wx.redirectTo({
       url: '/subpackages/main/pages/portal/portal'
     });
@@ -1371,10 +1570,11 @@ Page({
     try {
       const res = await callFunction({ name: 'getAuditVerificationAccess', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      this.setData({ auditCanVerify: res.status === 'success' && res.canVerify === true });
+      const auditCanVerify = res.status === 'success' && res.canVerify === true;
+      this.rebuildUserTabs(false, { auditCanVerify, auditVerificationResolved: true });
     } catch (_) {
       if (orgSession.isRequestCurrent(this, request)) {
-        this.setData({ auditCanVerify: false });
+        this.rebuildUserTabs(false, { auditCanVerify: false, auditVerificationResolved: true });
       }
     }
   },
@@ -1385,14 +1585,15 @@ Page({
       const res = await callFunction({ name: 'getUnreadCounts', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res.status === 'success') {
-        this.setData({
+        const counts = {
           auditMyCount: res.mySubmissionsUnread || 0,
           auditPendingCount: res.pendingCount || 0,
           auditApprovalHistoryCount: res.myApprovalHistoryUnread || 0
-        });
-      } else {
+        };
+        if (Object.keys(counts).some(key => counts[key] !== this.data[key])) this.setData(counts);
       }
     } catch (e) {
+      // 后台角标刷新失败，保留同一岗位最近一次成功的计数。
     }
   },
 
@@ -1402,16 +1603,18 @@ Page({
     const activityId = this.data.publicationActivity ? this.data.publicationActivity.id : '';
     const request = orgSession.beginRequest(this, 'publication');
     if (!activityId) {
-      this._publicationRows = null;
-      this.setData(emptyPublicationState());
-      this.rebuildUserTabs(true);
+      clearPublicationRows(this);
+      this.rebuildUserTabs(true, emptyPublicationState());
       return;
     }
-    const loadResults = !retryFailed || this.data.publicationResultsFailed;
+    const changed = Boolean(this._publicationRows && this._publicationRows.activityId !== activityId);
+    if (changed) clearPublicationRows(this);
+    const loadResults = changed || !retryFailed || this.data.publicationResultsFailed;
     const loadMerit = !retryFailed || this.data.publicationMeritFailed;
-    this.setData({ publicationAccessLoading: true, publicationResultsPending: loadResults, publicationMeritPending: loadMerit,
+    const sameActivity = this._publicationRows && this.data.hasViewPerm && !this.data.publicationResultsFailed;
+    this.rebuildUserTabs(false, { ...(changed ? emptyResultState() : {}),
+      publicationAccessLoading: true, publicationResultsPending: loadResults, publicationMeritPending: loadMerit,
       publicationResultsFailed: false, publicationMeritFailed: false });
-    this.rebuildUserTabs();
     const current = () => this._isPageVisible && orgSession.isRequestCurrent(this, request)
       && activityId === ((this.data.publicationActivity || {}).id || '');
     // 直接复用请求 Promise，取消或失效的请求也能结束对应的加载状态。
@@ -1428,8 +1631,12 @@ Page({
       let res = await readPublication('getPublicResults', { batch: true });
       if (!current()) return;
       if (res.status === 'success') {
-        this._publicationGroupPages = {};
-        this.showResultBatch(res, true);
+        const data = this.data;
+        const retain = sameActivity && data.publicationTargetKind === (res.targetKind || 'person');
+        if (!retain) this._publicationGroupPages = {};
+        const filtered = retain && Boolean(data.resultFilterIdentity || data.resultFilterDepartment || data.resultFilterWorkGroup
+          || data.resultFilterObjectGroup || data.resultFilterGrade || data.resultSearchText);
+        this.showResultBatch(res, true, filtered);
         while (res.page && res.page.next) {
           const next = await readPublication('getPublicResults', { batch: true, cursor: res.page.next });
           if (!current()) return;
@@ -1440,19 +1647,12 @@ Page({
           const restarted = next.page && !next.page.offset;
           if (restarted) this._publicationGroupPages = {};
           res = publicationView.appendResultBatch(res, next);
-          this.showResultBatch(res, restarted);
+          this.showResultBatch(res, restarted, filtered);
         }
       }
-      if (res.status === 'no_permission' || res.status === 'not_published') {
-        this._publicationRows = null;
-        this.setData({
-          publicationMemberCount: 0,
-          filteredResults: [],
-          filteredGroups: [],
-          hasPublication: res.status === 'no_permission',
-          hasViewPerm: false,
-          statsData: { count: 0, maxScore: '--', avgScore: '--' }
-        });
+      if (['no_permission', 'not_published', 'forbidden', 'not_bound', 'activity_not_found', 'auth_failed'].includes(res.status)) {
+        clearPublicationRows(this);
+        this.setData({ ...emptyResultState(), hasPublication: res.status === 'no_permission' });
       } else if (res.status !== 'success') {
         this.setData({ publicationResultsFailed: true });
       }
@@ -1460,8 +1660,7 @@ Page({
       if (current()) this.setData({ publicationResultsFailed: true });
     } finally {
       if (current()) {
-        this.setData({ publicationResultsPending: false });
-        this.rebuildUserTabs(true);
+        this.rebuildUserTabs(true, { publicationResultsPending: false });
       }
     }
     };
@@ -1472,8 +1671,10 @@ Page({
       if (!current()) return;
       if (mlRes.status === 'success' && Array.isArray(mlRes.meritList)) {
         this.showMeritList(mlRes);
-      } else if (mlRes.status === 'not_published' || mlRes.status === 'no_permission') {
+        this.restoreMeritDraft();
+      } else if (['not_published', 'no_permission', 'forbidden'].includes(mlRes.status)) {
         this.showMeritList({});
+        this.restoreMeritDraft();
       } else {
         this.setData({ publicationMeritFailed: true });
       }
@@ -1481,8 +1682,7 @@ Page({
       if (current()) this.setData({ publicationMeritFailed: true });
     } finally {
       if (current()) {
-        this.setData({ publicationMeritPending: false });
-        this.rebuildUserTabs(true);
+        this.rebuildUserTabs(true, { publicationMeritPending: false });
       }
     }
     };
@@ -1491,16 +1691,17 @@ Page({
     if (current()) {
       this._publicationLoaded = true;
       this.setData({ publicationAccessLoading: false });
-      this.rebuildUserTabs(true);
     }
   },
 
-  showResultBatch(res, reset) {
+  showResultBatch(res, reset, filtered = false) {
         const objectMode = res.targetKind === 'object';
-        const displayMode = res.displayMode || 'score';
-        const isGrade = displayMode === 'grade';
-        // Support both legacy flat results and new per-clause groups
+        // 分组公示在各组返回展示方式，旧平铺结果才从顶层读取。
         const groups = res.groups || [];
+        const displayMode = groups.length
+          ? (groups.every(group => group.displayMode === 'grade') ? 'grade' : 'score')
+          : res.displayMode || 'score';
+        const isGrade = displayMode === 'grade';
         const flatResults = res.results || [];
 
         // 分页接口按组内名次输出；续页只转换新到的条目。旧接口仍在本地排序。
@@ -1515,7 +1716,7 @@ Page({
             sortScore: typeof m.sortScore === 'number' ? m.sortScore : (parseFloat(m.finalScore) || 0)
           })));
           if (!res.page && group.displayMode !== 'grade') members.sort((a, b) => (b.sortScore || 0) - (a.sortScore || 0));
-          return { ...group, members, objectCountText: scoringExtension.objectCountValue.replace('{count}', group.memberCount == null ? members.length : group.memberCount), groupLabel: publicationView.groupTitle(group, copy.text, scoringExtension),
+          return { ...group, members, objectCountText: copy.text.publicationObjectCountValue.replace('{count}', group.memberCount == null ? members.length : group.memberCount), groupLabel: publicationView.groupTitle(group, copy.text, scoringExtension),
             identityLabel: publicationView.groupIdentity(group) };
         });
 
@@ -1544,7 +1745,7 @@ Page({
           if (g) gradeCountMap.set(g, (gradeCountMap.get(g) || 0) + 1);
         });
         const gradeDistribution = Array.from(gradeCountMap.entries())
-          .map(([grade, count]) => ({ grade, count, objectCountText: scoringExtension.objectCountValue.replace('{count}', count) }));
+          .map(([grade, count]) => ({ grade, count, objectCountText: copy.text.publicationObjectCountValue.replace('{count}', count) }));
 
         let fullStats = res.page && res.page.stats;
         if (!res.page) {
@@ -1558,22 +1759,40 @@ Page({
         }
 
         // Extract filter options from all members
-        const idSet = new Set(); const deptSet = new Set(); const wgSet = new Set();
-        members.forEach(r => { if (r.identity) idSet.add(r.identity); if (r.department) deptSet.add(r.department); if (r.workGroup) wgSet.add(r.workGroup); });
+        const idSet = new Set(); const deptSet = new Set();
+        members.forEach(r => { if (r.identity) idSet.add(r.identity); if (r.department) deptSet.add(r.department); });
         const resultIdentities = Array.from(idSet).sort();
         const resultDepartments = Array.from(deptSet).sort();
-        const resultWorkGroups = Array.from(wgSet).sort();
-
-        this._publicationRows = { flat: sorted, groups: enrichedGroups };
-        this.setData({ publicationTargetKind: objectMode ? 'object' : 'person',
-          publicationCountText: scoringExtension.objectCount.replace('{count}', res.page ? res.page.total : members.length),
-          resultObjectGroups: [...new Set(members.map(row => row.groupName).filter(Boolean))].sort(),
-          publicationMemberCount: res.page ? res.page.total : members.length, filteredResults: sorted,
-          filteredGroups: enrichedGroups.map(group => publicationView.resultPage(group, this._publicationGroupPages[group.clauseId])),
-          hasPublication: true, hasViewPerm: true, statsData: fullStats, filteredStatsData: fullStats,
-          displayMode, gradeDistribution,
-          resultIdentities, resultDepartments, resultWorkGroups,
-          ...(reset ? { resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultFilterObjectGroup: '', resultFilterGrade: '', resultSearchText: '' } : {}) });
+        const workGroups = workGroupScope.namedGroups(members);
+        this._publicationRows = { activityId: (this.data.publicationActivity || {}).id, flat: sorted, groups: enrichedGroups, workGroups };
+        const kind = objectMode ? 'object' : 'person';
+        const retain = filtered && kind === this.data.publicationTargetKind;
+        // 选项可能只出现在最后一批。此时保留原选择，避免中途离页丢失筛选或展示未筛选的首批。
+        if (retain && res.page && res.page.next) {
+          if (reset) this.setData({ hasPublication: false, filteredResults: [], filteredGroups: [] });
+          return;
+        }
+        const resultObjectGroups = [...new Set(members.map(row => row.groupName).filter(Boolean))].sort();
+        const data = this.data;
+        const department = retain && resultDepartments.includes(data.resultFilterDepartment) ? data.resultFilterDepartment : '';
+        const selected = { label: data.resultFilterWorkGroup, departmentName: data.resultWorkGroupDepartment };
+        const filter = workGroupScope.scopedFilter(workGroups, department, retain ? selected : null, '');
+        const patch = {
+          publicationTargetKind: kind,
+          publicationCountText: copy.text.publicationObjectCount.replace('{count}', res.page ? res.page.total : members.length),
+          resultObjectGroups, publicationMemberCount: res.page ? res.page.total : members.length,
+          hasPublication: true, hasViewPerm: true, statsData: fullStats, displayMode, gradeDistribution,
+          resultIdentities, resultDepartments, resultWorkGroups: filter.options.slice(1),
+          resultFilterDepartment: department,
+          resultFilterWorkGroup: filter.selected.label, resultWorkGroupDepartment: filter.selected.departmentName,
+          resultFilterIdentity: retain && resultIdentities.includes(data.resultFilterIdentity) ? data.resultFilterIdentity : '',
+          resultFilterObjectGroup: retain && resultObjectGroups.includes(data.resultFilterObjectGroup) ? data.resultFilterObjectGroup : '',
+          resultFilterGrade: retain && isGrade && gradeDistribution.some(row => row.grade === data.resultFilterGrade) ? data.resultFilterGrade : '',
+          resultSearchText: retain ? data.resultSearchText : ''
+        };
+        if (retain) return this.applyResultFilters(false, { ...patch, publicationResultsPending: false });
+        this.setData({ ...patch, filteredResults: sorted, filteredStatsData: fullStats,
+          filteredGroups: visibleResultPages(this, enrichedGroups) });
   },
 
   showMeritList(response) {
@@ -1611,32 +1830,40 @@ Page({
       const response = await callFunction({ name: 'getPublicMeritList', data: { activityId } });
       if (!current()) return;
       if (response.status === 'success' && Array.isArray(response.meritList)) {
+        const draft = unknown && unknown === this._meritEditor && this.meritDraftSelection();
+        const kind = this.data.meritTargetKind;
         this.showMeritList(response);
-        if (unknown && unknown === this._meritEditor) {
-          const group = this.data.meritRuleGroups.find(item => item.key === unknown.group.key);
-          if (!group || !response.canDesignate || response.publicationId !== unknown.publicationId) {
+        if (draft) {
+          const group = this.meritGroupForClauses(unknown.clauseIds);
+          if (!group || !this.data.canEditMerit || kind !== this.data.meritTargetKind || response.publicationId !== unknown.publicationId) {
             this.closeUserDesignation();
-          } else if (publicationView.awardSavedMatches(group, unknown.unknownSelection)) {
+            showActionIssue(this.data.canEditMerit ? 'changed' : 'forbidden');
+          } else if (publicationView.awardSavedMatches(group, unknown.submitted)
+            && publicationView.awardSavedMatches(group, draft)) {
             this.closeUserDesignation();
             appToast.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
           } else {
-            unknown.group = group;
-            unknown.clauseIds = group.clauses.map(clause => clause.id);
-            this.setData({ userDesigSaveUnknown: false, userDesigError: this.meritCopy().savedListDiffers, userDesigQuota: group.quota });
+            this.showUserDesignation(group, draft, this.meritCopy().savedListDiffers);
           }
         }
       } else if (['no_permission', 'not_published', 'forbidden'].includes(response.status)) {
         this.showMeritList({});
-        if (unknown) this.closeUserDesignation();
+        if (unknown && unknown === this._meritEditor) {
+          this.closeUserDesignation();
+          showActionIssue('forbidden');
+        }
         this.rebuildUserTabs(true);
       } else if (!unknown) {
         this.setData({ savedMeritRefreshFailed: true });
       }
     } catch (error) {
       if (current()) {
-        if (['forbidden', 'no_permission'].includes(error.status)) {
+        if (error.statusCode === 403 || ['forbidden', 'no_permission'].includes(error.status)) {
           this.showMeritList({});
-          if (unknown) this.closeUserDesignation();
+          if (unknown && unknown === this._meritEditor) {
+            this.closeUserDesignation();
+            showActionIssue('forbidden');
+          }
           this.rebuildUserTabs(true);
         } else if (!unknown) {
           this.setData({ savedMeritRefreshFailed: true });
@@ -1654,21 +1881,24 @@ Page({
     else this.loadScoringActivities();
   },
 
-  applyResultFilters(resetPage = true) {
+  applyResultFilters(resetPage = true, patch = {}) {
+    if (resetPage && (this.data.publicationResultsPending || this.data.publicationResultsFailed)) return;
     if (resetPage) this._publicationGroupPages = {};
     const { flat: base, groups: baseGroups } = this._publicationRows || { flat: [], groups: [] };
-    const idFilter = this.data.resultFilterIdentity || '';
-    const deptFilter = this.data.resultFilterDepartment || '';
-    const wgFilter = this.data.resultFilterWorkGroup || '';
-    const gradeFilter = this.data.resultFilterGrade || '';
-    const objectGroupFilter = this.data.resultFilterObjectGroup || '';
-    const searchText = (this.data.resultSearchText || '').trim().toLowerCase();
+    const filters = { ...this.data, ...patch };
+    const idFilter = filters.resultFilterIdentity || '';
+    const deptFilter = filters.resultFilterDepartment || '';
+    const wgFilter = filters.resultFilterWorkGroup || '';
+    const wgDepartment = filters.resultWorkGroupDepartment || '';
+    const gradeFilter = filters.resultFilterGrade || '';
+    const objectGroupFilter = filters.resultFilterObjectGroup || '';
+    const searchText = (filters.resultSearchText || '').trim().toLowerCase();
 
     const memberMatches = function(r) {
       if (objectGroupFilter && r.groupName !== objectGroupFilter) return false;
       if (idFilter && r.identity !== idFilter) return false;
       if (deptFilter && r.department !== deptFilter) return false;
-      if (wgFilter && r.workGroup !== wgFilter) return false;
+      if (wgFilter && (r.workGroup !== wgFilter || (r.department || '') !== wgDepartment)) return false;
       if (gradeFilter && (r.grade || copy.text.unrated) !== gradeFilter) return false;
       if (searchText) {
         const s = searchText;
@@ -1689,7 +1919,7 @@ Page({
     const filtering = idFilter || deptFilter || wgFilter || objectGroupFilter || gradeFilter || searchText;
     const filteredGroups = filtering ? baseGroups.map(group => {
       const members = group.members.filter(memberMatches);
-      return { ...group, members, memberCount: members.length, objectCountText: scoringExtension.objectCountValue.replace('{count}', members.length) };
+      return { ...group, members, memberCount: members.length, objectCountText: copy.text.publicationObjectCountValue.replace('{count}', members.length) };
     }).filter(group => group.memberCount) : baseGroups;
 
     // Stats from all filtered members
@@ -1697,16 +1927,11 @@ Page({
     filteredGroups.forEach(g => { g.members.forEach(m => { allFiltered.push(m); }); });
     if (!allFiltered.length) filtered.forEach(item => allFiltered.push(item));
 
-    const hasAnyGrade = allFiltered.some(r => r.grade);
+    // 等第分布来自整份公示，切换等第后保留其他可选项。未评级的成员也不能作为零分统计。
+    const hasAnyGrade = filters.displayMode === 'grade' || filteredGroups.some(group => group.displayMode === 'grade')
+      || allFiltered.some(r => r.grade);
     let filteredStatsData;
-    let gradeDistribution;
     if (hasAnyGrade) {
-      const gradeCountMap = new Map();
-      allFiltered.forEach(r => {
-        const grade = r.grade || copy.text.unrated;
-        gradeCountMap.set(grade, (gradeCountMap.get(grade) || 0) + 1);
-      });
-      gradeDistribution = Array.from(gradeCountMap.entries()).map(([grade, count]) => ({ grade, count, objectCountText: scoringExtension.objectCountValue.replace('{count}', count) }));
       filteredStatsData = { count: allFiltered.length, maxScore: '--', avgScore: '--' };
     } else {
       const scores = allFiltered.map(r => parseFloat(r.finalScore) || 0).filter(s => !isNaN(s));
@@ -1717,10 +1942,10 @@ Page({
       };
     }
     this.setData({
+      ...patch,
       filteredResults: filtered,
-      filteredGroups: filteredGroups.map(group => publicationView.resultPage(group, this._publicationGroupPages && this._publicationGroupPages[group.clauseId])),
-      filteredStatsData: this.data.publicationResultsPending || this.data.publicationResultsFailed ? this.data.statsData : filteredStatsData,
-      gradeDistribution: gradeDistribution || this.data.gradeDistribution || []
+      filteredGroups: visibleResultPages(this, filteredGroups),
+      filteredStatsData: filters.publicationResultsPending || filters.publicationResultsFailed ? this.data.statsData : filteredStatsData
     });
   },
   changeResultGroupPage(e) {
@@ -1737,68 +1962,117 @@ Page({
   },
 
   onResultFilterClear() {
-    this.setData({ resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultFilterObjectGroup: '', resultFilterGrade: '', resultSearchText: '' });
-    this.applyResultFilters();
+    this.applyResultFilters(true, { resultFilterIdentity: '', resultFilterDepartment: '', resultFilterWorkGroup: '', resultWorkGroupDepartment: '',
+      resultWorkGroups: (this._publicationRows || {}).workGroups || [], resultFilterObjectGroup: '', resultFilterGrade: '', resultSearchText: '' });
   },
 
   onResultFilterIdentity(e) {
     const val = e.currentTarget.dataset.value || '';
-    this.setData({ resultFilterIdentity: val === this.data.resultFilterIdentity ? '' : val });
-    this.applyResultFilters();
+    this.applyResultFilters(true, { resultFilterIdentity: val === this.data.resultFilterIdentity ? '' : val });
   },
 
   onResultFilterDepartment(e) {
     const val = e.currentTarget.dataset.value || '';
-    this.setData({ resultFilterDepartment: val === this.data.resultFilterDepartment ? '' : val });
-    this.applyResultFilters();
+    const department = val === this.data.resultFilterDepartment ? '' : val;
+    const selected = { label: this.data.resultFilterWorkGroup, departmentName: this.data.resultWorkGroupDepartment };
+    const filter = workGroupScope.scopedFilter((this._publicationRows || {}).workGroups || [], department, selected, '');
+    this.applyResultFilters(true, { resultFilterDepartment: department, resultWorkGroups: filter.options.slice(1),
+      resultFilterWorkGroup: filter.selected.label, resultWorkGroupDepartment: filter.selected.departmentName });
   },
 
   onResultFilterWorkGroup(e) {
     const val = e.currentTarget.dataset.value || '';
-    this.setData({ resultFilterWorkGroup: val === this.data.resultFilterWorkGroup ? '' : val });
-    this.applyResultFilters();
+    const department = e.currentTarget.dataset.department || '';
+    if (val && !this.data.resultWorkGroups.some(group => group.label === val && group.departmentName === department)) return;
+    const clear = val === this.data.resultFilterWorkGroup && department === this.data.resultWorkGroupDepartment;
+    this.applyResultFilters(true, { resultFilterWorkGroup: clear ? '' : val, resultWorkGroupDepartment: clear ? '' : department });
   },
 
   onResultFilterObjectGroup(e) {
     const value = e.currentTarget.dataset.value || '';
-    this.setData({ resultFilterObjectGroup: value === this.data.resultFilterObjectGroup ? '' : value });
-    this.applyResultFilters();
+    this.applyResultFilters(true, { resultFilterObjectGroup: value === this.data.resultFilterObjectGroup ? '' : value });
   },
 
   meritCopy() { return this.data.meritTargetKind === 'object' ? scoringExtension.objectAwardSelection : awardCopy; },
 
   onResultFilterGrade(e) {
     const val = e.currentTarget.dataset.value || '';
-    this.setData({ resultFilterGrade: val === this.data.resultFilterGrade ? '' : val });
-    this.applyResultFilters();
+    if (this.data.displayMode !== 'grade' || !this.data.gradeDistribution.some(row => row.grade === val)) return;
+    this.applyResultFilters(true, { resultFilterGrade: val === this.data.resultFilterGrade ? '' : val });
   },
 
   onResultSearchInput(e) {
-    this.setData({ resultSearchText: e.detail.value || '' });
-    this.applyResultFilters();
+    this.applyResultFilters(true, { resultSearchText: e.detail.value || '' });
   },
 
   onResultSearchClear() {
-    this.setData({ resultSearchText: '' });
-    this.applyResultFilters();
+    this.applyResultFilters(true, { resultSearchText: '' });
+  },
+
+  meritPickerState(group, draft) {
+    const objectMode = this.data.meritTargetKind === 'object';
+    const picker = publicationView.awardPicker(group, this.data.userDesigCandidates);
+    // 已存名单与可选目录分开处理。离任或停用的项仍留在已选区，须明确移除。
+    const ids = draft || group.members.map(row => objectMode
+      ? row.targetObjectId || row.objectId : row.targetAssignmentId || row.assignmentId).filter(Boolean);
+    const selected = [...new Set(ids)];
+    return {
+      userDesigHrList: picker.options,
+      userDesigSelectedList: objectMode ? [] : selected,
+      userDesigObjectIds: objectMode ? selected : [],
+      userDesigQuota: group.quota,
+      userDesigNotice: publicationView.awardSelectionNotice(group, selected.length, this.meritCopy())
+    };
+  },
+
+  meritGroupForClauses(clauseIds) {
+    return this.data.meritRuleGroups.find(item => item.clauses.length === clauseIds.length
+      && item.clauses.every(clause => clauseIds.includes(clause.id)));
+  },
+
+  meritDraftSelection() {
+    const object = this.data.meritTargetKind === 'object';
+    const picker = this.selectComponent && this.selectComponent(object ? '#merit-object-draft' : '#merit-person-draft');
+    const selected = picker && picker.data && (object ? picker.data.selected : picker.data.draftKeys);
+    return (selected || this._meritEditor.submitted ||
+      (object ? this.data.userDesigObjectIds : this.data.userDesigSelectedList)).slice();
+  },
+
+  // 草稿仅驻留在当前页面。后台恢复必须以新读取的授权、条件和候选目录为准。
+  restoreMeritDraft() {
+    const draft = this._meritDraft;
+    if (!draft) return;
+    this._meritDraft = null;
+    if (this.data.activeTab !== 'meritList' || draft.activityId !== (this.data.publicationActivity || {}).id) return;
+    if (!this.data.canEditMerit) return showActionIssue('forbidden');
+    const group = this.meritGroupForClauses(draft.clauseIds);
+    if (!group || draft.kind !== this.data.meritTargetKind || draft.publicationId !== this.data.userDesigPubId) {
+      return showActionIssue('changed');
+    }
+    if (draft.submitted && publicationView.awardSavedMatches(group, draft.submitted)
+      && publicationView.awardSavedMatches(group, draft.selected)) {
+      appToast.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
+      return;
+    }
+    this.showUserDesignation(group, draft.selected, draft.submitted ? this.meritCopy().savedListDiffers : draft.error);
   },
 
   openUserDesignation(e) {
-    if (this.data.publicationMeritPending || this.data.userDesigSaving) return;
-    if (this.data.savedMeritRefreshFailed) return showActionIssue('unavailable');
+    if (this.data.showUserDesigPopup || this.data.scoringActivitiesLoading || this.data.publicationMeritPending || this.data.userDesigSaving) return;
+    if (this.data.savedMeritRefreshFailed || this.data.publicationMeritFailed) return showActionIssue('unavailable');
     if (!this.data.canEditMerit) return showActionIssue('forbidden');
     const group = this.data.meritRuleGroups.find(item => item.key === e.currentTarget.dataset.groupKey);
-    if (!group || !group.clauses.length) return;
-    const picker = publicationView.awardPicker(group, this.data.userDesigCandidates);
-    this._meritEditor = { group, clauseIds: picker.clauseIds, publicationId: this.data.userDesigPubId };
+    if (!group || !group.clauses.length || !this.data.userDesigPubId) return showActionIssue('changed');
+    this.showUserDesignation(group);
+  },
+
+  showUserDesignation(group, selected, error = '') {
+    const picker = this.meritPickerState(group, selected);
+    this._meritEditor = { group, clauseIds: group.clauses.map(clause => clause.id), publicationId: this.data.userDesigPubId };
     this.setData({
+      ...picker,
       showUserDesigPopup: true,
-      userDesigHrList: picker.options,
-      userDesigSelectedList: picker.selected,
-      userDesigObjectIds: picker.selected.map(row => row.objectId || row.targetObjectId || row.id),
-      userDesigQuota: group.quota,
-      userDesigNotice: publicationView.awardSelectionNotice(group, picker.selected.length, this.meritCopy()),
-      userDesigError: '',
+      userDesigError: error,
       userDesigSaveUnknown: false
     });
   },
@@ -1821,7 +2095,11 @@ Page({
     const editor = this._meritEditor;
     if (!editor || !editor.publicationId || this.data.userDesigSaving || this.data.userDesigSaveUnknown) return;
     const objectMode = this.data.meritTargetKind === 'object';
-    const designationAssignmentIds = [...new Set(objectMode ? e.detail.ids || [] : e.detail.keys || [])];
+    const keys = e.detail && (objectMode ? e.detail.ids : e.detail.keys);
+    if (!Array.isArray(keys) || this.data.userDesigPubId !== editor.publicationId) return showActionIssue('changed');
+    const allowed = new Set(this.data.userDesigHrList.map(row => objectMode ? row.id : row.assignmentId));
+    if (keys.some(id => !id || !allowed.has(id))) return showActionIssue('changed');
+    const designationAssignmentIds = [...new Set(keys)];
     const selected = designationAssignmentIds.length;
     const mismatch = publicationView.awardSelectionNotice(editor.group, selected, this.meritCopy());
     if (mismatch) {
@@ -1831,6 +2109,7 @@ Page({
     }
     const activityId = (this.data.publicationActivity || {}).id;
     const request = orgSession.beginRequest(this, 'meritSave');
+    editor.submitted = designationAssignmentIds;
     const current = () => orgSession.isRequestCurrent(this, request)
       && this._meritEditor === editor && activityId === (this.data.publicationActivity || {}).id;
     this.setData({ userDesigSaving: true, userDesigError: '' });
@@ -1841,7 +2120,9 @@ Page({
       });
       if (!current()) return;
       if (result.status !== 'success') {
-        this.setData({ userDesigError: publicationView.awardSaveNotice(result, editor.group, selected, this.meritCopy()) });
+        const title = publicationView.awardSaveNotice(result, editor.group, selected, this.meritCopy());
+        this.setData({ userDesigError: title });
+        appToast.showToast({ title, icon: 'none' });
         return;
       }
       appToast.showToast({ title: this.meritCopy().saveSuccess, icon: 'success' });
@@ -1849,12 +2130,11 @@ Page({
       await this.refreshMeritAfterSave();
     } catch (error) {
       if (current() && !error.silent) {
-        if (publicationView.awardSaveIsUnknown(error)) {
-          editor.unknownSelection = designationAssignmentIds;
-          this.setData({ userDesigSaveUnknown: true, userDesigError: this.meritCopy().saveResultUnknown });
-        } else {
-          this.setData({ userDesigError: publicationView.awardSaveNotice(error, editor.group, selected, this.meritCopy()) });
-        }
+        const unknown = publicationView.awardSaveIsUnknown(error);
+        const title = unknown ? this.meritCopy().saveResultUnknown
+          : publicationView.awardSaveNotice(error, editor.group, selected, this.meritCopy());
+        this.setData({ userDesigSaveUnknown: unknown, userDesigError: title });
+        appToast.showToast({ title, icon: 'none' });
       }
     } finally {
       if (current()) {

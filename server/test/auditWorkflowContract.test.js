@@ -144,16 +144,18 @@ for (const visibleState of [
   'auditStarterConditionEditorVisible',
   'auditSubmissionDetailVisible'
 ]) {
-  const portalPattern = new RegExp(`<viewport-portal\\s+wx:if="\\{\\{${visibleState}\\}\\}">[\\s\\S]*?<view\\s+class="popup-mask ui-overlay"\\s+wx:if="\\{\\{${visibleState}\\}\\}"`);
+  const keyboard = visibleState === 'auditTemplateStepEditorVisible'
+    ? ' keyboard-height="\\{\\{dialogBodyInset\\.auditStep \\|\\| 0\\}\\}"' : '';
+  const portalPattern = new RegExp(`<viewport-portal\\s+wx:if="\\{\\{${visibleState}\\}\\}"${keyboard}>[\\s\\S]*?<view\\s+class="popup-mask ui-overlay"\\s+wx:if="\\{\\{${visibleState}\\}\\}"`);
   assert(portalPattern.test(adminWxmlSource),
     `${visibleState} 必须由按需创建的 viewport-portal 提升到页面根层，关闭时必须销毁原生脱离层`);
 }
-assert(adminWxmlSource.includes('<scoring-object-picker visible="{{auditMultiPickerVisible}}" criterion="{{true}}"')
-  && objectPickerWxml.includes('<viewport-portal wx:if="{{visible}}">')
+assert(adminWxmlSource.includes('<scoring-object-picker id="audit-condition-picker" visible="{{auditMultiPickerVisible}}" data-audit-open="{{auditPickerRevision}}" criterion="{{true}}"')
+  && objectPickerWxml.includes('<viewport-portal wx:if="{{visible}}" keyboard-height="{{dialogBodyInset.personnel || 0}}">')
   && !adminWxmlSource.includes('auditIdentityPickerVisible')
   && !adminWxmlSource.includes('auditMultiPickerFilteredList'),
   '审批字典只允许使用带独立遮罩的共享对象选择器');
-assert(adminWxmlSource.includes('<personnel-picker visible="{{auditAssignmentPickerVisible}}"')
+assert(adminWxmlSource.includes('<personnel-picker visible="{{auditAssignmentPickerVisible}}" data-audit-open="{{auditPickerRevision}}"')
   && adminWxmlSource.includes('selectionLevel="assignment" multiple="{{true}}" bindcancel="closeAuditAssignmentPicker"')
   && !adminWxmlSource.includes("auditMultiPickerTarget === 'personHrIds'"),
   '审批步骤与发起条件指定岗位必须走公共人员组件');

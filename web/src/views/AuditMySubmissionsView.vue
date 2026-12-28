@@ -7,8 +7,7 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="audit" :business-label="copy.audit.title">
-    <AuditNav active="mySubmissions" :secondary="hasPrimaryTabs" />
+    <AuditNav v-slot="{ canCreate, canRead }" active="mySubmissions" @enter="canRead => canRead && load()">
 
     <section class="card stack">
       <div class="panel-head">
@@ -18,18 +17,19 @@
         </div>
       </div>
       <div class="row row-wrap">
-        <button type="button" class="btn-quiet" @click="goCreate">{{ copy.audit.actionCreate }}</button>
+        <button v-if="canCreate" type="button" class="btn-quiet" @click="goCreate">{{ copy.audit.actionCreate }}</button>
         <button type="button" class="btn-quiet" @click="goSignatures">{{ copy.audit.signatureTitle }}</button>
-        <button type="button" class="btn-quiet" @click="load">{{ copy.audit.actionRefresh }}</button>
+        <button v-if="canRead" type="button" class="btn-quiet" :disabled="loading" @click="load">{{ copy.audit.actionRefresh }}</button>
       </div>
 
+      <template v-if="canRead">
       <div class="row row-wrap">
         <button
           v-for="option in statusOptions"
           :key="option.value"
           type="button"
-          class="btn-quiet"
-          :class="{ 'tab-active': status === option.value }"
+          class="btn-quiet compact-choice"
+          :aria-pressed="status === option.value"
           @click="selectStatus(option.value)"
         >
           {{ option.label }}
@@ -65,16 +65,16 @@
       >
         {{ copy.audit.markAllRead }}
       </button>
+      </template>
     </section>
-    </AuthorizedManagementTabs>
+    </AuditNav>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AuditNav from '@/components/AuditNav.vue';
-import AuthorizedManagementTabs from '@/components/AuthorizedManagementTabs.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
@@ -114,19 +114,25 @@ function goWorkRole() {
   router.push({ name: 'workRole' });
 }
 
+let generation = 0;
 async function load() {
+  const request = ++generation;
+  const context = session.context;
+  const current = () => request === generation && context === session.context;
   loading.value = true;
   loadNotice.value = '';
   try {
     const payload = {};
     if (status.value) payload.status = status.value;
     const result = requireSuccess(await callApi('listMySubmissions', payload), copy.audit.loadFailed);
+    if (!current()) return;
     rows.value = Array.isArray(result.submissions) ? result.submissions : [];
   } catch (error) {
+    if (!current()) return;
     rows.value = [];
     loadNotice.value = errorText(error, copy.audit.loadFailed);
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
@@ -158,7 +164,6 @@ async function markAllRead() {
   }
 }
 
-onMounted(load);
 </script>
 
 <style scoped>
@@ -168,17 +173,7 @@ onMounted(load);
   gap: 2px;
   width: 100%;
   padding: 0;
-  border: 0;
-  background: transparent;
-  font-family: inherit;
-  font-size: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.tab-active {
-  background: var(--ui-chip-blue-bg);
-  color: var(--ui-chip-blue-text);
-  font-weight: 600;
 }
 </style>

@@ -26,6 +26,35 @@ test('已选名单保持人员顺序、同名人员及每人的全部工作角�
   assert.equal(people[0].assignments[0].departmentName, '办公室');
 });
 
+test('日程已选名单保留性质和完整目录的组名，提交仍使用原人员和岗位', () => {
+  const qualify = require('../../shared/locales/zh-CN/personnelPicker').groupWithDepartment;
+  const role = { assignmentNatureName: 'Staff', departmentName: 'D', workGroupName: 'D · M', workGroupId: 'g1' };
+  const people = [{ personId: 'p', name: 'A', assignments: [role] }];
+  const selected = selectedPeopleRows(['p'], people, '', row => row.workGroupId === 'g1' && qualify('M', ''));
+  assert.equal(selected[0].positions[0].assignmentNatureName, 'Staff');
+  assert.equal(selected[0].positions[0].workGroup, qualify('M', ''));
+  assert.equal(role.workGroupName, 'D · M');
+});
+
+test('通讯录管理按可见目录补全性质并在单选同名人员后保留组名区分', () => {
+  const { directoryPeople, peopleOptions } = require('../../shared/contactDirectoryView');
+  const qualify = require('../../shared/locales/zh-CN/personnelPicker').groupWithDepartment;
+  const people = ['D · M', 'M', 'E · M'].map((workGroupName, i) => ({
+    name: 'A', personId: 'p' + i, assignments: [{ id: 'a' + i, nature: i === 2 ? 'unlisted' : 'n',
+      departmentId: i === 2 ? 'e' : 'd', departmentName: i === 2 ? 'E' : 'D', workGroupName }]
+  }));
+  const source = { people: people.concat([{ personId: 'missing', name: 'A' }]), natures: [{ id: 'n', name: 'Staff' }] };
+  const rows = directoryPeople(source, qualify);
+  const options = peopleOptions(rows);
+  assert.deepEqual(options.slice(0, 3).map(item => item.assignments[0].assignmentNatureLabel), ['Staff', 'Staff', '']);
+  assert.equal(options[0].assignments[0].workGroupName, 'D · M');
+  assert.equal(selectedPeopleRows(['p0'], rows)[0].positions[0].workGroup, qualify('M', ''));
+  assert.equal(selectedPeopleRows(['p1'], rows)[0].positions[0].workGroup, 'M');
+  assert.equal(selectedPeopleRows(['p2'], rows)[0].positions[0].workGroup, 'M');
+  assert.equal(selectedPeopleRows(['missing'], rows, 'missing')[0].positionNotice, 'missing');
+  assert.equal(source.people[0].assignments[0].workGroupLabel, undefined);
+});
+
 test('未知人员不造姓名，缺少岗位数据不等同于没有岗位', () => {
   const ids = ['missing', 'known'];
   const rows = selectedPeopleRows(ids, [{ personId: 'known', name: '已知人员' }], '资料已变化');

@@ -49,9 +49,11 @@ Component({
       const complete = shapeValid && sourceFiles.length > 0 && sourceFiles.every(file => platformIdentityVerified(file)
         && file.checks.receiptChain.status === 'passed' && file.overallStatus === 'passed');
       const overall = !shapeValid || (requested === 'passed' && !complete) ? 'indeterminate' : requested;
+      const platformVerified = file => result.verificationVersion === 2 && Boolean(platformIdentityVerified(file));
       const files = (shapeValid ? sourceFiles : []).map((file, index) => ({
         key: String(index), name: file.fileName || copy.file,
-        platformVerified: result.verificationVersion === 2 && Boolean(platformIdentityVerified(file)),
+        platformVerified: platformVerified(file),
+        trustedTimestampVerified: file.trustedTimestamp && file.trustedTimestamp.status === 'passed',
         state: file.overallStatus === 'passed' && !platformIdentityVerified(file) ? 'indeterminate' : status(file.overallStatus),
         stateText: copy.statuses[file.overallStatus === 'passed' && !platformIdentityVerified(file) ? 'indeterminate' : status(file.overallStatus)], fileDigest: file.currentHash || '',
         checks: Object.keys(copy.checks).map(key => {
@@ -61,7 +63,9 @@ Component({
         }),
         summary: Object.keys(copy.fileChecks).map(key => {
           const value = file.checks && file.checks[key] || {};
-          return { key, label: copy.fileChecks[key], state: status(value.status), text: copy.simpleResults[key][status(value.status)] };
+          const state = key === 'identityBinding' && value.status === 'passed' && !platformVerified(file)
+            ? 'indeterminate' : status(value.status);
+          return { key, label: copy.fileChecks[key], state, text: copy.simpleResults[key][state] };
         }),
         failures: ['platformCertificate', 'externalTrust'].filter(key => file.checks && file.checks[key] && file.checks[key].status === 'failed')
           .map(key => ({ key, text: key === 'platformCertificate' ? signing.sourceFailure : signing.externalFailure })),

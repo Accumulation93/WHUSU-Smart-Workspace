@@ -1,5 +1,102 @@
 # 已经踩过的坑，和现在防止它再出现的东西
 
+## 2026-12-28 审核修改、操作反馈和页签
+
+- WX-75、WEB-41 微信修改区打开时还能重提旧版，成功后未收起，详情回来前又能发起操作。编辑和重提互斥，写入成功立即关编辑区。第 0 轮草稿单列，不能混入旧轮次或用取消的指定人提交。若回读失败、结果未明或还是上一轮，只能先核实状态。网页创建成功等待切页，处理后先回读。运行 `node --test server/test/auditListRecoveryMini.test.js server/test/auditSubmissionActionPage.test.js` 和网页 `audit-preview.spec.js`、`audit.spec.js`、`audit-signing.spec.js`。在微信用模拟接口核验编辑中重提、保存和重提连点以及每次详情晚于写入返回。
+- WX-76、WX-77、WEB-42、WEB-43 创建与修改的审批步骤重复展示摘要或只显示数量。办理人和时间同一字重，已指定岗位可能仍显示全部候选。按步骤展示序号、名称、要求和实际条件，姓名沿用正文颜色并加粗。微信要把已选信息投影到第一步，避免跨层读取数组后未重绘。运行 `node --test server/test/auditStepPreviewMini.test.js server/test/auditConditionView.test.js` 及网页 `audit-preview.spec.js`。在微信对比首步指定前后和取消，多人、多组、签名、盖章及历史缺岗位分别检查。
+- WX-78、WEB-44 界面已有结果仍反复提示成功，工作台的旧方法还截断错误。已确认成功且结果可见时不再重复弹窗。前置确认、必要下一步、部分成功、结果未知和错误仍要说明。场地规则与事由保存后重读失败须同时交代写入及读取结果。运行 `node scripts/submission-feedback-audit.js`、`node scripts/app-feedback-audit.js`、`node scripts/venue-manage-regression.js`、`node --test server/test/venueConditionPickerMini.test.js server/test/venueManageBookingsMini.test.js server/test/auditSignaturePagesMini.test.js`。网页复测 `scoring-reliability.spec.js`、`scoring-publication.spec.js`、`venue-admin-tabs.spec.js`、`admin-dictionary.spec.js`。
+- WX-67、WX-68、WX-71、WEB-35、WEB-37、WEB-38 只凭管理员身份或子应用名称显示入口，撤权后停在隐藏页。按管理权限、个人任务和公示范围计算可见项。无规则要清空旧名单，有历史、能配置、有草稿或需要重试的路径要保留。运行 `node scripts/admin-tab-visibility-test.js`、`node scripts/scoring-objective-mini-test.js`、`node --test server/test/workspaceHomePerformance.test.js server/test/authorizationWorkbenchMini.test.js`。网页覆盖 `scoring-directory.spec.js`、`objective-scoring.spec.js`、`scoring-publication.spec.js` 和 `admin-activity.spec.js`。
+- WX-69、WEB-36、WEB-40 工作角色无对应权限仍显示借用、审核、通讯录、日历入口，场地仅管理事由也请求全部场地。按可用页面分开授权，不能因本岗待办为零挡住跨岗任务或审批历史。运行 `node scripts/venue-tab-visibility-test.js`、`node scripts/authorization-lifecycle-test.js`、`node scripts/hr-field-authorization-test.js` 和网页 `workspace-visible-tabs.spec.js`、`authorization-portal-entry.spec.js`、`identity-nature-relations.spec.js`、`native-pending-toolbar.spec.js`。
+- WX-70、WX-72、WX-74、WEB-39 无内容的门户、消息中心仍有切换入口，直达参数可能覆盖手选页签。清通知后立即离开，写入失败时旧标记还会挡住正常回读。按实际内容及已读历史显示，清除后让列表标记同步失效。日历只消费一次直达参数，组织复制先复核接收权再恢复草稿。运行 `node --test server/test/messageBulkActionFrontend.test.js server/test/calendarNavigationMini.test.js server/test/organizationCopyMiniPage.test.js server/test/workspacePageResume.test.js`、`node scripts/message-todo-pagination-test.js` 和网页 `message-scope.spec.js`。
+- WX-79、WEB-35 公示及审核读取失败被误判为写入结果未知。按路由实际行为登记只读动作，未登记的动作不猜测。网页多项查询失败不显示虚假人数，同类原因和重试合并。运行 `node --test server/test/responseFeedback.test.js`、`node scripts/sync-shared-modules.js` 及网页 `scoring-reliability.spec.js`。
+- WX-80 工作台分包超过 1.5 MiB 预警线。验签匹配和工作角色性质编辑跨分包共用静态布局，组件的脚本、注册和事件仍在原分包。运行 `node scripts/miniprogram-package-resources.js`、`node server/test/miniprogramPackageResources.test.js`、`node scripts/miniprogram-page-registration-test.js`，复核所有分包入口。开发包文件字节数与微信正式预览体积需分别验证。
+
+## 2026-12-28 登录抽屉和图标
+
+- WX-73 学号与口令之间需要先收键盘才能点到另一个输入框。旧框失焦或键盘先报高度为零时，抽屉提前下移，手指抬起时原位置已没有目标。正文统一接收触摸，在切换完成前保持位置。仅在确实点按且系统未转交焦点时请求目标获焦。运行 `node scripts/portal-login-ui-test.js`、`node scripts/dialog-focus-test.js` 和 `node scripts/dialog-keyboard-audit.js`。从学号到口令、从口令到学号各点一次，再查姓名与学号、长按、滑动、空白收键盘及关闭重开。对比按下和抬手时原触点命中的控件，不能用连续两次主动聚焦代替点按。
+- WX-57、WX-64 登录、认领和恢复抽屉漏接输入框单独上报的键盘高度。安全键盘可能挡住口令框，切换步骤后也会沿用上一步的偏移。6 个输入框统一监听高度变化，空间足够时让标签和操作按钮一起可见。收键盘只撤销自动滚动，关闭抽屉或换步骤才清除原定位。计算横屏可滚距离时扣除正文上下边框，防止将触底后的自动调整当成用户手势。运行 `node scripts/portal-login-ui-test.js` 和 `node scripts/dialog-focus-test.js`。在手机、平板竖横屏上分别切换普通键盘与安全键盘，复核末项、手动滚动、收键盘和重新打开。
+- WX-63、WX-65 登录关闭按钮和获奖名单显示了主页图标。关闭按钮误用 `close`，获奖名单使用的 `star` 缺少注册和图形，两者都触发了组件默认图标。关闭按钮改用已有的 `x`，星标在 `ui-icon` 中统一提供。运行 `node scripts/ui-icon-size-audit.js` 和 `node scripts/miniprogram-compat-audit.js`，逐一核对模板静态名称、组件解析路径、SVG 文件和尺寸样式。另查动态名称的实际分支。
+
+## 2026-12-28 小型操作、评分与表单输入
+
+- WX-54、WEB-31 列表内的编辑、复制和删除分散使用不同外观，旧危险样式还会覆盖紧凑操作的边缘。两端集中使用公共库的普通和危险小按钮，保留事件、权限和加载状态。运行 `node scripts/ui-button-library-test.js`、`node scripts/button-alignment-test.js`、`node --test web/tests/button-library.test.js server/test/organizationCopyMiniPage.test.js` 和网页 `secondary-button-color.spec.js`。检查普通、按下和禁用三态。
+- WX-55、WEB-33 长题跳转按答题区定位，题号被顶部姓名条盖住。以题号行和实际吸顶区域为准，长说明内部可滚，仍能录分。运行 `node scripts/scoring-question-scroll-test.js` 和网页 `field-viewport.spec.js`，复核上题、下题、直接跳题与取消不了解。
+- WX-56、WX-61、WEB-32 空白题误扣满分，未评完就露出部分总分，改一题还会传输全部题目。两端共用完成判定，只扣掉明确选择不了解的题。小程序只更新本题、必要的模板末行和汇总。运行 `node scripts/scoring-answer-input-test.js`，核对零分、草稿、跨模板、不了解与改回空白。
+- WX-58、WX-59、WX-66、WEB-34 普通输入和嵌套表单遗漏键盘变化，网页可见高度变小后也可能遮住输入。页面和弹窗分别跟踪当前输入框，弹窗只滚自身正文，人事模板按钮与字段读取同一层高度。运行 `node scripts/page-keyboard-test.js`、`node scripts/dialog-keyboard-audit.js`、`node scripts/dialog-scroll-contract-audit.js`、`node scripts/viewport-portal-keyboard-test.js`、`node scripts/ui-control-completeness-test.js` 和网页 `field-viewport.spec.js`。复测手动滑动、收键盘、跨表单和嵌套恢复。
+- WX-60、WX-62 工作台切换重复写入相同页签和两份评分名单，初始直达参数还会覆盖用户后续选择。保留权限与名单刷新，合并状态变化，入口只消费一次。运行 `node --test server/test/workspaceHomePerformance.test.js`、`node scripts/scoring-home-lifecycle-test.js`、`node scripts/scoring-home-return-refresh-test.js`，核对 500 个评分对象和延迟返回时手动切换。
+
+## 2026-12-27 评分长名单、快捷输入与操作反馈
+
+- WX-35、WX-36 审批流程节点与详情共用驳回原因。打开节点清空签名与意见，快速确认还会产生两次请求。按当前步骤保留原稿，取消时恢复，确认至结果返回期间锁定重复操作。运行 `node --test server/test/auditListRecoveryMini.test.js`，覆盖修改后取消、切换步骤、连点、失败重试与成功回读。
+- WX-37、WX-38 内嵌活动面板无法继承外层页的名单高度。24 人和 24 项活动会撑开到 2598 和 5015 像素。独立页和组件都要引入 `main/styles/scoring-lists.wxss`，不得把高度只写在页面中。执行 `ruleListLayout.test.js`、`web/tests/e2e/native-activity-spacing.spec.js`，两个入口分别检查 1 项自然收起、24 项可滚动、最末操作可见。
+- WX-39 跳转评分活动前提前释放离页保护。跳转失败保留旧活动、已填分数与返回提醒。WX-40、WEB-29 密集题取最前 25 项导致满分缺失。按起点、步长与有效范围保留首尾合法分值，可选的零分必须保留，离散选项维持原值。WEB-30 网页快捷区被两层高度限制裁掉最后一行。保留外层高度限制与按键区滚动。运行 `node scripts/scoring-answer-input-test.js` 和 `web/tests/e2e/scoring-keyboard.spec.js`，切换键盘行数、翻题、点选末项，检查短屏滚动与长屏完整显示。
+- WX-41 职能组长名和长部门在多列排列时，放大字号后末卡比视口高。长卡按内容调整占列，极矮横屏另排部门标签。运行 `server/test/scoringObjectPickerMini.test.js`，再以 360 像素竖屏和 568 × 320 横屏、100% 与 130% 字号滚到末卡，检查标题、标签和选择反馈。
+- WX-42、WX-49、WX-50、WX-52、WEB-27、WEB-28 通讯录退出批量模式后仍沿用旧勾选。删除出错时页面顶部的提示会被确认区遮挡，网络中断后还可能重发。选中状态和可删除对象一起重置，在操作区区分明确拒绝与结果待确认。后者只允许关闭或刷新，读取成功后方能再次操作。检查 `server/test/contactDirectoryComponent.test.js`、`web/tests/e2e/contact-directory.spec.js`，覆盖重新批选、拒绝、超时、刷新再失败。320 像素宽时复核提示与按钮是否完整。
+- WX-43、WX-44、WX-45、WX-51 场地周表离页时挂起，时段读取失败被当成无空位，审批人未返回时仍可提交，保存后又消费本页发出的刷新通知。返回页面重新加载中断的数据，失败可原位重试，保存前等待审批人，提交期间锁定表单，只忽略本次已经处理的自身通知。运行 `miniprogram/subpackages/venue/tests/bookingRequests.test.js`，查周日最后时段、申请草稿、一次提交与各一次读回。
+- WX-46、WX-47、WX-48 评分活动重复解释当前选项，客观选项题重复列值，人员导入首次失败误称保留草稿。活动保留与资格及查看有关的两行，客观数值题保留范围，导入按首次读取和已选文件分别提示。运行 `web/tests/e2e/admin-activity.spec.js`、`scripts/scoring-objective-mini-test.js`、`server/test/hrImportPage.test.js` 及共享语料检查，验证重试入口与草稿。
+- WEB-26 权限查询切换到本人或其他页签后，迟到的角色候选响应仍能打开人员选择器。切换时作废旧请求，运行 `web/tests/e2e/authorization.spec.js`，核对切换后迟到的响应和新的选择结果互不影响。
+- WX-53 通讯录规则摘要与下排操作在独立组件中贴合，在管理页中又叠加页面的分隔线及留白。由组件分别控制规则内操作距离与规则间距。运行 `node --test server/test/contactDirectoryComponent.test.js`，按普通和批量状态、单按钮和四按钮核对手机、平板各档尺寸。微信管理入口 `#admin-contact-directory` 同时比较摘要底部、操作行顶部和真实按钮顶部，避免只量外壳。
+
+## 2026-12-27 评分活动及同类标签贴住操作按钮
+
+- WX-28、WX-29 业务端进入管理时，「按工作角色分别评分」到保存、新建为 0 像素。外层管理页的字段和按钮样式无法穿过内嵌组件。指定工作角色名单和对象卡也直接贴着下方按钮。活动面板自行管理字段、日期行和操作行间距，正文与操作区使用 `--ui-action-gap`，字段末尾不再留第二份距离。执行 `web/tests/e2e/native-activity-spacing.spec.js`，用真实 WXML 和 WXSS 核对两个入口、人员和非人员模式、长标签、指定名单与日期并排。微信开发者工具从两个入口分别核对按钮实际矩形、滚动末项、点击新建和模拟保存。
+- WX-30、WX-34 名单为空、指定对象多行、清空条件、查看和评优规则的标签与操作没有间距。对人数、已选名单和筛选框分别检查相邻操作。无已选标签时不渲染空标签行。对象名称和部门复用同组标签高度，检查平板字号、换行和同名职能组。执行 `scripts/work-group-scope-test.js`、`scripts/ui-control-completeness-test.js`、`scripts/ui-audit.js --strict`，在已选零人、多行和清空后测量最后一个可见控件到下一排操作的距离。
+- WX-31 普通端公示的末张排名卡到翻页按钮只有 8rpx。仅在有结果且可翻页时清除末卡下间距，由翻页区提供操作间距。按人员和对象各 17 条，点击下一页、上一页，另查单页、空列表及等待续页。模拟分组响应使用与接口一致的 JSON 数据，不能仅凭统计人数判定明细可见。
+- WX-32、WX-33 场地借用记录和客观数据录入把同排间距用到了下一排操作。场地操作行改用操作间距，客观面板保留原网格并补足不足部分。执行 `node --test miniprogram/subpackages/venue/pages/myVenueBookings/myVenueBookings.test.js` 和 `node scripts/scoring-objective-mini-test.js`，复核缺省说明、多行工作角色、录入人、当前分数和题目选分前后。
+- WEB-20 至 WEB-25 网页可见范围、评优名额、失效权限、成员目录及两处客观录入把标题间距用于独立操作，最小仅 3 像素。改用字段间距，`web/tests/e2e/actionSurface.js` 的 `expectChipActionGap` 比较最末行可见标签和真实按钮的矩形。在 Chrome 运行 `scoring-activity-usability`、`scoring-publication-admin-objects`、`authorization`、`account-feedback` 和 `objective-scoring` 五组用例。
+
+## 2026-12-27 主按钮按压、身份卡、消息、场地和周日历
+
+- WX-27 授权对象的两个入口并排显示时，工作角色按钮的末字单独换行。此前左右入口使用了长度悬殊的完整说明。现在双入口复用 `ui.chooseRole` 和 `ui.selectRecipientAdmin`，单入口沿用原文。执行 `server/test/authorizationMiniPage.test.js` 和网页 `authorization.spec.js`，覆盖单入口、双入口和限定授权范围。在微信开发者工具核对并排文字、按钮高度和各自打开的选择器。
+- WEB-19 网页签字板旋转后立即落笔，原本水平的笔画会转折、缩短。首笔在下一次绘制前使用了旧视口的坐标。输入和绘制统一按画布当前可见区域计算坐标。执行 `web/tests/e2e/audit-signing.spec.js`，包括首笔早于尺寸更新帧、连续旋转、四角落笔和导出笔画宽度。
+
+- 主操作原底色太深，文字或图标动作按住时又被标签、卡片的透明度和滤镜冲淡。常态使用 #306bec，按住使用 #2a61dc，文字保留 #f8faff。按压动作与选中标签分别处理。执行 `scripts/ui-button-library-test.js` 和网页 `secondary-button-color.spec.js`。后者从真实 WXML 提取动作类和按压类，按三个宽度加载共享 WXSS，检查不透明、无滤镜、无阴影以及主要动作的按压底色。另复核选择卡、普通按钮和退出按钮的实图。
+- 通知刷新失败仍能按旧列表批量标记、删除或清除，另一个页签的部分失败还会影响当前提示。消息中心和门户预览现在分别检查范围、读取状态和完整性，清除时复核确认前后的数据。执行 `server/test/messageBulkActionFrontend.test.js`、`scripts/message-todo-pagination-test.js`，复测有数据后刷新失败、重试、切换范围、确认期间更新和迟到响应。
+- 刷新身份卡清空管理草稿，修改公开核验后个人码区仍显示旧状态。个人卡刷新和策略读取分开管理，关闭公开核验时移除旧图，单独停发新码时保留有效码，恢复开放后重新读取。预览返回时核验组织、角色、权限及草稿版本。两种码型切换复用选项样式。执行 `server/test/identityCardPage.test.js` 和网页 `identity-card.spec.js`，测试切换、保存、刷新失败和返回。
+- 场地申请的驳回状态在列表、详情、节点颜色各异，旧单流程快照缺少流程标记时展开无内容。统一使用公共气泡，只有已授权、服务端已筛选的历史详情才允许将全无标记且步骤唯一的快照按步骤关联。未匹配且无详情的节点隐藏展开提示。执行 `scripts/venue-approval-history-display-test.js`，覆盖标记混用、跨流程、重复步骤、无权限、合法新旧记录，另在开发者工具中展开与收起每个节点。
+- 小程序周日历逐日独立排列，一场会议会把后续时间推离其他日期。七天共用同一个网格中的日期及全天行和 24 个小时行，日视图维持单列。执行 `server/test/calendarNavigationMini.test.js`，检查全天、重叠、长标题、周日末项、横滑、详情和日视图，按同一时刻对比七列的坐标。
+
+## 2026-12-27 门户退出登录、公共动作与跨页面操作
+
+- 门户底部退出按钮变暗，左侧发灰，顶部退出图标失去圆形。页面固定光斑覆盖了按钮，叠加原有按钮阴影后出现两种颜色。光斑放在正文后面，门户危险动作保留纯珊瑚红，顶部使用圆形图标。所有操作用公共组件库，禁止浅蓝底、明暗分层、阴影、滤镜和蒙版。选择卡与模式切换仍按原来的选中态呈现。执行 `node scripts/ui-button-library-test.js`、`node scripts/button-alignment-test.js`、`node scripts/ui-audit.js --strict` 和 `node --test web/tests/button-library.test.js`。微信编译后检查按钮左中右的实际像素，核对顶部与底部。网页执行 `portal.spec.js`、`disabled-buttons.spec.js`、`card-secondary-actions.spec.js`、`scoring-activity-usability.spec.js`，检查默认、按住、禁用与加载状态。
+- 评分活动说明首行位置不稳，选择工作性质时才变粗，姓名颜色脱离正文，题号与满分贴边。统一字段字体与首行留白，用共享字重、继承文字颜色和静态气泡，移除关闭操作单侧内边距。执行 `scripts/ui-field-typography-test.js`、`scripts/person-link-layout-audit.js`、`scripts/scoring-result-detail-test.js` 与网页 `person-links.spec.js`，检查空值、聚焦、一行、三行、两位数、长名称、弹窗关闭和窄屏身份核验。门户搜索曾同时显示原生和自定义两个清除按钮，保留独立按钮及 Esc，单独的原生搜索框保留原生清除功能。
+- 评分模板只改分值说明也曾作废答卷。计分依据剔除 `scoreLabel`，原题原位更新，历史分组只在计分依据相同且数据完整时合并，不改写原记录。执行 `server/test/scoringDescriptionGrouping.test.js`、`scoringResultCompleteness.test.js`，在隔离库运行 `auditTemplateSaveIntegration.test.js`，核对答卷、题目 ID、汇总、跨组织拒绝和改分值仍需重评确认。
+- 微信待办分页失效后滚动两次才显示第 21 条，原因是重读后只更新了首页。限制重读次数并续取下一页，执行 `scripts/message-todo-pagination-test.js`。场地审批历史的节点状态被同时放在标签和说明中，保留标签和真实意见，执行 `server/test/venueApprovalHistory.test.js`，实点错误提示、重试、返回和下一条记录。
+- 日程从计时切换全天再切回会多出 24 小时，临时结束日期被当成手填日期。恢复原来的时间，保留用户主动修改。执行 `server/test/calendarNavigationMini.test.js`、`calendarScopeDrafts.test.js` 和网页 `calendar.spec.js`。同时复测清空日期、配置重试、周日历各列等高、订阅失败防止重复提交。
+- 网页从审批详情返回错列表、场地或审批缺少输入时看不到错误、跨组织消息失败后遗留未读计数、清除消息确认失效、门户通知有部分区域点不动。分别检查来源页、可见反馈、未知结果禁止重放、组织切换和整行点击隔离。执行网页 `audit-submission-navigation.spec.js`、`venue-booking.spec.js`、`venue-approval.spec.js`、`message-scope.spec.js`、`message-overview.spec.js`、`venue-notification.spec.js`。
+- 网页角色被挤成四行、公示标题尾字独占一行、缺失身份后仍有分隔符，切换到对象活动后残留人员排序。调整窄屏空间，按实际字段拼接，切换后重选可用排序。执行网页 `portal.spec.js`、`admin-results.spec.js`、`scoring-publication-admin-objects.spec.js`，核对 320 像素宽和长名称场景。
+- 网页场地日期框在平板竖屏被后加载的字段字号覆盖，16 像素正文将整行从 32 撑到 33.59 像素。共享样式限定日期标签同时具有 `.field-input.date-surface`，恢复说明字号。执行 `control-heights.spec.js`，核对 390、768、1280 像素宽时两日期框及清除按钮同一行、高度依次为 28、32、32 像素。
+
+## 2026-12-27 逐题录入、个人评分和公示筛选
+
+- 客观数据逐题录入只传递可选分值和范围，遗漏原题说明。小程序从所选规则的对应原题读取 `scoreLabel`，网页保留换行。无说明时不留空行。运行 `node scripts/scoring-objective-mini-test.js` 和网页 `objective-scoring.spec.js`，分别查看空说明、长说明、分段、合法 0 分及末题操作。微信开发者工具的 14 题样例中有 10 条说明，相邻题卡间隔 12 像素。
+- 快捷评分把一组长小数先分成多行，再由每行独立换行，窄屏出现一行只剩一枚拉伸按钮。长分值按最长文本统一分列，整数短值沿用原来的紧凑排列。运行 `node scripts/scoring-question-scroll-test.js`、`node scripts/scoring-answer-input-test.js`，放大文字复看负数、三位小数、选择及取消不了解、滚到末值并切至下一题。
+- 个人评分任务的长名称挤出卡片，网页下拉框又被最长选项撑宽。限制文字容器最小宽度并允许换行，网页活动入口共用可换行选择器。公示把过滤后的列表长度当作总数，现按当前工作角色可见总量和过滤后数量分别展示，相同时省略重复数字。运行 `node scripts/scoring-home-lifecycle-test.js` 和网页 `scoring-activity-usability.spec.js`、`scoring-directory.spec.js`、`scoring-publication.spec.js`，核对人员及对象、分数及等第、全部及筛选为 1 或 0 条、清除后恢复。
+- 审核模板发起条件和步骤条件整理岗位时丢失部门及职能组编号，跨部门同名组难以区分。保留原始两个编号，按部门过滤并按岗位回显。运行 `node scripts/audit-hr-dialog-state-test.js`，覆盖首次选择、改选和重开。对象已选项的移除图标在窄屏下过小，调整图形比例，仍由整项处理点击。复查 320 像素宽、放大文字和横屏下的长名称、相邻标签与人员卡。
+- 工作台权限检查超时与无权进入共用空状态，原先拼接功能名和权限片段后既不完整，又可能误报权限。改为完整标题和操作提示，保留已有的错误详情与重试。成员资料按所查看的组织显示管理身份，切换提醒说明尚未保存的修改。运行 `node scripts/user-visible-copy-audit.js --strict` 和 `node scripts/copy-quality-audit.js --strict`，逐项核对 [本轮编辑记录](copy/ui-review-20261227-20.md)。
+
+- 管理入口的提示设置最大宽度后，文字在自身盒子中居中，整个盒子偏左。仅对空白卡片的直属提示设置左右自动外边距。运行 `node scripts/ui-control-completeness-test.js`，复查无权限、请求失败及重试。微信开发者工具 390 像素下，标题横坐标 25、宽 341，正文横坐标由 25 变为 71、宽 249，中心均为 195.5 像素。
+- 结果公示把新增与编辑标题同时显示，身份在标题和标签重复，读名单失败也误报为空。改用编辑索引切换标题，保留与标题不同的对象信息。区分加载、失败、成功零组、组内无人及筛选未命中。网页只在有权读取且成功取得空数组后显示空名单。运行 `node scripts/publication-summary-refresh-test.js` 和网页 `scoring-publication-admin-objects.spec.js`、`authorization-business-entry.spec.js`，核对两种活动、切换前的迟到请求及重试。
+- 场地管理把周起始日期与旧片段相连，两端日程显示不一致。初始化、上一周和下一周统一用 `weekFrom` 生成完整周标题。运行 `node --test server/test/venueTimetableMini.test.js` 和网页 `native-pending-toolbar.spec.js`，核对显示与请求日期一致，末个半小时可点。删除旧片段前分别检查普通端和管理端的同名引用，运行 `node scripts/copy-quality-audit.js --strict`。
+
+## 2026-12-27 评分明细、模板小计和人员选择器
+
+- 一份模板在最后一题和页末重复同一分数。“不了解”题数不同还会把多模板的分数挤到不同位置。单模板仅保留总计和必要的比例，多模板小计仍各自显示，题数在汇总中与对应分数右对齐。运行 `node scripts/scoring-answer-input-test.js`、`node scripts/scoring-question-scroll-test.js` 和网页 `scoring.spec.js`，核对单、多模板，含 0 分、空白、只读、权重和全部不了解。微信开发者工具 390 像素下复核题干 15.5 像素、说明 12.5 像素，题间距 12 像素。
+- 评分完成情况将场地也标成被评分人，评分详情同时出现客观分和无记录提示。表头和详情标签跟随活动类型。客观数据计条数，评分人计行数，错误不显示未知人数。两类都不存在且查询成功才显示空态。运行 `node scripts/scoring-result-detail-test.js` 和网页 `admin-results.spec.js`、`objective-scoring.spec.js`，核对两类活动与纯主观、纯客观、混合、失败后重试。
+- 只有客观项的对象没有应评人，进度组件却把 0/0 画成 100%。两端只在应评人数或已提交人数大于 0 时显示成绩名单中的进度，不改历史分数或任务计算。运行 `node scripts/scoring-result-detail-test.js` 与网页 `objective-scoring.spec.js`、`admin-results.spec.js`，核对 0/0 隐藏，0/1、1/1 保留。
+- 规则卡上两份已选岗位数指代不明，多个模板名称和比例限制挤出卡片。网页按角色标明各自范围，窄屏按内容换行，长模板名称可占整行。小程序的限制标签允许折行。运行 `node scripts/ui-audit.js --strict`、小程序 `ruleListLayout.test.js` 和网页 `admin-rule.spec.js`、`scoring-admin-objects.spec.js`。核对长中文与无空格的模板名、保存按钮和表格列对齐。
+- 人员选择器的滚动条贴着卡片，长标签可能让首卡高于内层列表。把外层水平留白移入内容区，内层卡片两边各留 7 像素。授权指定人员和场地审批候选转换丢失部门和职能组编号，导致筛选到单一部门后仍重复展示部门。转换时保留两个编号，未筛选和跨部门重名时保留归属信息。运行 `node scripts/personnel-picker-test.js`、`node scripts/work-group-scope-test.js`、`node scripts/dialog-scroll-contract-audit.js`、`node scripts/dialog-keyboard-audit.js` 和网页 `authorization.spec.js`、`venue-management.spec.js`。在人员、对象选择器中复测选中、取消、清空和滚到末项。
+- 申请卡片的返回按钮被挤成两行，审批确认、场地周期和验签报告个别末行只有一个字。按钮禁止收缩，局部平衡换行，两条改稿由语言人员独立复核，见 `docs/copy/ui-review-20261227-19.md`。运行 `node scripts/button-alignment-test.js`、`node scripts/copy-quality-audit.js --strict` 和网页审核、场地用例。
+
+## 2026-12-27 评分人汇总、题目分隔和选择器
+
+- 用户端把未作答题计入满分，导致空白与实际零分难区分。模板小计、逐模板汇总和整页合计都用 `shared/scoreFillSummary.js`。仅已填有效分数和对应满分按题权重相加，0 分保留，未答、无效输入及选择“不了解”的题不累计分值。只有实际选择时在括号里显示题数。历史题表无法还原时仅展示已知答案。运行 `node --test server/test/scoringDiscreteScoreOptions.test.js`、`node scripts/scoring-answer-input-test.js` 与网页 `scoring.spec.js`、`scoring-keyboard.spec.js`，覆盖编辑、取消、全不了解、无可选题、离散零分、不同权重和历史记录。
+- 题干与说明共享正文字号，题间距沿用紧凑列表。微信评分题卡内的说明用辅助字号，对象介绍保持原样。两端题间距使用列表间距加行内间距。网页评分范围、权重、起始分和间隔分别折行，单位不拆开。微信警告以等宽两侧居中文字，网页切换“不了解”保留分值区宽度。用 `node scripts/scoring-question-scroll-test.js` 和上述网页测试，检查 320、390、768、1024、1280 像素及大字、快捷分值、翻页和恢复原分。
+- 模板上限误用个人累计提示，相同百分比丢失范围。结果页按适用范围与上限值同时去重，活动汇总的全体比例与每人限额分别显示。运行 `node server/test/unknownRatioSummaryMini.test.js` 和网页 `admin-results.spec.js`。独立语言复核见 `docs/copy/ui-review-20261227-18.md`。
+- 首次勾选后出现操作按钮，选项列表随之下移。已选行按设备预留操作高度，候选区仅在筛选条已经显示该部门且归属一致时省去重复标签。网页跨组织复制遇到无部门旧组时保留候选与原编号，有效组仍按部门筛选。运行 `node --test server/test/scoringObjectPickerMini.test.js web/tests/picker-scope-refresh.test.js` 与网页 `organization-copy.spec.js`、`admin-rule.spec.js`、`admin-audit.spec.js`、`scoring-admin-objects.spec.js`、`work-group-summary.spec.js` 和 `venue-rules.spec.js`，核对展开摘要、切回全部、重名部门和确认回读。
+- 人事资料适用范围的旧部门、职能组可能因目录更新而无法单独取消。仅完整目录确认缺项时补出可取消的已选项。评优名单切换部门后，职能组的旧下标可能选中另一部门的同名项，事件携带当次部门并核对。运行 `node scripts/work-group-scope-test.js`。
+- 权限条件被页面浅底覆盖，签名工具色块被压窄，场地周期末项另起一行。短项使用统一选中表面，色样保留原色，周期按七列排列。网页横向筛选的长值改在可见范围内换行，选中或键盘聚焦完整显示首末项。运行 `node scripts/ui-audit.js --strict`、`node scripts/button-alignment-test.js`、`node scripts/venue-manage-regression.js` 和网页 `audit.spec.js`、`contact-directory.spec.js`、`scoring-publication.spec.js`，复测选中、清除、焦点、长名称和连续切换。
+
 ## 2026-12-24 评分页签在读取中丢失点击，类别无法混用两种模板
 
 管理端把所有读取和保存都当成禁止切换的操作。请求未结束时点击会被忽略，隐藏页面又会使部分请求失效而无法清理状态。评分工作区只放行可中断的目录、规则、活动、结果和公示读取，保留保存、批量处理及权限限制。过期请求不能重新触发原来的页签加载。用 `node scripts/scoring-objective-mini-test.js` 验证读取中连续切换、反序响应、保存保护及越权拒绝。微信开发者工具还要在两个管理入口实际点击。
@@ -277,6 +374,12 @@ authorizationIntegration真实隔离数据库覆盖初始三项无引用删除�
 ## 2026-11-10：身份核验结果使用孤立的深色证件头和嵌套字段卡
 
 扫码结果沿用私有深色头部、强调时间和输入框式字段，偏离项目浅色详情规范。两端 publicView 改为浅色详情表面、姓名优先、状态气泡、普通资料行和次级核验时间；本人身份卡保持原样。使用 identity-card 浏览器专项、兼容性及严格 UI 检查，现场分别检查有效、无岗位和失效状态。实体手机与 Pad 未完成现场验证。
+
+## 2026-12-26 消息中心长岗位压住列表，切换页签后仍显示上一页的加载状态
+
+消息中心把卡片固定在首屏剩余空间。空列表留白过多，长岗位或部分组织加载失败时列表可能缩到零高度。原检查覆盖了门户预览，遗漏了小程序消息中心的独立卡面与分页。列表改为随页面滚动，已读、未读与待办使用相同卡面，保留未读点。页签数字使用浅底深字，平板删除图标随同排图标调整。
+
+运行 `node scripts/message-performance-test.js`，检查页面滚动到底部、待办未返回时继续翻通知、切换页签、离开再返回、保留已加载页和同一通知重复回执。运行 `node server/test/messageBulkActionFrontend.test.js` 核对导航成功后已读和部分失败。现场还需覆盖长岗位、空列表、部分组织加载失败、末条时间和删除入口，浏览器投影不能代替微信和实体手机、Pad 竖横屏验证。
 
 ## 2026-11-10：已读通知卡面淡化造成交替样式
 
@@ -2128,6 +2231,30 @@ Chrome `admin-results.spec.js` 在 320px 宽下核对正常和拒绝后的两个
 场地跨组织查看范围同时移除普通管理员授权分支，旧记录不能扩大普通用户的可见范围。后端 311 个测试文件逐个执行，8 项旧身份夹具失败；分别更新为超级管理员操作、退役身份拒绝或历史迁移专用场景，保留字段隐私、组织边界、撤权、会话失效、离任批次、事务回滚和幂等断言。8 项单独重跑均通过；普通用户凭正式权限角色的成功操作继续由真实数据库授权综合与业务专项验证。第二轮 1,335 项浏览器测试通过，最终提交重新执行完整 CI。
 
 
+## 2026-12-26 日程条件中职能组重复显示部门，人员确认后同名职能组无法区分
+
+- 日程和场地活动共用的条件编辑器直接展示原始组名，已选人员又逐条去除部门前缀。组名缩短后相同的两个组在返回编辑器时无法分辨。人员候选手工拼接的岗位摘要还会让完整组名搜索误命中另一组。
+- 在按部门筛选前按完整目录生成组名，供候选、已选范围、变更确认及人员回显使用。人员搜索保留原组名，保存参数只取编号。
+- 运行 `node --test server/test/calendarRuleInteractionsMini.test.js` 与 `node scripts/personnel-picker-test.js`。覆盖先选部门或职能组、撤销部门、重开、同名与内部间隔号、原名检索及确认返回。
+
+## 2026-12-26 日程限制未填就无限重复，确认后名单消失，详情重读时可操作旧数据
+
+日程和场地活动更换目录或返回前台后，旧的同部门、同职能组确认仍可覆盖草稿。已关闭的指定人员窗口还可能把名单写入已换成工作角色的条件。转组后候选和摘要没有说明部门不匹配，所属部门未列出时原组名也可能消失。确认改为复查原条件、当前目录和窗口状态；已识别的组名继续回显，区分部门不匹配与暂时无法确认。运行 `node --test server/test/calendarRuleInteractionsMini.test.js` 和 `node scripts/work-group-scope-test.js`，覆盖迟到确认、目录更新和移除前后的名单一致性。
+
+日程和场地活动共用的条件编辑器只从当前目录生成候选和摘要，目录未列出的旧性质与身份会消失，原值仍会提交。现在只在原条件中显示未确认的选择，允许经确认单独移除。缺少性质关联时保留身份，不能把未知当成冲突。运行 `node --test server/test/calendarRuleInteractionsMini.test.js`，覆盖参会人、规则两侧与场地内嵌选择，检查取消、权限变化、目录更新和明确移除。
+
+在长名单中取消最后一人后确认，原表单仍提交空的指定人员条件。服务端会拒绝，日程编辑的错误提示又在长表单顶端。活动来源允许移除全部参会条件，但原日程入口禁用了最后一条的移除按钮。日程与规则保存前分别提示空的指定人员条件，保留其他条件和草稿。只有活动来源可显式移除最后一条。运行 `node --test server/test/calendarRuleInteractionsMini.test.js`，验证空选零写入、纠正后保存、规则两侧互不影响、活动来源全部移除与回读。
+
+选择按日期或按次数结束后，空值会省略提交字段，服务端按不限重复处理。小程序与网页先检查当前结束条件，允许纠正后保存。原检查只覆盖切换草稿和已填写的范围。人员选择确认后，收起的参会来源仅显示姓名或数量，同名岗位和失效人员提示无法核对。名单与编辑控件现按各自条件显示。详情重新加载时清除旧操作，长地点与说明允许断行，日历视图等宽排列。
+
+运行 `node --test server/test/calendarNavigationMini.test.js`、`node scripts/calendar-participant-source-editor-test.js` 和网页 `calendar.spec.js`。分别核对空值、越界、纠正后只提交一次、同名多岗、只读名单、重新读取时点击与取消后零写入。实体手机和 Pad 竖横屏还需检查编辑键盘、长名单最后一项和底栏。
+
+## 2026-12-26 登录表单长组织名、门户加载空白与日程配置切换
+
+组织选择器没有为箭头保留空间，登录抽屉缺少独立背景滚动状态，切回页面时可能显示异常。门户首次加载未区分等待与空白。日程规则在校验失败时能重新读取并清空草稿，选择同一参会来源也会清空范围。订阅确认可受旧结果和迟到响应影响。
+
+运行 `node scripts/portal-login-ui-test.js`、`node scripts/calendar-participant-source-editor-test.js` 和 `node --test server/test/calendarRuleInteractionsMini.test.js`，核对登录表单后台返回、重复点击、单个操作的宽度、长规则名、参会来源定位和订阅切换。检查微信原生键盘、背景滚动与平板横竖屏时单独记录现场结果。
+
 ## 2026-11-27：日程导航、详情确认、日期格与查看范围不一致
 
 旧日程的安排规则、手机日历和新建编辑分别跳到新页面，详情又单独打开一页。改为主页面内三个一级页签，日历四种视图作为二级选择，编辑和规则草稿保留在当前区域；旧链接只做携参兼容跳转。隐藏页面不提前解开正在写入的锁，组织变更清除旧草稿和迟到响应。`server/test/calendarNavigationMini.test.js` 验证原地切换、编辑返回、旧参数、订阅迟到凭据和规则草稿。
@@ -2611,3 +2738,494 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 职能组缺少独立部门筛选。部分审核表单只按名称去重或取第一条匹配，可能提交另一个部门的同名组。现在以组名为标题、单独展示部门标签，按当前范围筛选并以实际 ID 写回。个人的多项条件须在同一岗位内同时满足。选择窗口按已授权候选生成筛选项，切换部门不丢失其他选择。
 
 运行 `node scripts/personnel-picker-test.js`，并运行 `server/test` 下的 `scoringObjectPickerMini`、`auditSubmissionActionPage`、`auditConditionPickerMini`、`authorizationPresentation`、`authorizationMiniPage` 测试和管理端 `ruleParticipantScope.test.js`。检查同名组、新建与编辑、部门切换后的冲突、撤销、清空、失效项、组别重排及提交参数。
+
+## 2026-12-26 部门切换后职能组与选中范围不一致
+
+编辑评分活动的可见范围时，网页只在当前部门的候选中查找已选组。已调往其他部门的组仍计入已选数，却无法逐项移除。两端也曾在标题和标签重复显示部门。现在按完整目录区分同名组，保留原编号和部门标签。范围外只补回已选组，移除后不能再次选入。原测试只覆盖主动切换部门，缺少打开旧活动时归属已变化的场景。用 `node scripts/work-group-scope-test.js` 和网页 `scoring-activity-usability.spec.js` 核对已选数、同名组、移除后候选及保存回读。
+
+部分页面把全部职能组直接交给选择器。变更部门后，旧组仍可选，或所有已选组被清空。评分规则、日程、审核、场地、通讯录、资料适用与授权现按业务区分只读筛选和范围编辑。组筛选默认继承外层部门，冲突项按配置含义保留指定或确认清除。分包候选重新排序后，人员筛选按标识回显，历史同名组不再按去前缀后的标题合并。
+
+运行 `node scripts/work-group-scope-test.js`、`node scripts/field-note-picker-test.js`、`node scripts/personnel-picker-test.js`、`node --test server/test/auditConditionPickerMini.test.js server/test/venueConditionPickerMini.test.js miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js`。网页运行三档 Chrome 测试，检查单部门、多部门、清空、取消、组失效、同名组和已选项返回。
+
+## 2026-12-26 比例框偏上、跳题遮挡与说明不完整
+
+四处比例输入误用按钮的 inline-flex。评分框右侧状态占用正文宽度，按钮子文字又覆盖禁用颜色。输入值和占位改用同一中心线，状态独立排布，分值与不了解改用通用短选项。跳题原先按固定高度扣除键盘，横屏侧栏也被当成底部遮挡。现以实测矩形计算。资料填写说明原来只显示三行，现由 field-note 提供展开和收起。门户角色支持换行，审核时间、单号和空态使用统一辅助文字色。
+
+运行 `node scripts/ui-audit.js --strict`、`node scripts/scoring-question-scroll-test.js`、`node scripts/scoring-objective-mini-test.js`、`node scripts/field-note-picker-test.js`。在微信开发者工具对比空值、输入值、首题、中间题、末题、展开和收起，再用三档设备确认原生键盘与横竖屏切换。
+
+## 2026-12-26 短屏弹窗与周表遮挡
+
+软键盘升起后，弹窗外沿留白与正文高度同时扣减。网页的已选列表也会挤占短屏弹窗的全部正文。键盘状态改由共享弹窗布局控制，低高度网页选择器在正文内滚动。日程确认底栏使用双列布局。场地审批条件编辑遗漏工作性质，长选项挤压操作按钮，现补齐工作性质并让操作单独排布。组织授权在窄屏按两列换行。网页日程说明复用统一文本框，场地周表共用双向滚动容器，日期和时刻随滚动保持可见。
+
+运行 `node scripts/viewport-portal-keyboard-test.js`、`node scripts/dialog-keyboard-audit.js`、`node scripts/dialog-scroll-contract-audit.js`、`node scripts/button-alignment-test.js`、`node scripts/ui-control-completeness-test.js`，并检查网页 venue-schedule 和选择器的低高度场景。实体手机、Pad 竖屏及横屏未完成现场验证。
+
+## 2026-12-26 选择器刷新后计数与卡片不符
+
+人员和对象列表刷新后，已选数量按草稿键计算，展开区却只显示仍在目录里的卡片。直接确认可能少保存一个人或对象。两个前端均按完整候选目录区分失效与筛选隐藏，保留可用项。失效项不显示原姓名和内部编号，逐项移除或恢复后才可确认。取消不会写回。
+
+运行 `node scripts/personnel-picker-test.js`、`node scripts/field-note-picker-test.js`，网页运行 `venue-approval.spec.js` 和 `scoring-admin-objects.spec.js`。验证加载、刷新、搜索、重开、取消、删除单项、全部失效和恢复。微信开发者工具还要实际点按移除并检查回填。
+
+## 2026-12-26 评分旧范围回显、标题与排序状态
+
+旧的全员范围还可带工作性质限制，编辑器仅按范围类型显示，容易误判实际范围。带限制时两端显示按条件，直接保存保留原数据，主动选择全体才清除限制。小程序范围标题与操作居中，排序按钮原来启用色与禁用色几乎相同，现由题目和模板共用同一套按钮，去掉子控件点击时的父卡片按压效果。
+
+运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js server/test/scoringNatureMini.test.js`、`node scripts/ui-audit.js --strict`、`node scripts/button-alignment-test.js`，网页运行 `admin-rule.spec.js`。在微信开发者工具分别点击首尾不可移动方向，检查顺序不变，再下移、上移还原。
+
+## 2026-12-26 选中不了解或打分后题号变了，页面却不动
+
+微信开发者工具中，选择第 3 题的不了解后，草稿保护挂载的原生返回容器使根页面的滚动读数从 776 变成 0。第 4 题分值框位于 654 至 696 像素，键盘从 577 像素开始，点下一题无法看到输入框。取消、正常打分和选项题同样受影响。原来选项题还会把上一题、下一题和数字键盘一起移除。网页手动滚到其他题后选择不了解时，键盘仍可能给原题打分。
+
+- 小程序题目用独立 `#score-scroll`，题卡测量、偏移读取和定位都在同一滚动区域内完成。新触摸取消迟到的定位。返回确认常驻且按草稿状态开启，恢复原值后先收起原生容器。人事模板编辑器也改用自身的滚动区域。
+- 上下题与数字面板分开。切换不了解时保持本题，主动取消可恢复原分，直接键入时替换隐藏分值。快捷 0 分照常前进。提交途中不允许覆盖请求里的答案。网页同样将当前题和键盘同步。
+- 运行 `node scripts/scoring-answer-input-test.js`、`node scripts/scoring-question-scroll-test.js`、`node scripts/draft-leave-test.js`、`node scripts/scoring-work-context-test.js`、`node --test server/test/scoringDiscreteScoreOptions.test.js server/test/scoringUnknownAnswers.test.js`。人事模板另跑 `node --test miniprogram/subpackages/scoring/pages/admin/tests/hrTemplateEditorDrag.test.js scripts/hr-template-save-continuation-test.js scripts/hr-profile-layout-test.js`。网页检查 `scoring-keyboard.spec.js` 和 `navigation-spacing.spec.js`，前者实际点击并提交，后者使用小程序样式和四档宽度模拟滚动。
+- 微信开发者工具用 10 道混合题复测选择、取消、已有其他答案时取消、数字输入、快捷分值、0 分、离散题、收起与展开、返回取消、最后一题和提交后返回。比较题卡和输入框相对可见正文的坐标，不能仅断言题号已变。手机、Pad 竖屏和横屏还须现场验证触摸滚动、原生返回手势与实体键盘。
+
+## 2026-12-26 嵌套列表操作落到其他规则、资料项或导入分组
+
+内层模板、选项、批量操作按钮循环默认也使用 `index`，覆盖了外层序号。第二条“不了解”上限勾选首个模板会改变第一条规则。人事模板和人事导入页有同样的问题。资料项按钮还会被原生默认宽度挤成三行，拖动插入线在横向布局内宽度为零。
+
+- 内层显式指定 `wx:for-index`。测试从实际模板读取事件绑定，使用不同的外层、内层序号，操作后同时验证目标值与其余项。只有一条规则或两层下标都是零的测试不能覆盖此类错误。
+- 资料项拖动、上移、下移和编辑分别占一列，选项排序的插入线横跨目标行。2 至 6 个选项无需先展开即可操作。较长列表保留按需展开。
+- 人事导入逐行选择复用 `ui-choice-row`，避免选中后文字贴边。全选、取消全选和反选放在同一行，单一操作占满可用宽度。用两个导入分组点击第二组的批量操作，确认名单只包含第二组勾选的来源行。
+- 运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/hrTemplateEditorDrag.test.js scripts/hr-template-save-continuation-test.js scripts/hr-profile-layout-test.js server/test/unknownRatioRuleEditorMini.test.js server/test/hrImportPage.test.js`。微信开发者工具分别点击两条规则中的不同模板，再取消第二条。对第二个资料项的选项执行下移和删除，回读两个资料项。
+
+## 2026-12-26 提交评分时切到后台，返回后无法操作
+
+隐藏页面时清理了定时器，成功回调与待确认结果的查询可能丢失。旧版还会把任何更高版本当作这次提交成功，冲突后自动重载会清掉草稿。网页错误提示位于提交位置上方，可能已经滚出屏幕。
+
+- 只在当前会话恢复尚未处理的结果，禁止重新发起写入。回读时核对活动、评分人、被评对象、记录、版本、模板、逐题分数和“不了解”标记。冲突保留草稿，明确拒绝允许纠正，未知结果仅允许刷新核对。异常必须使用可见的自定义弹框。
+- 运行 `node scripts/scoring-answer-input-test.js`、`node scripts/draft-leave-test.js`、`node --test server/test/scoringDiscreteScoreOptions.test.js server/test/scoringUnknownAnswers.test.js`。网页运行 `scoring-reliability.spec.js` 和 `scoring-objects.spec.js`。检查延迟成功、响应丢失、只改变版本、同题 0 分与不了解不同、切换角色、重复点刷新及返回取消。
+
+## 2026-12-26 收起键盘后切题、旧题按键串分及短屏遮挡
+
+- 手动收起和选项题自动隐藏共用一个状态。下次定位数字题会自己展开。桌面端失焦后到达的回车可能提前切题或提交末题，旧的快捷键事件也可能写到新题。分开记录手动收起意图，按当前页、题号、焦点和按键可用状态接收事件。
+- 只按屏高限制键盘，漏算顶栏和评分对象的高度。390 × 320 的网页曾只剩 12 像素用于作答。小程序用正文列容纳评分对象，按实际顶栏预留答题区，上下题按钮在按键区内固定。网页短屏可以把键盘放到右侧，调整窗口后保留当前题，用户主动滚动时停止跟随。
+- 运行 `node --test scripts/scoring-answer-input-test.js scripts/scoring-question-scroll-test.js scripts/scoring-work-context-test.js scripts/draft-leave-test.js`。Chrome 检查 `navigation-spacing.spec.js`、`scoring-keyboard.spec.js`、`scoring-reliability.spec.js`。微信开发者工具从第 3 题选择、取消“不了解”，切到下一题，再用 0 分、选项、手动收起与展开测试。比较实际滚动位置和分数框边界，并拦截核对提交次数与逐题载荷。
+
+## 2026-12-26 预约条件误清空、同名组摘要与删除确认无法区分
+
+- 单选预约规则用了普通下拉框，网页更换部门时直接清空职能组，可能把范围扩大到整个部门。两端复用通用对象窗口。按组 ID 保留交集，清空不兼容条件会扩大范围时先确认，取消保留原值。多选与单选都保留显式清空和取消路径。
+- 评分、日程和通讯录曾在选择窗口外只保留名称。已选摘要按 ID 查原目录，用组名和部门标签表示。删除确认保留部门。不同岗位的条件不能拼成一次匹配。
+- 运行 `node scripts/work-group-scope-test.js`、`node scripts/personnel-picker-test.js`，以及 `node --test server/test/scoringObjectPickerMini.test.js server/test/venueConditionPickerMini.test.js miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js`。网页运行 `venue-rules.spec.js`、`admin-rule.spec.js`、`work-group-summary.spec.js`。覆盖同名组逐个切换、切换部门、取消、空选、失效 ID、保存和重新打开。
+
+## 2026-12-26 搜索组织后旧岗位仍可用、长名称挤出窗口、标题被截断
+
+- 组织列表按搜索结果过滤，岗位仍按上次的组织渲染。两端只有当前选择仍在结果里时才允许操作岗位，刷新也要重新验证。消息、授权、组织和资料的长文本允许换行，保留原生选择和键盘操作。
+- 顶栏写死 12 像素估算文本宽度且无返回键时也占满左侧空间。标题改用实际字体排版，先让出左侧空白，再允许窄屏按词换行。右侧微信胶囊、左侧操作和刷新提示都需要留出空间。
+- 执行 `node scripts/ui-navbar-test.js`、`node --test miniprogram/subpackages/org/pages/identitySwitch/tests/identitySwitchContract.test.js server/test/authorizationLayoutMini.test.js`。网页运行 `navigation-spacing.spec.js`、`portal.spec.js`、`profile-layout.spec.js` 和 `authorization.spec.js`。用 8 个组织验证无匹配、原组织不可见、切换后清空搜索。微信开发者工具检查“我的审批记录”和“组织与工作角色”的完整标题。
+
+## 2026-12-26 导入读取失败被误报为结果未知
+
+- 人员导入在字段校验前缓存了目录，字段结构不完整会引发异常，读请求错用写入结果提示。现在只接受完整字段，再同时更新选项和目录。读取失败用自定义消息说明，可重新选择文件触发重读，保留已有草稿，不干扰已发出的导入操作。
+- 运行 `node server/test/hrImportPage.test.js`，检查缺字段、无效性质、连续失败后恢复、角色切换时忽略迟到结果、执行超时保留原请求和再次核对。
+
+## 2026-12-26 短窗口内正文消失、点不到弹窗末项和场地末行
+
+- 小程序紧凑弹窗中，静态正文不能滚动。带滚动正文的弹窗在网格分配高度后又扣了一次标题和底栏。普通弹窗按实际分段使用共享网格，留白由滚动内容承担。键盘打开和高度不超过 480px 时收紧间距，保留标题、关闭和确认按钮。场地星期栏会盖住最后一小时，宽度至少 520px 的短窗将周次控件放在标题旁。
+- 网页短窗口内工具栏占满可用高度。共用弹窗将工具栏随正文滚动。跨越 480px 时保留同一输入节点，切换尺寸后仅调整最上层窗口的滚动，保持焦点、草稿与背景位置。
+- 运行 `node scripts/dialog-scroll-contract-audit.js`、`node scripts/dialog-keyboard-audit.js`、`node scripts/viewport-portal-keyboard-test.js`、`node scripts/ui-control-completeness-test.js` 和 `node scripts/button-alignment-test.js`。网页运行 `calendar.spec.js`、`admin-rule.spec.js`、`objective-scoring.spec.js`。实体设备另测输入法展开与收起、长标签、滚到底后的末项矩形和底栏点击。场地管理和场地预约均核对最后一小时与星期栏的位置。
+
+## 2026-12-26 受限状态留下空栏、页面返回时显示了无效操作
+
+- 没有可见导航项、筛选条件或资料状态时仍渲染容器，产生空白玻璃条。组织复制按实际权限展示导航和搜索，本人资料只在有状态时展示对应内容。日程、考核和签署返回页按加载结果和可用操作展示，避免无效按钮或重复说明。签署返回时不自动重试原操作。
+- 运行 `node --test server/test/auditSigningReturnOrientation.test.js server/test/calendarNavigationMini.test.js server/test/hrProfileStatusView.test.js server/test/organizationCopyMiniPage.test.js server/test/scoringActivityVisibilityFormMini.test.js`、`node scripts/submission-feedback-audit.js` 和网页 `organization-copy.spec.js`。核对无权限、权限恢复、无数据、请求失败和正常列表。
+
+## 2026-12-26 微信组件收到数字键对象后丢失部门筛选和人员岗位
+
+- 旧测试只传数组。微信组件收到以数字为键的嵌套列表时，职能组的部门筛选、人员候选和只读名单中的岗位可能消失。仅在已知列表字段接受数组或从 0 开始的连续数字键对象。缺号、业务字典和无效的可选岗位列表不能放宽候选范围。
+- 运行 `node scripts/personnel-picker-test.js`、`node scripts/work-group-scope-test.js`、`node --test server/test/scoringObjectPickerMini.test.js server/test/calendarRuleInteractionsMini.test.js`。检查同名组、默认部门、一人多岗、取消与确认。自动化注入时仍须先还原原始数据，单独核对组件实际收到的值。
+
+## 2026-12-26 翻题后旧数字和退格改变新题，长按回车可能提交
+
+- 旧检查覆盖快捷分值，漏了共用键盘上的数字、退格和控制按钮。事件到达时读取当前题会改错答案。按键须核对渲染时的题号、当前面板和页面状态。实体键盘失焦后到达的旧确认和长按产生的重复回车都不得翻题或提交。运行 `node scripts/scoring-answer-input-test.js`，验证连续输入 22.5、翻题后回放旧事件、收起和重开，确认旧操作发出 0 次提交。
+- 键盘两侧固定宽度不同，提交按钮偏离中心。管理页的 5 个页签又因手机换行样式排成两行，原测试遗漏实际使用的样式类。用 `navigation-spacing.spec.js` 和 `native-scoring-admin-controls.spec.js` 分别核对三列按钮的中心与边界、五项同排等宽。
+
+## 2026-12-26 调序后评分模板重复，重开选择窗口后失效岗位又可选
+
+- 编辑位置只记下标。拖动 B 到 A 前再保存可能得到 B、B、C，删除后又可能加回。草稿跟随原行，取消拖动保持原顺序。切换范围重置编辑位置，确认部门条件后同步外层范围名称。活动、评分人和被评分人均将已选岗位与有效候选分开，失效项须明确移除。
+- 运行 `node --test server/test/scoringRuleTemplateOrderMini.test.js server/test/scoringExtensionAdminMini.test.js miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js`，检验换序和删除后实际发出的保存参数、模拟回读及重新打开选择窗口。
+
+## 2026-12-26 客观录入退出丢稿、表格多列漏检，预览滚不到末行
+
+- 切页签或返回门户会直接卸载录入区。草稿保护启用后根页面又无法滚动。改为确认离开，保留同一个独立滚动区，切换表单时在区内定位。通用 CSV 解析按表头截列，客观录入须保留多出的列，发现非空值就按原行号报错并停止预览。
+- 运行 `node scripts/scoring-objective-mini-test.js` 和 `node scripts/draft-leave-test.js`，核对 0 分、恢复原值、取消离开、多余列和 123 行预览分批加载。另在微信内滚到末项，操作底部按钮与系统返回。
+
+## 2026-12-26 未评名单误报完成，关闭评分详情后不能切页
+
+- 评分任务把汇总当作单人名单，读取失败也显示全部完成。对象活动改读完成情况，单人按评分人标识查未评对象，分页短缺和过期响应不得当作完成。运行 `node scripts/scoring-task-pending-mini-test.js`，检查第 51 人、跨部门同名组、换岗和关闭重开。重复的行样式会让手机表头重新出现，固定操作列宽还会挤压内容。手机只保留卡内字段名，平板核对三列对齐。
+- 明细读取占用整页操作状态，关闭后未释放。改由弹窗管理读取，记录不符或内容缺失时回到原名单。模板全部选择“不了解”须核对逐题标志和数量，不能把真实 0 分也显示为不计分。运行 `node scripts/scoring-result-detail-test.js`，检查读取中关闭、换页和失败后重开。
+
+## 2026-12-26 网页结果筛选丢失可选部门，跨部门同名组难以区分
+
+- 限定权限下只看筛后结果会丢失其他候选。网页按当前活动和视图的授权结果建立选项，选组时同时带上所属部门，换部门时清除原组。刷新后移除失效项，失权后清空原数据。授权分配下拉框也按部门分组。长选项可换行，展开最后一题时将说明滚入视野。
+- 运行网页 `admin-results.spec.js` 和 `authorization.spec.js`。用两个部门的同名组检查实际请求、选项和结果，切换完成情况再撤销权限。小程序运行 `node scripts/work-group-scope-test.js`，再分别操作部门、身份类别和职能组，核对已选值和当前行。
+
+## 2026-12-26 等第筛选缺项，评优重开后遗漏原名单
+
+- 分组公示只读顶层展示方式，筛选后还按可见行重算选项。两端按各组判断，全部为等第时等待分页读完再筛选，保留未评级和其他等第。混合展示时不把缺分计作 0 分。小程序长等第须允许换行并给姓名留出宽度。
+- 评优名单只按候选回显，失效项可能被直接丢弃。已存项单独保留，按身份和所属部门筛选，确认时核对当前窗口、公示、条款和名额。缺少选择数据不能当作主动清空，取消后的旧确认不得写入。
+- 运行 `node scripts/scoring-objective-mini-test.js`、`node scripts/scoring-home-lifecycle-test.js`、`node server/test/scoringObjectPublicationAdminMini.test.js` 和网页 `scoring-publication.spec.js`。另在小程序普通端和管理端分别检查失效项重开、名额限制、取消和重复确认。
+
+## 2026-12-26 人事详情改写未编辑的时间，旧确认可操作重新打开的成员
+
+- 打开详情就把各类值转成日期，修改备注也可能丢失原时分秒。按类型格式化显示，未改字段保留原值。运行 `node --test scripts/hr-member-detail-view-test.js`，覆盖 4 个时区、跨年、看似日期的文本和原始秒数。目录搜索与筛选等高，长部门名换行后仍要能清除。
+- 原测试只模拟同步收键盘和单次确认。初设、重置、停用口令须先结束输入，确认期间冻结已核对的值。离页或重开同一成员后旧确认失效，超时只核对原操作。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/memberPassphrase.test.js` 和 `node scripts/dialog-focus-test.js`，核对迟到输入、取消和重复确认的请求次数。
+
+## 2026-12-26 人事模板松手后落错行，导入复核混用不同列的决定
+
+- 拖动末次移动可能在 33 毫秒内被略过，滚动后旧位置也会失效。松手重测本组，按单行虚影高度限制位置，取消或换表后忽略旧测量。编辑框为换行保留高度，保存忽略空行。删除和放弃确认核对当前草稿及目标。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/hrTemplateEditorDrag.test.js` 和 `node scripts/hr-template-save-continuation-test.js`。
+- 逐行编辑直接比较原表和整理后的身份信息，可能清除未修改的任职标识和版本。批量编辑共用草稿又可能把另一列的部门用于选组。按相同规则比较，分列保留草稿，只提交当前列。运行 `node --test server/test/hrImportPage.test.js server/test/hrImportReview.test.js`，检查清空再填、跨页选择、3 种列表中的逐行操作和已处理数量。
+
+## 2026-12-26 审核列表只见首页，审批后旧详情仍可操作
+
+- 我的提交和审批历史只读前 50、100 条，读取异常还可能显示没有待办。滚到底按原分页位置续读，按申请编号去重。续页失败保留已有行，失权清空。无未读记录不显示全部已读。零步骤不再把防止除零的 1 显示为实际进度。
+- 准备审批材料后须复核页面和工作角色，审批成功后等待原详情读回。读取失败只重读，不能重发审批。运行 `node --test server/test/auditListLoading.test.js server/test/auditListRecoveryMini.test.js server/test/auditSubmissionActionPage.test.js`，检查重试、离页、换岗和连续点击。
+
+## 2026-12-26 签名取消后空预览，旧确认和迟到文件影响新页面
+
+- 读取失败曾显示空签名库，取消重写会丢原图。未登录不得读取签名或选文件。取消保留已确认内容，失效草稿只提供返回。保存、默认和删除不能并发，删除确认只对当前页面有效一次。返回前台只处理原请求结果。
+- 验签切换匹配记录仍需同一份文件。文件内容只放本页内存，切换查询后忽略迟到的读取，失权时清除旧结果。运行 `node --test server/test/auditSignaturePagesMini.test.js server/test/auditBlankSignature.test.js server/test/auditSigningReturnOrientation.test.js server/test/auditVerificationResultFrontend.test.js`，核对取消、重写、切后台、文件读取异常和换岗。
+
+## 2026-12-26 场地时间键盘禁用有效分钟，切周后旧时段仍可预约
+
+- 输入第一位就按完整分钟判断，10 点 29 分时可能无法输入 10 点 45 分。同小时结束时间须按完整分钟判断，仍检查开放时段和占用。矮屏核对时间键盘确认区可点击。
+- 新周读取中或失败时旧单元仍可点，普通端还按屏幕纵坐标猜时间。切周立即清除旧列，仅接受当前周有明确日期和时刻的单元。运行 `node --test server/test/venueBookingTimeKeyboardMini.test.js server/test/venueTimetableMini.test.js`，覆盖退格、切换时分、表头留白、请求乱序和重试。
+
+## 2026-12-26 场地编辑覆盖未读字段，借用和审批列表沿用过期数据
+
+- 场地整表保存可能把未读字段写空，3 个开关并发写入会覆盖前一次设置。字段不全禁止保存，开关逐次按已确认值写入。运行 `node scripts/venue-manage-regression.js`，检查双击、权限变化、回读失败和关闭后重开。
+- 借用列表合并日期范围内记录和范围外待审批时，任一请求失败都不能继续操作旧卡片。指定状态只显示与标签相符的记录。待审批与历史刷新被拒须清除旧内容，迟到的人员列表不能重开弹窗。长申请标题随正文滚动。运行 `node server/test/venueManageBookingsMini.test.js`、`node scripts/venue-pending-panel-test.js` 和 `native-pending-toolbar.spec.js`，核对两个审批入口、断网重读、长意见和底栏。
+
+## 2026-12-26 授权范围切换后扩大，预览失败仍可提交上一版本
+
+- 新增岗位条件时仍保留整组织范围，按并集计算会扩大授权。明确添加条件才移除整组织范围。切换为与本人相同时按组暂存手选值，不随预览发送。恢复遇到部门冲突须确认。运行 `node server/test/authorizationMiniPage.test.js` 和网页 `authorization.spec.js`，验证两组同名组、删除前组、取消及未选部门不匹配。
+- 恢复版本失败未清除上次提交参数，批量撤销只返回部分预览也可继续。切换版本即撤销旧确认，逐项对照分配人、对象、字段、时间和岗位。运行 `node scripts/authorization-changes-mini-test.js`，覆盖编码参数、2 项只返回 1 项、重复提交、权限变化和结果未确认。
+
+## 2026-12-26 权限和分享目录串用搜索条件，读取失败误报为空
+
+- 权限页签共用搜索词，刷新时未重算筛选人数，离开查询页签后旧岗位目录仍会弹出。各页签独立保留筛选，收起高级筛选仍能清除条件，换岗或撤权清理旧数据。运行 `node --test server/test/adminPermissionDirectoryMini.test.js server/test/authorizationMiniPage.test.js`，检查读取期间搜索、保存后刷新及失效岗位。
+- 分享成功后沿用来源关键词会隐藏分享记录。重复点击当前页签保留勾选，切换目录时清理不适用的条件。只读岗位性质不保留空操作行。组织搜索保留输入中的空格，目录及身份卡区分读取失败、确无数据和未获授权。运行 `node scripts/assignment-nature-entry-test.js` 和 `node --test server/test/organizationCopyMiniPage.test.js server/test/identityCardPage.test.js miniprogram/subpackages/org/pages/identitySwitch/tests/identitySwitchContract.test.js`。
+
+## 2026-12-26 日程规则操作名称与实际对象不符，详情滚动检查遗漏
+
+- 日程规则卡误用“编辑日程”，改为“修改”。网页运行 `calendar.spec.js`、`work-group-summary.spec.js` 和 `card-secondary-actions.spec.js`，在规则卡内定位操作，检查只读、修改和复制权限。日程和评分详情的滚动正文同时保留共享滚动样式和自然高度，检查长说明最后一行与底栏位置。
+- 人事模板的重复选项提示依赖组件内的标签选择器，改用专用类。场地列表与规则窗口的两个重试按钮补齐按压时长。用 `node scripts/miniprogram-compat-audit.js` 和 `node scripts/ui-audit.js --strict`，核对提示与操作文字换行、移除重复项只作用于当前字段、重试按钮单独反馈。
+- 运行 `node scripts/dialog-scroll-contract-audit.js`、`node scripts/dialog-keyboard-audit.js`、`node scripts/ui-control-completeness-test.js` 和 `node scripts/button-alignment-test.js`。以上各条的模拟请求只核对前端参数和回读处理，浏览器中的小程序样式检查只反映布局。真实持久化和微信原生操作须单独验证。实体手机、Pad 竖屏及横屏未完成现场验证。
+
+## 2026-12-26 页面依赖和变量变化导致旧测试误报
+
+- 人事与评分的 6 个用例中，5 个因模拟环境遗漏 `dialogFocus` 无法加载，1 个时间检查仍匹配已改名的详情变量。补齐依赖，保留逐记录核对时间与复核状态的要求。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/authCredentialExport.test.js miniprogram/subpackages/scoring/pages/admin/tests/personnelUiContract.test.js` 和 `node scripts/submission-feedback-test.js`，另查权限读取与保存超时分别提示、评分明细只报错一次、重开后时间标记跟随当前记录。
+- 场地两份测试直接打开子编辑器，漏设父窗口可见，保存后不会回读。运行 `node --test server/test/venueActivityParticipantsMini.test.js server/test/venueConditionPickerMini.test.js`，按实际打开顺序检查活动保存后只读回一次、同名职能组保存后可重开。
+
+## 2026-12-26 对象活动的未评任务导出只有表头
+
+- 任务查询和导出把岗位当作活动对象，全部对象、指定对象和对象分组都匹配不到。两处现在共享评分人、目标和已提交记录的计算，只有未完成岗位进入报告。对象任务按组织、活动、评分岗位和对象识别，规则变更后保留原提交，停用规则和失效来源不再产生待评。
+- 任务选择器曾把活动编号当成岗位编号。选择器、任务列表和完成度按实际岗位、性质和活动可见性检查。查看任务、导出成绩都不能替代任务导出授权，发送前再次核对获准岗位，防止授权在生成文件期间过期。工作簿的 50,000 行上限包含表头。
+- 运行 `node server/test/scoringObjectTaskExport.test.js`，检查授权、对象分组、历史提交、101 个岗位分页、超量明细、人员活动与实际 XLSX 回读。在隔离数据库运行 `node server/test/auditTemplateSaveIntegration.test.js`，通过 `server/test/helpers/scoringObjectSubmissionCases.js` 核对实际提交前后、单岗授权、跨组织拒绝、撤权与成绩不变。
+
+## 2026-12-26 评分结果的部门目录缺失和同名组误筛
+
+- 只依赖独立字典时，已有结果的岗位也可能没有筛选入口。优先用可见目录，缺失时仅从当前活动和视图的已授权结果按同一岗位补出部门与职能组，不把两列拼成不存在的组合。切部门清空旧组，切活动和岗位后旧响应不能覆盖新列表。
+- 运行 `node scripts/work-group-scope-test.js`，并在微信开发者工具分别用完整目录和空目录打开评分结果。选中两个不同部门的同名组、换部门、横滚到末项，检查可见区域、选中样式与发出的条件。
+
+## 2026-12-26 评优名单切后台后丢失草稿
+
+- 选择器关闭时临时选择随组件销毁，同一用户返回也得重选。仅限原账号、岗位、活动、公示、名单条件且重新取得指定权限后恢复选择。提交中离开时先回读，区分已保存和结果待确认，保留后来修改的名单，禁止自动重发。
+- 运行 `node scripts/scoring-home-lifecycle-test.js` 和 `node scripts/scoring-home-return-refresh-test.js`。覆盖人员、对象、清空选择、延迟返回、撤权与换岗。
+
+## 2026-12-26 场地日期跨日偏移、日末漏项和状态混算
+
+- 管理列表把系统时区的文本当成数据库时间，日程还把结束日 23:59 用作不包含的上界。两条路径按配置的时差换算，整日以次日零点为排他上界。按时刻判断相交，跨日占用分段展示，保留明确的分钟或秒边界。别的组织只能看授权范围内的信息。
+- 网页合并待审和日期范围内的记录后还要按显示状态筛选。读取被明确拒绝时清理列表和选中项。运行 `node --test server/test/venueBookingRange.test.js`、`node scripts/time-system-audit.js --strict` 及网页 `venue-admin-tabs.spec.js`。隔离库运行 `node server/test/venueConfigurationAuthorizationIntegration.test.js`，覆盖跨年两秒、整点、最后一分钟、31 日和 32 日。
+
+## 2026-12-26 小程序分包重复打入大块布局
+
+- 共享组件的模板和样式被复制到多个分包，导致分包超过项目限制。仅对没有相对依赖的指定布局共用主包模板与样式，保留分包组件注册和脚本。修改源文件后重新生成，禁止直接修改副本。
+- 运行 `node scripts/miniprogram-package-resources.js --write`、同名只读校验、`node --test server/test/miniprogramPackageResources.test.js`、`node scripts/miniprogram-compat-audit.js`，检查引用、包体大小并冷启动主包和所有分包入口。
+
+## 2026-12-26 客观题给出可选分值却只渲染输入框
+
+- 微信开发者工具中原数据为数值数组，题上显示可选分为 0、5，视图根据嵌套数组长度判断时却显示输入框。视图使用预先计算的题型标志和独立的分值字符串列表，内外层循环分别命名。选中值按字符串比较，零分和空白分开。
+- 运行 `node scripts/scoring-objective-mini-test.js`。微信内用 14 道双选项题核对 28 个分值按钮和 0 个自由输入框，点首题 0 分，滚到最后一题及保存，再验证预览由 60 行追加至 120 行和 123 行且末行完整可见。人员录入与已选录入人保留同岗的结构化标签，旧数据只有名称时不拆字猜测。
+
+## 2026-12-26 混合模板录入候选返回多余字段，身份条件漏掉可录入任务
+
+- 派生规则把岗位原始行直接放入候选。按原始岗位判断范围，输出时仅保留录入、分值和显示所需的字段，成功响应统一使用评分隐私处理。只有可管理条目的人员目录显示对应岗位的结构化资料。组织、任务、登录角色、未授权和旧客户端分别验证。
+- 评分规则使用 `identityId`，活动可见性使用 `identityCategoryId`。漏传后者时，合法岗位无法录入，已经保存的分数也会在重算中被漏掉。两个字段现取同一个有效岗位的身份。核对身份、岗位性质、部门、职能组时不合并同一人的不同岗位。所有活动后续计算及公示重建使用相同判断，有效公示缓存继续返回原值，本次不主动重算历史。
+- 运行 `node server/test/objectiveScorePrivacy.test.js`、`node server/test/scoringResponsePrivacy.test.js` 和 `node server/test/scoringResultCompleteness.test.js`，验证隐私、切岗、零分、缺分、加权、公示命中和重建。在隔离库运行 `node server/test/authorizationIntegration.test.js`，验证试导入、确认后读回、越权拒绝和混合规则缺主观分时无总分。
+
+## 2026-12-26 同秒审核记录分页漏项，签名操作时身份已经变化
+
+- 同秒记录只按时间排序，前后两页可能重复一条并漏掉另一条。“我的申请”和审批历史在时间后追加唯一编号排序。运行 `node --test server/test/auditListRecoveryMini.test.js`，核对跨 50 与 100 行边界。两次请求间增删记录时仍需要重新读取列表。
+- 签名页显示后会话可能已经变化。进入签名板、保存、设默认或删除前重新检查，在当前窗口说明，身份变化仅重新读取，不重放旧操作。运行 `node --test server/test/auditSignaturePagesMini.test.js`。未登录、已过期、已换岗、离页和旧确认分开验证。
+
+## 2026-12-26 小程序排期详情按设备时区重复换算
+
+- 周表返回的旧版日期加时分已按系统时区展示。管理和普通端共用排期字段转换，仅解释旧格式；保留列表的绝对时间以及单项待核对标志，按原有授权控制详情内容。
+- 运行 `node --test server/test/venueActivityTime.test.js`，分别用不同时区进程核对跨年午夜、UTC 列表和两处打开入口。周表短屏布局用 `web/tests/e2e/native-pending-toolbar.spec.js`，模拟页面设置设备视口再测末格、日期与小时，避免手机按 980 像素缩放。
+
+## 2026-12-26 授权集成用例用微信提示代替实际应用弹窗
+
+- 评优提交已使用项目自定义消息，测试页面仍只提供原生提示。使用实际消息模块在本地承接弹窗，缺少名额时不能发送保存，改正后只保存和回读各一次。隔离库运行 `node server/test/auditTemplateSaveIntegration.test.js`，核对自定义消息、回读名单和关闭状态。
+
+## 2026-12-26 口令和资料同时保存，窄屏键盘弹起后口令框被底栏遮住
+
+- 口令和资料两个保存入口在等待收键盘时共用窗口状态，互斥到提示或确认关闭。拒绝底层迟到的输入，旧窗口回调不能解除当前窗口的保护。标题在窄屏输入时仅收起重复姓名，正文及确认保留完整姓名，关闭按钮不得收缩。
+- 运行 `node scripts/hr-member-passphrase-overlay-test.js`、`node scripts/hr-profile-layout-test.js`、`node scripts/dialog-keyboard-audit.js` 和 `node scripts/button-alignment-test.js`。320 × 568 模拟高度 326 的键盘，检查输入框与底栏矩形无交叠，另测两按钮交替点、错误原因可见、关闭提示后改正和取消确认。实体设备仍需现场验证。
+
+## 2026-12-26 人事模板误删大小写不同的选项和键盘定位过早
+
+- 去重按去除首尾空白后的原值比较，与历史填写和保存保持一致，不能把 B1 和 b1 合并。多行输入高度变化时只定位当前焦点，拖动离开边缘时不再执行上次的滚动。
+- 运行 `node scripts/hr-template-save-continuation-test.js`、`node --test miniprogram/subpackages/scoring/pages/admin/tests/hrTemplateEditorDrag.test.js server/test/hrProfileTemplateSaveRoundTrip.test.js` 和 `node scripts/dialog-focus-test.js`，核对保存回读和继续输入后的首末字段。
+
+## 2026-12-26 权限核对沿用旧岗位或已失效的确认，长名单同时传了两份
+
+权限编辑在发出保存前只判断是否忙碌以及是否存在核对请求，没有对照打开编辑页时的工作角色。原有测试覆盖了隐藏页面后的过期响应，没有覆盖核对完毕到实际确认之间换岗、重新读取分配资格、版本不符、影响人数与行数不符、成功返回前再次点击。核对、翻页和确认都复查进入编辑页时的角色。重读资格或成功保存立即作废原确认，未确认写入结果时提示先核对，不能重复提交旧请求。核对时收起键盘并忽略迟到的输入，分配资格未选时使用现有自定义提示。
+
+核对曾把原始结果和逐人对照值一并传入界面。按 501 个模拟岗位和目录中 64 项既有权限组合，调用实际影响分析函数后，核对期间最大一次 setData 从 1,829,762 字节降至 66,368 字节。只对当前页的 20 个岗位生成对照，26 页完整保留了 501 个岗位，模拟保存中也是 501 个岗位。运行 `node server/test/authorizationMiniPage.test.js` 复查这 9 个新增场景，另在微信手机、Pad 竖屏和横屏核对末行、真实键盘和确认按钮。
+
+- 翻页、核对、修改和保存遇到换岗或失效预览时，均调用项目自定义弹框说明原因。只在当前可交互的页面提示，离页、处理中和加载中的旧事件不能造成第二次操作。运行 `node scripts/submission-feedback-audit.js` 及 `node --test server/test/authorizationMiniPage.test.js`，检查每个入口仅提示一次，且不提交旧预览。
+
+## 2026-12-26 日程和通讯录无法移除失效条件，清空后范围可能放宽
+
+- 旧值在字典中消失或职能组所属部门改变时，编辑区不能只显示摘要。按原有标识保留可移除的选项，不得重新加入。手动清空会扩大范围时显示前后条件，联动冲突分别列出每个组和所属部门，取消时保留原值。确认返回后仍须检查是否为原条件。
+- 两端共用 `shared/contactDirectoryView.js`。运行 `node scripts/work-group-scope-test.js`、`node scripts/calendar-participant-source-editor-test.js`、`node --test server/test/calendarRuleInteractionsMini.test.js` 及网页 `work-group-summary.spec.js`、`contact-directory.spec.js`、`calendar.spec.js`，覆盖同名组、失效项、最后一个选择、取消和保存回读。
+
+## 2026-12-26 列表和日程在开始或结束前一秒显示了不同状态
+
+- 网页的无时区 SQL 时间曾按浏览器时区解释。日程详情仅有分钟精度，开始和结束可能比实际提前。列表按统一的绝对时间解析。服务端只在授权详情增加精确起止时刻，两端优先使用。原分钟字段保留，跨组织仅可看占用时不返回精确字段。
+- 运行 `node --test server/test/venueActivityTime.test.js`，在隔离库运行 `node server/test/venueConfigurationAuthorizationIntegration.test.js`，网页复查 `venue-schedule.spec.js`、`venue-detail.spec.js` 和 `venue-admin-tabs.spec.js`。用跨年 2 秒的借用对比开始前、开始、零点、结束前与结束时刻，核对新旧响应及撤销后排期。
+
+## 2026-12-26 评分结果筛选与导出不一致
+
+- 切到规则页更新目录再返回时，结果页曾显示“全部”，实际请求仍沿用旧部门、身份和职能组。复用结果前要核对活动、授权、当前目录和组所属部门，合法条件保留，失效条件清除。运行 `node scripts/work-group-scope-test.js`，检查切换页签、同名组、查询和导出的实际请求。
+- 仅有结果授权时，导出曾按可查看的评分任务算权重，页面有分数，表格却没有。总览与页面都按当前规则计算权重，记录、输出对象和完成任务仍分别按权限筛选。隔离库运行 `server/test/auditTemplateSaveIntegration.test.js` 中的 `scoringResultAuthorizationCases`，读回 Excel 核对分数和不可见行。不能只看导出成功提示。
+
+## 2026-12-26 大字号分值遮挡与多岗重复
+
+- 窄屏双模板汇总曾挤窄名称，放大字号后当前编辑标记、提示和键盘末键相互遮挡。分值和提示预留标记宽度，模板比例单独换行。运行 `node scripts/scoring-question-scroll-test.js` 和 `node scripts/scoring-answer-input-test.js`。检查 320 像素宽、短横屏、放大字号、快捷输入、选择和取消不了解、分值按键与最后一题。实际评分和导航栏数值居中，提示与标记不得相压。
+- 同文案的部门和职能组曾被合并，任务卡、审批人、评优和任职详情又曾将同一岗位重复显示。按维度显示，摘要只补充额外角色。历史岗位缺失时不展示现任岗位。运行 `scripts/personnel-picker-test.js`、`scripts/scoring-task-pending-mini-test.js`、`scripts/scoring-home-lifecycle-test.js`、`server/test/venueFirstApproverRows.test.js`，以及网页 `scoring-directory.spec.js`、`scoring-publication-admin-objects.spec.js`、`venue-rules.spec.js`。用同名多岗、额外角色、无岗位、长姓名、历史数据和最后一行验证。
+
+## 2026-12-26 组织切换和任职编辑的可用操作
+
+- 岗位失效后重新加载会覆盖切换失败提示，目录刷新失败又可能保留失效操作。只提示一次，先移除已明确拒绝的组织或岗位，切换会话时清掉旧组织。运行 `miniprogram/subpackages/org/pages/identitySwitch/tests/identitySwitchContract.test.js`。
+- 旧权限和统一授权两个成员详情接口都曾漏掉身份适用的工作性质。查询多个组织时，还曾把其他岗位可用的操作显示在当前岗位下。保留按组织读取的身份性质编号，编辑、删除和新增必须同时满足当前角色及行、字段权限。按成员和岗位编号合并重复摘要，保留未匹配记录。学号搜索仅限人事成员管理已授权行。
+- 运行 `server/test/hrAssignmentActionScope.test.js`、`server/test/hrAssignmentNatureDirectory.test.js`、小程序 `personnelViewModel.test.js` 和网页 `authorization-business-entry.spec.js`。隔离库运行 `authorizationIntegration.test.js`，覆盖字典改名、仅职能组可写、保存回读、撤权和跨组织拒绝。测试中不得给删除能力设置字段限制。
+
+## 2026-12-26 选人和选组确认后遗留旧条件
+
+- 审核下一步指定人员曾丢失身份筛选，空岗位范围回退到人员编号，失效岗位无法确认移除。明确的空授权应为空，仅兼容有明确岗位编号的旧记录。清空指定部门时清除旧组，提交仅发送当前有效维度，保留工作性质限制。运行 `server/test/auditListRecoveryMini.test.js`、`server/test/auditConditionPickerMini.test.js`、网页 `admin-audit.spec.js` 与 `audit.spec.js`，核对目录加载时离页、重选、移除按钮可点、跨部门重新指定和保存参数。
+- 联系人切换岗位时，旧部门和组筛选可能挡住目标。只移除冲突的筛选类别，保留其他条件，失败后可再试。运行 `server/test/contactDirectoryComponent.test.js`、网页 `contact-directory.spec.js` 与 `calendar.spec.js`，核对同名组、长角色及滚到底后能看到末项。
+- 场地指定审批人曾只显示摘要，长名挤出可用区域。两端均复用岗位标签，取消不写，确认后保存岗位编号。运行 `server/test/venueConditionPickerMini.test.js`，隔离库运行 `server/test/venueRuleEditorIntegration.test.js`。测试必须从读取场地、打开规则窗口开始，新增后核对该场地的重新读取请求与新增编号。
+
+## 2026-12-26 同名评分对象、空交集和筛选回传
+
+- 活动引用不同部门的同名职能组时只有组名，规则与公示也无法区分来源。使用当次获准的目录按来源编号关联，部门标签与原对象分组各自筛选。公示目录只有岗位时，所有对应岗位指向同一有效部门才显示标签。缺少、冲突、失效的来源不推断，不修改保存时的对象编号和分组。公示与规则两端复用 `shared/scoringObjectChoices.js`。检查 `scripts/work-group-scope-test.js`、`server/test/scoringActivityLocationSetupMini.test.js`、`ruleParticipantScope.test.js`、网页 `scoring-admin-objects.spec.js` 与 `scoring-publication-admin-objects.spec.js`。
+- 微信转交嵌套数组时偶尔使用连续数字键，直接调用数组方法会报错，或把指定部门当成了全部。统一用 `pickerList` 解析连续下标，不把任意业务字典当数组。查看候选和确认时均检查权限及目录状态。检查 `scripts/list-filter-row-test.js` 和 `scripts/work-group-scope-test.js`，在开发者工具内滑到末部门，确认同名组、两个筛选交集为空与清空重开。
+- 评分输入框只有右边预留编辑标记宽度，窄屏大字号提示换行后向左偏。左右保留相同空间，允许提示分行。运行 `scripts/scoring-question-scroll-test.js`，逐行量提示中心，选中和取消不了解后再切题、输入分值、返回修改并提交。
+- 网页筛选隐藏已选项后不能取消，移除后键盘焦点又会跳出弹窗。允许在选中区移除可更改项，禁用、保存中和禁止移除项不响应。按键移除后保持窗口内的焦点。运行 `scripts/personnel-picker-test.js`、`server/test/scoringObjectPickerMini.test.js` 和网页 `admin-rule.spec.js`，检查短屏长名、失效项、空格键、回车键和取消重开。
+
+## 2026-12-26 人事调岗后筛选项消失、只读组被连带清空与同名组确认歧义
+
+- 当最后一个岗位离开原部门或原职能组，成员目录刷新曾保留已不在候选中的条件，筛选标签全部消失但列表仍为空。普通目录与受限目录现在用本次返回的可见岗位重查旧部门和组别，保留有效交集和其他筛选条件。
+- 网页任职编辑曾通过切换部门间接清空只读职能组，提交时又被字段权限拒绝。已有组且无权修改组时不可换部门，原本无组且允许修改部门时仍可操作。只读岗位和其他组织目录保持原有权限。
+- 资料适用、授权、评分活动和预约规则的清除确认过去只写组名。两端现将每个冲突组与其所属部门分行显示，保留项不出现在清除提示里。取消不改草稿，确认仅移除冲突项。
+- 运行 `node scripts/work-group-scope-test.js`、管理端 `hrDirectoryFilter.test.js`、`memberAssignmentAccess.test.js`、`server/test/venueConditionPickerMini.test.js`，网页检查 `authorization-business-entry.spec.js`、`authorization.spec.js`、`scoring-activity-usability.spec.js`、`venue-rules.spec.js`。核对同名组、取消重开、无组与只读组、调岗后刷新。手机及 Pad 竖屏、横屏未完成现场验证。
+
+- 组织间复制接收配置时，原先的两端选择框只显示拼接名称，切换目标部门仍能选中其他部门的同名职能组。目标组织的候选现在保留旧名称，并从同一份授权目录补出组名、部门编号和部门名。两端按本条规则明确指定的部门编号筛选，单部门打开即选中，多部门保留并集。同批新建组跟随本批目标部门。更改部门导致组失效时须重新选择，不能把空组当成范围不限直接提交。旧服务端缺少部门编号时保留原名称和所选编号，不猜所属部门。运行 `node --test server/test/organizationCopyWorkGroups.test.js server/test/organizationCopyMiniPage.test.js` 和网页 `organization-copy.spec.js` 中的同名组与旧版候选两例，核对取消、清空、重开、部门标签和实际请求。来源记录没有提供组与部门对应关系时仍按原内容显示，不能据此推断已核实来源部门。
+- 组织复制曾同时挂载岗位和字典选择器。每次只挂载当前窗口，显隐和背景锁定共用 `picker`，不要向另一个窗口传入不匹配的候选。运行 `node scripts/ui-audit.js --strict`、`node scripts/dialog-scroll-contract-audit.js`。
+
+## 2026-12-26 审批范围、目录重试与同名人员
+
+- 审核及场地流程重新确认原有部门时，曾把目录里已不存在的职能组悄悄删除。仅剔除已知冲突，失效项保留到主动处理。场地规则失效审批岗位也保留原编号，待完整目录返回再提示重新选择。目录失败或仍在加载时不得误报失效。场地只读状态不显示可操作入口，重试成功后恢复名称。运行 `server/test/auditConditionPickerMini.test.js`、网页 `admin-audit.spec.js`、`venue-rules.spec.js`，核对未更改就确认、明确移除、目录重试、无组部门和单一部门清空仍不能越界。
+- 日程及通讯录切换到同部门或同组时可能覆盖手选条件，取消相对条件也可能扩大范围。变更前显示受影响项，取消保留原值。通讯录窄屏预留完整标签列。日程折叠区只有同名成员、无岗位区分时，使用已授权的现有岗位标签，不补查个人信息。运行 `scripts/work-group-scope-test.js`、网页 `work-group-summary.spec.js`、`contact-directory.spec.js` 和 `venue-participants-layout.spec.js`。
+
+## 2026-12-26 文件选择和读取跨越编辑窗口
+
+- 选章、选择验签文件和申请附件的选择或读取结果可能回到已关闭的窗口、下一份草稿或其他组织。核对组织、工作角色和当前编辑批次，卸载和取消时作废，原生选择器暂时隐藏页面时保留当前操作。读取完成前禁止抢先提交。附件正文留在页面私有内存，不随视图更新发送；移除、取消和卸载后释放。
+- 运行 `node --test server/test/auditAdminMaterialMini.test.js server/test/auditAttachmentSelectionMini.test.js server/test/auditSubmissionActionPage.test.js`。检查选择和读取分别延迟、读失败重试、关闭再开、真实前端参数、保留旧附件、上传字节及保存后刷新。
+
+## 2026-12-26 横滑末项过宽和公示页启动失败
+
+- 320 像素宽的网页中，末项宽 348.5 像素，只有 187 像素可见。小程序的长组名也可能出现右端可点、开头已经离开视口的情况。网页通讯录的选项宽度以本行的剩余空间为限。小程序共享横滑轨道按内容定宽，只有单个选项和内部标签换行。公示的 5 行继续保留等级数量和再次点击取消。运行 `scripts/list-filter-row-test.js`、`scripts/scoring-home-lifecycle-test.js` 与网页 `contact-directory.spec.js`，检查滑到最右端后同一选项左右两边、部门标签与点击范围。实体手机与 Pad 仍需现场核对。
+- 提取共用公示筛选时误删了页面的对象目录、弹窗状态及目标类型声明，构建仍能通过，打开公示页时才报错。恢复本页状态，仅抽取无副作用的筛选函数。运行 `server/test/scoringObjectChoices.test.js` 和网页 `scoring-publication-admin-objects.spec.js`，在三档宽度分别打开已有公示、指定一个评优对象、取消再选，核对传出的活动对象编号。
+
+## 2026-12-26 切题、切人和关闭弹窗后仍收到旧输入
+
+- 桌面端实体键盘的输入事件只核对题号，同题选择“不了解”、离开又返回后，旧输入仍能把它改成分数，失焦也可能中断新题。每次切题、切换状态和重开输入框时更换原生节点，同时核对题号和输入批次。同一题连续键入保持焦点。运行 `node scripts/scoring-answer-input-test.js`，验证连续输入、回切、旧焦点、收起再开以及提交的答案。在微信开发者工具中再用原生输入、快捷分、选项题、上题和下题复测。
+- 人事详情只有一个岗位操作按钮时，底部多余留白挤走了短屏末项。确认、报错与保存时仅禁用原生口令框，背景仍有掩码，取消或换人后迟到事件还能改写新草稿。按实际按钮安排底部空间，叠窗与提交中用等尺寸占位替换原生框，每次复用检查输入批次。运行 `node scripts/hr-profile-layout-test.js` 及 `node --test scripts/hr-member-passphrase-overlay-test.js miniprogram/subpackages/scoring/pages/admin/tests/memberPassphrase.test.js`，确认取消无请求、换人为空、成功回读、错误重试及口令不进入日志。
+
+## 2026-12-26 筛选后的阅读位置、长选项和公示权限
+
+- 人员、对象候选滚到底后切换部门、职能组或连续搜索，内层仍可能从上一批的末项开始。共用模板在新筛选时交替定位到候选容器与首项，勾选、移除、选中区展开和无关更新保留阅读位置。运行 `node scripts/personnel-picker-test.js`、`node --test server/test/scoringObjectPickerMini.test.js`。在微信开发者工具中验证滚到末项、选中、筛选、回到底部、连续搜索和确认原选项。只改动态节点名称可能在相同结果下失效。
+- 网页短屏下长标题和已选卡片互相挤压。标题限定高度并可滚动，超高卡由正文滚动承接。运行网页 `admin-rule.spec.js`，切换横竖屏时先核对可见层已适配新高度和焦点仍在末项，再分别点击或检测上下两端，核对取消、确认与返回焦点。
+- 公示返回时过早用第一批名单清除了末批才出现的筛选，权限失效还可能残留筛选或旧名单。仅在同一活动、同一展示对象且仍有权限时保留条件，用完整名单核对。换活动或权限失效清除列表、选项和页码，名单缩短后以实际可见页为准。运行 `node scripts/scoring-home-lifecycle-test.js`、`node scripts/scoring-home-return-refresh-test.js`，核对续批中断、权限丢失、同名组和人数恢复。
+- 授权编辑的第二条岗位条件曾显示已选 2 个职能组，但没有任何已选卡片可取消。网页过滤了已调到其他部门的组，两端又只遍历当前目录，漏掉不再可见的原部门和组。当前目录可见的旧组保留名称和部门标签，不可见项只显示已有失效提示，移除后不能直接重选。取消最后一组会使职能组不受限制时先说明并确认，取消不更新草稿，换岗、停用或离开页面后旧确认不写回。运行 `node --test server/test/authorizationMiniPage.test.js` 和网页 `authorization.spec.js`、`hr-profile-applicability.spec.js`，检查多组同名、部门缩小、取消重开、删除前组后保存末组、失效项移除与只读状态。
+
+## 2026-12-26 目录刷新与取消后的旧选择
+
+- 新建与编辑审批时，必选项曾提示“全部”，刷新后旧下标会指向新身份，取消的步骤名也能带入指定人员。必选项复用“请选择”，刷新清空对应下标，指定人员独立命名，加载新名单时清除上次的候选。运行 `node --test server/test/auditNativePickerMini.test.js server/test/auditConditionPickerMini.test.js server/test/auditSubmissionActionPage.test.js`，检查新建、编辑、模板首步、下一步、同名组切换和保存回读。
+- 场地审批在目录变更后仍能提交旧条件，日程的旧确认也可能在切页或权限变化后触发写入。场地按现有目录再次检查可选项，未知部门不等于无限制，保留可修正的旧选择。日程确认核对当前组织、角色、编辑目标和草稿。运行 `node --test server/test/venueConditionPickerMini.test.js server/test/calendarNavigationMini.test.js`，验证失效时无请求、重新选择后正常保存。
+
+## 2026-12-26 大字号下负分末位和规则标签换行
+
+- 320px 宽、字号放大至 150% 时，编辑标记挤得 `-99.75` 的末位另起一行。520px、900px 宽时，规则卡的内边距和卡间距也挤断了四字标签。窄屏为编辑标记对称留空，平板缩小规则卡横向间距。运行 `node scripts/scoring-question-scroll-test.js`、`node scripts/scoring-answer-input-test.js`。用 Chrome 按小程序样式模拟的 306 个样本中，分值换行从 4 次降到 0 次，规则标签换行从 34 次降到 0 次。
+
+## 2026-12-26 被评对象筛选显示全部却查不到结果，展开明细看不到标题
+
+- 分组或来源失效后，控件回到“全部”，查询仍带旧值。只有完整候选能证实原项已消失时才清除该项。计算、明细、记录在续批时发现失效也要丢弃旧结果，从第一批重读。运行 `node scripts/work-group-scope-test.js`，模拟 12 项移除 1 项，核对结果与导出均为 11 项，并检查空结果及缺少候选信息时保留原条件。
+- 切到完成情况后仍显示对象排序，切回明细时又沿用隐藏的评分人条件。独立任务页重试进入另一活动时也会带入原关键词和岗位条件。按视图移除不适用的条件，重试换活动与正常切换采用相同的重置逻辑。运行上项测试和 `node scripts/scoring-task-pending-mini-test.js`，检查双向切换和重试后新活动的 1 项任务可见。
+- 展开部门或对象评分记录时，标题出现在屏幕外，手机上还多出空表头。展开后按需滚动外页，保留内层列表位置，收起后恢复原阅读位置。运行 `node scripts/scoring-result-detail-test.js`。用 18 个部门、12 个对象在 Chrome 模拟 320、390、768、1024px 四档宽度，8 次展开均可见标题。
+
+## 2026-12-26 通讯录清空部门后找不到仍生效的职能组
+
+- 部门清空后职能组候选变多，保留的已选项可能滑到可见范围外。仅在候选变化或详情返回后检查选中项，越界时只移动对应横滑区，搜索和手动滚动不重置。微信开发者工具模拟 28 个部门、112 个组，清空部门后保留 1 个匹配岗位，选中标签横坐标 112～243px，完整落在 112～355px 的横滑区内。
+- 网页权限分配的原生下拉框只能显示长组名的前半截。用 `WrappingSelect` 让选中值换行，保留原选项编号。运行 `node scripts/work-group-scope-test.js` 和网页 `contact-directory.spec.js`、`authorization.spec.js`，覆盖 112 个岗位、81 条分配、同名组、同人多岗、无结果、折叠重开与清空。
+
+## 2026-12-26 编辑任职时部门与原职能组错配，旧选择写入另一岗位
+
+- 模拟甲部门原组仅列在乙部门时，网页显示“不设置”，小程序仍显示旧名，两端都能提交错配值。对有权改组的岗位，确认原组属于其他部门后要求重选或明确清空。仅因受限目录查不到原组时保留原值。该用例模拟目录错配，未证明线上可直接迁移在用组。
+- 小程序把上一个岗位迟到的下标用于新候选，可能错选或越界清空。写回前检查本次选择、岗位、部门及下标，只有明确选择第 0 项才清空。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/memberAssignmentAccess.test.js` 及网页 `authorization-business-entry.spec.js`，用 6 个模拟岗位核对错配零写入、只读、迟到事件、取消重开、新增和改选后保存回读。
+
+## 2026-12-26 人员和对象选择窗口的长筛选项挤走首张卡片
+
+- 小程序重复显示已选部门名，加上多层留白，首张卡片伸到底栏下方。合并重复留白，只在能唯一确认所属部门时省去组筛选中的重复部门名。跨部门、同名或标识缺失时保留部门信息，候选卡照常显示。微信开发者工具模拟 81 项，选择末部门和末组后，筛选区从 304px 降至 237px，首卡下沿从 802px 移至 710px，正文下沿为 723px。运行 `node scripts/personnel-picker-test.js`、`node scripts/list-filter-row-test.js`，另核对滚至第 81 项、筛选、搜索与取消零写入。
+- 网页窄屏下长选项挤在两列，选择后看不到候选或空结果。长筛选项改用整行，选择后仅调整弹窗正文，空间允许时同时露出当前控件与首项或空结果。运行网页 `admin-rule.spec.js`、`scoring-admin-objects.spec.js`，在 320×440、320×640 下检查选中、重开、清除筛选和确认回填。
+
+## 2026-12-26 场地审批历史把同名部门和职能组显示为连续重复的名称
+
+- 小程序 5 处和网页共用的场地审批记录直接展示合并的岗位文字。身份、部门和岗位编号齐全，结构化字段能完整还原岗位说明时，复用彩色岗位标签。历史编号冲突、字段不全或另有岗位说明时保留原展示，不按分隔符猜测，不查询现任岗位。运行 `node server/test/venueFlowTimeline.test.js` 和网页 `venue-detail.spec.js`，检查同名组、长组名、自定义历史标签、岗位冲突、自动审批和不同流程的记录隔离。
+
+## 2026-12-26 审批步骤摘要混淆同名组，重复预览结构超过微信模板上限
+
+- 步骤摘要和展开预览只列组名，无法区分跨部门同名组，缺失项还可能被跳过。按标识逐项解析并列出所属部门，缺失、空值、失效性质或目录未就绪时标明不可用或未知。运行 `node --test server/test/auditConditionPickerMini.test.js`，检查同名组长标签、增删多条条件、切换部门、取消及模拟保存回读，提交数据不含展示字段。
+- 旧审批岗位混在有效岗位中时曾被过滤，全部缺失时又显示成尚未选择人员。保留原顺序和未确认项，只有岗位与人员均未选择时显示空状态。上项测试还需覆盖旧人员记录、部分缺项、目录未就绪与重试，检查未知项不能被计入有效岗位。只读且没有候选目录权限时，同一条件的性质、身份、两个职能组曾重复显示 4 次相同提示。只对完全无法解析且没有相对范围的条件合并为 1 次，保留提交人、岗位等其他条件及它们之间的关系。复测只读、与自己相同和目录恢复三个状态。
+- 管理工作台源模板和分包副本都曾达到 2382 个元素，超过 2375 个上限。将摘要和预览抽为自带样式的 `audit-condition-chips`，在两个管理入口分别注册，两份工作台模板均降至 2331 个元素。运行 `node scripts/wechat-template-runtime-audit.js`、`node scripts/miniprogram-package-resources.js`、`node scripts/miniprogram-page-registration-test.js`，另在微信开发者工具检查摘要、展开和收起。核对列表的实际条数、空状态和步骤标签，不能只检查展开状态值。
+
+以上数据来自本地模拟请求、Chrome 页面或小程序样式模拟、微信开发者工具模拟数据和模板计数。未核对生产数据，实体手机、Pad 竖屏和横屏未完成现场验证。
+
+## 日程与通讯录规则曾在条件卡里直接列出全部职能组
+
+大量同名职能组无法在当前部门内搜索，点选后立即写入草稿。日程、场地活动和通讯录规则改用对象选择器。只有明确指定一个部门才预填，取消不写入，旧项仅可移除，清空或移除异常项需再次确认。运行 `node scripts/work-group-scope-test.js`、`node --test server/test/calendarRuleInteractionsMini.test.js server/test/scoringObjectPickerMini.test.js`，核对原名搜索、冲突项、隐藏返回和分包内弹窗。
+
+## 评分规则指定无职能组的部门时，部门筛选消失
+
+小程序原来从可选职能组反推部门，导致没有职能组的部门无法预填。评分人和被评分人指定部门时改用所选编号与可见部门目录的交集，保留空结果，旧组仍只能移除。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js server/test/scoringObjectPickerMini.test.js`，覆盖单选、多选、部门不在目录和不匹配旧组。
+
+## 选择器、评分和审批的交叉复测（第七轮）
+
+- 评分人在两个岗位任职时，选甲部门再搜索乙部门岗位曾匹配到 1 位无关人员。小程序和网页先限定命中的任职，再在本人及这些任职内匹配。若同部门两组去掉部门前缀后同名，原来会重复拼出部门名称。现在用“（含部门名）”标出原来带前缀的组。带前缀的多个原名仅空格有别时按原名排序编号，筛选不重新编号，原始选项键保持不变。运行 `node scripts/personnel-picker-test.js` 和网页 `admin-rule.spec.js`、`contact-directory.spec.js`，核对同名、跨岗位、放宽筛选和确认结果。
+- 评分规则限定部门后，曾有两项已选却仅能找到一个组。现按完整目录区分筛选暂时隐藏、范围冲突和目录缺项。后两类优先展开，未处理完前阻止确认，确有冲突的卡片带橙色“待核对”。移除后切到全部、再搜索和全选也不能恢复旧项。业务允许保留的历史组不阻止确认。网页键盘移除末选项或清空后，焦点回到仍可用的操作或搜索框。运行 `node --test server/test/scoringObjectPickerMini.test.js server/test/scoringObjectPublicationAdminMini.test.js miniprogram/subpackages/scoring/pages/admin/tests/ruleParticipantScope.test.js` 和网页 `admin-rule.spec.js`、`scoring-admin-objects.spec.js`。检查单次点击只更新对应行、取消恢复和重新指定后确认。短屏滚动已选区至末卡后操作底栏。
+- 人事导入手选现有组后改部门，旧实现只认名称，可能把同名组转给另一部门。现在仅对明确点选的目录项跟踪来源，变更部门后须重新核对，原表文字和手填新名称保持可编辑。网页字典的部门控件原生单行截断，改用 `WrappingSelect`。运行 `node --test server/test/hrImportPage.test.js` 和网页 `admin-dictionary.spec.js`，核对改部门、明确清除、超长名称、放大字号、保存及回读。
+- 评分数字键盘在窄屏放大字号后把快捷分拆行，末键还会被底栏遮住。允许整键换行，保留分值的最小内容宽度。运行 `node scripts/scoring-question-scroll-test.js`，检查末键边界，并在微信中输入 −10.25、11.75 分、切换“不了解”并返回上一题核对原分。
+- 评分活动从可见目录消失后，默认活动已切换，明细区仍显示上个活动的 12 条记录。按活动标识清理结果、任务列表和待恢复的滚动位置，拒收旧请求。仅重排或变更默认活动且原活动仍可用时保留展开状态。运行 `node scripts/scoring-result-detail-test.js`、`node scripts/admin-activity-org-switch-test.js`、`node scripts/work-group-scope-test.js`，检查明细、任务、切换页签后收起及迟到请求。
+- 审批模板的步骤、发起范围早于岗位目录返回时，原摘要和草稿未及时恢复，旧弹窗确认还可能改动新草稿。现在目录返回后重建展示，未核实前保留原值，禁止确认和发出保存请求。运行 `node --test server/test/auditConditionPickerMini.test.js`，覆盖只读、目录迟到、取消重开和合法保存回读。另在微信模拟器核对同名组的部门标签和无目录权限时的提示数量。
+
+上述画面使用微信开发者工具、本地 Chrome 或布局模拟及合成数据。实体手机、Pad 竖屏和横屏未完成现场验证。
+
+## 评分横屏、人员导入和职能组复查（第八轮）
+
+- 放大字体并切成矮横屏后，评分页有时只剩翻题和提交，滚到底又会把提交推到屏幕外。520–899 像素的短窗口分列放置操作与按键，900 像素及以上的矮窗口在右栏单独滚动按键。运行 `node scripts/scoring-question-scroll-test.js` 和网页 `navigation-spacing.spec.js`，检查短屏首末键、选择与取消“不了解”、滚动后提交和收起按钮中心的点击目标。常规横屏另查原布局。
+- 模板列表较长时，新增表单落在视口外，末项编辑时长标题又被去极值说明挤成单字列。标题与说明换行，按当前草稿和编辑序号定位输入区。表单完全可见时不滚动，取消、删除、保存和重排后丢弃过期测量。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/ruleListLayout.test.js`。在微信中用 12 个模板实点新增及末项编辑。
+- 人员导入的已有名称和输入框分居两处，清空后又显示原组。微信开发者工具还复现了目录有值但右侧入口全空。各字段在同一处显示入口和回填结果，视图直接读取 `hasChoices`。清空投影不改原值，撤销时恢复选项。运行 `node --test server/test/hrImportPage.test.js`。微信实测有候选的三处选择入口都有非零矩形，核对换部门、清空及重新选择。
+- 工作角色性质变更误清兼容身份，纯姓名目录生成虚假岗位。保留仍有效的身份，只从真实岗位构建标签。网页部门明确时，组筛选移除重复的部门标签，卡片仍显示归属。运行 `node scripts/personnel-picker-test.js`、网页 `admin-rule.spec.js`。核对自然人、岗位、切换与清空、窄屏大字号和末项确认。
+- 同部门的带前缀组、普通组和原名恰好带“含部门名”的组会混淆，岗位摘要连写也会造成搜索误命中。两端按完整目录生成短名，自动标记让出真实组名。按完整组名检索时排除另一岗位摘要中的拼接命中。日程与通讯录用各项原始字段检索。运行 `node scripts/personnel-picker-test.js`、`node scripts/work-group-scope-test.js` 和网页 `admin-rule.spec.js`、`contact-directory.spec.js`。核对多岗、顺序倒置、同名组和编号回读。
+- 审批、场地选择和摘要会重复展示部门，原部门删除后审批条件又可能看似只剩有效项。网页目录同时保留原名与展示名，无法查到的旧部门仍显示并阻止误存。运行网页 `admin-audit.spec.js`、`venue-rules.spec.js`，覆盖重开、取消、明确移除、修改部门后重新选组与保存回读。
+
+上述浏览器和开发者工具使用合成数据。实体手机、Pad 竖屏和横屏未完成现场验证。
+
+## 选择器末项、日程权限与评分输入复查（第九轮）
+
+- 在微信开发者工具中，日程已经选了部门，候选列表仍按视窗高度的 56% 展开。内层滚到底，第 52 项下边缘比正文低 107 像素。人员与对象共用的候选区现按弹窗可用高度预留筛选、摘要和操作区，短屏输入时减少上下空白。展开已选或多行说明仍可外层滚动。运行 `node scripts/personnel-picker-test.js`、`node scripts/dialog-scroll-contract-audit.js`、`node scripts/dialog-keyboard-audit.js`。从日程规则编辑进入，单部门、52 个候选、不展开摘要，滚到内层末端，检查第 52 项完整矩形在正文和内层之内，再实际确认。不能只依据自动化点到离屏元素。
+- 两种选择器关窗后残留旧搜索框的滚动位置，延迟定位还会影响重开。网页收键盘时焦点留在末项但列表跳回开头。关闭时撤销旧定位和监听，重开保留业务选择，网页按可见区域校正焦点且允许主动滚动。运行 `node scripts/personnel-picker-test.js`、`node --test server/test/scoringObjectPickerMini.test.js` 和网页 `admin-rule.spec.js`，覆盖重开、输入、撤销和末项。
+- 场地与审批旧目录直接传原组名，单部门筛选未预选，无组部门还可能消失。明确归属的组按完整目录生成短名，保留原名检索，用部门 ID 限定候选；已失效的选择只供移除。普通预约在构建组目录时处理，不能把任意带部门的单选对象视作组。运行 `node scripts/work-group-scope-test.js`、`node --test server/test/venueConditionPickerMini.test.js server/test/auditConditionPickerMini.test.js server/test/auditNativePickerMini.test.js server/test/scoringObjectPickerMini.test.js` 及隔离库 `venueRuleEditorIntegration.test.js`。
+- 网页通讯录条件行按内容宽度收缩，日程标题缺展开方向。两处共用 `ScopeConditionSummary` 并在测试中逐行检查可用宽度与横向溢出。部门、身份和性质切换被取消时必须同时还原可见勾选。日程权限刷新失败先隐藏待核对的编辑区，重试成功恢复草稿，权限撤回后关闭选择器和编辑器、释放页签。运行网页 `work-group-summary.spec.js`、`contact-directory.spec.js` 和 `calendar.spec.js`，检查撤权后没有写请求。
+- 主观评分漏掉负小数的符号，客观评分旧控件的迟到输入可能改写下一位。允许负分的题才提供正负号，手输和按键均保留负号。客观输入绑定当前录入会话，切人、关窗和隐藏使旧事件失效。运行 `node scripts/scoring-answer-input-test.js`、`node scripts/scoring-objective-mini-test.js`、`node scripts/scoring-question-scroll-test.js`，核对负小数、不了解、取消后翻题、客观末题切人及提交回读。
+- 账号操作确认层出现时底层原生输入仍有焦点，取消后旧输入可能进入当前草稿。6 个入口先结束输入、收键盘，确认层关闭后作废前一轮事件。运行 `node scripts/hr-member-passphrase-overlay-test.js` 和 `node scripts/hr-member-detail-view-test.js`，检查同人重开、切人、超时和撤权，错误时只出现一次项目提示。
+- 日程与只读人员表的重复布局使工作区分包越过限制。共享只读表结构和样式，日程保留分包内模板、仅共享样式。运行 `node scripts/miniprogram-package-resources.js`、`node --test server/test/miniprogramPackageResources.test.js` 并在微信开发者工具重新编译主包与所有分包入口。模拟日程必须走实际编辑方法，跨环境直接塞入草稿数组可能使两个子组件拿到空数组。
+
+以上是合成数据、开发者工具及本地数据库检查。实体手机、Pad 竖屏和横屏未完成现场验证。
+
+### 评分长表单、切换活动和可见岗位标签（第十轮）
+
+- 14 题客观录入在底部保存时看不到最先填错的题目。错误弹窗关闭后，网页定位当次表单的输入框或下拉框，小程序测量当前窗口与题目位置，仅超出窗口才在内部滚动。切人和改分作废迟到的定位。隐藏后不能继续弹出覆盖确认，取消确认后也不能让失焦事件覆盖新值。运行 `node scripts/scoring-objective-mini-test.js`、`node scripts/submission-feedback-audit.js` 和网页 `objective-scoring.spec.js`，核对首题、末题、重复定位、切人、确认和保存回读。
+- 取消空题的“不了解”后，校验卡图标与文字靠左。容器和多行文字分别居中。运行 `node scripts/scoring-question-scroll-test.js`、`node scripts/scoring-answer-input-test.js`，在微信开发者工具中核对选择、取消、连翻、快捷填分及返回保留分值。
+- 评分人类别改为客观或替换模板后，旧主观模板的限制仍可能留下，重复模板也能进入保存。按仍有效的主观模板更新适用范围，取消修改保留原配置。切换活动先隔离旧类别和未返回的请求，实际改变筛选后回到首个匹配项。运行评分管理页 `tests/ruleParticipantScope.test.js`、`tests/ruleActivitySwitch.test.js` 和 `tests/ruleListLayout.test.js`，覆盖规则重试、切换活动、取消修改、独立录入类别及多模板。
+- 旧岗位保存返回会关闭新草稿，旧选择器也可能改写新岗位。重读任职后按当前可见部门重建候选，明确冲突时阻止保存，目录暂缺时保留原值。运行 `memberAssignmentAccess.test.js`、`node scripts/hr-member-detail-view-test.js` 和 `node scripts/work-group-scope-test.js`，核对换人、换岗、职能组调部、无组和身份过期。
+- 通讯录管理只返回岗位性质编号及性质目录时，人员卡误报性质未记录，筛选只剩全部。日程、通讯录管理和详情还会丢失同部门组名的区分。按本次可见目录补全标签，详情不推断未知岗位。网页授权卡片保留同名部门与职能组两个标签，只展示已授权的岗位。评分活动系统对象没有外层部门时不能用不完整的候选目录预选部门。运行 `node --test server/test/selectedPeopleRows.test.js server/test/contactDirectoryComponent.test.js` 以及网页 `authorization.spec.js`、`scoring-admin-objects.spec.js`、`calendar.spec.js` 和 `contact-directory.spec.js`，核对同名候选、重开、缺失资料与保存编号。
+- 短屏人员卡末尾空白过大。调整已选卡片尾部时，浏览器支持的子选择器组合在微信样式编译器报错。只给人员尾部添加明确的类名，不改变对象网格。运行 `node scripts/personnel-picker-test.js`、`node scripts/dialog-scroll-contract-audit.js`、`node --test server/test/miniprogramPackageResources.test.js`，使用微信官方编译器验证真实样式及共享模板，在开发者工具清理编译缓存后逐入口复核。测量末项与底栏，超长卡片须能分段看全并确认。实体手机、Pad 竖屏和横屏未完成现场验证。
+
+### 切换草稿、搜索、翻题与审批分层（第十一轮）
+
+- 评分表加载失败后连续重试，第二个请求会覆盖已经录入的分值。只处理仍处于失败状态且当前可见的首次重试。长题分开处理阅读与纠错。阅读先看题头，漏填回到分值和警告，历史记录不响应旧翻题键。运行 `node --test scripts/scoring-answer-input-test.js scripts/scoring-question-scroll-test.js`，核对重复重试保留 7 分、收键盘后提交漏填题、重开键盘、退后台、0 分、负分及取消“不了解”后的翻题。
+- 输入新关键字后 120 毫秒内仍可选入旧候选，隐藏后迟到的确认也能改草稿。点候选前先应用待处理搜索，按当前可见编号核对。已选区单独传来源，允许移除已失效或已被过滤的岗位。人员和对象选择器均拦截关闭及退后台后的操作。运行 `node scripts/personnel-picker-test.js`、`node scripts/field-note-picker-test.js` 和 `node --test server/test/scoringExtensionAdminMini.test.js server/test/organizationCopyMiniPage.test.js`，核对恢复前后、首末项及确认清空。短屏核对彩色标签可分段读完，末项和底栏可点。
+- 审核发起、步骤条件和日程、通讯录切换外层范围后，旧窗口的事件可以写入新条件。全选后再缩小范围还可能保留其他部门的组。按窗口、条件和当前可见范围核对，已选异常项仅在明确操作后移除。多组归属冲突只提示一次，每组单列实际部门，未知归属不猜测。运行 `node scripts/work-group-scope-test.js` 和 `node --test server/test/auditWorkflowContract.test.js server/test/calendarRuleInteractionsMini.test.js server/test/contactDirectoryComponent.test.js`，检查搜索全选、撤销、改回指定部门、只读和重开。
+- 成员详情同时显示保存任职和保存资料，切人后旧任职、资料更正或确认仍可作用到新窗口。只保留当前编辑层的按钮，按成员、角色、打开次数和请求核对响应与点击。退回保留外层草稿，拒绝理由输入期间不挤压底栏。运行 `node scripts/hr-member-detail-view-test.js`、`node scripts/hr-member-passphrase-overlay-test.js`、`node scripts/dialog-keyboard-audit.js` 以及隔离数据库 `authorizationIntegration.test.js`。核对甲预览迟到、乙打开、同人重开、撤权、取消和正确保存回读。
+- 场地预约选择人员后更换场地、流程、岗位或改为拒绝，旧审批人可能残留。管理端编辑审批条件时上层也可保存、移动或删除，导致下标错位。切换后先作废旧请求，按流程、步骤和条件分层提供操作，用版本核对旧事件，工作性质使用通用选项样式。运行 `node --test server/test/venueFirstApproverRows.test.js server/test/venueConditionPickerMini.test.js miniprogram/subpackages/venue/pages/venueManage/venueManageSafety.test.js`、`node scripts/venue-manage-regression.js` 和 `node scripts/submission-feedback-audit.js`。核对逐层取消、返回位置、无效下标、连续确认和同一流程保留岗位。
+- 精细授权管理员新建审批流程时，草稿缺少启用标志，被当作不完整的旧记录。编辑条件又因跳过旧目录读取而缺失身份和工作性质。仅给新草稿设置初值，旧数据保留完整性校验。有创建或修改权时只请求组织身份字典，无权限时清空旧字典，不请求人事名单。运行上项场地条件测试，以及隔离数据库 `venueRuleEditorIntegration.test.js`、`venueConfigurationAuthorizationIntegration.test.js`。核对新建、只读、字典失败、切换角色和重试。
+- 网页软键盘只改变实际可见高度时，已选名单会占满剩余正文并截住滑动，横屏末项名称也可能看不全。按可见高度切换为单层正文滚动并压缩选择器外留白，保持底栏按钮高度。日程和通讯录的长部门标签可换行。运行网页 `admin-rule.spec.js`、`work-group-summary.spec.js`、`calendar.spec.js` 和 `contact-directory.spec.js`。核对短屏连续上滑、搜索焦点、6 个已选项、最后一张卡、收键盘和连续长部门名。
+- 共享模板迁移后，不能只核对源码。运行 `node scripts/miniprogram-package-resources.js --write`、`node --test server/test/miniprogramPackageResources.test.js`、`node scripts/miniprogram-compat-audit.js` 及微信开发者工具冷编译，确认共享布局、分包副本、原生语法兼容性和各入口。浏览器模拟键盘和开发者工具无法替代真机。实体手机、Pad 竖屏和横屏未完成现场验证。
+
+## 评分规则回读、选择器键盘与成员目录更新（第十二轮）
+
+- 选择器在 519×320 横屏打开键盘后，搜索框只露出约 8 像素。旧断点遗漏手机横屏，520×280 还会重复扣掉边距和边框。仅在输入中的短横屏选择器把关闭、取消和确认排到同一行，正文可滚动。运行 `node scripts/personnel-picker-test.js`、`node scripts/dialog-keyboard-audit.js`、`node scripts/dialog-scroll-contract-audit.js`、`node scripts/button-alignment-test.js`、`node scripts/ui-control-completeness-test.js`。检查 519、520 两侧，空列表、有无筛选、已选展开、清空、名额提示、搜索和末按钮。
+- 网页对象长短卡混排留下空位，短屏滚到底时末卡还可能越界不足 1 像素。行内按可用宽度分配剩余空间，人员列表保持单列，底部保留滚动余量。通讯录的长性质名称独立换行。运行网页 `work-group-summary.spec.js`、`scoring-objects.spec.js` 和 `contact-directory.spec.js`，检查短屏选满后展开、超额提示、末项完整矩形与确认回读。
+- 评分范围中标题重复，指定条件的长值过窄。只保留对应的操作标题，条件名去掉重复缩进，组名下另列部门。网页再次选择同一部门时曾把未知归属的已选组当作失配删除。保留待核对条目，明确移除并确认后才写回。运行小程序评分管理 `tests/ruleListLayout.test.js`、`tests/ruleParticipantScope.test.js` 和网页 `admin-rule.spec.js`。逐侧检查取消、同名组、切部门与缺失目录。
+- 规则仅含客观模板时旧的“不了解”比例仍拦截保存。显示按编辑中的模板判断，提交按合并后的各范围判断，活动比例独立。数字索引对象先转列表，切换主客观模式不能继续读取旧模式。运行 `node --test server/test/scoringRuleTemplateOrderMini.test.js`，核对全客观、跨范围混合、取消与重新打开。
+- 连点新建、异步更换活动、提交前的读取迟到会重复写入、重交旧重算确认或让加载层不消失。锁住本次保存，确认后复核活动、会话与权限，只有同一份继续编辑的草稿接收新编号。批量回读必须包含全部目标，失败只重读。运行小程序评分管理 `tests/ruleBatchSave.test.js`、`tests/ruleParticipantScope.test.js`、`server/test/scoringRescoreConfirmationMini.test.js` 和 `server/test/scoringBatchRateRules.test.js`。用隔离数据库区分重算确认与取消。网页长题漏填应显示分值和错误提示，运行 `scoring-keyboard.spec.js`。
+- 目录重排后，单行导入曾把已选性质换成另一项，同名新组也可能替代旧编号。按编号恢复原值，组或性质失效后保留草稿并提示重选，批量与单行提示分开。任职条件不可选时标明前置字段。运行 `node --test server/test/hrImportPage.test.js server/test/hrImportReview.test.js miniprogram/subpackages/scoring/pages/admin/tests/memberAssignmentAccess.test.js`。日程切换工作角色后，旧响应不能卡住新编辑器，参会条件使用当前目录。运行 `node --test server/test/calendarRuleInteractionsMini.test.js`。
+- 通知刷新时按行号定位会误选组织，旧响应可能改写下一身份的列表。按组织编号定位，切换后拒收旧响应，部分成功和结果待确认分开提示。只在岗位与标签均能核对时分色显示，缺少岗位不留空色块，审批原文不可无损拆分时原样保留。运行 `node --test server/test/messageBulkActionFrontend.test.js server/test/messageFactsView.test.js server/test/auditListRecoveryMini.test.js` 和 `node scripts/submission-feedback-audit.js`。
+- 借用日期请求倒序会显示上一天的时段，代订连点可能重复保存，时间轴手柄压住刻度。绑定场地、日期及本次草稿，时段加载失败须提示。手柄和刻度独立排布，旋转后重新测量，关闭或卸载后不再重试。24:00 只作日界线，当日预约不得跨日。运行 `node --test server/test/venueTimetableMini.test.js server/test/venueBookingTimeKeyboardMini.test.js` 和 `node scripts/venue-manage-regression.js`。检查日期倒序、边界、相邻手柄、键盘、取消与重新提交。
+- 静态检查、浏览器投影和微信开发者工具分开记录。实体手机、Pad 竖屏和横屏未完成现场验证。
+
+## 评分名单定位、岗位限制与系统职能组名称（第十三轮）
+
+- 输入分值或退格后，长题新增的校验提示被键盘挡住。撤销“不了解”并立即收键会让上一次测量失效。只在新增提示被遮挡时滚到当前题，收起时只补测尚未定位的提示。用户手动滑动或换题后不重放旧动作。极矮窗口的末排按键要避开底部安全区。运行 `node scripts/scoring-question-scroll-test.js` 和 `node scripts/scoring-answer-input-test.js`，另测 360×300、844×390 与 150% 字号。
+- 成绩列表下方展开评分人或部门进度时，只判断标题可见会留下半张卡。慢请求返回前，页面还没有足够空间滚动，外框位移动画又会让标题移入导航栏。两处展开区按名单实际可见高度定位，新内容到达后复核，保留进入前的滚动位置。标题、末项及收起后的原位置都要在微信里测量。运行 `node scripts/scoring-result-detail-test.js` 和网页 `admin-results.spec.js`，检查无分、零分、无历史岗位、长姓名及长部门名称。
+- 选择“与评分人相同”后，职能组一度列出其他部门。仅在评分人明确限定部门且部门完整可用时默认筛选，指定人和不限时不猜测。调整岗位或切换部门后不能继续使用已不可见的旧筛选，也不能丢弃未确认的选择。系统来源、已选摘要、通讯录、评分结果应按可信的所属部门与完整目录区分同名组。运行 `node scripts/work-group-scope-test.js`、`node scripts/personnel-picker-test.js`、`ruleParticipantScope.test.js`、`contactDirectoryComponent.test.js` 以及网页 `scoring-admin-objects.spec.js`、`scoring-publication-admin-objects.spec.js`、`work-group-summary.spec.js`。
+- 单选载入多个旧值时不能直接确认。筛选后只选择结果，评优超额提示要在键盘上方，320×568 滚到底时不能只看到岗位而看不到姓名。部门或组名过长时给“展开”按钮留出空间。运行 `node scripts/scoring-home-lifecycle-test.js` 及两种选择器的组件测试。长标题须在 520×280 放大字号下核实横向手势。
+- 旧审批模板改指定人后可能沿用不兼容的工作性质，新模板又会带入已隐藏的性质。按发起条件和审批步骤两区检查原条件。保留已有限制，不能通过重排岗位放宽权限。旧模板确需补充性质时用有效岗位编号核实，发起人本人无法推断时显式选择。缺编号、旧值冲突和不匹配须分别说明。运行 `node --test server/test/auditConditionPickerMini.test.js` 与网页 `admin-audit.spec.js`，检查兼容旧值、重排、条件切换、保存与回读。
+- 场地审批目录未读完就显示条件失效，迟到请求还可能覆盖新选择。仅当前草稿可以接收目录，失败保留重试，切换方式后清除无关的提交字段。区分明确拒绝、结果不明与已保存但回读失败，未知结果不自动重发。运行 `node --test server/test/venueConditionPickerMini.test.js`、`node scripts/venue-manage-regression.js` 和 `node scripts/submission-feedback-audit.js`。
+- 工作台开发包扩容后触及 1.5 MiB 预警值。按解析器识别的注释位置省略生成脚本独占一行的普通说明，保留源文件、字面量、换行、声明和指令。生成前后必须有一致的语法树，不能降低预警值。运行 `node scripts/miniprogram-package-resources.js`、`node server/test/miniprogramPackageResources.test.js`、`node scripts/miniprogram-page-registration-test.js`，冷启动后核对各分包入口及实际交互。出现空白或渲染异常须排查并重测，静态页面注册不能替代。
+- 微信控制台报 `page-container: Only one instance can exist`，脚本只统计运行异常时没有发现。评分人类别合并配置和人事模板都挂了返回保护，即使 `show=false` 也会占用原生容器。仅个人客观录入和人事模板各自的页面挂载，不能在未完成退出回调时按脏值销毁。切入评分规则同步清空旧岗位映射，面板回传相同空目录、忙态和弹窗状态时不重复写入父页。运行 `node scripts/draft-leave-test.js`、`node scripts/hr-template-save-continuation-test.js` 和 `node scripts/scoring-objective-mini-test.js`。在微信控制台核对评分规则页、职能组弹窗与人事模板，测试修改、取消和返回。
+- 名额说明、目录标题或人员编号尚未加载时，向字符串属性传入空值会产生微信组件类型警告。首次渲染使用空字符串，不猜测岗位，不把展示名称当成编号。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/personnelUiContract.test.js`，复核仅有姓名的评分任务与初始未打开的人员选择器。 场地页首次挂载同样要提供页头主题色，组织状态加载后再按实际身份更新。用 `node --test server/test/venueConditionPickerMini.test.js` 检查空数据首帧。
+- 横屏键盘弹出后，520×280 放大到 150% 时，评优标题仅剩约 58px。844×430 显示超额提示时，搜索框被挡约 5px。旧布局只在高度 420px 以内合并操作行，图标与按钮的分包样式还会压缩关闭键。两类选择器改为横屏输入期间统一合并，窄窗口用带读屏名称的关闭图标，保留至少 44px 点击高度和长标题横滑。运行 `node scripts/personnel-picker-test.js`、`node scripts/scoring-home-lifecycle-test.js`、`node scripts/ui-audit.js --strict` 以及弹窗、键盘、居中、控件完整性检查。按 `docs/selection-controls.md` 的短横屏场景复核页面样式、长标题末字、名额提示和输入可见范围。
+- 复查 12 月 23 日的工作台首次打开问题。微信开发者工具连续使用 `reLaunch` 时曾报 1 条模拟器启动失败及同一编号的 2 条路由错误，`routeDone` 找不到对应页面。页面最终能显示，未确认原因。改用 `navigateTo` 和 `navigateBack` 从门户逐页进入并返回 9 次，控制台无错误。两种路径须分开核对控制台和实际页面，不能只看自动化异常计数。保留原有的 `node scripts/trusted-navigation-recovery-test.js` 检查和页面编号取证要求。
+- 小程序模板投影、Chrome 网页和微信开发者工具使用模拟数据，分别记录。实体手机、Pad 竖屏及横屏未完成现场验证。
+
+## 2026-12-26 快速切换筛选、旋转窗口与同名职能组显示
+
+- 同一位置的筛选项可能在换部门、目录重排后改指另一组。旧的单选、批量点击都曾被按当前下标执行。共用 `list-filter-row` 在实际点击芯片上核对候选标识，两类选择器再核对目录版本。单纯更新选中态不更换芯片。验证 `node scripts/list-filter-row-test.js`、`node scripts/personnel-picker-test.js`、`node scripts/work-group-scope-test.js` 和 `node --test server/test/scoringObjectPickerMini.test.js`，须包括换同名组、旧事件延后送达、搜索、无效下标、重开和正常改选。
+- 部门字典无搜索结果时沿用了评分对象文案。通用对象选择器根据实际候选区分空目录、仅可移除旧项、搜索未匹配，保留传入的专用文案。复测上述对象测试及 `node scripts/user-visible-copy-audit.js --strict`，检查字典映射、评分对象及系统来源三种入口。
+- 竖屏转横屏时若键盘高度不变，单靠键盘高度回调不会移动选择器内的搜索框。在组件窗口变化时对当前焦点重测，避免旧窗口回调影响新窗口。矮横屏收键后，长标题换行及末卡重复留白会挤掉卡片。共用标题保留横滑，窄横屏的对象卡片使用两列。运行 `node scripts/dialog-focus-test.js`、`node scripts/viewport-portal-keyboard-test.js`、弹窗滚动及键盘审计、控件完整性及按钮居中检查。两类弹窗分别从竖屏和横屏开始，输入、旋转、收键、手势滚到最后一张卡、选择并确认，核对回传编号。
+- 网页短屏切换长部门或搜索唯一匹配项时，原逻辑只在能放下整张卡片时才滚动，导致首个姓名完全不可见。调整滚动距离时保留当前输入框，允许向上滚动查看已选人员。用 `work-group-summary.spec.js` 和 `admin-rule.spec.js` 检查短屏关闭、返回已选、保留筛选和第一项可见性。
+- 320px、150% 字号下，评分数值 −100.25 的末位独占一行，连续英文模板名撑宽正文。允许模板名自然折行，收紧小屏题卡的左右留白。运行 `node scripts/scoring-question-scroll-test.js`、`node scripts/scoring-answer-input-test.js` 和 `node scripts/scoring-work-context-test.js`，检查正负分、撤销“不了解”后立即翻题、迟到按键、长对象名称及收键。
+- 场地管理只用选中的一条岗位生成组名，丢了同部门重名组的区分标记，流程条件还有原名泄入展示的情形。用完整岗位目录和部门目录生成标签，原名仍可搜索。通讯录搜索同时匹配原名和显示名，只改 `shared/contactDirectoryView.js` 后同步两端。运行 `node --test server/test/venueConditionPickerMini.test.js server/test/contactDirectoryComponent.test.js`、`node scripts/venue-manage-regression.js`、`node scripts/sync-shared-modules.js` 及网页 `contact-directory.spec.js`，分别验证标签、搜索、取消、保存和重开。
+
+## 2026-12-26 日程、授权、审批与场地通知
+
+- 日程的原生日期选择器多一层内容容器，日期框曾只占实际网格宽度的一半。星期日和第三项权限还会落单。日期单列撑开，星期和权限各自等分。日程关键词、来源和查看范围分开处理，未读取成功前不显示空日程。运行 `node --test server/test/calendarNavigationMini.test.js server/test/calendarRuleInteractionsMini.test.js` 和网页 `calendar.spec.js`，覆盖大字号、末项点击、清空搜索、切日和失败。微信检查日期框两侧间隔和可点区域。
+- 授权分配、查询和预览曾拼接部门和组名，只读人员表逐行取简称又会合并同部门旧组的显示。对完整可用岗位集合生成标签，换目录或任职数组后重建索引，历史无效记录不参与消歧。搜索无结果与无角色、空版本与缺权限分开展示。运行 `node scripts/work-group-scope-test.js`、`node scripts/personnel-picker-test.js`、`node --test server/test/authorizationMiniPage.test.js server/test/readonlyPersonTableMini.test.js` 和网页 `authorization.spec.js`、`work-group-summary.spec.js`。核对跨页同名组、岗位查询参数、切回自己、折叠后保留筛选和结果数。
+- 审核申请的状态被挤成两行，未读点随标题整体居中，横屏详情状态随屏宽放大。使用共用状态样式、固定标记大小和首行对齐。岗位仅在同源、同岗、同人且原文可核对时转成标签。运行 `node --test server/test/auditListRecoveryMini.test.js` 及网页 `audit.spec.js`，核对长标题、历史原文、重提和字段冲突。审核进度和原有处理权限不变。
+- 场地接口缺少列表时显示了空记录，早于目标详情展示就确认通知已读。按读取成功、明确失败、无记录分别处理。查看借用通知须等列表或对应记录显示，失败保留重试。运行 `node --test miniprogram/subpackages/venue/pages/myVenueBookings/myVenueBookings.test.js server/test/messageBulkActionFrontend.test.js server/test/notificationNavigationReceipt.test.js server/test/responseFeedback.test.js`、网页 `venue-detail.spec.js` 和 `venue-notification.spec.js`。检查异常行、错误编号、迟到响应、手动重试和只回执一次。断网时区分查询、写入和清理旧通知的待审批列表。
+- 门户卡片双击可能重复发起同一跳转，退出页面又会重复发送已关闭的弹窗状态。旧角色目录还可能把姓名当作岗位重复显示。运行 `node scripts/portal-route-unload-test.js`、`node scripts/workspace-hero-test.js`、`node scripts/trusted-navigation-recovery-test.js` 和键盘、弹窗滚动检查。覆盖导航失败后重试、同名真实身份、隐藏后卸载和迟到回调。模拟器自动化未捕获异常也要核对微信控制台、目标正文和返回路径。出现渲染层 `writeOnly` 错误时保留首次顺序，分别冷启动复测原顺序和分包优先顺序，不能据单次恢复认定原因。
+
+## 2026-12-26 选择器随部门更新、评分任务统计与业务列表恢复
+
+- 仅改变外层默认部门时，旧实现把自动选中的第一项当成了手动选择。人员目录刷新又可能按部门名称套用旧筛选。两端分别保留自动值与手选值。原编号换名时跟随，原编号消失且出现同名新部门时清除旧限制。检查 `node scripts/personnel-picker-test.js` 和 `node --test server/test/scoringObjectPickerMini.test.js web/tests/picker-scope-refresh.test.js`。覆盖手选全部、父级更改、倒序、清空、同名新编号、失效草稿与确认原键。
+- 组织配置复制在确认后只剩姓名或合并的工作角色字符串，同名组可能难以区分。按完整候选目录生成显示名，用人员选择器的岗位标签回填，元数据不完整时保留原文。对照 `server/test/organizationCopyMiniPage.test.js`、网页 `organization-copy.spec.js`。核对长名称、重新打开草稿、自然人多岗、同名人员、跨部门同名组、失效事件、清空和实际映射编号。
+- 评分任务的总数按评分岗位计算，页面却沿用被评成员或对象的名称，并列显示不同统计范围的记录数。切换视图先清空旧统计，完成页保留评分人与已完成，结果总览仍保留四项。运行 `node --test server/test/scoringResultPresentation.test.js`、网页 `admin-results.spec.js`，使用不同数量的评分岗和对象分别核对。小程序任务条加边框后超出父级，横屏间距随宽度增长。运行 `node scripts/scoring-task-pending-mini-test.js`，检查两端对齐、末项和横屏高度。 三个导出入口按各自授权放入同一操作区。用四种权限组合检查无权限时无空卡、仅授权的按钮可见、窄屏逐行与宽屏换行、导出参数和失败重试。部门列表标题按 WXML 节点核对，不能依赖行尾格式。
+- 客观录入人员页使用对象搜索说明，网页缺少岗位搜索且有多岗混淆风险。根据评分目标类型选择提示和检索字段，岗位分行显示，原始导入标识、编号不变。运行 `node scripts/scoring-objective-mini-test.js` 和网页 `objective-scoring.spec.js`，核对同名异岗的手工修改、预览与确认后回读。
+- 审批列表无标题时重复显示单号，轮询只读取数量也会改变更新时间。按标题与单号实际内容分别展示，仅完整读取成功后更新时间。当前角色与候选角色分别展示，岗位资料冲突时保留原摘要。运行 `node --test server/test/auditListRecoveryMini.test.js`，检查同数轮询、离页迟到结果、手动刷新、末条详情和返回列表。
+- 场地只读用户能看到维护或审批说明，内嵌借用记录遇到缺失数组或重复编号时可能显示为无记录，旧入口跳转失败时停在加载画面。按实际能力展示，读取错误单列并可重试，详情同时保留名称与地点，旧入口失败只在原页面提示且不自动重试。运行 `node scripts/trusted-navigation-recovery-test.js`、`node scripts/submission-feedback-test.js`、`node --test server/test/venueManageBookingsMini.test.js` 及网页 `venue-admin-tabs.spec.js`、`native-pending-toolbar.spec.js`。权限完整、部分和只读都要验证，投影必须正确处理未提供的可选权限。检查隐藏、超时、重试、过期回调、最后一张卡片和操作按钮。
+- 进入场地管理时读取权限失败，页面静默跳回浏览。旧跳转失败还会在离页后提示。只为主动进入和恢复管理页的操作报告结果，明确撤权与临时失败分别处理。确认取消借用或结束使用时，岗位与记录可能已经变化，发送前重查并限制并发。成功只让事件订阅者回读一次，读取失败只能重试查询。运行 `node --test miniprogram/subpackages/venue/pages/myVenueBookings/myVenueBookings.test.js`、`node scripts/submission-feedback-test.js` 和 `node scripts/trusted-navigation-recovery-test.js`。验证取消确认、重复点击、换岗、撤权、隐藏与恢复、回读失败后重试。
+- 个人身份卡将无岗位状态重复用作工作角色和状态，公开核验末行仅有一格时留白过大。仅在两者确实重复时合并展示，保留组织切换，公开核验单个尾格使用整行。运行 `node --test server/test/identityCardPage.test.js` 与网页 `identity-card.spec.js`，覆盖有岗转无岗、本人、管理员、公开页以及成对字段。
+
+## 2026-12-27　评分明细、角色切换、消息和签署提示
+
+- 评分详情把全部回答“不了解”的模板显示为 0 分，重名评分人的历史岗位也会在展开后消失。网页沿用了数值字段，详情没有按评分记录编号带回名单中的岗位。仅有题目且全部为“不了解”才显示不计分，保留真实零分。同名时只按该条历史记录提供部门、组和身份。运行 `node scripts/scoring-result-detail-test.js` 和网页 `admin-results.spec.js`，核对模板分、加权分、同名与缺失岗位。
+- 短选项的浅色边缘与底层渐变容易错位，替换选中色也会让共用文字色的浅底计数变得不可读。短选项与“选择组织”共用蓝色渐变，使用白字及同色操作图标。只在真实点击表面画一次背景，绘制范围和裁切范围都使用 `border-box`，不重复铺图。计数、排序按钮和展开提示另用浅色令牌，人员整卡与岗位卡保持原样。运行 `node scripts/ui-audit.js --strict`、`node scripts/personnel-picker-test.js`、`node scripts/list-filter-row-test.js`、`node scripts/workspace-hero-test.js` 和网页 `admin-rule.spec.js`、`portal.spec.js`。核对三档下的长短文本、末项、勾选图标、筛选标签、键盘焦点和切换前后的对齐。
+- 消息卡片的未读标记和操作按钮分别占据正文整列，切换已读时正文横跳。组织选项的尾部留白与勾号没有按弹窗布局处理。窄屏正文独立排布，给未读标记留稳定位置，短组织名与当前标志并排。运行 `node scripts/message-performance-test.js`、`node scripts/list-filter-row-test.js` 和网页消息用例，复核 320、390、768、1152 像素下的已读与未读、组织末项及批量操作。
+- 签名模板长名称遮住使用按钮，读取失败、列表缺项或重复编号被当作空库。名称在缩略图与操作之间换行。加载、失败、重试和真正空库分别渲染。关闭或切换角色后旧响应不得重现，选择只取当前签名库对应编号的材料。运行 `node --test server/test/auditSignaturePagesMini.test.js` 和网页 `audit.spec.js`，覆盖保存后重读失败、重试保留笔迹、重复操作、迟到响应和长名换行。用微信开发者工具和三档设备核对最后一行和手写入口。
+- 文件来源未确认时，默认验签页仍显示经办人身份已核实。网页还错误引用了缺少嵌套字段的语言文件。默认摘要需与经办人展示条件一致，只有身份分项通过但来源未确认时才降低摘要状态，保留明确失败、历史不足、报告分项和原始数据。运行 `node server/test/auditVerificationResultFrontend.test.js`，用合成文件在两端核对来源未确认、失败、历史不足、完整通过和报告展开。
+- 场地列表、常用事由、场地日程、结束借用、审批待办与下载失败提示曾套用其他操作的文案。网页按源文件和键显式绑定，调用处按操作复用提示，区分读取失败、提交结果未知和成功后刷新失败。运行 `node scripts/locale-reference-test.js`、`node scripts/locale-align.js --report`、`node scripts/user-visible-copy-audit.js --strict` 和 `node scripts/copy-quality-audit.js --strict`。逐项审核见 `docs/copy/ui-review-20261227-17.md`。

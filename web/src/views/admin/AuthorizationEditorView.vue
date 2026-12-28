@@ -21,8 +21,12 @@
           <template v-if="originalPolicy"><h3 class="field-label">{{ ui.beforeChange }}</h3><AuthorizationPolicySummary :policy="originalPolicy" :directory="directory" :catalog="state.catalog" :delegation="kind === 'delegation'" /><h3 class="field-label">{{ ui.afterChange }}</h3></template>
           <AuthorizationPolicySummary :policy="preview.rule.policy" :directory="directory" :catalog="state.catalog" :delegation="kind === 'delegation'" />
         </section>
-        <section v-for="item in preview.impact.roles" :key="item.role + ':' + item.subjectId" class="card stack-tight">
-          <strong>{{ item.name }}</strong><span class="muted">{{ item.role === 'admin' ? ui.adminGrants : presentation.assignmentLabel(item) }}</span>
+        <section v-for="(item, index) in preview.impact.roles" :key="item.role + ':' + item.subjectId" class="card stack-tight">
+          <strong class="break-all">{{ item.name }}</strong>
+          <span v-if="item.role === 'admin'" class="chip chip-blue">{{ ui.adminGrants }}</span>
+          <AssignmentTags v-else :assignment="item" :work-group-label="impactGroupLabels[index]">
+            <span class="muted">{{ pickerText.assignmentUnavailable }}</span>
+          </AssignmentTags>
           <div class="impact-columns">
             <div class="stack-tight"><span class="field-label">{{ ui.beforeChange }}</span><span v-for="key in item.before?.capabilities || []" :key="key">{{ capabilityText(key) }}</span><span v-if="!item.before">{{ ui.denied }}</span><template v-else><span class="field-label">{{ ui.fields }}</span><span v-for="label in fieldNames(item.before)" :key="label" class="muted">{{ label }}</span></template></div>
             <div class="stack-tight"><span class="field-label">{{ ui.afterChange }}</span><span v-for="key in item.after?.capabilities || []" :key="key">{{ capabilityText(key) }}</span><span v-if="!item.after">{{ ui.denied }}</span><template v-else><span class="field-label">{{ ui.fields }}</span><span v-for="label in fieldNames(item.after)" :key="label" class="muted">{{ label }}</span></template></div>
@@ -58,9 +62,9 @@
             <p class="muted">{{ assignmentMode === 'fixed' ? ui.unified.snapshotHelp : ui.unified.dynamicHelp }}</p>
             <p v-if="draft.policy.subjects.length" class="muted">{{ assignmentMode === 'fixed' ? ui.unified.selectedPostCount(selectedPostCount) : ui.unified.matchedCurrentPosts(matchedPostCount) }}</p>
           </div>
-          <div class="button-row"><button v-if="(!unified || assignmentMode !== 'dynamic') && (!delegation || scopedDirectory.assignments.length)" type="button" class="btn btn-secondary" :disabled="busy" @click="picker = 'assignments'">{{ unified ? ui.unified.selectRecipientPosts : ui.selectRecipientAssignment }}</button><button v-if="!unified && (!delegation || scopedDirectory.adminGrants.length)" type="button" class="btn btn-secondary" :disabled="busy" @click="picker = 'adminGrants'">{{ ui.selectRecipientAdmin }}</button></div>
+          <div class="button-row"><button v-if="(!unified || assignmentMode !== 'dynamic') && (!delegation || scopedDirectory.assignments.length)" type="button" class="btn btn-secondary" :disabled="busy" @click="picker = 'assignments'">{{ canPickAdmins ? ui.chooseRole : (unified ? ui.unified.selectRecipientPosts : ui.selectRecipientAssignment) }}</button><button v-if="canPickAdmins" type="button" class="btn btn-secondary" :disabled="busy" @click="picker = 'adminGrants'">{{ ui.selectRecipientAdmin }}</button></div>
           <div v-for="(subject, index) in draft.policy.subjects" :key="index" class="glass-panel stack">
-            <div class="panel-head"><strong>{{ subject.kind === 'assignmentScope' ? ui.alternativeGroup(index + 1) : ui[subject.kind] }}</strong><button v-if="!delegation || subject.kind !== 'assignmentScope'" type="button" class="btn btn-secondary btn-small" :disabled="busy" @click="draft.policy.subjects.splice(index, 1)">{{ ui.removeCondition }}</button></div>
+            <div class="panel-head"><strong>{{ subject.kind === 'assignmentScope' ? ui.alternativeGroup(index + 1) : ui[subject.kind] }}</strong><button v-if="!delegation || subject.kind !== 'assignmentScope'" type="button" class="btn btn-secondary btn-small ui-action-danger" :disabled="busy" @click="draft.policy.subjects.splice(index, 1)">{{ ui.removeCondition }}</button></div>
             <AuthorizationDimensions v-if="subject.kind === 'assignmentScope'" v-model="subject.dimensions" :directory="directory" :disabled="busy || !!delegation" />
             <span v-else v-for="line in subjectLines(index)" :key="line.key">{{ line.value }}</span>
           </div>
@@ -69,11 +73,11 @@
         <section class="card stack">
           <h2 class="section-title">{{ !advanced ? ui.stepIdentity : kind === 'scheme' ? ui.schemeCapabilitiesTitle : kind === 'delegation' ? ui.delegationCapabilities : draft.policy.effect === 'deny' ? ui.denyCapabilitiesTitle : ui.allowCapabilitiesTitle }}</h2>
           <p class="muted">{{ kind === 'scheme' ? ui.unified.schemePickHelp : kind === 'delegation' ? ui.unified.delegationPickHelp : draft.schemeId ? ui.unified.publishedRoleReadOnlyHelp : state.roleBindingOnly ? ui.unified.landingRuleHelp : draft.policy.effect === 'deny' ? ui.unified.customDenyPickHelp : advanced ? ui.unified.customAllowPickHelp : ui.unified.landingRuleHelp }}</p>
-          <div v-if="blockedSchemeCapabilities.length" class="glass-panel stack-tight">
+          <div v-if="blockedSchemeCapabilities.length" class="glass-panel field">
             <strong>{{ ui.unified.schemeBlockedCapabilitiesTitle }}</strong>
             <p class="muted">{{ ui.unified.schemeBlockedCapabilitiesHelp }}</p>
             <div class="row row-wrap"><span v-for="key in blockedSchemeCapabilities" :key="key" class="chip chip-orange">{{ capabilityText(key) }}</span></div>
-            <button type="button" class="btn btn-secondary btn-small" :disabled="busy" @click="removeBlockedSchemeCapabilities">{{ ui.unified.removeSchemeBlockedCapabilities }}</button>
+            <button type="button" class="btn btn-secondary btn-small ui-action-danger" :disabled="busy" @click="removeBlockedSchemeCapabilities">{{ ui.unified.removeSchemeBlockedCapabilities }}</button>
           </div>
           <label v-if="kind === 'rule'" class="field"><span class="field-label">{{ ui.useScheme }}</span><select :value="draft.schemeId" class="field-input" :disabled="busy" @change="selectScheme"><option value="">{{ advanced && !state.roleBindingOnly ? ui.selectOperations : ui.identityPlaceholder }}</option><option v-for="scheme in availableSchemes" :key="scheme.id" :value="scheme.id">{{ scheme.name }}</option></select></label>
           <div v-if="kind === 'rule' && !availableSchemes.length" class="stack-tight"><p class="muted">{{ delegation ? ui.emptyAssignableSchemes : ui.noSchemes }}</p><button type="button" class="btn btn-secondary" :disabled="busy" @click="router.push({ name: 'authorization', query: { tab: 'schemes' } })">{{ ui.identitySettingsEntry }}</button></div>
@@ -84,7 +88,7 @@
               <div v-if="!draft.schemeId" class="authorization-picker-filters">
                 <button v-for="filter in permissionFilters" :key="filter.selected" type="button" class="btn btn-secondary btn-small compact-choice" :class="{ selected: selectedOnly === filter.selected }" :aria-pressed="selectedOnly === filter.selected" @click="selectPermissionFilter(filter.selected)">{{ filter.label }}</button>
               </div>
-              <span class="chip chip-blue" aria-live="polite">{{ ui.selectedOperations(draft.policy.capabilities.length) }}</span>
+              <span class="chip chip-blue ui-static-badge" aria-live="polite">{{ ui.selectedOperations(draft.policy.capabilities.length) }}</span>
             </div>
             <section v-if="selectedOnly && !draft.schemeId" class="glass-panel stack authorization-selected-permissions">
               <h3 class="field-label">{{ ui.unified.selectedPermissionsTitle }}</h3>
@@ -94,7 +98,7 @@
                 <tbody>
                   <tr v-for="item in selectedPermissions.rows" :key="item.key">
                     <td>{{ item.label }}</td>
-                    <td><button type="button" class="btn btn-secondary btn-small" :disabled="busy" :aria-label="ui.unified.removeSelectedPermissionLabel(item.label)" @click="removeSelectedPermission(item.key)">{{ ui.unified.removeSelectedPermission }}</button></td>
+                    <td><button type="button" class="btn btn-secondary btn-small ui-action-danger" :disabled="busy" :aria-label="ui.unified.removeSelectedPermissionLabel(item.label)" @click="removeSelectedPermission(item.key)">{{ ui.unified.removeSelectedPermission }}</button></td>
                   </tr>
                 </tbody>
               </table>
@@ -142,7 +146,7 @@
             <p class="muted">{{ draft.policy.effect === 'deny' ? ui.unified.allocationDenySubjectsHelp : ui.unified.allocationSubjectsHelp }}</p>
             <button type="button" class="btn btn-secondary" :disabled="busy" @click="picker = 'allocationSubjects'">{{ ui.unified.selectRecipientPosts }}</button>
             <div v-for="(subject, index) in draft.policy.allocationSubjects || []" :key="index" class="glass-panel stack-tight">
-              <div class="panel-head"><strong>{{ allocationSections[index].label }}</strong><button type="button" class="btn btn-secondary btn-small" :disabled="busy" @click="draft.policy.allocationSubjects.splice(index, 1)">{{ ui.removeCondition }}</button></div>
+              <div class="panel-head"><strong>{{ allocationSections[index].label }}</strong><button type="button" class="btn btn-secondary btn-small ui-action-danger" :disabled="busy" @click="draft.policy.allocationSubjects.splice(index, 1)">{{ ui.removeCondition }}</button></div>
               <AuthorizationDimensions v-if="subject.kind === 'assignmentScope'" v-model="subject.dimensions" :directory="scopedDirectory" :disabled="busy" />
               <template v-else><span v-for="line in allocationSections[index].lines" :key="line.key">{{ line.value }}</span></template>
             </div>
@@ -154,8 +158,8 @@
             <p v-if="advanced" class="muted">{{ ui.betweenGroups }}</p>
             <p v-if="delegation" class="muted">{{ ui.inheritedRecordsHelp }}</p>
             <div v-for="(scope, index) in draft.policy.scopes" :key="index" class="glass-panel stack">
-              <div class="panel-head"><strong>{{ scopeLabel(scope.kind) }}</strong><button v-if="!delegation" type="button" class="btn btn-secondary btn-small" :disabled="busy" @click="draft.policy.scopes.splice(index, 1)">{{ ui.removeCondition }}</button></div>
-              <AuthorizationDimensions v-if="scope.kind === 'assignmentScope'" v-model="scope.dimensions" :directory="directory" :relative="!draft.policy.subjects.some(item => item.kind === 'adminGrants')" :disabled="busy || !!delegation" />
+              <div class="panel-head"><strong>{{ scopeLabel(scope.kind) }}</strong><button v-if="!delegation" type="button" class="btn btn-secondary btn-small ui-action-danger" :disabled="busy" @click="removeScope(index)">{{ ui.removeCondition }}</button></div>
+              <AuthorizationDimensions v-if="scope.kind === 'assignmentScope'" :model-value="scope.dimensions" :fixed="fixedScopes[scopeSlot(index)]" @update:model-value="changeScope(index, $event)" :directory="directory" :relative="!draft.policy.subjects.some(item => item.kind === 'adminGrants')" :disabled="busy || !!delegation" />
               <template v-if="scope.kind === 'records'"><span v-for="line in recordScopeLines(index)" :key="line.key">{{ line.label }} · {{ line.value }}</span><p v-if="delegation" class="muted">{{ ui.recordsSummaryHelp }}</p></template>
               <template v-if="scope.kind === 'people'"><span v-for="line in recordScopeLines(index)" :key="line.key">{{ line.value }}</span></template>
             </div>
@@ -195,6 +199,9 @@ import AppLoading from '@/components/AppLoading.vue';
 import UiIcon from '@/components/UiIcon.vue';
 import UiSwitch from '@/components/UiSwitch.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
+import AssignmentTags from '@/components/AssignmentTags.vue';
+import pickerText from '@/locales/zh-CN/shared/personnelPicker.js';
+import { groupLabels } from '@/shared/workGroupLabels.js';
 import AuthorizationPolicySummary from '@/components/AuthorizationPolicySummary.vue';
 import AuthorizationDimensions from '@/components/AuthorizationDimensions.vue';
 import ui from '@/locales/zh-CN/shared/authorization.js';
@@ -233,6 +240,9 @@ const loading = ref(false);
 const busy = ref(false);
 const notice = ref('');
 const preview = ref(null);
+const impactGroupLabels = computed(() => groupLabels((preview.value?.impact?.roles || []).map(item =>
+  item.role === 'admin' ? {} : { name:item.workGroupName, departmentName:item.departmentName }
+), pickerText.groupWithDepartment));
 const originalPolicy = ref(null);
 const picker = ref('');
 const selectedDelegation = ref('');
@@ -242,6 +252,7 @@ const delegation = computed(() => delegationOptions.value.find(item => item.id =
 const formAvailable = computed(() => !requiresDelegation.value || !!delegation.value && (kind.value === 'scheme' || !delegation.value.includesOwnRole));
 const availableSchemes = computed(() => editor.assignableSchemes(state.value.schemes, delegation.value, state.value.catalog, draft.value, unified.value));
 const scopedDirectory = computed(() => editor.delegationDirectory(directory.value, delegation.value));
+const canPickAdmins = computed(() => !unified.value && (!delegation.value || scopedDirectory.value.adminGrants.length > 0));
 const activeCatalog = computed(() => state.value.catalog.filter(item =>
   !delegation.value || delegation.value.envelope.capabilities.includes(item.key)));
 const inheritedSubjects = computed(() => delegation.value?.envelope.subjects.filter(item => item.kind === 'assignmentScope') || []);
@@ -345,11 +356,36 @@ function withDelegationOption(value, option, preserve = false) {
   const next = editor.selectDelegation(value, option, preserve);
   return next;
 }
+const fixedScopes = ref([]);
+function scopeSlot(index) {
+  return draft.value.policy.scopes.slice(0, index).filter(item => item.kind === 'assignmentScope').length;
+}
+function removeScope(index) {
+  if (busy.value || delegation.value) return;
+  if (draft.value.policy.scopes[index].kind === 'assignmentScope') fixedScopes.value.splice(scopeSlot(index), 1);
+  draft.value.policy.scopes.splice(index, 1);
+}
+function changeScope(index, dimensions) {
+  const scope = draft.value.policy.scopes[index];
+  if (busy.value || delegation.value || scope?.kind !== 'assignmentScope') return;
+  const slot = scopeSlot(index);
+  const fixed = {};
+  for (const [key, value] of Object.entries(dimensions)) {
+    if (value !== 'same') continue;
+    const prior = scope.dimensions[key];
+    const ids = prior === 'same' ? fixedScopes.value[slot]?.[key] : prior;
+    if (Array.isArray(ids) && ids.length) fixed[key] = ids.slice();
+  }
+  fixedScopes.value[slot] = fixed;
+  scope.dimensions = dimensions;
+}
 function addScope(kind) {
-  if (delegation.value) return;
+  if (busy.value || delegation.value) return;
+  if (kind === 'organization') fixedScopes.value = [];
   if (kind === 'people') { picker.value = 'people'; return; }
   if (['organization', 'self'].includes(kind)) { draft.value = editor.toggleScope(draft.value, kind); return; }
   if (kind !== 'assignmentScope' && draft.value.policy.scopes.some(item => item.kind === kind)) return;
+  draft.value.policy.scopes = draft.value.policy.scopes.filter(item => item.kind !== 'organization');
   draft.value.policy.scopes.push(kind === 'assignmentScope' ? { kind, dimensions: {} } : { kind });
 }
 async function changeDelegation(event) {
@@ -359,6 +395,7 @@ async function changeDelegation(event) {
   const current = generation;
   if (selectedDelegation.value && !await confirmAction({ title: ui.changeDelegationTitle, body: ui.changeDelegationNotice, confirmText: ui.confirmChangeDelegation, cancelText: ui.cancel })) { event.target.value = selectedDelegation.value; return; }
   if (current !== generation || !option) { event.target.value = selectedDelegation.value; return; }
+  fixedScopes.value = [];
   selectedDelegation.value = id;
   draft.value = withDelegationOption(draft.value, option);
   assignmentMode.value = editor.assignmentMethod(draft.value);
@@ -388,6 +425,7 @@ function changeTime(key, value) {
   draft.value.policy[key] = Number.isFinite(utc) ? new Date(utc).toISOString() : value;
 }
 function clear() {
+  fixedScopes.value = [];
   generation++; ready.value = false; busy.value = false; preview.value = null; previewRequest = null; selectedDelegation.value = '';
   originalPolicy.value = null;
   assignmentMode.value = 'fixed';
@@ -505,7 +543,7 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .choice-grid { margin-top: var(--ui-list-gap); }
 .impact-columns { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 520px) { .impact-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.choice-card { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--ui-compact-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); color: var(--ui-text); font: inherit; line-height: var(--ui-leading-control); text-align: center; cursor: pointer; }
+.choice-card { display: flex; align-items: center; justify-content: center; min-width: 0; min-height: var(--ui-compact-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); line-height: var(--ui-leading-control); text-align: center; cursor: pointer; }
 
 details > summary { cursor: pointer; }
 @media (min-width: 900px) { .choice-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

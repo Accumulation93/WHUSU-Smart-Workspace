@@ -34,11 +34,11 @@ module.exports = Object.freeze({
     selectOrganization: '请重新选择组织',
     switchFailed: '切换失败，请重试',
     incomplete: '操作未完成，请刷新查看结果',
-    partialBulkAction: '部分操作未完成，请刷新后核对',
+    partialBulkAction: '部分通知未处理完，请刷新通知列表核对。',
     deleteFailed: '删除失败，请重试',
     clearFailed: '清除失败，请重试',
     clearTitle: '清除全部通知',
-    clearDescription: '清除当前所选组织范围内的全部通知后，你在其他设备和工作角色下也不会再看到这些通知。待办和业务记录不受影响。',
+    clearDescription: '将清除你在所选组织的全部通知，切换设备或工作角色后也无法查看。待办和业务记录不受影响。',
     clearConfirm: '全部清除'
   }),
   view: Object.freeze({

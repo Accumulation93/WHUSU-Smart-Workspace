@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const { safeString } = require('../../../utils/helpers');
 
 function projectParticipant(item) {
   const source = item || {};
@@ -127,9 +128,39 @@ function validateCalculationPolicySignature(source, signature) {
   return Boolean(match && match[2] === calculationPolicyDigest(source, Number(match[1])));
 }
 
+// 旧快照可能只有说明，缺少题号或题面时不能推断为同一道题。
+function hasCompleteQuestionIdentity(questions) {
+  return Array.isArray(questions) && questions.length > 0
+    && questions.every(question => safeString(question.id) && safeString(question.question));
+}
+
+// 仅用于已通过快照校验的记录。按本次读取缓存，不能代替原签名或写回历史记录。
+function createCompletionPolicyKeyResolver() {
+  const keys = new Map();
+  return function completionPolicyKey(snapshot) {
+    const signature = snapshot.calculationPolicySignature;
+    if (keys.has(signature)) return keys.get(signature);
+    const policy = projectCalculationPolicy(snapshot, snapshot.version);
+    for (const template of policy.templates) {
+      if (!hasCompleteQuestionIdentity(template.questions)) {
+        keys.set(signature, signature);
+        return signature;
+      }
+      delete template.templateName;
+      for (const question of template.questions) delete question.scoreLabel;
+    }
+    const key = 'completion:v' + snapshot.version + ':' +
+      crypto.createHash('sha256').update(JSON.stringify(policy)).digest('hex');
+    keys.set(signature, key);
+    return key;
+  };
+}
+
 module.exports = {
   projectCalculationPolicy,
   calculationPolicyDigest,
   buildCalculationPolicySignature,
-  validateCalculationPolicySignature
+  validateCalculationPolicySignature,
+  hasCompleteQuestionIdentity,
+  createCompletionPolicyKeyResolver
 };

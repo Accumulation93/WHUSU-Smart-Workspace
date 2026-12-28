@@ -4,3 +4,4 @@
   <assignment-nature-editor id="assignment-nature-editor" copy-id="{{copyId}}" />
 </view>
 <app-toast />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

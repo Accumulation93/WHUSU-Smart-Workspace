@@ -1,5 +1,53 @@
 <page-meta page-orientation="portrait" page-style="{{(adHocStepEditorVisible || editStepEditorVisible || editPersonPickerVisible || stampPickerVisible || placementVisible || approvalVisible || sigSourcePickerVisible || signaturePadVisible || personPickerVisible ? 'overflow: hidden;' : '') + ' --kb-height: ' + dialogKeyboardHeight + 'px;' + ' --ui-navbar-height: ' + navTopPx + 'px;'}}"></page-meta>
 <ui-navbar title="{{navigationTitle}}" />
+<template name="approvalSteps">
+  <view class="card">
+    <view class="audit-preview-heading">
+      <view class="section-title">{{isTemplate ? localeCopy.templateStepPreviewTitle : localeCopy.copy_265568fe85}}</view>
+      <text class="audit-preview-count">{{countText}}</text>
+    </view>
+    <view class="tpl-step-preview-item" wx:for="{{steps}}" wx:key="stepText">
+      <view class="audit-preview-head">
+        <text class="ui-static-badge ui-static-badge--info">{{item.stepText}}</text>
+        <text class="audit-preview-name ui-object-name" wx:if="{{item.previewName}}">{{item.previewName}}</text>
+        <text wx:if="{{item.actionLabel}}" class="ui-static-badge ui-static-badge--muted ui-static-badge--wrap audit-preview-action">{{item.actionLabel}}</text>
+      </view>
+      <view wx:if="{{isTemplate && item.stepIndex === 1 && item.allowApproverDesignation && item.selection}}" class="tpl-step-preview-persons">
+        <view class="audit-preview-label">{{item.selection.title}}</view>
+        <view class="ui-role-tags" wx:if="{{item.selection.missingRoles}}">
+          <text class="ui-object-name" wx:for="{{item.selection.personHrNames}}" wx:for-item="person" wx:key="index">{{person}}</text>
+          <text class="ui-role-tag ui-role-tag-warning">{{localeCopy.assignmentLabelUnavailable}}</text>
+        </view>
+        <view class="tpl-step-person-tag" wx:for="{{item.selection.assignmentViews}}" wx:for-item="assignmentView" wx:key="assignmentId">
+          <view class="ui-role-tags designation-name">
+            <text class="ui-object-name">{{assignmentView.name}}</text>
+            <text wx:for="{{assignmentView.roleTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+          </view>
+          <text class="tpl-step-person-remove ui-action-danger ui-motion-chip" data-step-index="1" data-assignment-id="{{assignmentView.assignmentId}}" catchtap="removeTemplateStepOverridePerson" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text>
+        </view>
+      </view>
+      <approval-conditions wx:elif="{{item.conditionView.groups.length}}" value="{{item.conditionView}}" show-group-title="{{item.conditionView.groups.length > 1}}" show-values-hint="{{item.showValuesHint}}" />
+      <view wx:else class="audit-preview-label">{{item.conditionView.summary}}</view>
+      <view class="card-actions" wx:if="{{isTemplate && item.stepIndex === 1 && item.allowApproverDesignation}}">
+        <text class="audit-link-btn ui-motion-chip ui-action-compact" catchtap="openTemplateStepPersonPicker" data-step-index="1" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.selection ? localeCopy.copy_d5fa17c99b : localeCopy.copy_2aad29e5cf}}</text>
+      </view>
+      <view class="card-actions" wx:elif="{{!isTemplate}}">
+        <text wx:if="{{editing}}" class="audit-link-btn audit-link-danger ui-motion-chip ui-action-compact ui-action-danger" data-index="{{index}}" bindtap="removeEditStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
+        <text wx:else class="audit-link-btn audit-link-danger ui-motion-chip ui-action-compact ui-action-danger" data-index="{{index}}" bindtap="removeAdHocStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
+      </view>
+    </view>
+    <block wx:if="{{!isTemplate}}">
+      <view class="audit-empty-state" wx:if="{{!steps.length}}">
+        <view class="audit-empty-text">{{localeCopy.copy_84e125402d}}</view>
+      </view>
+      <view class="button-row compact-row" wx:if="{{editing}}">
+        <button class="secondary-btn ui-motion-button" bindtap="openEditStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_751c159dd2}}</button>
+        <button class="secondary-btn ui-motion-button" bindtap="openEditPersonPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0b61c482f3}}</button>
+      </view>
+      <view class="button-row compact-row" wx:else><button class="secondary-btn ui-motion-button" bindtap="openAdHocStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_751c159dd2}}</button><button class="secondary-btn ui-motion-button" bindtap="openPersonPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0b61c482f3}}</button></view>
+    </block>
+  </view>
+</template>
 <view class="page subapp-audit-page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{action === 'create' ? localeCopy.copy_67587e6612 : localeCopy.copy_2d40e10806}}"></workspace-hero>
 
@@ -16,14 +64,17 @@
     <block wx:if="{{hasActiveAssignment}}">
     <view class="card active-context-card">
       <view class="info-label">{{localeCopy.currentWorkContext}}</view>
-      <view class="active-context-label">{{activeWorkContext.assignmentLabel || localeCopy.assignmentLabelUnavailable}}</view>
+      <view wx:if="{{activeWorkContext.tags.length}}" class="ui-role-tags" aria-label="{{activeWorkContext.assignmentLabel}}">
+        <text wx:for="{{activeWorkContext.tags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+      </view>
+      <view wx:else class="active-context-label">{{activeWorkContext.assignmentLabel || localeCopy.assignmentLabelUnavailable}}</view>
       <view class="active-context-org" wx:if="{{activeWorkContext.organizationName}}">{{activeWorkContext.organizationName}}</view>
     </view>
     <view class="card">
       <view class="section-title">{{localeCopy.copy_3fb5aace39}}</view>
       <view class="button-row">
-        <button class="{{createMode === 'template' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-mode="template" bindtap="onCreateModeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_15b653039c}}</button>
-        <button class="{{createMode === 'ad_hoc' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-mode="ad_hoc" bindtap="onCreateModeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f49717b207}}</button>
+        <button class="ui-choice-mode {{createMode === 'template' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-mode="template" bindtap="onCreateModeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_15b653039c}}</button>
+        <button class="ui-choice-mode {{createMode === 'ad_hoc' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-mode="ad_hoc" bindtap="onCreateModeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f49717b207}}</button>
       </view>
     </view>
 
@@ -46,77 +97,39 @@
     </view>
 
     <!-- Ad-hoc mode -->
-    <view class="card" wx:if="{{createMode === 'ad_hoc'}}">
-      <view class="section-title">{{localeCopy.copy_265568fe85}}</view><view class="section-desc">{{adHocStepCountText}}</view>
-      <view class="ad-hoc-step-item" wx:for="{{adHocSteps}}" wx:key="index">
-        <view class="ad-hoc-step-main">
-          <view class="ad-hoc-step-title">{{item.stepText}}</view>
-          <approval-conditions value="{{item.conditionView}}" />
-          <view class="ad-hoc-step-desc">{{item.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (item.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (item.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (item.actionType === 'either' ? signingCopy.either : localeCopy.copy_a63d02480e)))}}</view>
-          <view class="ad-hoc-step-desc">{{item.approverType === 'identity' ? localeCopy.copy_fc2ce54999 : localeCopy.copy_e31ec452dd}}</view>
-        </view>
-        <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip" data-index="{{index}}" bindtap="removeAdHocStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
-      </view>
-      <view class="audit-empty-state" wx:if="{{!adHocSteps.length}}">
-        <view class="audit-empty-text">{{localeCopy.copy_84e125402d}}</view>
-      </view>
-      <view class="button-row compact-row"><button class="secondary-btn ui-motion-button" bindtap="openAdHocStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_751c159dd2}}</button><button class="secondary-btn ui-motion-button" bindtap="openPersonPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0b61c482f3}}</button></view>
-    </view>
+    <template is="approvalSteps" wx:if="{{createMode === 'ad_hoc'}}" data="{{localeCopy, steps: adHocSteps, countText: adHocStepCountText}}" />
 
     <!-- Template step preview (person override) -->
-    <view class="card" wx:if="{{createMode === 'template' && selectedTemplateId && templatePreviewSteps.length}}">
-      <view class="section-title">{{localeCopy.templateStepPreviewTitle}}</view><view class="section-desc">{{templatePreviewStepCountText}}</view>
-      <view class="section-desc section-desc-sm">{{localeCopy.copy_34f5bab454}}</view>
-      <view class="tpl-step-preview-item" wx:for="{{templatePreviewSteps}}" wx:key="stepIndex">
-        <view class="tpl-step-preview-main">
-          <view class="tpl-step-preview-num">{{item.stepText}}</view>
-          <view class="tpl-step-preview-desc">{{item.approverDesc || localeCopy.copy_ae42f47cf6}}</view>
-          <approval-conditions value="{{item.conditionView}}" />
-          <view class="tpl-step-preview-action">{{item.actionLabel || localeCopy.copy_c9695bb971}}</view>
-          <view class="tpl-step-preview-designation" wx:if="{{item.stepIndex === 1 && item.allowApproverDesignation}}">
-            <text class="audit-link-btn ui-motion-chip" catchtap="openTemplateStepPersonPicker" data-step-index="1" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{templateStepOverrides.length && templateStepOverrides[0].assignmentIds.length ? localeCopy.copy_d5fa17c99b : localeCopy.copy_2aad29e5cf}}</text>
-            <view wx:if="{{templateStepOverrides.length && templateStepOverrides[0].assignmentViews.length}}" class="tpl-step-preview-persons">
-              <view class="tpl-step-person-tag" wx:for="{{templateStepOverrides[0].assignmentViews}}" wx:for-item="assignmentView" wx:key="assignmentId">
-                <text>{{assignmentView.name}} · {{assignmentView.assignmentLabel}}</text>
-                <text class="tpl-step-person-remove ui-motion-chip" data-step-index="1" data-assignment-id="{{assignmentView.assignmentId}}" catchtap="removeTemplateStepOverridePerson" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text>
-              </view>
-            </view>
-          </view>
-        </view>
-        <view class="tpl-step-preview-mode" wx:if="{{!(item.stepIndex === 1 && item.allowApproverDesignation)}}">
-          <text class="tpl-step-fixed-mode">{{localeCopy.copy_46a814a2c4}}</text>
-        </view>
-      </view>
-    </view>
+    <template is="approvalSteps" wx:if="{{createMode === 'template' && selectedTemplateId && templatePreviewSteps.length}}" data="{{localeCopy, isTemplate: true, steps: templatePreviewSteps, countText: templatePreviewStepCountText}}" />
 
     <!-- Common: Title + Files -->
     <view class="card">
       <view class="section-title">{{localeCopy.copy_66240d9d99}}</view>
       <view class="field">
         <view class="field-label">{{localeCopy.copy_30f93d24ca}}</view>
-        <input class="field-input" value="{{createTitle}}" bindinput="onTitleInput" placeholder="{{localeCopy.copy_3ebd5d2cf0}}" />
+        <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{createTitle}}" bindinput="onTitleInput" placeholder="{{localeCopy.copy_3ebd5d2cf0}}" id="page-submission-title" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
       </view>
       <view class="field">
         <view class="field-label">{{localeCopy.copy_25e1199dc3}}</view>
-        <textarea class="field-textarea" auto-height maxlength="-1" value="{{createDesc}}" bindinput="onDescInput" placeholder="{{localeCopy.copy_3234735724}}" ></textarea>
+        <textarea bindtouchstart="onPageFieldTouch" class="field-textarea" auto-height maxlength="-1" value="{{createDesc}}" bindinput="onDescInput" placeholder="{{localeCopy.copy_3234735724}}" id="page-submission-description" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" ></textarea>
       </view>
       <view class="section-title field-mt-16">{{localeCopy.copy_d036aa723a}}（{{uploadedFiles.length}}{{localeCopy.copy_f34e9d1f5c}}</view>
       <view class="file-attach-item" wx:for="{{uploadedFiles}}" wx:key="fileId">
         <view class="file-attach-icon"><ui-icon name="file" tone="primary" size="24" ariaLabel="{{localeCopy.copy_d036aa723a}}" /></view>
         <view class="file-attach-name">{{item.fileName}}</view>
-        <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip" data-index="{{index}}" bindtap="removeUploadedFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
+        <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip ui-action-compact ui-action-danger" data-index="{{index}}" bindtap="removeUploadedFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
       </view>
       <view class="button-row compact-row">
-        <button class="secondary-btn ui-motion-button" bindtap="chooseImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_53ce695b90}}</button>
-        <button class="secondary-btn ui-motion-button" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_98aea69c53}}</button>
+        <button class="secondary-btn ui-motion-button" disabled="{{loading || uploading}}" bindtap="chooseImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_53ce695b90}}</button>
+        <button class="secondary-btn ui-motion-button" disabled="{{loading || uploading}}" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_98aea69c53}}</button>
       </view>
       <view class="audit-btn-bar">
-        <button class="primary-btn ui-motion-button" disabled="{{loading}}" bindtap="submitAudit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_c07097f6db}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{loading || uploading}}" bindtap="submitAudit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading || uploading}}" />{{localeCopy.copy_c07097f6db}}</button>
       </view>
     </view>
 
     <!-- ═══ Identity step editor popup ═══ -->
-    <viewport-portal wx:if="{{adHocStepEditorVisible}}">
+    <viewport-portal wx:if="{{adHocStepEditorVisible}}" keyboard-height="{{dialogBodyInset.adHoc || 0}}">
     <view class="popup-mask ui-overlay" wx:if="{{adHocStepEditorVisible}}" bindtap="closeAdHocStepEditor">
       <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
       <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
@@ -125,7 +138,7 @@
           <view class="detail-popup-form ui-dialog-stack ui-dialog-scroll-content">
             <view class="field">
               <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-              <input id="field-adHoc-0" data-kb="adHoc" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{adHocStepForm.name}}" data-field="name" bindinput="onAdHocStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <input id="field-adHoc-0" data-kb="adHoc" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{adHocStepForm.name}}" data-field="name" bindinput="onAdHocStepField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
             <view class="field">
               <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
@@ -171,7 +184,11 @@
   <view class="section-stack" wx:if="{{action === 'view'}}">
     <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
 
-    <block wx:if="{{!loading && submission}}">
+    <view class="card detail-read-error" wx:elif="{{detailReadError}}">
+      <view class="audit-empty-text">{{detailReadError}}</view>
+      <button class="secondary-btn ui-motion-button" bindtap="loadDetail" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{signingCopy.retry}}</button>
+    </view>
+    <block wx:elif="{{submission}}">
       <view class="card submission-heading">
         <view class="submission-heading-title">{{submission.title}}</view>
         <view class="submission-heading-number" wx:if="{{submission.submissionNumber}}">{{submission.submissionNumber}}</view>
@@ -185,12 +202,15 @@
               <person-link wx:if="{{submission.submitter.name}}" name="{{submission.submitter.name}}" hr-id="{{submission.submitter.hrId}}" person-id="{{submission.submitter.personId}}" />
               <text wx:else>{{localeCopy.submitterNameMissing}}</text>
             </view>
-            <view wx:if="{{submission.submittedAssignmentText}}" class="assignment-snapshot-value assignment-snapshot-neutral">{{submission.submittedAssignmentText}}</view>
+            <view wx:if="{{submission.submittedAssignmentTags.length}}" class="ui-role-tags" aria-label="{{submission.submittedAssignmentText}}">
+              <text wx:for="{{submission.submittedAssignmentTags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+            </view>
+            <view wx:elif="{{submission.submittedAssignmentText}}" class="assignment-snapshot-value assignment-snapshot-neutral">{{submission.submittedAssignmentText}}</view>
           </view>
           <view class="info-block">
             <view class="info-label">{{localeCopy.copy_8aee737e64}}</view>
             <view class="info-value">
-              <view class="detail-status-chip {{submission.status === 'approved' ? 'detail-status-approved' : (submission.status === 'rejected' ? 'detail-status-rejected' : (submission.status === 'in_progress' ? 'detail-status-progress' : (submission.status === 'draft' ? 'detail-status-draft' : (submission.status === 'pending' ? 'detail-status-pending' : (submission.status === 'withdrawn' ? 'detail-status-withdrawn' : 'detail-status-draft')))))}}">
+              <view class="audit-chip detail-status-chip {{submission.status === 'approved' ? 'detail-status-approved' : (submission.status === 'rejected' ? 'detail-status-rejected' : (submission.status === 'in_progress' ? 'detail-status-progress' : (submission.status === 'draft' ? 'detail-status-draft' : (submission.status === 'pending' ? 'detail-status-pending' : (submission.status === 'withdrawn' ? 'detail-status-withdrawn' : 'detail-status-draft')))))}}">
                 {{submission.status === 'draft' ? localeCopy.copy_f6afc42806 : (submission.status === 'pending' ? localeCopy.copy_57b008f8c7 : (submission.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (submission.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (submission.status === 'approved' ? localeCopy.copy_2220286f1c : localeCopy.copy_282e15e226))))}}
               </view>
             </view>
@@ -229,7 +249,7 @@
         <view wx:if="{{directMaterialSteps.length}}" class="approval-sig-section">
           <view class="section-title approval-card-title">{{directApprovalCopy.audit.directApprovePendingMaterials}}</view>
           <view class="approval-file-actions">
-            <button wx:for="{{directMaterialSteps}}" wx:key="id" class="{{directStepId === item.id ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-id="{{item.id}}" disabled="{{directApproving || signingReadFailed}}" bindtap="selectDirectApprovalStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.stepText}}</button>
+            <button wx:for="{{directMaterialSteps}}" wx:key="id" class="ui-choice-mode {{directStepId === item.id ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-id="{{item.id}}" disabled="{{directApproving || signingReadFailed}}" bindtap="selectDirectApprovalStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.stepText}}</button>
           </view>
         </view>
         <view wx:if="{{directApprovalNotice}}" class="approval-warning">{{directApprovalNotice}}</view>
@@ -257,18 +277,18 @@
             <view class="approval-file-row">
               <view class="approval-file-name"><ui-icon name="file" tone="muted" size="20" ariaLabel="{{localeCopy.copy_d036aa723a}}" /><text>{{f.fileName}}</text></view>
               <view class="approval-file-actions">
-                <text class="approval-file-btn-preview ui-motion-chip"
+                <text class="approval-file-btn-preview ui-action-quiet ui-motion-chip"
                       data-file-id="{{f.id}}" data-file-name="{{f.fileName}}"
                       bindtap="previewFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_332bc9211a}}</text>
                 <text wx:if="{{activeApprovalStep.actionType === 'sign' || activeApprovalStep.actionType === 'both' || activeApprovalStep.actionType === 'either'}}"
-                      class="approval-file-btn-sign ui-motion-chip"
+                      class="approval-file-btn-sign ui-action-quiet ui-motion-chip"
                       data-file-id="{{f.id}}" data-file-name="{{f.fileName}}"
                       bindtap="addSignatureForFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_76dac19a0a}}</text>
                 <text wx:if="{{activeApprovalStep.actionType === 'estamp' || activeApprovalStep.actionType === 'both' || activeApprovalStep.actionType === 'either'}}"
-                      class="approval-file-btn-stamp ui-motion-chip"
+                      class="approval-file-btn-stamp ui-action-quiet ui-motion-chip"
                       data-file-id="{{f.id}}" data-file-name="{{f.fileName}}"
                       bindtap="addStampForFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_31d6da5144}}</text>
-                <text wx:if="{{activeApprovalStep.actionType === 'sign' || activeApprovalStep.actionType === 'both' || activeApprovalStep.actionType === 'either'}}" class="approval-file-btn-sign ui-motion-chip" data-file-id="{{f.id}}" bindtap="directSignForFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{signingCopy.addInk}}</text>
+                <text wx:if="{{activeApprovalStep.actionType === 'sign' || activeApprovalStep.actionType === 'both' || activeApprovalStep.actionType === 'either'}}" class="approval-file-btn-sign ui-action-quiet ui-motion-chip" data-file-id="{{f.id}}" bindtap="directSignForFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{signingCopy.addInk}}</text>
               </view>
             </view>
 
@@ -281,8 +301,8 @@
                 <text class="approval-sig-pos">{{sig.posText || localeCopy.copy_ee81f5d088}}</text>
               </view>
               <view class="approval-sig-actions">
-                <text class="approval-sig-action-adjust ui-motion-chip" data-sig-idx="{{index}}" bindtap="openPlacement" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{sig.isInk ? signingCopy.signAgain : localeCopy.copy_0887668fa5}}</text>
-                <text class="approval-sig-action-remove ui-motion-chip" data-sig-idx="{{index}}" bindtap="removePendingSign" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
+                <text class="approval-sig-action-adjust ui-action-link ui-motion-chip ui-action-compact" data-sig-idx="{{index}}" bindtap="openPlacement" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{sig.isInk ? signingCopy.signAgain : localeCopy.copy_0887668fa5}}</text>
+                <text class="approval-sig-action-remove ui-action-danger ui-motion-chip ui-action-compact" data-sig-idx="{{index}}" bindtap="removePendingSign" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text>
               </view>
             </view>
           </view>
@@ -297,25 +317,25 @@
         <!-- Approval comment -->
         <view class="approval-field">
           <view class="approval-field-label">{{localeCopy.copy_12555b2518}}</view>
-          <textarea class="approval-textarea" auto-height maxlength="-1" value="{{approvalComment}}" bindinput="onApprovalCommentInput" placeholder="{{localeCopy.copy_79e3568eee}}" adjust-position="{{false}}" cursor-spacing="24" ></textarea>
+          <textarea bindtouchstart="onPageFieldTouch" class="approval-textarea" auto-height maxlength="-1" value="{{approvalComment}}" bindinput="onApprovalCommentInput" placeholder="{{localeCopy.copy_79e3568eee}}" adjust-position="{{false}}" cursor-spacing="24" id="page-approval-comment" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" ></textarea>
         </view>
 
         <!-- Rejection reason -->
         <view class="approval-field" wx:if="{{!directStepId}}">
           <view class="approval-field-label">{{localeCopy.copy_47a12cc974}}</view>
-          <textarea class="approval-textarea" auto-height maxlength="-1" value="{{rejectionReason}}" bindinput="onRejectionReasonInput" placeholder="{{localeCopy.copy_cc26adb7da}}" adjust-position="{{false}}" cursor-spacing="24" ></textarea>
+          <textarea bindtouchstart="onPageFieldTouch" class="approval-textarea" auto-height maxlength="-1" value="{{rejectionReason}}" bindinput="onRejectionReasonInput" placeholder="{{localeCopy.copy_cc26adb7da}}" adjust-position="{{false}}" cursor-spacing="24" id="page-rejection-reason" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" ></textarea>
         </view>
 
         <!-- Designate next-step approvers (optional) -->
         <view class="approval-designate-row" wx:if="{{!directStepId && nextStepInfo && nextStepInfo.allowApproverDesignation}}">
           <view class="approval-designate-header">
             <view class="approval-designate-label">{{localeCopy.copy_3fc6899daa}}</view>
-            <text class="audit-link-btn approval-designate-link ui-motion-chip" bindtap="openDesignateNextPersonPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{designatedNextPersons.length ? localeCopy.copy_00e277a673 : localeCopy.copy_c47f370afa}}</text>
+            <text class="audit-link-btn approval-designate-link ui-motion-chip ui-action-compact" bindtap="openDesignateNextPersonPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{designatedNextPersons.length ? localeCopy.copy_00e277a673 : localeCopy.copy_c47f370afa}}</text>
           </view>
           <view wx:if="{{!designatedNextPersons.length}}" class="approval-designate-empty">{{localeCopy.copy_0b9e83ebb1}}</view>
           <view wx:for="{{designatedNextPersons}}" wx:key="assignmentId" class="approval-designate-tag">
-            {{item.name}} · {{item.assignmentLabel}}
-            <text data-assignment-id="{{item.assignmentId}}" bindtap="removeDesignatedNextPerson" class="approval-designate-remove ui-motion-chip" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text>
+            <view class="ui-role-tags designation-name"><text class="ui-object-name">{{item.name}}</text><block wx:if="{{item.roleTags.length}}"><text wx:for="{{item.roleTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text></block><text wx:else>{{item.assignmentLabel}}</text></view>
+            <text data-assignment-id="{{item.assignmentId}}" bindtap="removeDesignatedNextPerson" class="approval-designate-remove ui-action-danger ui-motion-chip" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text>
           </view>
           <view wx:if="{{nextStepInfo}}" class="approval-next-step-info"><view>{{nextStepInfo.stepText}}</view></view>
         </view>
@@ -324,7 +344,7 @@
         <view wx:if="{{signingReadFailed || pendingActionRead}}" class="approval-warning">{{pendingActionRead ? signingCopy.pendingRead : signingCopy.failed}}<button class="secondary-btn" bindtap="loadDetail" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{signingCopy.retry}}</button></view>
         <view class="button-row" wx:if="{{!directStepId}}">
           <button class="primary-btn approval-btn-approve ui-motion-button" disabled="{{loading || signingReadFailed || pendingActionRead}}"  bindtap="confirmApprovalDirect" data-action="approve" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />✓ {{localeCopy.copy_1bb7eb3e1a}}</button>
-          <button class="secondary-btn danger-btn approval-btn-reject ui-motion-button" disabled="{{loading || signingReadFailed || pendingActionRead}}"  bindtap="confirmApprovalDirect" data-action="reject" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />✗ {{localeCopy.copy_0c90eb0204}}</button>
+          <button class="danger-btn approval-btn-reject ui-motion-button" disabled="{{loading || signingReadFailed || pendingActionRead}}"  bindtap="confirmApprovalDirect" data-action="reject" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />✗ {{localeCopy.copy_0c90eb0204}}</button>
         </view>
       </view>
 
@@ -333,7 +353,7 @@
         <view class="section-title">{{localeCopy.copy_3bc010171a}}</view>
 
         <!-- Flow progress summary -->
-        <view class="audit-flow-summary" wx:if="{{submission.status !== 'withdrawn'}}">
+        <view class="audit-flow-summary" wx:if="{{rawStepCount && submission.status !== 'withdrawn'}}">
           <text class="flow-summary-text">{{localeCopy.copy_94988c2510}}</text>
           <view class="audit-flow-progress-bar">
             <view class="audit-flow-progress-fill" style="width:{{flowProgressPercent}}%;"></view>
@@ -416,7 +436,7 @@
                   <view wx:if="{{node.directApproval || node.flowIcon === 'check' || node.flowIcon === 'cross'}}" class="flow-detail-processed-text">
                     <text class="flow-detail-label">{{node.directApproval ? directApprovalCopy.directApprovalActor : localeCopy.copy_1fac292fcb}}</text><person-link name="{{node.operatorName || signingCopy.actorUnknown}}" person-id="{{node.operatorPersonId}}" />
                   </view>
-                  <view wx:if="{{node.directApproval && node.originalApproversText}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{directApprovalCopy.audit.originalApprover}}</text>{{node.originalApproversText}}</view>
+                  <view wx:if="{{node.directApproval && node.originalApproversText}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{directApprovalCopy.audit.originalApprover}}</text><text class="ui-object-name">{{node.originalApproversText}}</text></view>
                   <view wx:if="{{node.processedAtText && (node.flowIcon === 'check' || node.flowIcon === 'cross')}}" class="flow-detail-processed-meta">
                     <text class="flow-detail-label">{{localeCopy.copy_aa5c293ca5}}</text>{{node.processedAtText}}
                   </view>
@@ -437,8 +457,8 @@
 
                 <!-- Approval action buttons (only for active step + authorized user) -->
                 <view class="flow-actions" wx:if="{{!directStepId && node.flowNodeClass === 'flow-node-active' && hasActiveAssignment && canApproveCurrentStep}}">
-                  <text class="flow-action-btn ui-motion-chip" data-step-id="{{node.id}}" catchtap="openApprove" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✓ {{localeCopy.copy_1bb7eb3e1a}}</text>
-                  <text class="flow-action-btn flow-action-danger ui-motion-chip" data-step-id="{{node.id}}" catchtap="openReject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✗ {{localeCopy.copy_0c90eb0204}}</text>
+                  <text class="flow-action-btn ui-motion-chip ui-action-compact" data-step-id="{{node.id}}" catchtap="openApprove" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✓ {{localeCopy.copy_1bb7eb3e1a}}</text>
+                  <text class="flow-action-btn flow-action-danger ui-motion-chip ui-action-compact ui-action-danger" data-step-id="{{node.id}}" catchtap="openReject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">✗ {{localeCopy.copy_0c90eb0204}}</text>
                 </view>
               </view>
             </view>
@@ -468,11 +488,7 @@
           <text class="flow-empty-draft-text">{{submission.status === 'draft' ? localeCopy.copy_c363ddef77 : localeCopy.copy_14ba55edf3}}</text>
         </view>
 
-        <!-- Empty state when no timeline -->
-        <view wx:if="{{!flowTimeline.length}}" class="audit-empty-state">
-          <view class="audit-empty-icon"><ui-icon name="list" tone="muted" size="54" ariaLabel="{{localeCopy.copy_b2c4876b3d}}" /></view>
-          <view class="audit-empty-text">{{localeCopy.copy_86accadcca}}</view>
-        </view>
+
       </view>
 
       <!-- Files -->
@@ -491,17 +507,17 @@
       </view>
 
       <!-- Actions — submitter-only buttons -->
-      <view class="card" wx:if="{{(canUpdateSubmission && (submission.status === 'draft' || submission.status === 'pending' || submission.status === 'rejected' || submission.status === 'withdrawn')) || (canWithdrawSubmission && (submission.status === 'in_progress' || submission.status === 'rejected'))}}">
+      <view class="card" wx:if="{{!editMode && (canUpdateSubmission || canWithdrawSubmission)}}">
         <view class="section-title" wx:if="{{activeApprovalStepId}}">{{localeCopy.copy_e4a2b8faee}}</view>
         <view class="audit-btn-bar">
-          <button class="secondary-btn ui-motion-button" wx:if="{{canUpdateSubmission && (submission.status === 'draft' || submission.status === 'pending' || submission.status === 'rejected' || submission.status === 'withdrawn')}}" bindtap="enterEditMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2415963f64}}</button>
-          <button class="primary-btn ui-motion-button" wx:if="{{canUpdateSubmission && (submission.status === 'pending' || submission.status === 'rejected' || submission.status === 'withdrawn')}}" bindtap="resubmit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0a01cb3a51}}</button>
-          <button class="secondary-btn danger-btn ui-motion-button" wx:if="{{canWithdrawSubmission && (submission.status === 'in_progress' || submission.status === 'rejected')}}" bindtap="withdraw" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_60dd7897d1}}</button>
+          <button class="secondary-btn ui-motion-button" wx:if="{{canUpdateSubmission}}" bindtap="enterEditMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2415963f64}}</button>
+          <button class="primary-btn ui-motion-button" wx:if="{{canUpdateSubmission && submission.status !== 'draft'}}" bindtap="resubmit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0a01cb3a51}}</button>
+          <button class="danger-btn ui-motion-button" wx:if="{{canWithdrawSubmission}}" bindtap="withdraw" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_60dd7897d1}}</button>
         </view>
       </view>
 
       <!-- ═══════════ Edit Mode ═══════════ -->
-      <view wx:if="{{editMode}}">
+      <view wx:if="{{editMode && canUpdateSubmission}}">
         <view class="card">
           <view class="section-title">{{localeCopy.copy_2415963f64}}</view>
         </view>
@@ -509,8 +525,8 @@
         <view class="card">
           <view class="section-title">{{localeCopy.copy_c5ec30e07d}}</view>
           <view class="button-row">
-            <button class="{{editType === 'template' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-type="template" bindtap="onEditTypeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_15b653039c}}</button>
-            <button class="{{editType === 'ad_hoc' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-type="ad_hoc" bindtap="onEditTypeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f49717b207}}</button>
+            <button class="ui-choice-mode {{editType === 'template' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-type="template" bindtap="onEditTypeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_15b653039c}}</button>
+            <button class="ui-choice-mode {{editType === 'ad_hoc' ? 'primary-btn' : 'secondary-btn'}} ui-motion-button" data-type="ad_hoc" bindtap="onEditTypeChange" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f49717b207}}</button>
           </view>
         </view>
 
@@ -519,60 +535,19 @@
           <view class="section-title">{{localeCopy.copy_66240d9d99}}</view>
           <view class="field">
             <view class="field-label">{{localeCopy.copy_30f93d24ca}}</view>
-            <input class="field-input" value="{{editTitle}}" bindinput="onEditTitleInput" placeholder="{{localeCopy.copy_3ebd5d2cf0}}" adjust-position="{{false}}" cursor-spacing="24" />
+            <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{editTitle}}" bindinput="onEditTitleInput" placeholder="{{localeCopy.copy_3ebd5d2cf0}}" adjust-position="{{false}}" cursor-spacing="24" id="page-edit-title" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
           </view>
           <view class="field">
             <view class="field-label">{{localeCopy.copy_25e1199dc3}}</view>
-            <textarea class="field-textarea" auto-height maxlength="-1" value="{{editDesc}}" bindinput="onEditDescInput" placeholder="{{localeCopy.copy_3234735724}}" adjust-position="{{false}}" cursor-spacing="24" ></textarea>
+            <textarea bindtouchstart="onPageFieldTouch" class="field-textarea" auto-height maxlength="-1" value="{{editDesc}}" bindinput="onEditDescInput" placeholder="{{localeCopy.copy_3234735724}}" adjust-position="{{false}}" cursor-spacing="24" id="page-edit-description" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" ></textarea>
           </view>
         </view>
 
         <!-- 模板步骤：仅在模板允许时提供第一步审批人重指定。 -->
-        <view class="card" wx:if="{{editType === 'template' && editTemplateId && templatePreviewSteps.length}}">
-          <view class="section-title">{{localeCopy.templateStepPreviewTitle}}</view><view class="section-desc">{{templatePreviewStepCountText}}</view>
-          <view class="section-desc section-desc-sm">{{localeCopy.copy_34f5bab454}}</view>
-          <view class="tpl-step-preview-item" wx:for="{{templatePreviewSteps}}" wx:key="stepIndex">
-            <view class="tpl-step-preview-main">
-              <view class="tpl-step-preview-num">{{item.stepText}}</view>
-              <view class="tpl-step-preview-desc">{{item.approverDesc || localeCopy.copy_ae42f47cf6}}</view>
-              <approval-conditions value="{{item.conditionView}}" />
-              <view class="tpl-step-preview-action">{{item.actionLabel || localeCopy.copy_c9695bb971}}</view>
-              <view class="tpl-step-preview-designation" wx:if="{{item.stepIndex === 1 && item.allowApproverDesignation}}">
-                <text class="audit-link-btn ui-motion-chip" catchtap="openTemplateStepPersonPicker" data-step-index="1" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{templateStepOverrides.length && templateStepOverrides[0].assignmentIds.length ? localeCopy.copy_d5fa17c99b : localeCopy.copy_2aad29e5cf}}</text>
-                <view wx:if="{{templateStepOverrides.length && templateStepOverrides[0].assignmentViews.length}}" class="tpl-step-preview-persons">
-                  <view class="tpl-step-person-tag" wx:for="{{templateStepOverrides[0].assignmentViews}}" wx:for-item="assignmentView" wx:key="assignmentId">
-                    <text>{{assignmentView.name}} · {{assignmentView.assignmentLabel}}</text>
-                    <text class="tpl-step-person-remove ui-motion-chip" data-step-index="1" data-assignment-id="{{assignmentView.assignmentId}}" catchtap="removeTemplateStepOverridePerson" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text>
-                  </view>
-                </view>
-              </view>
-            </view>
-            <view class="tpl-step-preview-mode" wx:if="{{!(item.stepIndex === 1 && item.allowApproverDesignation)}}">
-              <text class="tpl-step-fixed-mode">{{localeCopy.copy_46a814a2c4}}</text>
-            </view>
-          </view>
-        </view>
+        <template is="approvalSteps" wx:if="{{editType === 'template' && editTemplateId && templatePreviewSteps.length}}" data="{{localeCopy, isTemplate: true, steps: templatePreviewSteps, countText: templatePreviewStepCountText}}" />
 
         <!-- Ad-hoc steps editor -->
-        <view class="card" wx:if="{{editType === 'ad_hoc'}}">
-          <view class="section-title">{{localeCopy.copy_265568fe85}}</view><view class="section-desc">{{editStepCountText}}</view>
-          <view class="ad-hoc-step-item" wx:for="{{editSteps}}" wx:key="index">
-            <view class="ad-hoc-step-main">
-              <view class="ad-hoc-step-title">{{item.stepText}} · {{item.actionType === 'pass' ? localeCopy.copy_8e2f75159e : (item.actionType === 'sign' ? localeCopy.copy_49cbf30d6b : (item.actionType === 'estamp' ? localeCopy.copy_7e6630535d : (item.actionType === 'either' ? signingCopy.either : localeCopy.copy_a63d02480e)))}}</view>
-              <view class="ad-hoc-step-desc">{{item.approverDesc || localeCopy.copy_9f142da1e5}}</view>
-              <!-- Show individual condition lines for OR logic -->
-              <view wx:for="{{item.stepConditionsDisplay}}" wx:for-item="cond" wx:key="*this" wx:if="{{item.stepConditionsDisplay.length > 1}}" class="edit-cond-line">{{cond}}</view>
-            </view>
-            <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip" data-index="{{index}}" bindtap="removeEditStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
-          </view>
-          <view class="audit-empty-state" wx:if="{{!editSteps.length}}">
-            <view class="audit-empty-text">{{localeCopy.copy_84e125402d}}</view>
-          </view>
-          <view class="button-row compact-row">
-            <button class="secondary-btn ui-motion-button" bindtap="openEditStepEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_751c159dd2}}</button>
-            <button class="secondary-btn ui-motion-button" bindtap="openEditPersonPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0b61c482f3}}</button>
-          </view>
-        </view>
+        <template is="approvalSteps" wx:if="{{editType === 'ad_hoc'}}" data="{{localeCopy, editing: true, steps: editSteps, countText: editStepCountText}}" />
 
         <!-- Files -->
         <view class="card">
@@ -580,30 +555,30 @@
           <view class="file-attach-item" wx:for="{{editFiles}}" wx:key="id">
             <view class="file-attach-icon"><ui-icon name="file" tone="primary" size="24" ariaLabel="{{localeCopy.copy_d036aa723a}}" /></view>
             <view class="file-attach-name">{{item.fileName}}</view>
-            <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip" data-index="{{index}}" bindtap="removeEditFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
+            <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip ui-action-compact ui-action-danger" data-index="{{index}}" bindtap="removeEditFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
           </view>
           <view class="section-title field-mt-16" wx:if="{{editNewFiles.length}}">{{localeCopy.copy_165509f937}}（{{editNewFiles.length}}{{localeCopy.copy_f34e9d1f5c}}</view>
           <view class="file-attach-item" wx:for="{{editNewFiles}}" wx:key="fileId">
             <view class="file-attach-icon"><ui-icon name="file" tone="primary" size="24" ariaLabel="{{localeCopy.copy_d036aa723a}}" /></view>
             <view class="file-attach-name">{{item.fileName}}</view>
-            <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip" data-index="{{index}}" bindtap="removeEditNewFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
+            <view class="list-actions card-actions card-actions--inline"><text class="audit-link-btn audit-link-danger ui-motion-chip ui-action-compact ui-action-danger" data-index="{{index}}" bindtap="removeEditNewFile" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c3e182f0c6}}</text></view>
           </view>
           <view class="button-row compact-row">
-            <button class="secondary-btn ui-motion-button" bindtap="editChooseImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_53ce695b90}}</button>
-            <button class="secondary-btn ui-motion-button" bindtap="editChooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_98aea69c53}}</button>
+            <button class="secondary-btn ui-motion-button" disabled="{{loading || editUploading}}" bindtap="editChooseImage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_53ce695b90}}</button>
+            <button class="secondary-btn ui-motion-button" disabled="{{loading || editUploading}}" bindtap="editChooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_98aea69c53}}</button>
           </view>
         </view>
 
         <view class="card">
           <view class="audit-btn-bar">
-            <button class="primary-btn ui-motion-button" disabled="{{loading}}" bindtap="saveEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_7214028117}}</button>
-            <button class="secondary-btn ui-motion-button" bindtap="cancelEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
+            <button class="primary-btn ui-motion-button" disabled="{{loading || editUploading}}" bindtap="saveEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading || editUploading}}" />{{localeCopy.copy_7214028117}}</button>
+            <button class="secondary-btn ui-motion-button" disabled="{{loading}}" bindtap="cancelEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
           </view>
         </view>
       </view>
 
       <!-- ═══ Edit: Identity step editor popup ═══ -->
-      <viewport-portal wx:if="{{editStepEditorVisible}}">
+      <viewport-portal wx:if="{{editStepEditorVisible}}" keyboard-height="{{dialogBodyInset.editStep || 0}}">
       <view class="popup-mask ui-overlay" wx:if="{{editStepEditorVisible}}" bindtap="closeEditStepEditor">
         <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
         <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
@@ -612,7 +587,7 @@
             <view class="detail-popup-form ui-dialog-stack ui-dialog-scroll-content">
               <view class="field">
                 <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-                <input id="field-editStep-1" data-kb="editStep" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{editStepForm.name}}" data-field="name" bindinput="onEditStepFieldInput" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+                <input id="field-editStep-1" data-kb="editStep" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{editStepForm.name}}" data-field="name" bindinput="onEditStepFieldInput" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
               </view>
               <view class="field">
                 <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
@@ -652,12 +627,18 @@
       </viewport-portal>
 
       <!-- ═══ Edit: shared personnel picker ═══ -->
-      <personnel-picker visible="{{editPersonPickerVisible}}" title="{{localeCopy.copy_759682a69b}}" options="{{allHrPersons}}" value="{{editPersonPickerSelectedList}}" selectionLevel="assignment" multiple="{{true}}" loading="{{editPersonPickerLoading}}" contextText="{{activeWorkContext.assignmentLabel || localeCopy.assignmentLabelUnavailable}}" bindconfirm="confirmSharedEditPersonPicker" bindcancel="closeEditPersonPicker">
-        <view slot="extra" class="field field-mt-8">
-          <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
-          <picker range="{{[localeCopy.copy_8e2f75159e,localeCopy.copy_49cbf30d6b,localeCopy.copy_7e6630535d,localeCopy.copy_a63d02480e,signingCopy.either]}}" value="{{editPersonPickerStepActionType === 'pass' ? 0 : (editPersonPickerStepActionType === 'sign' ? 1 : (editPersonPickerStepActionType === 'estamp' ? 2 : (editPersonPickerStepActionType === 'either' ? 4 : 3)))}}" bindchange="onEditPersonPickerActionTypeChange">
-            <view class="picker-value">{{editPersonPickerStepActionType === 'pass' ? localeCopy.copy_8e2f75159e : (editPersonPickerStepActionType === 'sign' ? localeCopy.copy_49cbf30d6b : (editPersonPickerStepActionType === 'estamp' ? localeCopy.copy_7e6630535d : (editPersonPickerStepActionType === 'either' ? signingCopy.either : localeCopy.copy_a63d02480e)))}}</view>
-          </picker>
+      <personnel-picker visible="{{editPersonPickerVisible}}" title="{{localeCopy.copy_759682a69b}}" options="{{allHrPersons}}" value="{{editPersonPickerSelectedIds}}" selectionLevel="assignment" multiple="{{true}}" loading="{{editPersonPickerLoading}}" contextText="{{activeWorkContext.tags.length ? '' : (activeWorkContext.assignmentLabel || localeCopy.assignmentLabelUnavailable)}}" bindconfirm="confirmSharedEditPersonPicker" bindcancel="closeEditPersonPicker">
+        <view slot="extra">
+          <view wx:if="{{activeWorkContext.tags.length}}" class="ui-role-tags field-mt-8" aria-label="{{activeWorkContext.assignmentLabel}}">
+            <text class="picker-context-label">{{localeCopy.currentWorkContext}}</text>
+            <text wx:for="{{activeWorkContext.tags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+          </view>
+          <view class="field field-mt-8">
+            <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
+            <picker range="{{[localeCopy.copy_8e2f75159e,localeCopy.copy_49cbf30d6b,localeCopy.copy_7e6630535d,localeCopy.copy_a63d02480e,signingCopy.either]}}" value="{{editPersonPickerStepActionType === 'pass' ? 0 : (editPersonPickerStepActionType === 'sign' ? 1 : (editPersonPickerStepActionType === 'estamp' ? 2 : (editPersonPickerStepActionType === 'either' ? 4 : 3)))}}" bindchange="onEditPersonPickerActionTypeChange">
+              <view class="picker-value">{{editPersonPickerStepActionType === 'pass' ? localeCopy.copy_8e2f75159e : (editPersonPickerStepActionType === 'sign' ? localeCopy.copy_49cbf30d6b : (editPersonPickerStepActionType === 'estamp' ? localeCopy.copy_7e6630535d : (editPersonPickerStepActionType === 'either' ? signingCopy.either : localeCopy.copy_a63d02480e)))}}</view>
+            </picker>
+          </view>
         </view>
       </personnel-picker>
     </block>
@@ -685,7 +666,7 @@
             <image wx:if="{{item.imageData}}" src="{{item.imageData}}" mode="aspectFit" class="stamp-picker-thumb" />
             <view wx:else class="stamp-picker-placeholder"><view class="stamp-placeholder-mark"></view></view>
             <text class="stamp-picker-name">{{item.name}}<text wx:if="{{item.assignmentLabel}}"> · {{item.assignmentLabel}}</text></text>
-            <view class="stamp-picker-select">{{localeCopy.copy_896f105132}}</view>
+            <view class="stamp-picker-select ui-action-quiet">{{localeCopy.copy_896f105132}}</view>
           </view>
         </view>
       </scroll-view>
@@ -714,12 +695,12 @@
       <!-- Page selector for PDFs -->
       <view wx:if="{{placementFileMime === 'application/pdf' && placementTotalPages > 1}}"
             class="placement-page-selector">
-        <text class="placement-page-btn ui-motion-chip"
+        <text class="placement-page-btn ui-action-quiet ui-motion-chip"
               data-dir="prev" catchtap="onPlacementPageChange"
               wx:if="{{placementCurrentPage > 1}}"
               hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">◀ {{localeCopy.copy_6befa183d0}}</text>
         <text class="placement-page-num">{{placementPagePosition}}</text>
-        <text class="placement-page-btn ui-motion-chip"
+        <text class="placement-page-btn ui-action-quiet ui-motion-chip"
               data-dir="next" catchtap="onPlacementPageChange"
               wx:if="{{placementCurrentPage < placementTotalPages}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0f143c0d61}} ▶</text>
       </view>
@@ -802,7 +783,7 @@
   </viewport-portal>
 
   <!-- Approval Dialog -->
-  <viewport-portal wx:if="{{approvalVisible}}">
+  <viewport-portal wx:if="{{approvalVisible}}" keyboard-height="{{dialogBodyInset.reject || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{approvalVisible}}" bindtap="closeApproval">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
@@ -815,7 +796,7 @@
           <view>
             <view class="field">
               <view class="field-label">{{localeCopy.copy_47a12cc974}}</view>
-              <textarea id="field-reject-2" data-kb="reject" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{rejectionReason}}" bindinput="onRejectionReasonInput" placeholder="{{localeCopy.copy_a2d2583699}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <textarea id="field-reject-2" data-kb="reject" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{rejectionReason}}" bindinput="onRejectionReasonInput" placeholder="{{localeCopy.copy_a2d2583699}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
           </view>
 
@@ -842,25 +823,30 @@
           <view class="sig-source-file-name">{{sigSourceFileName}}</view>
 
           <!-- Saved Signatures -->
-          <view wx:if="{{mySignatures.length}}" class="sig-source-section">
+          <app-loading wx:if="{{sigSourceLoading}}" text="{{signingCopy.signatureLoading}}" />
+          <view wx:elif="{{sigSourceError}}" class="sig-source-section">
+            <view class="sig-source-empty">{{sigSourceError}}</view>
+            <button class="secondary-btn ui-motion-button" catchtap="loadMySignatures" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{signingCopy.retry}}</button>
+          </view>
+          <view wx:elif="{{mySignatures.length}}" class="sig-source-section">
             <view class="sig-source-section-title">{{localeCopy.copy_290f4e2426}}</view>
             <view wx:for="{{mySignatures}}" wx:key="id"
                   class="sig-source-item ui-motion-card"
-                  data-sig-id="{{item.id}}" data-sig-image="{{item.imageData}}"
+                  data-sig-id="{{item.id}}"
                   catchtap="onSelectSavedSignature" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
               <image wx:if="{{item.imageData}}" src="{{item.imageData}}" mode="aspectFit"
                      class="sig-source-thumb" />
               <view wx:else class="sig-source-thumb-placeholder"><ui-icon name="signature" tone="muted" size="38" ariaLabel="{{localeCopy.copy_76dac19a0a}}" /></view>
               <view class="sig-source-item-info">
                 <view class="sig-source-item-name">{{item.name}}</view>
-                <view wx:if="{{item.isDefault}}" class="sig-source-default-badge">{{localeCopy.copy_4d6d7783a5}}</view>
+                <view wx:if="{{item.isDefault}}" class="sig-source-default-badge ui-static-badge ui-static-badge--wrap">{{localeCopy.copy_4d6d7783a5}}</view>
               </view>
-              <view class="sig-source-use-btn">{{localeCopy.copy_8b55fdc995}}</view>
+              <view class="sig-source-use-btn ui-action-quiet">{{localeCopy.copy_8b55fdc995}}</view>
             </view>
           </view>
 
           <!-- No saved signatures -->
-          <view wx:if="{{!mySignatures.length}}" class="sig-source-empty">
+          <view wx:else class="sig-source-empty">
             {{localeCopy.copy_0f88ef1634}}
           </view>
 
@@ -873,7 +859,6 @@
 
           <!-- Draw new signature -->
           <view class="sig-source-draw-section">
-            <view class="sig-source-draw-title">{{localeCopy.copy_01c2184200}}</view>
             <button class="primary-btn sig-source-draw-btn ui-motion-button" catchtap="onOpenNewSignaturePad" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_a9df85e7e6}}</button>
           </view>
         </view>
@@ -884,12 +869,18 @@
 
 
     <!-- ═══ Shared personnel picker (multi-select) ═══ -->
-  <personnel-picker visible="{{personPickerVisible}}" title="{{localeCopy.copy_759682a69b}}" options="{{personPickerEligibleList}}" value="{{personPickerSelectedList}}" selectionLevel="assignment" multiple="{{true}}" loading="{{personPickerLoading}}" contextText="{{activeWorkContext.assignmentLabel || localeCopy.assignmentLabelUnavailable}}" bindconfirm="confirmSharedPersonPicker" bindcancel="closePersonPicker">
-    <view slot="extra" class="field field-mt-8" wx:if="{{templateOverrideStepIndex < 0 && personPickerMode !== 'designateNext'}}">
-      <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
-      <picker range="{{[localeCopy.copy_8e2f75159e,localeCopy.copy_49cbf30d6b,localeCopy.copy_7e6630535d,localeCopy.copy_a63d02480e,signingCopy.either]}}" value="{{personPickerStepActionType === 'pass' ? 0 : (personPickerStepActionType === 'sign' ? 1 : (personPickerStepActionType === 'estamp' ? 2 : (personPickerStepActionType === 'either' ? 4 : 3)))}}" bindchange="onPersonPickerActionTypeChange">
-        <view class="picker-value">{{personPickerStepActionType === 'pass' ? localeCopy.copy_8e2f75159e : (personPickerStepActionType === 'sign' ? localeCopy.copy_49cbf30d6b : (personPickerStepActionType === 'estamp' ? localeCopy.copy_7e6630535d : (personPickerStepActionType === 'either' ? signingCopy.either : localeCopy.copy_a63d02480e)))}}</view>
-      </picker>
+  <personnel-picker visible="{{personPickerVisible}}" title="{{localeCopy.copy_759682a69b}}" options="{{personPickerEligibleList}}" value="{{personPickerSelectedIds}}" selectionLevel="assignment" multiple="{{true}}" loading="{{personPickerLoading}}" contextText="{{activeWorkContext.tags.length ? '' : (activeWorkContext.assignmentLabel || localeCopy.assignmentLabelUnavailable)}}" bindconfirm="confirmSharedPersonPicker" bindcancel="closePersonPicker">
+    <view slot="extra" wx:if="{{activeWorkContext.tags.length || (templateOverrideStepIndex < 0 && personPickerMode !== 'designateNext')}}">
+      <view wx:if="{{activeWorkContext.tags.length}}" class="ui-role-tags field-mt-8" aria-label="{{activeWorkContext.assignmentLabel}}">
+        <text class="picker-context-label">{{localeCopy.currentWorkContext}}</text>
+        <text wx:for="{{activeWorkContext.tags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+      </view>
+      <view class="field field-mt-8" wx:if="{{templateOverrideStepIndex < 0 && personPickerMode !== 'designateNext'}}">
+        <view class="field-label">{{localeCopy.copy_dc449bac28}}</view>
+        <picker range="{{[localeCopy.copy_8e2f75159e,localeCopy.copy_49cbf30d6b,localeCopy.copy_7e6630535d,localeCopy.copy_a63d02480e,signingCopy.either]}}" value="{{personPickerStepActionType === 'pass' ? 0 : (personPickerStepActionType === 'sign' ? 1 : (personPickerStepActionType === 'estamp' ? 2 : (personPickerStepActionType === 'either' ? 4 : 3)))}}" bindchange="onPersonPickerActionTypeChange">
+          <view class="picker-value">{{personPickerStepActionType === 'pass' ? localeCopy.copy_8e2f75159e : (personPickerStepActionType === 'sign' ? localeCopy.copy_49cbf30d6b : (personPickerStepActionType === 'estamp' ? localeCopy.copy_7e6630535d : (personPickerStepActionType === 'either' ? signingCopy.either : localeCopy.copy_a63d02480e)))}}</view>
+        </picker>
+      </view>
     </view>
   </personnel-picker>
   <view class="page-footer">
@@ -900,3 +891,4 @@
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
 <app-toast />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

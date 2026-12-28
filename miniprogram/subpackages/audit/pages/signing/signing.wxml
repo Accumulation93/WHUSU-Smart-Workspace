@@ -3,7 +3,7 @@
 <view class="signing-page" style="height: calc(100vh - {{navTopPx}}px)">
     <view class="signing-main">
     <view wx:if="{{loading}}" class="signing-stage-message"><app-loading text="{{copy.loading}}" /></view>
-    <view wx:if="{{notice}}" class="signing-stage-message"><text>{{notice}}</text><button class="secondary-btn" bindtap="retry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.retry}}</button></view>
+    <view wx:if="{{notice}}" class="signing-stage-message"><text>{{notice}}</text><button wx:if="{{canRetry}}" class="secondary-btn" bindtap="retry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.retry}}</button></view>
     <signature-pad class="signing-workspace" wx:if="{{!loading && !notice}}" id="signingPad" navigation-height="{{navTopPx}}" file-id="{{fileId}}" file-image="{{fileImage}}" document-width="{{width}}" document-height="{{height}}" page="{{page}}" pdf="{{pdf}}" initial-mode="{{mode}}" active-id="{{activeId}}" recolorable="{{recolorable}}" overlay-visible="{{layersExpanded || confirmHelp}}" materials="{{materials}}" bindtoolschange="workspaceTools" bindlayerschange="refreshLayers" bindhistorychange="historyChanged" bindrecolor="recolorMaterial" bindprocessing="workspaceProcessing" bindmodechange="workspaceMode" bindready="onCanvasReady" binderror="onCanvasError" bindplacement="moveMaterial" bindgeometry="materialGeometry" bindpagechange="historyPage">
     <view wx:if="{{layersExpanded && ready && !notice && !loading}}" class="signing-sidepanel {{!layers.length ? 'signing-sidepanel--empty' : ''}} {{mode === 'move' && activeMaterialId && layerIndex >= 0 ? 'signing-sidepanel--adjustments' : ''}}">
     <view class="signing-layer-header">
@@ -43,8 +43,10 @@
     </signature-pad>
     </view>
     <view class="signing-bottom-bar">
+    <button wx:if="{{notice && !canRetry}}" class="secondary-btn signing-return" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.back}}</button>
+    <block wx:else>
     <view class="signing-footer-tools">
-    <button class="{{layersExpanded ? 'primary-btn' : 'secondary-btn'}} signing-toggle" disabled="{{!ready || loading || saving}}" aria-expanded="{{layersExpanded}}" bindtap="toggleLayers" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.layers}}</button>
+    <button class="ui-choice-mode {{layersExpanded ? 'primary-btn' : 'secondary-btn'}} signing-toggle" disabled="{{!ready || loading || saving}}" aria-expanded="{{layersExpanded}}" bindtap="toggleLayers" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.layers}}</button>
     <view class="signing-pages" wx:if="{{totalPages > 1}}"><button class="secondary-btn" aria-label="{{copy.previousPage}}" disabled="{{page <= 1 || loading || saving}}" bindtap="previous" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><ui-icon name="chevron-left" /></button><text>{{page}} / {{totalPages}}</text><button class="secondary-btn" aria-label="{{copy.nextPage}}" disabled="{{page >= totalPages || loading || saving}}" bindtap="next" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><ui-icon name="chevron-right" /></button></view>
     <button wx:if="{{hasStep}}" class="secondary-btn signing-help" bindtap="openConfirmHelp" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.draftConfirmHelpAction}}</button>
     <view wx:if="{{allowSaveTemplate}}" class="selection-option-card signing-save-option {{saveTemplate ? 'selection-option-card-selected' : ''}}" aria-role="checkbox" aria-checked="{{saveTemplate}}" catchtap="toggleSaveTemplate" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.saveToLibrary}}</view>
@@ -52,6 +54,7 @@
     <view wx:if="{{exportNotice}}" class="signing-notice">{{exportNotice}}</view>
     <view wx:if="{{saving || processing}}" class="signing-notice"><app-loading text="{{saving ? (hasStep ? copy.savingDraft : copy.preparingSignature) : copy.processing}}" /></view>
     <view class="signing-footer"><button class="secondary-btn" disabled="{{saving || processing}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button><button class="primary-btn" disabled="{{!ready || loading || notice || saving || processing}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{hasStep ? copy.saveDraftAndReturn : copy.confirm}}</button></view>
+    </block>
     </view>
 </view>
 <app-toast />

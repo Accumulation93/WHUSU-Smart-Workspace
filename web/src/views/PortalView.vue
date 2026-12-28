@@ -12,10 +12,10 @@
       <div class="info-head">
         <span class="section-title">{{ copy.portal.view.todoTitle }}</span>
         <span class="message-head-actions">
-          <span v-if="todoTotal > 0" class="todo-count">
+          <span v-if="todoTotal > 0" class="todo-count ui-static-badge">
             {{ portalCopy.view.todoCount(todoTotal > 99 ? '99+' : todoTotal) }}
           </span>
-          <button type="button" class="message-text-action" @click="goMessages('todos')">
+          <button v-if="todos.length || todoTotal > 0 || todoPartial" type="button" class="message-text-action" @click="goMessages('todos')">
             {{ copy.portal.view.viewAll }}
           </button>
         </span>
@@ -41,7 +41,7 @@
         <span class="section-title">{{ copy.portal.view.notificationTitle }}</span>
         <span class="message-head-actions">
           <button
-            v-if="unreadCount > 0"
+            v-if="unreadCount > 0 && !notificationError"
             type="button"
             class="message-text-action"
             :disabled="notificationBusy"
@@ -52,7 +52,7 @@
           <span v-if="unreadCount > 0" class="notification-badge">
             {{ unreadCount > 99 ? '99+' : unreadCount }}
           </span>
-          <button type="button" class="message-text-action" @click="goMessages('notifications')">
+          <button v-if="canViewNotifications" type="button" class="message-text-action" @click="goMessages('notifications')">
             {{ copy.portal.view.viewAll }}
           </button>
         </span>
@@ -67,6 +67,7 @@
           v-for="item in notifications"
           :key="item.id"
           :item="item"
+          class="portal-notice"
           kind="notification"
           @open="openMessage"
         >
@@ -74,7 +75,7 @@
             <button
               type="button"
               class="btn-quiet btn-quiet-danger"
-              :disabled="notificationBusy"
+              :disabled="notificationBusy || !!notificationError"
               @click="removeNotification(row)"
             >
               {{ copy.messages.view.deleteNotification }}
@@ -87,7 +88,7 @@
     <section class="card stack">
       <div class="info-head">
         <span class="section-title">{{ copy.portal.view.servicesTitle }}</span>
-        <span class="compact-segmented">
+        <span v-if="filteredCards.length" class="compact-segmented">
           <button
             type="button"
             class="compact-segmented-item"
@@ -228,6 +229,8 @@ const router = useRouter();
 const todos = ref([]);
 const notifications = ref([]);
 const todoTotal = ref(0);
+const todoPartial = ref(false);
+const canViewNotifications = ref(false);
 const unreadCount = ref(0);
 const todosLoading = ref(true);
 const notificationsLoading = ref(true);
@@ -317,7 +320,8 @@ async function loadPreview() {
   const current = () => !disposed && request === generation && context === session.context?.contextId;
   todosLoading.value = !todos.value.length;
   notificationsLoading.value = !notifications.value.length;
-  todoError.value = ''; notificationError.value = '';
+  if (!todos.value.length) todoError.value = '';
+  if (!notifications.value.length) notificationError.value = '';
   await Promise.all([
     (async () => {
       try {
@@ -325,7 +329,8 @@ async function loadPreview() {
         if (!current()) return;
         todos.value = Array.isArray(result.items) ? result.items : [];
         todoTotal.value = Number(result.total ?? todos.value.length);
-        if (result.partial) todoError.value = copy.portal.partialOrganizationLoading;
+        todoPartial.value = !!result.partial || !!result.failedOrganizations?.length;
+        todoError.value = todoPartial.value ? copy.portal.partialOrganizationLoading : '';
       } catch (error) { if (current()) todoError.value = errorText(error, copy.portal.retryLater); }
       finally { if (current()) todosLoading.value = false; }
     })(),
@@ -335,7 +340,9 @@ async function loadPreview() {
         if (!current()) return;
         notifications.value = Array.isArray(result.items) ? result.items : [];
         unreadCount.value = Number(result.unreadCount || 0);
-        if (result.partial) notificationError.value = copy.portal.partialOrganizationLoading;
+        const partial = !!result.partial || !!result.failedOrganizations?.length;
+        canViewNotifications.value = notifications.value.length > 0 || result.total > 0 || partial;
+        notificationError.value = partial ? copy.portal.partialOrganizationLoading : '';
       } catch (error) { if (current()) notificationError.value = errorText(error, copy.portal.retryLater); }
       finally { if (current()) notificationsLoading.value = false; }
     })()
@@ -388,7 +395,6 @@ async function onLogout() {
   });
   if (!confirmed) return;
   await logout();
-  showToast(copy.common.logoutDone);
   router.replace({ name: 'login' });
 }
 
@@ -399,6 +405,7 @@ watch(() => [session.user?.id, session.context?.organizationId, session.context?
   portalAccess.value = null;
   shadowPermissionEntry.value = false;
   todos.value = []; notifications.value = []; todoTotal.value = 0; unreadCount.value = 0;
+  todoPartial.value = false; canViewNotifications.value = false;
   loadPreview(); loadPortalAccess();
 });
 onBeforeUnmount(() => { disposed = true; generation++; accessGeneration++; portalAccess.value = null; });
@@ -409,5 +416,39 @@ onBeforeUnmount(() => { disposed = true; generation++; accessGeneration++; porta
 .app-grid-badge-inline {
   position: static;
   flex: 0 0 auto;
+}
+
+@media (max-width: 519px) {
+  .portal-notice {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--ui-label-gap);
+  }
+  .portal-notice :deep(.notification-dot) {
+    position: absolute;
+    inset: var(--ui-label-gap) auto auto var(--ui-label-gap);
+    margin: 0;
+  }
+  .portal-notice :deep(.notification-body),
+  .portal-notice :deep(.portal-message-metadata),
+  .portal-notice :deep(.portal-message-context-line) {
+    display: contents;
+  }
+  .portal-notice :deep(.notification-tag) {
+    place-self: center start;
+  }
+  .portal-notice :deep(.list-row-actions) {
+    grid-area: 1 / 3;
+  }
+  .portal-notice :deep(.portal-identity-meta),
+  .portal-notice :deep(.portal-organization-meta),
+  .portal-notice :deep(.message-open) {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+  .portal-notice :deep(.portal-organization-meta) {
+    max-width: max-content;
+  }
 }
 </style>

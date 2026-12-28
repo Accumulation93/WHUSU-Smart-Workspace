@@ -7,8 +7,8 @@
       <view class="section-title-row">
         <view class="section-title">{{localeCopy.copy_2ad6b11547}}</view>
       </view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
-        <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
+      <view>
+        <view class="card-loading-overlay" wx:if="{{loading && !loadingMore}}"><app-loading compact="{{true}}" /></view>
         <block wx:else>
         <view class="audit-submission-item ui-motion-card" wx:for="{{items}}" wx:key="id" data-id="{{item.id}}" bindtap="viewDetail" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <view class="audit-submission-main">
@@ -20,22 +20,32 @@
               <view class="audit-chip {{item.status === 'approved' ? 'audit-chip-approved' : (item.status === 'rejected' ? 'audit-chip-rejected' : (item.status === 'in_progress' ? 'audit-chip-progress' : (item.status === 'draft' ? 'audit-chip-draft' : (item.status === 'withdrawn' ? 'audit-chip-withdrawn' : 'audit-chip-pending'))))}}">
                 {{item.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (item.status === 'approved' ? localeCopy.copy_2220286f1c : (item.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (item.status === 'withdrawn' ? localeCopy.copy_282e15e226 : item.status)))}}
               </view>
-              <view class="audit-submission-meta-text"><person-link name="{{item.submitterName}}" hr-id="{{item.submittedBy}}" /> · {{item.submissionNumber}}</view>
+              <view class="audit-submission-meta-text"><person-link name="{{item.submitterName}}" hr-id="{{item.submittedBy}}" /><text wx:if="{{item.title && item.submissionNumber && item.title !== item.submissionNumber}}"> · {{item.submissionNumber}}</text></view>
             </view>
             <view class="audit-submission-date">{{item.myLastActionAtText || item.updatedAtText || item.createdAtText}}</view>
-            <view class="history-assignment-list" wx:if="{{item.handledAssignmentTexts.length}}">
-              <view class="audit-chip audit-chip-approved" wx:for="{{item.handledAssignmentTexts}}" wx:for-item="assignmentText" wx:key="*this">{{assignmentText}}</view>
+            <view class="history-assignment-list" wx:if="{{item.handledAssignments.length}}">
+              <block wx:for="{{item.handledAssignments}}" wx:for-item="assignment" wx:key="key">
+                <view wx:if="{{assignment.tags.length}}" class="ui-role-tags" aria-label="{{assignment.text}}">
+                  <text wx:for="{{assignment.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                </view>
+                <view wx:else class="audit-chip audit-chip-approved">{{assignment.text}}</view>
+              </block>
             </view>
             <view class="history-assignment-neutral" wx:if="{{item.hasLegacyAssignmentSnapshot}}">{{localeCopy.legacyAssignmentSnapshotUnavailable}}</view>
           </view>
           <view class="audit-list-arrow">›</view>
         </view>
-        <view class="audit-empty-state" wx:if="{{!items.length}}">
+        <view class="card-loading-overlay" wx:if="{{loadingMore}}"><app-loading compact="{{true}}" /></view>
+        <view class="audit-empty-state" wx:elif="{{loadError}}">
+          <view class="audit-empty-text">{{loadError}}</view>
+          <button class="secondary-btn ui-motion-button" bindtap="retryList" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{retryText}}</button>
+        </view>
+        <view class="audit-empty-state" wx:elif="{{!items.length}}">
           <view class="audit-empty-icon"><ui-icon name="file" tone="muted" size="54" ariaLabel="{{localeCopy.copy_86accadcca}}" /></view>
           <view class="audit-empty-text">{{localeCopy.copy_86accadcca}}</view>
         </view>
         </block>
-      </scroll-view>
+      </view>
     </view>
   </view>
 

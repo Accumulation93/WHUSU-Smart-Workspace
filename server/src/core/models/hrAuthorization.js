@@ -424,6 +424,7 @@ function publicDictionariesByOrganization(dictionaries) {
         departments: [], identities: [], workGroups: [], assignmentNatures: []
       };
       current[kind].push({ id: safeString(row.id), name: safeString(row.name),
+        ...(kind === 'identities' ? { natureIds: Array.isArray(row.natureIds) ? row.natureIds : [] } : {}),
         ...(kind === 'workGroups' ? { departmentId: safeString(row.department_id) } : {}) });
       result.set(organizationId, current);
     }
@@ -451,6 +452,16 @@ function mergeAssignmentDecision(assignment, member, organizationId, sessions) {
     identityId: assignment.identityCategoryId, identity: assignment.identityCategoryName,
     canEdit: decisions.some(item => item.update.allowed), writableFields,
     canDelete: decisions.some(item => item.remove.allowed) };
+}
+
+// 详情汇总多个组织的可读岗位，任职写入只使用当前会话。保留可读行，按钮与可改字段取交集。
+function assignmentActions(assignment, access, organizationId, writer) {
+  const visible = mergeAssignmentDecision(assignment, access.member, organizationId, access.sessions);
+  if (!writer) return { ...visible, canEdit: false, canDelete: false, writableFields: [] };
+  const current = mergeAssignmentDecision(assignment, access.member, organizationId, [writer]);
+  const writableFields = visible.writableFields.filter(field => current.writableFields.includes(field));
+  return { ...visible, writableFields, canEdit: visible.canEdit && current.canEdit && writableFields.length > 0,
+    canDelete: visible.canDelete && current.canDelete };
 }
 
 function organizationCanEditAssignments(access, organizationId) {
@@ -529,8 +540,10 @@ async function personIdentities(reference, hrId) {
         .find(item => safeString(item.membership_id) === safeString(member.row.membership_id))
         || (membershipsByOrganization.get(organizationId) || [])[0];
       const active = member.row.membership_status === 'active';
+      const writer = organizationId === reference.organizationId ? currentSession : null;
+      const canAddAssignment = Boolean(active && access.canCreate && writer && writer.hasExplicitEntry('hr.assignments.create'));
       const assignments = member.fields.has('assignments')
-        ? member.assignments.map(item => mergeAssignmentDecision(item, member, organizationId, access.sessions))
+        ? member.assignments.map(item => assignmentActions(item, access, organizationId, writer))
         : [];
       const orgGrants = grantsByOrganization.get(organizationId) || [];
       const adminIdentities = orgGrants.filter(grant => grantAllowed(access.sessions, grant, 'read', organizationId))
@@ -554,8 +567,8 @@ async function personIdentities(reference, hrId) {
         joinedAt: membership?.joined_at || null,
         leftAt: membership?.left_at || null,
         canReadAssignments: member.fields.has('assignments'),
-        canEditAssignments: access.canCreate || assignments.some(item => item.canEdit || item.canDelete),
-        canAddAssignment: active && access.canCreate,
+        canEditAssignments: canAddAssignment || assignments.some(item => item.canEdit || item.canDelete),
+        canAddAssignment,
         assignments,
         canReadAdmins: adminIdentities.length > 0,
         canEditAdmins,

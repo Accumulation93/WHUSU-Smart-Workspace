@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const pool = require('../../../config/db');
 
 async function getByTemplateId(templateId, connection = pool) {
@@ -54,8 +55,23 @@ async function create(id, templateId, sortOrder, data, connection = pool) {
   );
 }
 
+// 调用方已在当前事务锁定模板。仅原位改说明，保留题号、顺序和已交答卷的关联。
+async function updateScoreLabels(connection, orgId, templateId, changes) {
+  if (!changes.length) return;
+  const clauses = changes.map(() => 'WHEN ? THEN ?').join(' ');
+  const [result] = await connection.query(
+    `UPDATE score_questions q
+       JOIN score_question_templates t ON t.id = q.template_id
+        SET q.score_label = CASE q.id ${clauses} ELSE q.score_label END
+      WHERE t.org_id = ? AND t.id = ? AND q.id IN (?)`,
+    [...changes.flatMap(item => [item.id, item.scoreLabel]), orgId, templateId, changes.map(item => item.id)]
+  );
+  // 所有题目已在事务内锁定。写入行数不符时必须回滚，避免留下部分说明。
+  assert.equal(result.affectedRows, changes.length);
+}
+
 async function removeByTemplateId(templateId, connection = pool) {
   await connection.query('DELETE FROM score_questions WHERE template_id = ?', [templateId]);
 }
 
-module.exports = { matchesLockedTemplates, getByTemplateId, getByTemplateIds, create, removeByTemplateId };
+module.exports = { matchesLockedTemplates, getByTemplateId, getByTemplateIds, create, updateScoreLabels, removeByTemplateId };

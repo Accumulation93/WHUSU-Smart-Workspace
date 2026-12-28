@@ -6,9 +6,10 @@
     <view class="import-title">{{copy.title}}</view>
     <view class="import-note">{{copy.instructions}}</view>
     <view wx:if="{{fileSummary}}" class="import-note">{{fileSummary}}</view>
+    <view wx:if="{{metadataError}}" class="import-error">{{metadataError}}</view>
     <view wx:if="{{error}}" class="import-error">{{error}}</view>
     <view class="import-actions" wx:if="{{!requestId}}">
-      <button class="primary-btn" disabled="{{busy}}" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseFile}}</button>
+      <button class="primary-btn" disabled="{{busy || metadataLoading}}" bindtap="chooseFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseFile}}</button>
       <button class="secondary-btn" disabled="{{busy}}" data-type="table" bindtap="exportFile" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.exportTable}}</button>
     </view>
     <view class="import-switch"><text>{{copy.includeProfile}}</text><switch checked="{{includeProfile}}" bindchange="onIncludeProfile" disabled="{{busy}}" /></view>
@@ -24,7 +25,7 @@
       </picker>
     </view>
     <view class="import-field"><view class="import-label">{{copy.nature}}</view>
-      <picker range="{{natureOptions}}" value="{{natureIndex}}" bindchange="onNatureChange" disabled="{{busy}}"><view class="picker-display">{{natureOptions[natureIndex]}}</view></picker>
+      <picker range="{{natureOptions}}" value="{{natureIndex}}" data-dictionary-version="{{dictionaryVersion}}" bindchange="onNatureChange" disabled="{{busy}}"><view class="picker-display">{{natureOptions[natureIndex]}}</view></picker>
     </view>
     <view class="import-actions"><button class="primary-btn" bindtap="preview" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.preview}}</button></view>
   </view>
@@ -39,10 +40,10 @@
       <button class="secondary-btn" bindtap="preview" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.retry}}</button>
     </view>
     <view class="import-views" wx:if="{{stage === 'review'}}">
-      <button wx:for="{{viewOptions}}" wx:key="key" class="secondary-btn {{view === item.key ? 'import-active' : ''}}" data-key="{{item.key}}" bindtap="changeView" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
+      <button wx:for="{{viewOptions}}" wx:key="key" class="secondary-btn ui-choice ui-motion-button {{view === item.key ? 'is-selected' : ''}}" aria-pressed="{{view === item.key}}" data-key="{{item.key}}" bindtap="changeView" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
     </view>
     <view wx:if="{{stage === 'review' && (view === 'open' || view === 'resolved')}}" class="import-categories">
-      <view wx:for="{{categories}}" wx:key="key" class="import-category selection-option-card {{category === item.key ? 'selection-option-card-selected import-active' : ''}}" aria-checked="{{category === item.key}}" data-key="{{item.key}}" catchtap="changeCategory" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160">
+      <view wx:for="{{categories}}" wx:key="key" class="import-category ui-choice ui-motion-chip {{category === item.key ? 'is-selected' : ''}}" aria-checked="{{category === item.key}}" data-key="{{item.key}}" catchtap="changeCategory" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">
         <view class="import-label">{{item.title}}</view><view class="import-note">{{item.summaryText}}</view>
       </view>
     </view>
@@ -51,7 +52,7 @@
       <view class="import-actions">
         <button class="secondary-btn" wx:for="{{batchOptions}}" wx:key="type" data-type="{{item.type}}" bindtap="batchAction" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
       </view>
-      <view wx:if="{{canBatchNature}}" class="import-field"><picker range="{{natureOptions}}" value="{{natureIndex}}" bindchange="onNatureChange"><view class="picker-display">{{natureOptions[natureIndex]}}</view></picker><view class="import-actions"><button class="secondary-btn" data-type="nature" bindtap="batchAction" disabled="{{busy || !natureIndex}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.batchNature}}</button></view></view>
+    <view wx:if="{{canBatchNature}}" class="import-field"><picker range="{{natureOptions}}" value="{{natureIndex}}" data-dictionary-version="{{dictionaryVersion}}" bindchange="onNatureChange"><view class="picker-display">{{natureOptions[natureIndex]}}</view></picker><view class="import-actions"><button class="secondary-btn" data-type="nature" bindtap="batchAction" disabled="{{busy || !natureIndex}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.batchNature}}</button></view></view>
     </view>
     <view class="import-actions" wx:if="{{stage === 'review'}}">
       <button class="secondary-btn" data-type="issues" bindtap="exportFile" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.exportIssues}}</button>
@@ -63,23 +64,35 @@
     <view class="import-title">{{editor.group ? copy.editGroup : copy.rowEditor}} · {{editor.name}}</view><view class="import-note">{{editor.group ? copy.groupEditNotice : copy.editNotice}}</view>
     <view wx:if="{{editor.error}}" class="import-error">{{editor.error}}</view>
     <view wx:if="{{editor.fieldOptions}}" class="import-field"><view class="import-label">{{copy.batchField}}</view><picker range="{{editor.fieldOptions}}" range-key="label" value="{{editor.fieldIndex}}" bindchange="changeBatchField"><view class="picker-display">{{editor.fieldLabel}}</view></picker></view>
-    <view wx:if="{{editor.group}}" class="import-field"><view class="import-label">{{editor.fieldLabel}}</view><input class="field-input" value="{{editor.values[editor.field]}}" data-field="{{editor.field}}" bindinput="editValue" /></view>
+    <view wx:if="{{editor.group && !editorOptions.length}}" class="import-field"><view class="import-label">{{editor.fieldLabel}}</view><input bindtouchstart="onPageFieldTouch" class="field-input" value="{{editor.values[editor.field]}}" data-field="{{editor.field}}" bindinput="editValue" id="page-import-edit" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" /></view>
     <block wx:if="{{!editor.group}}">
-    <view class="import-field"><view class="import-label">{{copy.name}}</view><input class="field-input" value="{{editor.values.name}}" data-field="name" bindinput="editValue" /></view>
-    <view class="import-field"><view class="import-label">{{copy.studentId}}</view><input class="field-input" value="{{editor.values.studentId}}" data-field="studentId" bindinput="editValue" /></view>
-    <view class="import-field"><view class="import-label">{{copy.nature}}</view><picker range="{{natureOptions}}" value="{{editor.natureIndex}}" bindchange="editNature"><view class="picker-display">{{natureOptions[editor.natureIndex]}}</view></picker></view>
-    <view class="import-field"><view class="import-label">{{copy.department}}</view><input class="field-input" value="{{editor.values.department}}" data-field="department" bindinput="editValue" /></view>
-    <view class="import-field"><view class="import-label">{{copy.identity}}</view><input class="field-input" value="{{editor.values.identity}}" data-field="identity" bindinput="editValue" /></view>
-    <view class="import-field"><view class="import-label">{{copy.workGroup}}</view><input class="field-input" value="{{editor.values.workGroup}}" data-field="workGroup" bindinput="editValue" />
-      <view class="card-actions"><button class="secondary-btn" data-field="workGroup" bindtap="clearValue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.clear}}</button></view>
+    <view class="import-field"><view class="import-label">{{copy.name}}</view><input bindtouchstart="onPageFieldTouch" class="field-input" value="{{editor.values.name}}" data-field="name" bindinput="editValue" id="page-import-name" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" /></view>
+    <view class="import-field"><view class="import-label">{{copy.studentId}}</view><input bindtouchstart="onPageFieldTouch" class="field-input" value="{{editor.values.studentId}}" data-field="studentId" bindinput="editValue" id="page-import-student-id" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" /></view>
+    <view class="import-field"><view class="import-label">{{copy.nature}}</view><picker range="{{rowNatureOptions}}" value="{{editor.natureIndex}}" data-dictionary-version="{{dictionaryVersion}}" bindchange="editNature"><view class="picker-display">{{rowNatureOptions[editor.natureIndex]}}</view></picker>
+      <view wx:if="{{editor.natureError}}" class="import-error">{{editor.natureError}}</view>
     </view>
-    <view class="import-field" wx:for="{{editor.profile}}" wx:key="id"><view class="import-label">{{item.label}}</view><input class="field-input" value="{{item.value}}" data-index="{{index}}" bindinput="editProfile" />
+    </block>
+    <view class="import-field" wx:for="{{editorOptions}}" wx:key="key">
+      <view class="import-choice-heading">
+        <view class="import-label">{{editor.group ? editor.fieldLabel : item.label}}</view>
+        <picker wx:if="{{item.hasChoices}}" range="{{item.options}}" value="{{item.selectedIndex}}" data-dictionary-version="{{dictionaryVersion}}" data-department="{{item.department}}" data-field="{{item.key}}" bindchange="chooseExisting">
+          <view class="ui-text-action ui-motion-chip import-existing ui-action-link" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.chooseExisting}}</view>
+        </picker>
+      </view>
+      <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{item.inputValue}}" data-field="{{item.key}}" bindinput="editValue" cursor-spacing="24" id="page-import-column-{{index}}" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
+      <view wx:if="{{item.key === 'workGroup' && editor.groupWarning}}" class="import-error">{{editor.groupWarning}}</view>
+      <block wx:if="{{!editor.group && item.key === 'workGroup'}}">
+        <view class="import-error" wx:if="{{editor.workGroupMismatch && !editor.groupWarning}}">{{copy.wrongGroup}}</view>
+        <view class="card-actions"><button class="secondary-btn" data-field="workGroup" bindtap="clearValue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.clear}}</button></view>
+      </block>
+    </view>
+    <block wx:if="{{!editor.group}}">
+    <view class="import-field" wx:for="{{editor.profile}}" wx:key="id"><view class="import-label">{{item.label}}</view><input bindtouchstart="onPageFieldTouch" class="field-input" value="{{item.value}}" data-index="{{index}}" bindinput="editProfile" id="page-import-profile-{{index}}" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
       <view class="card-actions" wx:if="{{!item.required}}"><button class="secondary-btn" data-field="{{item.id}}" bindtap="clearValue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.clear}}</button></view>
     </view>
     <view class="import-note" wx:if="{{editor.clearNotice}}">{{editor.clearNotice}}</view>
     </block>
-    <view class="import-field" wx:for="{{editorOptions}}" wx:key="key" wx:if="{{item.options.length > 1}}"><view class="import-label">{{item.label}}</view><picker range="{{item.options}}" value="{{item.selectedIndex}}" data-field="{{item.key}}" bindchange="chooseExisting"><view class="picker-display">{{copy.chooseExisting}}</view></picker></view>
-    <view class="import-actions"><button class="secondary-btn" bindtap="closeEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button><button class="primary-btn" bindtap="saveEditor" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.save}}</button></view>
+    <view class="import-actions"><button class="secondary-btn" bindtap="closeEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button><button class="primary-btn" bindtap="saveEditor" disabled="{{busy || editor.workGroupMismatch || editor.natureError || metadataLoading}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.save}}</button></view>
   </view>
 
   <view id="import-confirm-action" class="import-card" wx:if="{{confirmAction}}">
@@ -105,26 +118,26 @@
       <view class="card-actions import-actions" wx:if="{{stage === 'review'}}">
         <button wx:for="{{item.actions}}" wx:for-item="action" wx:for-index="actionIndex" wx:key="label" class="secondary-btn" data-index="{{index}}" data-action="{{actionIndex}}" catchtap="performAction" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{action.label}}</button>
       </view>
-      <view class="import-actions" wx:if="{{item.otherCategories.length}}"><button wx:for="{{item.otherCategories}}" wx:key="key" class="secondary-btn" data-key="{{item.key}}" catchtap="changeCategory" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.title}}</button></view>
+      <view class="import-actions" wx:if="{{item.otherCategories.length && stage === 'review'}}"><button wx:for="{{item.otherCategories}}" wx:key="key" class="secondary-btn" data-key="{{item.key}}" data-view="open" catchtap="changeCategory" disabled="{{busy}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.title}}</button></view>
       <view wx:if="{{item.canExpand && stage === 'review'}}">
         <view class="import-note">{{copy.groupedNotice}}</view>
-        <view class="import-actions"><button class="secondary-btn" data-index="{{index}}" catchtap="expandIssue" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.expanded ? copy.collapseRows : copy.expandRows}}</button></view>
+        <view class="import-actions"><button class="secondary-btn ui-action-compact" data-index="{{index}}" catchtap="expandIssue" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.expanded ? copy.collapseRows : copy.expandRows}}</button></view>
         <view wx:if="{{item.expanded}}">
           <view class="import-note">{{copy.selectionHint}}</view>
-          <view class="import-actions">
+          <view class="import-actions import-selection-actions">
             <button class="secondary-btn" data-index="{{index}}" data-mode="all" catchtap="selectIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.selectGroupAll}}</button>
             <button class="secondary-btn" data-index="{{index}}" data-mode="none" catchtap="selectIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.selectGroupNone}}</button>
             <button class="secondary-btn" data-index="{{index}}" data-mode="invert" catchtap="selectIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.selectGroupInvert}}</button>
           </view>
           <view class="import-label">{{item.selectedRowText || copy.selectedPeopleRowsEmpty}}</view>
           <view wx:if="{{item.selectedRowCount}}">
-            <view class="import-actions"><button wx:if="{{item.rowsEditable}}" class="secondary-btn" data-index="{{index}}" data-type="edit" catchtap="batchIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.editSelected}}</button><button class="secondary-btn" wx:for="{{item.rowBatchOptions}}" wx:for-item="batchOption" wx:key="type" data-index="{{index}}" data-type="{{batchOption.type}}" catchtap="batchIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{batchOption.label}}</button></view>
+            <view class="import-actions"><button wx:if="{{item.rowsEditable}}" class="secondary-btn" data-index="{{index}}" data-type="edit" catchtap="batchIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.editSelected}}</button><button class="secondary-btn" wx:for="{{item.rowBatchOptions}}" wx:for-item="batchOption" wx:for-index="batchOptionIndex" wx:key="type" data-index="{{index}}" data-type="{{batchOption.type}}" catchtap="batchIssueRows" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{batchOption.label}}</button></view>
           </view>
-          <view class="import-split-row selection-option-card {{sourceRow.selected ? 'selection-option-card-selected import-active' : ''}}" wx:for="{{item.rows}}" wx:for-item="sourceRow" wx:for-index="rowIndex" wx:key="rowNumber" aria-checked="{{sourceRow.selected}}" data-index="{{index}}" data-row="{{rowIndex}}" catchtap="toggleIssueRow" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+          <view class="import-split-row ui-choice-row selection-option-card {{sourceRow.selected ? 'selection-option-card-selected is-selected import-active' : ''}}" wx:for="{{item.rows}}" wx:for-item="sourceRow" wx:for-index="rowIndex" wx:key="rowNumber" aria-checked="{{sourceRow.selected}}" data-index="{{index}}" data-row="{{rowIndex}}" catchtap="toggleIssueRow" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
             <view class="import-label">{{sourceRow.title}}</view><view class="import-note">{{sourceRow.content}}</view>
-            <view class="import-actions"><button class="secondary-btn" wx:for="{{sourceRow.actions}}" wx:for-item="rowAction" wx:for-index="rowActionIndex" wx:key="label" data-index="{{index}}" data-row="{{rowIndex}}" data-action="{{rowActionIndex}}" catchtap="performRowAction" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{rowAction.label}}</button></view>
+            <view class="import-actions"><button class="secondary-btn ui-action-compact" wx:for="{{sourceRow.actions}}" wx:for-item="rowAction" wx:for-index="rowActionIndex" wx:key="label" data-index="{{index}}" data-row="{{rowIndex}}" data-action="{{rowActionIndex}}" catchtap="performRowAction" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{rowAction.label}}</button></view>
           </view>
-          <view class="import-actions" wx:if="{{item.rowsMore}}"><button class="secondary-btn" data-index="{{index}}" data-more="{{true}}" catchtap="expandIssue" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.more}}</button></view>
+          <view class="import-actions" wx:if="{{item.rowsMore}}"><button class="secondary-btn ui-action-compact" data-index="{{index}}" data-more="{{true}}" catchtap="expandIssue" disabled="{{busy || requestId}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.more}}</button></view>
         </view>
       </view>
     </view>
@@ -142,3 +155,4 @@
 </view>
 <personnel-picker visible="{{pickerVisible}}" title="{{copy.assignmentChoice}}" options="{{pickerOptions}}" value="{{pickerValue}}" selection-level="assignment" multiple="{{true}}" context-text="{{pickerContext}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
 <app-toast loading="{{busy || metadataLoading}}" loading-text="{{busyText || copy.loading}}" />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

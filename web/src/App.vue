@@ -20,7 +20,9 @@ import AppDialog from '@/components/AppDialog.vue';
 import AppShell from '@/components/AppShell.vue';
 import AppToaster from '@/components/AppToaster.vue';
 import { session } from '@/runtime/session.js';
+import { usePageFieldViewport } from '@/runtime/pageFieldViewport.js';
 
+usePageFieldViewport();
 const route = useRoute();
 const router = useRouter();
 const directoryScope = computed(() => [session.status, session.user?.id, session.context?.organizationId, session.context?.contextId].join('|'));
@@ -38,3 +40,7 @@ watch(() => session.status, (status) => {
   }
 });
 </script>
+
+<style>
+#app { padding-bottom: var(--ui-page-keyboard-space, 0px); }
+</style>

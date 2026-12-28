@@ -1,4 +1,5 @@
 const appToast = require('../../../../../utils/appToast');
+const workGroupScope = require('../../../../../utils/workGroupScope');
 const showActionIssue = require('../../../../../utils/actionFeedback');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/publicationBehavior');
@@ -12,8 +13,17 @@ const orgSession = require('../../../../../utils/orgSession');
 const { createResultError, getErrorText } = require('../../../../../utils/api');
 const designationCandidateView = require('./designationCandidateView');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
-const homeCopy = require('../../../../../locales/zh-CN/home').text;
+const home = require('../../../../../locales/zh-CN/home');
+const homeCopy = home.text;
+const awardCopy = require('../../../../../locales/zh-CN/scoringPublication').awardSelection;
 const natureCopy = require('../../../../../locales/zh-CN/identityNatureRelations');
+const pickerList = require('../../../../../utils/pickerList');
+const objectPickerCopy = require('../../../../../locales/zh-CN/personnelPicker');
+const { publicationObjects, objectChoiceFilters } = require('../../../../../utils/scoringObjectChoices');
+function publicationObjectFilters(options) {
+  return objectChoiceFilters(options, objectPickerCopy.department, extension) || null;
+}
+
 const objectScopes = [{ value: 'all_objects', label: extension.allObjects }, { value: 'object_groups', label: extension.objectGroups }, { value: 'specific_objects', label: extension.specifiedObjects }];
 function isObject(page) { return page.data.publicationTargetKind === 'object'; }
 function objectMatches(clause, row) { return clause.scopeType === 'all_objects' || clause.scopeType === 'specific_objects' && (clause.objectIds || []).indexOf(row.id) >= 0 || clause.scopeType === 'object_groups' && (clause.groupNames || []).indexOf(row.groupName) >= 0; }
@@ -30,7 +40,7 @@ function natureFields(page, form) {
   return Object.assign({}, value, {
     natureIds: selected, clauseNatureIds: clauseSelected, clauseObjectQuotaText: extension.exactObjectQuota.replace('{count}', value.clauseQuotaLimit || 0),
     clauseObjectIds: value.clauseObjectIds || [], clauseGroupNames: value.clauseGroupNames || [],
-    clauseSelectedObjects: (page.data.publicationObjectCandidates || []).filter(item => (value.clauseObjectIds || []).indexOf(item.id) >= 0),
+    clauseSelectedObjects: pickerList(page.data.publicationObjectCandidates).filter(item => (value.clauseObjectIds || []).indexOf(item.id) >= 0),
     clauseGroupSummary: (value.clauseGroupNames || []).length ? utils.objectGroupSummary(value.clauseGroupNames) : extension.chooseObjectGroups,
     natureOptions: natures.map(item => Object.assign({}, item, { selected: selected.indexOf(item.id) >= 0 })),
     clauseNatureOptions: natures.map(item => Object.assign({}, item, { selected: clauseSelected.indexOf(item.id) >= 0 })),
@@ -98,7 +108,8 @@ function emptyMeritSummaryState() {
     meritSummaryFilteredGroups: [],
     meritSummaryDeptOptions: [localeCopy.copy_31d4595959],
     meritSummaryIdentOptions: [localeCopy.copy_31d4595959],
-    meritSummaryWgOptions: [localeCopy.copy_31d4595959],
+    meritSummaryWgOptions: [{ label: localeCopy.copy_31d4595959, departmentName: '' }],
+    meritSummaryWgIndex: 0,
     meritSummaryFilterDept: localeCopy.copy_31d4595959,
     meritSummaryFilterIdent: localeCopy.copy_31d4595959,
     meritSummaryFilterWg: localeCopy.copy_31d4595959,
@@ -110,7 +121,7 @@ function emptyMeritSummaryState() {
 }
 
 module.exports = Behavior({
-  data: { publicationTargetKind: 'person', publicationObjectCandidates: [], publicationObjectGroups: [], publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [], publicationCopy: localeCopy, publicationNatureCopy: natureCopy, publicationNatures: [], publicationLoadFailed: false, meritScopeOptions: meritScopeOptions('all_people') },
+  data: { publicationTargetKind: 'person', publicationObjectCandidates: [], publicationObjectGroups: [], publicationObjectPickerFilters:null, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [], publicationCopy: localeCopy, publicationNatureCopy: natureCopy, publicationNatures: [], publicationLoadFailed: false, meritScopeOptions: meritScopeOptions('all_people') },
   methods: {
     async togglePublicationNature(e) {
       const name = e.currentTarget.dataset.form, clause = e.currentTarget.dataset.clause === 'true';
@@ -228,7 +239,7 @@ module.exports = Behavior({
           this._publicationLoadedSession = orgSession.getSnapshot();
           const pub = result.publication;
           const targetKind = result.targetKind || candidate && candidate.targetKind || 'person';
-          const objectCandidates = result.objectCandidates || result.configurationCandidates && result.configurationCandidates.objects || [];
+          const objectCandidates = publicationObjects(result, pickerList);
           this.setData({ publicationTargetKind: targetKind, publicationObjectCandidates: objectCandidates, publicationObjectGroups: [...new Set(objectCandidates.map(item => item.groupName).filter(Boolean))], viewScopeOptions: targetKind === 'object' ? objectScopes : utils.VIEW_SCOPE_OPTIONS, meritScopeOptions: targetKind === 'object' ? objectScopes : meritScopeOptions('all_people') });
           if (result.configurationCandidates) this.setData({ departmentList: result.configurationCandidates.departments || [], identityList: result.configurationCandidates.identities || [], publicationNatures: result.configurationCandidates.natures || [] });
           const natures = this.data.publicationNatures || [];
@@ -244,7 +255,7 @@ module.exports = Behavior({
             pubViewRuleList: viewRules, pubViewRuleListView: viewRules,
             pubMeritRuleList: meritRules, pubMeritRuleListView: meritRules,
             designationList: result.meritListDesignations || [],
-            publicationAssignmentCandidates: result.assignmentCandidates || [],
+            publicationAssignmentCandidates: pickerList(result.assignmentCandidates),
             pubViewRuleSelectedIds: {}, pubViewRuleAllSelected: false,
             pubMeritRuleSelectedIds: {}, pubMeritRuleAllSelected: false
           });
@@ -286,12 +297,12 @@ module.exports = Behavior({
         if (result.status === 'success') {
           const groups = (result.groups || []).map(group => ({ ...group, objectCountText: extension.objectCountValue.replace('{count}', (group.members || []).length), members: (group.members || []).map(item => ({ ...item, sourceTypeLabel: extension.sourceTypes[item.sourceType] || extension.customObjects })) }));
           // Build filter options
-          const deptSet = new Set(), identSet = new Set(), wgSet = new Set();
+          const deptSet = new Set(), identSet = new Set(), members = [];
           groups.forEach(g => {
             g.members.forEach(m => {
               if (m.department) deptSet.add(m.department);
               if (m.identity) identSet.add(m.identity);
-              if (m.workGroup) wgSet.add(m.workGroup);
+              if (m.workGroup) members.push(m);
             });
           });
           this.setData({
@@ -299,7 +310,8 @@ module.exports = Behavior({
             meritSummaryFilteredGroups: groups,
             meritSummaryDeptOptions: [localeCopy.copy_31d4595959, ...Array.from(deptSet).sort((a, b) => a.localeCompare(b, 'zh-CN'))],
             meritSummaryIdentOptions: [localeCopy.copy_31d4595959, ...Array.from(identSet).sort((a, b) => a.localeCompare(b, 'zh-CN'))],
-            meritSummaryWgOptions: [localeCopy.copy_31d4595959, ...Array.from(wgSet).sort((a, b) => a.localeCompare(b, 'zh-CN'))],
+            meritSummaryWgOptions: [{ label: localeCopy.copy_31d4595959, departmentName: '' }, ...workGroupScope.namedGroups(members)],
+            meritSummaryWgIndex: 0,
             meritSummaryFilterDept: localeCopy.copy_31d4595959, meritSummaryFilterIdent: localeCopy.copy_31d4595959, meritSummaryFilterWg: localeCopy.copy_31d4595959,
             meritSummaryLoaded: true,
             meritSummaryLoadFailed: false
@@ -321,26 +333,34 @@ module.exports = Behavior({
       const deptFilter = this.data.meritSummaryFilterDept;
       const identFilter = this.data.meritSummaryFilterIdent;
       const wgFilter = this.data.meritSummaryFilterWg;
+      const wgDepartment = this.data.meritSummaryWgOptions[this.data.meritSummaryWgIndex].departmentName;
       if (deptFilter !== localeCopy.copy_31d4595959 || identFilter !== localeCopy.copy_31d4595959 || wgFilter !== localeCopy.copy_31d4595959) {
-        groups = groups.map(g => ({
-          ...g,
-          members: g.members.filter(m =>
+        groups = groups.map(g => {
+          const members = g.members.filter(m =>
             (deptFilter === localeCopy.copy_31d4595959 || m.department === deptFilter) &&
             (identFilter === localeCopy.copy_31d4595959 || m.identity === identFilter) &&
-            (wgFilter === localeCopy.copy_31d4595959 || m.workGroup === wgFilter)
-          )
-        })).filter(g => g.members.length > 0);
+            (wgFilter === localeCopy.copy_31d4595959 || m.workGroup === wgFilter && (m.department || '') === wgDepartment)
+          );
+          return { ...g, members, memberCount: members.length };
+        }).filter(g => g.members.length > 0);
       }
       this.setData({ meritSummaryFilteredGroups: groups });
     },
 
     onMeritSummaryFilterChange(e) {
-      const field = e.currentTarget.dataset.field;
+      const { field, department } = e.currentTarget.dataset;
+      if (field === 'workGroup' && department !== undefined && department !== this.data.meritSummaryFilterDept) return;
       const options = this.data[field === 'department' ? 'meritSummaryDeptOptions' : (field === 'identity' ? 'meritSummaryIdentOptions' : 'meritSummaryWgOptions')];
       const value = options[Number(e.detail.value)] || localeCopy.copy_31d4595959;
-      if (field === 'department') this.setData({ meritSummaryFilterDept: value });
-      else if (field === 'identity') this.setData({ meritSummaryFilterIdent: value });
-      else this.setData({ meritSummaryFilterWg: value });
+      if (field === 'department') {
+        const members = [];
+        this.data.meritSummaryGroups.forEach(group => group.members.forEach(row => members.push(row)));
+        const selected = this.data.meritSummaryWgOptions[this.data.meritSummaryWgIndex];
+        const filter = workGroupScope.scopedFilter(workGroupScope.namedGroups(members), value, selected, localeCopy.copy_31d4595959);
+        this.setData({ meritSummaryFilterDept: value, meritSummaryWgOptions: filter.options,
+          meritSummaryWgIndex: filter.index, meritSummaryFilterWg: filter.selected.label });
+      } else if (field === 'identity') this.setData({ meritSummaryFilterIdent: value });
+      else if (value.label) this.setData({ meritSummaryFilterWg: value.label, meritSummaryWgIndex: Number(e.detail.value) });
       this.applyMeritSummaryFilters();
     },
 
@@ -363,7 +383,8 @@ module.exports = Behavior({
       try {
         const result = await this.callCloud('exportMeritListSummary', {
           activityId,
-          filterDepartment: this.data.meritSummaryFilterDept === localeCopy.copy_31d4595959 ? '' : this.data.meritSummaryFilterDept,
+          filterDepartment: this.data.meritSummaryFilterDept === localeCopy.copy_31d4595959
+            ? this.data.meritSummaryWgOptions[this.data.meritSummaryWgIndex].departmentName : this.data.meritSummaryFilterDept,
           filterIdentity: this.data.meritSummaryFilterIdent === localeCopy.copy_31d4595959 ? '' : this.data.meritSummaryFilterIdent,
           filterWorkGroup: this.data.meritSummaryFilterWg === localeCopy.copy_31d4595959 ? '' : this.data.meritSummaryFilterWg
         });
@@ -785,18 +806,28 @@ module.exports = Behavior({
     // ─── Designation Picker (uses clauseId) ───,
 
     async openDesignationPicker(e) {
-      if (!requirePublicationWrite(this, 'update')) return;
+      if (this.data.showDesignationPicker || !requirePublicationWrite(this, 'update')) return;
       const ds = e.currentTarget.dataset;
       const clauseId = ds.clauseId; const pubId = ds.pubId;
       if (!clauseId || !pubId) { appToast.showToast({ title: localeCopy.copy_157f5cd8f8, icon: 'none' }); return; }
 
-      this.setData({ publicationObjectPickerMode: 'designation', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
-      // Show popup immediately with loading state
-      this.setData({ showDesignationPicker: true, designationPickerClauseId: clauseId, designationPickerPubId: pubId, designationPickerHrList: [], designationPickerFilteredList: [], designationPickerSelectedIds: [], designationPickerSelectedList: [], desigSearchKeyword: '', desigFilterDept: localeCopy.copy_31d4595959, desigFilterIdent: localeCopy.copy_31d4595959, desigFilterDeptOptions: [localeCopy.copy_31d4595959], desigFilterIdentOptions: [localeCopy.copy_31d4595959] });
-
+      if (pubId !== this.data.publicationForm.id) return showActionIssue('changed');
+      const picker = { activityId: this.data.publicationForm.activityId, clauseId, pubId, ready: false };
+      this._publicationPicker = picker;
+      this.setData({
+        showDesignationPicker: true, designationPickerClauseId: clauseId, designationPickerPubId: pubId,
+        publicationObjectPickerMode: 'designation', publicationObjectPickerFilters:null, publicationObjectPickerOptions: [], publicationObjectPickerValue: [],
+        designationPickerHrList: [], designationPickerSelectedList: [], designationPickerQuota: ''
+      });
       try {
-        // Reload publication data to get latest clause info and designations
-        await this.loadPublicationData(this.data.publicationForm.activityId);
+        await this.loadPublicationData(picker.activityId);
+        if (this._publicationPicker !== picker || !this.data.showDesignationPicker) return;
+        const assignmentCandidates = this.data.publicationAssignmentCandidates || [];
+        if (this.data.publicationForm.id !== pubId || this.data.publicationForm.activityId !== picker.activityId
+            || this.data.publicationLoadFailed || !canPublish(this, 'update')) {
+          this.closeDesignationPicker();
+          return showActionIssue('changed');
+        }
         const allClauses = [];
         for (const rule of this.data.pubMeritRuleList) {
           for (const c of (rule.clauses || [])) {
@@ -809,10 +840,18 @@ module.exports = Behavior({
           }
         }
         const clause = allClauses.find(c => c.id === clauseId);
-        if (!clause) { appToast.showToast({ title: localeCopy.copy_02e1583d4a, icon: 'none' }); this.setData({ showDesignationPicker: false }); return; }
+        if (!clause) { appToast.showToast({ title: localeCopy.copy_02e1583d4a, icon: 'none' }); this.closeDesignationPicker(); return; }
+        // 管理员可少选，普通端才要求按固定名额选满。
+        picker.limit = Number(clause.quotaLimit) || 0;
+        const designationPickerQuota = picker.limit
+          ? (isObject(this) ? extension.maximumObjectQuota.replace('{count}', picker.limit) : home.format.maximumQuota(picker.limit))
+          : '';
 
         if (isObject(this)) {
-          this.setData({ publicationObjectPickerOptions: (this.data.publicationObjectCandidates || []).filter(item => item.isAvailable !== false && objectMatches(clause, item)), publicationObjectPickerValue: (this.data.designationList || []).filter(item => item.clauseId === clauseId).map(item => item.targetObjectId || item.objectId) });
+          picker.ready = true;
+          const options = pickerList(this.data.publicationObjectCandidates).filter(item => item.isAvailable !== false && objectMatches(clause, item));
+          this.setData({ designationPickerQuota, publicationObjectPickerOptions: options,
+            publicationObjectPickerFilters:publicationObjectFilters(options), publicationObjectPickerValue: (this.data.designationList || []).filter(item => item.clauseId === clauseId).map(item => item.targetObjectId || item.objectId) });
           return;
         }
         const granteeDeptId = clause.granteeDepartmentId || '';
@@ -820,27 +859,8 @@ module.exports = Behavior({
         const scopeType = clause.scopeType || 'all_people';
         const targetIdentityId = clause.targetIdentityId || '';
 
-        const assignmentCandidates = (this.data.publicationAssignmentCandidates || []).map(function(candidate) {
-          return { ...candidate, hrId: candidate.targetHrId || '' };
-        });
-        const assignmentsByHrId = {};
-        assignmentCandidates.forEach(function(candidate) {
-          if (!assignmentsByHrId[candidate.hrId]) assignmentsByHrId[candidate.hrId] = [];
-          assignmentsByHrId[candidate.hrId].push(candidate.assignmentId);
-        });
-        const currentIds = [];
-        (this.data.designationList || []).filter(function(item) {
-          return item.clauseId === clauseId;
-        }).forEach(function(item) {
-          const assignmentId = item.targetAssignmentId || item.assignmentId || '';
-          if (assignmentId) {
-            currentIds.push(assignmentId);
-            return;
-          }
-          const legacyAssignments = assignmentsByHrId[item.targetHrId] || [];
-          if (legacyAssignments.length === 1) currentIds.push(legacyAssignments[0]);
-        });
-        const currentIdSet = new Set(currentIds);
+        const currentIds = (this.data.designationList || []).filter(item => item.clauseId === clauseId)
+          .map(item => item.targetAssignmentId || item.assignmentId).filter(Boolean);
         const filtered = designationCandidateView.filterCandidatesForClause(assignmentCandidates, {
           natureIds: clause.natureIds,
           granteeNatureIds: clause.granteeNatureIds,
@@ -848,24 +868,23 @@ module.exports = Behavior({
           granteeDepartmentId: granteeDeptId,
           granteeIdentityId,
           targetIdentityId
-        }).map(candidate => ({ ...candidate, isSelected: currentIdSet.has(candidate.assignmentId) }));
-        const depts = new Set(filtered.map(candidate => candidate.department).filter(Boolean));
-        const idents = new Set(filtered.map(candidate => candidate.identity).filter(Boolean));
-        const selectedList = filtered.filter(candidate => candidate.isSelected);
-        this.setData({
-          designationPickerHrList: filtered, designationPickerFilteredList: filtered,
-          designationPickerSelectedIds: currentIds, designationPickerSelectedList: selectedList,
-          desigFilterDept: localeCopy.copy_31d4595959, desigFilterIdent: localeCopy.copy_31d4595959,
-          desigFilterDeptOptions: [localeCopy.copy_31d4595959, ...Array.from(depts).sort((a,b) => a.localeCompare(b, 'zh-CN'))],
-          desigFilterIdentOptions: [localeCopy.copy_31d4595959, ...Array.from(idents).sort((a,b) => a.localeCompare(b, 'zh-CN'))],
-          desigSearchKeyword: ''
         });
-      } catch (_) { appToast.showToast({ title: localeCopy.copy_e52119b17e, icon: 'none' }); }
+        picker.ready = true;
+        this.setData({
+          designationPickerQuota, designationPickerHrList: filtered,
+          designationPickerSelectedList: currentIds
+        });
+      } catch (_) {
+        if (this._publicationPicker !== picker) return;
+        this.closeDesignationPicker();
+        appToast.showToast({ title: localeCopy.copy_e52119b17e, icon: 'none' });
+      }
     },
 
     closeDesignationPicker() {
+      if ((this.data.loadingMap || {}).saveDesignations) return;
       this._publicationPicker = null;
-      this.setData({ showDesignationPicker: false, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
+      this.setData({ showDesignationPicker: false, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [], publicationObjectPickerFilters:null });
     },
 
     validatePublicationObjectClause(form) {
@@ -878,9 +897,10 @@ module.exports = Behavior({
       const groups = form.clauseScopeType === 'object_groups';
       const choices = groups
         ? utils.objectGroupChoices((this.data.publicationObjectGroups || []).filter(Boolean), form.clauseGroupNames)
-        : {options: this.data.publicationObjectCandidates || [], value: (form.clauseObjectIds || []).slice()};
+        : {options: pickerList(this.data.publicationObjectCandidates), value: pickerList(form.clauseObjectIds).slice()};
       this._publicationPicker = {activity: this._publicationLoadedActivity, id: form.id, index: form.clauseEditingIndex, scope: form.clauseScopeType};
       this.setData({ showDesignationPicker: true, publicationObjectPickerMode: groups ? 'groups' : 'clause',
+        publicationObjectPickerFilters:groups ? null : publicationObjectFilters(choices.options),
         publicationObjectPickerForm: name, publicationObjectPickerOptions: choices.options, publicationObjectPickerValue: choices.value });
     },
     confirmPublicationObjectPicker(e) {
@@ -888,8 +908,8 @@ module.exports = Behavior({
       const ids = [...new Set(e.detail.ids)];
       const mode = this.data.publicationObjectPickerMode;
       if (mode === 'designation') {
-        this.setData({ designationPickerSelectedIds: ids }, () => this.saveDesignations());
-        return;
+        if (!isObject(this)) return showActionIssue('changed');
+        return this.saveDesignations(ids);
       }
       const name = this.data.publicationObjectPickerForm, form = this.data[name], context = this._publicationPicker;
       if (!context || !this.data.showDesignationPicker) return;
@@ -902,72 +922,46 @@ module.exports = Behavior({
       if (!values) return showActionIssue('changed');
       this._publicationPicker = null;
       this.setData({ [name]: natureFields(this, { ...form, [groups ? 'clauseGroupNames' : 'clauseObjectIds']: values }),
-        showDesignationPicker: false, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [] });
+        showDesignationPicker: false, publicationObjectPickerMode: '', publicationObjectPickerOptions: [], publicationObjectPickerValue: [], publicationObjectPickerFilters:null });
     },
 
     confirmSharedDesignationPicker(e) {
-      const detail = e.detail || {};
-      this.setData({
-        designationPickerSelectedIds: Array.isArray(detail.keys) ? detail.keys : [],
-        designationPickerSelectedList: Array.isArray(detail.items) ? detail.items : []
-      }, () => this.saveDesignations());
+      if (isObject(this) || this.data.publicationObjectPickerMode !== 'designation') return;
+      if (!e.detail || !Array.isArray(e.detail.keys)) return showActionIssue('changed');
+      return this.saveDesignations([...new Set(e.detail.keys)]);
     },
 
-    onDesignationPickerToggle(e) {
-      const assignmentId = e.currentTarget.dataset.assignmentId;
-      if (!assignmentId) return;
-      const selected = [...this.data.designationPickerSelectedIds];
-      const idx = selected.indexOf(assignmentId);
-      if (idx >= 0) selected.splice(idx, 1); else selected.push(assignmentId);
-      const hrList = this.data.designationPickerHrList.map(candidate => ({ ...candidate, isSelected: candidate.assignmentId === assignmentId ? !candidate.isSelected : candidate.isSelected }));
-      this.setData({
-        designationPickerSelectedIds: selected, designationPickerHrList: hrList,
-        designationPickerFilteredList: this.applyDesigFilters(hrList),
-        designationPickerSelectedList: hrList.filter(hr => hr.isSelected)
-      });
-    },
-
-    applyDesigFilters(list, overrides) {
-      let result = list || this.data.designationPickerHrList;
-      const next = overrides || {};
-      const department = Object.prototype.hasOwnProperty.call(next, 'department') ? next.department : this.data.desigFilterDept;
-      const identity = Object.prototype.hasOwnProperty.call(next, 'identity') ? next.identity : this.data.desigFilterIdent;
-      const keyword = Object.prototype.hasOwnProperty.call(next, 'keyword') ? next.keyword : this.data.desigSearchKeyword;
-      if (department !== localeCopy.copy_31d4595959) result = result.filter(hr => hr.department === department);
-      if (identity !== localeCopy.copy_31d4595959) result = result.filter(hr => hr.identity === identity);
-      if (keyword) { const kw = keyword.toLowerCase(); result = result.filter(hr => (hr.name || '').toLowerCase().includes(kw) || (hr.studentId || '').toLowerCase().includes(kw) || (hr.assignmentLabel || '').toLowerCase().includes(kw)); }
-      return result;
-    },
-
-    onDesigFilterChange(e) {
-      const field = e.currentTarget.dataset.field;
-      const options = field === 'identity' ? this.data.desigFilterIdentOptions : this.data.desigFilterDeptOptions;
-      const value = options[Number(e.detail.value)] || localeCopy.copy_31d4595959;
-      const patch = {};
-      if (field === 'department') {
-        patch.desigFilterDept = value;
-        patch.designationPickerFilteredList = this.applyDesigFilters(null, { department: value });
-      } else {
-        patch.desigFilterIdent = value;
-        patch.designationPickerFilteredList = this.applyDesigFilters(null, { identity: value });
+    async saveDesignations(assignmentIds) {
+      const picker = this._publicationPicker;
+      if (!picker || !picker.ready || !this.data.showDesignationPicker || this.data.publicationObjectPickerMode !== 'designation'
+          || (this.data.loadingMap || {}).saveDesignations || !Array.isArray(assignmentIds) || !requirePublicationWrite(this, 'update')) return;
+      const { clauseId, pubId, activityId } = picker;
+      if (pubId !== this.data.publicationForm.id || activityId !== this.data.publicationForm.activityId) return showActionIssue('changed');
+      const allowed = new Set(isObject(this) ? pickerList(this.data.publicationObjectPickerOptions).map(row => row.id)
+        : this.data.designationPickerHrList.map(row => row.assignmentId));
+      if (assignmentIds.some(id => !id || !allowed.has(id))) return showActionIssue('changed');
+      if (picker.limit && assignmentIds.length > picker.limit) {
+        const copy = isObject(this) ? extension.objectAwardSelection : awardCopy;
+        return appToast.showToast({ title: copy.selectFewer.replace('{extra}', assignmentIds.length - picker.limit), icon: 'none' });
       }
-      this.setData(patch);
-    },
-
-    onDesigSearchInput(e) { const keyword = e.detail.value; this.setData({ desigSearchKeyword: keyword, designationPickerFilteredList: this.applyDesigFilters(null, { keyword }) }); },
-
-    async saveDesignations() {
-      if (!requirePublicationWrite(this, 'update')) return;
-      const clauseId = this.data.designationPickerClauseId;
-      const pubId = this.data.designationPickerPubId;
-      const assignmentIds = this.data.designationPickerSelectedIds;
       this.setLoading('saveDesignations', true);
       try {
         const result = await this.callCloud('saveMeritListDesignations', { clauseId, publicationId: pubId, ...(isObject(this) ? { designationObjectIds: assignmentIds } : { designationAssignmentIds: assignmentIds }) });
-        if (result.status === 'success') { appToast.showToast({ title: localeCopy.copy_0aacec2714, icon: 'success' }); this.closeDesignationPicker(); this.loadPublicationData(this.data.publicationForm.activityId); }
-        else { appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' }); }
-      } catch (e) { appToast.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' }); }
-      this.setLoading('saveDesignations', false);
+        if (this._publicationPicker !== picker || this.data.publicationForm.id !== pubId) return;
+        if (result.status === 'success') {
+          const copy = isObject(this) ? extension.objectAwardSelection : awardCopy;
+          appToast.showToast({ title: copy.saveSuccess, icon: 'success' });
+          this.setLoading('saveDesignations', false);
+          this.closeDesignationPicker();
+          await this.loadPublicationData(this.data.publicationForm.activityId);
+        } else {
+          appToast.showToast({ title: getErrorText(createResultError(result), localeCopy.copy_215e3c57da), icon: 'none' });
+        }
+      } catch (e) {
+        if (this._publicationPicker === picker && !e.silent) appToast.showToast({ title: getErrorText(e, localeCopy.copy_215e3c57da), icon: 'none' });
+      } finally {
+        if (this._publicationPicker === picker) this.setLoading('saveDesignations', false);
+      }
     },
     // ─── Batch category creation (replaces old batch form) ───,
 

@@ -13,7 +13,7 @@ const sharedModule = Object.freeze({
   hrTemplateSwitchDuplicateTarget: '请为每个资料项选择不同的目标资料项。',
   hrTemplateSwitchIncompatibleReportTitle: '部分资料无法移入',
   hrTemplateSwitchIncompatibleReportHint: '可将该项改为“隐藏保存”保留原资料，或选择“删除现有资料”；调整后重新检查。',
-  hrTemplateSwitchIncompatibleReportDetailIntro: '以下资料内容不符合新资料项的格式。可返回修改；若选择清空不兼容内容后应用，下列内容将被清空。',
+  hrTemplateSwitchIncompatibleReportDetailIntro: '以下内容不符合新资料项的格式，可返回修改。选择“清空不兼容内容并应用”会清空这些内容。',
   hrTemplateSwitchIncompatibleBackToEdit: '返回修改',
   hrTemplateSwitchIncompatibleApplyAnyway: '清空不兼容内容并应用',
   hrTemplateSwitchIncompatibleUnnamedMember: '未命名成员',
@@ -39,7 +39,7 @@ const sharedModule = Object.freeze({
     })
   }),
   dictionaryUsageDialogTitle: '暂时无法删除',
-  dictionaryUsageDialogDescription: '以下配置或记录仍在使用该选项。请先调整相关内容，再删除；历史记录不能直接改写。',
+  dictionaryUsageDialogDescription: '以下配置或记录仍在使用此选项。请先调整可修改的配置。历史记录不能改写。',
   dictionaryUsageTargetLabel: '待删除选项',
   dictionaryUsageCount(count) {
     return `${count} 处使用`;

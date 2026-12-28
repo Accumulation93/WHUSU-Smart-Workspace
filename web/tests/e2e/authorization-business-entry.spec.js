@@ -22,6 +22,112 @@ async function grant(page, capabilities) {
   } }));
 }
 
+test('member directory distinguishes equal names using only the student IDs visible in the current list', async ({ page }) => {
+  await grant(page, ['hr.people.read']);
+  const rows = [
+    { id: 'one', name: 'Morgan', studentId: 'M1001' },
+    { id: 'two', name: 'Morgan', studentId: 'M1002' },
+    { id: 'M1003', name: 'Morgan' }
+  ];
+  let reads = 0;
+  await page.route('**/api/listHrProfileAdminData', route => {
+    reads++;
+    return route.fulfill({ json: { status: 'success', rows } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo');
+  const search = page.getByPlaceholder(personnelCopy.memberSearchPlaceholder);
+  const members = page.locator('.list-row').filter({ hasText: 'Morgan' });
+  await search.fill(' mOrGan ');
+  await expect(members).toHaveCount(3);
+  await search.fill(' m1002 ');
+  await expect(members).toHaveCount(1);
+  await expect(members).toContainText('M1002');
+  await search.fill('M1003');
+  await expect(members).toHaveCount(0);
+  await search.clear();
+  await expect(members).toHaveCount(3);
+  expect(reads).toBe(1);
+});
+
+test('long member and assignment labels wrap and equal group names stay scoped to one department', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 });
+  await grant(page, ['hr.people.read', 'hr.assignments.update']);
+  const name = 'AlexandriaMontgomeryLeeAberdeen';
+  const departments = ['east', 'west'].map(id => ({ id, name: id + 'StudentAffairsAndPublicServiceProgramme' }));
+  const workGroups = departments.map(({ id }) => ({ id: 'group-' + id, departmentId: id, name: 'SharedStudentServicesAndCommunityRelations' }));
+  const dictionaries = { departments, workGroups, assignmentNatures: [{ id: 'staff', name: 'Staff' }], identities: [{ id: 'i', name: 'Officer', natureIds: ['staff'] }] };
+  const assignments = departments.map(({ id, name }, index) => ({
+    id, assignmentId: id, departmentId: id, department: name, assignmentKind: 'staff', identityId: 'i',
+    workGroupId: workGroups[index].id, workGroup: workGroups[index].name, canEdit: !index, writableFields: ['*']
+  }));
+  const organization = { organizationId: 'org-1', hrId: 'member', organizationName: name, assignments, dictionaries, canEditAssignments: true, canAddAssignment: false };
+  const stub = (action, data) => page.route('**/api/' + action, route => route.fulfill({ json: { status: 'success', ...data } }));
+  const summary = assignments.map(row => ({ ...row, roleName: 'Coordinator' }));
+  summary.push({ assignmentId: 'former', assignmentLabel: 'Retired role', historical: true });
+  await stub('listHrProfileAdminData', { rows: [{ id: 'member', name, assignments: summary }] });
+  await stub('getHrPersonDetail', { profile: { name }, template: { fields: [] }, values: {}, membershipStatus: 'active' });
+  await stub('listPersonIdentities', { organizations: [organization] });
+  await stub('listAssignmentNatures', { canCreate: false, list: [] });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const dialog = page.getByRole('dialog');
+  const edit = dialog.getByRole('button', { name: adminUi.copy_e040ae3016, exact: true });
+  await expect(edit).toHaveCount(1);
+  await expect(dialog.locator('.assignment-tags')).toHaveCount(3);
+  await expect(dialog.getByText('Coordinator', { exact: true })).toHaveCount(2);
+  await expect(dialog.getByText('Retired role', { exact: true })).toHaveCount(1);
+  await expect(dialog.getByText(adminUi.hrHistoricalPosition, { exact: true })).toHaveCount(1);
+  await edit.click();
+  const department = dialog.getByRole('combobox', { name: adminUi.copy_7ee1272d5b, exact: true });
+  const group = dialog.getByRole('combobox', { name: adminUi.copy_97a5c04e0f, exact: true });
+  await expect(group).toHaveValue('group-east');
+  await department.selectOption('west');
+  await expect(group).toHaveValue('');
+  await expect(group.locator('option[value="group-east"]')).toHaveCount(0);
+  await group.selectOption('group-west');
+  await expect(dialog.locator('.wrapping-select-value')).toHaveText(['Staff', departments[1].name, 'Officer', workGroups[1].name]);
+  const fits = await dialog.locator('.dialog-body, .detail-identity, .wrapping-select-value').evaluateAll(items =>
+    items.every(item => item.scrollWidth <= item.clientWidth + 1
+      && (item.classList.contains('dialog-body') || item.scrollHeight <= item.clientHeight + 1)));
+  expect(fits).toBe(true);
+});
+
+test('changing departments cannot clear a read-only group, while an ungrouped assignment remains movable', async ({ page }) => {
+  await grant(page, ['hr.people.read', 'hr.assignments.update']);
+  const departments = ['East', 'West'].map(id => ({ id, name: id }));
+  const workGroups = departments.map(({ id }) => ({ id: 'g' + id, name: 'Office', departmentId: id }));
+  const dictionaries = { departments, workGroups, assignmentNatures: [{ id: 'staff', name: 'Staff' }], identities: [{ id: 'i', name: 'Officer', natureIds: ['staff'] }] };
+  const assignments = ['gEast', ''].map((workGroupId, index) => ({
+    id: 'job' + index, departmentId: 'East', department: 'East', assignmentKind: 'staff', identityId: 'i',
+    workGroupId, canEdit: true, writableFields: ['departmentId']
+  }));
+  const organization = { organizationId: 'org-1', hrId: 'member', organizationName: 'Local', assignments, dictionaries, canEditAssignments: true, canAddAssignment: false };
+  const stub = (action, data) => page.route('**/api/' + action, route => route.fulfill({ json: { status: 'success', ...data } }));
+  await stub('listHrProfileAdminData', { rows: [{ id: 'member', name: 'Member', assignments }] });
+  await stub('getHrPersonDetail', { profile: { name: 'Member' }, template: { fields: [] }, values: {}, membershipStatus: 'active' });
+  await stub('listPersonIdentities', { organizations: [organization] });
+  await stub('listAssignmentNatures', { canCreate: false, list: [] });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const dialog = page.getByRole('dialog');
+  const edit = dialog.getByRole('button', { name: adminUi.copy_e040ae3016, exact: true });
+  const department = dialog.getByRole('combobox', { name: adminUi.copy_7ee1272d5b, exact: true });
+  const group = dialog.getByRole('combobox', { name: adminUi.copy_97a5c04e0f, exact: true });
+  const cancel = dialog.locator('form').getByRole('button', { name: adminUi.copy_06dbb49961, exact: true });
+  await edit.first().click();
+  await expect(department).toBeDisabled();
+  await expect(group).toBeDisabled();
+  await expect(group).toHaveValue('gEast');
+  await cancel.click();
+  await edit.nth(1).click();
+  await department.selectOption('West');
+  await expect(group).toBeDisabled();
+  await expect(group).toHaveValue('');
+  await expect(group.locator('option[value="gEast"]')).toHaveCount(0);
+  await cancel.click();
+  await edit.first().click();
+  await expect(department).toHaveValue('East');
+  await expect(group).toHaveValue('gEast');
+});
+
 test('assignment editor creates a nature without losing its draft and rereads the saved assignment', async ({ page }) => {
   await grant(page,['hr.people.read','hr.assignments.create','hr.assignments.update','hr.assignmentNatures.create']);
   let natures=[{id:'staff',name:'Staff'}],assignments=[],natureWrites=0,assignmentWrites=0,failRead=false;
@@ -124,9 +230,13 @@ test('publication read failure preserves rows and prevents writes until successf
   await page.goto('/web/admin?subApp=scoring&tab=publications');
   const row = page.locator('article').filter({hasText:'Retained department'});
   await expect(row).toBeVisible();
+  const empty = page.getByText(homeCopy.text.noDesignatedMember, { exact: true });
+  await expect(page.getByRole('button',{name:commonCopy.retry,exact:true})).toBeVisible();
+  await expect(empty).toHaveCount(0);
   fails = true;
   await page.getByRole('button',{name:commonCopy.retry,exact:true}).click();
   await expect(page.getByText(publicationCopy.publicationLoadFailed,{exact:true})).toBeVisible();
+  await expect(empty).toHaveCount(0);
   await expect(row).toBeVisible();
   await expect(page.getByRole('button',{name:adminUi.copy_a7cce01d43,exact:true})).toHaveCount(0);
   await expect(row.getByRole('button',{name:adminUi.copy_e040ae3016,exact:true})).toHaveCount(0);
@@ -134,6 +244,7 @@ test('publication read failure preserves rows and prevents writes until successf
   fails = false; summaryFails = false;
   await page.getByRole('button',{name:publicationCopy.publicationRetry,exact:true}).click();
   await expect(page.getByText(publicationCopy.publicationLoadFailed,{exact:true})).toHaveCount(0);
+  await expect(empty).toBeVisible();
   await expect(row.getByRole('button',{name:adminUi.copy_e040ae3016,exact:true})).toBeVisible();
 });
 
@@ -466,4 +577,51 @@ test('publication summary uses shared rows and preserves unknown historical role
   expect(await table.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('publication-summary-table.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('a group moved to another department needs an explicit selection before saving', async ({ page }) => {
+  await grant(page, ['hr.people.read', 'hr.assignments.update']);
+  const departments = ['East', 'West'].map(id => ({ id, name: id }));
+  const workGroups = [{ id: 'moved', departmentId: 'West', name: 'Office' }];
+  const dictionaries = { departments, workGroups, assignmentNatures: [{ id: 'staff', name: 'Staff' }], identities: [{ id: 'i', name: 'Officer', natureIds: ['staff'] }] };
+  const base = { departmentId: 'East', department: 'East', assignmentKind: 'staff', identityId: 'i', canEdit: true };
+  const assignments = [
+    { ...base, id: 'original', workGroupId: 'moved', workGroup: 'Office', writableFields: ['*'] },
+    { ...base, id: 'limited', workGroupId: 'outside', workGroup: 'Previous', writableFields: ['departmentId'] }
+  ];
+  const org = { organizationId: 'org-1', hrId: 'member', organizationName: 'Local', assignments, dictionaries, canEditAssignments: true, canAddAssignment: false };
+  const writes = [];
+  const stub = (action, data) => page.route('**/api/' + action, route => route.fulfill({ json: { status: 'success', ...data } }));
+  await stub('listHrProfileAdminData', { rows: [{ id: 'member', name: 'Member', assignments }] });
+  await stub('getHrPersonDetail', { profile: { name: 'Member' }, template: { fields: [] }, values: {}, membershipStatus: 'active' });
+  await stub('listPersonIdentities', { organizations: [org] });
+  await stub('listAssignmentNatures', { canCreate: false, list: [] });
+  await page.route('**/api/saveMembershipAssignment', route => {
+    const payload = route.request().postDataJSON();
+    writes.push(payload);
+    Object.assign(assignments[0], payload, { workGroup: '' });
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const dialog = page.getByRole('dialog');
+  const edit = dialog.getByRole('button', { name: adminUi.copy_e040ae3016, exact: true });
+  const group = dialog.getByRole('combobox', { name: adminUi.copy_97a5c04e0f, exact: true });
+  const save = dialog.getByRole('button', { name: adminUi.copy_1b38edadcc, exact: true });
+  await edit.first().click();
+  await expect(dialog.getByText(scoringExtension.participantScope.groupMismatch)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await expect(group.locator('option[value="moved"]')).toHaveCount(0);
+  await edit.last().click();
+  await expect(group).toBeDisabled();
+  await expect(group.locator('..')).toContainText('Previous');
+  await edit.first().click();
+  await expect(save).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  await group.selectOption('');
+  await save.click();
+  await expect(save).toHaveCount(0);
+  expect(writes).toEqual([{ id: 'original', hrId: 'member', organizationId: 'org-1', assignmentKind: 'staff', departmentId: 'East', identityId: 'i', workGroupId: '' }]);
+  await edit.first().click();
+  await expect(group).toHaveValue('');
+  await expect(save).toBeEnabled();
 });

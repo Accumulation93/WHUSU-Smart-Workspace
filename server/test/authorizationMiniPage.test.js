@@ -8,7 +8,7 @@ const { createRequire } = require('node:module');
 const editor = require('../../shared/authorizationEditor');
 const copy = require('../../shared/locales/zh-CN/authorization');
 
-function pageHarness(api, options = {}, pageName = 'authorizationEditor', access = { mode: 'shadow', grantedCapabilities: [] }) {
+function pageHarness(api, options = {}, pageName = 'authorizationEditor', access = { mode: 'shadow', grantedCapabilities: [] }, session) {
   const file = path.join(__dirname, '../../miniprogram/subpackages/org/pages', pageName, pageName + '.js');
   const localRequire = createRequire(file);
   let definition, generation = 0;
@@ -21,7 +21,7 @@ function pageHarness(api, options = {}, pageName = 'authorizationEditor', access
       if (request.endsWith('/utils/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => access };
       if (request.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, createLocalError: message => new Error(message),
         createResultError: (result, fallback) => Object.assign(new Error(fallback), { code: result.code || result.status }), showShortToast() {} };
-      if (request.endsWith('/utils/orgSession')) return { consume() {}, getSnapshot() { return { role: 'admin' }; }, beginRequest() { return generation; }, invalidateRequests() { generation++; }, isRequestCurrent(_page, request) { return request === generation; }, isCurrent() { return true; } };
+      if (request.endsWith('/utils/orgSession')) return session || { consume() {}, getSnapshot() { return { role: 'admin' }; }, beginRequest() { return generation; }, invalidateRequests() { generation++; }, isRequestCurrent(_page, request) { return request === generation; }, isCurrent() { return true; } };
       if (request.endsWith('/utils/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 88 }) };
       if (request.endsWith('/utils/trustedNavigation')) return { navigateToTrustedRoute: url => navigation.push(url) };
       if (request.endsWith('/utils/dateTime')) return { formatListTime: value => value, formatDetailTime: value => value, splitSystemDateTime: value => ({ date: value.slice(0, 10), time: value.slice(11, 16) }), systemDateTimeToIsoUtc: (date, time) => date + 'T' + time + ':00.000Z' };
@@ -649,6 +649,7 @@ test('分配来源不按旧转授开关另设资格，完整来源编号透传',
   assert.equal(page.data.formAvailable, true);
   assert.equal(page.data.draft.delegationId, 'opaque:hashed-source');
   const wxml = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/org/pages/authorizationEditor/authorizationEditor.wxml'), 'utf8');
+  assert.ok(wxml.includes('canPickAdmins ? ui.chooseRole : (unified ? ui.unified.selectRecipientPosts : ui.selectRecipientAssignment)'));
   assert.equal(wxml.includes('changeRedelegation'), false);
   assert.equal(wxml.includes('ui.unified.allowRedelegation'), false);
 });
@@ -797,4 +798,671 @@ test('分配组合筛选与翻页清空批量选择，删除前排除隐藏和�
   page.deleteSelected();
   const query = page.navigation[0].split('ids=')[1];
   assert.deepEqual(JSON.parse(decodeURIComponent(query)), ['row-1']);
+});
+
+test('分配条件保持在原页签，查询其他工作角色不受分配搜索影响', async () => {
+  const data = fixture();
+  data.state.rules = [{ id: 'rule-a', policy: { effect: 'allow', enabled: true, subjects: [{ kind: 'assignments', ids: ['job-a'] }],
+    capabilities: ['venue.bookings.read'], scopes: [{ kind: 'self' }] } }];
+  data.state.schemes = [{ id: 'role-a', name: '角色甲', capabilities: ['venue.bookings.read'] }];
+  const page = pageHarness(async input => input.name === 'getEffectiveAuthorization'
+    ? { status: 'success', capabilities: [{ capability: 'venue.bookings.read', grantState: 'granted' }] }
+    : data.api(input), {}, 'authorization');
+  await page.load();
+  const switchTo = tab => page.switchTab({ currentTarget: { dataset: { tab } } });
+  page.search({ detail: { value: '成员甲' } });
+  page.toggleSelection();
+  page.selectShown();
+  assert.equal(page.data.selectedCount, 1);
+  switchTo('schemes');
+  assert.equal(page.data.keyword, '');
+  assert.equal(page.data.schemes.length, 1);
+  page.search({ detail: { value: '角色甲' } });
+  await switchTo('effective');
+  assert.equal(page.data.keyword, '');
+  assert.equal(page.data.effectiveGroups.length, 1);
+  switchTo('rules');
+  assert.equal(page.data.keyword, '成员甲');
+  assert.equal(page.data.allocations.length, 1);
+  assert.equal(page.data.selecting, false);
+  assert.equal(page.data.selectedCount, 0);
+});
+
+test('指定岗位查询中收回他人查询权限，重读仅核对本人并清除上一次姓名', async () => {
+  const data = fixture(), queries = [];
+  data.state.canManage = false;
+  const page = pageHarness(async input => {
+    if (input.name !== 'getEffectiveAuthorization') return data.api(input);
+    queries.push(JSON.parse(JSON.stringify(input.data)));
+    return { status: 'success', capabilities: [] };
+  }, {}, 'authorization');
+  await page.load();
+  await page.openInspection({ currentTarget: { dataset: { role: 'user' } } });
+  page.confirmInspection({ detail: { keys: ['job-a'] } });
+  assert.deepEqual(queries.at(-1), { role: 'user', subjectId: 'job-a' });
+  data.state.canInspectOthers = false;
+  await page.load();
+  assert.deepEqual(queries.at(-1), {});
+  assert.equal(page.data.inspectionLabel, copy.ownRole);
+  assert.equal(page.data.inspectingOther, false);
+  assert.equal(page._inspectionTarget, null);
+  assert.equal(page.data.canInspectOthers, false);
+  assert.deepEqual(Array.from(page.data.tabs), ['effective']);
+  assert.equal(data.calls.filter(item => item.name === 'getAuthorizationCandidates').length, 1);
+});
+
+test('切离实际权限后迟到的指定岗位目录不会弹窗，重新显示时旧权限不可见', async () => {
+  const data = fixture();
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const page = pageHarness(async input => {
+    if (input.name === 'getEffectiveAuthorization') return { status: 'success', capabilities: [] };
+    if (input.data.purpose === 'inspection') await waiting;
+    return data.api(input);
+  }, {}, 'authorization');
+  await page.load();
+  await page.switchTab({ currentTarget: { dataset: { tab: 'effective' } } });
+  const pending = page.openInspection({ currentTarget: { dataset: { role: 'user' } } });
+  page.switchTab({ currentTarget: { dataset: { tab: 'rules' } } });
+  release();
+  await pending;
+  assert.equal(page.data.picker, '');
+  assert.equal(page.data.pickerOptions.length, 0);
+  assert.equal(page.data.candidateLoading, false);
+  page.onHide();
+  assert.equal(page.data.canInspectOthers, false);
+  assert.equal(page.data.canManage, false);
+  assert.equal(page.data.tabs.length, 0);
+  assert.equal(page.data.previewOnly, false);
+  data.state.canManage = false;
+  data.state.canInspectOthers = false;
+  page._active = true;
+  await page.load();
+  assert.deepEqual(Array.from(page.data.tabs), ['effective']);
+  assert.equal(page.data.inspectingOther, false);
+});
+
+test('已失效的指定岗位不能被当成清空选择，取消也不查询', async () => {
+  const data = fixture(), queries = [];
+  data.state.canManage = false;
+  const page = pageHarness(async input => {
+    if (input.name !== 'getEffectiveAuthorization') return data.api(input);
+    queries.push(input.data);
+    return { status: 'success', capabilities: [] };
+  }, {}, 'authorization');
+  await page.load();
+  const pick = () => page.openInspection({ currentTarget: { dataset: { role: 'user' } } });
+  await pick();
+  page.closeInspection();
+  assert.equal(queries.length, 1);
+  await pick();
+  page.confirmInspection({ detail: { keys: ['removed-job'] } });
+  assert.equal(queries.length, 1);
+  assert.equal(page._inspectionTarget || null, null);
+  assert.equal(page.data.picker, '');
+});
+
+test('权限分配常用和高级筛选共用横滑选项，收起后仍可取消已选条件', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/org/pages/authorization/authorization.wxml'), 'utf8');
+  assert.ok(source.includes('<list-filter-row label="{{item.label}}" range="{{item.options}}" range-key="name" value="{{item.index}}" data-key="{{item.key}}" bindchange="filterAllocations"'));
+  assert.ok(source.includes('!item.more || moreAllocationFilters || item.index > 0'));
+  assert.ok(!source.includes('<picker range="{{item.options}}"'));
+});
+
+test('管理岗位换为普通岗位，旧岗位的查询结果和姓名不能回填到新岗位', async () => {
+  const data = fixture();
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const sessionFile = path.resolve(__dirname, '../../miniprogram/utils/orgSession.js');
+  const session = { exports: {} };
+  const snapshot = { orgId: 'org-a', role: 'admin', contextId: 'admin-a', version: 1 };
+  vm.runInNewContext(fs.readFileSync(sessionFile, 'utf8'), {
+    module: session, require: createRequire(sessionFile), getApp: () => ({ globalData: { __authSessionSnapshot: snapshot } })
+  }, { filename: sessionFile });
+  const page = pageHarness(async input => {
+    if (input.name !== 'getEffectiveAuthorization') return data.api(input);
+    if (input.data.subjectId) {
+      await waiting;
+      return { status: 'success', capabilities: [{ capability: 'venue.bookings.read', grantState: 'granted' }] };
+    }
+    return { status: 'success', capabilities: [] };
+  }, {}, 'authorization', undefined, session.exports);
+  page.onShow();
+  await new Promise(resolve => setImmediate(resolve));
+  await page.switchTab({ currentTarget: { dataset: { tab: 'effective' } } });
+  await page.openInspection({ currentTarget: { dataset: { role: 'user' } } });
+  const pending = page.confirmInspection({ detail: { keys: ['job-a'] } });
+  assert.ok(page.data.inspectionLabel.includes('成员甲'));
+  page.search({ detail: { value: '成员甲' } });
+  page.onHide();
+  Object.assign(snapshot, { role: 'user', contextId: 'job-b', version: 2 });
+  Object.assign(data.state, { canManage: false, canInspectOthers: false, isSuper: false });
+  page.onShow();
+  assert.equal(page.data.tabs.length, 0);
+  assert.equal(page.data.canInspectOthers, false);
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  await pending;
+  assert.equal(page.data.heroTone, 'blue');
+  assert.equal(page.data.keyword, '');
+  assert.equal(page.data.inspectionLabel, copy.ownRole);
+  assert.equal(page.data.inspectionLoaded, true);
+  assert.equal(page.data.effective.length, 0);
+  assert.deepEqual(Array.from(page.data.tabs), ['effective']);
+});
+
+async function scopeEditorFixture() {
+  const data = fixture();
+  Object.assign(data.state, { mode: 'enforced', unifiedIdentity: true, roleBindingOnly: true });
+  data.state.schemes = [{ id: 'role', name: '示例角色', publishedVersion: 1, publishedCapabilities: ['venue.bookings.read'] }];
+  data.directory.dimensions = {
+    natureId: [{ id: 'n', name: 'N' }],
+    departmentId: [{ id: 'd', name: 'D' }, { id: 'e', name: 'E' }],
+    workGroupId: [{ id: 'd1', name: 'M', departmentId: 'd' }, { id: 'e1', name: 'M', departmentId: 'e' }]
+  };
+  const page = pageHarness(data.api);
+  await page.load();
+  const tap = dataset => ({ currentTarget: { dataset } });
+  page.openPersonnel(tap({ kind: 'assignments' }));
+  page.confirmPersonnel({ detail: { keys: ['job-a'] } });
+  page.selectScheme({ detail: { value: 1 } });
+  const file = path.join(__dirname, '../../miniprogram/subpackages/org/components/authorization-dimensions/authorization-dimensions.js');
+  let definition;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Component(value) { definition = value; }, require: createRequire(file) }, { filename: file });
+  const scopes = () => JSON.parse(JSON.stringify(page.data.draft.policy.scopes));
+  const indexed = object => Object.fromEntries(Object.entries(object || {}).map(([key, value]) =>
+    [key, Array.isArray(value) ? Object.assign({}, value) : value]));
+  const choose = (index, key, id) => {
+    const component = { ...definition.methods, data: {}, properties: {
+      value: indexed(scopes()[index].dimensions), fixed: indexed(page.data.sections.scopes[index].fixed),
+      directory: data.directory, relative: page.data.allowRelative
+    }, setData(patch) { Object.assign(this.data, patch); },
+    triggerEvent(type, detail) {
+      assert.equal(type, 'change');
+      page.dimensions({ ...tap({ part: 'scopes', index }), detail });
+    } };
+    component.refresh();
+    if (id) assert.ok(component.data.groups.find(row => row.key === key).items.some(item => item.id === id));
+    return component.choose(tap(id ? { key, id } : { key, same: true }));
+  };
+  const add = () => page.addGroup(tap({ part: 'scopes' }));
+  const remove = index => page.removeGroup(tap({ part: 'scopes', index }));
+  const toggle = kind => page.toggleScope(tap({ kind }));
+  return { data, page, scopes, add, remove, choose, toggle };
+}
+
+test('授权编辑从本组织切换到岗位条件后，模拟保存和回读仅保留选中的范围', async () => {
+  const { data, page, add, choose, toggle } = await scopeEditorFixture();
+  toggle('organization'); add();
+  const index = page.data.draft.policy.scopes.findIndex(item => item.kind === 'assignmentScope');
+  await choose(index, 'natureId', 'n');
+  await choose(index, 'departmentId', 'd');
+  await choose(index, 'workGroupId', 'd1');
+  await page.review(); await page.save();
+  const again = pageHarness(data.api, { id: 'rule-a' });
+  await again.load();
+  const saved = again.data.draft.policy.scopes;
+  const { scopeMatches } = require('../src/core/services/authorizationPolicy');
+  const matches = (departmentId, workGroupId) => saved.some(scope => scopeMatches(scope, {}, {
+    organizationId: 'org', assignment: { active: true, organizationId: 'org', natureId: 'n', departmentId, workGroupId }
+  }, 'allow'));
+  assert.equal(matches('d', 'd1'), true);
+  assert.equal(matches('e', 'e1'), false);
+  assert.deepEqual(saved, [{ kind: 'assignmentScope', dimensions: { natureId: ['n'], departmentId: ['d'], workGroupId: ['d1'] } }]);
+});
+
+test('授权编辑取消同本人后还原多选，预览不提交手选备份，删除前组不串用其他条件', async () => {
+  const { data, page, scopes, add, remove, choose, toggle } = await scopeEditorFixture();
+  toggle('self'); add(); add();
+  for (const index of [1, 2]) {
+    await choose(index, 'natureId', 'n');
+    await choose(index, 'departmentId', index === 1 ? 'd' : 'e');
+    if (index === 2) await choose(index, 'departmentId', 'd');
+    await choose(index, 'workGroupId', index === 1 ? 'd1' : 'e1');
+    if (index === 2) await choose(index, 'workGroupId', 'd1');
+    await choose(index, 'departmentId');
+    await choose(index, 'workGroupId');
+  }
+  await page.review();
+  const preview = data.calls.find(item => item.name === 'previewAuthorizationRule');
+  assert.deepEqual(preview.data.policy.scopes.slice(1), [1, 2].map(() => ({
+    kind: 'assignmentScope', dimensions: { natureId: ['n'], departmentId: 'same', workGroupId: 'same' }
+  })));
+  page.revise(); toggle('self'); remove(0);
+  await choose(0, 'departmentId'); await choose(0, 'workGroupId');
+  assert.deepEqual(scopes()[0].dimensions, { natureId: ['n'], departmentId: ['e', 'd'], workGroupId: ['e1', 'd1'] });
+  page.cancel();
+  assert.equal(data.calls.some(item => item.name === 'saveAuthorizationRule'), false);
+});
+
+test('授权编辑恢复手选组时遇到部门冲突，取消保留原条件，确认仅移走冲突组', async t => {
+  const { scopes, add, choose } = await scopeEditorFixture();
+  let confirm = false;
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({ confirm }));
+  add();
+  await choose(0, 'natureId', 'n');
+  await choose(0, 'workGroupId', 'd1'); await choose(0, 'workGroupId', 'e1');
+  await choose(0, 'workGroupId'); await choose(0, 'departmentId', 'd');
+  const before = scopes();
+  await choose(0, 'workGroupId');
+  assert.deepEqual(scopes(), before);
+  confirm = true; await choose(0, 'workGroupId');
+  assert.equal(modal.mock.callCount(), 2);
+  assert.deepEqual(scopes()[0].dimensions, { natureId: ['n'], workGroupId: ['d1'], departmentId: ['d'] });
+});
+
+test('授权编辑恢复手选部门时复核新选组，清空后再切换不复活旧值', async t => {
+  const { scopes, add, choose } = await scopeEditorFixture();
+  let confirm = false;
+  t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({ confirm }));
+  add();
+  await choose(0, 'natureId', 'n'); await choose(0, 'departmentId', 'd');
+  await choose(0, 'departmentId'); await choose(0, 'workGroupId', 'e1');
+  const before = scopes();
+  await choose(0, 'departmentId');
+  assert.deepEqual(scopes(), before);
+  confirm = true; await choose(0, 'departmentId');
+  assert.deepEqual(scopes()[0].dimensions, { natureId: ['n'], departmentId: ['d'] });
+  await choose(0, 'departmentId', 'd');
+  await choose(0, 'departmentId'); await choose(0, 'departmentId');
+  assert.deepEqual(scopes()[0].dimensions, { natureId: ['n'] });
+});
+
+async function editorPreviewFixture(apiOverride, session) {
+  const data = fixture();
+  const api = apiOverride ? input => apiOverride(input, data) : data.api;
+  const page = pageHarness(api, {}, 'authorizationEditor', undefined, session);
+  await page.load();
+  page.toggleAdvanced();
+  page.nameInput({ detail: { value: '只查看本人借用' } });
+  page.openPersonnel({ currentTarget: { dataset: { kind: 'assignments' } } });
+  page.confirmPersonnel({ detail: { keys: ['job-a'] } });
+  page.capability({ currentTarget: { dataset: { key: 'venue.bookings.read' } } });
+  page.toggleScope({ currentTarget: { dataset: { kind: 'self' } } });
+  return { page, data, writes: () => data.calls.filter(row => row.name === 'saveAuthorizationRule') };
+}
+
+test('核对后换岗，确认不能沿用旧岗位的分配数据', async t => {
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  let role = 'role-a';
+  const session = {
+    beginRequest: () => ({ role }), isRequestCurrent: (_, req) => req.role === role,
+    getSnapshot: () => ({ role }), isCurrent: snapshot => snapshot.role === role, invalidateRequests() {}
+  };
+  const { page, writes } = await editorPreviewFixture(null, session);
+  await page.review();
+  assert.ok(page.data.preview);
+  role = 'role-b';
+  await page.save();
+  assert.equal(writes().length, 0);
+  assert.equal(page.data.preview, null);
+  assert.equal(page.data.ready, false);
+  assert.equal(modal.mock.callCount(), 1);
+});
+
+test('核对后重新拉取编辑资格，原核对结果和确认入口一起作废', async () => {
+  const { page, data, writes } = await editorPreviewFixture();
+  await page.review();
+  assert.ok(page.data.preview);
+  data.state.canManage = false;
+  await page.load();
+  await page.save();
+  assert.equal(writes().length, 0);
+  assert.equal(page.data.ready, false);
+  assert.equal(page.data.preview, null);
+  assert.equal(page._previewRequest, null);
+});
+
+test('保存成功后尚未返回上页，再次点击不重复提交', async () => {
+  const { page, data, writes } = await editorPreviewFixture();
+  await page.review();
+  await page.save();
+  await page.save();
+  assert.equal(writes().length, 1);
+  const readback = pageHarness(data.api, { id: 'rule-a' });
+  await readback.load();
+  assert.deepEqual(readback.data.draft.policy.subjects, [{ kind: 'assignments', ids: ['job-a'] }]);
+});
+
+test('核对人数与名单条数不符时，不能生成有效确认', async t => {
+  t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  const { page, writes } = await editorPreviewFixture(async (input, data) => {
+    const result = await data.api(input);
+    if (input.name === 'previewAuthorizationRule') result.impact.roleCount = 2;
+    return result;
+  });
+  await page.review();
+  await page.save();
+  assert.equal(writes().length, 0);
+  assert.equal(page.data.preview, null);
+  assert.ok(page.data.notice);
+});
+
+test('核对 501 个工作角色分批展示到末行，确认仍提交全部原岗位', async t => {
+  const count = 501;
+  const directory = Array.from({ length: count }, (_, index) => ({
+    assignmentId: index ? 'job-' + index : 'job-a', personId: 'person-' + index, name: '成员' + index
+  }));
+  const { page, writes } = await editorPreviewFixture(async (input, data) => {
+    if (input.name === 'getAuthorizationCandidates') data.directory.assignments = directory;
+    const result = await data.api(input);
+    if (input.name === 'previewAuthorizationRule') {
+      const { describeRuleImpact } = require('../src/core/services/authorizationImpact');
+      const policy = { ...input.data.policy, organizationId: 'org-a' };
+      const catalog = require('../src/core/services/authorizationCatalog').CATALOG;
+      const capabilities = Array.from(catalog.values()).filter(item => item.scopes.includes('organization')
+        && !item.businessOnly && !item.systemControlled && !item.governance && !item.allocationCapability).slice(0, 64).map(item => item.key);
+      const before = { ...policy, scopes: [{ kind: 'organization' }], capabilities };
+      result.impact = describeRuleImpact(before, policy, data.directory, 'org-a');
+    }
+    return result;
+  });
+  page.openPersonnel({ currentTarget: { dataset: { kind: 'assignments' } } });
+  page.confirmPersonnel({ detail: { keys: directory.map(row => row.assignmentId) } });
+  const set = page.setData.bind(page);
+  let largest = 0;
+  page.setData = (patch, callback) => {
+    largest = Math.max(largest, Buffer.byteLength(JSON.stringify(patch)));
+    set(patch);
+    if (callback) callback();
+  };
+  await page.review();
+  t.diagnostic('最大一次 setData ' + largest + ' 字节');
+  assert.ok(largest < 1024 * 1024);
+  assert.equal(page.data.impactRows.length, 20);
+  const seen = page.data.impactRows.map(row => row.key);
+  for (let index = 1; index < 26; index++) {
+    page.changeImpactPage({ currentTarget: { dataset: { direction: '1' } } });
+    seen.push(...page.data.impactRows.map(row => row.key));
+  }
+  assert.equal(new Set(seen).size, count);
+  assert.equal(page.data.impactRows[0].name, '成员500');
+  await page.save();
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0].data.policy.subjects[0].ids.length, count);
+});
+
+test('授权确认超时后提示先核对结果，不能重复提交旧的确认', async t => {
+  const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  let submits = 0;
+  const { page } = await editorPreviewFixture(async (input, data) => {
+    if (input.name === 'saveAuthorizationRule') {
+      submits++;
+      throw Object.assign(new Error('timeout'), { timedOut: true });
+    }
+    return data.api(input);
+  });
+  await page.review();
+  await page.save();
+  await page.save();
+  assert.equal(submits, 1);
+  assert.equal(page.data.notice, feedback.writeResultUnknown);
+  assert.equal(modal.mock.calls.at(-1).arguments[0].title, feedback.unknownTitle);
+  assert.equal(page.data.preview, null);
+  assert.equal(page._previewRequest, null);
+  assert.equal(page.data.busy, false);
+  assert.equal(page.data.draft.name, '只查看本人借用');
+});
+
+test('修改权限配置后拒绝沿用不同版本的预览，请求未发出', async t => {
+  t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  const { page, writes } = await editorPreviewFixture(async (input, data) => {
+    const result = await data.api(input);
+    if (input.name === 'previewAuthorizationRule') result.revision = 2;
+    return result;
+  });
+  await page.review();
+  await page.save();
+  assert.equal(writes().length, 0);
+  assert.equal(page.data.preview, null);
+  assert.equal(page.data.notice, copy.conflict);
+});
+
+test('核对时输入框失焦迟到，不能改变正在确认的权限名称', async () => {
+  const { page, writes } = await editorPreviewFixture();
+  await page.review();
+  const reviewed = page.data.draft.name;
+  page.nameInput({ detail: { value: '其他权限名称' } });
+  assert.equal(page.data.draft.name, reviewed);
+  await page.save();
+  assert.equal(writes()[0].data.name, reviewed);
+});
+
+test('未选择分配资格时显示确认提示且不发请求', async t => {
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  const { page, data } = await editorPreviewFixture();
+  page.setData({ formAvailable: false });
+  await page.review();
+  assert.equal(modal.mock.callCount(), 1);
+  assert.equal(modal.mock.calls[0].arguments[0].content, copy.chooseDelegation);
+  assert.equal(data.calls.some(input => input.name === 'previewAuthorizationRule'), false);
+});
+
+test('权限编辑的翻页、核对、修改和保存遇到换岗只各提示一次，不发旧请求', async t => {
+  const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  for (const action of ['changeImpactPage', 'review', 'revise', 'save']) {
+    let current = true;
+    const session = { beginRequest: () => ({}), isRequestCurrent: () => current, invalidateRequests() {} };
+    const { page, data } = await editorPreviewFixture(null, session);
+    if (action !== 'review') await page.review();
+    const requests = data.calls.length;
+    const count = modal.mock.callCount();
+    current = false;
+    await page[action]({ currentTarget: { dataset: { direction: '1' } } });
+    assert.equal(modal.mock.callCount(), count + 1, action);
+    assert.equal(modal.mock.calls.at(-1).arguments[0].content, feedback.roleUnavailable, action);
+    assert.equal(data.calls.length, requests, action);
+    assert.equal(page.data.ready, false, action);
+  }
+});
+
+test('预览失效的确认显示重新核对提示，隐藏页面和正在执行的操作不重复提示', async t => {
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({}));
+  const { page, writes } = await editorPreviewFixture();
+  await page.review();
+  await page.revise();
+  await page.save();
+  assert.equal(modal.mock.callCount(), 1);
+  assert.equal(modal.mock.calls[0].arguments[0].content, copy.conflict);
+  page.setData({ busy: true });
+  await page.review();
+  page.onHide();
+  await page.save();
+  assert.equal(modal.mock.callCount(), 1);
+  assert.equal(writes().length, 0);
+});
+
+test('授权编辑可逐项移除已失效的部门和组，取消或切换授权后不再提交旧确认', async t => {
+  const file = path.join(__dirname, '../../miniprogram/subpackages/org/components/authorization-dimensions/authorization-dimensions.js');
+  let definition;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), { Component(value) { definition = value; }, require: createRequire(file) }, { filename: file });
+  const directory = { dimensions: {
+    natureId: [{ id: 'n', name: 'Staff' }], departmentId: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
+    workGroupId: [{ id: 'g1', name: 'Planning', departmentId: 'a' }, { id: 'g2', name: 'Planning', departmentId: 'b' }]
+  } };
+  const value = { natureId: ['n'], departmentId: ['a', 'old'], workGroupId: ['gone', 'g2'] };
+  const component = { ...definition.methods, data: {}, properties: { value, directory },
+    setData(patch) { Object.assign(this.data, patch); },
+    triggerEvent(type, detail) { assert.equal(type, 'change'); this.properties.value = detail.value; this.refresh(); } };
+  component.refresh();
+  const options = key => component.data.groups.find(row => row.key === key).items;
+  const choose = (key, id) => component.choose({ currentTarget: { dataset: { key, id } } });
+  const group = id => choose('workGroupId', id);
+  assert.equal(options('departmentId').find(row => row.id === 'old').name, copy.unavailableReference);
+  assert.equal(options('workGroupId').find(row => row.id === 'g2').departmentName, 'B');
+  assert.equal(options('workGroupId').find(row => row.id === 'gone').name, copy.unavailableReference);
+  await group('gone');
+  assert.ok(!options('workGroupId').some(row => row.id === 'gone'));
+  let confirm = false;
+  const modal = t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({ confirm }));
+  await group('g2');
+  assert.equal(modal.mock.calls[0].arguments[0].content, copy.dimensionLabel(copy.workGroup, copy.noLimit));
+  assert.deepEqual(Array.from(component.properties.value.workGroupId), ['g2']);
+  confirm = true;
+  const pending = group('g2');
+  component.properties.directory = { ...directory };
+  await pending;
+  assert.deepEqual(Array.from(component.properties.value.workGroupId), ['g2']);
+  component.properties.disabled = true;
+  await group('g2');
+  assert.equal(modal.mock.callCount(), 2);
+  component.properties.disabled = false;
+  await group('g2');
+  assert.equal(component.properties.value.workGroupId, undefined);
+  assert.deepEqual(Array.from(options('workGroupId'), item => item.id), ['g1']);
+  await choose('departmentId', 'old');
+  assert.deepEqual(Array.from(component.properties.value.departmentId), ['a']);
+  assert.ok(!options('departmentId').some(row => row.id === 'old'));
+});
+
+test('授权编辑两组同名条件分别缩小部门范围，移除第一条仅保存最后一条并回读', async t => {
+  const { data, page, scopes, add, remove, choose } = await scopeEditorFixture();
+  for (const item of data.directory.dimensions.departmentId) item.name = 'Department';
+  let confirm = false;
+  t.mock.method(require('../../miniprogram/utils/appToast'), 'showModal', async () => ({ confirm }));
+  add(); add();
+  await page.review();
+  assert.equal(data.calls.some(item => item.name === 'previewAuthorizationRule'), false);
+  for (const index of [0, 1]) {
+    await choose(index, 'natureId', 'n');
+    await choose(index, 'departmentId', 'd');
+    if (index) await choose(index, 'departmentId', 'e');
+    await choose(index, 'workGroupId', 'd1');
+    if (index) await choose(index, 'workGroupId', 'e1');
+  }
+  const before = scopes();
+  await choose(1, 'departmentId', 'd');
+  assert.deepEqual(scopes(), before);
+  confirm = true;
+  await choose(1, 'departmentId', 'd');
+  assert.deepEqual(scopes()[0], before[0]);
+  remove(0);
+  await page.review(); await page.save();
+  const again = pageHarness(data.api, { id: 'rule-a' });
+  await again.load();
+  assert.deepEqual(again.data.draft.policy.scopes, [
+    { kind: 'assignmentScope', dimensions: { natureId: ['n'], departmentId: ['e'], workGroupId: ['e1'] } }
+  ]);
+});
+
+test('授权分配和查询以同一岗位的标签呈现，保留历史和自定义原文且不改变查询对象', async () => {
+  const { state, directory, api } = fixture();
+  Object.assign(directory.assignments[0], { natureName: '在职', identityCategoryName: '职委', workGroupName: '调研 · 联络组' });
+  state.rules.push({ id: 'rule-a', name: '权限', policy: { subjects: [{ kind: 'assignments', ids: ['job-a', 'missing'] },
+    { kind: 'adminGrants', ids: ['grant-a'] }], scopes: [{ kind: 'self' }], capabilities: ['venue.bookings.read'] } });
+  const inspections = [];
+  const page = pageHarness(async input => {
+    if (input.name !== 'getEffectiveAuthorization') return api(input);
+    inspections.push(JSON.parse(JSON.stringify(input.data)));
+    return { status: 'success', capabilities: [] };
+  }, {}, 'authorization');
+  await page.load();
+  page.search({ detail: { value: '联络组' } });
+  const [known, missing, historical] = page.data.allocations[0].recipientRows;
+  const expected = [['nature', '在职'], ['department', '部门甲'], ['workGroup', '调研 · 联络组'], ['identity', '职委']];
+  const tags = rows => Array.from(rows, tag => [tag.kind, tag.text]);
+  assert.deepEqual(tags(known.tags), expected);
+  assert.equal(missing.name, copy.allocation.unknownRecipient);
+  assert.equal(historical.detail, copy.allocation.unknownRecipient);
+  assert.equal(historical.tags, undefined);
+  const open = role => page.openInspection({ currentTarget: { dataset: { role } } });
+  const choose = id => page.confirmInspection({ detail: { keys: [id] } });
+  await open('user');
+  await choose('job-a');
+  assert.equal(page.data.inspectionLabel, known.name);
+  assert.deepEqual(tags(page.data.inspectionTags), expected);
+  await page.inspect({ type: 'tap' });
+  assert.deepEqual(tags(page.data.inspectionTags), expected);
+  assert.deepEqual(inspections.at(-1), { role: 'user', subjectId: 'job-a' });
+  await open('admin');
+  await choose('grant-a');
+  assert.equal(page.data.inspectionLabel, '管理员甲 · ' + copy.adminGrants);
+  assert.equal(page.data.inspectionTags.length, 0);
+  assert.deepEqual(inspections.at(-1), { role: 'admin', subjectId: 'grant-a' });
+  await open('user');
+  page.data.pickerOptions[0] = { assignmentId: 'job-a', name: '成员甲', assignmentLabel: '自定义 · 岗位' };
+  await choose('job-a');
+  assert.equal(page.data.inspectionLabel, '成员甲 · 自定义 · 岗位');
+  assert.equal(page.data.inspectionTags.length, 0);
+  await open('user');
+  await choose('job-a');
+  await page.ownInspection();
+  assert.equal(page.data.inspectionLabel, copy.ownRole);
+  assert.equal(page.data.inspectionTags.length, 0);
+});
+
+test('权限角色区分没有搜索结果、未选权限和已失效的权限', async () => {
+  const { state, api } = fixture();
+  state.schemes.push({ id: 'r1', name: '场地管理', publishedVersion: 1, publishedCapabilities: ['retired'], capabilities: [] });
+  const page = pageHarness(api, { tab: 'schemes' }, 'authorization');
+  await page.load();
+  page.search({ detail: { value: '联系人' } });
+  assert.equal(page.data.schemes.length, 0);
+  assert.equal(page.data.emptySchemesText, require('../../shared/locales/zh-CN/home').text.noMatchingResults);
+  page.search({ detail: { value: '场地' } });
+  assert.equal(page.data.schemes.length, 1);
+  page.toggleDetails({ currentTarget: { dataset: { id: 'draft:r1' } } });
+  page.toggleDetails({ currentTarget: { dataset: { id: 'published:r1' } } });
+  assert.equal(page.data.schemePermissions['draft:r1'].emptyText, copy.unified.permissionNoSelected);
+  assert.equal(page.data.schemePermissions['published:r1'].emptyText, copy.unavailableReference);
+  state.schemes = [];
+  await page.load();
+  assert.equal(page.data.emptySchemesText, copy.noSchemes);
+});
+
+test('授权预览的岗位标签仅来自本次核对结果，管理员与缺失岗位不套用其他人的岗位', async () => {
+  const { page, writes } = await editorPreviewFixture(async (input, data) => {
+    const result = await data.api(input);
+    if (input.name === 'previewAuthorizationRule') {
+      const role = result.impact.roles[0];
+      Object.assign(role, { natureName: '在职', departmentName: '部门乙', workGroupName: '工作 · 联络组', identityCategoryName: '学员' });
+      result.impact.roles.push({ ...role, subjectId: 'grant-a', role: 'admin' }, { name: '成员乙', subjectId: 'job-b', role: 'user' });
+      result.impact.peopleCount = result.impact.roleCount = 3;
+    }
+    return result;
+  });
+  await page.review();
+  const [one, admin, missing] = page.data.impactRows;
+  assert.deepEqual(Array.from(one.tags, item => item.text), ['在职', '部门乙', '工作 · 联络组', '学员']);
+  assert.equal(one.key, 'user:job-a');
+  assert.equal(admin.assignmentLabel, copy.adminGrants);
+  assert.equal(admin.tags.length, 0);
+  assert.equal(missing.tags.length, 0);
+  assert.equal(writes().length, 0);
+});
+
+test('分配、查询与跨页影响预览沿用完整目录的职能组重名标记', async () => {
+  const { state, directory, api } = fixture();
+  const picker = require('../../shared/locales/zh-CN/personnelPicker');
+  const named = picker.groupWithDepartment('联络组', '');
+  const tags = items => items.find(item => item.kind === 'workGroup').text;
+  Object.assign(directory.assignments[0], { workGroupName: '部门甲 · 联络组' });
+  directory.assignments.push({ ...directory.assignments[0], assignmentId: 'job-b', name: '成员乙', workGroupName: '联络组' });
+  state.rules.push(...directory.assignments.map(row => ({ id: 'rule-' + row.assignmentId, name: row.name,
+    policy: { subjects: [{ kind: 'assignments', ids: [row.assignmentId] }], scopes: [{ kind: 'self' }], capabilities: ['venue.bookings.read'] } })));
+  const page = pageHarness(async input => input.name === 'getEffectiveAuthorization'
+    ? { status: 'success', capabilities: [] } : api(input), {}, 'authorization');
+  await page.load();
+  assert.equal(tags(page.data.allocations[1].recipientRows[0].tags), '联络组');
+  page.search({ detail: { value: '成员甲' } });
+  assert.equal(page.data.allocations.length, 1);
+  assert.equal(tags(page.data.allocations[0].recipientRows[0].tags), named);
+  await page.openInspection({ currentTarget: { dataset: { role: 'user' } } });
+  await page.confirmInspection({ detail: { keys: ['job-a'] } });
+  assert.equal(tags(page.data.inspectionTags), named);
+  const result = await editorPreviewFixture(async (input, data) => {
+    const reply = await data.api(input);
+    if (input.name === 'previewAuthorizationRule') {
+      reply.impact.roles = Array.from({ length: 21 }, (_, i) => ({ role: 'user', subjectId: 'job-' + i,
+        name: '成员' + i, departmentName: '部门甲', workGroupName: i === 20 ? '联络组' : i ? '其他组' : '部门甲 · 联络组' }));
+      reply.impact.peopleCount = reply.impact.roleCount = 21;
+    }
+    return reply;
+  });
+  await result.page.review();
+  assert.equal(tags(result.page.data.impactRows[0].tags), named);
+  assert.equal(tags(result.page.impactPageData(2).impactRows[0].tags), '联络组');
+  assert.equal(result.writes().length, 0);
 });

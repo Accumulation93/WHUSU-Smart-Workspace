@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectCompactAction, expectSolidAction } from './actionSurface.js';
 import { mockApi } from './fixtures.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
@@ -25,8 +26,9 @@ test('activity guidance separates visibility from scoring rights and follows con
   await expect(modeLabel).toBeVisible();
   await expect(modeLabel.locator('..').locator('.scoring-guidance')).toHaveCount(0);
   const relationTable = page.locator('.scoring-guidance--table');
-  await expect(relationTable.locator('.scoring-guidance-row')).toHaveCount(3);
-  for (const key of ['activity', 'scoring', 'results']) {
+  await expect(relationTable.locator('.scoring-guidance-row')).toHaveCount(2);
+  await expect(relationTable).not.toContainText(extension.visibilityRules.activityValue);
+  for (const key of ['scoring', 'results']) {
     await expect(relationTable).toContainText(extension.visibilityRules[key]);
     await expect(relationTable).toContainText(extension.visibilityRules[key + 'Value']);
   }
@@ -79,7 +81,8 @@ test('an assigned work role uses explicit activity actions without borrowing adm
     return route.fulfill({ json: { status: 'success' } });
   });
   await page.goto('/web/admin?subApp=scoring');
-  await expect(page.getByRole('tab')).toHaveCount(1);
+  await expect(page.getByLabel(ui.copy_a782814703)).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(0);
   await page.getByLabel(ui.copy_a782814703).fill('Assigned activity');
   await page.getByRole('button', { name: ui.copy_189d8358eb, exact: true }).click();
   await expect(page.locator('.activity-row')).toContainText('Assigned activity');
@@ -175,7 +178,7 @@ test('activity saves native parameters, rereads results and keeps an unfinished 
   await expect(page.getByLabel(ui.copy_296051824f)).toHaveValue('2026-10-09');
 });
 
-test('current activity and deletion require confirmation while pause and restore reread authoritative state', async ({ page }) => {
+test('current activity and deletion require confirmation while pause and restore reread authoritative state', async ({ page }, testInfo) => {
   await setup(page);
   let row = { id: 'a1', name: 'Existing activity', isCurrent: false, isPaused: false };
   let deleted = false;
@@ -196,6 +199,10 @@ test('current activity and deletion require confirmation while pause and restore
   });
   await page.goto('/web/admin?subApp=scoring');
   const card = page.locator('.activity-row');
+  for (const name of ['current', 'edit', 'pause', 'delete']) {
+    await expectCompactAction(card.getByRole('button', { name: extension.activityActions[name], exact: true }), name === 'delete');
+  }
+  await card.screenshot({ path: testInfo.outputPath('compact-activity-actions.png'), animations: 'disabled' });
   await card.getByRole('button', { name: extension.activityActions.current }).click();
   await expect(page.getByRole('dialog')).toContainText('Existing activity');
   await page.getByRole('dialog').getByRole('button', { name: copy.common.cancel, exact: true }).click();
@@ -209,6 +216,9 @@ test('current activity and deletion require confirmation while pause and restore
   await expect(card.getByText(ui.copy_82a3e85f96)).toHaveCount(0);
   await card.getByRole('button', { name: extension.activityActions.delete }).click();
   await expect(page.getByRole('dialog')).toContainText(messages.copy_1d38f8a471);
+  const confirm = page.getByRole('dialog').getByRole('button', { name: copy.common.confirm, exact: true });
+  await expectSolidAction(confirm);
+  await expect(confirm).toHaveCSS('background-color', 'rgb(239, 68, 68)');
   await page.getByRole('dialog').getByRole('button', { name: copy.common.confirm, exact: true }).click();
   await expect(page.getByText(responseMessages.scoring_activity_referenced)).toBeVisible();
   await expect(page.getByText('Historical records prevent deletion')).toHaveCount(0);

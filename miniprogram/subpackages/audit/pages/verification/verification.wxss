@@ -25,6 +25,7 @@
 }
 
 .verification-submit-field { margin-bottom: 0; }
+.verification-submit-field .picker-value { min-width: 0; word-break: break-all; overflow-wrap: anywhere; }
 .verification-form-card > .audit-btn-bar { margin-top: var(--ui-action-gap, 20rpx); }
 
 .verify-hash-value,

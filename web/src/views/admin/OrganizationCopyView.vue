@@ -3,7 +3,7 @@
     <WorkspaceHero :page-name="text.title" :tone="session.context?.role === 'admin' ? 'admin' : 'blue'"
       :person-name="session.context?.name || session.user?.name || ''" :identity-name="roleLabelOf(session.context)"
       :organization-name="session.context?.organizationName || ''" @switch="router.push({ name: 'workRole' })" />
-    <nav class="tabs workspace-primary-tabs" :aria-label="text.title">
+    <nav v-if="tabs.length > 1" class="tabs workspace-primary-tabs" :aria-label="text.title">
       <button v-for="value in tabs" :key="value" type="button" class="tab" :class="{ 'tab-active': tab === value }"
         :disabled="busy || !!composer" :aria-current="tab === value ? 'page' : undefined" @click="changeTab(value)">{{ text[value] }}</button>
     </nav>
@@ -14,14 +14,30 @@
     </section>
     <template v-if="detail">
       <section class="card stack">
-        <div class="panel-head"><h2 class="section-title">{{ text.references }}</h2><span class="chip chip-blue">{{ batch.itemCount(detail.items.length) }}</span></div>
+        <div class="panel-head"><h2 class="section-title">{{ text.references }}</h2><span class="chip chip-blue ui-static-badge">{{ batch.itemCount(detail.items.length) }}</span></div>
         <p v-if="!detail.shareAvailable" class="notice-line">{{ batch.unavailable }}</p>
       </section>
       <article v-for="item in unresolvedItems" :key="item.id" class="card stack copy-detail-item" :data-item="item.id">
-        <div class="panel-head"><h2 class="section-title">{{ item.name }}</h2><span class="chip chip-blue">{{ ui.resources[item.kind] }}</span></div>
+        <div class="panel-head"><h2 class="section-title">{{ item.name }}</h2><span v-if="item.name !== ui.resources[item.kind]" class="chip chip-blue">{{ ui.resources[item.kind] }}</span></div>
         <div v-for="reference in editors[item.id].references.filter(value => !value.automatic)" :key="reference.token" class="stack-tight">
           <strong>{{ text.referenceKinds[reference.kind] }} · {{ reference.label }}</strong>
-          <button v-if="reference.kind === 'person' || reference.kind === 'assignments'" type="button" class="btn btn-secondary" :disabled="busy || !detailReady" @click="openPicker(item, reference)">{{ selectedLabel(item, reference) || text.chooseTargetOption }}</button>
+          <button v-if="reference.kind === 'person' || reference.kind === 'assignments'" type="button" class="btn btn-secondary copy-dictionary" :disabled="busy || !detailReady" @click="openPicker(item, reference)">
+            <template v-for="choice in [selectedPerson(item, reference)]" :key="reference.token">
+              <span>{{ choice?.name || text.chooseTargetOption }}</span>
+              <span v-if="choice?.batchItemId" class="chip chip-blue">{{ batch.batchReference }}</span>
+              <span v-if="choice?.assignments?.length && choice.assignmentLabel">{{ choice.assignmentLabel }}</span>
+              <template v-for="job in choice?.positions || []" :key="job.assignmentId || job.id">
+                <span v-if="job.originalLabel">{{ job.originalLabel }}</span>
+                <AssignmentTags v-else class="copy-assignment" :assignment="job" :work-group-label="job.groupLabel" />
+              </template>
+            </template>
+          </button>
+          <button v-else-if="reference.kind === 'department' || reference.kind === 'workGroup'" type="button" class="btn btn-secondary copy-dictionary" :aria-label="reference.label" :disabled="busy || !detailReady" @click="openDictionary(item, reference)">
+            <template v-for="choice in [selectedChoice(item, reference)]" :key="reference.token">
+              <span>{{ choice?.name || text.chooseTargetOption }}</span>
+              <span v-if="choice?.departmentName" class="chip chip-blue">{{ choice.departmentName }}</span>
+            </template>
+          </button>
           <select v-else v-model="editors[item.id].mapping[reference.token]" class="field-input" :aria-label="reference.label" :disabled="busy || !detailReady">
             <option value="">{{ text.chooseTargetOption }}</option>
             <optgroup :label="batch.existingReference"><option v-for="choice in choicesFor(item, reference).filter(value => !value.batchItemId)" :key="choice.id" :value="choice.id">{{ choice.name }}</option></optgroup>
@@ -35,8 +51,9 @@
         <div class="copy-actions"><button type="button" class="btn btn-secondary" :disabled="busy" @click="back">{{ ui.cancel }}</button><button type="button" class="btn btn-primary" :disabled="busy || loading || !detailReady || !detail.shareAvailable || !complete" @click="applyDraft">{{ batch.apply }}</button></div>
       </section>
     </template>
-    <template v-else>
+    <template v-else-if="tabs.length">
       <section class="card stack copy-controls">
+        <h2 v-if="tabs.length === 1" class="section-title">{{ text[tab] }}</h2>
         <input v-model="search" class="field-input" :placeholder="tab === 'source' ? batch.searchSource : batch.searchBatches" :aria-label="tab === 'source' ? batch.searchSource : batch.searchBatches" :disabled="busy" />
         <template v-if="tab === 'source'">
           <div class="copy-toolbar"><button type="button" class="btn copy-compact-button" :class="allSourcesSelected ? 'btn-secondary' : 'btn-primary'" :disabled="!ready || busy || !visibleSources.length" @click="toggleSources(visibleSources)">{{ allSourcesSelected ? batch.clearVisible : batch.selectVisible }}</button><button type="button" class="btn btn-secondary copy-compact-button" :disabled="busy || !selectedKeys.length" @click="selectedKeys = []">{{ batch.clearSelection }}</button><button type="button" class="btn btn-primary copy-compact-button" :disabled="!ready || busy || !selectedKeys.length" @click="startShare()">{{ batch.shareSelected }}</button><span class="muted">{{ batch.selectedItems(selectedKeys.length) }}</span></div>
@@ -67,7 +84,7 @@
               <h3 class="copy-area-title">{{ batch.configurations }}</h3>
               <section v-for="group in item.groups" :key="group.kind" class="list-row copy-category">
                 <button type="button" class="copy-disclosure copy-category-toggle" :aria-expanded="!!expandedCategories[categoryKey(item, group)]" :disabled="busy" @click="expandedCategories[categoryKey(item, group)] = !expandedCategories[categoryKey(item, group)]">
-                  <strong>{{ ui.resources[group.kind] }}</strong><span class="chip chip-blue">{{ batch.itemCount(group.items.length) }}</span><UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': expandedCategories[categoryKey(item, group)] }" />
+                  <strong>{{ ui.resources[group.kind] }}</strong><span class="chip chip-blue ui-static-badge">{{ batch.itemCount(group.items.length) }}</span><UiIcon name="chevron-right" class="copy-chevron" :class="{ 'copy-chevron-open': expandedCategories[categoryKey(item, group)] }" />
                 </button>
                 <div v-if="expandedCategories[categoryKey(item, group)]" class="stack-tight copy-category-items">
                   <section v-for="entry in group.items" :key="entry.id" class="copy-configuration">
@@ -80,7 +97,7 @@
                 </div>
               </section>
             </section>
-            <section v-if="tab === 'outgoing'" class="stack copy-recipient-status"><div class="panel-head"><h3 class="copy-area-title">{{ batch.recipients }}</h3><span class="chip chip-blue">{{ batch.organizationCount(item.targetOrganizations.length) }}</span></div><div v-for="org in item.targetOrganizations" :key="org.id" class="list-row copy-content-row"><span>{{ org.name }}</span><span class="chip chip-blue">{{ batch[org.state === 'draft' ? 'available' : org.state] }}</span></div></section>
+            <section v-if="tab === 'outgoing'" class="stack copy-recipient-status"><div class="panel-head"><h3 class="copy-area-title">{{ batch.recipients }}</h3><span class="chip chip-blue ui-static-badge">{{ batch.organizationCount(item.targetOrganizations.length) }}</span></div><div v-for="org in item.targetOrganizations" :key="org.id" class="list-row copy-content-row"><span>{{ org.name }}</span><span class="chip chip-blue">{{ batch[org.state === 'draft' ? 'available' : org.state] }}</span></div></section>
           </div>
           <div class="card-actions"><button type="button" class="btn-quiet" :aria-expanded="!!expanded[batchKey(item)]" :disabled="busy" @click="expanded[batchKey(item)] = !expanded[batchKey(item)]">{{ expanded[batchKey(item)] ? batch.collapse : batch.expand }}</button><button v-if="tab === 'incoming' && ['available','draft'].includes(item.state) && item.enabled" type="button" class="btn-quiet btn-quiet-primary" :disabled="busy || !ready" @click="receive(item)">{{ batch.receive }}</button><button v-if="tab === 'outgoing' && item.enabled" type="button" class="btn-quiet btn-quiet-danger" :disabled="busy || !ready" @click="revoke(item)">{{ text.revoke }}</button></div>
         </article>
@@ -94,7 +111,7 @@
     <GlassDialog v-else-if="composer" :title="text.share" :busy="busy" @close="closeShareDialog">
       <div ref="composerBody" class="stack copy-composer">
         <section class="stack copy-configurations copy-confirmation-section">
-          <div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue">{{ batch.itemCount(composer.length) }}</span></div>
+          <div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue ui-static-badge">{{ batch.itemCount(composer.length) }}</span></div>
           <div class="stack-tight"><section v-for="item in composer" :key="sourceKey(item)" class="list-row copy-share-item">
             <button type="button" class="copy-disclosure copy-share-toggle" :aria-label="shareExpanded[sourceKey(item)] ? batch.collapseConfiguration(item.name) : batch.expandConfiguration(item.name)" :aria-expanded="!!shareExpanded[sourceKey(item)]" :disabled="busy" @click="shareExpanded[sourceKey(item)] = !shareExpanded[sourceKey(item)]">
               <span class="copy-share-name"><strong>{{ item.name }}</strong><span class="chip chip-blue">{{ ui.resources[item.kind] }}</span></span>
@@ -118,12 +135,15 @@
     <GlassDialog v-if="confirmation" :title="confirmation.danger ? text.revoke : batch.confirmShare" @close="settleConfirmation(false)">
       <div class="stack copy-confirmation">
         <p v-if="confirmation.danger" class="notice-line">{{ batch.revokeNotice }}</p>
-        <section class="stack copy-confirmation-section"><div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue">{{ batch.itemCount(confirmation.items.length) }}</span></div><div v-for="entry in confirmation.items" :key="sourceKey(entry)" class="list-row copy-content-row"><strong>{{ entry.name }}</strong><span class="chip chip-blue">{{ ui.resources[entry.kind] }}</span></div></section>
-        <section class="stack copy-confirmation-section"><div class="panel-head"><h3 class="copy-area-title">{{ batch.recipients }}</h3><span class="chip chip-blue">{{ batch.organizationCount(confirmation.organizations.length) }}</span></div><div v-for="org in confirmation.organizations" :key="org.id" class="list-row copy-content-row"><strong>{{ org.name }}</strong></div></section>
+        <section class="stack copy-confirmation-section"><div class="panel-head"><h3 class="copy-area-title">{{ batch.configurations }}</h3><span class="chip chip-blue ui-static-badge">{{ batch.itemCount(confirmation.items.length) }}</span></div><div v-for="entry in confirmation.items" :key="sourceKey(entry)" class="list-row copy-content-row"><strong>{{ entry.name }}</strong><span class="chip chip-blue">{{ ui.resources[entry.kind] }}</span></div></section>
+        <section class="stack copy-confirmation-section"><div class="panel-head"><h3 class="copy-area-title">{{ batch.recipients }}</h3><span class="chip chip-blue ui-static-badge">{{ batch.organizationCount(confirmation.organizations.length) }}</span></div><div v-for="org in confirmation.organizations" :key="org.id" class="list-row copy-content-row"><strong>{{ org.name }}</strong></div></section>
       </div>
       <template #footer><div class="copy-actions"><button type="button" class="btn btn-secondary" @click="settleConfirmation(false)">{{ ui.cancel }}</button><button type="button" class="btn" :class="confirmation.danger ? 'btn-danger' : 'btn-primary'" @click="settleConfirmation(true)">{{ confirmation.danger ? text.revoke : batch.confirmShare }}</button></div></template>
     </GlassDialog>
-    <PersonnelPicker v-if="picker" :title="picker.reference.label" :options="pickerOptions" :value="pickerValue" :multiple="false" :mode="picker.reference.kind === 'assignments' ? 'assignment' : 'person'" @confirm="confirmPicker" @cancel="picker = null" />
+    <DictionaryPicker v-if="picker?.dictionary" :title="text.referenceKinds[picker.reference.kind] + ' · ' + picker.reference.label" single
+      :options="dictionaryRows" :filters="dictionaryFilters" :value="dictionaryValue" :busy="busy || loading"
+      @confirm="confirmDictionary" @cancel="picker = null" />
+    <PersonnelPicker v-else-if="picker" :title="picker.reference.label" :options="pickerOptions" :value="pickerValue" :multiple="false" :mode="picker.reference.kind === 'assignments' ? 'assignment' : 'person'" @confirm="confirmPicker" @cancel="picker = null" />
   </div>
 </template>
 <script setup>
@@ -132,6 +152,10 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import AppLoading from '@/components/AppLoading.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
+import AssignmentTags from '@/components/AssignmentTags.vue';
+import personnelText from '@/locales/zh-CN/shared/personnelPicker.js';
+import { groupLabels } from '@/shared/workGroupLabels.js';
+import DictionaryPicker from '@/components/DictionaryPicker.vue';
 import GlassDialog from '@/components/GlassDialog.vue';
 import ConfigurationDetail from '@/components/ConfigurationDetail.vue';
 import UiIcon from '@/components/UiIcon.vue';
@@ -144,7 +168,7 @@ import { callApi, requireSuccess, errorText, createRequestId, createLocalError }
 import { showToast } from '@/runtime/notify.js';
 import { session, roleLabelOf } from '@/runtime/session.js';
 import { formatDetailTime } from '@/runtime/dateTime.js';
-import { describeConfiguration, copiedConfigurationDestination } from '@/shared/organizationCopyPresentation.js';
+import { describeConfiguration, copiedConfigurationDestination, copyReferenceOptions, copyDepartmentOptions } from '@/shared/organizationCopyPresentation.js';
 import { readCurrentAuthorizationAccess } from '@/runtime/authorizationAccess.js';
 import { configurationCopyBatchOptions } from '@/shared/authorizationEntryView.js';
 import '@/styles/authorization.css';
@@ -319,7 +343,9 @@ async function openBatch(item, preserve = false) {
         nextEditors[entry.id] = editor;
       }
     }
-    detail.value = decorateBatch(result); editors.value = nextEditors; detailReady.value = true;
+    detail.value = decorateBatch(result); editors.value = nextEditors;
+    refreshGroupChoices();
+    detailReady.value = true;
     copyRecovery.set(batchKey(result), nextEditors);
   } catch (error) { if (current(request)) notice.value = errorText(error, ui.operationFailed); }
   finally { if (current(request)) loading.value = false; }
@@ -330,8 +356,79 @@ function candidatesFor(options, reference) {
   const rows = options.choices?.[reference.kind] || [];
   return reference.kind === 'field' ? rows.filter(row => row.fieldType === reference.fieldType) : rows;
 }
-function choicesFor(item, reference) { return candidatesFor(editors.value[item.id]?.candidates || {}, reference); }
-function selectedLabel(item, reference) { const selected = choicesFor(item, reference).find(choice => choice.id === editors.value[item.id].mapping[reference.token]); return selected ? [selected.name, selected.assignmentLabel, selected.batchItemId ? batch.batchReference : ''].filter(Boolean).join(' · ') : ''; }
+function choicesFor(item, reference) {
+  const editor = editors.value[item.id];
+  const rows = candidatesFor(editor?.candidates || {}, reference);
+  if (reference.kind !== 'workGroup' && reference.kind !== 'department') return rows;
+  return copyReferenceOptions(item.payload, reference, editor.mapping, rows, id => {
+    const group = editors.value[id];
+    const ref = group?.references.find(row => row.kind === 'department');
+    if (!ref) return;
+    const department = candidatesFor(group.candidates, ref).find(option => option.id === group.mapping[ref.token]);
+    if (department) return { id: department.id, name: (department.batchItemId ? batch.batchReference + ' · ' : '') + department.name };
+  }, batch.batchReference, groupLabels, personnelText.groupWithDepartment);
+}
+function refreshGroupChoices() {
+  for (const item of detail.value?.items || []) {
+    const editor = editors.value[item.id];
+    for (const ref of editor?.references || []) {
+      if (ref.kind === 'workGroup' && editor.mapping[ref.token]
+        && !choicesFor(item, ref).some(choice => choice.id === editor.mapping[ref.token])) editor.mapping[ref.token] = '';
+    }
+  }
+}
+function selectedChoice(item, reference) {
+  return choicesFor(item, reference).find(choice => choice.id === editors.value[item.id].mapping[reference.token]);
+}
+const positionLabels = computed(() => {
+  const labels = new Map();
+  for (const editor of Object.values(editors.value)) {
+    const { people = [], assignments = [] } = editor.candidates || {};
+    for (const jobs of [assignments, people.flatMap(person => person.assignments || [])]) {
+      const titles = groupLabels(jobs.map(row => ({ name: row.workGroupName, departmentId: row.departmentId,
+        departmentName: row.departmentName })), personnelText.groupWithDepartment);
+      jobs.forEach((job, index) => labels.set(job, titles[index]));
+    }
+  }
+  return labels;
+});
+function selectedPerson(item, reference) {
+  const choice = selectedChoice(item, reference);
+  if (!choice) return null;
+  const jobs = reference.kind === 'person' && choice.assignments?.length ? choice.assignments : [choice];
+  const positions = jobs.map(job => {
+    const label = [job.identityCategoryName, job.departmentName, job.workGroupName].filter(Boolean).join(' · ');
+    const originalLabel = job.assignmentLabel && (job.assignmentLabel !== label || (job.name && job.name !== choice.name))
+      ? job.assignmentLabel : '';
+    return { ...job, originalLabel, groupLabel: positionLabels.value.get(job) };
+  });
+  return { ...choice, positions };
+}
+function openDictionary(item, reference) {
+  if (!busy.value && detailReady.value) picker.value = { item, reference, dictionary: true };
+}
+const dictionaryRows = computed(() => picker.value?.dictionary ? choicesFor(picker.value.item, picker.value.reference) : []);
+const dictionaryFilters = computed(() => {
+  if (!picker.value?.dictionary) return [];
+  const { item, reference } = picker.value;
+  const editor = editors.value[item.id];
+  const department = editor.references.find(row => row.kind === 'department');
+  const linked = dictionaryRows.value.filter(row => row.departmentId);
+  return copyDepartmentOptions(linked, item.payload, reference, editor.mapping,
+    department ? choicesFor(item, department) : [], ui.department);
+});
+const dictionaryValue = computed(() => {
+  const id = picker.value?.dictionary && editors.value[picker.value.item.id].mapping[picker.value.reference.token];
+  return id ? [id] : [];
+});
+function confirmDictionary(ids) {
+  if (!picker.value?.dictionary || busy.value || !detailReady.value || ids.length > 1) return;
+  if (ids.length && !dictionaryRows.value.some(row => row.id === ids[0])) return;
+  const { item, reference } = picker.value;
+  editors.value[item.id].mapping[reference.token] = ids[0] || '';
+  if (reference.kind === 'department') refreshGroupChoices();
+  picker.value = null;
+}
 function toggleNature(item, id) { if (busy.value) return; const editor = editors.value[item.id]; editor.natureIds = editor.natureIds.includes(id) ? editor.natureIds.filter(value => value !== id) : [...editor.natureIds, id]; }
 function openPicker(item, reference) { if (!busy.value && detailReady.value) picker.value = { item, reference }; }
 const pickerOptions = computed(() => picker.value ? choicesFor(picker.value.item, picker.value.reference).map(person => ({ ...person, department: person.departmentName, identity: person.identityCategoryName, workGroup: person.workGroupName, assignments: person.assignments?.map(job => ({ ...job, department: job.departmentName, identity: job.identityCategoryName, workGroup: job.workGroupName })) })) : []);
@@ -417,6 +514,9 @@ onBeforeRouteLeave(() => !busy.value);
 onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('visibilitychange', visibility); });
 </script>
 <style scoped>
+.copy-dictionary { flex-wrap: wrap; gap: var(--ui-inline-gap); }
+.copy-assignment { flex-basis: 100%; justify-content: center; }
+.copy-dictionary > span { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .copy-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-page-action-gap); width: 100%; }
 .copy-actions > button { min-width: 0; width: 100%; }
 .copy-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-inline-gap); }
@@ -426,7 +526,7 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-multiline { white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy-content-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--ui-inline-gap); }
 .copy-content-row > strong, .copy-content-row > span { min-width: 0; overflow-wrap: anywhere; }
-.copy-selection { width: 100%; font: inherit; color: var(--ui-text); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.copy-selection { width: 100%; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 
 .copy-source-item { display: block; padding: 0; cursor: auto; }
 .copy-source-choice > * { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -434,21 +534,20 @@ onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('
 .copy-source-item > .card-actions > button { flex: none; min-width: 0; width: auto; }
 .copy-source-toggle { gap: var(--ui-label-gap); }
 .copy-source-detail { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-top: var(--ui-list-border); }
-.copy-source-choice { display: flex; flex-direction: column; gap: var(--ui-label-gap); width: 100%; min-width: 0; padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border: 0; background: transparent; color: var(--ui-text); font: inherit; line-height: var(--ui-leading-body); text-align: left; cursor: pointer; align-items: flex-start; overflow-wrap: anywhere; }
+.copy-source-choice { display: flex; flex-direction: column; gap: var(--ui-label-gap); width: 100%; min-width: 0; padding: var(--ui-list-padding-y) var(--ui-list-padding-x); line-height: var(--ui-leading-body); text-align: left; cursor: pointer; align-items: flex-start; overflow-wrap: anywhere; }
 .copy-detail-item, .copy-batch { min-width: 0; }
 .copy-batch > .card-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--ui-inline-gap); }
 .copy-batch > .card-actions > button { flex: none; min-width: 0; width: auto; }
-.copy-compact-button { min-height: var(--ui-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border-radius: var(--ui-control-radius); font-size: var(--ui-type-control); }
+.copy-compact-button { min-height: var(--ui-control-height); padding: var(--ui-control-padding-y) var(--ui-control-padding-x); }
 .copy-area-title { margin: 0; color: var(--ui-text); font-size: var(--ui-type-emphasis); line-height: var(--ui-leading-body); }
 .copy-batch-contents, .copy-recipient-status, .copy-confirmation-section + .copy-confirmation-section { padding-top: var(--ui-field-gap); border-top: var(--ui-list-border); }
 .copy-category { display: block; padding: 0; }
-.copy-disclosure { display: flex; align-items: center; gap: var(--ui-inline-gap); width: 100%; min-width: 0; min-height: var(--ui-field-control-height); padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border: 0; border-radius: var(--ui-list-radius); background: transparent; color: var(--ui-text); font: inherit; line-height: var(--ui-leading-body); text-align: left; cursor: pointer; }
+.copy-disclosure { display: flex; align-items: center; gap: var(--ui-inline-gap); width: 100%; min-width: 0; min-height: var(--ui-field-control-height); padding: var(--ui-list-padding-y) var(--ui-list-padding-x); line-height: var(--ui-leading-body); text-align: left; cursor: pointer; }
 .copy-disclosure > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .copy-disclosure > .chip, .copy-chevron { flex: none; }
 .copy-chevron-open { transform: rotate(90deg); }
 .copy-category-items { padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
 .copy-configuration { min-width: 0; border-top: var(--ui-list-border); }
-.copy-configuration-toggle { font-size: var(--ui-type-body); }
 .copy-configuration-detail { padding: 0 var(--ui-list-padding-x) var(--ui-list-padding-y); }
 .copy-preview-section { border-left: var(--ui-list-border); padding-left: var(--ui-list-padding-x); }
 .copy-preview-section > strong { color: var(--ui-text-muted); font-size: var(--ui-type-caption); }

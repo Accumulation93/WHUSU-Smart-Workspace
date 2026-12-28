@@ -5,7 +5,8 @@ import { session } from './session.js';
 export async function readObjectiveDirectory(management) {
   const result = requireSuccess(await callApi('listObjectiveScoreItems', {}));
   if (!Array.isArray(result.activities) || !Array.isArray(result.items)) throw new Error();
-  const items = result.items.filter(item => item.canImport || (management && item.canManage));
+  const items = result.items.filter(item => (management && item.canManage)
+    || (item.canImport && (item.targetCount !== 0 || item.recordedCount > 0 || item.importedCount > 0)));
   const ids = new Set(items.map(item => item.activityId));
   const activities = result.activities.filter(row => ids.has(row.id) || (management && row.canManage));
   if (management) return { activities, items };
@@ -38,7 +39,7 @@ export function useObjectiveDirectory(management, enabled = () => true) {
       available.value = result.activities.length > 0;
       nextTick(() => { if (current()) initial = null; });
     } catch (error) {
-      if (current() && error.statusCode !== 403) failed.value = true;
+      if (current() && error.statusCode !== 403 && !['forbidden', 'no_permission'].includes(error.status)) failed.value = true;
     } finally { if (current()) loading.value = false; }
   }
   function takeInitial() {

@@ -1,8 +1,12 @@
+const{pageKeyboardBehavior}=require('../../../../../../../../../utils/pageKeyboard');
+const pickerList=require('../../../../../../utils/pickerList');
 const personnel=require('../../../../../../../../../locales/zh-CN/personnelPicker');
+const workGroupScope=require('../../../../../../utils/workGroupScope');
 const relations=require('../../../../../../../../../locales/zh-CN/identityNatureRelations');
 const extension=require('../../../../../../locales/zh-CN/scoringExtension');
 const{formatDateTextOnly}=require('../../../../../../utils/hrProfileDate');
 Component({
+behaviors:[pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{
 localeCopy:Object,
@@ -23,29 +27,40 @@ activitySourceTypes:Array,
 activitySourceTypeIndex:Number,
 activitySourceLoading:Boolean,
 activityList:Array,
+activityListNotice:String,
 loadingMap:Object
 },
-data:{personnel,visibilityGroupRows:[],activityDisplayList:[]},
+data:{personnel,sourceDepartments:{},visibilityGroupRows:[],activityDisplayList:[]},
 observers:{
+'activityVisibilityDictionaries.**':function(dictionaries){
+const names=new Map(pickerList((dictionaries||{}).departments).map(item=>[item.id,item.name]));
+const sourceDepartments={};
+for(const group of pickerList((dictionaries||{}).workGroups)){
+if(names.has(group.departmentId))sourceDepartments['g-'+group.id]=names.get(group.departmentId);
+}
+this.setData({sourceDepartments});
+},
 'activityList.**':function(list){
-this.setData({activityDisplayList:(list||[]).map(item=>Object.assign({},item,{
+this.setData({activityDisplayList:pickerList(list).map(item=>Object.assign({},item,{
 startDateText:formatDateTextOnly(item.startDate||''),
 endDateText:formatDateTextOnly(item.endDate||'')
 }))});
 },
 'activityForm.**, activityVisibilityDictionaries.**':function(form,dictionaries){
 const visibility=(form||{}).visibility;
-const departments=new Map(((dictionaries||{}).departments||[]).map(item=>[item.id,item.name]));
+const directory=workGroupScope.scopeDirectory(dictionaries||{});
 const dimensions=[['natureIds','natures',relations.nature],['departmentIds','departments',personnel.department],['identityCategoryIds','identities',personnel.identity],['workGroupIds','workGroups',personnel.workGroup]];
-const rows=((visibility||{}).conditionGroups||[]).map((group,index)=>({
+const rows=pickerList((visibility||{}).conditionGroups).map((group,index)=>({
 index,title:extension.visibilityGroups.title.replace('{index}',String(index+1)),
 dimensions:dimensions.map(([key,source,label])=>{
-const available=(dictionaries||{})[source]||[];
-const selected=group[key]||[];
+const selected=pickerList(group[key]);
+const departmentIds=pickerList(group.departmentIds);
+const available=key==='workGroupIds'?directory.workGroups.filter(item=>
+selected.includes(item.id)||workGroupScope.allowed(departmentIds,item)):pickerList((dictionaries||{})[source]);
 const missing=selected.filter(id=>!available.some(item=>item.id===id)).map(id=>({id,name:extension.visibilityGroups.unavailableOption}));
 return{key,label,selectedCount:selected.length,options:available.concat(missing).map(item=>({
 id:item.id,name:item.name,selected:selected.includes(item.id),
-departmentName:key==='workGroupIds'?departments.get(item.departmentId)||item.departmentName||'':''
+departmentName:key==='workGroupIds'?item.departmentName||'':''
 }))};
 })
 }));

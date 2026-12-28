@@ -1,4 +1,4 @@
-<viewport-portal wx:if="{{dialog}}">
+<viewport-portal wx:if="{{dialog}}" keyboard-height="{{dialogBodyInset.feedback || 0}}">
   <view class="app-feedback-overlay ui-overlay">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="app-feedback-shell popup-card ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid-actions" catchtap="noop">
@@ -6,7 +6,7 @@
         <view class="app-feedback-stack ui-dialog-scroll-content">
           <view wx:if="{{dialog.title}}" class="app-feedback-title">{{dialog.title}}</view>
           <view wx:if="{{!dialog.editable && dialog.content}}" class="app-feedback-content" aria-role="alert">{{dialog.content}}</view>
-          <input wx:if="{{dialog.editable}}" id="feedback-input" class="field-input app-feedback-input" type="text" value="{{dialog.content}}" placeholder="{{dialog.placeholder}}" maxlength="-1" data-id="{{dialog.id}}" bindinput="edit" data-kb="feedback" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" adjust-position="{{false}}" cursor-spacing="20" />
+          <input wx:if="{{dialog.editable}}" id="feedback-input" class="field-input app-feedback-input" type="text" value="{{dialog.content}}" placeholder="{{dialog.placeholder}}" maxlength="-1" data-id="{{dialog.id}}" bindinput="edit" data-kb="feedback" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" adjust-position="{{false}}" cursor-spacing="20" />
           <button wx:for="{{dialog.items}}" wx:key="index" class="app-feedback-item secondary-btn ui-motion-button" data-action="choose" data-id="{{dialog.id}}" data-index="{{index}}" catchtap="respond" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
         </view>
       </scroll-view>

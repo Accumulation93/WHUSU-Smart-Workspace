@@ -13,6 +13,11 @@ import { WEB_CLIENT_VERSION } from './version.js';
 
 export const MAX_AUDIT_FILE_BYTES = 10 * 1024 * 1024;
 
+export function auditResultUnknown(error) {
+  return !error?.silent && ((!error?.status && !error?.statusCode) || error?.statusCode >= 500
+    || ['network_failed', 'unrecognized_response', 'request_in_progress'].includes(error?.status));
+}
+
 const STATUS_TONES = Object.freeze({
   draft: 'chip-sky',
   pending: 'chip-blue',

@@ -22,9 +22,10 @@ function harness() {
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
       if (name.endsWith('/adminUtils')) return { emptyRuleForm: () => ({ natureIds: [], clauses: [] }),
         objectGroupSummary: require(path.resolve(path.dirname(filename), name)).objectGroupSummary,
+        getScopeLabel: require(path.resolve(path.dirname(filename), name)).getScopeLabel,
         buildRuleClausesForSave: form => ({ ok: true, clauses: form.clauses }),
         buildScorerUnknownRatioPolicy: () => ({ ok: true, policy: null }) };
-      if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(filename), name));
       if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};
     }

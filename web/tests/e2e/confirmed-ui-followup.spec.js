@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { nativeActionClasses, nativeActionSamples } from './actionSurface.js';
 import { mockApi } from './fixtures.js';
 import venue from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
@@ -134,20 +135,26 @@ function nativeCss(file, width) {
   return read(file).replace(/@import\s+['"]([^'"]+)['"];?/g, (_, target) => nativeCss(path.join(path.dirname(file), target), width))
     .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
 }
-test('native finish-use controls have standard secondary geometry and colors', async ({ page }, testInfo) => {
+test('native finish-use controls keep their geometry and share the compact surface', async ({ page }, testInfo) => {
   const width = page.viewportSize().width;
   for (const [folder, parent, handler] of [['venueBooking', 'booking-item-foot', 'endMyBooking'], ['myVenueBookings', 'booking-actions', 'endBooking']]) {
     const base = `miniprogram/subpackages/venue/pages/${folder}/${folder}`;
-    expect(read(base + '.wxml')).toMatch(new RegExp(`<button[^>]*class="secondary-btn booking-end-action[^>]*catchtap="${handler}"`));
-    await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>page,view{display:block}${nativeCss('miniprogram/app.wxss', width)}${nativeCss(base + '.wxss', width)}</style><page><view class="page"><view class="${parent}"><button class="secondary-btn booking-end-action">${venue.copy_591a108272}</button></view></view></page>`);
+    const sample = nativeActionSamples().find(row => row.source.startsWith(base.slice('miniprogram/'.length) + '.wxml:') && row.classes.includes('booking-end-action'));
+    expect(sample.classes).toEqual(expect.arrayContaining(['secondary-btn', 'ui-action-compact']));
+    expect(read(base + '.wxml').split('\n')[Number(sample.source.split(':').at(-1)) - 1]).toContain(`catchtap="${handler}"`);
+    await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>page,view{display:block}${nativeCss('miniprogram/app.wxss', width)}${nativeCss(base + '.wxss', width)}</style><page><view class="page"><view class="${parent}"><button class="${nativeActionClasses(sample)}">${venue.copy_591a108272}</button></view></view></page>`);
     const button = page.locator('button');
-    await expect(button).toHaveCSS('color', 'rgb(30, 41, 59)');
+    await expect(button).toHaveCSS('color', 'rgb(37, 99, 235)');
     const box = await button.evaluate(element => { const rect = element.getBoundingClientRect(), css = getComputedStyle(element); return { height: rect.height, width: rect.width, right: rect.right, align: css.alignItems, justify: css.justifyContent, background: css.backgroundImage }; });
     expect(box.height).toBeGreaterThanOrEqual(40);
     expect(box.height).toBeLessThanOrEqual(52);
     expect(box.width).toBeLessThan(width / 2);
     expect(box.right).toBeLessThanOrEqual(width);
-    expect(box.align).toBe('center'); expect(box.justify).toBe('center'); expect(box.background).toContain('linear-gradient');
+    expect(box.align).toBe('center'); expect(box.justify).toBe('center');
+    expect(box.background).toBe('linear-gradient(135deg, rgba(239, 246, 255, 0.92), rgba(219, 234, 254, 0.72))');
+    await expect(button).toHaveCSS('border-top-color', 'rgba(147, 197, 253, 0.58)');
+    await expect(button).toHaveCSS('box-shadow', /^rgba\(255, 255, 255, 0\.72\) 0px [\d.]+px 0px 0px inset$/);
+    await expect(button).toHaveCSS('filter', 'none');
     await page.screenshot({ path: testInfo.outputPath(folder + '-finish-use.png') });
   }
 });

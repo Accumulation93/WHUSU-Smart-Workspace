@@ -3,7 +3,7 @@
 const showActionIssue=require('../../../../../utils/actionFeedback');
 const stampCopy=require('../../../../../locales/zh-CN/stampAuthorization');
 const orgSession=require('../../../../../../../../utils/orgSession');
-const{showShortToast,getErrorText,createResultError}=require('../../../../../../../../utils/api');
+const{getErrorText,createResultError}=require('../../../../../../../../utils/api');
 
 module.exports=Behavior({
 data:{
@@ -65,8 +65,7 @@ if(!orgSession.isRequestCurrent(this,request))return;
 if(result.status!=='success')throw createResultError(result);
 this.setData({stampGrantSaving:false});
 this.closeStampGrants();
-showShortToast(stampCopy.saved);
-await this.loadStamps();
+await this.loadStamps(stampCopy.saved);
 }catch(error){
 if(!orgSession.isRequestCurrent(this,request))return;
 this.setData({stampGrantSaving:false,stampGrantError:getErrorText(error,stampCopy.saveFailed)});

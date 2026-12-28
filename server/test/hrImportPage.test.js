@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { loopFixture } = require('../../scripts/lib/wxmlLoopFixture');
 const copy = require('../src/locales/zh-CN/hrImport');
+const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
 const source = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/scoring/pages/hrImport/hrImport.js'), 'utf8');
 function dictionaryFacts(rowNumber, name) {
   return { category:'dictionary', reason:'newDictionary', field:'workGroup', after:'新名称', rowNumbers:[rowNumber],
@@ -16,13 +18,16 @@ function createPage(call, file) {
   const session = { beginRequest: () => ({ snapshot: {} }), isRequestCurrent: () => sessionCurrent, isCurrent: () => sessionCurrent,
     consume: () => ({ changed: false }), invalidateRequests: () => {} };
   const files = { chooseTableFile: async () => file, saveAndShareFile: async () => {} };
-  const scrolls = [];
+  const scrolls = [], dialogs = [];
   const wx = { pageScrollTo(value) { scrolls.push(value); }, createSelectorQuery() {
     const query = { select() { return query; }, boundingClientRect() { return query; }, selectViewport() { return query; }, scrollOffset() { return query; },
       exec(done) { done([{ top: 340 }, { scrollTop: 610 }]); } }; return query;
   } };
   const format = (value, args) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[index]));
   const imports = {
+    '../../../../utils/pageKeyboard': require('../../miniprogram/utils/pageKeyboard'),
+    '../../../../utils/appToast': { showModal: value => dialogs.push(value) },
+    '../../../../locales/zh-CN/requestFeedback': feedback,
     '../../package-resources/locales/zh-CN/hrImport': copy, '../../package-resources/locales/runtime': { format },
     '../../../../utils/api': { ...require('../../miniprogram/utils/api'), callFunction: call }, '../../package-resources/utils/tableFile': { chooseTableFile: (...args) => files.chooseTableFile(...args), saveAndShareFile: (...args) => files.saveAndShareFile(...args) },
     '../../package-resources/utils/hrImportIssueView': require('../../shared/hrImportIssueView'),
@@ -41,7 +46,7 @@ function createPage(call, file) {
     if (done) done();
   };
   page.onLoad();
-  return { page, session, files, scrolls, changeSession: () => { sessionCurrent = false; } };
+  return { page, session, files, scrolls, dialogs, changeSession: () => { sessionCurrent = false; } };
 }
 
 async function main() {
@@ -51,6 +56,34 @@ async function main() {
   }
   const calls = [];
   const file = { fileName: 'test.xlsx', headers: [copy.name, copy.studentId, copy.workGroup], rows: [['测试甲', '001', '组甲']] };
+  const badDirectory = [{ status: 'success' }, { status: 'success', fields: [], natures: [null] }];
+  const recovery = createPage(async () => badDirectory.shift() || { status: 'success', fields: [] }, file);
+  await recovery.page.loadMetadata();
+  assert.ok(copy.initialLoadFailed.includes(copy.chooseFile));
+  assert.equal(recovery.dialogs[0].content, copy.initialLoadFailed);
+  assert.equal(recovery.page.data.metadataError, copy.initialLoadFailed);
+  assert.equal(recovery.page._metadata, undefined);
+  await recovery.page.chooseFile();
+  assert.equal(recovery.page._mappingOptions, undefined);
+  assert.equal(recovery.page.data.stage, 'file');
+  assert.equal(recovery.dialogs.length, 2);
+  await recovery.page.chooseFile();
+  assert.equal(recovery.page.data.metadataError, '');
+  assert.equal(recovery.page.data.stage, 'mapping');
+  const withDraft = createPage(async () => ({ status: 'success' }), file);
+  withDraft.page._file = file;
+  withDraft.page.data.stage = 'mapping';
+  await withDraft.page.loadMetadata();
+  assert.equal(withDraft.page.data.metadataError, copy.errorDetails);
+  assert.equal(withDraft.page._file, file);
+  const cancelled = createPage(async () => { throw { status: 'request_cancelled' }; }, file);
+  await cancelled.page.loadMetadata();
+  assert.equal(cancelled.dialogs.length, 0);
+  const staleDirectory = createPage(async () => ({ status: 'success' }), file);
+  const requestMetadata = staleDirectory.page.loadMetadata();
+  staleDirectory.changeSession();
+  await requestMetadata;
+  assert.equal(staleDirectory.dialogs.length, 0);
   const state = createPage(async ({ name, data }) => {
     calls.push({ name, data });
     if (name === 'getHrImportMetadata') return { status: 'success', fields: [], departments: [], identities: [], workGroups: [] };
@@ -87,6 +120,11 @@ async function main() {
       { name: 0, studentId: 1, nature: 2, assignmentId: 3 });
   }
   assert(wxml.includes('id="import-issue-list"'));
+  const styles = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/scoring/pages/hrImport/hrImport.wxss'), 'utf8');
+  assert(wxml.includes('class="import-split-row ui-choice-row selection-option-card '));
+  assert(wxml.includes('class="import-actions import-selection-actions"'));
+  assert.match(styles, /\.import-selection-actions\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(styles, /\.import-actions\s*>\s*button:only-child\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
   assert(wxml.includes('wx:if="{{item.showComparison}}"'));
   console.log('PASS 表头别名匹配、按标题实测位置扣除导航栏滚动及离页拦截');
 
@@ -159,6 +197,19 @@ async function main() {
   assert.deepEqual(JSON.parse(JSON.stringify(expanded.page._pendingActions[0].rowNumbers)), [3]);
   assert(expanded.page.data.confirmAction.text.includes('测试乙'));
   console.log('PASS 展开按钮真实请求与单行按钮仅提交该行确认');
+  const batch = createPage(async () => ({ status: 'success', fields: [] }), file);
+  const { inner, read } = loopFixture(wxml, 'items', 'item.rowBatchOptions');
+  const batchOption = { type: 'dictionary' };
+  batch.page.data.items = [2, 4].map(rowNumber => ({
+    id: 'group-' + rowNumber, rowBatchOptions: [batchOption], rowNumbers: [rowNumber],
+    rows: [{ rowNumber, selected: true, actions: [{ type: 'dictionary', rowNumbers: [rowNumber] }] }]
+  }));
+  let actionRows;
+  batch.page.askActions = actions => { actionRows = actions.flatMap(action => action.rowNumbers); };
+  batch.page.batchIssueRows({ currentTarget: { dataset: {
+    index: read(inner, 'data-index', 1, 0), type: read(inner, 'data-type', 1, 0, { batchOption })
+  } } });
+  assert.deepEqual(actionRows, [4], '点击第二组第一个批量操作只应确认第二组所选行');
   const scopeRows = Array.from({ length: 45 }, (_, index) => ['人员' + index, String(100 + index), '原名称']);
   let detailCalls = 0;
   const subset = createPage(async ({ name, data }) => {
@@ -294,6 +345,10 @@ async function main() {
   await naturePage.page.loadMetadata(); await naturePage.page.chooseFile();
   naturePage.page.onNatureChange({ detail: { value: 2 } });
   assert.equal(naturePage.page.payload().defaultNature, 'college');
+  assert.equal(naturePage.page.data.natureOptions[0], copy.chooseNature);
+  assert.equal(naturePage.page.data.rowNatureOptions[0], copy.choose);
+  assert.ok(wxml.includes('range="{{rowNatureOptions}}" value="{{editor.natureIndex}}"'));
+  assert.ok(wxml.includes('{{rowNatureOptions[editor.natureIndex]}}'));
   assert.equal(naturePage.page.data.natureOptions[2], '院会岗位');
   await naturePage.page.loadMetadata();
   assert.equal(naturePage.page.payload().defaultNature, 'college');
@@ -302,7 +357,162 @@ async function main() {
   assert.equal(naturePage.page.data.editor.values.nature, 'college');
   naturePage.page.resetSession();
   assert.equal(naturePage.page.data.natureValues.length, 1);
+  assert.deepEqual(Array.from(naturePage.page.data.rowNatureOptions), [copy.choose]);
   console.log('PASS 组织岗位性质用于默认值及逐行修改，刷新保留选择、角色重置清理选项');
+  {
+    const row = { rowNumber: 7, name: '示例', values: { department: '甲部', workGroup: '原表文字' }, candidates: [], decision: {} };
+    const sample = { fileName: 'test.xlsx', headers: [copy.department, copy.workGroup], rows: [['甲部', '原表文字']], rowNumbers: [7] };
+    const metadata = { status: 'success', fields: [], departments: [{ name: '甲部' }, { name: '乙部' }],
+      workGroups: ['甲部', '乙部'].flatMap(department => ['同名组', department + '专属组'].map(name => ({ name, department }))) };
+    const { page } = createPage(async ({ name }) => name === 'getHrImportMetadata' ? metadata : { status: 'success', row }, sample);
+    await page.loadMetadata();
+    await page.chooseFile();
+    const previewed = [];
+    page.preview = async () => { previewed.push(JSON.parse(JSON.stringify(page.payload().decisions.rows[7]))); };
+    const event = (field, value) => ({ currentTarget: { dataset: { field } }, detail: { value } });
+    const choose = (field, index) => page.chooseExisting(event(field, String(index)));
+    const groups = () => page.data.editorOptions.find(item => item.key === 'workGroup');
+    await page.openRow(7, 'edit');
+    assert.deepEqual(Array.from(page.data.editorOptions, item => item.hasChoices), [true, false, true]);
+    assert.equal(page.editorOptions({ department: '未建组' }).find(item => item.key === 'workGroup').hasChoices, false);
+    choose('workGroup', 1);
+    choose('department', 2);
+    assert.deepEqual(Array.from(groups().options), [copy.chooseExisting, '同名组', '乙部专属组']);
+    assert.equal(page.data.editor.groupWarning, '');
+    assert.equal(groups().selectedIndex, 0);
+    assert.ok(page.data.editor.workGroupMismatch);
+    assert.equal(page.data.editor.values.workGroup, '同名组');
+    page.saveEditor();
+    assert.equal(previewed.length, 0);
+    choose('workGroup', 1);
+    await page.saveEditor();
+    assert.equal(previewed[0].values.department, '乙部');
+    assert.equal(previewed[0].values.workGroup, '同名组');
+    await page.openRow(7, 'edit');
+    choose('workGroup', 2);
+    choose('department', 2);
+    assert.ok(page.data.editor.workGroupMismatch);
+    choose('department', 1);
+    assert.ok(!page.data.editor.workGroupMismatch);
+    assert.equal(groups().selectedIndex, 2);
+    choose('department', 2);
+    page.clearValue(event('workGroup'));
+    await page.saveEditor();
+    assert.equal(previewed[1].policies.workGroup, 'clear');
+    await page.openRow(7, 'edit');
+    choose('department', 2);
+    assert.equal(page.data.editor.values.workGroup, '原表文字');
+    assert.ok(!page.data.editor.workGroupMismatch);
+    page.editValue(event('workGroup', '手填新组'));
+    choose('department', 1);
+    await page.saveEditor();
+    assert.equal(previewed[2].values.workGroup, '手填新组');
+    assert.ok(!previewed[2].policies.workGroup);
+    await page.openRow(7, 'edit');
+    choose('workGroup', 1);
+    page.clearValue(event('workGroup'));
+    assert.equal(groups().inputValue, '');
+    assert.equal(page.data.editor.values.workGroup, '同名组');
+    assert.equal(groups().selectedIndex, 0);
+    choose('department', 2);
+    assert.equal(groups().inputValue, '');
+    assert.equal(groups().selectedIndex, 0);
+    assert.equal(page.data.editor.clearNotice, copy.clear + ' ' + copy.workGroup);
+    page.closeEditor();
+    assert.deepEqual(JSON.parse(JSON.stringify(page.payload().decisions.rows[7])), previewed[2]);
+    await page.openRow(7, 'edit');
+    assert.equal(page.data.editor.values.workGroup, '原表文字');
+    page.clearValue(event('workGroup'));
+    choose('workGroup', 2);
+    assert.equal(page.data.editor.clearNotice, '');
+    await page.saveEditor();
+    assert.equal(previewed[3].values.workGroup, '甲部专属组');
+    assert.ok(!previewed[3].policies.workGroup);
+    const names = wxml.indexOf('wx:for="{{editorOptions}}" wx:key="key"');
+    const profile = wxml.indexOf('wx:for="{{editor.profile}}"');
+    assert.ok(names >= 0 && profile > names);
+    assert.equal(wxml.split('bindchange="chooseExisting"').length, 2);
+    const fields = wxml.slice(names, profile);
+    assert.ok(fields.includes('value="{{item.inputValue}}" data-field="{{item.key}}" bindinput="editValue"'));
+    assert.ok(fields.includes('wx:if="{{item.hasChoices}}" range="{{item.options}}"'));
+    assert.ok(fields.includes('data-field="{{item.key}}" bindchange="chooseExisting"'));
+    assert.ok(wxml.includes('{{copy.wrongGroup}}') && wxml.includes('busy || editor.workGroupMismatch'));
+    const style = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/scoring/pages/hrImport/hrImport.wxss'), 'utf8');
+    assert.match(style, /\.import-field \.import-label,\s*\.import-field \.picker-display\s*\{[^}]*overflow-wrap:\s*anywhere;/);
+    console.log('PASS 逐行选组后切换部门须核对同名组，原表和手填新名称保留');
+  }
+  {
+    const row = { rowNumber: 7, name: '示例', values: { department: '甲部', nature: 'a' }, decision: {}, candidates: [] };
+    const sample = { headers: [copy.department, copy.workGroup], rows: [['甲部', '']], rowNumbers: [7], fileName: 'test.xlsx' };
+    const a = { id: 'a', name: '常设' }, b = { id: 'b', name: '临时' };
+    const group = { id: 'g', name: '同名组', department: '甲部' };
+    const metadata = { status: 'success', fields: [], natures: [a, b], workGroups: [group] };
+    const { page } = createPage(async ({ name }) => name === 'getHrImportMetadata' ? metadata : { status: 'success', row }, sample);
+    await page.loadMetadata();
+    await page.chooseFile();
+    const previews = [];
+    page.preview = async () => previews.push(page.payload().decisions.rows[7].values);
+    const choice = (field, value) => ({ currentTarget: { dataset: { field, dictionaryVersion: page.data.dictionaryVersion, department: '甲部' } }, detail: { value } });
+    const reopen = async () => { page.onHide(); page.onShow(); await new Promise(resolve => setImmediate(resolve)); };
+    const groups = () => page.data.editorOptions.find(item => item.key === 'workGroup');
+    await page.openRow(7, 'edit');
+    const previous = choice('workGroup', 1);
+    page.chooseExisting(previous);
+    metadata.natures = [b, a];
+    metadata.workGroups = [{ ...group, department: '乙部' }, { ...group, id: 'g2' }];
+    await reopen();
+    assert.equal(page.data.natureOptions[page.data.editor.natureIndex], a.name);
+    assert.equal(page.data.editor.values.nature, a.id);
+    assert.equal(groups().selectedIndex, 0);
+    page.chooseExisting(previous);
+    page.editNature(previous);
+    assert.equal(page.data.editor.values.nature, a.id);
+    assert.ok(page.data.editor.workGroupMismatch);
+    assert.equal(page.data.editor.groupWarning, feedback.referenceChanged);
+    assert.ok(wxml.includes("item.key === 'workGroup' && editor.groupWarning"));
+    assert.ok(wxml.includes('editor.workGroupMismatch && !editor.groupWarning'));
+    page.saveEditor();
+    assert.equal(previews.length, 0);
+    page.clearValue(choice('workGroup'));
+    assert.equal(page.data.editor.groupWarning, '');
+    assert.equal(page.data.editor.workGroupMismatch, false);
+    assert.equal(groups().inputValue, '');
+    page.closeEditor();
+    await page.openRow(7, 'edit');
+    assert.equal(page.data.editor.workGroupCleared, false);
+    page.chooseExisting(choice('workGroup', 1));
+    metadata.workGroups = [{ ...group, id: 'g3' }];
+    await reopen();
+    assert.equal(page.data.editor.groupWarning, feedback.referenceChanged);
+    page.chooseExisting(choice('workGroup', 1));
+    assert.equal(page.data.editor.workGroupMismatch, false);
+    assert.equal(page.data.editor.groupWarning, '');
+    metadata.natures = [b];
+    await reopen();
+    assert.ok(page.data.editor.natureError.includes(a.name));
+    assert.equal(page.data.rowNatureOptions[page.data.editor.natureIndex], copy.choose);
+    page.saveEditor();
+    assert.equal(previews.length, 0);
+    metadata.natures = [b, { ...a, id: 'new' }];
+    await reopen();
+    assert.equal(page.data.editor.natureError, feedback.referenceChanged);
+    page.editNature(choice('nature', 2));
+    assert.equal(page.data.rowNatureOptions[page.data.editor.natureIndex], a.name);
+    await page.saveEditor();
+    assert.equal(previews[0].nature, 'new');
+    assert.equal(previews[0].workGroup, group.name);
+    page.data.items = [{ id: 'group', field: 'workGroup', scopeDepartment: '甲部', after: '', rows: [{ selected: true, rowNumber: 7 }] }];
+    page.batchIssueRows({ currentTarget: { dataset: { index: 0, type: 'edit' } } });
+    page.chooseExisting(choice('workGroup', 1));
+    metadata.workGroups = [];
+    await reopen();
+    assert.ok(page.data.editor.groupWarning);
+    assert.equal(groups().hasChoices, false);
+    page.editValue(choice('workGroup', '手填新组'));
+    assert.equal(page.data.editor.workGroupMismatch, false);
+    assert.equal(groups().inputValue, '手填新组');
+    console.log('PASS 导入纠错重开按标识保留性质与选组，失效需重选，批量仍能手填新名称');
+  }
   console.log('HR import page runtime tests passed without browser or Node binary globals');
 }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -7,15 +7,15 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <AuditNav active="history" />
+    <AuditNav active="history" @enter="load">
 
     <section class="card stack">
-      <div class="panel-head">
-        <div class="stack-tight">
+      <div class="stack-tight">
+        <div class="panel-head">
           <span class="section-title">{{ copy.audit.tabHistory }}</span>
-          <span class="panel-note">{{ copy.audit.historyNote }}</span>
+          <button type="button" class="btn-quiet" :disabled="loading" @click="load">{{ copy.audit.actionRefresh }}</button>
         </div>
-        <button type="button" class="btn-quiet" @click="load">{{ copy.audit.actionRefresh }}</button>
+        <span class="panel-note">{{ copy.audit.historyNote }}</span>
       </div>
 
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
@@ -38,11 +38,12 @@
         </div>
       </div>
     </section>
+    </AuditNav>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AuditNav from '@/components/AuditNav.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
@@ -84,17 +85,23 @@ function myActionText(row) {
   }).join('、');
 }
 
+let generation = 0;
 async function load() {
+  const request = ++generation;
+  const context = session.context;
+  const current = () => request === generation && context === session.context;
   loading.value = true;
   loadNotice.value = '';
   try {
     const result = requireSuccess(await callApi('listMyApprovalHistory', {}), copy.audit.loadFailed);
+    if (!current()) return;
     rows.value = Array.isArray(result.items) ? result.items : [];
   } catch (error) {
+    if (!current()) return;
     rows.value = [];
     loadNotice.value = errorText(error, copy.audit.loadFailed);
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
@@ -102,7 +109,6 @@ function openDetail(id) {
   router.push({ name: 'auditSubmission', params: { id } });
 }
 
-onMounted(load);
 </script>
 
 <style scoped>
@@ -112,10 +118,6 @@ onMounted(load);
   gap: 2px;
   width: 100%;
   padding: 0;
-  border: 0;
-  background: transparent;
-  font-family: inherit;
-  font-size: inherit;
   text-align: left;
   cursor: pointer;
 }

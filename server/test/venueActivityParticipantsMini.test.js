@@ -63,6 +63,7 @@ function setup() {
     }
     if (callback) callback();
   } };
+  page.data.rulesVisible = true;
   page.data.rulesVenueId = 'venue-a'; page.data.authorizationEnforced = true;
   page.data.actionCapabilities = { 'venue.activityRules.create': true, 'venue.activityRules.update': true, 'venue.activityRules.read': true };
   const open = async (id = '') => { page.openRuleEditor(event({ type: 'activity', id })); await tick(); };
@@ -79,6 +80,7 @@ async function main() {
   assert.deepEqual(first.writes()[0].data.participantTargets, people);
   assert.deepEqual(clone(page.data.activityParticipantMetadata), {});
   assert.deepEqual(clone(page.data.activityParticipantTargets), []);
+  assert.equal(first.calls.filter(request => request.name === 'listVenueActivityRules').length, 1);
   assert.equal(page.data.activityRules[0].activity_name, 'Activity with people');
   await first.open('saved-activity'); assert.deepEqual(clone(page.data.activityParticipantTargets), people);
   page.onRuleFormField(event({ field: 'name' }, 'Only rename')); await page.saveRule();

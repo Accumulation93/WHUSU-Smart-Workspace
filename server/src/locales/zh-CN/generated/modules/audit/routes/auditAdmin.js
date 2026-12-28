@@ -32,7 +32,6 @@ module.exports = Object.freeze({
   copy_c9695bb971: "审批",
   copy_cf05c2ba56: "请输入模板名称",
   copy_d0348010eb: '由 同职能组 ',
-  copy_d1856227b6: "请选择身份类别",
   copy_d3028048b3: '由 ',
   copy_dcc2e39631: "该人员已有文件签名验证权限",
   copy_e06667ae8f: '模板已创建',

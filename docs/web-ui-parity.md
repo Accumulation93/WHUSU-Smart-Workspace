@@ -262,4 +262,6 @@ color: #0f172a; font-size: var(--ui-type-section); font-weight: 700; line-height
 
 ## 禁用按钮与小程序同步（2026-10-18）
 
-所有 `button:disabled` 与语义 `role=button/aria-disabled=true` 使用相同灰蓝禁用令牌：文字 #65758b，背景 #f3f7fc→#e5edf6，边框 #d5dfeb，内高光 `inset 0 0.5px 0 rgba(255,255,255,0.92)`。禁用态opacity=1、filter/transform/animation均为none，不再将整块按钮淡化；默认、主要、危险、紧凑按钮均覆盖。CSS不代替原生disabled或业务事件权限检查。
+小程序和网页的主操作同用明亮钴蓝 #306bec 和柔白字 #f8faff。退出登录使用珊瑚红 #ef4444，次按钮用白底深色字。所有按钮都不使用浅蓝底、叠色、渐变、阴影或滤镜，页面不得覆盖公共外观。
+
+所有 `button:disabled` 与模拟按钮的 `aria-disabled=true` 使用网页共享中性灰令牌，文字 #65758b，背景 #f2f3f5，边框 #dce1e9。整体不降低透明度，取消位移与动画。保留原生禁用属性或业务事件权限检查。选择卡仍按选中状态显示。

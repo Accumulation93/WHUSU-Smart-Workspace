@@ -372,6 +372,8 @@ async function candidateData(connection, reference, guard, kind, payload) {
     if (kinds.has('identity')) result.choices.identity = data.identities;
     if (kinds.has('nature')) result.choices.nature = data.natures;
     if (kinds.has('workGroup')) result.choices.workGroup = data.workGroups.map(item => ({ id: item.id,
+      departmentId: departments.has(item.departmentId) ? item.departmentId : '',
+      departmentName: departments.get(item.departmentId) || '', workGroupName: item.name,
       name: [item.name, departments.get(item.departmentId)].filter(Boolean).join(' · ') }));
     if (kinds.has('field')) result.choices.field = data.fields.map(item => ({ id: item.id, name: item.label, fieldType: item.type }));
     if (kinds.has('venue')) {

@@ -49,15 +49,14 @@
 .object-picker-grid .object-picker-card:not(.object-picker-detail),
 .authorization-option,
 .applicability-option,
-.ratio-policy-template-card,
-.score-option-choice,
-.unknown-option,
 .audit-designation-option,
 .hr-profile-export-format-option,
 .chip-row > .chip.ui-motion-chip,
-.duration-chip {
+.duration-chip,
+.ui-choice-mode.secondary-btn {
+  font-weight: var(--ui-weight-object, 700) !important;
   border-color: transparent !important;
-  background: var(--ui-choice-fill) !important;
+  background: var(--ui-choice-fill) no-repeat border-box !important;
   box-shadow: var(--ui-choice-shadow) !important;
 }
 
@@ -72,18 +71,16 @@
 .object-picker-grid .object-picker-card.personnel-picker-card-selected:not(.object-picker-detail),
 .authorization-option.authorization-option-selected,
 .applicability-option.applicability-option-selected,
-.ratio-policy-template-card.ratio-policy-template-card-selected,
-.score-option-choice.score-option-choice-selected,
-.unknown-option.unknown-option-selected,
 .audit-designation-option.audit-designation-option-active,
 .hr-profile-export-format-option.is-active,
 .chip-row > .chip.ui-motion-chip.active,
-.duration-chip.duration-chip-active {
+.duration-chip.duration-chip-active,
+.ui-choice-mode.primary-btn {
   border-color: transparent !important;
-  background: var(--ui-choice-selected-fill) !important;
+  background: var(--ui-choice-selected-fill) no-repeat border-box !important;
   box-shadow: var(--ui-choice-selected-shadow) !important;
   color: var(--ui-choice-selected-text) !important;
-  font-weight: 700 !important;
+  font-weight: var(--ui-weight-object, 700) !important;
 }
 
 .object-picker-grid .object-picker-card.personnel-picker-card-selected:not(.object-picker-detail) .personnel-picker-name {

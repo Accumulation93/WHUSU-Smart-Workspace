@@ -1,5 +1,5 @@
-// Shared API wrapper — provides callCloud() to all behaviors via this.callCloud()
-// Must be registered FIRST in the behaviors array
+
+
 const{callFunction}=require('../../../../../../../../utils/api');
 const orgSession=require('../../../../../../../../utils/orgSession');
 

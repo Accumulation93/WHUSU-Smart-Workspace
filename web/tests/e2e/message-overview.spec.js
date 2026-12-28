@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockApi, callsOf } from './fixtures.js';
+import { mockApi, callsOf, NOTIFICATION_ITEM } from './fixtures.js';
 import copy from '../../src/locales/zh-CN/shared/messageFacts.js';
 import messagesCopy from '../../src/locales/zh-CN/shared/messages.js';
 
@@ -23,8 +23,35 @@ const notificationCases = [
   ['account_security', { event: { subtype: 'wechat_recovered' } }, copy.accountWechatRecovered, []]
 ];
 
+const assignmentLabel = '活动协调与组织联络办公室 · 全校跨部门日程协调与场地工作负责人';
+
+test('narrow portal previews keep the long role and text clear of the delete action', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await installMessages(page, [{ ...NOTIFICATION_ITEM, assignmentLabel, organizationName: 'Student Union', isCurrentOrganization: true }]);
+  await page.goto('/web/portal');
+  const row = page.locator('.notification-unread').first();
+  await expect(row.locator('.notification-dot')).toBeVisible();
+  await expect(row.locator('.portal-identity-meta')).toHaveText(assignmentLabel);
+  await expect(row.locator('.portal-organization-name')).toHaveText('Student Union');
+  await expect(row.locator('.portal-organization-current')).toBeVisible();
+  const layout = await row.evaluate(card => {
+    const role = card.querySelector('.portal-identity-meta');
+    const text = document.createRange();
+    text.selectNodeContents(role);
+    const action = card.querySelector('.list-row-actions button').getBoundingClientRect();
+    return {
+      lines: new Set(Array.from(text.getClientRects(), rect => rect.top)).size,
+      belowAction: role.getBoundingClientRect().top >= action.bottom,
+      fits: [card, role, card.querySelector('.message-open')].every(node =>
+        node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1)
+    };
+  });
+  expect(layout.lines).toBeLessThanOrEqual(2);
+  expect(layout.belowAction).toBe(true);
+  expect(layout.fits).toBe(true);
+});
+
 test('concise notification cards show each time and matching step only once', async ({page}, info) => {
-  const assignmentLabel = '活动协调与组织联络办公室 · 全校跨部门日程协调与场地工作负责人';
   await installMessages(page, [
     {id:'concise-calendar',type:'calendar_reminder',category:'system',targetUrl:auditUrl,displayFacts:{businessTitle:'Team meeting',startTime,endTime,location:'Room A',venueName:'Room A'}},
     {id:'concise-progress',type:'submission_progress',category:'audit',targetUrl:auditUrl,assignmentLabel,displayFacts:{businessTitle:'Budget approval',event:{completedStepOrder:1,completedStepName:'Review',nextStepOrder:2,nextStepName:'Final approval'},current:{stepOrder:2,stepName:'Final approval'}}},

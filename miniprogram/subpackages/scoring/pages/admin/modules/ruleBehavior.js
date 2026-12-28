@@ -1,7 +1,10 @@
 const appToast = require('../../../../../utils/appToast');
+const workGroupScope = require('../../../../../utils/workGroupScope');
+const { groupLabels } = require('../../../../../utils/workGroupLabels');
 const showActionIssue = require('../../../../../utils/actionFeedback');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const ruleCommon = require('../../../../../locales/zh-CN/common');
+const ruleFeedback = require('../../../../../locales/zh-CN/objectiveScoring');
 const OBJECT_SCOPES=[{value:'all_objects',label:extension.allObjects},{value:'object_groups',label:extension.objectGroups},{value:'specific_objects',label:extension.specifiedObjects}];
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');
 const { format: localeFormat } = require('../../../../../locales/runtime');
@@ -16,7 +19,9 @@ const { navigateToTrustedRoute } = require('../../../../../utils/trustedNavigati
 const relations = require('../../../../../locales/zh-CN/identityNatureRelations');
 
 const scopeCopy = extension.participantScope;
+const pickerList = require('../../../../../utils/pickerList');
 const pickerCopy = require('../../../../../locales/zh-CN/personnelPicker');
+const { objectChoiceFilters, sameDepartmentChoices } = require('../../../../../utils/scoringObjectChoices');
 const dimensions = [
   ['natureIds', 'ruleNatureList', scopeCopy.nature, scopeCopy.sameNature],
   ['departmentIds', 'departmentList', scopeCopy.department, scopeCopy.sameDepartment],
@@ -24,6 +29,11 @@ const dimensions = [
   ['identityIds', 'identityList', scopeCopy.identity, scopeCopy.sameIdentity]
 ];
 const userScopes = [{value:'criteria',label:scopeCopy.conditions},{value:'assignments',label:scopeCopy.assignments}].concat(RULE_SCOPE_OPTIONS || []);
+
+function notifyRuleChange(page) {
+  if (typeof page.invalidateScoreResultsCache === 'function') page.invalidateScoreResultsCache();
+  if (page.data.embeddedWorkbench) page.triggerEvent('ruleschanged');
+}
 
 function scorerCriteria(form) {
   if (form.scorerCriteria) return form.scorerCriteria;
@@ -34,6 +44,12 @@ function scorerCriteria(form) {
     departmentIds:form.scorerDepartmentId ? [form.scorerDepartmentId] : null,
     workGroupIds:null, identityIds:form.scorerIdentityId ? [form.scorerIdentityId] : null
   };
+}
+
+// 旧版“全体成员”仍可能按工作性质限制。只调整选择框回显，编辑其他字段时保留原规则。
+function displayClauseScope(form) {
+  return form.clauseScope === 'all_people' && Array.isArray(form.clauseNatureIds) && form.clauseNatureIds.length
+    ? 'criteria' : form.clauseScope;
 }
 
 function targetCriteria(form) {
@@ -50,24 +66,26 @@ function targetCriteria(form) {
 
 function criterionName(key, item) {
   if (!item) return extension.visibilityGroups.unavailableOption;
-  return key === 'workGroupIds' ? item.name : item.displayName || item.name;
+  return key === 'workGroupIds' ? item.groupLabel || item.name : item.displayName || item.name;
 }
 
 function criterionOptions(data, criteria, key, ids) {
   const field = dimensions.find(entry => entry[0] === key);
   const selected = new Set(ids);
   const options = [];
-  const departments = new Map((data.departmentList || []).map(row => [row.id,row.name]));
-  for (const item of data[field[1]] || []) {
+  const departments = new Map(pickerList(data.departmentList).map(row => [row.id,row.name]));
+  for (const item of pickerList(data[field[1]])) {
     const checked = selected.delete(item.id);
-    const groupMismatch = key === 'workGroupIds' && Array.isArray(criteria.departmentIds)
-      && criteria.departmentIds.length > 0 && !criteria.departmentIds.includes(item.departmentId);
+    const groupMismatch = key === 'workGroupIds' && !workGroupScope.allowed(criteria.departmentIds, item);
     const identityMismatch = key === 'identityIds' && Array.isArray(criteria.natureIds)
       && criteria.natureIds.length > 0 && item.natureIds && !item.natureIds.some(id => criteria.natureIds.includes(id));
     const removeOnly = !!(groupMismatch || identityMismatch);
     if (!checked && removeOnly) continue;
     const option = {id:item.id,name:criterionName(key,item),removeOnly};
+    if (groupMismatch && item.departmentId) option.unavailableReason = scopeCopy.groupMismatch;
+    if (identityMismatch && item.natureIds.length) option.unavailableReason = relations.incompatible;
     if (key === 'workGroupIds') {
+      if (option.name !== item.name) option.originalName = item.name;
       option.departmentId = item.departmentId;
       option.departmentName = departments.get(item.departmentId) || item.departmentName || '';
     }
@@ -84,7 +102,7 @@ function criterionRows(data, criteria, target) {
     const selected = criteria[key];
     const mode = selected === null ? 0 : selected === 'same' && target ? 2 : 1;
     const ids = Array.isArray(selected) ? selected : [];
-    const single = ids.length === 1 && (data[list] || []).find(item => item.id === ids[0]);
+    const single = ids.length === 1 && pickerList(data[list]).find(item => item.id === ids[0]);
     const summary = mode !== 1 ? '' : ids.length === 1 ? criterionName(key,single) : pickerCopy.selectedCount(ids.length);
     const departmentName = key === 'workGroupIds' && single ? single.departmentName || '' : '';
     return {key,label,modes,mode,summary,departmentName};
@@ -94,10 +112,15 @@ function criterionRows(data, criteria, target) {
 function applyRuleCriterion(page, target, key, value, extra) {
   const form = page.data.ruleForm;
   const updated = {...(target ? targetCriteria(form) : scorerCriteria(form)),[key]:value};
+  if (key === 'departmentIds' && Array.isArray(updated.workGroupIds)) {
+    const invalid = workGroupScope.conflicts(value, updated.workGroupIds, pickerList(page.data.ruleWorkGroups));
+    updated.workGroupIds = workGroupScope.retain(updated.workGroupIds, invalid);
+  }
   const field = target ? 'ruleTargetRows' : 'ruleScorerRows';
   const patch = {...extra,[field]:criterionRows(page.data,updated,target)};
   page.setData(target ? {
     'ruleForm.clauseScope':'criteria','ruleForm.clauseScopeLabel':scopeCopy.conditions,
+    ruleScopeDisplay:'criteria',ruleScopeDisplayLabel:scopeCopy.conditions,
     'ruleForm.clauseTargetCriteria':updated,...patch
   } : {'ruleForm.scorerSelection':'criteria','ruleForm.scorerCriteria':updated,...patch});
 }
@@ -110,7 +133,7 @@ function scopeError(data, criteria, target) {
     if (criteria && (ids === null || target && ids === 'same')) continue;
     if (!Array.isArray(ids) || !ids.length) return scopeCopy.incomplete;
     for (const id of ids) {
-      const item = (data[list] || []).find(row => row.id === id);
+      const item = pickerList(data[list]).find(row => row.id === id);
       if (!item) return scopeCopy.unavailable;
       if (key === 'workGroupIds' && Array.isArray(criteria.departmentIds)
         && !criteria.departmentIds.includes(item.departmentId)) return scopeCopy.groupMismatch;
@@ -155,12 +178,14 @@ function filterPairs(row, data) {
   return [...pairs.values()];
 }
 
-function scopeLabel(data, item, target) {
+function scopeSummary(data, item, target) {
+  const groups = [];
   const type = target ? item.scopeType : item.scorerSelection;
   if (type === 'assignments') {
     const ids = target ? item.targetAssignmentIds : item.scorerAssignmentIds;
     const rows = (ids || []).map(id => (data.ruleAssignments || []).find(row => row.assignmentId === id));
-    return scopeCopy.summary([scopeCopy.assignmentCount(rows.length),scopeCopy.values(rows.slice(0,3).map(row => row && row.name || extension.unavailableAssignment))]);
+    const names = rows.slice(0,3).map(row => row && row.name || extension.unavailableAssignment);
+    return {text:scopeCopy.summary([scopeCopy.assignmentCount(rows.length),scopeCopy.values(names)]),groups};
   }
   const criteria = target ? item.targetCriteria || targetCriteria({
     clauseScope:item.scopeType, clauseNatureIds:item.natureIds, clauseTargetIdentityId:item.targetIdentityId
@@ -170,13 +195,30 @@ function scopeLabel(data, item, target) {
     const values = criteria && criteria[key];
     if (values === null) continue;
     if (values === 'same') { parts.push(same); continue; }
-    if (!Array.isArray(values) || !values.length) return scopeCopy.unavailable;
+    if (!Array.isArray(values) || !values.length) return {text:scopeCopy.unavailable,groups:[]};
+    if (key === 'workGroupIds') {
+      for (const id of values) {
+        const row = pickerList(data[list]).find(candidate => candidate.id === id);
+        groups.push({id,name:criterionName(key,row),departmentName:row && row.departmentName || ''});
+      }
+      continue;
+    }
     parts.push(scopeCopy.values(values.map(id => {
-      const row = (data[list] || []).find(candidate => candidate.id === id);
+      const row = pickerList(data[list]).find(candidate => candidate.id === id);
       return criterionName(key,row);
     })));
   }
-  return parts.length ? scopeCopy.summary(parts) : scopeCopy.all;
+  return {text:parts.length || groups.length ? scopeCopy.summary(parts) : scopeCopy.all,groups};
+}
+
+function ruleObjectFilters(rows, departments) {
+  return objectChoiceFilters(pickerList(rows), pickerCopy.department, extension, pickerList(departments)) || null;
+}
+
+function scopeConfirmation(summary) {
+  const names = summary.groups.map(group => group.departmentName
+    ? group.name + '（' + group.departmentName + '）' : group.name);
+  return scopeCopy.summary([summary.text,scopeCopy.values(names)].filter(Boolean));
 }
 
 function scorerFields(form) {
@@ -187,6 +229,30 @@ function scorerFields(form) {
   };
   return {scopeVersion:2,scorerSelection:selection,natureIds:form.natureIds,
     scorerDepartmentId:form.scorerDepartmentId,scorerIdentityId:form.scorerIdentityId};
+}
+
+function emptyTemplateDraft() {
+  return {
+    clauseTemplateId: '', clauseTemplateName: '', clauseTemplateMode: 'subjective',
+    clauseTemplateWeight: '1', clauseTemplateOrder: '', clauseTemplateConfigEditingIndex: -1,
+    clauseCalculationMethod: 'weighted_average', clauseTrimHighCount: 0, clauseTrimLowCount: 0
+  };
+}
+
+function revealInlineTemplateEditor(page) {
+  const { clauseTemplateInlineEditIndex: index, ruleForm } = page.data;
+  revealScoringEditor(page, '.template-config-inline-edit', null, (rect, inset) => {
+    // 表单关闭或列表重排后，旧坐标不再对应当前草稿。
+    if (page.data.clauseTemplateInlineEditIndex !== index || page.data.ruleForm !== ruleForm) return false;
+    const height = wx.getWindowInfo && (wx.getWindowInfo() || {}).windowHeight;
+    return !(rect.top >= inset && rect.bottom <= height);
+  });
+}
+
+function includesSavedRules(rows, ids) {
+  if (!ids || !ids.length) return true;
+  const present = new Set((rows || []).map(row => row.id));
+  return ids.every(id => present.has(id));
 }
 
 function canChangeRule(page, action) {
@@ -228,13 +294,21 @@ module.exports = Behavior({
         request:orgSession.beginRequest(this,'ruleCriterion')
       };
       const options = criterionOptions(this.data,criteria,key,ids);
-      const allowed = new Set(options.filter(item => !item.removeOnly).map(item => item.departmentId));
+      const departments = pickerList(this.data.departmentList);
+      const inherited = key === 'workGroupIds' && target && criteria.departmentIds === 'same'
+        && form.scorerSelection !== 'assignments'
+        && sameDepartmentChoices(options, departments, pickerList(scorerCriteria(form).departmentIds), pickerCopy.department, scopeCopy.same);
+      // 指定的部门即使没有职能组也保留筛选项，名称只从当前可见部门目录读取。
+      const departmentIds = pickerList(criteria.departmentIds);
+      const allowed = new Set(departmentIds.length ? departmentIds : options.filter(item => !item.removeOnly).map(item => item.departmentId));
       const filters = key === 'workGroupIds' ? [{
         key:'departmentId', label:pickerCopy.department,
-        options:(this.data.departmentList || []).filter(dept => allowed.has(dept.id)).map(({id,name}) => ({id,name}))
+        defaultId:departmentIds.length === 1 ? departmentIds[0] : '',
+        options:departments.filter(dept => allowed.has(dept.id)).map(({id,name}) => ({id,name}))
       }] : [];
       this.setData({
-        ruleCriterionTitle:row.label,ruleObjectOptions:options,ruleObjectFilters:filters,
+        ruleCriterionTitle:row.label,ruleObjectOptions:inherited ? inherited.options : options,
+        ruleObjectFilters:inherited ? inherited.filters : filters,
         ruleObjectValue:ids,ruleObjectPicker:true
       });
     },
@@ -243,11 +317,10 @@ module.exports = Behavior({
       const target = e.currentTarget.dataset.side === 'target';
       const selected = target ? this.data.ruleTargetPeople : this.data.ruleScorerPeople;
       const rows = this.data.ruleAssignments;
-      const existing = new Set(rows.map(item => item.assignmentId));
       this._rulePickerRequest = orgSession.beginRequest(this,'rulePeople');
       this._rulePickerActivity = this.data.currentActivityId;
       this.setData({ruleScorerPicker:true,rulePickingTarget:target,ruleScorerValue:selected,
-        ruleScorerOptions:rows.concat(selected.filter(item => !existing.has(item.assignmentId)))});
+        ruleScorerOptions:rows});
     },
     closeRuleScorerPicker(){
       this._rulePickerRequest = null;
@@ -267,14 +340,15 @@ module.exports = Behavior({
       const form = this.data.ruleForm;
       const groups = form.clauseScope === 'object_groups';
       const choices = groups
-        ? utils.objectGroupChoices((this.data.ruleObjects || []).map(row => row.groupName || ''), form.clauseGroupNames)
-        : {options: this.data.ruleObjects, value: (form.clauseObjectIds || []).slice()};
+        ? utils.objectGroupChoices(pickerList(this.data.ruleObjects).map(row => row.groupName || ''), form.clauseGroupNames)
+        : {options: pickerList(this.data.ruleObjects), value: pickerList(form.clauseObjectIds).slice()};
       this._ruleCriterion = {
         scope: form.clauseScope, activity: this.data.currentActivityId, rule: form.id, index: form.clauseEditingIndex,
         request: orgSession.beginRequest(this, 'ruleCriterion')
       };
       this.setData({ruleCriterionTitle: groups ? extension.chooseObjectGroups : '', ruleObjectPicker: true,
-        ruleObjectOptions: choices.options, ruleObjectValue: choices.value, ruleObjectFilters:null});
+        ruleObjectOptions: choices.options, ruleObjectValue: choices.value,
+        ruleObjectFilters:groups ? null : ruleObjectFilters(choices.options,this.data.departmentList)});
     },
     closeRuleObjectPicker() {
       const context = this._ruleCriterion;
@@ -297,14 +371,14 @@ module.exports = Behavior({
       if (context.scope) {
         if (context.scope !== form.clauseScope || this.data.currentActivityTargetKind !== 'object') return this.closeRuleObjectPicker();
         const groups = context.scope === 'object_groups';
-        const values = groups ? utils.objectGroupNames(this.data.ruleObjectOptions, ids) : ids;
+        const values = groups ? utils.objectGroupNames(pickerList(this.data.ruleObjectOptions), ids) : ids;
         if (!values) return showActionIssue('changed');
         this._ruleCriterion = null;
         this.setData({...closeOptions, [groups ? 'ruleForm.clauseGroupNames' : 'ruleForm.clauseObjectIds']: values});
         this.refreshRuleNatureChoices();
         return;
       }
-      const candidates = new Set(this.data.ruleObjectOptions.map(item => item.id));
+      const candidates = new Set(pickerList(this.data.ruleObjectOptions).map(item => item.id));
       if (ids.some(id => !candidates.has(id))) {
         this.closeRuleObjectPicker();
         appToast.showToast({title:scopeCopy.unavailable,icon:'none'});
@@ -320,20 +394,29 @@ module.exports = Behavior({
       const byId = new Map((this.data.ruleAssignments || []).map(row => [row.assignmentId,row]));
       const people = (ids) => (ids || []).map(id=>{
         const row=byId.get(id)||{assignmentId:id,name:extension.unavailableAssignment};
-        const position={assignmentNatureLabel:row.assignmentNatureLabel || row.assignmentNatureName || row.natureName || '',identityCategory:row.identityCategoryName || row.identityCategory || row.identity || '',department:row.departmentName || row.department || '',workGroup:row.workGroupName || row.workGroup || ''};
+        const position={assignmentLabel:row.assignmentLabel || '',assignmentNatureLabel:row.assignmentNatureLabel || row.assignmentNatureName || row.natureName || '',identityCategory:row.identityCategoryName || row.identityCategory || row.identity || '',department:row.departmentName || row.department || '',workGroup:row.workGroupName || row.workGroup || ''};
         const known=position.identityCategory || position.department || position.workGroup;
         return Object.assign({},row,{positions:known?[position]:[],positionNotice:known?'':extension.unavailableAssignmentHelp});
       });
-      const objectNames={};(this.data.ruleObjects || []).forEach(row=>{objectNames[row.id]=row.name;});
+      const objectNames = {}, objectDepartments = {};
+      for (const row of pickerList(this.data.ruleObjects)) {
+        objectNames[row.id] = row.name;
+        if (row.departmentName) objectDepartments[row.id] = row.departmentName;
+      }
+      const ruleScopeDisplay = displayClauseScope(form);
       this.setData({
         scopeOptions:this.data.currentActivityTargetKind==='object'?OBJECT_SCOPES:userScopes,
+        ruleScopeDisplay, ruleScopeDisplayLabel:getScopeLabel(ruleScopeDisplay),
         ruleScorerPeople:people(form.scorerAssignmentIds),ruleTargetPeople:people(form.clauseTargetAssignmentIds),
         ruleScorerCount:scopeCopy.assignmentCount((form.scorerAssignmentIds || []).length),
         ruleTargetCount:scopeCopy.assignmentCount((form.clauseTargetAssignmentIds || []).length),
         ruleScorerRows:criterionRows(this.data,scorerCriteria(form),false),
         ruleTargetRows:criterionRows(this.data,targetCriteria(form),true),
-        ruleTargetSummaries:(form.clauses || []).map(item => scopeLabel(this.data,item,true)),
-        ruleObjectNameMap:objectNames,ruleObjectNames:(this.data.ruleForm.clauseObjectIds || []).map(id=>({id,name:objectNames[id] || extension.targetUnavailable})),
+        ruleTargetSummaries:(form.clauses || []).map(item => scopeSummary(this.data,item,true)),
+        ruleObjectNameMap:objectNames,ruleObjectDepartmentMap:objectDepartments,
+        ruleObjectNames:pickerList(this.data.ruleForm.clauseObjectIds).map(id=>({
+          id,name:objectNames[id] || extension.targetUnavailable,departmentName:objectDepartments[id] || ''
+        })),
         ruleGroupSummary: utils.objectGroupSummary(form.clauseGroupNames),
         ruleNatureNameMap: natures.reduce((names, item) => { names[item.id] = item.name; return names; }, {}),
         ruleScorerNatureOptions: (natures || []).map(item => ({ ...item, selected: scorer.indexOf(item.id) >= 0 })),
@@ -386,7 +469,7 @@ module.exports = Behavior({
     setRuleListState(ruleList = [], selectedRuleIds = this.data.selectedRuleIds, filters = this.data.ruleFilters) {
       const normalizedList = ruleList === this.data.ruleList ? ruleList : (ruleList || []).map((item) => {
         const row = buildRuleListItem(item);
-        return {...row,filterPairs:filterPairs(row,this.data),scorerSummary:scopeLabel(this.data,row,false),
+        return {...row,filterPairs:filterPairs(row,this.data),scorerSummary:scopeSummary(this.data,row,false),
           objectRuleCountText:extension.objectScopeRuleCount.replace('{count}',row.ruleCount || 0)};
       });
       const ruleIdSet = new Set(normalizedList.map((item) => item.id).filter(Boolean));
@@ -395,6 +478,8 @@ module.exports = Behavior({
         .filter((id, index, list) => id && ruleIdSet.has(id) && list.indexOf(id) === index);
       const filterOptions = buildRuleFilterOptions(normalizedList);
       const nextFilters = normalizeRuleFilters(filters || emptyRuleFilters(), filterOptions);
+      const current = this.data.ruleFilters || emptyRuleFilters();
+      const changed = current.department !== nextFilters.department || current.identity !== nextFilters.identity;
       const selectedRuleIdMap = createSelectedRuleIdMap(safeSelectedRuleIds);
       const markedRuleList = markSelectedRules(normalizedList, safeSelectedRuleIds);
       const ruleListView = markSelectedRules(filterRuleList(normalizedList, nextFilters), safeSelectedRuleIds);
@@ -402,6 +487,8 @@ module.exports = Behavior({
         && ruleListView.every((item) => selectedRuleIdMap[String(item.id || '')]);
 
       this.setData({
+        // 手势滚动不会更新绑定值。筛选改变时交替发送两个顶端位置，勾选仍留在原行。
+        ...(changed ? { ruleCategoryScrollTop: this.data.ruleCategoryScrollTop ? 0 : 0.1 } : {}),
         ruleList: markedRuleList,
         ruleListView,
         selectedRuleIds: safeSelectedRuleIds,
@@ -417,9 +504,9 @@ module.exports = Behavior({
       const activityId = this.data.currentActivityId;
       this.setData({ rulesLoadedFor: '' });
       const silent = !!options.silent;
-      if (!silent) {
-        this.setLoading('rules', true);
-      }
+      // 后发的后台读取也要负责关闭被它替代的前台加载层。
+      if (!silent || this._visibleRuleLoad) this._visibleRuleLoad = request;
+      if (!silent) this.setLoading('rules', true);
       try {
         if (!this.data.currentActivityId) {
           this.setRuleListState([], [], emptyRuleFilters());
@@ -433,17 +520,26 @@ module.exports = Behavior({
         if (!result || (result.status && result.status !== 'success') || !Array.isArray(result.rules)) {
           throw createResultError(result, localeCopy.copy_58d149dfbb);
         }
+        if (!includesSavedRules(result.rules, options.expectedIds)) return false;
         const candidates = result.configurationCandidates || {};
-        const departments = candidates.departments || [];
+        const departments = pickerList(candidates.departments);
         const departmentMap = new Map(departments.map(item => [item.id,item.name]));
-        const groups = (candidates.workGroups || []).map(row => ({...row,departmentName:departmentMap.get(row.departmentId) || row.departmentName || ''}));
+        const groups = pickerList(candidates.workGroups).map(row => ({...row,departmentName:departmentMap.get(row.departmentId) || row.departmentName || ''}));
+        const titles = groupLabels(groups, pickerCopy.groupWithDepartment);
+        groups.forEach((row,index) => { if (titles[index] !== row.name) row.groupLabel = titles[index]; });
+        const groupMap = new Map(groups.map(row => [row.id,row]));
+        const objects = pickerList(candidates.objects).map(row => {
+          const source = row.sourceType === 'hr.workGroups' && groupMap.get(row.sourceId);
+          return source && source.departmentName
+            ? { ...row, departmentId:source.departmentId, departmentName:source.departmentName } : row;
+        });
         const activityRatioPolicy = result.activityUnknownRatioPolicy;
         this.setData({
           rulesLoadedFor: activityId, ruleWorkGroups:groups,
           departmentList:departments, identityList:candidates.identities || [],
           ruleTemplateList:candidates.templates || [],
           ruleNatureList: (result.configurationCandidates || {}).assignmentNatures || [],
-          ruleObjects: (result.configurationCandidates || {}).objects || [],
+          ruleObjects:objects,
           ruleAssignments: (result.configurationCandidates || {}).assignments || [],
           ruleActivityUnknownRatioMaxPercent: activityRatioPolicy
             ? String(activityRatioPolicy.maxPercent)
@@ -462,19 +558,23 @@ module.exports = Behavior({
         }
         return false;
       } finally {
-        if (!silent && orgSession.isRequestCurrent(this, request)) {
+        if (this._visibleRuleLoad === request) {
+          this._visibleRuleLoad = null;
           this.setLoading('rules', false);
         }
       }
     },
 
     // 只重试读取。失败期间保留旧列表，不以旧行数判断本次是否加载成功。
-    async reloadRuleListWithRetry(current) {
+    async reloadRuleListWithRetry(current, expectedIds) {
       for (const delay of [0, 200, 500]) {
         if (delay) await this.wait(delay);
         if (!current()) return null;
-        const loaded = await this.loadRuleList({ silent: true });
-        if (loaded !== false) return loaded;
+        const loaded = await this.loadRuleList({ silent: true, expectedIds });
+        if (!current()) return null;
+        if (loaded === true) return true;
+        if (loaded == null && this.data.rulesLoadedFor === this.data.currentActivityId
+          && includesSavedRules(this.data.ruleList, expectedIds)) return true;
       }
       return false;
     },
@@ -513,8 +613,10 @@ module.exports = Behavior({
       this.setRuleListState(nextList, selectedRuleIds, this.data.ruleFilters);
     },
 
-    async reloadRuleListAfterSave(savedRule) {
-      if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
+    async reloadRuleListAfterSave(savedRule, current = () => true) {
+      if (!current()) return null;
+      // 首次重读前仍有等待时间，先作废提交前的读取，避免旧列表盖住刚保存的行。
+      orgSession.beginRequest(this, 'ruleList');
       this.upsertRuleListItem(savedRule);
       const expectedId = String((savedRule && savedRule.id) || '').trim();
       const expectedDepartment = String((savedRule && savedRule.scorerDepartment) || '').trim();
@@ -522,7 +624,11 @@ module.exports = Behavior({
       const retryDelays = [120, 300, 600];
       for (let i = 0; i < retryDelays.length; i += 1) {
         await this.wait(retryDelays[i]);
-        await this.loadRuleList({ silent: true });
+        if (!current()) return null;
+        const loaded = await this.loadRuleList({ silent: true });
+        if (!current()) return null;
+        // 新行可能来自本地预先写入。只有本次读取成功才能认定已经刷新。
+        if (loaded !== true) continue;
         const matched = (this.data.ruleList || []).find((item) => (
           (expectedId && String(item.id || '') === expectedId)
           || (!expectedId && expectedDepartment && expectedIdentity &&
@@ -530,11 +636,11 @@ module.exports = Behavior({
             && String(item.scorerIdentity || '') === expectedIdentity
           )
         ));
-        if (matched && (matched.clauses || []).length) {
-          return;
-        }
+        if (matched && (matched.clauses || []).length) return true;
       }
+      if (!current()) return null;
       this.upsertRuleListItem(savedRule);
+      return false;
     },
 
     onRuleFieldInput(e) {
@@ -588,7 +694,7 @@ module.exports = Behavior({
     onClauseScopeChange(e) {
       const option = this.data.scopeOptions[Number(e.detail.value)];
       const form = this.data.ruleForm;
-      if (!option || form.clauseScope === option.value) return;
+      if (!option || displayClauseScope(form) === option.value) return;
       this.setData({
         'ruleForm.clauseScope':option.value,
         'ruleForm.clauseScopeLabel':option.label,
@@ -647,55 +753,42 @@ module.exports = Behavior({
       });
     },
 
-    openNewRuleClauseEditor() {
+    resetRuleClauseDraft(clauses, visible) {
+      const object = this.data.currentActivityTargetKind === 'object';
       this.setData({
+        clauseTemplateInlineEditIndex: -1,
         ruleForm: {
-          ...this.data.ruleForm,
-          clauseNatureIds: null,
-          clauseTargetCriteria:emptyRuleForm(true).clauseTargetCriteria,clauseTargetAssignmentIds:[],
-          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':'criteria',clauseObjectIds:[],clauseGroupNames:[],
-          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:scopeCopy.conditions,
-          clauseTargetIdentityId: '',
-          clauseTargetIdentity: '',
-          clauseRequireAllComplete: false,
-          clauseUnknownRatioMaxPercent: '',
-          clauseUnknownRatioSubsetPolicies: [],
-          clauseTemplateId: '',
-          clauseTemplateMode: 'subjective',
-          clauseTemplateName: '',
-          clauseTemplateWeight: '1',
-          clauseTemplateOrder: '',
-          clauseTemplateConfigEditingIndex: -1,
-          clauseEditingIndex: -1,
-          clauseTemplateConfigs: [],
-          isRuleClauseEditorVisible: true,
-          isTemplateConfigEditorVisible: false
+          ...this.data.ruleForm, ...emptyTemplateDraft(), clauses,
+          clauseNatureIds: null, clauseTargetCriteria: emptyRuleForm(true).clauseTargetCriteria,
+          clauseTargetAssignmentIds: [], clauseObjectIds: [], clauseGroupNames: [],
+          clauseScope: object ? 'all_objects' : 'criteria',
+          clauseScopeLabel: object ? extension.allObjects : scopeCopy.conditions,
+          clauseTargetIdentityId: '', clauseTargetIdentity: '', clauseRequireAllComplete: false,
+          clauseUnknownRatioMaxPercent: '', clauseUnknownRatioSubsetPolicies: [],
+          clauseEditingIndex: -1, clauseTemplateConfigs: [],
+          isRuleClauseEditorVisible: visible, isTemplateConfigEditorVisible: false
         }
       });
       this.refreshRuleNatureChoices();
+    },
+
+    openNewRuleClauseEditor() {
+      this.resetRuleClauseDraft(this.data.ruleForm.clauses, true);
       revealScoringEditor(this, '#scoring-rule-clause-editor');
     },
 
     openTemplateConfigEditor() {
       this.setData({
         clauseTemplateInlineEditIndex: this.data.ruleForm.clauseTemplateConfigs.length,
-        ruleForm: {
-          ...this.data.ruleForm,
-          clauseTemplateId: '',
-          clauseTemplateMode: 'subjective',
-          clauseTemplateName: '',
-          clauseTemplateWeight: '1',
-          clauseTemplateOrder: '',
-          clauseCalculationMethod: 'weighted_average',
-          clauseTrimHighCount: 0,
-          clauseTrimLowCount: 0,
-          clauseTemplateConfigEditingIndex: -1
-        }
+        ruleForm: { ...this.data.ruleForm, ...emptyTemplateDraft() }
       });
+      revealInlineTemplateEditor(this);
     },
 
     startCreateRuleCategory() {
+      this._ruleEditorVersion = (this._ruleEditorVersion || 0) + 1;
       this.setData({
+        clauseTemplateInlineEditIndex: -1,
         ruleForm: emptyRuleForm(true),
         draggingClauseTemplateIndex: -1
       });
@@ -810,6 +903,9 @@ module.exports = Behavior({
     },
 
     async applyClausesToSelectedRules() {
+      const busy = this.data.loadingMap || {};
+      if (busy.saveRule || busy.batchSaveRules || busy.generateRules) return;
+      if (this._savingCategory && orgSession.isRequestCurrent(this, this._savingCategory)) return;
       if (!canChangeRule(this, 'update')) return showActionIssue('forbidden');
       const selectedRules = (this.data.ruleList || []).filter((item) => (this.data.selectedRuleIds || []).includes(item.id));
       const clauseResult = buildRuleClausesForBatchApply(this.data.ruleForm);
@@ -841,44 +937,49 @@ module.exports = Behavior({
         });
         return;
       }
+      const request = orgSession.beginRequest(this, 'batchSaveRules');
+      this._savingBatch = request;
+      const activityId = currentActivity.id;
+      const current = () => this.data.currentActivityId === activityId && orgSession.isRequestCurrent(this, request);
+      let committed = false;
       this.setLoading('batchSaveRules', true);
       appToast.showLoading({ title: localeCopy.copy_20c9187fe4, mask: true });
       try {
+        const hasSubjective = utils.hasSubjectiveRuleClause(clauses);
         const rules = selectedRules.map((rule) => ({
             id: rule.id,
             ...scorerFields(rule),
-            activityId: this.data.currentActivityId,
+            activityId,
             activityName: currentActivity.name || '',
-            scorerUnknownRatioPolicy:rule.scorerUnknownRatioPolicy || null,
+            scorerUnknownRatioPolicy: hasSubjective ? rule.scorerUnknownRatioPolicy || null : null,
             allowSelfAssessment: rule.allowSelfAssessment !== false,
             clauses,
             mode: 'replace'
           }));
         const result = await this.callRuleSaveWithRescore('batchSaveRateRules', { rules });
-        if (!result) {
-          appToast.hideLoading();
-          return;
+        if (!current() || result === null) return;
+        if (!result || !result.status) return showActionIssue('unknown');
+        if (result.status !== 'success') {
+          return appToast.showToast({ title: result.message || localeCopy.copy_78ad9dc82c, icon: 'none' });
         }
-        if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
-          this.invalidateScoreResultsCache();
-        }
-        await this.loadRuleList({ silent: true });
-        appToast.hideLoading();
-        appToast.showToast({
-          title: result.status === 'success'
-            ? localeCopy.copy_3bf6e80d99
-            : (result.message || localeCopy.copy_78ad9dc82c),
-          icon: result.status === 'success' ? 'success' : 'none'
-        });
+        const ids = new Set(rules.map(rule => rule.id));
+        if (result.count !== rules.length || !Array.isArray(result.ids) || result.ids.length !== rules.length
+            || !result.ids.every(id => ids.delete(id))) return showActionIssue('unknown');
+        committed = true;
+        const loaded = await this.reloadRuleListWithRetry(current, result.ids);
+        if (!current()) return;
+        if (loaded !== true) return appToast.showModal({ content: ruleFeedback.saveRefreshFailed, showCancel: false });
+        appToast.showToast({ title: localeCopy.copy_3bf6e80d99, icon: 'success' });
       } catch (error) {
-        await this.loadRuleList({ silent: true });
-        appToast.hideLoading();
-        appToast.showToast({
-          title: localeCopy.copy_78ad9dc82c,
-          icon: 'none'
-        });
+        if (!current() || (error && error.silent)) return;
+        if (committed) return appToast.showModal({ content: ruleFeedback.saveRefreshFailed, showCancel: false });
+        showActionIssue('unknown');
       } finally {
-        this.setLoading('batchSaveRules', false);
+        if (this._savingBatch === request) {
+          this._savingBatch = null;
+          appToast.hideLoading();
+          this.setLoading('batchSaveRules', false);
+        }
       }
     },
 
@@ -962,6 +1063,7 @@ module.exports = Behavior({
       this.setData({
         ruleForm: {
           ...this.data.ruleForm,
+          ...utils.templatePolicyPatch(this.data.ruleForm, normalizedNextConfigs),
           clauseTemplateConfigs: normalizedNextConfigs,
           clauseTemplateId: '',
           clauseTemplateMode: 'subjective',
@@ -996,56 +1098,49 @@ module.exports = Behavior({
           clauseTemplateConfigEditingIndex: index
         }
       });
+      revealInlineTemplateEditor(this);
+    },
+
+    // 先用原行引用跟踪正在编辑的模板，再重建序号。草稿本身可能已经换选了另一份模板。
+    buildClauseTemplateListPatch(next) {
+      const form = this.data.ruleForm;
+      const configs = form.clauseTemplateConfigs;
+      const editing = configs[form.clauseTemplateConfigEditingIndex];
+      const index = editing ? next.indexOf(editing) : -1;
+      const adding = !editing && this.data.clauseTemplateInlineEditIndex === configs.length;
+      return {
+        clauseTemplateInlineEditIndex: adding ? next.length : index,
+        ruleForm: {
+          ...form,
+          ...(editing && index < 0 ? emptyTemplateDraft() : {}),
+          clauseTemplateConfigs: refreshTemplateConfigSortOrder(next),
+          clauseTemplateConfigEditingIndex: index,
+          clauseTemplateOrder: index < 0 ? '' : String(index + 1)
+        }
+      };
     },
 
     removeClauseTemplateConfig(e) {
       const index = Number(e.currentTarget.dataset.index);
-      const removedTemplateId = String(
-        (this.data.ruleForm.clauseTemplateConfigs[index] || {}).templateId || ''
-      );
-      const nextConfigs = this.data.ruleForm.clauseTemplateConfigs.filter((_, configIndex) => configIndex !== index);
-      const nextEditingIndex = this.data.ruleForm.clauseTemplateConfigEditingIndex === index
-        ? -1
-        : (this.data.ruleForm.clauseTemplateConfigEditingIndex > index
-          ? this.data.ruleForm.clauseTemplateConfigEditingIndex - 1
-          : this.data.ruleForm.clauseTemplateConfigEditingIndex);
-
-      this.setData({
-        ruleForm: {
-          ...this.data.ruleForm,
-          clauseTemplateConfigs: refreshTemplateConfigSortOrder(nextConfigs),
-          clauseUnknownRatioSubsetPolicies: (this.data.ruleForm.clauseUnknownRatioSubsetPolicies || [])
-            .map(policy => ({
-              ...policy,
-              templateIds: (policy.templateIds || []).filter(id => id !== removedTemplateId)
-            }))
-            .filter(policy => policy.templateIds.length),
-          clauseTemplateConfigEditingIndex: nextEditingIndex,
-        }
-      });
+      const configs = this.data.ruleForm.clauseTemplateConfigs;
+      if (!configs[index]) return;
+      const patch = this.buildClauseTemplateListPatch(configs.filter((_, i) => i !== index));
+      Object.assign(patch.ruleForm, utils.templatePolicyPatch(this.data.ruleForm, patch.ruleForm.clauseTemplateConfigs));
+      this.setData(patch);
     },
 
     moveClauseTemplateConfigUp(e) {
       const index = Number(e.currentTarget.dataset.index);
-      if (Number.isNaN(index) || index <= 0) return;
-      const configs = refreshTemplateConfigSortOrder(
-        moveItem(this.data.ruleForm.clauseTemplateConfigs, index, index - 1)
-      );
-      this.setData({
-        ruleForm: { ...this.data.ruleForm, clauseTemplateConfigs: configs }
-      });
+      const configs = this.data.ruleForm.clauseTemplateConfigs;
+      if (!configs[index] || index <= 0) return;
+      this.setData(this.buildClauseTemplateListPatch(moveItem(configs, index, index - 1)));
     },
 
     moveClauseTemplateConfigDown(e) {
       const index = Number(e.currentTarget.dataset.index);
       const configs = this.data.ruleForm.clauseTemplateConfigs;
-      if (Number.isNaN(index) || index >= configs.length - 1) return;
-      const nextConfigs = refreshTemplateConfigSortOrder(
-        moveItem(configs, index, index + 1)
-      );
-      this.setData({
-        ruleForm: { ...this.data.ruleForm, clauseTemplateConfigs: nextConfigs }
-      });
+      if (!configs[index] || index >= configs.length - 1) return;
+      this.setData(this.buildClauseTemplateListPatch(moveItem(configs, index, index + 1)));
     },
 
     saveClauseTemplateConfigInline() {
@@ -1104,6 +1199,7 @@ module.exports = Behavior({
         clauseTemplateInlineEditIndex: -1,
         ruleForm: {
           ...this.data.ruleForm,
+          ...utils.templatePolicyPatch(this.data.ruleForm, normalizedNextConfigs),
           clauseTemplateConfigs: normalizedNextConfigs,
           clauseTemplateId: '',
           clauseTemplateMode: 'subjective',
@@ -1118,18 +1214,7 @@ module.exports = Behavior({
     cancelClauseTemplateConfigInline() {
       this.setData({
         clauseTemplateInlineEditIndex: -1,
-        ruleForm: {
-          ...this.data.ruleForm,
-          clauseTemplateId: '',
-          clauseTemplateMode: 'subjective',
-          clauseTemplateName: '',
-          clauseTemplateWeight: '1',
-          clauseTemplateOrder: '',
-          clauseCalculationMethod: 'weighted_average',
-          clauseTrimHighCount: 0,
-          clauseTrimLowCount: 0,
-          clauseTemplateConfigEditingIndex: -1
-        }
+        ruleForm: { ...this.data.ruleForm, ...emptyTemplateDraft() }
       });
     },
 
@@ -1184,60 +1269,17 @@ module.exports = Behavior({
         nextClauses.push(nextClause);
       }
 
-      this.setData({
-        clauseTemplateInlineEditIndex: -1,
-        ruleForm: {
-          ...this.data.ruleForm,
-          clauses: nextClauses,
-          clauseNatureIds: null,
-          clauseTargetCriteria:emptyRuleForm(true).clauseTargetCriteria,clauseTargetAssignmentIds:[],
-          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':'criteria',clauseObjectIds:[],clauseGroupNames:[],
-          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:scopeCopy.conditions,
-          clauseTargetIdentityId: '',
-          clauseTargetIdentity: '',
-          clauseRequireAllComplete: false,
-          clauseUnknownRatioMaxPercent: '',
-          clauseUnknownRatioSubsetPolicies: [],
-          clauseTemplateId: '',
-          clauseTemplateMode: 'subjective',
-          clauseTemplateName: '',
-          clauseTemplateWeight: '1',
-          clauseTemplateOrder: '',
-          clauseTemplateConfigEditingIndex: -1,
-          clauseEditingIndex: -1,
-          clauseTemplateConfigs: [],
-          isRuleClauseEditorVisible: false,
-          isTemplateConfigEditorVisible: false
-        }
-      });
-      this.refreshRuleNatureChoices();
+      this.resetRuleClauseDraft(nextClauses, false);
     },
 
     removeRuleClause(e) {
       const index = Number(e.currentTarget.dataset.index);
-      const nextClauses = this.data.ruleForm.clauses.filter((_, clauseIndex) => clauseIndex !== index);
-      const nextEditingIndex = this.data.ruleForm.clauseEditingIndex === index
-        ? -1
-        : (this.data.ruleForm.clauseEditingIndex > index
-          ? this.data.ruleForm.clauseEditingIndex - 1
-          : this.data.ruleForm.clauseEditingIndex);
-
-      this.setData({
-        ruleForm: {
-          ...this.data.ruleForm,
-          clauses: nextClauses,
-          clauseTemplateConfigs: this.data.ruleForm.clauseEditingIndex === index ? [] : this.data.ruleForm.clauseTemplateConfigs,
-          clauseTemplateMode: this.data.ruleForm.clauseEditingIndex === index ? 'subjective' : this.data.ruleForm.clauseTemplateMode,
-          clauseTemplateId: this.data.ruleForm.clauseEditingIndex === index ? '' : this.data.ruleForm.clauseTemplateId,
-          clauseTemplateName: this.data.ruleForm.clauseEditingIndex === index ? '' : this.data.ruleForm.clauseTemplateName,
-          clauseTemplateWeight: this.data.ruleForm.clauseEditingIndex === index ? '1' : this.data.ruleForm.clauseTemplateWeight,
-          clauseTemplateOrder: this.data.ruleForm.clauseEditingIndex === index ? '' : this.data.ruleForm.clauseTemplateOrder,
-          clauseTemplateConfigEditingIndex: this.data.ruleForm.clauseEditingIndex === index ? -1 : this.data.ruleForm.clauseTemplateConfigEditingIndex,
-          clauseEditingIndex: nextEditingIndex,
-          isRuleClauseEditorVisible: nextEditingIndex >= 0,
-          isTemplateConfigEditorVisible: this.data.ruleForm.clauseEditingIndex === index ? false : this.data.ruleForm.isTemplateConfigEditorVisible
-        }
-      });
+      const form = this.data.ruleForm;
+      if (!form.clauses[index]) return;
+      const clauses = form.clauses.filter((_, i) => i !== index);
+      if (form.clauseEditingIndex === index) return this.resetRuleClauseDraft(clauses, false);
+      const nextIndex = form.clauseEditingIndex > index ? form.clauseEditingIndex - 1 : form.clauseEditingIndex;
+      this.setData({ ruleForm: { ...form, clauses, clauseEditingIndex: nextIndex } });
       this.refreshRuleNatureChoices();
     },
 
@@ -1252,6 +1294,7 @@ module.exports = Behavior({
       const clauseAllPolicy = clauseRatioPolicies.find(policy => policy.scopeType === 'clause_all');
 
       this.setData({
+        clauseTemplateInlineEditIndex: -1,
         ruleForm: {
           ...this.data.ruleForm,
           clauseTargetCriteria:targetClause.targetCriteria || emptyRuleForm(true).clauseTargetCriteria,
@@ -1286,35 +1329,12 @@ module.exports = Behavior({
     },
 
     cancelRuleClauseEdit() {
-      this.setData({
-        clauseTemplateInlineEditIndex: -1,
-        ruleForm: {
-          ...this.data.ruleForm,
-          clauseNatureIds: null,
-          clauseTargetCriteria:emptyRuleForm(true).clauseTargetCriteria,clauseTargetAssignmentIds:[],
-          clauseScope: this.data.currentActivityTargetKind==='object'?'all_objects':'criteria',clauseObjectIds:[],clauseGroupNames:[],
-          clauseScopeLabel: this.data.currentActivityTargetKind==='object'?extension.allObjects:scopeCopy.conditions,
-          clauseTargetIdentityId: '',
-          clauseTargetIdentity: '',
-          clauseRequireAllComplete: false,
-          clauseUnknownRatioMaxPercent: '',
-          clauseUnknownRatioSubsetPolicies: [],
-          clauseTemplateId: '',
-          clauseTemplateMode: 'subjective',
-          clauseTemplateName: '',
-          clauseTemplateWeight: '1',
-          clauseTemplateOrder: '',
-          clauseTemplateConfigEditingIndex: -1,
-          clauseTemplateConfigs: [],
-          clauseEditingIndex: -1,
-          isRuleClauseEditorVisible: false,
-          isTemplateConfigEditorVisible: false
-        }
-      });
+      this.resetRuleClauseDraft(this.data.ruleForm.clauses, false);
     },
 
     editRule(e) {
       if (!canChangeRule(this, 'update')) return showActionIssue('forbidden');
+      this._ruleEditorVersion = (this._ruleEditorVersion || 0) + 1;
       const { id, index } = e.currentTarget.dataset;
       const targetId = String(id || '').trim();
       const target = targetId
@@ -1325,6 +1345,7 @@ module.exports = Behavior({
       }
 
       this.setData({
+        clauseTemplateInlineEditIndex: -1,
         ruleForm: {
           id: target.id,scorerSelection:target.scorerSelection || 'conditions',scorerAssignmentIds:(target.scorerAssignmentIds || []).slice(),
           scorerCriteria:scorerCriteria(target),
@@ -1368,14 +1389,16 @@ module.exports = Behavior({
 
     async callRuleSaveWithRescore(name, request) {
       const session = orgSession.beginRequest(this, 'ruleSave');
+      const activityId = this.data.currentActivityId;
+      const current = () => this.data.currentActivityId === activityId && orgSession.isRequestCurrent(this, session);
+      const action = name === 'batchSaveRateRules' || request.id ? 'update' : 'create';
       let payload = request;
       while (true) {
         const result = await this.callCloud(name, payload);
-        if (!orgSession.isRequestCurrent(this, session)) return null;
+        if (!current()) return null;
+        if (!result) return undefined;
         if (result.status !== 'rescore_required') {
-          if (result.status === 'success' && typeof this.invalidateScoreResultsCache === 'function') {
-            this.invalidateScoreResultsCache();
-          }
+          if (result.status === 'success') notifyRuleChange(this);
           return result;
         }
         appToast.hideLoading();
@@ -1390,7 +1413,11 @@ module.exports = Behavior({
             fail: () => resolve(false)
           });
         });
-        if (!confirmed || !orgSession.isRequestCurrent(this, session)) return null;
+        if (!confirmed || !current()) return null;
+        if (!canChangeRule(this, action)) {
+          showActionIssue('forbidden');
+          return null;
+        }
         payload = {
           ...request,
           confirmRescore: true,
@@ -1401,82 +1428,103 @@ module.exports = Behavior({
 
     async saveRuleCategory() {
       if (!canChangeRule(this, this.data.ruleForm.id ? 'update' : 'create')) return showActionIssue('forbidden');
-      const { id, scorerDepartmentId, scorerIdentityId } = this.data.ruleForm;
-      const clauseResult = buildRuleClausesForSave(this.data.ruleForm);
-      const clauses = clauseResult.clauses || [];
-      if (!await this.validateRuleNatures(clauses)) return;
-      const currentActivity = (this.data.activityList || []).find((item) => item.id === this.data.currentActivityId);
-      if (!this.data.currentActivityId || !currentActivity) {
-        appToast.showToast({
-          title: localeCopy.copy_4e36c10a9e,
-          icon: 'none'
-        });
-        return;
-      }
+      const busy = this.data.loadingMap || {};
+      if (busy.saveRule || busy.batchSaveRules || busy.generateRules || this.data.ruleScorerPicker || this.data.ruleObjectPicker) return;
+      if (this._savingCategory && orgSession.isRequestCurrent(this, this._savingCategory)) return;
 
-      if ((!this.data.ruleForm.scorerSelection || this.data.ruleForm.scorerSelection === 'conditions') && (!scorerDepartmentId || !scorerIdentityId)) {
-        appToast.showToast({
-          title: localeCopy.copy_f6ace868f2,
-          icon: 'none'
-        });
-        return;
-      }
-
-      if (!clauseResult.ok) {
-        appToast.showToast({
-          title: clauseResult.message || localeCopy.copy_b9e48da987,
-          icon: 'none'
-        });
-        return;
-      }
-      const scorerRatioResult = buildScorerUnknownRatioPolicy(this.data.ruleForm.scorerUnknownRatioMaxPercent);
-      if (!scorerRatioResult.ok) {
-        appToast.showToast({ title: scorerRatioResult.message, icon: 'none' });
-        return;
-      }
-
-      this.setLoading('saveRule', true);
+      // 在异步校验之前占用本次保存，避免双击产生两次新建。
+      const request = orgSession.beginRequest(this, 'saveRuleCategory');
+      this._savingCategory = request;
+      const activityId = this.data.currentActivityId;
+      const draft = JSON.stringify(this.data.ruleForm);
+      const editor = this._ruleEditorVersion;
+      const current = () => this.data.currentActivityId === activityId && orgSession.isRequestCurrent(this, request);
+      const sameDraft = () => this._ruleEditorVersion === editor && JSON.stringify(this.data.ruleForm) === draft;
+      let sending = false;
+      let committed = false;
       try {
-        const result = await this.callRuleSaveWithRescore('saveRateRule', {
-          id,
-          ...scorerFields(this.data.ruleForm),
-          activityId: this.data.currentActivityId,
-          activityName: currentActivity.name || '',
-          allowSelfAssessment: this.data.ruleForm.allowSelfAssessment,
-          scorerUnknownRatioPolicy: scorerRatioResult.policy,
-          clauses
-        });
-        if (!result) return;
-        if (result.status !== 'success') {
+        const { id, scorerDepartmentId, scorerIdentityId } = this.data.ruleForm;
+        const clauseResult = buildRuleClausesForSave(this.data.ruleForm);
+        const clauses = clauseResult.clauses || [];
+        if (!await this.validateRuleNatures(clauses) || !current()) return;
+        if (!sameDraft()) return showActionIssue('changed');
+        const currentActivity = (this.data.activityList || []).find((item) => item.id === this.data.currentActivityId);
+        if (!this.data.currentActivityId || !currentActivity) {
           appToast.showToast({
-            title: result.message || localeCopy.copy_215e3c57da,
+            title: localeCopy.copy_4e36c10a9e,
             icon: 'none'
           });
           return;
         }
 
-        await this.reloadRuleListAfterSave(result.rule || {
-          id: result.id || id,
-          activityId: this.data.currentActivityId,
-          activityName: currentActivity.name || '',
+        if ((!this.data.ruleForm.scorerSelection || this.data.ruleForm.scorerSelection === 'conditions') && (!scorerDepartmentId || !scorerIdentityId)) {
+          appToast.showToast({
+            title: localeCopy.copy_f6ace868f2,
+            icon: 'none'
+          });
+          return;
+        }
+
+        if (!clauseResult.ok) {
+          appToast.showToast({
+            title: clauseResult.message || localeCopy.copy_b9e48da987,
+            icon: 'none'
+          });
+          return;
+        }
+        const scorerRatioResult = buildScorerUnknownRatioPolicy(
+          this.data.ruleForm.scorerUnknownRatioMaxPercent, clauses);
+        if (!scorerRatioResult.ok) {
+          appToast.showToast({ title: scorerRatioResult.message, icon: 'none' });
+          return;
+        }
+        if (!canChangeRule(this, id ? 'update' : 'create')) return showActionIssue('forbidden');
+        const payload = {
+          id,
           ...scorerFields(this.data.ruleForm),
-          allowSelfAssessment:this.data.ruleForm.allowSelfAssessment,
-          scorerUnknownRatioPolicy:scorerRatioResult.policy,
+          activityId,
+          activityName: currentActivity.name || '',
+          allowSelfAssessment: this.data.ruleForm.allowSelfAssessment,
+          scorerUnknownRatioPolicy: scorerRatioResult.policy,
           clauses
-        });
-        this.setData({ ruleForm: emptyRuleForm(true) });
-        this.refreshRuleNatureChoices();
-        appToast.showToast({
-          title: localeCopy.copy_d2758f01a6,
-          icon: 'success'
-        });
+        };
+        this.setLoading('saveRule', true);
+        sending = true;
+        const result = await this.callRuleSaveWithRescore('saveRateRule', payload);
+        if (!current() || result === null) return;
+        if (!result || !result.status) return showActionIssue('unknown');
+        if (result.status !== 'success') {
+          return appToast.showToast({ title: result.message || localeCopy.copy_215e3c57da, icon: 'none' });
+        }
+        committed = true;
+        const saved = result.rule || { ...payload, id: result.id || id };
+        let refreshed;
+        try {
+          refreshed = await this.reloadRuleListAfterSave(saved, current);
+        } catch (error) {
+          refreshed = false;
+        }
+        if (!current()) return;
+        // 只清空这次已提交的草稿，新建、切换和继续编辑的内容都要保留。
+        if (sameDraft() && !this.data.ruleObjectPicker && !this.data.ruleScorerPicker) {
+          this.setData({ clauseTemplateInlineEditIndex: -1, ruleForm: emptyRuleForm(true) });
+          this.refreshRuleNatureChoices();
+        } else if (!id && saved.id && editor === this._ruleEditorVersion && !this.data.ruleForm.id) {
+          // 同一份新建草稿已得到编号，后续修改必须更新该条。另开的草稿保持独立。
+          this.setData({ 'ruleForm.id': saved.id });
+        }
+        if (refreshed === false) return appToast.showModal({ content: ruleFeedback.saveRefreshFailed, showCancel: false });
+        appToast.showToast({ title: localeCopy.copy_d2758f01a6, icon: 'success' });
       } catch (error) {
-        appToast.showToast({
-          title: localeCopy.copy_215e3c57da,
-          icon: 'none'
-        });
+        if (!current() || (error && error.silent)) return;
+        if (committed) return appToast.showModal({ content: ruleFeedback.saveRefreshFailed, showCancel: false });
+        showActionIssue(sending ? 'unknown' : 'changed');
       } finally {
-        this.setLoading('saveRule', false);
+        if (this._savingCategory === request) {
+          this._savingCategory = null;
+          // 页面临时隐藏会使原请求失效，仍需释放它自己的按钮，不能解锁后一次保存。
+          if (sending) this.setLoading('saveRule', false);
+        }
       }
     },
 
@@ -1524,7 +1572,8 @@ module.exports = Behavior({
 
     async generateRuleCategoriesFinal() {
       if (!canChangeRule(this, 'create')) return showActionIssue('forbidden');
-      if ((this.data.loadingMap || {}).generateRules) return;
+      const busy = this.data.loadingMap || {};
+      if (busy.saveRule || busy.batchSaveRules || busy.generateRules) return;
       const activityId = this.data.currentActivityId;
       if (!activityId) return appToast.showToast({ title: localeCopy.copy_4e36c10a9e, icon: 'none' });
       const request = orgSession.beginRequest(this, 'generateRules');
@@ -1541,7 +1590,7 @@ module.exports = Behavior({
         }
         generated = result.createdCount == null ? localeCopy.copy_7ca6a5ec8a
           : localeFormat(localeCopy.copy_2143a01760, [result.createdCount]);
-        if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
+        notifyRuleChange(this);
         const loaded = await this.reloadRuleListWithRetry(current);
         if (!current() || loaded == null) return;
         if (loaded) appToast.showToast({ title: generated, icon: 'success' });
@@ -1569,17 +1618,18 @@ module.exports = Behavior({
       const row = (this.data.ruleList || []).find(rule => rule.id === id);
       appToast.showModal({
         title: localeCopy.copy_492761e445,
-        content: [row && row.scorerSummary,localeCopy.copy_06219d4706].filter(Boolean).join('\n'),
+        content: [row && scopeConfirmation(row.scorerSummary),localeCopy.copy_06219d4706].filter(Boolean).join('\n'),
         success: async (res) => {
           if (!res.confirm || !orgSession.isRequestCurrent(this, request)) return;
           if (!canChangeRule(this, 'delete')) return showActionIssue('forbidden');
           try {
             const deleted = await this.callCloud('deleteRateRule', { id });
+            if (!orgSession.isRequestCurrent(this, request)) return;
             if (!deleted || deleted.status !== 'success') {
               appToast.showToast({title:deleted && deleted.message || localeCopy.copy_076bb5d383,icon:'none'});
               return;
             }
-            if (typeof this.invalidateScoreResultsCache === 'function') this.invalidateScoreResultsCache();
+            notifyRuleChange(this);
             await this.loadRuleList();
             appToast.showToast({
               title: localeCopy.copy_5398fec054,

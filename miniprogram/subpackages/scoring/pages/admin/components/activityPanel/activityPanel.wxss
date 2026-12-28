@@ -1,4 +1,53 @@
 @import "../../../../../main/styles/scoring-guidance.wxss";
+@import "../../../../../main/styles/scoring-lists.wxss";
+
+/* 独立管理页和业务端内嵌入口共用本面板。字段不向下留白，独立操作行自行与上方内容隔开。 */
+.edit-box > .field {
+  margin: var(--ui-field-gap) 0 0;
+}
+
+.edit-box > .field-row {
+  display: flex;
+  gap: var(--ui-inline-gap);
+}
+
+.edit-box > .field-row > .field-half {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.edit-box > .button-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-inline-gap);
+  margin: var(--ui-action-gap) 0 0;
+}
+
+.activity-objects {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-action-gap);
+  margin-top: var(--ui-action-gap);
+}
+
+.activity-objects > .field,
+.activity-objects > .scoring-guidance,
+.edit-box > .field > .scoring-guidance,
+.visibility-editor > .scoring-guidance:last-child {
+  margin-bottom: 0;
+}
+
+.activity-objects > .scoring-guidance {
+  margin-top: 0;
+}
+
+.visibility-editor > .visibility-assignments,
+.visibility-assignments > .secondary-btn,
+.visibility-editor > .scoring-guidance > .secondary-btn {
+  margin-top: var(--ui-action-gap);
+  margin-bottom: 0;
+}
 
 .activity-list-description { margin: var(--ui-label-gap) 0 var(--ui-field-gap); color: #64748b; font-size: var(--ui-type-body); font-weight: 400; line-height: var(--ui-leading-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .activity-date-table .scoring-guidance-value { font-size: var(--ui-type-body); }
@@ -23,7 +72,7 @@
 .activity-object-input { min-height: var(--ui-field-control-height); }
 .activity-object-textarea { height: auto; min-height: 150rpx; }
 .activity-object-actions { display: flex; justify-content: flex-end; gap: var(--ui-inline-gap); }
-.activity-object-actions .link { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 60rpx; padding: 8rpx 16rpx; border-radius: var(--ui-compact-radius); background: linear-gradient(135deg,rgba(255,255,255,0.98),rgba(248,251,255,0.92)); border: 1px solid rgba(147,197,253,0.46); font-size: var(--ui-type-meta); line-height: 1.5; color: #1e293b; }
+.activity-object-actions .link { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 60rpx; padding: 8rpx 16rpx; font-size: var(--ui-type-meta); line-height: 1.5; }
 @media (min-width: 520px) {
   .activity-object-card { gap: 12px; padding: 14px; }
   .activity-object-field .field-label { margin-bottom: 6px; }

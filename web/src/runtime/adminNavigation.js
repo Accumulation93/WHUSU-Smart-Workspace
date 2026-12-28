@@ -33,10 +33,24 @@ export function adminModule(key) {
   return Object.hasOwn(ADMIN_MODULES, key) ? ADMIN_MODULES[key] : ADMIN_MODULES.scoring;
 }
 
+export function personnelPanelAccess(profile) {
+  const can = (permission, capability) => hasAdminCapability(profile, permission, capability);
+  return {
+    directory: ['read', 'create', 'update', 'delete'].some(action => can('hr.directory.manage', 'hr.directoryRules.' + action)),
+    profiles: can('hr.people', 'hr.people.read') || can('hr.profile_review', 'hr.profileReview.read'),
+    governance: can('auth.identity.verify', 'auth.identity.read') || can('auth.accounts.recover', 'auth.recovery.read')
+      || ['read', 'update', 'freeze', 'unbindWechat', 'resetPassphrase', 'revokePassphrase', 'revokeSession', 'manageRecoveryCode', 'approveRecovery']
+        .some(action => can('auth.accounts.global_manage', 'auth.accounts.' + action)),
+    migration: can('hr.people', 'hr.profileMigration.read'),
+    policy: can('auth.policy.manage', 'auth.policy.read')
+  };
+}
+
 export function adminTabs(key, profile) {
   if (!profile) return [];
+  const tabs = adminModule(key).tabs.filter(tab => tab !== 'hrInfo' || Object.values(personnelPanelAccess(profile)).some(Boolean));
   if (profile.authorizationAccess?.mode === 'enforced') {
-    return adminModule(key).tabs.filter(tab => managementTabAllowed(profile.authorizationAccess, tab))
+    return tabs.filter(tab => managementTabAllowed(profile.authorizationAccess, tab))
       .map(key => {
         if (key === 'results' && hasAdminCapability(profile, 'scoring.results', 'scoring.tasks.read')
           && !hasAdminCapability(profile, 'scoring.results', 'scoring.results.read')) {
@@ -45,7 +59,7 @@ export function adminTabs(key, profile) {
         return { key, ...ADMIN_TABS[key] };
       });
   }
-  return adminModule(key).tabs.filter(tab => tab !== 'assignmentNatures' && (profile.adminLevel === 'super_admin'
+  return tabs.filter(tab => tab !== 'assignmentNatures' && (profile.adminLevel === 'super_admin'
     || ADMIN_TABS[tab].permissions.some(permission => profile.permissions?.[permission] === true || profile.permissions?.[permission + '.delete'] === true)))
     .map(key => ({ key, ...ADMIN_TABS[key] }));
 }

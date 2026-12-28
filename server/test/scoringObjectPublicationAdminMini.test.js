@@ -11,7 +11,7 @@ function setup() {
     if (name.endsWith('/appToast')) return context.wx;
     if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
     if (name.endsWith('/orgSession')) return { isCurrent: () => true, getSnapshot: () => snapshot };
-    if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
+    if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(file), name));
     if (name === './editorNavigation' || name === './adminUtils') return require(path.resolve(path.dirname(file), name));
     return {};
   } };
@@ -91,7 +91,12 @@ for (const part of ['View', 'Merit']) {
 }
 test('object designation uses object IDs, denied scope and cancel preserve writes', async () => {
   const { page, calls } = setup();
-  page.data.designationPickerClauseId = 'clause'; page.data.designationPickerPubId = 'pub'; page.data.publicationObjectPickerMode = 'designation';
+  page.data.pubMeritRuleList = [{ clauses: [{ id: 'clause', scopeType: 'all_objects', quotaLimit: 1 }] }];
+  await page.openDesignationPicker({ currentTarget: { dataset: { clauseId: 'clause', pubId: 'pub' } } });
+  assert.deepEqual(calls.shift(), { read: 'activity' });
+  assert.equal(page.data.showDesignationPicker, true);
+  await page.confirmPublicationObjectPicker({ detail: { ids: ['a', 'b'] } });
+  assert.equal(calls.length, 0);
   page.confirmPublicationObjectPicker({ detail: { ids: ['a'] } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls[0].name, 'saveMeritListDesignations');
@@ -101,7 +106,9 @@ test('object designation uses object IDs, denied scope and cancel preserve write
   page.openPubViewClauseEditor(); page.data.pubViewRuleForm.clauseScopeType = 'specific_objects'; page.addPubViewClause();
   assert.equal(page.data.pubViewRuleForm.clauses.length, 0);
   page.data.authorizationEnforced = true; page.data.actionCapabilities = { 'scoring.publications.update': true }; page.data.publicationAccess = { update: false };
-  await page.saveDesignations(); assert.equal(calls.length, 2);
+  await page.openDesignationPicker({ currentTarget: { dataset: { clauseId: 'clause', pubId: 'pub' } } });
+  await page.confirmPublicationObjectPicker({ detail: { ids: ['b'] } });
+  assert.equal(calls.length, 2);
 });
 test('publication activity switch cancels without clearing an unsaved object rule', async () => {
   const { page, calls, dialogs } = setup();

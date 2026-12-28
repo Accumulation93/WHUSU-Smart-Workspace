@@ -41,11 +41,27 @@ function invalidParents(source) {
   }
   return issues;
 }
+function followsNameStyle(source) {
+  const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  return !/(?:^|[;{])\s*color\s*:\s*(?!\s*inherit\s*[;}])\S|\bunderline\b/i.test(css);
+}
 function audit(files) {
-  return files.filter(file => file.endsWith('.wxml')).flatMap(file => invalidParents(fs.readFileSync(file, 'utf8'))
+  const issues = files.filter(file => file.endsWith('.wxml')).flatMap(file => invalidParents(fs.readFileSync(file, 'utf8'))
     .map(line => path.relative(root, file) + ':' + line + '：人员组件必须放在 view 中，不能嵌入原生 text'));
+  const stem = path.join(root, 'miniprogram/components/person-link/person-link');
+  const css = fs.readFileSync(stem + '.wxss', 'utf8');
+  const template = fs.readFileSync(stem + '.wxml', 'utf8');
+  if (!followsNameStyle(css)) issues.push('person-link：姓名应沿用所在位置的文字颜色，不加下划线');
+  if (!template.includes('catchtap="open"') || !template.includes('aria-role="link"') ||
+      !template.includes('hover-class="person-link-pressed"') || !css.includes('.person-link-pressed')) {
+    issues.push('person-link：保留姓名跳转、无障碍链接角色和按压反馈');
+  }
+  return issues;
 }
 if (require.main === module) {
+  assert(followsNameStyle('.person-link { color: inherit; text-decoration: none; }'));
+  assert(!followsNameStyle('.person-link { color: #2563eb; }'));
+  assert(!followsNameStyle('.person-link { text-decoration: underline; }'));
   assert.deepEqual(invalidParents('<text><person-link /></text>'), [1]);
   assert.deepEqual(invalidParents('<text><block wx:if="{{a > 0}}">\n<person-link /></block></text>'), [2]);
   assert.deepEqual(invalidParents('<view><text>标签</text><person-link name="{{a > 0 ? \'甲\' : \'乙\'}}" /></view>'), []);

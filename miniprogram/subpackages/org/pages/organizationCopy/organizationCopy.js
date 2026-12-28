@@ -1,5 +1,9 @@
 'use strict';
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const ui = require('../../../../locales/zh-CN/authorization');
+const personnelPicker = require('../../../../locales/zh-CN/personnelPicker');
+const { groupLabels } = require('../../package-resources/utils/workGroupLabels');
+const { normalizeOptions, roleTags, roleRows } = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 const natureText = require('../../../../locales/zh-CN/identityNatureRelations');
 const scoringText = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
@@ -9,13 +13,43 @@ const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizat
 const { configurationCopyBatchOptions } = require('../../../../utils/authorizationEntryView');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { formatDetailTime } = require('../../../../utils/dateTime');
-const { describeConfiguration, copiedConfigurationDestination } = require('../../utils/organizationCopyPresentation');
+const { describeConfiguration, copiedConfigurationDestination, copyReferenceOptions, copyDepartmentOptions } = require('../../utils/organizationCopyPresentation');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const text = ui.configurationCopy, batchText = text.batch, detailText = { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions };
 function keyOf(item) { return item.kind + ':' + (item.sourceRecordId || item.id); }
 function requestId() { return 'mini-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2); }
 function matches(values, query) { return values.some(value => String(value || '').toLowerCase().includes(query)); }
+function emptyDirectory() {
+  return { items: [], groups: [], organizations: [], next: '', query: '', selectedOnly: false, allVisibleSelected: false,
+    selectedCount: 0, selectedText: batchText.selectedItems(0), status: '', statusIndex: 0 };
+}
+function displaySelection(editor, ref, choice) {
+  ref.selectedTags = [];
+  ref.selectedLabel = choice ? [choice.name, choice.assignmentLabel].filter(Boolean).join(' · ') : text.chooseTargetOption;
+  if (ref.kind === 'person') {
+    ref.selectedRoles = [];
+    if (!choice) return;
+    if (!editor.personOptions) {
+      const options = normalizeOptions(ref.choices, 'person');
+      editor.personOptions = new Map(options.map(item => [item.personId, item]));
+    }
+    const person = editor.personOptions.get(choice.id);
+    if (person) ref.selectedRoles = roleRows(person).filter(row => row.tags.length);
+    return;
+  }
+  if (!choice || ref.kind !== 'assignments') return;
+  const label = [choice.identityCategoryName, choice.departmentName, choice.workGroupName].filter(Boolean).join(' · ');
+  if (!label || (choice.assignmentLabel && choice.assignmentLabel !== label)) return;
+  if (!editor.assignmentOptions) {
+    const options = normalizeOptions(ref.choices, 'assignment');
+    editor.assignmentOptions = new Map(options.map(item => [item.assignmentId, item]));
+  }
+  const assignment = editor.assignmentOptions.get(choice.id);
+  if (!assignment) return;
+  ref.selectedLabel = choice.name;
+  ref.selectedTags = roleTags(assignment);
+}
 function displayItem(item) {
   const preview = describeConfiguration(item.kind, item.activation ? item.activation.payload : item.payload, ui, detailText);
   return Object.assign({}, item, { name: item.name || preview.name, key: keyOf(item), kindName: ui.resources[item.kind],
@@ -27,7 +61,7 @@ function displayBatch(item) {
     targetOrganizations: (item.targetOrganizations || []).map(org => Object.assign({}, org, { stateText: batchText[org.state] || '' })) });
 }
 Page({
-  behaviors: [dialogKeyboardBehavior],
+  behaviors: [dialogKeyboardBehavior, pageKeyboardBehavior],
   data: { ui, text, batchText, navTopPx: 0, tone: 'blue', tabs: [], tab: 'source', items: [], groups: [], organizations: [],
     dialogLockKeys: ['sharing', 'organizationPicker', 'picker', 'confirmation'], organizationPicker: false, shareScrollTarget: '', organizationPickerValue: [], selectedOrganizations: [], shareUnknown: false,
     query: '', selectedOnly: false, allVisibleSelected: false, next: '', selectedCount: 0, selectedText: '', targetCount: 0, targetText: '', maxItems: 100, maxTargets: 100,
@@ -38,32 +72,40 @@ Page({
   onShow: function() {
     this.bindDialogKeyboard();
     const state = orgSession.consume(this);
-    if (state.changed) { this.clear(); this._resumeDraft = null; }
+    if (state.changed) { this.clear(true); this._resumeDraft = null; }
     this._active = true; this.setData({ tone: state.snapshot.role === 'admin' ? 'admin' : 'blue' });
     const resume = this._resumeDraft; this._resumeDraft = null;
-    if (resume) this.openDraft(resume); else this.load();
+    return this.load(false, resume);
   },
-  onHide: function() { this._resumeDraft = this._batch ? { id: this._batch.id, legacy: !!this._batch.legacy } : null; this.clear(); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
+  onHide: function() { this._resumeDraft = this._batch ? { id: this._batch.id, legacy: !!this._batch.legacy } : null; this.clear(true); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
   onUnload: function() { this.clear(); this.unbindDialogKeyboard(); this.releaseDialogScrollLock(); },
   resetPrivate: function() { this._allItems = []; this._selected = {}; this._sourceExpanded = {}; this._targets = Object.create(null); this._shareSnapshot = null; this._shareRecovery = null; this._requestIds = {}; this._shareRequestIds = {}; this._shareRequestKey = ''; this._editors = []; this._batch = null; this._pending = null; this._writeRecovery = null; this._shareRequest = null; },
-  clear: function() {
+  clear: function(resetTabs) {
     this._active = false; orgSession.invalidateRequests(this); this.resetPrivate();
-    this.setData({ items: [], groups: [], organizations: [], next: '', query: '', selectedOnly: false, allVisibleSelected: false,
-      selectedCount: 0, selectedText: batchText.selectedItems(0), targetCount: 0, targetText: batchText.selectedOrganizations(0), sharing: false, shareItems: [], shareCountText: '',
+    this.setData(Object.assign(emptyDirectory(), resetTabs ? {tabs: []} : {}, { targetCount: 0, targetText: batchText.selectedOrganizations(0), sharing: false, shareItems: [], shareCountText: '',
       ready: false, loading: false, busy: false, notice: '', copyErrorItem: null, batchDraft: null, detailItems: [], detailReady: false, complete: false,
-      picker: null, pickerOptions: [], pickerValue: [], confirmation: null, organizationPicker: false, shareScrollTarget: '', organizationPickerValue: [], selectedOrganizations: [], shareUnknown: false, dialogKeyboardHeight: 0, status: '', statusIndex: 0 });
+      picker: null, pickerOptions: [], pickerValue: [], confirmation: null, organizationPicker: false, shareScrollTarget: '', organizationPickerValue: [], selectedOrganizations: [], shareUnknown: false, dialogKeyboardHeight: 0 }));
   },
   mutationLocked: function() { return this.data.busy || this.data.loading || !!this.data.confirmation; },
   locked: function() { return this.mutationLocked() || this.data.sharing || this.data.organizationPicker; },
   current: function(request) { return this._active && orgSession.isRequestCurrent(this, request); },
   call: async function(name, data) { const result = await callFunction({ name, data }); if (result.status !== 'success') throw createResultError(result, ui.operationFailed); return result; },
-  load: async function(more) {
+  load: async function(more, resume) {
     more = more === true;
     const request = orgSession.beginRequest(this, 'configurationCopy'); this.setData({ loading: true, ready: false, notice: '', copyErrorItem: null });
     try {
       const access = await readCurrentAuthorizationAccess(); if (!this.current(request)) return;
-      const options = configurationCopyBatchOptions(access, this.data.tab); this.setData({ tabs: options.tabs, tab: options.tab });
+      const options = configurationCopyBatchOptions(access, this.data.tab);
+      const switched = options.tab !== this.data.tab;
+      if (switched) {
+        // 权限变化后，原目录的关键词、勾选与分页位置不再适用。
+        this._allItems = []; this._selected = {}; this._sourceExpanded = {}; this._shareRecovery = null;
+        more = false;
+      }
+      this.setData(Object.assign(switched ? emptyDirectory() : {}, { tabs: options.tabs, tab: options.tab }));
       if (!options.tab) throw createLocalError(ui.forbidden);
+      // 回到后台前的接收草稿时，先复核当前权限，仍可接收才读取草稿。
+      if (resume && options.tab === 'incoming') return this.openDraft(resume);
       let after = more ? this.data.next : '', result, received = [];
       const cursors = new Set();
       do {
@@ -89,6 +131,7 @@ Page({
     finally { if (this.current(request)) this.setData({ loading: false }); }
   },
   renderList: function() {
+    if (!this.data.ready) return;
     const query = this.data.query.trim().toLowerCase();
     if (this.data.tab === 'source') {
       const groups = [], byKind = {};
@@ -107,7 +150,7 @@ Page({
       return statusMatches && matches([item.sourceOrganizationName].concat((item.targetOrganizations || []).map(org => org.name), item.items.map(value => value.name)), query);
     }).map(item => Object.assign({}, item, { stateText: this.data.tab === 'outgoing' ? item.enabled ? batchText.sharing : batchText.revoked : item.stateText })) });
   },
-  search: function(event) { if (this.locked()) return; this.setData({ query: event.detail.value }); this.renderList(); },
+  search: function(event) { if (this.locked() || !this.data.ready) return; this.setData({ query: event.detail.value }); this.renderList(); },
   changeStatus: function(event) { if (this.locked()) return; const index = Number(event.detail.value), value = this.data.statuses[index]; if (value) { this.setData({ status: value.id, statusIndex: index }); this.renderList(); } },
   toggleSelectedOnly: function() { if (this.locked()) return; this.setData({ selectedOnly: !this.data.selectedOnly }); this.renderList(); },
   toggleItem: function(event) {
@@ -129,6 +172,7 @@ Page({
   clearSelection: function() { if (this.locked()) return; this._selected = {}; this.renderList(); },
   more: function() { if (!this.locked() && this.data.ready && this.data.next) this.load(true); },
   changeTab: function(event) { const tab = event.currentTarget.dataset.tab; if (this.locked() || !this.data.tabs.includes(tab)) return;
+    if (tab === this.data.tab && this.data.ready && !this.data.batchDraft) return;
     if (this._shareRecovery) { this.setData({ tab, query: '', status: '', statusIndex: 0 }); return this.load(); }
     this.clear(); this._active = true; this.setData({ tab }); this.load(); },
   startShare: function(event) {
@@ -216,6 +260,7 @@ Page({
           if (!preparedEditor) throw createLocalError(ui.operationFailed);
           const candidates = preparedEditor.candidates, resolved = preparedEditor.references || {};
           editor.requiresNatureSelection = candidates.requiresNatureSelection === true;
+          editor.groupChoices = (candidates.choices || {}).workGroup || [];
           editor.mapping = item.kind === 'hr.identities' ? Object.keys(resolved.natureMapping || {}).reduce((result, id) => { result['nature:' + id] = resolved.natureMapping[id]; return result; }, {}) : Object.assign({}, resolved);
           editor.legacyNatureIds = (resolved.natureIds || []).slice();
           const refs = item.kind === 'hr.identities' ? (item.payload.natureReferences || []).map(ref => ({ token: 'nature:' + ref.id, kind: 'nature', label: ref.name })) : candidates.references || [];
@@ -234,7 +279,7 @@ Page({
               const choice = ref.choices.find(value => value.id === saved.mapping[ref.token]);
               if (!choice) return;
               editor.mapping[ref.token] = choice.id; ref.selectedIndex = ref.choices.indexOf(choice);
-              ref.selectedLabel = [choice.name, choice.assignmentLabel].filter(Boolean).join(' · ');
+              displaySelection(editor, ref, choice);
             });
             editor.legacyNatureIds = saved.legacyNatureIds.filter(id => editor.legacyNatureOptions.some(choice => choice.id === id));
             editor.descriptionChoice = saved.descriptionChoice;
@@ -242,6 +287,7 @@ Page({
         } editors.push(editor);
       }
       this._editors = editors;
+      this.refreshGroupChoices();
       this.setData({
         detailItems: this._editors.map(editor => Object.assign(displayItem(editor.item), { references: editor.references, requiresNatureSelection: !!editor.requiresNatureSelection, hasMissingReferences: editor.references.some(ref => !ref.automatic) || !!editor.requiresNatureSelection, legacyNatureOptions: editor.legacyNatureOptions,
         legacyNatureSelected: editor.legacyNatureIds.reduce((result, id) => { result[id] = true; return result; }, {}),
@@ -249,19 +295,80 @@ Page({
     } catch (error) { if (this.current(request)) this.setData({ notice: getErrorText(error, ui.operationFailed) }); }
     finally { if (this.current(request)) this.setData({ loading: false }); }
   },
+  refreshGroupChoices: function(patch) {
+    const departments = new Map();
+    for (const editor of this._editors) {
+      if (editor.item.kind !== 'hr.workGroups') continue;
+      const ref = editor.references.find(row => row.kind === 'department');
+      if (ref) departments.set(editor.item.id, ref.choices.find(choice => choice.id === editor.mapping[ref.token]));
+    }
+    this._editors.forEach((editor, itemIndex) => editor.references.forEach((ref, index) => {
+      if (ref.kind !== 'workGroup') return;
+      ref.choices = copyReferenceOptions(editor.item.payload, ref, editor.mapping, editor.groupChoices,
+        id => departments.get(id), batchText.batchReference, groupLabels, personnelPicker.groupWithDepartment);
+      ref.selectedIndex = ref.choices.findIndex(choice => choice.id === editor.mapping[ref.token]);
+      const selected = ref.choices[ref.selectedIndex];
+      if (!selected) editor.mapping[ref.token] = '';
+      ref.selectedLabel = selected ? selected.name : text.chooseTargetOption;
+      ref.selectedDepartment = selected && selected.departmentName || '';
+      if (patch) patch['detailItems[' + itemIndex + '].references[' + index + ']'] = ref;
+    }));
+  },
+  openDictionary: function(event) {
+    if (this.locked() || !this.data.detailReady || this.data.picker) return;
+    const itemIndex = Number(event.currentTarget.dataset.itemIndex), index = Number(event.currentTarget.dataset.index);
+    const editor = this._editors[itemIndex], ref = editor && editor.references[index];
+    if (!ref || ref.automatic || !['department', 'workGroup'].includes(ref.kind)) return;
+    const department = editor.references.find(item => item.kind === 'department');
+    const filters = copyDepartmentOptions(ref.choices, editor.item.payload, ref, editor.mapping, department ? department.choices : [], ui.department);
+    const selected = editor.mapping[ref.token];
+    this.setData({ picker: { itemIndex, index, dictionary: true, title: ref.kindLabel + ' · ' + ref.label, filters },
+      pickerOptions: ref.choices, pickerValue: selected ? [selected] : [] });
+  },
+  confirmDictionary: function(event) {
+    const picker = this.data.picker;
+    if (!picker || !picker.dictionary || this.locked() || !this.data.detailReady) return;
+    const editor = this._editors[picker.itemIndex], ref = editor && editor.references[picker.index];
+    const ids = event.detail.ids;
+    if (!ref || !Array.isArray(ids) || ids.length > 1) return;
+    const selected = ref.choices.find(option => option.id === ids[0]);
+    if (ids.length && !selected) return;
+    this.setReference(picker.itemIndex, picker.index, selected);
+    this.closePicker();
+  },
   updateComplete: function() { this.setData({ complete: this._editors.every(editor => editor.references.every(ref => !!editor.mapping[ref.token]) && (!editor.requiresNatureSelection || editor.legacyNatureIds.length)) }); },
   chooseReference: function(event) { if (this.locked()) return; const data = event.currentTarget.dataset, editor = this._editors[Number(data.itemIndex)], ref = editor && editor.references[Number(data.index)];
     const selected = ref && ref.choices[Number(event.detail.value)]; if (selected) this.setReference(Number(data.itemIndex), Number(data.index), selected); },
   setReference: function(itemIndex, index, selected) {
     const editor = this._editors[itemIndex], ref = editor && editor.references[index]; if (!ref) return; editor.mapping[ref.token] = selected ? selected.id : '';
-    ref.selectedIndex = selected ? ref.choices.findIndex(choice => choice.id === selected.id) : -1; ref.selectedLabel = selected ? [selected.name, selected.assignmentLabel].filter(Boolean).join(' · ') : text.chooseTargetOption;
-    this.setData({ ['detailItems[' + itemIndex + '].references[' + index + '].selectedIndex']: ref.selectedIndex, ['detailItems[' + itemIndex + '].references[' + index + '].selectedLabel']: ref.selectedLabel }); this.updateComplete();
+    ref.selectedIndex = selected ? ref.choices.findIndex(choice => choice.id === selected.id) : -1;
+    displaySelection(editor, ref, selected);
+    const patch = { ['detailItems[' + itemIndex + '].references[' + index + '].selectedIndex']: ref.selectedIndex,
+      ['detailItems[' + itemIndex + '].references[' + index + '].selectedLabel']: ref.selectedLabel };
+    if (ref.kind === 'person') patch['detailItems[' + itemIndex + '].references[' + index + '].selectedRoles'] = ref.selectedRoles;
+    if (ref.kind === 'assignments') patch['detailItems[' + itemIndex + '].references[' + index + '].selectedTags'] = ref.selectedTags;
+    if (ref.kind === 'workGroup') {
+      ref.selectedDepartment = selected && selected.departmentName || '';
+      patch['detailItems[' + itemIndex + '].references[' + index + '].selectedDepartment'] = ref.selectedDepartment;
+    }
+    if (ref.kind === 'department') this.refreshGroupChoices(patch);
+    this.setData(patch);
+    this.updateComplete();
   },
-  openPicker: function(event) { if (this.locked() || !this.data.detailReady) return; const itemIndex = Number(event.currentTarget.dataset.itemIndex), index = Number(event.currentTarget.dataset.index), editor = this._editors[itemIndex], ref = editor && editor.references[index]; if (!ref) return;
+  openPicker: function(event) { if (this.locked() || !this.data.detailReady || this.data.picker) return; const itemIndex = Number(event.currentTarget.dataset.itemIndex), index = Number(event.currentTarget.dataset.index), editor = this._editors[itemIndex], ref = editor && editor.references[index];
+    if (!ref || ref.automatic || !['person', 'assignments'].includes(ref.kind)) return;
     this.setData({ picker: { itemIndex, index, title: ref.label, level: ref.kind === 'assignments' ? 'assignment' : 'person' }, pickerOptions: ref.choices, pickerValue: ref.choices.filter(choice => choice.id === editor.mapping[ref.token]) }); },
   closePicker: function() { this.setData({ picker: null, pickerOptions: [], pickerValue: [] }); },
-  confirmPicker: function(event) { if (!this.data.picker) return; const picker = this.data.picker, key = (event.detail.keys || [])[0];
-    this.setReference(picker.itemIndex, picker.index, this._editors[picker.itemIndex].references[picker.index].choices.find(item => item.id === key)); this.closePicker(); },
+  confirmPicker: function(event) {
+    const picker = this.data.picker, keys = event.detail && event.detail.keys;
+    if (!picker || picker.dictionary || this.locked() || !this.data.detailReady || !Array.isArray(keys) || keys.length > 1) return;
+    const editor = this._editors[picker.itemIndex], ref = editor && editor.references[picker.index];
+    if (!ref) return;
+    const selected = ref.choices.find(item => item.id === keys[0]);
+    if (keys.length && !selected) return;
+    this.setReference(picker.itemIndex, picker.index, selected);
+    this.closePicker();
+  },
   toggleLegacyNature: function(event) {
     if (this.locked()) return; const itemIndex = Number(event.currentTarget.dataset.itemIndex), id = event.currentTarget.dataset.id, editor = this._editors[itemIndex];
     if (!editor || !editor.legacyNatureOptions.some(item => item.id === id)) return;
@@ -324,13 +431,14 @@ Page({
     if (this.data.busy || !this._pending || !orgSession.isCurrent(this._pending.snapshot)) return; const pending = this._pending, request = orgSession.beginRequest(this, 'configurationCopyWrite'); this.setData({ busy: true, notice: '', copyErrorItem: null });
     try {
       const result = await this.call(pending.name, pending.data); if (!this.current(request)) return; this._pending = null; this._writeRecovery = null; this.setData({ confirmation: null });
-      showShortToast(pending.action === 'copy' ? batchText.copied : pending.action === 'share' ? text.shared : text.revoked);
+      if (pending.action === 'share') showShortToast(text.shared, 'success');
       if (pending.action === 'copy') {
         this._batch = null; this._editors = [];
         this.setData({ tab: 'incoming', batchDraft: null, detailItems: [], detailReady: false, query: '', status: '', statusIndex: 0 });
       } else if (pending.action === 'share') {
         delete this._shareRequestIds[this._shareRequestKey];
-        this._selected = {}; this._shareRequest = null; this._shareRecovery = null; this.setData({ tab: 'outgoing', sharing: false, organizationPicker: false, shareItems: [], shareUnknown: false });
+        this._allItems = []; this._selected = {}; this._shareRequest = null; this._shareRecovery = null;
+        this.setData(Object.assign(emptyDirectory(), { tab: 'outgoing', sharing: false, organizationPicker: false, shareItems: [], shareUnknown: false }));
       }
       await this.load();
     } catch (error) {

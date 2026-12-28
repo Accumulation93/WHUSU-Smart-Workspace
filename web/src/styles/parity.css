@@ -142,7 +142,7 @@
   color: #64748b;
   font-family: inherit;
   font-size: var(--ui-type-caption);
-  font-weight: 600;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-control);
   text-align: center;
   cursor: pointer;
@@ -199,20 +199,7 @@
 }
 
 .todo-count {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
-  min-width: 32px;
-  min-height: 20px;
-  padding: 0 8px;
-  border: 1px solid rgba(147, 197, 253, 0.5);
-  border-radius: var(--ui-compact-radius);
-  background: linear-gradient(135deg, rgba(239, 246, 255, 0.96) 0%, rgba(219, 234, 254, 0.86) 100%);
-  color: var(--ui-blue-700);
-  font-size: var(--ui-type-meta);
-  font-weight: 800;
-  line-height: var(--ui-leading-control);
 }
 
 .notification-badge {
@@ -387,7 +374,7 @@
 
 .notification-time {
   margin-top: 2px;
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-micro);
   line-height: var(--ui-leading-body);
 }
@@ -398,7 +385,7 @@
 }
 
 .notification-empty-text {
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-control);
   line-height: var(--ui-leading-body);
 }
@@ -458,6 +445,7 @@
 .app-grid-label,
 .tile-label {
   max-width: 100%;
+  text-wrap: balance;
   color: var(--ui-text);
   font-size: var(--ui-type-meta);
   font-weight: 700;
@@ -467,7 +455,7 @@
 
 .app-grid-desc {
   max-width: 100%;
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-micro);
   font-weight: 500;
   line-height: 1.3;
@@ -527,7 +515,14 @@
 }
 
 .app-search-input::placeholder {
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
+}
+
+/* Suppress the browser clear glyph only when a dedicated clear button is present. */
+input[type="search"]:has(+ :is(.app-search-clear, .search-clear))::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
 }
 
 .app-search-clear {
@@ -539,7 +534,7 @@
   height: 18px;
   border: none;
   border-radius: 50%;
-  background: rgba(148, 163, 184, 0.22);
+  background: var(--ui-action-secondary-pressed);
   color: var(--ui-text-muted);
   font-family: inherit;
   font-size: var(--ui-type-meta);
@@ -577,7 +572,7 @@
 
 .nav-row-desc {
   margin-top: 1px;
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-caption);
   line-height: 1.4;
 }
@@ -708,7 +703,7 @@
 
 .flow-detail-processed-meta {
   margin-top: 2px;
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-caption);
   line-height: var(--ui-leading-body);
 }
@@ -789,7 +784,7 @@
 .dialog-title {
   color: var(--ui-text);
   font-size: var(--ui-dialog-title-size);
-  font-weight: 800;
+  font-weight: var(--ui-weight-heading);
   line-height: var(--ui-leading-heading);
   overflow-wrap: anywhere;
 }
@@ -887,10 +882,9 @@
   width: var(--ui-navbar-back-size);
   min-height: var(--ui-navbar-back-size);
   padding: 0;
-  border: 1px solid var(--ui-line-blue);
+  border: 1px solid var(--ui-action-secondary-border);
   border-radius: 50%;
-  background: var(--ui-list-bg);
-  box-shadow: var(--ui-list-shadow);
+  background: var(--ui-action-secondary-bg);
   cursor: pointer;
 }
 
@@ -938,16 +932,11 @@
 
 /* ---------- 分区标题：与小程序 portal.wxss 的实际渲染一致 ---------- */
 
-/*
- * 小程序门户里 `.section-title` 的实际字重是 700（蓝色强调条 + 深色标题），
- * 基础层写的是 800，这里按「以小程序实际渲染为准」的原则覆盖回来。
- */
 .section-title {
   position: relative;
   padding-left: var(--ui-section-title-inset);
   color: #0f172a;
   font-size: var(--ui-type-section);
-  font-weight: 700;
   line-height: 1.4;
 }
 

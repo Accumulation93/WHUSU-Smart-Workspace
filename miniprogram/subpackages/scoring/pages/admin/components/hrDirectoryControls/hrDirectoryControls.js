@@ -1,4 +1,6 @@
+const { pageKeyboardBehavior } = require('../../../../../../utils/pageKeyboard');
 Component({
+  behaviors: [pageKeyboardBehavior],
   options: {
     styleIsolation: 'apply-shared'
   },

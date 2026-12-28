@@ -34,6 +34,29 @@ test('notifications load independently and todo failure is not an empty result',
   await expect(page.getByText(copy.portal.view.noTodos, { exact: true })).toBeVisible();
 });
 
+test('only usable message shortcuts appear in the portal, including read history and partial results', async ({ page }) => {
+  await mockApi(page, { emptyTodos: true });
+  let result = { items: [], total: 0 };
+  await page.route('**/api/listNotifications', route =>
+    route.fulfill({ json: { status: 'success', unreadCount: 0, ...result } }));
+  const viewAll = page.getByRole('button', { name: copy.portal.view.viewAll, exact: true });
+  await page.goto('/web/portal');
+  await expect(page.getByText(copy.portal.view.noNotifications, { exact: true })).toBeVisible();
+  await expect(viewAll).toHaveCount(0);
+  result = { items: [], total: 0, failedOrganizations: ['org-1'] };
+  await page.reload();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(viewAll).toHaveCount(1);
+  result = { items: [{ id: 'notice', isRead: true }], total: 1 };
+  await page.getByRole('button', { name: copy.common.retry, exact: true }).click();
+  await expect(page.locator('.portal-notice')).toBeVisible();
+  await expect(viewAll).toHaveCount(1);
+  await viewAll.click();
+  await expect(page).toHaveURL(/messages\?tab=notifications$/);
+  await expect(page.locator('.message-list')).toBeVisible();
+  await expect(page.locator('.workspace-primary-tabs')).toHaveCount(0);
+});
+
 test('confirmation closes without action and restores page scrolling and focus', async ({ page }) => {
   const api = await mockApi(page);
   await page.goto('/web/portal');

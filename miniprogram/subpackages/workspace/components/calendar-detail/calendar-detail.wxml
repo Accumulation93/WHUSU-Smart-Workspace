@@ -3,8 +3,8 @@
     <view class="ui-overlay-blocker popup-mask-blocker" catchtouchmove="noop" bindtap="dismiss"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid">
       <view class="popup-header ui-dialog-header"><view class="popup-title">{{confirmation ? (action === 'leave' ? copy.leave : copy.cancelEvent) : copy.title}}</view></view>
-      <scroll-view class="ui-dialog-body ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y="{{true}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}">
-        <view class="ui-dialog-content ui-dialog-scroll-content">
+      <scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y="{{true}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}">
+        <view class="ui-dialog-scroll-content">
           <view class="calendar-stack">
             <block wx:if="{{confirmation}}">
               <view class="calendar-name">{{detail.title}}</view>
@@ -16,9 +16,10 @@
               <block wx:if="{{detail}}">
                 <view><text class="chip chip-sky">{{copy[detail.sourceKind]}}</text></view>
                 <view class="calendar-name">{{detail.title}}</view><view>{{detail.timeText}}</view>
-                <view wx:if="{{detail.location}}">{{detail.location}}</view><view wx:if="{{detail.description}}">{{detail.description}}</view>
+                <view wx:if="{{detail.location}}" class="calendar-detail-value">{{detail.location}}</view>
+                <view wx:if="{{detail.description}}" class="calendar-detail-value">{{detail.description}}</view>
                 <view class="calendar-participants-section">
-                  <view class="calendar-participants-heading"><view class="section-title">{{detail.participantsTitle}}</view><button wx:if="{{detail.participants.length}}" class="secondary-btn ui-motion-button calendar-roster-toggle" bindtap="toggleParticipants" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{participantsExpanded ? copy.participantsCollapse : copy.participantsExpand}}</button></view>
+                  <view class="calendar-participants-heading"><view class="section-title">{{detail.participantsTitle}}</view><button wx:if="{{detail.participants.length}}" class="secondary-btn ui-motion-button calendar-roster-toggle ui-action-compact" bindtap="toggleParticipants" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{participantsExpanded ? copy.participantsCollapse : copy.participantsExpand}}</button></view>
                   <view wx:if="{{!detail.participants.length}}" class="calendar-note">{{copy.noParticipants}}</view>
                   <readonly-person-table wx:if="{{participantsExpanded}}" people="{{detail.participants}}" empty-text="{{copy.noParticipants}}" />
                 </view>

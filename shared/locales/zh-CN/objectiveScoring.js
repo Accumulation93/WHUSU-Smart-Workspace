@@ -85,7 +85,7 @@ module.exports = Object.freeze({
   count: '已录入数量',
   progress: (count, total) => '共 ' + total + ' 个评分对象，已录入 ' + count + ' 个',
   missing: '尚未录入',
-  missingResult: '还有应计入总分的客观分数尚未录入，暂时无法计算总分。',
+  missingResult: '仍有客观分数未录入，暂时无法计算总分。',
   resultHint: '同一规则下，每个对象只保留最后保存的分数。',
   noActivities: '暂无可用的评分活动，请联系管理员核对活动设置。',
   noItems: '本次活动还没有客观录入规则。',
@@ -95,9 +95,9 @@ module.exports = Object.freeze({
   download: '下载模板',
   templateName: name => name + '客观数据导入模板.csv',
   chooseFile: '选择文件',
-  fileHint: '按 CSV 或 XLSX 模板逐行填完所有题。整行分数留空或未列出的对象保留原分数，0 计为零分。',
-  singleScoreHint: '按 CSV 或 XLSX 模板填写。留空保留原分数，0 计为零分。',
-  singleSheet: '请将要导入的数据放在一个工作表中，另存为只有这一个工作表的文件后再选择。',
+  fileHint: '请用 CSV 或 XLSX 模板，每行填完所有题。要保留某个对象的原分数，可省略该行或将该行分数全部留空。填 0 记零分。',
+  singleScoreHint: '请用 CSV 或 XLSX 模板填写。留空保留原分数，填 0 记零分。',
+  singleSheet: '导入文件只能有一个工作表。请把要导入的数据放在同一张表里，单独另存后重新选择。',
   preview: '导入预览',
   importConfirm: (name, count, overwrittenCount) => {
     const first = '将为「' + name + '」导入 ' + count + ' 个评分对象的分数。';
@@ -120,18 +120,18 @@ module.exports = Object.freeze({
   invalidAnswer: (index, title) => '请核对第 ' + index + ' 题「' + title + '」，并按该题要求填写分数。',
   invalidAnswers: (rowNumber, questionIndex) => {
     const location = '第 ' + rowNumber + ' 行' + (questionIndex ? '第 ' + questionIndex + ' 题' : '');
-    return location + '的分数缺失或不符合要求。请按题目要求填完该行所有分数后再导入。';
+    return location + '缺少分数或分值不符合要求。请核对分值，填完这一行的所有题后再导入。';
   },
   invalidWeight: '权重必须大于 0 且不超过 10000，最多保留 3 位小数。请修改后再保存。',
   invalidImporter: '请至少选择一个有效的成员岗位或超级管理员身份，已失效的身份请先移除。',
   invalidScope: '请选择全部评分对象，或至少指定一个有效的评分对象。',
   duplicateName: '本次活动已有同名规则，请更换名称或编辑已有规则。',
-  changed: '数据已发生变化。请刷新后核对最新内容，再决定是否继续。',
+  changed: '客观数据可能已更新。请刷新列表，核对后再操作。',
   locked: '本次活动的结果已公示，无法修改客观数据。如需更正，请联系管理员。',
   templateLocked: '使用这个模板的活动已有结果公示，暂时无法修改题目或分值。如需更正，请联系活动管理员。',
   forbidden: '当前工作角色没有操作权限，请切换工作角色或联系管理员。',
   unavailable: '暂时无法使用这项客观数据，请刷新列表或联系管理员。',
-  invalidTable: '请核对文件格式和表头，并按本规则的模板填写至少一个评分对象的分数后重新选择文件。',
+  invalidTable: '请用这条规则的导入模板，核对文件格式和表头。至少填完一个对象的分数后，重新选择文件。',
   invalidRow: rowNumber => '第 ' + rowNumber + ' 行有误，请核对对象编号、分数和列数，修改后再导入。',
   duplicateRow: rowNumber => '第 ' + rowNumber + ' 行的对象编号重复。请为每个对象只保留一行。',
   outOfScope: rowNumber => '第 ' + rowNumber + ' 行的对象不在这条规则的范围内。请下载最新模板，核对对象编号后再导入。',

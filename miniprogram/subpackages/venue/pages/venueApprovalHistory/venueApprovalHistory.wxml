@@ -13,11 +13,15 @@
       <view class="history-context">{{currentContextText}}</view>
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="history-scroll ui-dialog-scroll--pane" scroll-y>
         <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
-        <block wx:if="{{!loading}}">
+        <view class="stack-tight" wx:elif="{{errorText}}">
+          <view class="panel-note">{{errorText}}</view>
+          <button class="secondary-btn ui-motion-button" bindtap="loadData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{retryAction}}</button>
+        </view>
+        <block wx:else>
           <view class="history-item ui-motion-card" wx:for="{{history}}" wx:key="id" data-id="{{item.id}}" bindtap="viewDetail" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
             <view class="history-item-head">
               <view class="history-item-title">{{item.title || localeCopy.copy_9639901862}}</view>
-              <text class="history-status {{item._statusClass}}">{{item._statusLabel}}</text>
+              <text class="ui-static-badge ui-static-badge--status-{{item.displayStatus}}">{{item._statusLabel}}</text>
             </view>
             <view class="history-item-meta">{{item.venueName}}<text wx:if="{{item.venueLocation}}"> · {{item.venueLocation}}</text></view>
             <view class="history-item-meta" wx:if="{{item.applicantName}}"><text class="flow-detail-label">{{localeCopy.copy_7d935d1225}}</text>{{item.applicantName}}</view>

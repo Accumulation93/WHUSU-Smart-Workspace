@@ -13,7 +13,7 @@
           <ui-icon name="chevron-right" tone="muted" sizeRole="row-leading" />
         </view>
       </view>
-      <button wx:if="{{!readOnly}}" class="secondary-btn ui-motion-button authorization-compact authorization-permission-batch"
+      <button wx:if="{{!readOnly}}" class="secondary-btn ui-motion-button authorization-compact authorization-permission-batch ui-action-compact"
         data-key="{{business.key}}" aria-label="{{business.batchAriaLabel}}" disabled="{{busy}}" bindtap="toggleCapabilityGroup"
         hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{business.batchLabel}}</button>
     </view>
@@ -36,7 +36,7 @@
             <view class="authorization-permission-group-title">{{group.label}}</view>
             <view class="authorization-summary">{{group.summary}}</view>
           </view>
-          <button wx:if="{{!readOnly}}" class="secondary-btn ui-motion-button authorization-compact authorization-permission-batch"
+          <button wx:if="{{!readOnly}}" class="secondary-btn ui-motion-button authorization-compact authorization-permission-batch ui-action-compact"
             data-key="{{business.key}}" data-group="{{group.key}}" aria-label="{{group.batchAriaLabel}}" disabled="{{busy}}" bindtap="toggleCapabilityGroup"
             hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{group.batchLabel}}</button>
         </view>

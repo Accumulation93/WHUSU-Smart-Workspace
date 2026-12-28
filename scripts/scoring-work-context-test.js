@@ -62,8 +62,8 @@ const syncStart = scoreSource.indexOf('syncCurrentQuestion: function (nextIndex)
 const syncEnd = scoreSource.indexOf('\n  collapseKeyboard:', syncStart);
 const syncSource = scoreSource.slice(syncStart, syncEnd);
 assert(syncSource.includes('currentQuestionIndex: idx'));
-assert(syncSource.includes('currentQuestion: q'));
-assert(syncSource.includes('keyboardCollapsed: q ? q.isDiscrete === true : this.data.keyboardCollapsed'), '选题、当前题与键盘展开状态必须在一次 setData 中原子同步，离散题保持选项态并收起数字键盘');
+assert(syncSource.includes('currentQuestion: manual && q && !q.isDiscrete ? null : q'));
+assert(syncSource.includes('keyboardCollapsed: manual || !!this.data.submissionReview || (q ? q.isDiscrete === true : this.data.keyboardCollapsed)'), '选题、当前题与键盘展开状态必须在一次 setData 中原子同步，离散题保持选项态并收起数字键盘');
 
 const focusStart = scoreSource.indexOf('focusQuestion: function (e)');
 const focusEnd = scoreSource.indexOf('\n  onKeyboardTap:', focusStart);
@@ -71,9 +71,22 @@ const focusSource = scoreSource.slice(focusStart, focusEnd);
 assert(focusSource.includes('showShortToast(localeCopy.historicalReadOnlyTap)'), '历史只读评分点击时必须给出明确反馈');
 assert(focusSource.includes('this.syncCurrentQuestion(index)'));
 
-assert(scoreTemplateSource.includes('class="readonly-chip"'));
-assert(scoreTemplateSource.includes('class="question-heading"'));
-assert(scoreTemplateSource.includes('class="question-max-chip"'));
+assert(scoreTemplateSource.includes('class="ui-static-badge ui-static-badge--muted" wx:if="{{readOnly}}">{{localeCopy.historicalReadOnlyShort}}'));
+assert(scoreTemplateSource.includes('class="ui-question-heading"'));
+assert(scoreTemplateSource.includes('class="ui-static-badge ui-static-badge--index">{{index + 1}}'));
+assert(scoreTemplateSource.includes('class="question-title ui-question-title">{{item.question}}'));
+assert(scoreTemplateSource.includes('wx:if="{{!degradedHistory}}" class="ui-static-badge ui-static-badge--score">{{fmt.one(localeCopy.scoreValue, item.maxValue)}}'));
+const globalStyles = fs.readFileSync(path.join(root, 'miniprogram/app.wxss'), 'utf8');
+assert(globalStyles.includes("@import './styles/static-badges.wxss';"));
+const sharedStyles = fs.readFileSync(path.join(root, 'miniprogram/styles/static-badges.wxss'), 'utf8');
+const badge = sharedStyles.match(/\.ui-static-badge\s*\{([^}]+)\}/)[1];
+for (const rule of ['display: inline-flex', 'flex: none', 'align-items: center', 'justify-content: center',
+  'min-height: var(--ui-badge-min-height)', 'padding: var(--ui-badge-padding-y) var(--ui-badge-padding-x)',
+  'line-height: 1.3', 'white-space: nowrap']) assert(badge.includes(rule), rule);
+assert(!/(?:^|;)\s*height\s*:/.test(badge), '静态标记须随字体自然增高');
+assert(!scoreStyleSource.includes('.ui-static-badge'), '评分页不得重复设置标记的尺寸');
+assert(/\.ui-question-heading\s*\{[^}]*flex-wrap:\s*wrap;[^}]*align-items:\s*center;/.test(sharedStyles));
+assert(/\.ui-question-title\s*\{[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/.test(sharedStyles));
 assert(scoreTemplateSource.includes('<text class="template-footer-label">{{localeCopy.copy_3e5a801039}}</text>'), '题目卡小计不得重复长模板名挤压分值');
 assert(scoreStyleSource.includes('font-size: var(--ui-type-body);'));
 assert(!/\.summary-total-score\s*\{[^}]*font-size:\s*var\(--ui-type-page\)/s.test(scoreStyleSource), '总分不应使用页面标题字号');

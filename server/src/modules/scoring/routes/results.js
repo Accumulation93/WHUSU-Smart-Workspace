@@ -38,6 +38,7 @@ const {
   listScoreCalculationGroups,
   buildUnknownRatioSummaryForTargets
 } = require('../utils/scoreCalc');
+const { createCompletionPolicyKeyResolver } = require('../utils/calculationSnapshotSignature');
 const {
   QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
   UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION
@@ -614,7 +615,7 @@ function buildTaskData(scorerMembers, rules, records, options = {}) {
             scorerKey, scorerId: scorer.id, scorerName: scorer.name,
             scorerStudentId: scorer.studentId,
             scorerPersonId: scorer.personId, scorerAssignmentId: scorer.assignmentId,
-            scorerAssignmentKind: scorer.assignmentKind,
+            scorerAssignmentKind: scorer.assignmentNature,
             scorerDepartmentId: scorer.departmentId, scorerIdentityId: scorer.identityId,
             scorerWorkGroupId: scorer.workGroupId,
             scorerDepartment: scorer.department, scorerIdentity: scorer.identity,
@@ -664,7 +665,9 @@ function buildTaskData(scorerMembers, rules, records, options = {}) {
 
   expectedPairs.forEach((task) => {
     const taskRecords = pairRecordsMap.get(task.pairKey) || [];
-    const hasRecord = taskRecords.some((r) => safeString(r.ruleId) === task.ruleId);
+    // 对象提交按活动、岗位和对象唯一。更换规则后沿用原记录，不能再要求同一岗位重交。
+    const hasRecord = taskRecords.some(r => task.targetKind === 'object'
+      ? r.targetKind === 'object' : safeString(r.ruleId) === task.ruleId);
     if (!hasRecord) return;
     const scorerStat = scorerTaskMap.get(task.scorerKey);
     if (scorerStat) {
@@ -1033,7 +1036,8 @@ async function isRecordExcludedByRequireAll(record, activityId) {
     .map(target => safeString(target && target.subjectKey))
     .filter(Boolean));
   if (!requiredKeys.size) return false;
-  const policySignature = safeString(snapshot.calculationPolicySignature);
+  const completionPolicyKey = createCompletionPolicyKeyResolver();
+  const policyKey = completionPolicyKey(snapshot);
   const scorerSubjectKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey);
   const rows = await scoreRecordModel.getByScorerSubject(scorerSubjectKey, activityId);
   const completedKeys = new Set();
@@ -1041,7 +1045,7 @@ async function isRecordExcludedByRequireAll(record, activityId) {
     const checked = validateCalculationSnapshot(row, activityId);
     if (!checked.ok) continue;
     if (safeString(checked.snapshot.scorer && checked.snapshot.scorer.subjectKey) !== scorerSubjectKey
-      || safeString(checked.snapshot.calculationPolicySignature) !== policySignature) continue;
+      || completionPolicyKey(checked.snapshot) !== policyKey) continue;
     completedKeys.add(safeString(checked.snapshot.target && checked.snapshot.target.subjectKey));
   }
   return [...requiredKeys].some(key => !completedKeys.has(key));
@@ -1049,12 +1053,12 @@ async function isRecordExcludedByRequireAll(record, activityId) {
 
 function collectRequireAllExcludedRecordIds(records, relatedRows, activityId) {
   const requiredByBucket = new Map();
+  const completionPolicyKey = createCompletionPolicyKeyResolver();
   (records || []).forEach((record) => {
     const snapshot = record && record.calculationSnapshot;
     if (!snapshot || !snapshot.clause || snapshot.clause.requireAllComplete !== true) return;
     const scorerSubjectKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey);
-    const policySignature = safeString(snapshot.calculationPolicySignature);
-    const bucketKey = scorerSubjectKey + '||' + policySignature;
+    const bucketKey = scorerSubjectKey + '||' + completionPolicyKey(snapshot);
     if (!requiredByBucket.has(bucketKey)) {
       requiredByBucket.set(bucketKey, {
         required: new Set((snapshot.clause.requiredTargets || [])
@@ -1068,7 +1072,7 @@ function collectRequireAllExcludedRecordIds(records, relatedRows, activityId) {
     if (!validation.ok) return;
     const snapshot = validation.snapshot;
     const bucketKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey) + '||'
-      + safeString(snapshot.calculationPolicySignature);
+      + completionPolicyKey(snapshot);
     const bucket = requiredByBucket.get(bucketKey);
     if (bucket) bucket.completed.add(safeString(snapshot.target && snapshot.target.subjectKey));
   });
@@ -1077,7 +1081,7 @@ function collectRequireAllExcludedRecordIds(records, relatedRows, activityId) {
     const snapshot = record && record.calculationSnapshot;
     if (!snapshot || !snapshot.clause || snapshot.clause.requireAllComplete !== true) return;
     const bucketKey = safeString(snapshot.scorer && snapshot.scorer.subjectKey) + '||'
-      + safeString(snapshot.calculationPolicySignature);
+      + completionPolicyKey(snapshot);
     const bucket = requiredByBucket.get(bucketKey);
     if (!bucket) return;
     if ([...bucket.required].some((key) => !bucket.completed.has(key))) {
@@ -1162,6 +1166,7 @@ function inspectImmutableRecords(records, activityId, options) {
 function buildImmutableTaskData(records) {
   const targetBySubjectKey = new Map();
   const completionBuckets = new Map();
+  const completionPolicyKey = createCompletionPolicyKeyResolver();
   const submittedByTarget = new Map();
 
   records.forEach((record) => {
@@ -1176,7 +1181,7 @@ function buildImmutableTaskData(records) {
       targetWorkGroup: safeString(record.targetWorkGroup)
     });
     const completionKey = safeString(snapshot.scorer.subjectKey)
-      + '||' + safeString(snapshot.calculationPolicySignature);
+      + '||' + completionPolicyKey(snapshot);
     if (!completionBuckets.has(completionKey)) {
       completionBuckets.set(completionKey, {
         key: completionKey,
@@ -1989,10 +1994,12 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       ? await participantService.listParticipants(orgId, granularity)
       : membersRaw;
     const scorerDirectory = scorerDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
+    // 当前任务不要求补评失效对象，历史结果和分数仍保留提交时的快照。
+    const objectTasks = scopedActivity.target_kind === 'object' && ['completion', 'scorerTargets'].includes(dataType);
     const currentTaskData = buildTaskData(scorerDirectory, activeRules, taskRecords, {
-      targetMembers: normalizedTargetDirectory
+      targetMembers: objectTasks ? normalizedTargetDirectory.filter((_, index) => membersRaw[index].isAvailable !== false) : normalizedTargetDirectory
     });
-    let completionData = currentTaskData.scorerTaskRows.length
+    let completionData = currentTaskData.scorerTaskRows.length || objectTasks
       ? Object.assign({}, currentTaskData, { excludedRecordIds: taskData.excludedRecordIds })
       : taskData;
     if (access) {
@@ -2515,9 +2522,10 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       : membersRaw;
     const scorerDirectory = scorerDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
     const currentTaskData = buildTaskData(scorerDirectory, activeRules, taskRecords, {
-      targetMembers: members
+      targetMembers: activity.target_kind === 'object' && reportType === 'completion'
+        ? members.filter((_, index) => membersRaw[index].isAvailable !== false) : members
     });
-    let completionData = currentTaskData.scorerTaskRows.length
+    let completionData = currentTaskData.scorerTaskRows.length || (activity.target_kind === 'object' && reportType === 'completion')
       ? Object.assign({}, currentTaskData, { excludedRecordIds: taskData.excludedRecordIds })
       : taskData;
     if (access) {
@@ -2544,8 +2552,9 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         diagnosticRecordIds: access?.diagnosticRecordIds,
         currentTemplateWeights,
         ...(activeRules.length ? {
+          // 与结果页一致，用活动完整规则确定计分权重。任务权限只限制可见任务，导出行仍由 access.target 核对。
           expectedTemplateWeightsByTarget: buildExpectedTemplateWeightsFromTasks(
-            completionData,
+            currentTaskData,
             members,
             currentTemplateWeights
           )

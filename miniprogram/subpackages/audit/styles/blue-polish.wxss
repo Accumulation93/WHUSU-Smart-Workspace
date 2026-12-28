@@ -179,13 +179,6 @@ textarea {
   flex-shrink: 0;
 }
 
-.primary-btn,
-.secondary-btn,
-.danger-btn {
-  border-radius: var(--ui-control-radius, 28rpx);
-  font-weight: 700;
-}
-
 .inner-scroll,
 .popup-scroll {
   box-sizing: border-box;
@@ -308,24 +301,6 @@ textarea {
   border-color: rgba(252, 165, 165, 0.58);
 }
 
-/* Popup close is plain text plus x, not a pill button. */
-.popup-close {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 8rpx !important;
-  padding: 4rpx 0 4rpx 16rpx !important;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: #475569 !important;
-  font-size: var(--ui-type-control) !important;
-  font-weight: 700 !important;
-  white-space: nowrap !important;
-}
-
-.popup-close::before { display: none !important; content: none !important; }
-.popup-close::after { content: "×" !important; color: #2563eb !important; font-size: var(--ui-type-value) !important; font-weight: 800 !important; line-height: 1 !important; }
-
 @media (min-width: 520px) {
   .large-scroll {
     max-height: none;
@@ -344,10 +319,6 @@ textarea {
     padding: 8px 0 8px 14px !important;
     font-size: var(--ui-type-meta) !important;
     line-height: 20px !important;
-  }
-
-  .popup-close::after {
-    font-size: var(--ui-type-section) !important;
   }
 
   .audit-submission-name,

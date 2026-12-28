@@ -3,7 +3,13 @@ import { mockApi, PENDING_STEP } from './fixtures.js';
 import copy from '../../src/locales/zh-CN/shared/contactDirectory.js';
 
 const key = 'a'.repeat(96), other = 'b'.repeat(96);
-test('authorized person opens only that contact, related positions reauthorize, parent action stays idle', async ({page}) => {
+async function expectPlainName(name) {
+  const textColor = await name.evaluate(element => getComputedStyle(element.parentElement).color);
+  await expect(name).toHaveCSS('color', textColor);
+  await expect(name).toHaveCSS('text-decoration-line', 'none');
+}
+
+test('authorized person opens only that contact, related positions reauthorize, parent action stays idle', async ({page}, testInfo) => {
   await mockApi(page);
   let lookups=0, lists=0, submissionReads=0;
   await page.route('**/api/resolvePersonLinks', route=>{
@@ -22,9 +28,26 @@ test('authorized person opens only that contact, related positions reauthorize, 
   const link=page.getByRole('link',{name:PENDING_STEP.submitterName,exact:true});
   await expect(link).toBeVisible();
   expect(await link.evaluate(el=>Boolean(el.closest('button')))).toBe(false);
-  await link.click();
+  await expectPlainName(link);
+  await expect(link).toHaveCSS('cursor', 'pointer');
+  await page.screenshot({ path: testInfo.outputPath('person-link.png'), animations:'disabled' });
+  await link.hover();
+  await expectPlainName(link);
+  const colors = new Set();
+  for (const token of ['--ui-text', '--ui-blue-700', '--ui-on-primary']) {
+    await link.evaluate((element, name) => element.parentElement.style.color = 'var(' + name + ')', token);
+    await expectPlainName(link);
+    colors.add(await link.evaluate(element => getComputedStyle(element).color));
+  }
+  expect(colors.size).toBe(3);
+  await link.evaluate(element => element.parentElement.style.removeProperty('color'));
+  await page.mouse.down();
+  await expectPlainName(link);
+  await expect(link).toHaveCSS('opacity', '0.72');
+  await page.mouse.up();
   await expect(page).toHaveURL(/contactKey=/);
   await expect(page.locator('.directory-identity')).toContainText('Authorized person');
+  await expectPlainName(page.locator('.directory-identity .section-title'));
   await expect(page.getByRole('link',{name:copy.call})).toHaveAttribute('href','tel:13800138000');
   expect(lookups).toBeGreaterThanOrEqual(2);expect(lists).toBe(0);expect(submissionReads).toBe(0);
   await page.locator('summary').click();
@@ -40,6 +63,7 @@ test('missing authorization stays plain, authorization revoked before click neve
   await page.goto('/web/audit/pending');
   await expect(page.getByText(PENDING_STEP.submitterName,{exact:true})).toBeVisible();
   await expect(page.getByRole('link',{name:PENDING_STEP.submitterName,exact:true})).toHaveCount(0);
+  await expectPlainName(page.getByText(PENDING_STEP.submitterName,{exact:true}));
   allowed=true;await page.reload();
   const link=page.getByRole('link',{name:PENDING_STEP.submitterName,exact:true});await expect(link).toBeVisible();
   allowed=false;await link.click();
@@ -52,6 +76,14 @@ test('admin person navigation opens existing HR detail API with the authorized m
   await page.route('**/api/resolvePersonLinks',route=>route.fulfill({json:{status:'success',links:route.request().postDataJSON().references.map(ref=>({ref:ref.kind+':'+ref.id,target:{kind:'hr',hrId:'hr-2'}}))}}));
   let reads=0;
   await page.route('**/api/getHrPersonDetail',route=>{expect(route.request().postDataJSON()).toEqual({hrId:'hr-2'});reads++;return route.fulfill({json:{status:'success',profile:{name:'HR person',studentId:'20260002'},auditStatusText:'Active',values:{phone:'13800138000'},template:{fields:[{id:'phone',label:'Phone',type:'phone'}]}}});});
-  await page.goto('/web/audit/pending');await page.getByRole('link',{name:PENDING_STEP.submitterName,exact:true}).click();
+  await page.goto('/web/audit/pending');
+  const link=page.getByRole('link',{name:PENDING_STEP.submitterName,exact:true});
+  await expect(link).toBeVisible();
+  await page.locator('.audit-row-open').first().focus();
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  await expect(link).toHaveCSS('outline-style', 'solid');
+  await expectPlainName(link);
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('dialog')).toContainText('HR person');await expect(page.getByRole('dialog')).toContainText('13800138000');expect(reads).toBe(1);
 });

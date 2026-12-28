@@ -1,11 +1,11 @@
 <view class="ui-list-filter-row" wx:if="{{options.length}}">
   <view class="ui-list-filter-label" wx:if="{{label}}">{{label}}</view>
   <view class="ui-list-filter-viewport">
-    <scroll-view class="ui-list-filter-scroll ui-dialog-scroll--x" scroll-x enhanced show-scrollbar="{{false}}">
+    <scroll-view class="ui-list-filter-scroll ui-dialog-scroll--x" scroll-x enhanced show-scrollbar="{{false}}" scroll-into-view="{{multiple ? '' : 'choice-' + value}}">
       <view class="ui-list-filter-track">
-        <view wx:for="{{options}}" wx:key="index" class="ui-list-filter-chip {{(multiple ? item.selected : value === item.index) ? 'is-active' : ''}} ui-motion-chip" role="button" aria-pressed="{{multiple ? item.selected : value === item.index}}" data-index="{{item.index}}" catchtap="choose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+        <view wx:for="{{options}}" wx:key="choiceToken" id="choice-{{index}}" class="ui-list-filter-chip {{(multiple ? item.selected : value === item.index) ? 'is-active' : ''}} ui-motion-chip" role="button" aria-label="{{item.label}} {{item.departmentName}}" aria-pressed="{{multiple ? item.selected : value === item.index}}" data-index="{{item.index}}" data-choice-token="{{item.choiceToken}}" data-scope-version="{{scopeVersion}}" catchtap="choose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <text>{{item.label}}</text>
-          <text wx:if="{{item.departmentName}}" class="ui-role-tag ui-role-tag-department">{{item.departmentName}}</text>
+          <text wx:if="{{item.departmentName && item.departmentName !== departmentContext}}" class="ui-role-tag ui-role-tag-department">{{item.departmentName}}</text>
         </view>
       </view>
     </scroll-view>

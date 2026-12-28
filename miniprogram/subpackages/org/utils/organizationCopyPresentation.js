@@ -192,4 +192,79 @@ function copiedConfigurationDestination(draft) {
   }
   return null;
 }
-module.exports = { describeConfiguration, copiedConfigurationDestination };
+
+function copyGroupLimits(payload, ref, mapping) {
+  const groups = ref.kind === 'workGroup';
+  const limits = [];
+  function list(value) {
+    return Array.isArray(value) ? value : String(value || '').split(',').filter(Boolean);
+  }
+  function restrict(departments, workGroups) {
+    if (!list(workGroups).includes(ref.token)) return;
+    const ids = list(departments).map(token => mapping[token]).filter(Boolean);
+    if (ids.length) limits.push(new Set(ids));
+  }
+  if (groups) {
+    const data = payload || {};
+    restrict(data.departmentReference, data.workGroupReference);
+    const rule = data.rule || {};
+    for (const clause of (rule.audience || []).concat(rule.targets || [])) {
+      if (!clause.sameDepartment && !clause.sameWorkGroup) restrict(clause.departmentIds, clause.workGroupIds);
+    }
+    const condition = row => {
+      if (row.departmentScope === 'specific' && row.workGroupScope === 'specific') {
+        restrict(row.specificDepartmentId, row.specificWorkGroupId);
+      }
+    };
+    (data.starterConditions || []).forEach(condition);
+    for (const step of data.steps || []) (step.conditions || step.rules || []).forEach(condition);
+  }
+  return limits;
+}
+
+function copyReferenceOptions(payload, ref, mapping, choices, batchDepartment, batchLabel, groupLabels, qualify) {
+  const groups = ref.kind === 'workGroup';
+  const limits = copyGroupLimits(payload, ref, mapping);
+  const labels = groups && groupLabels && qualify ? groupLabels(choices.map(choice => ({
+    name: choice.workGroupName || choice.name, departmentId: choice.departmentId,
+    departmentName: choice.workGroupName && choice.departmentId && !choice.batchItemId ? choice.departmentName : ''
+  })), qualify) : null;
+  const rows = [];
+  for (const [index, choice] of choices.entries()) {
+    const batchId = choice.batchItemId || (String(choice.id).startsWith('batch:') ? choice.id.slice(6) : '');
+    const raw = choice.workGroupName || choice.name;
+    const name = (batchId ? batchLabel + ' · ' : '') + (labels && labels[index] || raw);
+    if (!groups) {
+      rows.push({ id: choice.id, name });
+      continue;
+    }
+    const department = batchId ? batchDepartment(batchId) : { id: choice.departmentId, name: choice.departmentName };
+    if (batchId && !department) continue;
+    const legacy = !batchId && choice.departmentId == null;
+    if (!legacy && limits.some(ids => !ids.has(department.id))) continue;
+    const row = { id: choice.id, name, departmentId: department.id || '', departmentName: department.name || '' };
+    if (!batchId && name !== raw) row.originalName = raw;
+    rows.push(row);
+  }
+  return rows;
+}
+
+function copyDepartmentOptions(rows, payload, ref, mapping, choices, label) {
+  if (ref.kind !== 'workGroup' || rows.some(row => !row.departmentId)) return [];
+  const limits = copyGroupLimits(payload, ref, mapping);
+  const departments = new Map();
+  if (limits.length) {
+    for (const option of choices) {
+      if (limits.every(ids => ids.has(option.id))) departments.set(option.id, option.name);
+    }
+  }
+  for (const row of rows) {
+    if (row.departmentId && row.departmentName) departments.set(row.departmentId, row.departmentName);
+  }
+  const options = Array.from(departments, ([id, name]) => ({ id, name }));
+  if (!options.length) return [];
+  const filter = { key: 'departmentId', label, options };
+  if (limits.length && options.length === 1) filter.defaultId = options[0].id;
+  return [filter];
+}
+module.exports = { describeConfiguration, copiedConfigurationDestination, copyReferenceOptions, copyDepartmentOptions };

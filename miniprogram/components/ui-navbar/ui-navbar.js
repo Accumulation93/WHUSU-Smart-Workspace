@@ -8,14 +8,6 @@ const draftLeave = require('../../utils/draftLeave');
 // 这里只做兜底补齐，保证任何页面都不会只显示一个短标题。
 const BRAND = copy.brandName;
 const BRAND_SUFFIX = ' - ' + BRAND;
-/*
- * 顶栏标题字号全站统一为 12px（令牌 --ui-type-meta）：这是能让最长标题
- * 「场地借用审批详情 - WHUSU智慧工作台」在 360px 以上手机上完整显示的最大字号。
- * 字号只在这里与 WXSS 的 --ui-type-meta 各写一次，页面不得再各自调整。
- */
-const HEADING_FONT_PX = 12;
-// 左侧有返回键或页面自定义键时，标题可用的起点 = 键宽 + 间距 + 内边距。
-const LEFT_RESERVE_PX = 50;
 const FALLBACK_WINDOW_WIDTH = 375;
 
 function withBrandSuffix(title) {
@@ -25,38 +17,6 @@ function withBrandSuffix(title) {
   return text + BRAND_SUFFIX;
 }
 
-// 粗略估宽：中日韩字符与全角标点按一个字号宽，拉丁字母按大写/小写分别估算。
-function estimateTextWidth(text, fontSize) {
-  let units = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code >= 0x2e80) units += 1;
-    else if (code >= 65 && code <= 90) units += 0.68;
-    else if (code >= 97 && code <= 122) units += 0.52;
-    else if (code >= 48 && code <= 57) units += 0.56;
-    else if (code === 32) units += 0.29;
-    else units += 0.4;
-  }
-  return units * fontSize;
-}
-
-function fitHeading(text, screenWidth, capsuleInset, leftReserve) {
-  const centeredWidth = Math.max(96, screenWidth - capsuleInset * 2);
-  const widestWidth = Math.max(96, screenWidth - leftReserve - capsuleInset);
-  const baseWidth = estimateTextWidth(text, HEADING_FONT_PX);
-  // 1）统一字号就能在屏幕正中间放完整：保持居中，和微信默认顶栏一致。
-  if (baseWidth <= centeredWidth - 4) {
-    return { left: capsuleInset };
-  }
-  // 2）居中放不下，但把标题往左借一点（不压住返回键）能放完整：宁可轻微偏左也不缩小字号。
-  if (baseWidth <= widestWidth - 4) {
-    const left = Math.max(leftReserve, Math.round(screenWidth - capsuleInset - baseWidth));
-    return { left: left };
-  }
-  // 3）极窄屏（约 320px 以下）也放不下：仍用统一字号，靠右贴齐胶囊，
-  //    由标题自身的省略号兜底，不再为个别机型单独改字号。
-  return { left: leftReserve };
-}
 
 function readPageDepth() {
   try {
@@ -71,8 +31,8 @@ function readPageDepth() {
  * 全站统一顶栏。页面把 `<ui-navbar title="{{navigationTitle}}" />` 放在模板第一行即可：
  * 组件自己量状态栏与胶囊位置、自己固定定位、自己占位，页面不再需要算高度。
  *
- * 标题带“ - WHUSU智慧工作台”后缀，太长时自动降一档字号（仍取现有语义令牌），
- * 保证标题完整显示而不是被截断。返回键默认“有上一页才显示”，与微信原生一致；
+ * 标题带“ - WHUSU智慧工作台”后缀，先让出居中留白，窄屏允许换行。
+ * 返回键默认“有上一页才显示”，与微信原生一致；
  * 左侧放自定义内容时传 leftMode="slot"。
  */
 Component({
@@ -99,6 +59,7 @@ Component({
     totalHeight: 64,
     headingText: BRAND,
     headingLeft: 0,
+    headingBalance: 0,
     showBack: false,
     backAria: copy.backAria,
     refreshingText: copy.refreshing
@@ -167,7 +128,8 @@ Component({
         totalHeight: metrics.totalHeight,
         showBack: showBack,
         headingText: heading.text,
-        headingLeft: heading.left
+        headingLeft: heading.left,
+        headingBalance: heading.balance
       });
       // 顶栏占位与宿主已有的可用高度必须来自同一次测量，避免返回后仍保留横屏补偿。
       const host = this._hostPage;
@@ -181,9 +143,11 @@ Component({
       const screenWidth = Number(metrics.windowWidth) > 0 ? Number(metrics.windowWidth) : FALLBACK_WINDOW_WIDTH;
       const capsuleInset = Number(metrics.capsuleInset) || 0;
       const hasLeftControl = leftMode === 'slot' || showBack;
-      const leftEdge = hasLeftControl ? LEFT_RESERVE_PX : capsuleInset;
-      const fit = fitHeading(text, screenWidth, capsuleInset, leftEdge);
-      return { text: text, left: fit.left };
+      // 预留左侧 20rpx 内边距、64rpx 按钮和间距，平板使用固定尺寸。
+      const controlEnd = screenWidth < 520 ? Math.ceil(screenWidth * 84 / 750) : 48;
+      const left = hasLeftControl ? Math.max(56, controlEnd + 8) : 12;
+      // 对称留白只占空余空间，让实际排版决定何时向左借位。
+      return { text, left, balance: Math.max(0, capsuleInset - left) };
     },
 
     onBackTap() {

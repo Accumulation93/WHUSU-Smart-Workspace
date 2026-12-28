@@ -1,3 +1,4 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const appToast = require('../../../../utils/appToast');
 const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/org/pages/adminPermissions/adminPermissions');
@@ -11,20 +12,44 @@ const adminPermissions = require('../../../../utils/adminPermissions');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 
+function directoryView(admins, keyword) {
+  const query = String(keyword || '').trim().toLowerCase();
+  const filteredAdmins = query ? admins.filter(function(item) {
+    return String(item.name || '').toLowerCase().indexOf(query) >= 0
+      || String(item.adminLevelLabel || '').toLowerCase().indexOf(query) >= 0;
+  }) : admins;
+  return { keyword, filteredAdmins, directoryCountText: legacyCopy.directoryPeopleCount(filteredAdmins.length) };
+}
+
+function clearDirectory(loadError) {
+  return {
+    loadError, readOnly: false, admins: [], filteredAdmins: [], directoryCountText: '', keyword: '',
+    operatorLevelLabel: '', openingId: '', selectedAdmin: null, permissionGroups: [],
+    editorVisible: false, contextSwitchGuardVisible: false
+  };
+}
+
+function accessChanged(error) {
+  return error && (error.statusCode === 403 || error.status === 'permission_denied' || error.status === 'forbidden'
+    || error.status === 'authorization_legacy_read_only');
+}
+
 function cloneGroups(groups) {
   return permissionView.groups(groups).map(function(group) {
     const permissions = (group.permissions || []).map(function(item) { return Object.assign({}, item); });
     const editablePermissions = permissions.filter(function(item) { return item.editable; });
+    const displayed = editablePermissions.length ? editablePermissions : permissions;
     return Object.assign({}, group, {
       permissions: permissions,
       grantedCount: permissions.filter(function(item) { return item.granted; }).length,
       editableCount: editablePermissions.length,
-      allGranted: editablePermissions.length > 0 && editablePermissions.every(function(item) { return item.granted; })
+      allGranted: displayed.length > 0 && displayed.every(function(item) { return item.granted; })
     });
   });
 }
 
 Page({
+  behaviors: [pageKeyboardBehavior],
   data: {
     localeCopy,
     authorizationCopy,
@@ -39,6 +64,8 @@ Page({
     operatorLevelLabel: '',
     admins: [],
     filteredAdmins: [],
+    directoryCountText: '',
+    openingId: '',
     keyword: '',
     selectedAdmin: null,
     permissionGroups: [],
@@ -47,33 +74,19 @@ Page({
   },
 
   onLoad() {
-    this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
     this._active = true;
-    this.setData({ organizationName: orgSession.getSnapshot().orgName || '' });
+    this.setData({ navTopPx: getNavigationBarMetrics().totalHeight, organizationName: orgSession.getSnapshot().orgName || '' });
   },
 
   onShow() {
     this._active = true;
-    const state = orgSession.consume(this);
-    if (state.changed) {
-      orgSession.invalidateRequests(this);
-      this.setData({
-        organizationName: state.snapshot.orgName || '',
-        admins: [],
-        loadError: '',
-        filteredAdmins: [],
-        selectedAdmin: null,
-        permissionGroups: [],
-        editorVisible: false
-      });
-    }
-    this.loadPage();
+    return this.loadPage();
   },
 
   onHide() {
     this._active = false;
     orgSession.invalidateRequests(this);
-    this.setData({ loading: false, saving: false, editorVisible: false, selectedAdmin: null, permissionGroups: [], contextSwitchGuardVisible: false });
+    this.setData({ openingId: '', loading: false, saving: false, editorVisible: false, selectedAdmin: null, permissionGroups: [], contextSwitchGuardVisible: false });
   },
 
   onUnload() {
@@ -86,34 +99,40 @@ Page({
   },
 
   async loadPage() {
+    if (this._active === false) return;
+    const state = orgSession.consume(this);
+    if (state.changed) orgSession.invalidateRequests(this);
     const request = orgSession.beginRequest(this, 'permissionPage');
-    this.setData({ loading: true, loadError: '' });
+    this.setData(state.changed ? Object.assign(clearDirectory(''), { loading: true, organizationName: state.snapshot.orgName || '' })
+      : { loading: true, loadError: '' });
     try {
       const profile = await adminPermissions.refreshMyPermissions();
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (!adminPermissions.canAccessPermissionSystem(profile)) {
+        this.setData(clearDirectory(localeCopy.copy_e3a7655873));
         appToast.showModal({
           title: localeCopy.copy_58460e829b,
           content: localeCopy.copy_e3a7655873,
           showCancel: false,
-          success: function() { wx.navigateBack(); }
+          success: () => {
+            if (this._active && orgSession.isRequestCurrent(this, request)) wx.navigateBack();
+          }
         });
         return;
       }
       const result = await callFunction({ name: 'listPermissionManagedAdmins', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (result.status !== 'success') throw createResultError(result, localeCopy.copy_e52119b17e);
-      const admins = (result.list || []).map(permissionView.admin);
-      this.setData({
+      if (result.status !== 'success' || !Array.isArray(result.list)) throw createResultError(result, localeCopy.copy_e52119b17e);
+      const admins = result.list.map(permissionView.admin);
+      this.setData(Object.assign(directoryView(admins, this.data.keyword), {
         admins: admins,
         readOnly: result.readOnly === true,
-        filteredAdmins: admins,
-        directoryCountText: legacyCopy.directoryPeopleCount(admins.length),
         operatorLevelLabel: permissionView.admin({ adminLevel: result.operatorLevel }).adminLevelLabel
-      });
+      }));
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) {
-        this.setData({ loadError: getErrorText(error, localeCopy.copy_e52119b17e) });
+        const loadError = getErrorText(error, localeCopy.copy_e52119b17e) || localeCopy.copy_e52119b17e;
+        this.setData(accessChanged(error) ? clearDirectory(loadError) : { loadError });
       }
     } finally {
       if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
@@ -121,27 +140,31 @@ Page({
   },
 
   onKeywordInput(e) {
-    const keyword = String(e.detail.value || '').trim().toLowerCase();
-    const filteredAdmins = (this.data.admins || []).filter(function(item) {
-      return String(item.name || '').toLowerCase().indexOf(keyword) >= 0
-        || String(item.adminLevelLabel || '').toLowerCase().indexOf(keyword) >= 0;
-    });
-    this.setData({ keyword: e.detail.value, filteredAdmins: filteredAdmins, directoryCountText: legacyCopy.directoryPeopleCount(filteredAdmins.length) });
+    this.setData(directoryView(this.data.admins, e.detail.value));
   },
 
   clearKeyword() {
-    this.setData({ keyword: '', filteredAdmins: this.data.admins, directoryCountText: legacyCopy.directoryPeopleCount(this.data.admins.length) });
+    this.setData(directoryView(this.data.admins, ''));
+  },
+
+  showAdminPermissionError(error, fallback) {
+    const message = error && error.status === 'authorization_legacy_read_only'
+      ? authorizationCopy.legacyReadOnly : getErrorText(error, fallback);
+    if (accessChanged(error)) this.setData(clearDirectory(message || fallback));
+    showShortToast(message);
   },
 
   async openAdmin(e) {
-    if (this.data.saving || this.data.loading || this.data.loadError) return;
+    if (!this._active || this.data.saving || this.data.loading || this.data.loadError || this.data.openingId || this.data.editorVisible) return;
     const adminId = e.currentTarget.dataset.id;
     const request = orgSession.beginRequest(this, 'permissionDetail');
-    this.setData({ loading: true });
+    this.setData({ openingId: adminId });
     try {
       const result = await callFunction({ name: 'getAdminPermissionDetail', data: { adminId: adminId } });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (result.status !== 'success') throw createResultError(result, localeCopy.copy_e52119b17e);
+      if (result.status !== 'success' || !result.admin || result.admin.id !== adminId || !Array.isArray(result.groups)) {
+        throw createResultError(result, localeCopy.copy_e52119b17e);
+      }
       this.setData({
         selectedAdmin: permissionView.admin(result.admin),
         readOnly: result.readOnly === true,
@@ -149,9 +172,9 @@ Page({
         editorVisible: true
       });
     } catch (error) {
-      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(error, localeCopy.copy_e52119b17e));
+      if (orgSession.isRequestCurrent(this, request)) this.showAdminPermissionError(error, localeCopy.copy_e52119b17e);
     } finally {
-      if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
+      if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ openingId: '' });
     }
   },
 
@@ -213,10 +236,10 @@ Page({
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
       if (result.status !== 'success') throw createResultError(result);
       showShortToast(localeCopy.copy_e47065f3f1, 'success');
-      this.setData({ permissionGroups: cloneGroups(result.groups), editorVisible: false, selectedAdmin: null });
+      this.setData({ permissionGroups: [], editorVisible: false, selectedAdmin: null });
       await this.loadPage();
     } catch (error) {
-      if (this._active && orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(error, localeCopy.copy_215e3c57da));
+      if (this._active && orgSession.isRequestCurrent(this, request)) this.showAdminPermissionError(error, localeCopy.copy_215e3c57da);
     } finally {
       if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ saving: false });
     }

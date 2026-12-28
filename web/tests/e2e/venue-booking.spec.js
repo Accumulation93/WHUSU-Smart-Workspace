@@ -48,7 +48,8 @@ test('member without a work assignment cannot submit an ordinary venue booking',
 test('booking opens in place with schedule, purpose, flow and first approver', async ({ page }) => {
   const state = await setup(page);
   await page.goto('/web/venue/bookings');
-  await expect(page.getByRole('button', { name: ui.copy_183fdf9907, exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(page.getByRole('button', { name: ui.copy_183fdf9907, exact: true })).toHaveCSS('color', 'rgb(248, 250, 255)');
+  await expect(page.getByRole('button', { name: ui.copy_183fdf9907, exact: true })).toHaveCSS('background-color', 'rgb(48, 107, 236)');
   if (page.viewportSize().width < 520) {
     const layout = await page.locator('.venue-card').evaluate(card => ({ body: card.querySelector('.list-row-main').getBoundingClientRect().bottom, actions: card.querySelector('.list-row-actions').getBoundingClientRect().top }));
     expect(layout.actions).toBeGreaterThanOrEqual(layout.body);
@@ -64,7 +65,7 @@ test('booking opens in place with schedule, purpose, flow and first approver', a
   const candidate = selection.locator('.personnel-option');
   await expect(candidate.locator('.list-row-title')).toHaveText('Approver');
   await expect(candidate.locator('.chip-orange')).toHaveText(relations.natureMissing);
-  await expect(candidate.locator('.chip-blue')).toHaveText('Role B');
+  await expect(candidate.locator('.chip-role')).toHaveText('Role B');
   await candidate.click();
   await expect(candidate).toHaveAttribute('aria-pressed', 'true');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
@@ -74,6 +75,85 @@ test('booking opens in place with schedule, purpose, flow and first approver', a
   expect(state.saved).toHaveLength(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/venue\/bookings$/);
+});
+
+test('booking reveals missing fields and a rejected save without losing the draft', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2035-01-01T00:00:00Z'));
+  const state = await setup(page);
+  const writes = [];
+  await page.route('**/api/createVenueBooking', route => {
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) return route.fulfill({ json: { status: 'invalid_params' } });
+    return route.fallback();
+  });
+  await page.goto('/web/venue/bookings');
+  await page.getByRole('button', { name: ui.copy_183fdf9907, exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const title = dialog.getByLabel(ui.copy_bbb0cc00c9);
+  const flow = dialog.getByLabel(ui.copy_3bc010171a);
+  const submit = dialog.getByRole('button', { name: ui.copy_02ef2f799d });
+  const alert = dialog.getByRole('alert');
+  const body = dialog.locator('.dialog-body');
+  await title.fill('   ');
+  await dialog.getByLabel(ui.copy_5b5ccadb74).fill('Retained description');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await submit.click();
+    await expect(alert).toHaveText(ui.copy_7db68605c6);
+    await expect(alert).toBeInViewport({ ratio: 0.99 });
+    await expect(title).toBeFocused();
+    await expect(title).toBeInViewport({ ratio: 0.99 });
+  }
+  await title.fill('Weekly meeting');
+  await expect(alert).toHaveCount(0);
+  await submit.click();
+  await expect(flow).toBeFocused();
+  await expect(flow).toBeInViewport({ ratio: 0.99 });
+  await expect(alert).toHaveText(ui.copy_29ea17e75c);
+  await expect(alert).toBeInViewport({ ratio: 0.99 });
+  expect(writes).toHaveLength(0);
+  await flow.selectOption('flow-1');
+  await expect(alert).toHaveCount(0);
+  await body.evaluate(node => { node.scrollTop = 0; });
+  await submit.click();
+  await expect(alert).toHaveText(feedback.invalidInput);
+  await expect(alert).toBeInViewport({ ratio: 0.99 });
+  await expect(submit).toBeInViewport({ ratio: 0.99 });
+  expect(writes).toHaveLength(1);
+  await expect(title).toHaveValue('Weekly meeting');
+  await title.fill('Weekly review');
+  await submit.click();
+  await expect.poll(state.reads).toBe(1);
+  expect(writes).toHaveLength(2);
+  expect(state.saved).toHaveLength(1);
+  expect(state.request()).toMatchObject({ title: 'Weekly review', description: 'Retained description', flowId: 'flow-1' });
+  await expect(dialog).toHaveCount(0);
+});
+
+test('an unconfirmed booking stays open for review and cannot be sent again', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2035-01-01T00:00:00Z'));
+  const state = await setup(page);
+  let writes = 0;
+  await page.route('**/api/createVenueBooking', route => {
+    writes++;
+    return route.fulfill({ json: { status: 'error' } });
+  });
+  await page.goto('/web/venue/create?venueId=venue-1');
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Meeting', exact: true }).click();
+  await dialog.getByLabel(ui.copy_3bc010171a).selectOption('flow-1');
+  const submit = dialog.getByRole('button', { name: ui.copy_02ef2f799d });
+  await submit.click();
+  await expect(dialog.getByRole('alert')).toHaveText(feedback.writeResultUnknown);
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
+  await expect(submit).toBeDisabled();
+  await dialog.getByRole('button', { name: ui.copy_c3a847252e, exact: true }).click();
+  await expect(dialog.getByRole('alert')).toHaveText(feedback.writeResultUnknown);
+  await expect(submit).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toBe(1);
+  expect(state.saved).toHaveLength(0);
 });
 
 test('time selection refuses occupied spans and legacy create URL uses the same dialog', async ({ page }) => {
@@ -95,6 +175,7 @@ test('time selection refuses occupied spans and legacy create URL uses the same 
   await keyboard.getByRole('button', { name: ui.copy_bd24ac5b0c, exact: true }).click();
   await dialog.getByRole('button', { name: ui.copy_d5973d50ff, exact: true }).click();
   await expect(dialog.getByRole('alert')).toHaveText(ui.occupiedRange('12:00'));
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
   await expect(end.getByRole('button', { name: ui.copy_7bbe7387fa })).toHaveText('11');
   await expect(end.getByRole('button', { name: ui.copy_9feed17479 })).toHaveText('30');
   await end.getByRole('button', { name: ui.copy_7bbe7387fa }).click();

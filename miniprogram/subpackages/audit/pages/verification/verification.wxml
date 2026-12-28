@@ -15,7 +15,7 @@
       <!-- Number mode -->
       <view class="field verification-submit-field" wx:if="{{verifyMode === 'number'}}">
         <view class="field-label">{{localeCopy.copy_1ddd4c9b39}}</view>
-        <input class="field-input" value="{{submissionNumber}}" bindinput="onInputNumber" placeholder="{{localeCopy.copy_c0915246d1}}" />
+        <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{submissionNumber}}" bindinput="onInputNumber" placeholder="{{localeCopy.copy_c0915246d1}}" id="page-verification-number" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
       </view>
 
       <!-- File mode -->
@@ -52,3 +52,4 @@
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
 <app-toast />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

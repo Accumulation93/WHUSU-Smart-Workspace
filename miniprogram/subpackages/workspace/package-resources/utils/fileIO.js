@@ -6,7 +6,7 @@ let namingQueue=Promise.resolve();
 let previewSequence=0;
 
 function namedDocument(filePath,fileName){
-// 原生文档标题取路径末段。独立目录保留原名，不能覆盖同名的另一份文件。
+
 let name=String(fileName||'').replace(/[\\/:*?"<>|\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'_').trim().replace(/[. ]+$/,'');
 if(!name||name==='.'||name==='..')return Promise.resolve(filePath);
 if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
@@ -18,7 +18,7 @@ const call=(method,options)=>new Promise((resolve,reject)=>fs[method](Object.ass
 const root=wx.env.USER_DATA_PATH;
 const entries=await call('readdir',{dirPath:root});
 const owned=(entries.files||[]).filter(entry=> /^fileio_named_[0-9]{13}_[0-9]+$/.test(entry)).sort();
-// 最多保留最近三份预览副本；只清理本模块创建的目录，不处理源附件。
+
 for(const entry of owned.slice(0,Math.max(0,owned.length-2)))await call('rmdir',{dirPath:root+'/'+entry,recursive:true});
 const directory=root+'/fileio_named_'+Date.now()+'_'+(++previewSequence);
 await call('mkdir',{dirPath:directory});
@@ -51,7 +51,7 @@ const result=await appToast.showActionSheet({alertText:title,itemList:modes.map(
 return modes[result.tapIndex];
 }
 function diskAvailable(){
-// 微信官方将此接口限定为 PC；移动端可能暴露同名空实现。
+
 let platform='';
 try{platform=(typeof wx.getDeviceInfo==='function'?wx.getDeviceInfo():wx.getSystemInfoSync()).platform;}catch(_){}
 return/^(windows|mac)$/.test(platform)&&available('saveFileToDisk');
@@ -73,7 +73,7 @@ if(status!=='cancelled')appToast.showModal({title:title||copy.output,content:err
 return{status};
 }
 
-// 业务只调用这两个入口；平台选择器和文件输出不得分散到页面。
+
 async function inputFile(options){
 const config=options||{};
 try{

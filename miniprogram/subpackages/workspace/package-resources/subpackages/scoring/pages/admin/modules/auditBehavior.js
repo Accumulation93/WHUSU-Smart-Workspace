@@ -2,9 +2,10 @@ const appToast=require('../../../../../../../../utils/appToast');
 const showActionIssue=require('../../../../../utils/actionFeedback');
 const auditSigningCopy=require('../../../../../locales/zh-CN/auditSigning');
 const auditConditionsCopy=require('../../../../../locales/zh-CN/auditConditions');
+const authorizationCopy=require('../../../../../../../../locales/zh-CN/authorization');
 const natureCopy=require('../../../../../../../../locales/zh-CN/identityNatureRelations');
 const commonCopy=require('../../../../../../../../locales/zh-CN/common');
-const{buildConditions,buildStarterConditions}=require('../../../../../utils/auditConditionView');
+const{buildConditions,buildStarterConditions,savedAuditConditions,conditionNature}=require('../../../../../utils/auditConditionView');
 const{inputFile}=require('../../../../../utils/fileIO');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/auditBehavior');
 /**
@@ -27,7 +28,18 @@ const stampCopy=require('../../../../../locales/zh-CN/stampAuthorization');
 const feedbackCopy=require('../../../../../../../../locales/zh-CN/requestFeedback');
 const{buildImageDataUrl,MAX_IMAGE_BYTES:MAX_STAMP_IMAGE_BYTES}=require('../../../../../utils/imageDataUrl');
 const selectionCopy=require('../../../../../locales/zh-CN/scoringExtension');
+const responseMessages=require('../../../../../../../../locales/zh-CN/responseMessages');
+const workGroupScope=require('../../../../../utils/workGroupScope');
+const{roleTags}=require('../../../../../components/personnel-picker/personnelPickerModel');
 const{showShortToast,getErrorText}=utils;
+
+
+function fileSelection(page,key){
+const owner={};
+const request=orgSession.beginRequest(owner,'auditFile');
+page[key]=owner;
+return()=>page[key]===owner&&orgSession.isRequestCurrent(owner,request);
+}
 
 function auditIds(value){
 return[...new Set(String(value||'').split(',').map(id=>id.trim()).filter(Boolean))];
@@ -35,21 +47,92 @@ return[...new Set(String(value||'').split(',').map(id=>id.trim()).filter(Boolean
 
 function auditGroupOptions(data){
 const names=new Map((data.departmentList||[]).map(item=>[String(item.id),item.name]));
-return(data.workGroupList||[]).map(group=>{
-const deptId=String(group.departmentId||'');
-const departmentName=names.get(deptId)||group.departmentName||(deptId?selectionCopy.visibilityGroups.unavailableOption:'');
-return{id:String(group.id),name:group.name,deptId,departmentName};
-});
+return(data.workGroupList||[]).filter(group=>group.departmentId&&names.has(String(group.departmentId)))
+.map(group=>({
+id:String(group.id),name:group.name,deptId:String(group.departmentId),
+departmentName:names.get(String(group.departmentId))
+}));
+}
+
+function auditNatureOptions(data,ids){
+const ready= !data.authorizationEnforced||data.auditTemplateDirectoryReady;
+const options=ready?(data.auditNatureList||[]).slice():[];
+const known=new Set(options.map(item=>item.id));
+for(const id of ids||[]){
+if(!ready&&options.length)break;
+if(!known.has(id))options.push({id,name:ready
+?selectionCopy.visibilityGroups.unavailableOption:auditConditionsCopy.approvalDimensionUnavailable});
+}
+return options;
 }
 
 function selectedAuditGroups(data,value){
+if(data.authorizationEnforced&& !data.auditTemplateDirectoryReady){
+return auditIds(value).slice(0,1).map(id=>({id,name:auditConditionsCopy.approvalDimensionUnavailable}));
+}
 const options=new Map(auditGroupOptions(data).map(item=>[item.id,item]));
 return auditIds(value).map(id=>options.get(id)||{id,name:selectionCopy.visibilityGroups.unavailableOption});
 }
 
+
+function auditDepartmentGroupPatch(data,prefix,ids,scopeChanged=false){
+const previous=auditIds(data[prefix].specificWorkGroupId);
+const departments=new Set(auditIds(data[prefix].specificDepartmentId));
+if(!scopeChanged&&ids.length&&departments.size===ids.length&&ids.every(id=>departments.has(id)))return{};
+const groupsInDirectory=auditGroupOptions(data).map(item=>({id:item.id,departmentId:item.deptId}));
+const invalid=ids.length?workGroupScope.conflicts(ids,previous,groupsInDirectory):groupsInDirectory;
+const kept=workGroupScope.retain(previous,invalid);
+const groups=selectedAuditGroups(data,kept);
+return{
+[prefix+'.selectedGroups']:groups,
+[prefix+'.specificWorkGroupId']:kept.join(','),
+[prefix+'.specificWorkGroupName']:groups.map(group=>group.name).join('、')
+};
+}
+
+function auditScopePatch(data,prefix,field,scope){
+const form=data[prefix];
+const patch={[prefix+'.'+field]:scope};
+
+if(field!=='departmentScope'||scope!=='specific'||form.departmentScope===scope
+||(data.authorizationEnforced&& !data.auditTemplateDirectoryReady)
+||auditDepartmentIssue(data,{...form,departmentScope:scope}))return patch;
+return{...patch,...auditDepartmentGroupPatch(data,prefix,auditIds(form.specificDepartmentId),true)};
+}
+
+
+function expiredAuditPicker(data,event){
+const dataset=event&&event.currentTarget&&event.currentTarget.dataset;
+return dataset&&dataset.auditOpen!=null&&Number(dataset.auditOpen)!==data.auditPickerRevision;
+}
+
+function closeAuditChildren(data,owner){
+if(owner&&data._auditConditionTarget!==owner)return{};
+if(!data.auditMultiPickerVisible&& !data.auditAssignmentPickerVisible)return{};
+return{
+auditPickerRevision:data.auditPickerRevision+1,
+auditMultiPickerVisible:false,auditMultiPickerItems:[],auditMultiPickerValue:[],
+auditMultiPickerFilters:[],auditMultiPickerDeptTabs:[],
+auditAssignmentPickerVisible:false,auditAssignmentPickerOptions:[],
+auditAssignmentPickerValue:[],auditAssignmentPickerHint:''
+};
+}
+
+function auditDepartmentIssue(data,form){
+if(form.departmentScope!=='specific')return'';
+const ids=auditIds(form.specificDepartmentId);
+if(!ids.length)return responseMessages.work_group_department_required;
+const available=new Set((data.departmentList||[]).map(item=>String(item.id)));
+return ids.every(id=>available.has(id))?'':selectionCopy.participantScope.unavailable;
+}
+
 function auditGroupIssue(data,form){
-if(form.conditionType!=='identity_scope'||form.workGroupScope!=='specific')return'';
+if(form.conditionType!=='identity_scope')return'';
+if(form.workGroupScope!=='specific'&&form.departmentScope!=='specific')return'';
 if(data.authorizationEnforced&& !data.auditTemplateDirectoryReady)return feedbackCopy.readFailed;
+if(form.departmentScope==='specific'&& !auditIds(form.specificDepartmentId).length)return localeCopy.copy_4c3b518dca;
+const issue=auditDepartmentIssue(data,form);
+if(issue||form.workGroupScope!=='specific')return issue;
 const ids=new Set(auditIds(form.specificWorkGroupId));
 if(!ids.size)return localeCopy.copy_4c3b518dca;
 const options=auditGroupOptions(data);
@@ -57,20 +140,60 @@ const selected=options.filter(item=>ids.has(item.id));
 if(selected.length!==ids.size)return selectionCopy.participantScope.unavailable;
 if(form.departmentScope!=='specific')return'';
 const departments=new Set(auditIds(form.specificDepartmentId));
-if(!departments.size)return localeCopy.copy_4c3b518dca;
 if(selected.some(item=> !departments.has(item.deptId)))return selectionCopy.participantScope.groupMismatch;
 const covered=new Set(selected.map(item=>item.deptId));
 const missing=options.find(item=>departments.has(item.deptId)&& !covered.has(item.deptId));
 return missing?localeCopy.departmentWorkGroupRequired(missing.departmentName):'';
 }
 
+
+function auditConditionIssue(page,form,source){
+const data=page.data;
+const unavailable=selectionCopy.participantScope.unavailable;
+if(form.conditionType==='person'){
+const people=new Set(auditIds(form.personHrIds));
+const ids=auditIds(form.assignmentIds);
+if(!people.size|| !ids.length)return unavailable;
+const options=source||page._auditAssignmentOptions();
+const bound=new Set(ids.map(id=>options.get(id)).map(item=>item&&item.hrId));
+return bound.size===people.size&&[...bound].every(id=>people.has(id))?'':unavailable;
+}
+if(form.conditionType!=='identity_scope')return'';
+const issue=auditGroupIssue(data,form);
+if(issue)return issue;
+const natures=form.natureIds;
+if(natures!=null&&Array.isArray(data.auditNatureList)){
+const available=new Set(data.auditNatureList.map(item=>item.id));
+if(!Array.isArray(natures)||natures.some(id=> !available.has(id)))return unavailable;
+}
+if(form.identityScope!=='specific')return'';
+const ids=auditIds(form.specificIdentityId);
+if(!ids.length)return localeCopy.copy_4c3b518dca;
+const eligible=(data.identityList||[]).filter(item=> !natures|| !natures.length
+||(item.natureIds||[]).some(id=>natures.includes(id)));
+const available=new Set(eligible.map(item=>String(item.id)));
+return ids.every(id=>available.has(id))?'':unavailable;
+}
+
 function assignmentName(item){
 return[item.name,item.assignmentLabel].filter(Boolean).join(' · ');
 }
 
-function conditionNature(form){
-// 指定岗位和提交人没有工作性质控件。空数组不符合接口约定，旧规则的非空限制保留。
-return form.conditionType==='identity_scope'||(form.natureIds||[]).length?form.natureIds:null;
+function assignmentRows(ids,source){
+return ids.map(id=>{
+const item=source.get(id);
+return item?{key:id,name:item.name,tags:roleTags(item,item.name,'',selectionCopy.unavailableAssignment)}
+:{key:id,name:selectionCopy.unavailableAssignment,tags:[]};
+});
+}
+
+function editorNature(page,form,starter){
+const data=page.data;
+const original=starter?data.auditTemplateForm.starterConditions[data.auditStarterConditionEditingIndex]
+:data.auditTemplateStepForm.conditions[data.auditStepConditionEditingIndex];
+const saved=savedAuditConditions(data.auditFlowTemplates,data.auditTemplateForm.id,starter);
+const jobs=form.conditionType==='person'?page._auditAssignmentOptions():null;
+return conditionNature(form,original,saved,jobs,data.auditNatureList,form.submitterNatures,auditConditionsCopy);
 }
 
 module.exports=Behavior({
@@ -81,7 +204,7 @@ governanceCopy,
 canDeleteAuditSubmissions:false,
 deletingAuditSubmission:'',
 verificationCopy,
-// ── Audit Flow Templates ──
+
 auditFlowTemplates:[],
 auditTemplateLoadError:'',
 auditTemplateDirectoryReady:false,
@@ -107,31 +230,32 @@ editingIndex:-1
 },
 auditTemplateStepEditorVisible:false,
 
-// ── Step Condition Editor (sub-editor within step popup) ──
+
 auditStepConditionEditorVisible:false,
 auditStepConditionForm:{
 conditionType:'identity_scope',// 'identity_scope' | 'person'
-// identity scope fields
+
 departmentScope:'all',specificDepartmentId:'',specificDepartmentName:'',
 workGroupScope:'all',specificWorkGroupId:'',specificWorkGroupName:'',
 identityScope:'all',specificIdentityId:'',specificIdentityName:'',
-// person fields
-personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:''
+
+personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:'',assignmentRows:[]
 },
 auditStepConditionEditingIndex:-1,// -1 = new, >=0 = editing existing
 _auditConditionTarget:'step',// 'step' | 'starter' — which conditions array is being edited
 
-// ── Starter Condition Editor ──
+
 auditStarterConditionEditorVisible:false,
 auditStarterConditionForm:{
 conditionType:'identity_scope',
 departmentScope:'all',specificDepartmentId:'',specificDepartmentName:'',
 workGroupScope:'all',specificWorkGroupId:'',specificWorkGroupName:'',
 identityScope:'all',specificIdentityId:'',specificIdentityName:'',
-personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:''
+personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:'',assignmentRows:[]
 },
 auditStarterConditionEditingIndex:-1,
 
+auditPickerRevision:0,
 auditAssignmentPickerVisible:false,
 auditAssignmentPickerOptions:[],
 auditAssignmentPickerValue:[],
@@ -144,21 +268,21 @@ auditMultiPickerValue:[],
 auditMultiPickerFilters:[],
 auditMultiPickerDeptTabs:[],
 
-// ── Stamps ──
+
 stamps:[],
 stampForm:{id:'',name:'',imageData:''},
 stampFormError:'',
-// 图片预览只用本地临时路径；完整 Data URL 保存在页面属性里，不进 data / setData。
+
 stampImagePreview:'',
 stampImageReading:false,
 
-// ── Audit Submissions ──
+
 auditSubmissions:[],
 auditSubmissionFilters:{status:''},
 auditSubmissionDetail:null,
 auditSubmissionDetailVisible:false,
 
-// ── Verification ──
+
 verificationPermissions:[],
 verificationGrantHrId:'',
 verificationGrantHrName:'',
@@ -168,10 +292,10 @@ verificationInputNumber:'',
 verificationInputId:'',
 verificationFileName:'',
 verificationFilePath:'',
-verificationFileBase64:'',
+verificationFileReading:false,
 verificationFileSize:0,
 
-// ── Personnel Picker (unified, single-select) ──
+
 auditPersonnelPickerVisible:false,
 auditPersonnelPickerOptions:[],
 auditPersonnelPickerValue:[],
@@ -179,20 +303,68 @@ auditPersonnelPickerTarget:'',
 auditPersonnelPickerLabel:'',
 auditPersonnelPickerSelectedId:'',
 
-// ── Template step expand/collapse ──
+
 auditExpandedTemplateId:'',
 },
 
 methods:{
+
+_auditConditionDisplay(form){
+const resolved=this._auditResolveCondition(form);
+const pending=this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady;
+const display=name=>pending&&name?auditConditionsCopy.approvalDimensionUnavailable:name||'';
+return{
+specificDepartmentName:display(resolved._deptName),
+specificIdentityName:display(resolved._identName),
+specificWorkGroupName:resolved._wgName||'',
+selectedGroups:selectedAuditGroups(this.data,form.specificWorkGroupId),
+assignmentRows:this._auditAssignmentRows(form.assignmentIds),
+assignmentNames:resolved.assignmentNames||'',
+personHrNames:resolved.personHrNames||'',
+natureOptions:auditNatureOptions(this.data,form.natureIds)
+};
+},
+
+_refreshAuditDirectoryViews(){
+const data=this.data;
+const patch={};
+const resolve=cond=>this._auditResolveCondition(cond);
+if(data.auditFlowTemplates.length)patch.auditFlowTemplates=this.presentAuditFlowTemplates(data.auditFlowTemplates);
+const form=data.auditTemplateForm;
+if(form.starterConditions.length)patch['auditTemplateForm.starterConditions']=form.starterConditions.map(resolve);
+if(form.steps.length)patch['auditTemplateForm.steps']=form.steps.map(step=>({
+...step,conditions:step.conditions.map(resolve)
+}));
+if(data.auditTemplateStepEditorVisible){
+patch['auditTemplateStepForm.conditions']=data.auditTemplateStepForm.conditions.map(resolve);
+}
+for(const owner of['Step','Starter']){
+const prefix='audit'+owner+'Condition';
+if(!data[prefix+'EditorVisible'])continue;
+const current=data[prefix+'Form'];
+patch[prefix+'Form']={...current,...this._auditConditionDisplay(current)};
+}
+if(Object.keys(patch).length)this.setData(patch);
+},
+
 async toggleAuditNature(e){
+if(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady)return showActionIssue('unavailable');
 const prefix=e.currentTarget.dataset.target==='starter'?'auditStarterConditionForm':'auditStepConditionForm';
 const form=this.data[prefix],id=e.currentTarget.dataset.id,current=form.natureIds||[];
+if(form.conditionType==='submitter'){
+if(!form.chooseSubmitterNature|| !(this.data.auditNatureList||[]).some(item=>item.id===id))return;
+const values=form.submitterNatures||[];
+const ids=values.includes(id)?values.filter(value=>value!==id):values.concat(id);
+this.setData({[prefix+'.submitterNatures']:ids,
+[prefix+'.submitterSelection']:ids.reduce((map,key)=>{map[key]=true;return map;},{})});
+return;
+}
 const next=current.includes(id)?current.filter(value=>value!==id):current.concat(id);
 const selected=String(form.specificIdentityId||'').split(',').filter(Boolean);
 const invalid=(this.data.identityList||[]).filter(item=>selected.includes(item.id)&& !(item.natureIds||[]).some(value=>next.includes(value)));
 if(invalid.length){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),confirmText:natureCopy.clearIncompatibleSelection,cancelText:commonCopy.actions.cancel,success:result=>resolve(result.confirm),fail:()=>resolve(false)}));if(!answer||this.data[prefix]!==form)return;}
 const kept=selected.filter(value=>!invalid.some(item=>item.id===value));
-this.setData({[prefix+'.natureIds']:next,[prefix+'.natureSelection']:next.reduce((result,value)=>{result[value]=true;return result;},{}),[prefix+'.specificIdentityId']:kept.join(','),[prefix+'.specificIdentityName']:kept.map(value=>this._auditIdentityName(value)).join('、')});
+this.setData({[prefix+'.natureOptions']:auditNatureOptions(this.data,next),[prefix+'.natureIds']:next,[prefix+'.natureSelection']:next.reduce((result,value)=>{result[value]=true;return result;},{}),[prefix+'.specificIdentityId']:kept.join(','),[prefix+'.specificIdentityName']:kept.map(value=>this._auditIdentityName(value)).join('、')});
 },
 async _confirmAuditNature(form){
 if(!(form.natureIds||[]).length){appToast.showModal({title:natureCopy.nature,content:natureCopy.selectNatureRequired,showCancel:false});return false;}
@@ -208,7 +380,10 @@ return;
 }
 const request=orgSession.beginRequest(this,'auditTemplateDirectory');
 this.setLoading('auditTemplateDirectory',true);
+if(this.data.auditMultiPickerVisible)this.closeAuditMultiPicker();
+if(this.data.auditAssignmentPickerVisible)this.closeAuditAssignmentPicker();
 this.setData({auditTemplateDirectoryReady:false,auditTemplateDirectoryError:''});
+this._refreshAuditDirectoryViews();
 try{
 const result=await this.callCloud('getAuditTemplateEditorData',{});
 if(!orgSession.isRequestCurrent(this,request))return;
@@ -217,9 +392,7 @@ this._hrList=result.data.people||[];
 this.setData({departmentList:result.data.departments||[],identityList:result.data.identities||[],
 workGroupList:result.data.workGroups||[],auditNatureList:result.data.natures||[],
 auditTemplateDirectoryReady:true},()=>{
-if(orgSession.isRequestCurrent(this,request)&&this.data.auditFlowTemplates.length){
-this.setData({auditFlowTemplates:this.presentAuditFlowTemplates(this.data.auditFlowTemplates)});
-}
+if(orgSession.isRequestCurrent(this,request))this._refreshAuditDirectoryViews();
 });
 }catch(error){
 if(orgSession.isRequestCurrent(this,request)&& !(error&&error.silent)){
@@ -231,9 +404,9 @@ showShortToast(message);
 if(orgSession.isRequestCurrent(this,request))this.setLoading('auditTemplateDirectory',false);
 }
 },
-// ═══════════════════════════════════════════════════════
-// Shared helpers
-// ═══════════════════════════════════════════════════════
+
+
+
 
 /** Derive display name from identityList by id — NEVER returns raw ID */
 _auditIdentityName(id){
@@ -254,6 +427,13 @@ return found?found.name:'';
 },
 
 /** 指定人员条件按具体在职岗位选择，禁止退化为人员级授权。 */
+_auditAssignmentRows(value){
+const ids=auditIds(value);
+if(!ids.length)return[];
+const restricted=this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady;
+return assignmentRows(ids,restricted?new Map():this._auditAssignmentOptions());
+},
+
 _auditAssignmentOptions(){
 const options=new Map();
 for(const person of this._hrList||[]){
@@ -264,8 +444,9 @@ const assignmentId=String(job.assignmentId||'').trim();
 if(!assignmentId)continue;
 options.set(assignmentId,{
 hrId,assignmentId,name:person.name||'',
-assignmentLabel:job.assignmentLabel||'',
+assignmentLabel:job.assignmentLabel||'',assignmentNature:job.assignmentNature||'',
 assignmentNatureLabel:job.assignmentNatureName||job.assignmentNatureLabel||'',
+departmentId:job.departmentId||'',workGroupId:job.workGroupId||'',
 departmentName:job.department||job.departmentName||'',
 workGroupName:job.workGroup||job.workGroupName||'',
 identityCategoryName:job.identity||job.identityCategoryName||''
@@ -293,9 +474,9 @@ return String(item.id)===String(id);
 return found?found.name:'';
 },
 
-// ═══════════════════════════════════════════════════════
-// Audit Flow Templates
-// ═══════════════════════════════════════════════════════
+
+
+
 
 presentAuditFlowTemplates(templates){
 return templates.map(template=>Object.assign({},template,{
@@ -308,7 +489,7 @@ _conditionSummary:this._auditConditionSummary(step.conditions&&step.conditions[0
 }));
 },
 
-async loadAuditFlowTemplates(){
+async loadAuditFlowTemplates(savedTitle){
 const request=orgSession.beginRequest(this,'auditFlowTemplates');
 this.setLoading('auditTemplates',true);
 try{
@@ -320,7 +501,8 @@ this.setData({auditFlowTemplates:this.presentAuditFlowTemplates(res.templates||[
 if(!orgSession.isRequestCurrent(this,request)||(error&&error.silent))return;
 const message=getErrorText(error,feedbackCopy.readFailed);
 this.setData({auditTemplateLoadError:message});
-showShortToast(message);
+if(typeof savedTitle==='string')appToast.showModal({title:savedTitle,content:message,showCancel:false});
+else showShortToast(message);
 }finally{
 if(orgSession.isRequestCurrent(this,request))this.setLoading('auditTemplates',false);
 }
@@ -356,7 +538,9 @@ allowApproverDesignation:false,
 editingIndex:-1
 },
 auditTemplateStepEditorVisible:false,
-auditStarterConditionEditorVisible:false
+auditStepConditionEditorVisible:false,
+auditStarterConditionEditorVisible:false,
+...closeAuditChildren(this.data)
 });
 },
 
@@ -366,7 +550,7 @@ const id=e.currentTarget.dataset.id;
 const template=this.data.auditFlowTemplates.find(function(t){return t.id===id;});
 if(!template)return showActionIssue('changed');
 let that=this;
-// Resolve starter conditions
+
 let starterConds=(template.starterConditions||[]).map(function(c){return that._auditResolveCondition(c);});
 this.setData({
 auditTemplateForm:{
@@ -389,18 +573,20 @@ allowApproverDesignation:s.allowApproverDesignation===true
 })
 },
 auditTemplateStepEditorVisible:false,
-auditStarterConditionEditorVisible:false
+auditStepConditionEditorVisible:false,
+auditStarterConditionEditorVisible:false,
+...closeAuditChildren(this.data)
 });
 },
 
-// Starter type picker
+
 onStarterTypeChange(e){
 this.setData({'auditTemplateForm.starterType':['self','identity','specific_person'][e.detail.value]||'self'});
 },
 
-// ═══════════════════════════════════════════════
-// Step editor (condition-based)
-// ═══════════════════════════════════════════════
+
+
+
 
 openAuditTemplateStepEditor(e){
 const index=e&&e.currentTarget?parseInt(e.currentTarget.dataset.index):-1;
@@ -433,7 +619,10 @@ auditStepConditionEditorVisible:false
 },
 
 closeAuditTemplateStepEditor(){
-this.setData({auditTemplateStepEditorVisible:false});
+this.setData({
+auditTemplateStepEditorVisible:false,auditStepConditionEditorVisible:false,
+...closeAuditChildren(this.data,'step')
+});
 },
 
 onStepActionTypeChange(e){
@@ -487,30 +676,31 @@ steps.splice(index,1);
 this.setData({'auditTemplateForm.steps':steps});
 },
 
-// ── Step Condition Editor ──
+
 
 openStepConditionEditor(e){
 const index=e&&e.currentTarget?parseInt(e.currentTarget.dataset.index):-1;
 if(index>=0&&this.data.auditTemplateStepForm.conditions[index]){
 const cond=this.data.auditTemplateStepForm.conditions[index];
+const chosen=cond.conditionType==='submitter'&&cond._draftNature?cond.natureIds:[];
+const chooseSubmitterNature=cond.conditionType==='submitter'&&conditionNature(cond,cond,
+savedAuditConditions(this.data.auditFlowTemplates,this.data.auditTemplateForm.id,false),
+null,this.data.auditNatureList,chosen,auditConditionsCopy).choose;
 this.setData({
 auditStepConditionForm:{
+chooseSubmitterNature:!!chooseSubmitterNature,submitterNatures:chosen,
+submitterSelection:chosen.reduce((map,key)=>{map[key]=true;return map;},{}),
 natureIds:cond.natureIds,natureSelection:(cond.natureIds||[]).reduce((result,id)=>{result[id]=true;return result;},{}),legacyNature:cond.natureIds==null,
 conditionType:cond.conditionType||'identity_scope',
 departmentScope:cond.departmentScope||'all',
 specificDepartmentId:cond.specificDepartmentId||'',
-specificDepartmentName:cond._deptName||cond.specificDepartmentName||this._auditDeptName(cond.specificDepartmentId),
 workGroupScope:cond.workGroupScope||'all',
 specificWorkGroupId:cond.specificWorkGroupId||'',
-specificWorkGroupName:cond._wgName||cond.specificWorkGroupName||this._auditWgName(cond.specificWorkGroupId),
-selectedGroups:selectedAuditGroups(this.data,cond.specificWorkGroupId),
 identityScope:cond.identityScope||'all',
 specificIdentityId:cond.specificIdentityId||'',
-specificIdentityName:cond._identName||cond.specificIdentityName||this._auditIdentityName(cond.specificIdentityId),
 personHrIds:cond.personHrIds||'',
-personHrNames:cond.personHrNames||(cond._personNames?cond._personNames.join('、'):''),
 assignmentIds:cond.assignmentIds||'',
-assignmentNames:cond.assignmentNames||(cond._assignmentNames?cond._assignmentNames.join('、'):'')
+...this._auditConditionDisplay(cond)
 },
 auditStepConditionEditingIndex:index,
 auditStepConditionEditorVisible:true,
@@ -519,12 +709,12 @@ _auditConditionTarget:'step'
 }else{
 this.setData({
 auditStepConditionForm:{
-natureIds:[],natureSelection:{},legacyNature:false,
+natureIds:[],natureSelection:{},natureOptions:auditNatureOptions(this.data,[]),legacyNature:false,
 conditionType:'identity_scope',
 departmentScope:'all',specificDepartmentId:'',specificDepartmentName:'',
 workGroupScope:'all',specificWorkGroupId:'',specificWorkGroupName:'',
 identityScope:'all',specificIdentityId:'',specificIdentityName:'',
-personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:''
+personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:'',assignmentRows:[]
 },
 auditStepConditionEditingIndex:-1,
 auditStepConditionEditorVisible:true,
@@ -534,11 +724,15 @@ _auditConditionTarget:'step'
 },
 
 closeStepConditionEditor(){
-this.setData({auditStepConditionEditorVisible:false});
+this.setData({auditStepConditionEditorVisible:false,...closeAuditChildren(this.data,'step')});
 },
 
 onConditionTypeChange(e){
-this.setData({'auditStepConditionForm.conditionType':['identity_scope','person','submitter'][e.detail.value]||'identity_scope'});
+const conditionType=['identity_scope','person','submitter'][e.detail.value]||'identity_scope';
+const choose=conditionType==='submitter'
+&&editorNature(this,{...this.data.auditStepConditionForm,conditionType},false).choose;
+this.setData({'auditStepConditionForm.conditionType':conditionType,
+'auditStepConditionForm.chooseSubmitterNature':!!choose});
 },
 
 onConditionScopeChange(e){
@@ -546,17 +740,24 @@ let field=e.currentTarget.dataset.field;
 let scopes=['all','specific','own'];
 let scopeLabels=[localeCopy.copy_31d4595959,localeCopy.copy_2aad29e5cf,localeCopy.copy_4b405169cb];
 let idx=parseInt(e.detail.value);
-this.setData({['auditStepConditionForm.'+field]:scopes[idx]||'all'});
+this.setData(auditScopePatch(this.data,'auditStepConditionForm',field,scopes[idx]||'all'));
 },
 
 async confirmStepCondition(){
 let cond=this.data.auditStepConditionForm;
-const issue=auditGroupIssue(this.data,cond);
+if(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady)return showActionIssue('unavailable');
+const issue=auditConditionIssue(this,cond);
 if(issue)return showShortToast(issue);
-if(cond.conditionType==='identity_scope'&& !await this._confirmAuditNature(cond))return;
-let newCond={
-conditionType:cond.conditionType,natureIds:conditionNature(cond)
-};
+if(cond.conditionType==='identity_scope'){
+if(!await this._confirmAuditNature(cond))return;
+if(!this.data.auditStepConditionEditorVisible||this.data.auditStepConditionForm!==cond)return;
+}
+const resolved=editorNature(this,cond,false);
+if(resolved.missing)return showShortToast(this.data.auditTemplateLoadError||feedbackCopy.resourceUnavailable);
+if(resolved.error)return showShortToast(resolved.error);
+if(resolved.choose&& !resolved.natureIds)return showShortToast(natureCopy.selectNatureRequired);
+let newCond={conditionType:cond.conditionType,natureIds:resolved.natureIds};
+if(resolved.choose||resolved.derived)newCond._draftNature=true;
 
 if(cond.conditionType==='person'){
 if(!cond.personHrIds|| !cond.assignmentIds){
@@ -566,7 +767,7 @@ return;
 newCond.personHrIds=cond.personHrIds;
 newCond.assignmentIds=cond.assignmentIds;
 }else if(cond.conditionType==='identity_scope'){
-// identity_scope — always resolve names from master lists, handling comma-separated IDs
+
 newCond.departmentScope=cond.departmentScope;
 newCond.specificDepartmentId=cond.departmentScope==='specific'?cond.specificDepartmentId:'';
 if(newCond.specificDepartmentId){
@@ -589,7 +790,7 @@ newCond._identNames=identIds.map(function(iid){return this._auditIdentityName(ii
 newCond._identName=newCond._identNames.join('、');
 }else{newCond._identNames=[];newCond._identName='';}
 }
-// Pre-compute display summary
+
 newCond=this._auditResolveCondition(newCond);
 newCond._summary=newCond._approvalView.summary;
 
@@ -613,7 +814,7 @@ conditions.splice(index,1);
 this.setData({'auditTemplateStepForm.conditions':conditions});
 },
 
-// ── Build a human-readable summary for a single condition ──
+
 _auditConditionSummary(c){
 if(!c)return auditConditionsCopy.approverRangeUnavailable;
 return this._auditResolveCondition(c)._approvalView.summary;
@@ -626,50 +827,76 @@ return this._auditResolveCondition(c)._approvalView.summary;
      */
 _auditResolveCondition(c){
 let r=Object.assign({},c);
+const ready= !this.data.authorizationEnforced||this.data.auditTemplateDirectoryReady;
+const unknown=auditConditionsCopy.approvalDimensionUnavailable;
+let missingDimension=false;
+const dimensionNames=(value,lookup)=>auditIds(value).map(id=>{
+const name=ready&&lookup(id);
+if(name)return name;
+missingDimension=true;
+return ready?selectionCopy.visibilityGroups.unavailableOption:unknown;
+});
 if(c.conditionType==='person'){
-const available=this._auditAssignmentOptions();
+const available=ready?this._auditAssignmentOptions():new Map();
 const ids=auditIds(c.assignmentIds);
-r._assignmentNames=ids.map(id=>available.has(id)?assignmentName(available.get(id)):'').filter(Boolean);
-r.assignmentNames=ids.map(id=>available.has(id)&&assignmentName(available.get(id))||selectionCopy.unavailableAssignment).join('、');
-if(!ids.length&&c.personHrIds)r.assignmentNames=selectionCopy.unavailableAssignment;
+
+const names=ids.map(id=>available.has(id)?assignmentName(available.get(id)):'');
+r._assignmentNames=names.filter(Boolean);
+r._personNames=names.map(name=>name||selectionCopy.unavailableAssignment);
+if(!ids.length&&auditIds(c.personHrIds).length)r._personNames.push(unknown);
+r.assignmentNames=r._personNames.join('、');
 r.personHrNames=r.assignmentNames;
-r._personNames=r._assignmentNames.slice();
 }else{
-// Handle comma-separated IDs for specific fields
-if(c.departmentScope==='specific'&&c.specificDepartmentId){
-let deptIds=c.specificDepartmentId.split(',').map(function(s){return s.trim();}).filter(Boolean);
-r._deptNames=deptIds.map(function(did){return this._auditDeptName(did);}.bind(this)).filter(Boolean);
+r._deptNames=c.departmentScope==='specific'
+?dimensionNames(c.specificDepartmentId,id=>this._auditDeptName(id)):[];
 r._deptName=r._deptNames.join('、');
-}else{
-r._deptNames=[];
-r._deptName='';
+r._natureLabels=[];
+if(r.natureIds!=null){
+const natures=new Map((this.data.auditNatureList||[]).map(item=>[item.id,item.name]));
+const ids=Array.isArray(r.natureIds)?r.natureIds:[];
+missingDimension=missingDimension|| !ready|| !ids.length||ids.some(id=> !natures.get(id));
+r._natureLabels=ids.length?ids.map(id=>ready&&natures.get(id)||unknown):[unknown];
 }
-if(c.workGroupScope==='specific'&&c.specificWorkGroupId){
-let wgIds=c.specificWorkGroupId.split(',').map(function(s){return s.trim();}).filter(Boolean);
-r._wgNames=wgIds.map(function(wid){return this._auditWgName(wid);}.bind(this)).filter(Boolean);
-r._wgName=r._wgNames.join('、');
-}else{
+
+r._groupRows=[];
 r._wgNames=[];
-r._wgName='';
+if(c.workGroupScope==='specific'&&c.specificWorkGroupId){
+const groups=new Map((this.data.workGroupList||[]).map(item=>[String(item.id),item]));
+r._groupRows=auditIds(c.specificWorkGroupId).map(id=>{
+const group=ready&&groups.get(id);
+if(!group)return{name:ready?selectionCopy.visibilityGroups.unavailableOption:unknown,departmentName:''};
+if(group.name)r._wgNames.push(group.name);
+return{
+name:group.name||unknown,
+departmentName:this._auditDeptName(group.departmentId)||group.departmentName
+||authorizationCopy.dimensionLabel(authorizationCopy.fieldLabels.departmentId,authorizationCopy.permissionUnavailable)
+};
+});
 }
-if(c.identityScope==='specific'&&c.specificIdentityId){
-let identIds=c.specificIdentityId.split(',').map(function(s){return s.trim();}).filter(Boolean);
-r._identNames=identIds.map(function(iid){return this._auditIdentityName(iid);}.bind(this)).filter(Boolean);
+r._wgName=r._wgNames.join('、');
+r._identNames=c.identityScope==='specific'
+?dimensionNames(c.specificIdentityId,id=>this._auditIdentityName(id)):[];
 r._identName=r._identNames.join('、');
-}else{
-r._identNames=[];
-r._identName='';
-}
 }
 const countIds=value=>String(value||'').split(',').map(value=>value.trim()).filter(Boolean).length;
 const fact={conditionType:r.conditionType,personKind:r.assignmentIds?'assignment':'person',personNames:r._assignmentNames||[],
-natureIds:r.natureIds,natureNames:(this.data.auditNatureList||[]).filter(item=>(r.natureIds||[]).includes(item.id)).map(item=>item.name),
+natureIds:r.natureIds,natureNames:r._natureLabels||[],
 departmentScope:r.departmentScope,departmentNames:r._deptNames||[],
 identityScope:r.identityScope,identityNames:r._identNames||[],
 workGroupScope:r.workGroupScope,workGroupNames:r._wgNames||[]};
 fact.unresolved=r.conditionType==='person'? !countIds(r.assignmentIds)||fact.personNames.length!==countIds(r.assignmentIds)
 :[['department','specificDepartmentId'],['identity','specificIdentityId'],['workGroup','specificWorkGroupId']].some(([key,idKey])=>
 r[key+'Scope']==='specific'&&(!countIds(r[idKey])||fact[key+'Names'].length!==countIds(r[idKey])));
+if(r.conditionType==='identity_scope'){
+
+const scopes=[r.departmentScope,r.workGroupScope,r.identityScope];
+r._directoryUnavailable= !ready&& !scopes.includes('own')
+&&(scopes.includes('specific')||r.natureIds!=null);
+if(missingDimension)fact.unresolved=true;
+
+fact.workGroupNames=r._groupRows.map(group=>group.departmentName
+?group.name+'（'+group.departmentName+'）':group.name);
+}
 r._fact=fact;
 r._approvalView=buildConditions({conditionFacts:[fact]},auditConditionsCopy);
 r._starterView=buildStarterConditions({conditionFacts:[fact]},auditConditionsCopy,true);
@@ -697,6 +924,7 @@ for(const id of unavailable){
 options.push({assignmentId:id,name:selectionCopy.unavailableAssignment});
 }
 this.setData({
+auditPickerRevision:this.data.auditPickerRevision+1,
 _auditConditionTarget:owner,
 auditAssignmentPickerOptions:options,
 auditAssignmentPickerValue:selected,
@@ -708,7 +936,6 @@ return;
 }
 
 let items;
-let departments=[];
 const filters=[];
 if(target==='specificDepartmentId'){
 items=this.data.departmentList||[];
@@ -717,31 +944,24 @@ const natures=new Set(form.natureIds||[]);
 if(!natures.size)return showShortToast(natureCopy.selectNatureRequired);
 items=(this.data.identityList||[]).filter(item=>(item.natureIds||[]).some(id=>natures.has(id)));
 }else if(target==='specificWorkGroupId'){
-const names=new Map((this.data.departmentList||[]).map(item=>[String(item.id),item.name]));
-const groups=new Map();
-if(form.departmentScope==='specific'){
-for(const deptId of auditIds(form.specificDepartmentId)){
-groups.set(deptId,{deptId,deptName:names.get(deptId)||selectionCopy.visibilityGroups.unavailableOption,workGroups:[]});
-}
-}
-items=[];
-for(const group of auditGroupOptions(this.data)){
-const deptId=group.deptId;
-if(groups.size&& !groups.has(deptId))continue;
-items.push(group);
-if(groups.has(deptId))groups.get(deptId).workGroups.push({id:String(group.id)});
-}
-departments=[...groups.values()];
-if(!departments.length){
+const issue=auditDepartmentIssue(this.data,form);
+if(issue)return showShortToast(issue);
+const departments=form.departmentScope==='specific'?auditIds(form.specificDepartmentId):[];
+const allowed=new Set(departments);
+items=auditGroupOptions(this.data).filter(item=> !allowed.size||allowed.has(item.deptId));
 const labels=new Map();
-for(const item of items){
-if(item.deptId)labels.set(item.deptId,item.departmentName);
+if(allowed.size){
+const names=new Map(this.data.departmentList.map(item=>[String(item.id),item.name]));
+for(const id of departments)labels.set(id,names.get(id));
+}else{
+for(const item of items)labels.set(item.deptId,item.departmentName);
 }
 if(labels.size)filters.push({
 key:'deptId',label:selectionCopy.participantScope.department,
-options:[...labels].map(([id,name])=>({id,name}))
+options:Array.from(labels,([id,name])=>({id,name})),
+showCounts:!!allowed.size,
+...(allowed.size===1?{defaultId:departments[0]}:{})
 });
-}
 }else{
 return showActionIssue('changed');
 }
@@ -755,22 +975,25 @@ for(const id of selected){
 if(!available.has(id))options.push({id,name:selectionCopy.visibilityGroups.unavailableOption,removeOnly:true});
 }
 this.setData({
+auditPickerRevision:this.data.auditPickerRevision+1,
 _auditConditionTarget:owner,
 auditMultiPickerTarget:target,
 auditMultiPickerTitle:title||localeCopy.copy_c47f370afa,
 auditMultiPickerItems:options,
 auditMultiPickerValue:selected,
 auditMultiPickerFilters:filters,
-auditMultiPickerDeptTabs:departments,
+auditMultiPickerDeptTabs:[],
 auditMultiPickerVisible:true
 });
 },
 
-closeAuditAssignmentPicker(){
-this.setData({auditAssignmentPickerVisible:false,auditAssignmentPickerOptions:[],auditAssignmentPickerValue:[],auditAssignmentPickerHint:''});
+closeAuditAssignmentPicker(e){
+if(expiredAuditPicker(this.data,e))return;
+this.setData(closeAuditChildren(this.data));
 },
 
 confirmAuditAssignmentPicker(e){
+if(expiredAuditPicker(this.data,e))return;
 if(!this.data.auditAssignmentPickerVisible||(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady))return showActionIssue('unavailable');
 if(!e.detail|| !Array.isArray(e.detail.keys))return showActionIssue('changed');
 const ids=[...new Set(e.detail.keys)];
@@ -782,53 +1005,65 @@ const names=selected.map(assignmentName).join('、');
 this.setData({
 [prefix+'.assignmentIds']:ids.join(','),
 [prefix+'.personHrIds']:[...new Set(selected.map(item=>item.hrId))].join(','),
+[prefix+'.assignmentRows']:assignmentRows(ids,source),
 [prefix+'.assignmentNames']:names,
 [prefix+'.personHrNames']:names,
-auditAssignmentPickerVisible:false,auditAssignmentPickerOptions:[],auditAssignmentPickerValue:[],auditAssignmentPickerHint:''
+...closeAuditChildren(this.data)
 });
 },
 
-closeAuditMultiPicker(){
-this.setData({auditMultiPickerVisible:false,auditMultiPickerItems:[],auditMultiPickerValue:[],auditMultiPickerFilters:[],auditMultiPickerDeptTabs:[]});
+closeAuditMultiPicker(e){
+if(expiredAuditPicker(this.data,e))return;
+this.setData(closeAuditChildren(this.data));
 },
 
 confirmAuditMultiPicker(e){
+if(expiredAuditPicker(this.data,e))return;
 if(!this.data.auditMultiPickerVisible||(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady))return showActionIssue('unavailable');
 const target=this.data.auditMultiPickerTarget;
-const selected=new Set(e.detail&&Array.isArray(e.detail.ids)?e.detail.ids:[]);
-if(!selected.size)return showShortToast(localeCopy.copy_4c3b518dca);
+if(!e.detail|| !Array.isArray(e.detail.ids))return showActionIssue('changed');
+const selected=new Set(e.detail.ids);
+if(!selected.size&&target==='specificIdentityId')return showShortToast(localeCopy.copy_4c3b518dca);
 const items=new Map(this.data.auditMultiPickerItems.filter(item=> !item.removeOnly).map(item=>[item.id,item]));
 const ids=[...selected];
 if(ids.some(id=> !items.has(id)))return showShortToast(selectionCopy.participantScope.unavailable);
-for(const tab of this.data.auditMultiPickerDeptTabs){
-if(tab.workGroups.length&& !tab.workGroups.some(group=>selected.has(group.id))){
-return showShortToast(localeCopy.departmentWorkGroupRequired(tab.deptName));
-}
-}
 const prefix=this.data._auditConditionTarget==='starter'?'auditStarterConditionForm':'auditStepConditionForm';
+const form=this.data[prefix];
+const groupPatch={};
+if(target==='specificWorkGroupId'){
+const issue=ids.length&&auditGroupIssue(this.data,{...form,workGroupScope:'specific',specificWorkGroupId:ids.join(',')});
+if(issue)return showShortToast(issue);
+groupPatch[prefix+'.selectedGroups']=ids.map(id=>items.get(id));
+}else if(target==='specificDepartmentId'){
+Object.assign(groupPatch,auditDepartmentGroupPatch(this.data,prefix,ids));
+}
 this.setData({
 [prefix+'.'+target]:ids.join(','),
-...(target==='specificWorkGroupId'?{[prefix+'.selectedGroups']:ids.map(id=>items.get(id))}:{}),
+...groupPatch,
 [prefix+'.'+target.replace(/Id(s?)$/,'Name$1')]:ids.map(id=>items.get(id).name).join('、'),
-auditMultiPickerVisible:false,auditMultiPickerItems:[],auditMultiPickerValue:[],auditMultiPickerFilters:[],auditMultiPickerDeptTabs:[]
+...closeAuditChildren(this.data)
 });
 },
 
-// Clear a field in the condition form (e.g., personHrIds)
+
 onStepConditionFieldClear(e){
 let field=e.currentTarget.dataset.field;
 let update={};
 update['auditStepConditionForm.'+field]='';
+if(field==='specificDepartmentId'){
+Object.assign(update,auditDepartmentGroupPatch(this.data,'auditStepConditionForm',[]));
+}
 if(field==='specificWorkGroupId')update['auditStepConditionForm.selectedGroups']=[];
 update['auditStepConditionForm.'+field.replace(/Id(s?)$/,'Name$1')]='';
 if(field==='personHrIds'){
 update['auditStepConditionForm.assignmentIds']='';
 update['auditStepConditionForm.assignmentNames']='';
+update['auditStepConditionForm.assignmentRows']=[];
 }
 this.setData(update);
 },
 
-// ── Scope label helpers ──
+
 _scopeLabel(scope){
 if(scope==='all')return localeCopy.copy_31d4595959;
 if(scope==='own')return localeCopy.copy_4b405169cb;
@@ -836,9 +1071,9 @@ if(scope==='specific')return localeCopy.copy_2aad29e5cf;
 return localeCopy.copy_31d4595959;
 },
 
-// ═══════════════════════════════════════════════
-// ── Starter Condition Editor ──
-// ═══════════════════════════════════════════════
+
+
+
 
 openStarterConditionEditor(e){
 let index=e&&e.currentTarget?parseInt(e.currentTarget.dataset.index):-1;
@@ -850,18 +1085,13 @@ natureIds:c.natureIds,natureSelection:(c.natureIds||[]).reduce((result,id)=>{res
 conditionType:c.conditionType||'identity_scope',
 departmentScope:c.departmentScope||'all',
 specificDepartmentId:c.specificDepartmentId||'',
-specificDepartmentName:c._deptName||c.specificDepartmentName||this._auditDeptName(c.specificDepartmentId),
 workGroupScope:c.workGroupScope||'all',
 specificWorkGroupId:c.specificWorkGroupId||'',
-specificWorkGroupName:c._wgName||c.specificWorkGroupName||this._auditWgName(c.specificWorkGroupId),
-selectedGroups:selectedAuditGroups(this.data,c.specificWorkGroupId),
 identityScope:c.identityScope||'all',
 specificIdentityId:c.specificIdentityId||'',
-specificIdentityName:c._identName||c.specificIdentityName||this._auditIdentityName(c.specificIdentityId),
 personHrIds:c.personHrIds||'',
-personHrNames:c.personHrNames||(c._personNames?c._personNames.join('、'):''),
 assignmentIds:c.assignmentIds||'',
-assignmentNames:c.assignmentNames||(c._assignmentNames?c._assignmentNames.join('、'):'')
+...this._auditConditionDisplay(c)
 },
 auditStarterConditionEditingIndex:index,
 auditStarterConditionEditorVisible:true
@@ -869,12 +1099,12 @@ auditStarterConditionEditorVisible:true
 }else{
 this.setData({
 auditStarterConditionForm:{
-natureIds:[],natureSelection:{},legacyNature:false,
+natureIds:[],natureSelection:{},natureOptions:auditNatureOptions(this.data,[]),legacyNature:false,
 conditionType:'identity_scope',
 departmentScope:'all',specificDepartmentId:'',specificDepartmentName:'',
 workGroupScope:'all',specificWorkGroupId:'',specificWorkGroupName:'',
 identityScope:'all',specificIdentityId:'',specificIdentityName:'',
-personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:''
+personHrIds:'',personHrNames:'',assignmentIds:'',assignmentNames:'',assignmentRows:[]
 },
 auditStarterConditionEditingIndex:-1,
 auditStarterConditionEditorVisible:true
@@ -884,7 +1114,7 @@ this.setData({_auditConditionTarget:'starter'});
 },
 
 closeStarterConditionEditor(){
-this.setData({auditStarterConditionEditorVisible:false});
+this.setData({auditStarterConditionEditorVisible:false,...closeAuditChildren(this.data,'starter')});
 },
 
 onStarterConditionTypeChange(e){
@@ -895,15 +1125,23 @@ onStarterConditionScopeChange(e){
 let field=e.currentTarget.dataset.field;
 let scopes=['all','specific'];// starter has no 'own' — starter IS the submitter
 let idx=parseInt(e.detail.value);
-this.setData({['auditStarterConditionForm.'+field]:scopes[idx]||'all'});
+this.setData(auditScopePatch(this.data,'auditStarterConditionForm',field,scopes[idx]||'all'));
 },
 
 async confirmStarterCondition(){
 let cond=this.data.auditStarterConditionForm;
-const issue=auditGroupIssue(this.data,cond);
+if(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady)return showActionIssue('unavailable');
+const issue=auditConditionIssue(this,cond);
 if(issue)return showShortToast(issue);
-if(cond.conditionType==='identity_scope'&& !await this._confirmAuditNature(cond))return;
-let newCond={conditionType:cond.conditionType,natureIds:conditionNature(cond)};
+if(cond.conditionType==='identity_scope'){
+if(!await this._confirmAuditNature(cond))return;
+if(!this.data.auditStarterConditionEditorVisible||this.data.auditStarterConditionForm!==cond)return;
+}
+const resolved=editorNature(this,cond,true);
+if(resolved.missing)return showShortToast(this.data.auditTemplateLoadError||feedbackCopy.resourceUnavailable);
+if(resolved.error)return showShortToast(resolved.error);
+let newCond={conditionType:cond.conditionType,natureIds:resolved.natureIds};
+if(resolved.derived)newCond._draftNature=true;
 
 if(cond.conditionType==='person'){
 if(!cond.personHrIds|| !cond.assignmentIds){showShortToast(localeCopy.copy_4c3b518dca);return;}
@@ -952,21 +1190,25 @@ conditions.splice(index,1);
 this.setData({'auditTemplateForm.starterConditions':conditions});
 },
 
-// Clear a field in the starter condition form
+
 onStarterConditionFieldClear(e){
 let field=e.currentTarget.dataset.field;
 let update={};
 update['auditStarterConditionForm.'+field]='';
+if(field==='specificDepartmentId'){
+Object.assign(update,auditDepartmentGroupPatch(this.data,'auditStarterConditionForm',[]));
+}
 if(field==='specificWorkGroupId')update['auditStarterConditionForm.selectedGroups']=[];
 update['auditStarterConditionForm.'+field.replace(/Id(s?)$/,'Name$1')]='';
 if(field==='personHrIds'){
 update['auditStarterConditionForm.assignmentIds']='';
 update['auditStarterConditionForm.assignmentNames']='';
+update['auditStarterConditionForm.assignmentRows']=[];
 }
 this.setData(update);
 },
 
-// Build a human-readable summary for starter conditions
+
 _auditStarterSummary(){
 let conds=this.data.auditTemplateForm.starterConditions;
 if(!conds|| !conds.length)return localeCopy.copy_44ce43b050;
@@ -978,11 +1220,29 @@ if(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady)retu
 const form=this.data.auditTemplateForm;
 if(!form.name){showShortToast(localeCopy.copy_cf05c2ba56);return;}
 if(!form.steps.length){showShortToast(localeCopy.copy_6dc1d42f93);return;}
-// Validate each step has at least one condition
+
 for(let i=0;i<form.steps.length;i++){
 if(!form.steps[i].conditions|| !form.steps[i].conditions.length){
 showShortToast(localeCopy.stepConditionRequired(i+1));
 return;
+}
+}
+
+const conditions=(form.starterConditions||[]).slice();
+for(const step of form.steps)conditions.push(...step.conditions);
+const source=conditions.some(cond=>cond.conditionType==='person')?this._auditAssignmentOptions():null;
+for(const cond of conditions){
+if(cond.conditionType==='identity_scope'&&Array.isArray(cond.natureIds)&& !cond.natureIds.length){
+return showShortToast(natureCopy.selectNatureRequired);
+}
+const issue=auditConditionIssue(this,cond,source);
+if(issue)return showShortToast(issue);
+if(cond.conditionType==='person'&&(cond.natureIds||[]).length){
+const saved=savedAuditConditions(this.data.auditFlowTemplates,form.id,(form.starterConditions||[]).includes(cond));
+const checked=conditionNature(cond,{...cond,_draftNature:false},saved,source,
+this.data.auditNatureList,null,auditConditionsCopy);
+if(checked.missing)return showShortToast(this.data.auditTemplateLoadError||feedbackCopy.resourceUnavailable);
+if(checked.error)return showShortToast(checked.error);
 }
 }
 
@@ -1039,9 +1299,8 @@ starterConditions:starterCondsToSend,
 steps:stepsToSend
 });
 if(res.status==='success'){
-showShortToast(form.id?localeCopy.copy_c0182529aa:localeCopy.copy_e06667ae8f);
 this.startCreateAuditTemplate();
-this.loadAuditFlowTemplates();
+await this.loadAuditFlowTemplates(form.id?localeCopy.copy_c0182529aa:localeCopy.copy_e06667ae8f);
 }else{
 showShortToast(res.message||localeCopy.copy_215e3c57da);
 }
@@ -1063,8 +1322,7 @@ if(!modalRes.confirm)return;
 try{
 const res=await that.callCloud('deleteAuditFlowTemplate',{id:id});
 if(res.status==='success'){
-showShortToast(localeCopy.copy_efc8493bdc);
-that.loadAuditFlowTemplates();
+await that.loadAuditFlowTemplates(localeCopy.copy_efc8493bdc);
 }else{
 showShortToast(res.message||localeCopy.copy_076bb5d383);
 }
@@ -1075,18 +1333,18 @@ showShortToast(getErrorText(e,localeCopy.copy_076bb5d383));
 });
 },
 
-// Toggle expand/collapse of a template to show step details
+
 toggleAuditTemplateExpand(e){
 let id=e.currentTarget.dataset.id;
 let current=this.data.auditExpandedTemplateId;
 this.setData({auditExpandedTemplateId:current===id?'':id});
 },
 
-// ═══════════════════════════════════════════════════════
-// Stamps Management
-// ═══════════════════════════════════════════════════════
 
-async loadStamps(){
+
+
+
+async loadStamps(savedTitle){
 const request=orgSession.beginRequest(this,'auditStamps');
 this.setLoading('auditStamps',true);
 try{
@@ -1103,27 +1361,31 @@ positions:[{label:person.assignmentLabel}]
 authorizationText:Array.isArray(stamp.assignedPeople)?stampCopy.count(stamp.assignedPeople.filter(person=>person.available).length):''
 })),stampLoadError:''});
 }else{
-this.setData({stampLoadError:res.message||stampCopy.loadingFailed});
+throw createResultError(res,stampCopy.loadingFailed);
 }
 }catch(e){
 if(!orgSession.isRequestCurrent(this,request)||(e&&e.silent))return;
-this.setData({stampLoadError:getErrorText(e,stampCopy.loadingFailed)});
+const stampLoadError=getErrorText(e,stampCopy.loadingFailed);
+this.setData({stampLoadError});
+if(typeof savedTitle==='string')appToast.showModal({title:savedTitle,content:stampLoadError,showCancel:false});
 }finally{
 if(orgSession.isRequestCurrent(this,request))this.setLoading('auditStamps',false);
 }
 },
 
 startCreateStamp(){
+this._stampFileOwner=null;
 this._stampImageData='';
-this.setData({stampForm:{id:'',name:'',imageData:''},stampFormError:'',stampImagePreview:''});
+this.setData({stampImageReading:false,stampForm:{id:'',name:'',imageData:''},stampFormError:'',stampImagePreview:''});
 },
 
 editStamp(e){
 const id=e.currentTarget.dataset.id;
 const stamp=this.data.stamps.find(function(s){return s.id===id;});
 if(!stamp)return;
+this._stampFileOwner=null;
 this._stampImageData=stamp.imageData||'';
-this.setData({stampForm:{id:stamp.id,name:stamp.name,imageData:''},stampFormError:'',stampImagePreview:stamp.imageData||''});
+this.setData({stampImageReading:false,stampForm:{id:stamp.id,name:stamp.name,imageData:''},stampFormError:'',stampImagePreview:stamp.imageData||''});
 },
 
 onStampFieldInput(e){
@@ -1132,15 +1394,18 @@ this.setData({['stampForm.'+field]:e.detail.value});
 },
 
 chooseStampImage(){
+if(this.data.stampImageReading||(this.data.loadingMap&&this.data.loadingMap.saveStamp))return;
+const current=fileSelection(this,'_stampFileOwner');
 inputFile({type:'image',
 count:1,
-// 印章必须保留 PNG 透明通道：微信压缩会把透明 PNG 重新编码成白底 JPEG，只能用原图。
+
 sizeType:['original'],
 sourceType:['album','camera'],
 success:(res)=>{
+if(!current())return;
 const tempFilePath=res.tempFilePaths&&res.tempFilePaths[0];
 if(!tempFilePath)return;
-// 平台给出文件大小时先拦截，避免把超大图片整体读成 base64。
+
 const picked=res.tempFiles&&res.tempFiles[0];
 const pickedSize=picked?Number(picked.size):0;
 if(pickedSize>MAX_STAMP_IMAGE_BYTES){
@@ -1148,20 +1413,23 @@ this.showStampImageError('too_large');
 return;
 }
 this.setData({stampImageReading:true,stampFormError:''});
-this.readStampImage(tempFilePath,true);
+this.readStampImage(tempFilePath,true,current);
 }
 });
 },
 
-// 按真实字节读取印章图片；allowConvert 为真时，对无法直接识别的格式再转码重试一次。
-readStampImage(tempFilePath,allowConvert){
-wx.getFileSystemManager().readFile({
+
+readStampImage(tempFilePath,allowConvert,current){
+const fail=()=>{if(current())this.showStampImageError('read_failed');};
+const options={
 filePath:tempFilePath,
 encoding:'base64',
 success:(fileRes)=>{
+if(!current())return;
+if(!fileRes|| !fileRes.data)return fail();
 const built=buildImageDataUrl(fileRes.data,{maxBytes:MAX_STAMP_IMAGE_BYTES});
 if(built.ok){
-// 预览用本地文件路径，1.6MB 的 Data URL 只留在页面属性里，避免大 setData 卡顿。
+
 this._stampImageData=built.dataUrl;
 this.setData({stampImagePreview:tempFilePath,stampFormError:'',stampImageReading:false});
 return;
@@ -1170,35 +1438,35 @@ if(built.reason==='too_large'){
 this.showStampImageError('too_large');
 return;
 }
-// iPhone 原图等可能是 HEIC 等小程序不能直接识别的格式，先转码再按字节重新识别。
+
 if(allowConvert&&typeof wx.compressImage==='function'){
-this.convertStampImage(tempFilePath);
+this.convertStampImage(tempFilePath,current);
 return;
 }
 this.showStampImageError('unsupported');
 },
-fail:()=>{
-this.showStampImageError('read_failed');
-}
-});
+fail
+};
+try{wx.getFileSystemManager().readFile(options);}catch(_){fail();}
 },
 
-convertStampImage(tempFilePath){
-wx.compressImage({
+convertStampImage(tempFilePath,current){
+const fail=()=>{if(current())this.showStampImageError('unsupported');};
+const options={
 src:tempFilePath,
 quality:92,
 success:(res)=>{
+if(!current())return;
 const convertedPath=res&&res.tempFilePath;
 if(!convertedPath){
 this.showStampImageError('unsupported');
 return;
 }
-this.readStampImage(convertedPath,false);
+this.readStampImage(convertedPath,false,current);
 },
-fail:()=>{
-this.showStampImageError('unsupported');
-}
-});
+fail
+};
+try{wx.compressImage(options);}catch(_){fail();}
 },
 
 showStampImageError(reason){
@@ -1233,9 +1501,8 @@ imageData
 });
 if(!orgSession.isRequestCurrent(this,request))return;
 if(res.status==='success'){
-showShortToast(form.id?localeCopy.copy_161855b67c:localeCopy.copy_8e51c9c0df);
 this.startCreateStamp();
-await this.loadStamps();
+await this.loadStamps(form.id?localeCopy.copy_161855b67c:localeCopy.copy_8e51c9c0df);
 if(!orgSession.isRequestCurrent(this,request))return;
 if(!form.id&&res.id)this.openStampGrants({currentTarget:{dataset:{id:res.id}}});
 }else{
@@ -1260,8 +1527,7 @@ if(!modalRes.confirm)return;
 try{
 const res=await that.callCloud('deleteStamp',{id:id});
 if(res.status==='success'){
-showShortToast(localeCopy.copy_a5d4679cf0);
-that.loadStamps();
+await that.loadStamps(localeCopy.copy_a5d4679cf0);
 }else{
 showShortToast(res.message||localeCopy.copy_076bb5d383);
 }
@@ -1272,9 +1538,9 @@ showShortToast(getErrorText(e,localeCopy.copy_076bb5d383));
 });
 },
 
-// ═══════════════════════════════════════════════════════
-// Audit Submissions (Admin View)
-// ═══════════════════════════════════════════════════════
+
+
+
 
 async deleteAuditSubmission(e){
 if(this.data.deletingAuditSubmission)return;
@@ -1297,7 +1563,6 @@ if(result.status!=='success')throw createResultError(result,governanceCopy.faile
 this.setData({auditSubmissions:this.data.auditSubmissions.filter(item=>item.id!==id)});
 eventBus.emit('approval:done',{submissionId:id,deleted:true});
 if(result.cleanupPending)appToast.showModal({title:governanceCopy.deleted,content:governanceCopy.cleanupPending,showCancel:false});
-else showShortToast(governanceCopy.deleted);
 await this.loadAuditSubmissions();
 }catch(error){
 if(orgSession.isRequestCurrent(this,request)&& !error.silent){
@@ -1349,11 +1614,11 @@ const submissionStatus=res.submission.status;
 const currentStepIndex=res.submission.currentStepIndex||0;
 const rawSteps=res.steps||[];
 
-// Build flow timeline from server events + steps
+
 let serverEvents=res.events||[];
 const flowTimeline=[];
 
-// 1. Build lifecycle nodes from REAL server events
+
 let lifecycleEvents=[];
 for(let ei=0;ei<serverEvents.length;ei++){
 let evt=serverEvents[ei];
@@ -1362,7 +1627,7 @@ lifecycleEvents.push(evt);
 }
 }
 
-// 2. Group steps by round
+
 const rounds={};
 for(const s of rawSteps){
 const r=s.round||1;
@@ -1371,7 +1636,7 @@ rounds[r].push(s);
 }
 const roundKeys=Object.keys(rounds).sort((a,b)=>Number(a)-Number(b));
 
-// 3. Find the first submit event (round 1)
+
 let initialSubmit=null;
 let usedEventIdx=0;
 for(let ei2=0;ei2<lifecycleEvents.length;ei2++){
@@ -1382,7 +1647,7 @@ break;
 }
 }
 
-// Only show submit if there IS a submit event
+
 if(initialSubmit){
 flowTimeline.push({
 _key:'lifecycle_submit',
@@ -1391,7 +1656,7 @@ time:formatAuditTime(initialSubmit.createdAt,initialSubmit.createdAtReviewStatus
 });
 }
 
-// 4. For each round, show steps with lifecycle events between
+
 let nextEventIdx=usedEventIdx;
 
 for(let ri=0;ri<roundKeys.length;ri++){
@@ -1430,7 +1695,7 @@ let hasFutureSteps=false;
 for(const s of roundSteps){
 let flowNodeClass,flowDotClass,flowIcon,flowStatusLabel,flowTagClass;
 
-// Build approver description
+
 const conditionView=buildConditions(s,auditConditionsCopy);
 const approverDesc=conditionView.summary;
 
@@ -1478,7 +1743,7 @@ processedAtText:s.processed_at
 });
 }
 
-// Inject separator
+
 if(hasProcessedSteps&&hasFutureSteps){
 let remainingCount=roundSteps.filter(function(rs){
 return rs.status==='pending'&&rs.sort_order>currentStepIndex;
@@ -1502,7 +1767,7 @@ label:localeCopy.pendingSteps(remainingCount)
 }
 }
 
-// 5. Remaining lifecycle events after last round
+
 for(let ei4=nextEventIdx;ei4<lifecycleEvents.length;ei4++){
 let lateEvt=lifecycleEvents[ei4];
 if(lateEvt.eventType==='withdraw'){
@@ -1546,11 +1811,11 @@ closeAuditSubmissionDetail(){
 this.setData({auditSubmissionDetailVisible:false});
 },
 
-// ═══════════════════════════════════════════════════════
-// Verification Management
-// ═══════════════════════════════════════════════════════
 
-async loadVerificationPermissions(){
+
+
+
+async loadVerificationPermissions(savedTitle){
 if(this.data.authorizationEnforced&& !this.data.actionCapabilities['audit.verification.read']){
 this.setData({verificationPermissions:[]});
 return;
@@ -1565,7 +1830,9 @@ this.setData({verificationPermissions:res.permissions});
 }catch(e){
 if(!orgSession.isRequestCurrent(this,request)||(e&&e.silent))return;
 this.setData({verificationPermissions:[]});
-showShortToast(getErrorText(e,feedbackCopy.readFailed));
+const message=getErrorText(e,feedbackCopy.readFailed);
+if(typeof savedTitle==='string')appToast.showModal({title:savedTitle,content:message,showCancel:false});
+else showShortToast(message);
 }finally{
 if(orgSession.isRequestCurrent(this,request))this.setLoading('auditVerification',false);
 }
@@ -1585,9 +1852,8 @@ granteeHrId:hrId,
 action:'grant'
 });
 if(res.status==='success'){
-showShortToast(localeCopy.copy_31f5d1514b);
 this.setData({verificationGrantHrId:'',verificationGrantHrName:''});
-this.loadVerificationPermissions();
+await this.loadVerificationPermissions(localeCopy.copy_31f5d1514b);
 }else{
 showShortToast(res.message||localeCopy.copy_5a0e81ddd2);
 }
@@ -1612,8 +1878,7 @@ granteeHrId:hrId,
 action:'revoke'
 });
 if(res.status==='success'){
-showShortToast(localeCopy.copy_c2eabcfd63);
-that.loadVerificationPermissions();
+await that.loadVerificationPermissions(localeCopy.copy_c2eabcfd63);
 }else{
 showShortToast(res.message||localeCopy.copy_8351ecc192);
 }
@@ -1625,7 +1890,10 @@ showShortToast(getErrorText(e,localeCopy.copy_8351ecc192));
 },
 
 onVerificationInputNumber(e){
-this.setData({verificationInputNumber:e.detail.value});
+const verificationInputNumber=e.detail.value;
+if(verificationInputNumber===this.data.verificationInputNumber)return;
+orgSession.beginRequest(this,'auditVerificationChain');
+this.setData({verificationInputNumber,verificationResult:null,'loadingMap.verifyChain':false});
 },
 
 onVerificationInputId(e){
@@ -1633,47 +1901,55 @@ this.setData({verificationInputId:e.detail.value});
 },
 
 chooseVerifyFile(){
-const that=this;
-const request=orgSession.beginRequest(this,'verificationFileRead');
+if(this.data.authorizationEnforced&& !this.data.actionCapabilities['audit.verification.verify'])return showActionIssue('forbidden');
+if(this.data.verificationFileReading)return;
+const current=fileSelection(this,'_verifyFileOwner');
 inputFile({
 count:1,
 type:'all',
-success:function(res){
-if(!orgSession.isRequestCurrent(that,request))return;
-const file=res.tempFiles[0];
-if(!file||file.size>10*1024*1024){
-showShortToast(require('../../../../../locales/zh-CN/signingEvidence').fileTooLarge);
-return;
-}
-// 文件字节直接交给服务端验证，不用哈希查询代替上传验真。
+success:res=>{
+if(!current())return;
+const file=res.tempFiles&&res.tempFiles[0];
+if(!file)return;
+const tooLarge=file.size>10*1024*1024;
+orgSession.beginRequest(this,'auditVerificationChain');
+this._verificationFileBase64='';
+this.setData({verificationFilePath:'',verificationFileName:'',verificationFileSize:0,verificationResult:null,
+verificationFileReading:!tooLarge,'loadingMap.verifyChain':false});
+if(tooLarge)return showShortToast(require('../../../../../locales/zh-CN/signingEvidence').fileTooLarge);
+const fail=()=>{
+if(!current())return;
+this.setData({verificationFileReading:false});
+showShortToast(localeCopy.copy_03d69a9d28);
+};
+try{
 wx.getFileSystemManager().readFile({
 filePath:file.path,
 encoding:'base64',
-success:function(readRes){
-if(!orgSession.isRequestCurrent(that,request))return;
-that.setData({
-verificationFilePath:file.path,
-verificationFileName:file.name,
-verificationFileBase64:readRes.data,
-verificationFileSize:file.size,
-verificationResult:null
-});
+success:result=>{
+if(!current())return;
+if(!result||typeof result.data!=='string'|| !result.data)return fail();
+this._verificationFileBase64=result.data;
+this.setData({verificationFilePath:file.path,verificationFileName:file.name,
+verificationFileSize:file.size,verificationFileReading:false});
 },
-fail:function(){
-if(!orgSession.isRequestCurrent(that,request))return;
-showShortToast(localeCopy.copy_03d69a9d28);
-}
+fail
 });
+}catch(_){fail();}
 }
 });
 },
 
 onVerificationModeChange(e){
-const modes=['number','file'];
-this.setData({verificationMode:modes[e.detail.value]||'number',verificationResult:null});
+const verificationMode=['number','file'][e.detail.value]||'number';
+if(verificationMode===this.data.verificationMode)return;
+this._verifyFileOwner=null;
+orgSession.beginRequest(this,'auditVerificationChain');
+this.setData({verificationMode,verificationResult:null,verificationFileReading:false,'loadingMap.verifyChain':false});
 },
 
 async verifySubmissionChain(){
+if(this.data.verificationFileReading||this.data.loadingMap.verifyChain)return;
 if(this.data.authorizationEnforced&& !this.data.actionCapabilities['audit.verification.verify'])return showActionIssue('forbidden');
 const request=orgSession.beginRequest(this,'auditVerificationChain');
 const params={};
@@ -1684,12 +1960,12 @@ const number=this.data.verificationInputNumber;
 if(!number){showShortToast(localeCopy.copy_93eb240494);return;}
 params.submissionNumber=number;
 }else if(mode==='file'){
-const fileB64=this.data.verificationFileBase64;
+const fileB64=this._verificationFileBase64;
 if(!fileB64){showShortToast(localeCopy.copy_cbf65b3559);return;}
 params.fileBase64=fileB64;
 }
 
-this.setLoading('verifyChain',true);
+this.setData({verificationResult:null,'loadingMap.verifyChain':true});
 try{
 const res=await this.callCloud('verifySignatureChain',params);
 if(!orgSession.isRequestCurrent(this,request))return;
@@ -1707,10 +1983,12 @@ if(orgSession.isRequestCurrent(this,request))this.setLoading('verifyChain',false
 },
 
 async selectVerificationMatch(e){
+if(this.data.authorizationEnforced&& !this.data.actionCapabilities['audit.verification.verify'])return showActionIssue('forbidden');
+if(this.data.verificationFileReading||this.data.loadingMap.verifyChain)return;
 const submissionId=e.detail&&e.detail.submissionId
 ?e.detail.submissionId
 :e.currentTarget.dataset.submissionId;
-const params=buildMatchVerificationParams(this.data.verificationResult,submissionId,this.data.verificationFileBase64);
+const params=buildMatchVerificationParams(this.data.verificationResult,submissionId,this.data.verificationMode==='file'?this._verificationFileBase64:'');
 if(!params||params.submissionId===String(this.data.verificationResult&&this.data.verificationResult.submissionId||''))return;
 const request=orgSession.beginRequest(this,'auditVerificationChain');
 this.setLoading('verifyChain',true);
@@ -1720,19 +1998,21 @@ if(!orgSession.isRequestCurrent(this,request))return;
 if(res.status==='success'){
 this.setData({verificationResult:presentVerificationResponse(res)});
 }else{
+if(res.status==='forbidden')this.setData({verificationResult:null});
 showShortToast(res.message||localeCopy.copy_b791913c7a);
 }
 }catch(error){
 if(!orgSession.isRequestCurrent(this,request))return;
+if(error&&(error.status==='forbidden'||error.statusCode===403))this.setData({verificationResult:null});
 showShortToast(getErrorText(error,localeCopy.copy_b791913c7a));
 }finally{
 if(orgSession.isRequestCurrent(this,request))this.setLoading('verifyChain',false);
 }
 },
 
-// ═══════════════════════════════════════════════════════
-// Personnel Picker (single-select, confirm pattern)
-// ═══════════════════════════════════════════════════════
+
+
+
 
 async openAuditPersonnelPicker(e){
 const target=e.currentTarget.dataset.target;
@@ -1756,7 +2036,7 @@ this.setLoading('auditVerificationCandidates',false);
 }
 this._auditPersonnelSource=candidates;
 
-// Pre-populate selectedId from the current target field
+
 let selectedId='';
 if(target==='starterHrId')selectedId=this.data.auditTemplateForm.starterHrId;
 else if(target==='stepHrId')selectedId=this.data.auditTemplateStepForm.approverHrId;

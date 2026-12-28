@@ -3,8 +3,6 @@ const localeCopy = require('../../package-resources/locales/zh-CN/generated/subp
 const { callFunction, createResultError, getErrorText, showShortToast } = require('../../../../utils/api');
 const { buildFlowTimeline } = require('../../utils/flowTimeline');
 const eventBus = require('../../../../utils/eventBus');
-const personnelPickerCopy = require('../../../../locales/zh-CN/personnelPicker');
-const personnelPickerModel = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 const orgSession = require('../../../../utils/orgSession');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { formatSystemClock } = require('../../../../utils/dateTime');
@@ -69,6 +67,7 @@ Component({
     localeCopy,
     pending: [],
     loading: false,
+    pendingErrorText: '',
     loadFailed: false,
     loaded: false,
     lastUpdateTime: '',
@@ -86,7 +85,6 @@ Component({
     nextApproverCandidates: [],
     nextApproverAssignmentIds: [],
     nextApproverSelections: [],
-    nextApproverName: '',
 
     // ── Expandable flow ──
     expandedNodeKey: '',
@@ -128,7 +126,7 @@ Component({
       this.setData({ pending: [], loading: false, loadFailed: false, loaded: false, approvalVisible: false, approvalTarget: null,
         approvalAction: '', approvalComment: '', nextApproverPickerVisible: false,
         nextApproverCandidates: [], nextApproverAssignmentIds: [], nextApproverSelections: [],
-        nextApproverName: '', expandedNodeKey: '', approvalSubmitting: false });
+        expandedNodeKey: '', approvalSubmitting: false });
     }
     this.triggerEvent('dialogchange', { visible: false });
   },
@@ -192,24 +190,44 @@ Component({
   },
 
   async checkForUpdates() {
-    if (!this._isPageVisible) return;
-    const request = orgSession.beginRequest(this, 'pendingVenuePoll');
+    if (!this._isPageVisible || this.data.loading || this.data.approvalSubmitting) return;
+    const request = orgSession.beginRequest(this, 'pendingVenueApprovals');
     try {
-      let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
+      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
       if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
-        let pending = res.pending || [];
+      if (res.status === 'success' && Array.isArray(res.pending)) {
+        const pending = res.pending;
         let count = pending.length;
         let signature = this._buildPendingSignature(pending);
-        if (count !== this.data.lastPendingCount || signature !== this.data.lastPendingSignature) {
+        if (this.data.loadFailed || count !== this.data.lastPendingCount || signature !== this.data.lastPendingSignature) {
           this.loadData();
         } else if (count > 0) {
           this.setData({ lastUpdateTime: this._formatTime() });
         }
-      }
+      } else this._pendingReadFailure(res, true);
     } catch (e) {
-      // Silently ignore poll failures
+      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e, true);
     }
+  },
+
+  _pendingReadFailure(error, polling) {
+    const denied = Number(error && error.statusCode) === 403 || ['forbidden', 'permission_denied', 'authorization_forbidden']
+      .some(code => error && (error.status === code || error.code === code));
+    if (polling && !denied) return;
+    const message = getErrorText(error, localeCopy.copy_e52119b17e);
+    const patch = { loadFailed: true, pendingErrorText: message };
+    if (denied) {
+      orgSession.beginRequest(this, 'pendingVenueCandidates');
+      Object.assign(patch, {
+        pending: [], loaded: false, lastPendingCount: 0, lastPendingSignature: '', lastUpdateTime: '',
+        approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '',
+        nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
+        nextApproverAssignmentIds: [], nextApproverSelections: []
+      });
+    }
+    const notify = !polling || this.data.approvalVisible;
+    this.setData(patch);
+    if (message && notify) showShortToast(message);
   },
 
   async loadData() {
@@ -219,8 +237,8 @@ Component({
     try {
       let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
-        let pending = (res.pending || []).map(function(rawItem) {
+      if (res.status === 'success' && Array.isArray(res.pending)) {
+        const pending = res.pending.map(function(rawItem) {
           const item = decoratePendingBooking(rawItem);
           if (item.approvalTotalSteps > 0) {
             item._approvalPercent = Math.round(item.approvalCurrentStep / item.approvalTotalSteps * 100);
@@ -241,6 +259,7 @@ Component({
           return item;
         });
         this.setData({
+          pendingErrorText: '',
           loadFailed: false,
           loaded: true,
           pending: pending,
@@ -248,17 +267,9 @@ Component({
           lastPendingSignature: this._buildPendingSignature(pending),
           lastUpdateTime: this._formatTime()
         });
-      } else if (res.status === 'forbidden') {
-        this.setData({ loadFailed: true });
-        showShortToast(getErrorText(createResultError(res, localeCopy.copy_bba7f8b8ba)));
-      } else {
-        this.setData({ loadFailed: true });
-        showShortToast(localeCopy.copy_e52119b17e);
-      }
+      } else this._pendingReadFailure(res);
     } catch (e) {
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
-      this.setData({ loadFailed: true });
-      showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
+      if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e);
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
     }
@@ -289,8 +300,7 @@ Component({
       approvalComment: '',
       canDesignateNext: Boolean(canDesignateNext),
       nextApproverAssignmentIds: [],
-      nextApproverSelections: [],
-      nextApproverName: ''
+      nextApproverSelections: []
     });
   },
 
@@ -315,7 +325,8 @@ Component({
   closeApproval() {
     if (this.data.approvalSubmitting) return;
     orgSession.beginRequest(this, 'pendingVenueCandidates');
-    this.setData({ approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '', nextApproverPickerVisible: false, nextApproverCandidates: [] });
+    this.setData({ approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '',
+      nextApproverPickerVisible: false, nextApproverCandidates: [], nextApproverAssignmentIds: [], nextApproverSelections: [], canDesignateNext: false });
   },
 
   onApprovalCommentInput(e) {
@@ -354,7 +365,6 @@ Component({
     this.setData({
       nextApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       nextApproverSelections: items,
-      nextApproverName: personnelPickerModel.selectionSummary(items, personnelPickerCopy.selectedCount(items.length)),
       nextApproverPickerVisible: false
     });
   },
@@ -388,7 +398,7 @@ Component({
       });
       if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
       if (res.status === 'success') {
-        showShortToast(action === 'approve' ? (isFlowApprovalTarget(target) ? localeCopy.stepApproved : localeCopy.approvalPassed) : localeCopy.approvalRejected);
+        if (action === 'approve' && isFlowApprovalTarget(target)) showShortToast(localeCopy.stepApproved, 'success');
         this.setData({ approvalSubmitting: false });
         that.closeApproval();
 
@@ -455,7 +465,8 @@ Component({
 
   // ── Expandable flow ──
   toggleFlowNode(e) {
-    let key = e.currentTarget.dataset.nodeKey;
+    const key = e.currentTarget.dataset.nodeKey;
+    if (!key) return;
     this.setData({ expandedNodeKey: this.data.expandedNodeKey === key ? '' : key });
   },
 

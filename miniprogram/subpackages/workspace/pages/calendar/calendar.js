@@ -1,6 +1,8 @@
 'use strict';
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const {getNavigationBarMetrics}=require('../../../../utils/navigationBarMetrics');
 const copy=require('../../../../locales/zh-CN/calendar');
+const noMatchingResults=require('../../../../locales/zh-CN/home').text.noMatchingResults;
 const common=require('../../../../locales/zh-CN/common');
 const view=require('../../package-resources/utils/calendarView');
 const time=require('../../../../utils/dateTime');
@@ -10,6 +12,7 @@ const {callFunction,createResultError,getErrorText}=require('../../../../utils/a
 const orgSession=require('../../../../utils/orgSession');
 const eventBus=require('../../../../utils/eventBus');
 Page({
+  behaviors: [pageKeyboardBehavior],
   data:{copy,common,navTopPx:0,navigationTitle:copy.title+' - '+common.brandName,loading:false,notice:'',selected:'',mode:'month',modes:['month','week','day','list'],query:'',source:'',sourceIndex:0,sources:['','manual','venue_booking','venue_activity'],sourceLabels:[copy.allSources,copy.manual,copy.venue_booking,copy.venue_activity],managed:false,metadata:{permissions:{},timezoneOffset:480},days:[],items:[],visibleItems:[]},
   onLoad:function(options){
     this._entryOptions=options||{};
@@ -62,7 +65,8 @@ Page({
     const days=view.days(this.data.selected,this.data.mode,this.data.metadata.timezoneOffset,items,time.formatAbsoluteDate(new Date())).map(day=>Object.assign(view.timeline(day,this.data.metadata.timezoneOffset),{accessibleLabel:copy.calendarDayLabel.replace('{date}',day.date).replace('{count}',String(day.items.length))}));
     const day=days.find(item=>item.date===this.data.selected);
     const visibleItems=this.data.mode==='month'?(day?day.items:[]):items;
-    this.setData({items,days,visibleItems,resultsHeading:this.data.mode==='list'?this.data.selected.slice(0,7):this.data.selected,scheduleCount:copy.scheduleCount.replace('{count}',String(visibleItems.length))});
+    const emptyText=query||this.data.source ? noMatchingResults : copy.empty;
+    this.setData({items,days,visibleItems,emptyText,resultsHeading:this.data.mode==='list'?this.data.selected.slice(0,7):this.data.selected,scheduleCount:copy.scheduleCount.replace('{count}',String(visibleItems.length))});
   },
   setMode:function(e){this.setData({mode:e.currentTarget.dataset.mode});this.load();},
   dateChange:function(e){this.setData({selected:e.detail.value});this.load();},
@@ -81,8 +85,11 @@ Page({
     const tab=e.currentTarget.dataset.tab;
     if(this.data.editorOptions||this.data.detailOptions||this.data.panelLocked||!['calendar','rules','system'].includes(tab)||tab===this.data.activeTab)return;
     if(tab==='rules'&&!this.data.metadata.permissions.rules)return;
+    // 入口参数只决定首次打开的位置。手动切换后，下一次读取不能再把用户拉回原页签。
+    this._entryOptions=null;
+    this._openRuleManagement=false;
     orgSession.invalidateRequests(this);
-    this.setData({activeTab:tab,panelDialog:false,notice:'',loading:false});
+    this.setData({activeTab:tab,rulesOptions:{},panelDialog:false,notice:'',loading:false});
     if(tab==='calendar')this.load();
   },
   panelState:function(e){this.setData({panelLocked:Boolean(e.detail.locked),panelBusy:Boolean(e.detail.busy)});},

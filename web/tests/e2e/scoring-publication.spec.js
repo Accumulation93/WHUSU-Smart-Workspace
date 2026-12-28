@@ -6,6 +6,7 @@ import pickerCopy from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import publicationCopy from '../../src/locales/zh-CN/shared/scoringPublication.js';
 import calendarCopy from '../../src/locales/zh-CN/shared/calendar.js';
+import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 const home = homeCopy.text;
 const award = publicationCopy.awardSelection;
 const candidates = [
@@ -43,25 +44,135 @@ async function setup(page) {
   });
   return mock;
 }
+test('long identity group headers keep personal results, counts and disclosure controls visible', async ({ page }, info) => {
+  if (info.project.name === 'phone') await page.setViewportSize({ width: 320, height: 700 });
+  await setup(page);
+  const name = 'CrossDepartmentServicesAndCoordination'.repeat(3);
+  const groups = [
+    { ...result.groups[0], scopeType: 'own_results', members: result.groups[0].members.slice(0, 1) },
+    { ...result.groups[1], scopeType: 'same_department_identity', targetIdentityName: name }
+  ];
+  await page.route('**/api/getPublicResults', route => route.fulfill({ json: { status: 'success', groups } }));
+  await page.goto('/web/scoring/tasks');
+  await page.getByRole('tab', { name: home.results, exact: true }).click();
+  const heads = page.locator('.publication-group-head');
+  await expect(heads.first()).toContainText(home.publicationGroupOwn);
+  await expect(heads.last().locator('.chip-sky')).toHaveText(name);
+  for (const head of [heads.first(), heads.last()]) {
+    if (await head.getAttribute('aria-expanded') !== 'true') await head.click();
+    await expect(head).toHaveAttribute('aria-expanded', 'true');
+    expect(await head.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return document.documentElement.scrollWidth <= innerWidth && [...node.children].every(item =>
+        item.getBoundingClientRect().right <= rect.right + 1 && item.scrollWidth <= item.clientWidth + 1);
+    })).toBe(true);
+  }
+});
+
 test('historical publication uses original tabs, grouped scores, filters and zero-result count', async ({ page }) => {
   await setup(page);
   await page.goto('/web/scoring/tasks');
-  await expect(page.getByRole('tab')).toHaveText([home.scoring, home.results, home.meritList]);
+  await expect(page.getByRole('tab')).toHaveText([home.results, home.meritList]);
   await page.getByRole('tab', { name: home.results, exact: true }).click();
+  const total = page.locator('.results-panel-card > .info-head .chip');
+  const label = page.locator('.publication-stat span').first();
+  await expect(total).toHaveCount(0);
+  await expect(label).toHaveText(home.publicationCount);
   await page.getByRole('button', { name: new RegExp(home.publicationGroupDepartment) }).click();
   await expect(page.locator('.result-member strong')).toHaveText(['Member B', 'Member A']);
   await expect(page.locator('.result-score strong')).toHaveText(['98.125', '0.000']);
   await page.getByPlaceholder(home.resultSearchPlaceholder).fill('Department C');
+  await expect(total).toHaveText(home.totalPeople.replace('{count}', 3));
+  await expect(label).toHaveText(home.publicationFilteredCount);
   await expect(page.locator('.result-member strong')).toHaveText(['Member C']);
   await expect(page.locator('.result-score strong')).toHaveText(['Excellent']);
   await page.getByPlaceholder(home.resultSearchPlaceholder).fill('no matching person');
   await expect(page.getByText(home.noMatchingResults)).toBeVisible();
   await expect(page.locator('.publication-stat strong').first()).toHaveText('0');
+  await expect(total).toHaveText(home.totalPeople.replace('{count}', 3));
   await page.getByRole('button', { name: home.clearAllFilters }).click();
+  await expect(total).toHaveCount(0);
+  await expect(label).toHaveText(home.publicationCount);
   const department = page.locator('.publication-filter-row').filter({ has: page.locator('.field-label', { hasText: home.department }) });
   await department.getByRole('button', { name: 'Department A', exact: true }).click();
   await expect(page.locator('.result-score strong')).toHaveText(['0.000']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('published object totals and filtered counts use distinct labels for grades and groups', async ({ page }) => {
+  await setup(page);
+  const members = ['North', 'South'].map(name => ({ targetKind: 'object', id: name, name, displayFacts: { gradeName: 'Excellent' } }));
+  const groups = [{ clauseId: 'all', scopeType: 'all_objects', displayMode: 'grade', members }];
+  await page.route('**/api/getPublicResults', route => route.fulfill({ json: { status: 'success', targetKind: 'object', groups } }));
+  await page.goto('/web/scoring/tasks');
+  await page.getByRole('tab', { name: home.results, exact: true }).click();
+  const total = page.locator('.results-panel-card > .info-head .chip');
+  const label = page.locator('.publication-stat span').first();
+  await expect(total).toHaveCount(0);
+  await expect(label).toHaveText(extension.objectTotal);
+  await expect(page.locator('.publication-filter-scroll button').first()).toContainText(home.publicationObjectCountValue.replace('{count}', 2));
+  await page.getByPlaceholder(extension.objectSearch).fill('North');
+  await expect(total).toHaveText(home.publicationObjectCount.replace('{count}', 2));
+  await expect(label).toHaveText(home.publicationFilteredCount);
+  await expect(page.locator('.publication-group-head .muted')).toHaveText(home.publicationObjectCountValue.replace('{count}', 1));
+  await page.getByRole('button', { name: home.clearAllFilters }).click();
+  await expect(total).toHaveCount(0);
+  await expect(label).toHaveText(extension.objectTotal);
+});
+
+test('grade-only publication uses the group mode, waits for all pages and keeps every grade selectable', async ({ page }, info) => {
+  await setup(page);
+  const longGrade = 'Excellent'.repeat(10);
+  const grade = (id, departmentName, gradeName) => ({
+    assignmentId: id, name: id, displayFacts: { departmentName, workGroupName: 'Studio', gradeName }
+  });
+  const rows = [grade('Alpha', 'One', longGrade), grade('Beta', 'Two', 'Good'), grade('Gamma', 'Two', '')];
+  const group = { clauseId: 'grades', scopeType: 'all_people', displayMode: 'grade', memberCount: rows.length };
+  const cursor = { revision: 'grades', offset: 1 };
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/getPublicResults', async route => {
+    const { cursor: requested } = route.request().postDataJSON();
+    if (requested) {
+      expect(requested).toEqual(cursor);
+      await wait;
+    }
+    return route.fulfill({ json: { status: 'success', groups: [{ ...group, members: requested ? rows.slice(1) : rows.slice(0, 1) }],
+      page: { total: rows.length, offset: requested ? 1 : 0, next: requested ? null : cursor,
+        stats: { count: rows.length, maxScore: '--', avgScore: '--' } } } });
+  });
+  const filters = page.locator('.publication-filter-scroll');
+  const gradeButton = name => filters.getByRole('button').filter({ hasText: name });
+  try {
+    await page.goto('/web/scoring/tasks');
+    await page.getByRole('tab', { name: home.results, exact: true }).click();
+    await expect(page.locator('.result-member strong')).toHaveText(['Alpha']);
+    await expect(gradeButton(longGrade)).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.locator('.publication-stat strong')).toHaveText(['3']);
+  await expect(page.locator('.result-score strong')).toHaveText([longGrade, 'Good', home.unrated]);
+  await expect(page.locator('.result-rank-badge')).toHaveCount(0);
+  await gradeButton('Good').click();
+  await expect(gradeButton('Good')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.result-member strong')).toHaveText(['Beta']);
+  await gradeButton(home.unrated).click();
+  await expect(page.locator('.result-member strong')).toHaveText(['Gamma']);
+  await gradeButton(longGrade).click();
+  await expect(page.locator('.result-member strong')).toHaveText(['Alpha']);
+  await expect(gradeButton(longGrade)).toHaveAttribute('aria-pressed', 'true');
+  expect(await gradeButton(longGrade).evaluate(button => {
+    const rail = button.parentElement.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return rect.left > rail.left && rect.right < rail.right && button.scrollWidth <= button.clientWidth + 1;
+  })).toBe(true);
+  await filters.getByRole('button', { name: 'Studio Two', exact: true }).click();
+  await expect(page.locator('.publication-stat strong')).toHaveText(['0']);
+  await page.getByRole('button', { name: home.clearAllFilters }).click();
+  await expect(page.locator('.publication-stat strong')).toHaveText(['3']);
+  await expect(gradeButton(longGrade)).toHaveAttribute('aria-pressed', 'false');
+  expect(await filters.first().evaluate(rail => rail.scrollLeft)).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('published-grades.png'), fullPage: true, animations: 'disabled' });
 });
 
 test('first result page and merit are usable before the next result batch returns', async ({ page }) => {
@@ -155,7 +266,7 @@ test('successful save followed by failed read blocks edits and retries without a
   expect(writes).toBe(1);
 });
 
-test('legacy over-quota roster retains all 14 records and edits only the chosen clause group', async ({ page }) => {
+test('legacy over-quota roster retains all 14 records and edits only the chosen clause group', async ({ page }, testInfo) => {
   await setup(page);
   const slots = [{ id: 'clause-x', ruleId: 'rule', targetIdentityId: 'identity-x', targetIdentity: 'Same label', quotaLimit: 8, requireExactQuota: true },
     { id: 'clause-y', ruleId: 'rule', targetIdentityId: 'identity-y', targetIdentity: 'Same label', quotaLimit: 3, requireExactQuota: true }];
@@ -195,13 +306,18 @@ test('legacy over-quota roster retains all 14 records and edits only the chosen 
   await expect(dialog.getByText(excessNotice)).toBeVisible();
   await confirm.click();
   await confirm.click();
-  await expect(page.locator('.toast-layer').getByText(excessNotice)).toHaveCount(2);
-  await expect(dialog.getByRole('alert')).toHaveText(excessNotice);
+  await expect(page.locator('.toast-layer').getByText(excessNotice)).toHaveCount(0);
+  const warning = dialog.getByRole('alert');
+  await expect(warning).toHaveText(excessNotice);
+  await expect(dialog.getByText(excessNotice, { exact: true })).toHaveCount(1);
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: testInfo.outputPath('quota-feedback.png'), animations: 'disabled' });
   expect(writes).toBe(0);
   for (let index = 0; index < 3; index++) await options.nth(index).click();
   await confirm.click();
-  await expect(page.locator('.toast-layer').getByText(award.saveSuccess)).toBeVisible();
   await expect(page.locator('.merit-group .readonly-person-table tbody tr')).toHaveCount(11);
+  await expect(page.locator('.toast-layer').getByText(award.saveSuccess)).toHaveCount(0);
   expect(writes).toBe(1);
   expect(ratingReads).toBe(1);
 });
@@ -236,15 +352,53 @@ test('a dropped save response preserves the selection and reloads the authoritat
 test('revoked permissions remove tabs, while a temporary independent read failure keeps retry visible', async ({ page }) => {
   await setup(page);
   let forbidden = false;
+  let meritReads = 0;
   await page.route('**/api/getPublicResults', route => route.fulfill({ json: forbidden ? { status: 'no_permission' } : { status: 'error', message: 'Unavailable' } }));
-  await page.route('**/api/getPublicMeritList', route => route.fulfill({ json: { status: 'no_permission' } }));
+  await page.route('**/api/getPublicMeritList', route => {
+    meritReads++;
+    return route.fulfill({ json: { status: 'no_permission' } });
+  });
   await page.goto('/web/scoring/tasks');
   await expect(page.getByRole('tab', { name: home.meritList, exact: true })).toHaveCount(0);
-  await page.getByRole('tab', { name: home.results, exact: true }).click();
   await expect(page.getByRole('button', { name: home.reloadProfile })).toBeVisible();
+  await expect(page.getByText(home.noVisibleTargets)).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
   forbidden = true;
   await page.getByRole('button', { name: home.reloadProfile }).click();
-  await expect(page.getByRole('tab')).toHaveText([home.scoring]);
+  await expect(page.getByRole('button', { name: home.reloadProfile })).toHaveCount(0);
+  expect(meritReads).toBe(1);
+  await expect(page.getByText(home.noVisibleTargets)).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+});
+
+test('unverified publications never flash and a late prior activity cannot re-open them', async ({ page }) => {
+  await mockApi(page);
+  const list = [{ id: 'a', name: 'First' }, { id: 'b', name: 'Second' }];
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list } }));
+  await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', targets: [
+    { id: 'x', name: route.request().postDataJSON().activityId === 'a' ? 'Old task' : 'Current task' }] } }));
+  let release;
+  const deferred = new Promise(resolve => { release = resolve; });
+  let reads = 0;
+  for (const [key, data] of [['getPublicResults', result], ['getPublicMeritList', meritResponse()]]) {
+    await page.route('**/api/' + key, async route => {
+      const prior = route.request().postDataJSON().activityId === 'a';
+      if (prior) await deferred;
+      await route.fulfill({ json: prior ? data : { status: 'no_permission' } });
+      reads++;
+    });
+  }
+  try {
+    await page.goto('/web/scoring/tasks');
+    await expect(page.locator('.target-card')).toContainText('Old task');
+    await expect(page.getByRole('tablist')).toHaveCount(0);
+    await page.locator('.scoring-activity-select select').selectOption('b');
+    await expect(page.locator('.target-card')).toContainText('Current task');
+    await expect.poll(() => reads).toBe(2);
+  } finally { release(); }
+  await expect.poll(() => reads).toBe(4);
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.locator('.target-card')).toContainText('Current task');
 });
 test('saving blocks cancel, selection, tab and route changes until authoritative reread', async ({ page }) => {
   await setup(page);
@@ -281,4 +435,25 @@ test('designated merit roster uses shared rows and keeps same name assignments s
   await table.scrollIntoViewIfNeeded();
   await expect(table).toHaveCSS('opacity','1');
   await page.screenshot({path:info.outputPath('merit-readonly-table.png'),fullPage:true,animations:'disabled'});
+});
+
+
+test('published work groups stay distinct across departments and shed stale filters', async ({page}) => {
+  await setup(page);
+  const response = structuredClone(result);
+  for (const member of response.groups[0].members) member.displayFacts.workGroupName = 'Studio';
+  await page.route('**/api/getPublicResults', route => route.fulfill({json:response}));
+  await page.goto('/web/scoring/tasks');
+  await page.getByRole('tab', {name:home.results,exact:true}).click();
+  const filters = page.locator('.publication-filter-scroll');
+  const filter = name => filters.getByRole('button',{name,exact:true});
+  await filter('Studio Department A').click();
+  await expect(filter('Studio Department A').locator('.chip-blue')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(page.locator('.result-member strong')).toHaveText(['Member A']);
+  await filter('Department B').click();
+  await expect(filter('Studio Department A')).toHaveCount(0);
+  await expect(filter('Studio Department B')).toHaveAttribute('aria-pressed','false');
+  await expect(page.locator('.result-member strong')).toHaveText(['Member B']);
+  await filter('Department B').click();
+  await expect(filter('Studio Department A')).toBeVisible();
 });

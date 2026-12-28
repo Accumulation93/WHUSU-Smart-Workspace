@@ -20,7 +20,8 @@
   gap: var(--ui-inline-gap);
 }
 
-.hr-template-editor .edit-box-header {
+.hr-template-editor .popup-title { min-width: 0; overflow-wrap: anywhere; }
+.hr-template-editor .ui-dialog-header {
   flex-wrap: wrap;
   gap: var(--ui-inline-gap);
 }
@@ -62,15 +63,6 @@
   overflow-wrap: anywhere;
 }
 
-.hr-template-editor-actions-sticky {
-  position: sticky;
-  bottom: 0;
-  z-index: 6;
-  margin-top: var(--ui-field-gap);
-  padding: var(--ui-field-gap) 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(248, 251, 255, 0.98));
-}
-
 .hr-template-editor .hr-template-editor-actions > .hr-template-editor-btn {
   display: flex;
   align-items: center;
@@ -84,7 +76,6 @@
   height: auto !important;
   margin: 0;
   padding: var(--ui-control-padding-y) var(--ui-control-padding-x) !important;
-  border-radius: var(--ui-control-radius, 28rpx);
   font-size: var(--ui-type-body);
   line-height: var(--ui-leading-control) !important;
   text-align: center;
@@ -96,57 +87,65 @@
 
 .hr-template-editor-btn.template-save-btn::before { display: none; }
 
+/* 键盘升起时三项改为同一行，避免窄屏的第二行挤掉当前输入框。 */
+@media (max-width: 519px) {
+  .hr-template-editor .hr-template-editor-actions-typing {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--ui-inline-gap);
+  }
+
+  .hr-template-editor .hr-template-editor-actions-typing > .hr-template-editor-btn {
+    grid-column: auto;
+    padding: var(--ui-compact-padding-y) 2px !important;
+    font-size: var(--ui-type-control);
+  }
+}
+
+/* 大段说明和选项超出键盘上方的空间时，允许原生多行输入框在内部滚动。 */
+.hr-template-editor.hr-template-editor-typing .field .field-textarea {
+  min-height: var(--ui-control-height) !important;
+  max-height: max(var(--ui-control-height), calc(var(--ui-dialog-available) - var(--ui-control-height) * 2 - 34px)) !important;
+  overflow-y: auto;
+}
+
 /* 字段行：拖动柄、上移下移、展开编辑，以及行内问题提示 */
-.hr-template-field-toggle {
-  flex: none;
-  width: auto;
+.hr-template-field-toggle-row {
+  display: grid;
+  grid-template-columns: var(--ui-compact-height) repeat(2, minmax(0, 1fr)) minmax(0, 1.6fr);
+  align-items: stretch;
+  gap: var(--ui-inline-gap);
+  padding-top: var(--ui-inline-gap);
+}
+
+/* 原生按钮的默认宽度会把上移、下移和编辑挤成三行。 */
+.hr-template-editor .hr-template-field-toggle-row > .secondary-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   min-height: var(--ui-compact-height);
   height: auto;
   margin: 0;
-  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
+  padding: var(--ui-compact-padding-y) var(--ui-inline-gap);
   line-height: var(--ui-leading-control);
-}
-
-.hr-template-field-toggle-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  align-items: center;
-  gap: var(--ui-inline-gap);
-  padding: 10rpx 0 0;
+  font-size: var(--ui-type-control);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .hr-template-field-handle {
   display: flex;
-  flex: 0 0 auto;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   width: var(--ui-compact-height);
   min-height: var(--ui-compact-height);
-  border: 1rpx solid rgba(147, 197, 253, 0.72);
-  border-radius: var(--ui-compact-radius, 18rpx);
-  background: rgba(239, 246, 255, 0.92);
-  color: #2563eb;
   font-size: var(--ui-type-control);
-  font-weight: 700;
   line-height: 1;
-}
-
-.hr-template-field-move {
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 0;
-  min-height: var(--ui-compact-height);
-  height: auto;
-  margin: 0;
-  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  font-size: var(--ui-type-caption);
 }
 
 .hr-template-field-settings { margin-top: var(--ui-field-gap); }
@@ -172,6 +171,7 @@
  */
 .hr-template-editor .hr-template-field-settings .hr-template-options-textarea {
   /* 行高与下面算高度用的是同一个数，框高才会和内容逐行对齐，不在底部留出空白。 */
+  --ui-editor-padding-y: calc(16rpx - 1px);
   line-height: 44rpx !important;
   height: calc(var(--hr-option-rows, 5) * 44rpx + 32rpx) !important;
   min-height: calc(var(--hr-option-rows, 5) * 44rpx + 32rpx) !important;
@@ -197,6 +197,7 @@
 }
 
 .hr-template-option-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8rpx;
@@ -209,18 +210,28 @@
 
 .hr-template-option-row.is-dragging { opacity: 0.42; }
 
+.hr-template-field-handle,
+.hr-template-option-handle,
+.hr-template-option-move,
+.hr-template-option-remove {
+  text-align: center;
+}
+
+.hr-template-option-handle,
+.hr-template-option-move,
+.hr-template-option-remove {
+  box-sizing: border-box;
+  min-width: 32px;
+  min-height: max(32px, var(--ui-compact-height));
+}
+
 .hr-template-option-handle {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
   width: var(--ui-compact-height);
-  min-height: var(--ui-compact-height);
-  border-radius: var(--ui-compact-radius, 18rpx);
-  background: rgba(255, 255, 255, 0.9);
-  color: #2563eb;
   font-size: var(--ui-type-caption);
-  font-weight: 700;
   line-height: 1;
 }
 
@@ -230,10 +241,6 @@
   align-items: center;
   justify-content: center;
   width: var(--ui-compact-height);
-  min-height: var(--ui-compact-height);
-  border-radius: var(--ui-compact-radius, 18rpx);
-  background: rgba(255, 255, 255, 0.9);
-  color: #2563eb;
   font-size: var(--ui-type-control);
   line-height: 1;
 }
@@ -268,10 +275,6 @@
   align-items: center;
   justify-content: center;
   width: var(--ui-compact-height);
-  min-height: var(--ui-compact-height);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.9);
-  color: #2563eb;
   font-size: var(--ui-type-control);
   line-height: 1;
 }
@@ -289,23 +292,52 @@
   color: #92400e;
   font-size: var(--ui-type-caption);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hr-template-option-warning > .hr-template-option-warning-item {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* 拖动排序：插入位置提示、被拖动行的淡化与跟手虚影 */
+.hr-template-editor-fields,
+.hr-template-field-item,
+.hr-template-option-list {
+  position: relative;
+}
+
 .hr-field-insert-line {
   height: 6rpx;
-  margin: 4rpx 8rpx;
   border-radius: 999rpx;
   background: linear-gradient(90deg, rgba(37, 99, 235, 0.9), rgba(96, 165, 250, 0.35));
 }
 
-.hr-field-insert-line-end { margin-bottom: 8rpx; }
+/* 插入线不占据行高，避免下一次测量时改变卡片中点和可滚动高度。 */
+.hr-template-field-item > .hr-field-insert-line,
+.hr-template-option-row > .hr-field-insert-line {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  pointer-events: none;
+}
+
+.hr-field-insert-line-end {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+}
 
 .hr-template-field-item.is-dragging { opacity: 0.42; }
 
 .hr-field-drag-ghost {
   position: fixed;
   z-index: 2200;
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: 12rpx;
@@ -335,22 +367,12 @@
 }
 
 @media (min-width: 520px) {
-  .hr-template-field-toggle {
-    min-height: var(--ui-compact-height);
-    padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  }
+  .hr-template-option-row { border-radius: 10px; }
 
-  .hr-template-field-handle {
-    width: var(--ui-compact-height);
-    min-height: var(--ui-compact-height);
-    border-radius: 10px;
-  }
+  .hr-template-option-list,
+  .hr-template-option-row { gap: var(--ui-inline-gap); }
 
-  .hr-template-field-move {
-    min-height: var(--ui-compact-height);
-    padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-    border-radius: 10px;
-  }
+  .hr-template-option-row { padding: 6px 8px; }
 
   .hr-template-editor-actions {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -359,8 +381,6 @@
 
   .hr-template-editor-save { grid-column: auto; }
 
-  .hr-template-editor-actions-sticky { padding: 10px 0; }
-
   .hr-template-dirty-chip,
   .hr-template-error-banner,
   .hr-template-field-error,
@@ -368,6 +388,7 @@
   .hr-template-option-warning { font-size: var(--ui-type-caption); }
 
   .hr-template-editor .hr-template-field-settings .hr-template-options-textarea {
+    --ui-editor-padding-y: 8px;
     line-height: 22px !important;
     height: calc(var(--hr-option-rows, 5) * 22px + 18px) !important;
     min-height: calc(var(--hr-option-rows, 5) * 22px + 18px) !important;

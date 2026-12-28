@@ -177,7 +177,7 @@ for (const dialog of dialogs) {
       failures.push(`${relative}:${dialog.line} 正文禁止初始化为零高度等待测量恢复`);
     }
   }
-  if (!usesGrid && !bodyGrid && !actionsGrid && !professional && scrollBodyCount === 1) {
+  if (!usesGrid && !bodyGrid && !actionsGrid && !professional) {
     failures.push(`${relative}:${dialog.line} 普通原生滚动正文必须按真实结构使用自然网格，禁止Flex压缩造成内部视口错配`);
   }
 }

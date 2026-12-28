@@ -10,6 +10,20 @@ const ROOT = path.resolve(__dirname, '..');
 const RESOURCE_DIR = '/package-resources/';
 const { templateReferences, styleReferences } = require('./miniprogram-static-assets');
 const SHARED_WORKBENCH_ROOT = 'subpackages/scoring/pages/admin/';
+// 大型组件的静态布局与已有工作台模板放在一起。脚本、组件注册及作用域仍属于实际使用的分包。
+const sharedLayouts = new Set([
+  'components/personnel-picker/personnel-picker',
+  'components/readonly-person-table/readonly-person-table',
+  'components/calendar-conditions/calendar-conditions',
+  'components/audit-verification-result/audit-verification-result',
+  'components/audit-verification-matches/audit-verification-matches',
+  'components/assignment-nature-editor/assignment-nature-editor',
+  'components/objective-panel/objective-panel',
+  ...['activityPanel', 'hrTemplateEditor', 'identityManager', 'scoreRecordDetailDialog',
+    'unknownRatioSummary', 'unknownRatioRuleEditor', 'hrProfileApplicability', 'hrPermanentDeletionDialog',
+    'auditConditionChips', 'publicationRuleDetails']
+    .map(name => SHARED_WORKBENCH_ROOT + 'components/' + name + '/' + name)
+]);
 const slash = value => value.replace(/\\/g, '/');
 function walk(directory) {
   if (!fs.existsSync(directory)) return [];
@@ -174,7 +188,7 @@ function rewrite(source, from, output, pkg, state) {
   }
   return source;
 }
-// 只压缩生成的脚本，保留注释、字面量和行号。按词法边界处理，不能拼出新运算符。
+// 只压缩生成的脚本。保留字面量、行号、指令与版权声明，按词法边界处理。
 function compactScript(source) {
   const options = { ecmaVersion: 'latest' };
   let result = '';
@@ -194,7 +208,15 @@ function compactScript(source) {
   }
   const before = parserExports.parse(source, {
     ...options, onToken: token => append(token.start, token.end),
-    onComment: (block, text, start, next) => append(start, next)
+    onComment(block, text, start, next) {
+      // 仅略去独占一行的普通说明。行末注释、块注释和带指令的注释原样保留。
+      const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+      const note = !block && source.startsWith('// ', start) && !source.slice(lineStart, start).trim()
+        && !/[@#!©]|copyright|licen[cs]e|spdx|eslint|prettier|保留所有权利|版权|许可/i.test(text);
+      if (!note) return append(start, next);
+      append(start, start);
+      end = next;
+    }
   });
   // 解析前后必须是同一棵语法树；有歧义时拒绝生成。
   const withoutOffset = (key, value) => key === 'start' || key === 'end' ? undefined
@@ -204,6 +226,20 @@ function compactScript(source) {
   }
   return result;
 }
+function shareLayout(expected, source, target, content, packages) {
+  if (!packages.includes('subpackages/workspace') || !sharedLayouts.has(source.slice(0, -5))) return false;
+  const template = source.endsWith('.wxml');
+  if (!template && !source.endsWith('.wxss')) return false;
+  // include 不导入 template、wxs 定义。存在本地引用的文件也必须保留在原组件目录。
+  if (template ? templateReferences(content).length || content.includes('<template') || content.includes('<wxs')
+    : styleReferences(content).length) return false;
+  const shared = 'subpackages/main/' + (template ? 'templates' : 'styles') + RESOURCE_DIR + source;
+  if (expected.has(shared) && expected.get(shared) !== content) throw new Error('组件布局在分包间不一致：' + source);
+  expected.set(shared, content);
+  const relative = path.posix.relative(path.posix.dirname(target), shared);
+  expected.set(target, template ? '<include src="' + relative + '" />\n' : '@import "' + relative + '";\n');
+  return true;
+}
 function sync(root = ROOT, write = false) {
   const state = plan(root);
   const expected = new Map();
@@ -212,6 +248,7 @@ function sync(root = ROOT, write = false) {
     for (const pkg of packages) {
       const target = targetFor(source, pkg, state.mapping);
       const rewritten = rewrite(content, source, target, pkg, state);
+      if (shareLayout(expected, source, target, rewritten, packages)) continue;
       const compact = pkg === 'subpackages/workspace' && source.endsWith('.js') && !source.startsWith('locales/');
       expected.set(target, compact ? compactScript(rewritten) : rewritten);
     }

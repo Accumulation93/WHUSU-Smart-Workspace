@@ -3,6 +3,57 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const test=require('node:test');
+test('活动列表区分正在加载、确实为空、请求失败和后续有数据', async () => {
+  const folder = path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/admin');
+  const file = path.join(folder, 'modules/activityBehavior.js');
+  const home = require('../../shared/locales/zh-CN/home').text;
+  const activity = require('../../shared/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/activityBehavior');
+  const notices = [];
+  let behavior, revision = 0;
+  vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+    module: {}, Behavior(value) { behavior = value; return value; },
+    require(name) {
+      if (name.endsWith('/orgSession')) return { beginRequest: () => ++revision, isRequestCurrent: (_, token) => token === revision };
+      if (name.endsWith('/appToast')) return { showToast: input => notices.push(input.title) };
+      if (name.endsWith('/api')) return { createResultError: (_, message) => new Error(message) };
+      return require(path.resolve(path.dirname(file), name));
+    }
+  });
+  let response;
+  const page = {
+    ...behavior.methods, data: { activeTab: 'activities', loadingMap: {} },
+    callCloud(name) { assert.equal(name, 'listScoreActivities'); return response; },
+    setLoading(key, flag) { this.data.loadingMap[key] = flag; },
+    setData(values) { Object.assign(this.data, values); }
+  };
+  let resolve;
+  response = new Promise(done => { resolve = done; });
+  const pending = page.loadActivityList();
+  assert.equal(page.data.loadingMap.activities, true);
+  response = { status: 'success', list: [] };
+  await page.loadActivityList();
+  assert.equal(page.data.loadingMap.activities, false);
+  assert.equal(page.data.activityListNotice, home.noActivity);
+  resolve({ status: 'error' });
+  await pending;
+  assert.equal(page.data.activityListNotice, home.noActivity);
+  assert.equal(notices.length, 0);
+  for (response of [{ status: 'error' }, { status: 'success' }]) {
+    await page.loadActivityList();
+    assert.equal(page.data.activityListNotice, activity.copy_8b63ce8619);
+    assert.equal(notices.at(-1), activity.copy_8b63ce8619);
+  }
+  response = { status: 'success', list: [{ id: 'active', name: 'Example' }] };
+  await page.loadActivityList();
+  assert.equal(page.data.currentActivityId, 'active');
+  assert.equal(page.data.activityListNotice, '');
+  const host = fs.readFileSync(path.join(folder, 'adminWorkbenchContent.wxml'), 'utf8');
+  const panel = fs.readFileSync(path.join(folder, 'components/activityPanel/activityPanel.wxml'), 'utf8');
+  assert.ok(host.includes('activity-list-notice="{{activityListNotice}}"'));
+  assert.ok(panel.includes('wx:if="{{activityListNotice && !activityList.length}}"'));
+  assert.ok(panel.indexOf('{{activityListNotice}}') > panel.indexOf('{{loadingMap.activities}}'));
+});
+
 function fixture(){
   let behavior;
   const notices=[];
@@ -11,9 +62,14 @@ function fixture(){
     if (name.endsWith('/appToast')) return sandbox.wx;
     if (name === './editorNavigation') return { revealScoringEditor() {} };
     if (name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
+    if (name.endsWith('/workGroupScope')) return require('../../miniprogram/utils/workGroupScope');
+    if (name.endsWith('/pickerList')) return require('../../miniprogram/utils/pickerList');
     if(name.endsWith('scoringExtension'))return extension;if(name.endsWith('orgSession'))return {beginRequest:()=>({}),isRequestCurrent:()=>true,invalidateRequests(){}};if(name.endsWith('adminUtils'))return {emptyRuleForm:()=>({})};return {};},wx:{showModal(value){notices.push(value);},showToast(){}}};
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../miniprogram/subpackages/scoring/pages/admin/modules/activityBehavior.js'),'utf8'),sandbox);
   const page={data:{activityForm:{name:'A',visibility:{mode:'specified',assignmentIds:['a'],conditionGroups:[{natureIds:['n'],departmentIds:[],identityCategoryIds:[],workGroupIds:[]}]}},loadingMap:{}},...behavior.methods,setData(values){for(const [key,value]of Object.entries(values)){const parts=key.split('.');let target=this.data;for(const part of parts.slice(0,-1))target=target[part];target[parts[parts.length-1]]=value;}},loadActivityVisibilityDictionaries(){},setLoading(){throw new Error('保存应在请求前阻止');}};
+  page.data.authorizationEnforced = true;
+  page.data.actionCapabilities = { 'scoring.activities.create': true };
+  page.data.activityVisibilityDictionaries = { departments: [{ id: 'd', name: 'D' }], workGroups: [] };
   return {page,notices,methods:behavior.methods};
 }
 test('活动人员读取被拒绝或异常时提醒并保留原选择，切换草稿后丢弃迟到异常', async () => {

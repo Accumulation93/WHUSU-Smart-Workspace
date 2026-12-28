@@ -42,6 +42,7 @@ function personnelOptions(directory, role) {
       if (!item.personId) continue;
       if (!people.has(item.personId)) people.set(item.personId, { id: item.personId, personId: item.personId, name: item.name, assignments: [] });
       people.get(item.personId).assignments.push({ assignmentId: item.assignmentId, assignmentLabel: assignmentLabel(item),
+        departmentId: item.departmentId || '', workGroupId: item.workGroupId || '',
         assignmentNatureLabel: item.natureName || '', department: item.departmentName || '', identity: item.identityCategoryName || '', workGroup: item.workGroupName || '' });
     }
     return Array.from(people.values());

@@ -72,5 +72,5 @@ onMounted(() => load(false));
 onBeforeUnmount(() => { alive = false; sequence++; requests.dispose(); emit('busy', false); });
 </script>
 <style scoped>
-.audit-submission { width: 100%; color: var(--ui-text); font: inherit; text-align: left }
+.audit-submission { width: 100%; text-align: left }
 </style>

@@ -24,13 +24,16 @@
       <view class="objective-field">
         <view class="field-label">{{copy.categoryName}}</view>
         <view class="objective-label" wx:if="{{draft.categoryItemId}}">{{draft.categoryName}}</view>
-        <input wx:else class="field-input" value="{{draft.categoryName}}" data-field="categoryName" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.categoryPlaceholder}}" bindinput="typeField" cursor-spacing="24" />
+        <input bindtouchstart="onPageFieldTouch" wx:else class="field-input" value="{{draft.categoryName}}" data-field="categoryName" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.categoryPlaceholder}}" bindinput="typeField" cursor-spacing="24" id="page-entry-category" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
         <view class="field-hint">{{draft.categoryItemId ? copy.categoryReadonly : copy.categoryHint}}</view>
       </view>
       <view class="objective-field">
         <view class="field-label">{{copy.importer}}</view>
         <view class="objective-facts">
-          <view class="objective-chip" wx:for="{{importerLabels}}" wx:key="index">{{item}}</view>
+          <view class="objective-chip ui-role-tags" wx:for="{{importerLabels}}" wx:key="key">
+            <text>{{item.label}}</text>
+            <text wx:for="{{item.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+          </view>
         </view>
         <view class="objective-actions" wx:if="{{!draft.categoryItemId}}">
           <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-picker="assignment" bindtap="openPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.member}}</button>
@@ -39,7 +42,7 @@
       </view>
       <view class="objective-field">
         <view class="field-label">{{copy.itemName}}</view>
-        <input class="field-input" value="{{draft.name}}" data-field="name" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.itemPlaceholder}}" bindinput="typeField" cursor-spacing="24" />
+        <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{draft.name}}" data-field="name" maxlength="-1" disabled="{{busy || !!picker}}" placeholder="{{copy.itemPlaceholder}}" bindinput="typeField" cursor-spacing="24" id="page-entry-name" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
       </view>
       <view class="objective-field">
         <view class="field-label">{{copy.scope}}</view>
@@ -61,16 +64,19 @@
         <view class="field-hint" wx:else>{{copy.templateHint}}</view>
         <button wx:if="{{draft.itemId && draft.templateId}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="chooseTemplate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{legacy ? copy.keepSingleScore : copy.keepTemplate}}</button>
         <view class="objective-row" wx:for="{{questionViews}}" wx:key="index">
-          <view class="list-title">{{item.title}}</view>
+          <view class="ui-question-heading" aria-label="{{item.title}}">
+            <view wx:if="{{item.rawTitle}}" class="ui-static-badge ui-static-badge--index">{{item.index + 1}}</view>
+            <view class="ui-question-title">{{item.rawTitle || item.title}}</view>
+          </view>
           <view class="objective-facts">
-            <view class="objective-chip objective-emphasis">{{item.weight}}</view>
-            <view class="objective-chip">{{item.range}}</view>
+            <view class="ui-static-badge ui-static-badge--info">{{item.weight}}</view>
+            <view class="ui-static-badge ui-static-badge--score ui-static-badge--wrap">{{item.range}}</view>
           </view>
         </view>
       </view>
       <view class="objective-field">
         <view class="field-label">{{copy.weight}}</view>
-        <input class="field-input" value="{{draft.weight}}" data-field="weight" type="digit" disabled="{{busy || !!picker}}" bindinput="typeField" cursor-spacing="24" />
+        <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{draft.weight}}" data-field="weight" type="digit" disabled="{{busy || !!picker}}" bindinput="typeField" cursor-spacing="24" id="page-entry-weight" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
       </view>
       <view class="button-row compact-row objective-actions">
         <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
@@ -83,29 +89,38 @@
       <view class="objective-label">{{selectedItem.progress}}</view>
       <view class="field-hint">{{copy.resultHint}}</view>
       <block wx:if="{{manual}}">
-        <view class="list-title">{{manual.title}}</view>
-        <view class="objective-field" wx:if="{{!manual.questions.length}}">
-          <view class="field-label">{{copy.score}}</view>
-          <input class="field-input" value="{{manual.score}}" type="digit" disabled="{{busy}}" bindinput="answer" cursor-spacing="24" />
-        </view>
-        <view class="objective-row" wx:for="{{manual.questions}}" wx:key="index">
-          <view class="list-title">{{item.title}}</view>
-          <view class="objective-facts">
-            <view class="objective-chip objective-emphasis">{{item.weight}}</view>
-            <view class="objective-chip">{{item.range}}</view>
+        <block wx:for="{{[manual.entrySession]}}" wx:for-item="entrySession" wx:key="*this">
+          <view class="list-title">{{manual.title}}</view>
+          <view class="ui-role-tags" wx:if="{{manual.tags.length}}">
+            <text wx:for="{{manual.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
           </view>
-          <view class="objective-actions" wx:if="{{item.options.length}}">
-            <button wx:for="{{item.options}}" wx:for-item="option" wx:key="*this" class="secondary-btn ui-motion-button {{item.value !== '' && item.value == option ? 'objective-on' : ''}}" disabled="{{busy}}" data-index="{{item.index}}" data-value="{{option}}" bindtap="answer" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{option}}</button>
-          </view>
-          <view class="objective-field" wx:else>
+          <view class="objective-field" wx:if="{{!manual.questions.length}}">
             <view class="field-label">{{copy.score}}</view>
-            <input class="field-input" data-index="{{item.index}}" value="{{item.value}}" type="{{item.inputType}}" disabled="{{busy}}" bindinput="answer" cursor-spacing="24" />
+            <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{manual.score}}" type="digit" disabled="{{busy}}" data-entry-session="{{entrySession}}" bindinput="answer" cursor-spacing="24" id="page-manual-score" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
           </view>
-        </view>
-        <view class="objective-actions">
-          <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="closeEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
-          <button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="saveEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.save}}</button>
-        </view>
+          <view id="objective-answer-{{question.index}}" class="objective-row objective-answer {{manual.invalidIndex === question.index ? 'objective-answer-invalid' : ''}}" wx:for="{{manual.questions}}" wx:for-item="question" wx:key="index">
+            <view class="ui-question-heading" aria-label="{{question.title}}">
+              <view wx:if="{{question.rawTitle}}" class="ui-static-badge ui-static-badge--index">{{question.index + 1}}</view>
+              <view class="ui-question-title">{{question.rawTitle || question.title}}</view>
+            </view>
+            <view class="objective-answer-note" wx:if="{{selectedItem.questions[question.index].scoreLabel}}">{{selectedItem.questions[question.index].scoreLabel}}</view>
+            <view class="objective-facts">
+              <view class="ui-static-badge ui-static-badge--info">{{question.weight}}</view>
+              <view wx:if="{{!question.hasOptions}}" class="ui-static-badge ui-static-badge--score ui-static-badge--wrap">{{question.range}}</view>
+            </view>
+            <view class="objective-actions" wx:if="{{question.hasOptions}}" aria-role="radiogroup" aria-label="{{question.title}}">
+              <button wx:for="{{question.scoreChoices}}" wx:for-item="option" wx:for-index="choiceIndex" wx:key="*this" class="secondary-btn ui-choice ui-motion-button {{question.value === option ? 'is-selected' : ''}}" aria-role="radio" aria-checked="{{question.value === option}}" disabled="{{busy}}" aria-disabled="{{busy}}" data-index="{{question.index}}" data-value="{{option}}" data-entry-session="{{entrySession}}" bindtap="answer" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{option}}</button>
+            </view>
+            <view class="objective-field" wx:else>
+              <view class="field-label">{{copy.score}}</view>
+              <input bindtouchstart="onPageFieldTouch" class="field-input" data-index="{{question.index}}" value="{{question.value}}" type="{{question.inputType}}" disabled="{{busy}}" data-entry-session="{{entrySession}}" bindinput="answer" cursor-spacing="24" id="page-answer-{{question.index}}" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
+            </view>
+          </view>
+          <view class="objective-actions">
+            <button class="secondary-btn ui-motion-button" disabled="{{busy}}" data-entry-session="{{entrySession}}" bindtap="closeEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.cancel}}</button>
+            <button class="primary-btn ui-motion-button" disabled="{{busy}}" data-entry-session="{{entrySession}}" bindtap="saveEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.save}}</button>
+          </view>
+        </block>
       </block>
       <block wx:elif="{{preview}}">
         <view class="list-title">{{copy.preview}}</view>
@@ -128,16 +143,19 @@
       <view class="list-title" wx:if="{{!manual && !preview && selectedItem.canImport && !selectedItem.locked}}">{{copy.manualEntry}}</view>
       <block wx:if="{{!manual}}">
         <view wx:if="{{!preview}}" class="objective-field">
-          <input class="field-input" value="{{search}}" placeholder="{{objectSearch}}" disabled="{{busy}}" bindinput="searchScores" cursor-spacing="24" />
+          <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{search}}" placeholder="{{activity.targetKind === 'assignment' ? peopleSearch : objectSearch}}" disabled="{{busy}}" bindinput="searchScores" cursor-spacing="24" id="page-scores-search" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
           <view class="field-hint" wx:if="{{!scoreRows.length}}">{{search ? noMatchingObjects : copy.noTargets}}</view>
         </view>
         <view class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
           <view class="list-title">{{item.label}}</view>
-          <view class="objective-facts">
-            <view class="objective-chip">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
-            <view class="objective-chip objective-emphasis" wx:if="{{preview}}">{{copy.incomingScore}} {{item.incoming}}</view>
+          <view class="ui-role-tags" wx:if="{{item.tags.length}}">
+            <text wx:for="{{item.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
           </view>
-          <button class="secondary-btn ui-motion-button" wx:if="{{!preview && selectedItem.canImport && !selectedItem.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.score == null ? copy.enterScore : copy.editScore}}</button>
+          <view class="objective-facts">
+            <view class="ui-static-badge ui-static-badge--score">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
+            <view class="ui-static-badge ui-static-badge--score" wx:if="{{preview}}">{{copy.incomingScore}} {{item.incoming}}</view>
+          </view>
+          <button class="secondary-btn ui-motion-button ui-action-compact" wx:if="{{!preview && selectedItem.canImport && !selectedItem.locked}}" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openEntry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.score == null ? copy.enterScore : copy.editScore}}</button>
         </view>
       </block>
     </view>
@@ -146,17 +164,20 @@
       <view class="card objective-card" wx:for="{{groups}}" wx:for-item="group" wx:key="key">
         <view class="section-title" wx:if="{{group.rules.length > 1 || group.rules[0].name !== group.name}}">{{group.name}}</view>
         <view class="objective-facts">
-          <view class="objective-chip objective-emphasis">{{group.count}}</view>
-          <view class="objective-chip" wx:for="{{group.labels}}" wx:key="index">{{copy.importer}} {{item}}</view>
+          <view class="ui-static-badge">{{group.count}}</view>
+          <view class="objective-chip ui-role-tags" wx:for="{{group.labels}}" wx:key="key">
+            <text>{{copy.importer}} {{item.label}}</text>
+            <text wx:for="{{item.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+          </view>
         </view>
         <view class="objective-row" wx:for="{{group.rules}}" wx:key="id">
           <view class="list-title">{{item.name}}</view>
           <view class="objective-facts">
-            <view class="objective-chip objective-emphasis">{{copy.weight}} {{item.weight}}</view>
-            <view class="objective-chip">{{item.scope === 'all' ? copy.allTargets : copy.selectedTargets}}</view>
+            <view class="ui-static-badge ui-static-badge--info">{{copy.weight}} {{item.weight}}</view>
+            <view class="ui-static-badge">{{item.scope === 'all' ? copy.allTargets : copy.selectedTargets}}</view>
           </view>
-          <view class="objective-label">{{item.templateName}} {{item.questionCount}}</view>
-          <view class="field-hint">{{item.progress}}</view>
+          <view class="objective-label">{{item.templateName ? item.templateName + ' ' : ''}}{{item.questionCount}}</view>
+          <view class="field-hint" wx:if="{{item.progress}}">{{item.progress}}</view>
           <view class="objective-actions">
             <button class="primary-btn ui-motion-button" disabled="{{busy}}" data-id="{{item.id}}" bindtap="openScores" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.canImport && !item.locked ? copy.openImport : copy.currentScore}}</button>
           </view>
@@ -166,5 +187,6 @@
   </view>
 </view>
 
+<draft-leave-guard active="{{!!(personal && (preview || manual.dirty))}}" wx:if="{{personal}}" title="{{copy.title}}" message="{{preview ? copy.discardPreviewConfirm : copy.discardConfirm}}" confirm-label="{{copy.confirmDiscard}}" cancel-label="{{copy.cancel}}" />
 <scoring-object-picker wx:if="{{picker === 'targets' && activity.targetKind === 'object'}}" visible="{{true}}" title="{{copy.chooseTargets}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />
 <personnel-picker wx:elif="{{picker}}" visible="{{true}}" title="{{picker === 'targets' ? copy.chooseTargets : copy.chooseImporter}}" selection-level="{{pickerLevel}}" multiple="{{true}}" options="{{pickerOptions}}" value="{{pickerValue}}" bindconfirm="confirmPicker" bindcancel="closePicker" />

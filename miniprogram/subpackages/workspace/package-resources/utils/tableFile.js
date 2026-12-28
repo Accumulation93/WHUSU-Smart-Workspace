@@ -34,7 +34,7 @@ return result;
 /**
  * Parse full CSV text content into { headers, rows }.
  */
-function parseCsvContent(text){
+function parseCsvContent(text,options){
 let raw=String(text||'');
 raw=raw.replace(/^﻿/,'');
 let allRows=[];
@@ -79,6 +79,8 @@ if(row.some(function(cell){return!!cell;})){allRows.push(row);allRowNumbers.push
 if(allRows.length===0)return{headers:[],rows:[]};
 let headers=allRows[0];
 let rows=allRows.slice(1).map(function(dataRow){
+
+if(options&&options.preserveExtraColumns&&dataRow.length>headers.length)return dataRow;
 let cells=[];
 for(let i=0;i<headers.length;i++)cells.push(dataRow[i]==null?'':dataRow[i]);
 return cells;
@@ -342,7 +344,7 @@ let filePath=file.path||'';
 let isExcelByExt= /\.xlsx$/i.test(fileName)|| /\.xlsx$/i.test(filePath);
 let isCsvByExt= /\.csv$/i.test(fileName)|| /\.csv$/i.test(filePath);
 
-// Clearly CSV — parse client-side (fast, no server round-trip)
+
 if(isCsvByExt&& !isExcelByExt){
 wx.getFileSystemManager().readFile({
 filePath:filePath,
@@ -376,13 +378,13 @@ resolve(null);
 return;
 }
 
-// Clearly Excel by extension — read as base64 directly
+
 if(isExcelByExt){
 readAsExcel(filePath,fileName,callCloudFn,resolve);
 return;
 }
 
-// Ambiguous extension — check magic bytes first
+
 wx.getFileSystemManager().readFile({
 filePath:filePath,
 success:function(readRes){
@@ -397,10 +399,10 @@ let isZip=bytes.length>=4&&bytes[0]===0x50&&bytes[1]===0x4B&&bytes[2]===0x03&&by
 let isOle2=bytes.length>=8&&bytes[0]===0xD0&&bytes[1]===0xCF&&bytes[2]===0x11&&bytes[3]===0xE0;
 
 if(isZip||isOle2){
-// Magic bytes confirmed Excel — re-read as base64
+
 readAsExcel(filePath,fileName,callCloudFn,resolve);
 }else{
-// Try as CSV text
+
 wx.getFileSystemManager().readFile({
 filePath:filePath,
 encoding:'utf8',
@@ -464,8 +466,8 @@ resolve(null);
 return;
 }
 if(typeof base64==='object'){
-// Some WeChat versions return ArrayBuffer even with encoding:'base64'
-// Fall back to manual conversion
+
+
 base64=arrayBufferToBase64(base64);
 }
 
@@ -479,7 +481,7 @@ return;
 }
 
 let sheets=result.sheets;
-// Filter out empty sheets
+
 let validSheets=sheets.filter(function(s){return s.headers&&s.headers.length;});
 if(!validSheets.length){
 appToast.showToast({title:localeCopy.copy_3244171e5e,icon:'none'});
@@ -488,10 +490,10 @@ return;
 }
 
 if(validSheets.length===1){
-// Single sheet — use directly
+
 resolve(buildExcelResult(validSheets[0],fileName));
 }else{
-// Multiple sheets — let user choose
+
 let sheetNames=validSheets.map(function(s){return s.name;});
 appToast.showActionSheet({
 itemList:sheetNames,

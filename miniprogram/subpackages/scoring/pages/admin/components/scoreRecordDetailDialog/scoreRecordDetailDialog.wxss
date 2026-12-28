@@ -59,6 +59,29 @@
   margin-top: var(--ui-label-gap);
 }
 
+.detail-people-row.detail-with-role {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.detail-with-role .detail-person-block {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-label-gap) var(--ui-inline-gap);
+  padding-left: var(--ui-inline-gap);
+  padding-right: var(--ui-inline-gap);
+}
+
+.detail-with-role .detail-person-name,
+.detail-with-role .detail-tag-row {
+  min-width: 0;
+  margin-top: 0;
+}
+
+.detail-with-role .detail-tag-row {
+  flex-basis: 100%;
+}
+
 .detail-action-row,
 .detail-tag-row,
 .detail-question-meta,
@@ -90,28 +113,35 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  min-height: var(--ui-compact-height);
+  min-height: max(32px, var(--ui-compact-height));
   height: auto;
   width: auto;
   margin: 0;
   padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  border-radius: var(--ui-compact-radius);
   font-size: var(--ui-dialog-label-size);
-  font-weight: 700;
   line-height: 1.4;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
-.detail-action-row .revoke-score-btn {
-  color: #b42318;
-  border: 1rpx solid rgba(248, 113, 113, 0.46);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(254, 242, 242, 0.92));
+.score-record-detail-popup-card .popup-close {
+  min-height: max(32px, var(--ui-compact-height));
+  text-align: center;
 }
 
 .detail-tag-row.detail-template-scores {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-items: stretch;
+}
+
+/* 手机先让整块分数换行，避免长小数的末位单独落在下一行。 */
+@media (max-width: 519px) {
+  .detail-tag-row.detail-template-scores {
+    display: flex;
+  }
+
+  .detail-template-scores .score-tag {
+    flex: 1 0 auto;
+  }
 }
 
 .score-tag {
@@ -143,8 +173,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.score-tag-template,
-.score-label-toggle {
+.score-tag-template {
   color: var(--ui-blue-700);
   background: linear-gradient(135deg, rgba(239, 246, 255, 0.96), rgba(219, 234, 254, 0.90));
   border: 1rpx solid var(--ui-line-blue);
@@ -162,16 +191,10 @@
   border-color: rgba(74, 222, 128, 0.42);
 }
 
-.score-tag-unknown,
 .detail-exclusion-note {
   color: #9a3412;
   border: 1rpx solid rgba(251, 146, 60, 0.42);
   background: linear-gradient(135deg, rgba(255, 247, 237, 0.96), rgba(255, 237, 213, 0.88));
-}
-
-.score-tag-limit {
-  color: var(--ui-blue-700);
-  background: rgba(239, 246, 255, 0.92);
 }
 
 .detail-question {
@@ -199,9 +222,6 @@
 
 .question-score-corner {
   margin-left: auto;
-  font-size: var(--ui-type-emphasis);
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
 }
 
 .detail-exclusion-note,

@@ -19,5 +19,6 @@ function hours(current) { return [...new Set([...Array.from({ length: 721 }, (_,
 </script>
 <style scoped>
 .window-option { flex-direction: column; align-items: stretch; gap: var(--ui-field-gap); }
+.window-option .muted { text-wrap: balance; }
 .window-values > .field-input { flex: 1; min-width: 0; width: 0; }
 </style>

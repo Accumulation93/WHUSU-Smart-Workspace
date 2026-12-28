@@ -1,0 +1,338 @@
+'use strict';
+// 独立任务导出复核：只替换库连接、已登录身份和授权存储，调用原路由、原模型、实际授权算法与工作簿。
+const assert = require('node:assert/strict');
+const {test, beforeEach} = require('node:test');
+const Excel = require('exceljs');
+const org = 'unit-org';
+const act = 'unit-activity';
+const actor = { active:true, role:'user', organizationId:org, personId:'reviewer', unifiedAuthorization:true,
+  assignment:{id:'review-job', active:true,personId:'reviewer',organizationId:org,natureId:'staff',departmentId:'d1',identityCategoryId:'i1',workGroupId:'wu1'} };
+const role = (scope={kind:'organization'}, caps=['scoring.tasks.read','scoring.tasks.export'],effect='allow')=>({name:'模拟权限',policy:{
+  id:'grant-'+effect,organizationId:org,effect,enabled:true,fields:null,subjects:[{kind:'assignments',ids:[actor.assignment.id]}],
+  capabilities:caps,scopes:[scope],startsAt:null,endsAt:null
+}});
+const member = (id,name,props={})=>({id, assignment_id:id,person_id:'p-'+id,name,assignment_kind:'staff',student_id:'PRIVATE-SID-'+id,
+  department_id:'d1',identity_id:'i1',work_group_id:'wu1',status:'active',organization_id:org,...props});
+const obj = (id,name,group='',props={})=>({id,name,group_name:group,description:'PRIVATE-DESC-'+id,source_type:'custom',source_id:'',...props});
+const repeat = (n,fn)=>Array.from({length:n},(_,i)=>fn(i+1));
+let db, access, revision, reads, issues, calls;
+function createFixture(){
+  const people = [member('j1','甲'),member('j2','乙',{assignment_kind:'liaison',department_id:'d2',work_group_id:'wu2'})];
+  return {
+    score_activities:[{id:act,name:'模拟活动',org_id:org,target_kind:'object'}],
+    departments:[{id:'d1',name:'部门一'},{id:'d2',name:'部门二'}],identities:[{id:'i1',name:'测试成员'}],
+    work_groups:[{id:'wu1',name:'小组'},{id:'wu2',name:'小组'}],identity_nature_links:[],identity_nature_states:[],
+    membership_assignments:people,
+    rate_target_rules:[{id:'r1',is_active:1,activity_id:act,scorer_selection:'assignments',scorer_assignment_ids:['j1','j2'],allow_self_assessment:0}],
+    rate_rule_clauses:[{id:'c1',rule_id:'r1',scope_type:'all_objects',require_all_complete:0}],
+    clause_template_configs:[{clause_id:'c1',template_id:'t1',weight:1,sort_order:1}],
+    score_question_templates:[],score_activity_unknown_ratio_policies:[],result_publications:[],
+    score_records:[], score_activity_objects:[obj('o1','同名','第一组'),obj('o2','同名','第二组'),obj('o3','独立对象')]
+  };
+}
+beforeEach(()=>{db=createFixture();access=[role()];revision=()=>8;reads=0;issues=[];calls=[]});
+function replace(name,exports){
+  const id=require.resolve('../src/'+name);
+  require.cache[id]={id,filename:id,loaded:true,exports};
+}
+const pool={async withTransaction(fn){return fn(pool)},async query(sql,args){
+  try {
+    assert.match(sql,/^\s*SELECT/i);
+    const table=/\bFROM\s+([a-z_]+)/i.exec(sql)[1];
+    if (table==='system_config') return [[{id:'default',timezone:8}]];
+    assert.ok(Object.hasOwn(db,table),'模拟数据缺表 '+table);
+    assert.ok(args.includes(org),'缺少组织参数 '+sql);
+    assert.match(sql,/\borg_id\s*=\s*\?/);
+    calls.push(table);
+    let rows=db[table];
+    if(table==='score_activities') rows=rows.filter(r=>(args.length===1||args.includes(r.id))&&args.includes(r.org_id));
+    if (table==='rate_target_rules') {
+      if (sql.includes('is_active=1')) rows=rows.filter(r=>r.is_active);
+      if (sql.includes('activity_id=?')) rows=rows.filter(r=>args.includes(r.activity_id));
+    }
+    if(table==='rate_rule_clauses') rows=rows.filter(r=>args.includes(r.rule_id));
+    if(table==='clause_template_configs') rows=rows.filter(r=>args.includes(r.clause_id));
+    if(table==='departments'&&sql.includes('s.id IN')) rows=rows.filter(r=>args.at(-1).includes(r.id));
+    return [rows];
+  } catch(e){issues.push(e.message);throw e}
+}};
+replace('config/db',pool);
+replace('utils/orgContext',{getCurrentOrgId:async()=>org});
+replace('utils/logger',{logger:{error(){},warn(){},info(){}}});
+replace('core/models/authorizationIdentity',{loadActor:async()=>actor});
+replace('core/models/authorization',{read:async()=>({mode:'enforced',rules:access,revision:revision(++reads),disabledBasic:new Set()})});
+replace('core/services/adminRequestContext',{resolveRequestAdmin:async req=>req.admin});
+replace('modules/scoring/utils/sharedCache',{versionedKey:async key=>key+':uncached:test',get:async()=>null,set:async()=>{}});
+const activityRouter = require('../src/modules/scoring/routes/activities');
+const router = require('../src/modules/scoring/routes/scoring');
+const resultRouter = require('../src/modules/scoring/routes/results');
+const {canonicalizeCalculationSnapshot}=require('../src/modules/scoring/utils/calculationSnapshotSchema');
+const {validateCalculationSnapshot}=require('../src/modules/scoring/utils/scoreCalc');
+function submit(person,target,options={}){
+  const object=db.score_activities[0].target_kind==='object';
+  const id='rec-'+person.id+'-'+target.id;
+  const personRef=row=>({assignmentId:row.id,participantId:row.id,subjectKey:'assignment:'+row.id,personId:row.person_id,context:{
+    name:row.name,assignmentId:row.id,organizationId:org,studentId:row.student_id,personId:row.person_id,departmentId:row.department_id,
+    identityCategoryId:row.identity_id,assignmentNature:row.assignment_kind,workGroupId:row.work_group_id}});
+  const scorer=personRef(person);
+  const targetRef=object?{participantId:target.id,subjectKey:'object:'+target.id,
+    context:{targetKind:'object',objectId:target.id,name:target.name,groupName:target.group_name,sourceType:'custom'}}:personRef(target);
+  const snapshot=canonicalizeCalculationSnapshot({version:object?4:2,activityId:act,templateConfigSignature:'mock-config',scorer,target:targetRef,
+    rule:{id:'r1',scorerDepartmentId:person.department_id,scorerIdentityCategoryId:person.identity_id,
+      ...(object?{scorerSelection:'assignments',scorerAssignmentIds:['j1','j2']}:{}),...options.rule},
+    clause:{id:'c1',scopeType:db.rate_rule_clauses[0].scope_type,requiredTargets:[],...options.clause},
+    templates:[{templateId:'t1',weight:1,questions:[{id:'q',question:'模拟',minValue:0,maxValue:100,stepValue:1}]}]});
+  const record={id,activity_id:act,org_id:org,rule_id:snapshot.rule.id,scorer_assignment_id:person.id,scorer_person_id:person.person_id,
+    scorer_subject_key:scorer.subjectKey,target_subject_key:targetRef.subjectKey,target_assignment_id:object?null:target.id,
+    target_person_id:object?null:target.person_id,scorer_context_snapshot:scorer.context,target_context_snapshot:targetRef.context,
+    template_config_signature:'mock-config',calculation_context_snapshot:snapshot,revision_number:1};
+  assert.equal(validateCalculationSnapshot(record,act).ok,true);
+  db.score_records.push(record);
+  return record;
+}
+async function invoke(endpoint,body={},opts={}){
+  const route=(endpoint==='getScoreResults'?resultRouter:endpoint==='listAccessibleScoreActivities'?activityRouter:router).stack.find(x=>x.route?.path==='/'+endpoint);
+  const handler=route.route.stack.at(-1).handle;
+  let data;
+  const res={status(){return res},json(value){data=value;return value}};
+  const req={body:{activityId:act,...body},authSession:{id:'review-session'},authAccount:{id:'review-account',personId:actor.personId},
+    authContext:{...actor,contextId:'review-context'}, unifiedAuthorization:{reference:{organizationId:org}},...opts};
+  await handler(req,res);
+  assert.deepEqual(issues,[]);
+  assert.ok(data);
+  return data;
+}
+const read=(args,opts)=>invoke('getScorerTaskStatus',args,opts);
+const exportRaw=(args,opts)=>invoke('exportScorerTaskStatus',{reportType:'detail',format:'excel',...args},opts);
+async function sheet(args,opts){
+  const data=await exportRaw(args,opts);
+  assert.equal(data.status,'success',data.message);
+  assert.equal(data.extension,'xlsx');
+  const wb=new Excel.Workbook();
+  await wb.xlsx.load(Buffer.from(data.fileContent,'base64'));
+  assert.equal(wb.worksheets.length,1);
+  const values=wb.worksheets[0].getSheetValues().slice(1).map(row=>Array.from(row).slice(1));
+  assert.doesNotMatch(JSON.stringify(values),/学号|PRIVATE-|studentId|targetSourceId|objectId|assignmentId/);
+  return values;
+}
+test('重复同名但编号不同的对象不合并，提交只消除对应的一项，按岗位返回',async()=>{
+  submit(db.membership_assignments[0],db.score_activity_objects[0]);
+  const data=await read();
+  assert.equal(data.status,'success');
+  assert.doesNotMatch(JSON.stringify(data),/PRIVATE-|studentId/i);
+  assert.deepEqual(data.scorers.map(x=>[x.scorerKey,x.expectedCount,x.submittedCount,x.pendingCount]),[['j2',3,0,3],['j1',3,1,2]]);
+  const [headers,...detail]=await sheet();
+  assert.equal(detail.length,5);
+  assert.match(headers.join(' '),/对象/);
+  assert.match(headers.join(' '),/分组/);
+  assert.deepEqual(detail.filter(row=>row[0]==='甲').map(row=>[row[4],row[5]||'']).sort(),[['同名','第二组'],['独立对象','']].sort());
+  const summary=await sheet({reportType:'summary',format:'csv'});
+  assert.equal(summary.length,3);
+  assert.deepEqual(summary[0].slice(4,7), ['应评对象数','已评对象数','未评对象数']);
+  assert.deepEqual(summary.slice(1).map(row=>row.slice(4,7)),[['3','0','3'],['3','1','2']]);
+});
+test('按指定对象和空组匹配，已停用规则、已失效来源和无模板条款不生成待评',async()=>{
+  db.score_activity_objects.push(obj('o4','已失效','',{source_type:'hr.departments',source_id:'PRIVATE-MISSING'}));
+  db.score_activity_objects.push(obj('o5','有效来源','',{source_type:'hr.departments',source_id:'d1'}));
+  db.rate_rule_clauses[0].scope_type='object_groups';
+  db.rate_rule_clauses[0].group_names='[""]';
+  db.rate_rule_clauses.push({id:'c2',rule_id:'r1',scope_type:'specific_objects',object_ids:['o1']},
+    {id:'c3',rule_id:'r1',scope_type:'all_objects'},{id:'c4',rule_id:'r2',scope_type:'all_objects'});
+  db.rate_target_rules.push({...db.rate_target_rules[0],id:'r2',is_active:0});
+  for(const clause_id of ['c2','c4']) db.clause_template_configs.push({...db.clause_template_configs[0],clause_id});
+  const values=await sheet({filters:{keyword:'甲'}});
+  assert.deepEqual(values.slice(1).map(row=>row[4]).sort(),['独立对象','同名','有效来源'].sort());
+});
+test('无目标时不得将人员加入对象目录',async()=>{
+  db.score_activity_objects=[];
+  assert.equal((await read()).scorers.length,0);
+  assert.equal((await sheet()).length,1);
+});
+test('任务授权仅限指定岗位，分组同名时加部门，不得按学号检索',async()=>{
+  access=[role({kind:'records',ids:['j2']})];
+  assert.deepEqual((await read()).scorers.map(x=>x.scorerKey),['j2']);
+  assert.equal((await read({filters:{keyword:'PRIVATE-SID'}})).scorers.length,0);
+  assert.equal((await read({filters:{department:'部门一',workGroup:'小组'}})).scorers.length,0);
+  const rows=(await sheet({filters:{department:'部门二',identity:'测试成员',workGroup:'小组'}})).slice(1);
+  assert.deepEqual(rows.map(row=>row[0]),['乙','乙','乙']);
+});
+test('按岗位性质授权和按岗位性质禁止都按该岗位生效',async()=>{
+  const scope={kind:'assignmentScope',dimensions:{natureId:['liaison']}};
+  access=[role(scope)];
+  assert.deepEqual((await read()).scorers.map(x=>x.scorerKey),['j2']);
+  assert.deepEqual((await sheet({reportType:'summary'})).slice(1).map(row=>row[0]),['乙']);
+  access=[role(),role(scope,undefined,'deny')];
+  assert.deepEqual((await read()).scorers.map(x=>x.scorerKey),['j1']);
+  assert.deepEqual((await sheet({reportType:'summary'})).slice(1).map(row=>row[0]),['甲']);
+});
+test('只有结果导出、只有任务读取、没有授权、响应前撤权，均不得提供任务文件',async()=>{
+  for(const grant of [[role(undefined,['scoring.results.export'])],[role(undefined,['scoring.tasks.read'])],[]]){
+    access=grant;
+    assert.equal((await exportRaw()).status,'forbidden');
+  }
+  access=[role()];revision=x=>x;
+  assert.equal((await exportRaw()).status,'forbidden');
+});
+test('每页 50 人，覆盖两页与尾页，导出覆盖全部未完成人员和对象',async()=>{
+  db.membership_assignments=repeat(101,i=>member('j'+i,'同名'));
+  db.rate_target_rules[0].scorer_assignment_ids=db.membership_assignments.map(x=>x.id);
+  const pages=await Promise.all([0,50,100,150].map(offset=>read({offset})));
+  assert.deepEqual(pages.map(p=>p.pagination.returnedCount),[50,50,1,0]);
+  assert.deepEqual(pages.map(p=>p.pagination.hasMore),[true,true,false,false]);
+  assert.equal(new Set(pages.flatMap(p=>p.scorers.map(x=>x.scorerKey))).size,101);
+  assert.equal((await sheet({reportType:'summary'})).length,102);
+  assert.equal((await sheet()).length,304);
+});
+test('保留旧活动、同一自然人多岗位禁止自评、未提交及单人已完成回读',async()=>{
+  delete db.score_activities[0].target_kind;
+  db.membership_assignments.push(member('j3','甲',{person_id:'p-j1'}));
+  db.rate_rule_clauses[0].scope_type='all_people';
+  db.rate_target_rules[0].scorer_assignment_ids=['j1'];
+  assert.equal((await read()).scorers[0].expectedCount,1);
+  const [headers,only]=await sheet({}, {unifiedAuthorization:null,admin:{id:'legacy'}});
+  assert.equal(only[4],'乙');
+  assert.equal(headers.length,8);
+  submit(db.membership_assignments[0],db.membership_assignments[1]);
+  assert.equal((await read()).scorers.length,0);
+  assert.equal((await read({scorerKey:'j1'})).scorers[0].submittedCount,1);
+  assert.equal((await exportRaw({}, {unifiedAuthorization:null,admin:null})).status,'forbidden');
+});
+test('禁止跨组织读取，即使请求中携带其他组织字段',async()=>{
+  db.score_activities[0].org_id='org-elsewhere';
+  assert.equal((await read({orgId:'org-elsewhere'})).status,'activity_not_found');
+  assert.equal((await exportRaw({orgId:'org-elsewhere'})).status,'activity_not_found');
+  assert.equal(calls.includes('score_activity_objects'),false);
+});
+test('活动可见性约束任务读取和导出',async()=>{
+  db.score_activities[0].visibility_json={mode:'specified',assignmentIds:[]};
+  assert.equal((await read()).status,'forbidden');
+  assert.equal((await exportRaw()).status,'forbidden');
+  db.score_activities[0].visibility_json.assignmentIds.push(actor.assignment.id);
+  assert.equal((await read()).scorers.length,2);
+  assert.equal((await sheet()).length,7);
+});
+test('结果页、任务页、明细导出应一致，包含按性质授权、空分组和失效对象',async()=>{
+  submit(db.membership_assignments[0],db.score_activity_objects[0]);
+  access=[role({kind:'assignmentScope',dimensions:{natureId:['staff']}})];
+  db.score_activity_objects.push(obj('o4','停用对象','',{source_type:'hr.departments',source_id:'missing'}));
+  const completion=await invoke('getScoreResults',{dataType:'completion'});
+  assert.equal(completion.status,'success',completion.message);
+  const counts=x=>[x.scorerKey,x.expectedCount,x.submittedCount,x.pendingCount];
+  assert.deepEqual(completion.scorerCompletionRows.map(counts),[['j1',3,1,2]]);
+  assert.deepEqual((await read()).scorers.map(counts),completion.scorerCompletionRows.map(counts));
+  const pairs=await invoke('getScoreResults',{dataType:'scorerTargets',scorerKey:'j1'});
+  assert.equal(pairs.status,'success',pairs.message);
+  const targets=pairs.scorerTargetRows.filter(row=>row.status==='pending').map(row=>[row.targetName,row.targetGroupName]);
+  assert.deepEqual(targets.sort(),(await sheet()).slice(1).map(row=>[row[4],row[5]||'']).sort());
+  assert.equal((await invoke('getScoreResults',{dataType:'scorerTargets',scorerKey:'j2'})).status,'forbidden');
+});
+test('原规则留下历史提交时，任务专用接口、完成进度和未完成对象列表应一致',async()=>{
+  submit(db.membership_assignments[0],db.score_activity_objects[0],{rule:{id:'r-inactive'}});
+  const completion=await invoke('getScoreResults',{dataType:'completion'});
+  assert.equal(completion.status,'success',completion.message);
+  const matched=completion.scorerCompletionRows.find(row=>row.scorerKey==='j1');
+  const pairs=await invoke('getScoreResults',{dataType:'scorerTargets',scorerKey:'j1'});
+  assert.equal(pairs.status,'success',pairs.message);
+  const exported=await sheet({filters:{keyword:'甲'}});
+  assert.equal(matched.pendingCount,2);
+  assert.equal(matched.submittedCount,1);
+  assert.equal(matched.pendingCount,exported.length-1);
+  assert.equal(matched.pendingCount,pairs.scorerTargetRows.filter(row=>row.status==='pending').length);
+  assert.equal(pairs.scorerTargetRows.find(row=>row.targetId==='o1').status,'submitted');
+});
+test('导出明细 50000 行另含表头，按展开后的行数提示超量，筛选后可以导出',async()=>{
+  db.membership_assignments=repeat(100,i=>member('j'+i,'成员'+i));
+  db.rate_target_rules[0].scorer_assignment_ids=db.membership_assignments.map(x=>x.id);
+  db.score_activity_objects=repeat(500,i=>obj('o'+i,'对象'+i));
+  const data=await exportRaw();
+  assert.equal(data.status,'too_large',data.message);
+  assert.equal(data.maxAllowed,49999);
+  assert.equal(data.rowCount,50000);
+  assert.equal((await sheet({filters:{keyword:'成员100'}})).length,501);
+});
+
+
+test('任务导出权限不授予查询，提交但不计分的对象仍从未评名单扣除',async()=>{
+  const scorer = db.membership_assignments[0];
+  const requiredTargets = db.score_activity_objects.map(row=>({participantId:row.id,subjectKey:'object:'+row.id}));
+  db.rate_rule_clauses[0].require_all_complete=1;
+  submit(scorer,db.score_activity_objects[0],{clause:{requireAllComplete:true,requiredTargets}});
+  const pairs=await invoke('getScoreResults',{dataType:'scorerTargets',scorerKey:scorer.id});
+  assert.equal(pairs.scorerTargetRows.find(row=>row.targetId==='o1').status,'inactive');
+  access=[role({kind:'records',ids:[scorer.id]},['scoring.tasks.export'])];
+  assert.equal((await read()).status,'forbidden');
+  assert.deepEqual((await sheet({reportType:'summary'}))[1].slice(4),['3','1','2','33.33']);
+  assert.equal((await sheet()).length,3);
+});
+test('本次所有对象都完成后，汇总与明细只剩表头，指定岗位仍可回读完成率',async()=>{
+  db.rate_target_rules[0].scorer_assignment_ids=['j1'];
+  for(const target of db.score_activity_objects) submit(db.membership_assignments[0],target);
+  assert.equal((await read({scorerKey:'j1'})).scorers[0].completionRate,100);
+  assert.equal((await read()).scorers.length,0);
+  assert.equal((await sheet({reportType:'summary'})).length,1);
+  assert.equal((await sheet()).length,1);
+});
+
+
+test('已过期的任务导出资格不会因另有成绩导出资格生效',async()=>{
+  const expires=Date.parse('2027-03-01T00:00:00.000Z');
+  const timed=role();
+  timed.policy.endsAt=new Date(expires).toISOString();
+  const results=role(undefined,['scoring.results.export']);
+  results.policy.id='other';
+  access=[timed,results];
+  const dateNow=Date.now;
+  try {
+    Date.now=()=>reads<2?expires-1000:expires+1000;
+    assert.equal((await exportRaw()).status,'forbidden');
+  } finally {Date.now=dateNow}
+});
+test('人员活动的停用规则不再安排任务',async()=>{
+  delete db.score_activities[0].target_kind;
+  db.rate_rule_clauses[0].scope_type='all_people';
+  db.rate_target_rules[0].is_active=0;
+  assert.equal((await read()).scorers.length,0);
+});
+
+test('导出期间授权范围缩小，即使仍有其他岗位的任务导出权限也拒绝发送', async () => {
+  const expires = Date.parse('2027-03-01T00:00:00.000Z');
+  const timed = role({kind:'records',ids:['j1']});
+  timed.policy.endsAt = new Date(expires).toISOString();
+  const other = role({kind:'records',ids:['j2']});
+  other.policy.id = 'other';
+  access = [timed, other];
+  const now = Date.now;
+  try {
+    Date.now = () => reads < 2 ? expires - 1000 : expires + 1000;
+    const response = await exportRaw();
+    assert.equal(response.status, 'forbidden');
+    assert(!response.fileContent);
+  } finally { Date.now = now; }
+});
+
+test('任务选择器按评分岗位授权并检查活动可见性，普通活动目录不受影响', async () => {
+  db.score_activities.push(
+    {id:'other', name:'other', org_id:org, target_kind:'person'},
+    {id:'hidden', name:'hidden', org_id:org, target_kind:'object', visibility_json:{mode:'specified',assignmentIds:[]}},
+    {id:'disabled', name:'disabled', org_id:org, target_kind:'object'},
+    {id:'outside', name:'outside', org_id:'foreign', target_kind:'object'}
+  );
+  for (const key of ['other','hidden','disabled','outside']) {
+    db.rate_target_rules.push({...db.rate_target_rules[0], id:key, activity_id:key, is_active:key==='disabled'?0:1,
+      scorer_assignment_ids:key==='other'?['j1']:['j2']});
+  }
+  async function list() {
+    const result=await invoke('listAccessibleScoreActivities',{activityId:undefined,purpose:'tasks'});
+    assert.equal(result.status,'success',result.message);
+    return result.list.map(row=>row.id);
+  }
+  access=[role({kind:'records',ids:['j2']})];
+  assert.deepEqual(await list(),[act]);
+  assert.equal(calls.filter(name=>name==='membership_assignments').length,1);
+  assert.equal(calls.filter(name=>name==='rate_target_rules').length,1);
+  access=[role(),role({kind:'assignmentScope',dimensions:{natureId:['liaison']}},undefined,'deny')];
+  assert.deepEqual(await list(),[act,'other']);
+  access=[role(undefined,['scoring.activities.read','scoring.tasks.export'])];
+  assert.deepEqual(await list(),[]);
+  assert.deepEqual((await invoke('listAccessibleScoreActivities',{})).list.map(row=>row.id),[act,'other','disabled']);
+});

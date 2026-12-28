@@ -107,3 +107,64 @@ test('template modes survive editing, inline save, clause save, batch apply and 
  page.cancelClauseTemplateConfigInline();
  assert.equal(page.data.ruleForm.clauseTemplateMode,'subjective');
 });
+
+function confirmAfterRemovingUnavailable(options, value) {
+ const file=path.resolve(__dirname,'../../miniprogram/components/personnel-picker/personnel-picker.js');
+ let component;
+ vm.runInNewContext(fs.readFileSync(file,'utf8'),{
+  Component(definition){component=definition;},clearTimeout,
+  require(key){return key.endsWith('/dialogFocus')?{}:require(path.resolve(path.dirname(file),key));}
+ },{filename:file});
+ const events=[];
+ const picker={
+  ...component.methods,data:{...component.data,visible:true},
+  properties:{options,value,selectionLevel:'assignment',multiple:true},
+  setData(patch){Object.assign(this.data,patch);},
+  triggerEvent(name,detail){if(name==='confirm')events.push(detail);}
+ };
+ picker._resetDraft();
+ picker.confirmSelection();
+ assert.equal(events.length,0);
+ assert.equal(picker.data.hasUnavailable,true);
+ assert.equal(picker.data.selectedExpanded,true);
+ assert.deepEqual(Array.from(picker.data.filteredOptions,row=>row.selectionKey),['valid']);
+ // 旧候选点击不能删除失效岗位。展开的已选卡使用 data-current 指明来源。
+ picker.toggleOption({currentTarget:{dataset:{key:'missing'}}});
+ assert.equal(picker.data.hasUnavailable,true);
+ picker.toggleOption({currentTarget:{dataset:{key:'missing',current:true}}});
+ picker.confirmSelection();
+ assert.equal(events.length,1);
+ assert.deepEqual(Array.from(events[0].items,row=>row.assignmentId),['valid']);
+ return events[0];
+}
+
+for(const side of ['scorer','target']){
+ test('重新打开规则岗位选择器时仍须处理已失效的岗位 '+side,()=>{
+  const {page}=harness('ruleBehavior');
+  const key=side==='target'?'clauseTargetAssignmentIds':'scorerAssignmentIds';
+  page.data.ruleForm[key]=['valid','missing'];
+  page.data.ruleAssignments=[{assignmentId:'valid',name:'A'}];
+  page.refreshRuleNatureChoices();
+  const event={currentTarget:{dataset:{side}}};
+  page.openRuleScorerPicker(event);
+  page.closeRuleScorerPicker();
+  page.openRuleScorerPicker(event);
+  const detail=confirmAfterRemovingUnavailable(page.data.ruleScorerOptions,page.data.ruleScorerValue);
+  assert.deepEqual(Array.from(page.data.ruleForm[key]),['valid','missing']);
+  page.confirmRuleScorerPicker({detail});
+  assert.deepEqual(Array.from(page.data.ruleForm[key]),['valid']);
+ });
+}
+
+test('重新打开活动可见范围时仍须处理已失效的岗位',async()=>{
+ const {page}=harness('activityBehavior');
+ page.data.activityForm.visibility={mode:'specified',assignmentIds:['valid','missing'],conditionGroups:[]};
+ page.callCloud=async()=>({status:'success',assignments:[{assignmentId:'valid',name:'A'}]});
+ await page.openActivityVisibility();
+ page.closeActivityVisibility();
+ await page.openActivityVisibility();
+ const detail=confirmAfterRemovingUnavailable(page.data.activityCandidates,page.data.activityVisibilityValue);
+ assert.deepEqual(Array.from(page.data.activityForm.visibility.assignmentIds),['valid','missing']);
+ page.confirmActivityVisibility({detail});
+ assert.deepEqual(Array.from(page.data.activityForm.visibility.assignmentIds),['valid']);
+});

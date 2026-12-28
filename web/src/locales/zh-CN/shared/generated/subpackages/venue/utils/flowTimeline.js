@@ -4,7 +4,6 @@
 const sharedModule = Object.freeze({
   historyAssignmentMissing: '未记录处理时的工作角色',
   automaticApproved: '自动通过',
-  copy_1d12af72f6: '等待审批',
   copy_2d8cba342c: '已通过',
   copy_532a477356: '待处理',
   copy_5d5af942c5: '已驳回',

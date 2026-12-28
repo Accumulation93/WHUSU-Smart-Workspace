@@ -1,6 +1,6 @@
 <template>
   <div class="page page-narrow stack">
-    <WorkspaceHero :signed-in="isAuthenticated" :tone="session.context?.role === 'admin' ? 'admin' : 'blue'" :page-name="publicView ? copy.verifyTitle : managementOnly ? copy.management.title : copy.title" :person-name="publicView || managementOnly ? viewerName : (card?.name || '')" :identity-name="publicView || managementOnly ? viewerPosition : (card?.position || '')" :organization-name="publicView || managementOnly ? viewerOrganization : (card?.organization || '')" @switch="router.push({ name: 'workRole' })" />
+    <WorkspaceHero :signed-in="isAuthenticated" :tone="session.context?.role === 'admin' ? 'admin' : 'blue'" :page-name="publicView ? copy.verifyTitle : managementOnly ? copy.management.title : copy.title" :person-name="publicView || managementOnly ? viewerName : (card?.name || '')" :identity-name="heroPosition" :organization-name="publicView || managementOnly ? viewerOrganization : (card?.organization || '')" @switch="router.push({ name: 'workRole' })" />
     <section v-if="!managementOnly" class="card identity-card" :class="{'identity-verification': publicView}">
       <header v-if="publicView && valid && card && !loading" class="identity-header stack">
         <div class="row"><UiIcon name="shield" tone="primary" size-role="feature-leading" /><h2>{{ copy.verifyTitle }}</h2></div>
@@ -12,7 +12,7 @@
       <h2 v-if="publicView && (!valid || !card || loading)">{{ copy.verifyTitle }}</h2>
       <AppLoading v-if="loading" :text="copy.loading" />
       <template v-if="card && (!publicView || (valid && !loading))">
-        <span v-if="!publicView && card.state" class="chip chip-green identity-own-status">{{ card.state }}</span>
+        <span v-if="!publicView && card.state && !card.positionIsState" class="chip chip-green identity-own-status">{{ card.state }}</span>
         <div v-if="!publicView" class="identity-live-time" role="timer" :aria-label="copy.currentTime" aria-live="off"><div class="identity-clock-date">{{ currentDateText }}</div><div class="identity-time-value">{{ currentClockText }}</div></div>
         <div class="identity-fields"><div class="identity-field identity-organization-field"><span class="muted">{{ copy.organization }}</span><strong class="break-all">{{ card.organization }}</strong></div>
         <div v-if="publicView && card.department" class="identity-field"><span class="muted">{{ copy.department }}</span><strong class="break-all">{{ card.department }}</strong></div>
@@ -85,6 +85,8 @@ const viewerName = computed(() => session.context?.name || session.user?.name ||
 const viewerPosition = computed(() => session.context ? (session.context.assignmentLabel || session.context.identityName || roleLabelOf(session.context)) : '');
 const viewerOrganization = computed(() => session.context?.organizationName || session.activeOrg?.name || '');
 const card = ref(null), miniProgramImage = ref(''), verificationImage = ref(''), codeMode = ref('verification'), valid = ref(false), notice = ref(''), loading = ref(false), qrLoading = ref(false);
+const heroPosition = computed(() => publicView.value || managementOnly.value ? viewerPosition.value
+  : card.value?.positionIsState ? '' : card.value?.position || '');
 const image = computed(() => codeMode.value === 'verification' ? verificationImage.value : miniProgramImage.value);
 const currentTimeText = ref(''), checkedAtText = ref('');
 const currentDateText = computed(() => currentTimeText.value.slice(0, 10));
@@ -100,11 +102,33 @@ function presentCard(value) {
     ? (facts.adminLevel === 'super_admin' ? heroCopy.copy_ccd219e5f1 : heroCopy.copy_c01a9aef59)
     : facts.hasAssignment === false ? copy.noPosition : '');
   return { ...value, state: ({ admin_active: copy.adminActive, active: copy.active, no_position: copy.noPosition })[value.stateCode] || '',
+    positionIsState: value.stateCode === 'no_position' && position === copy.noPosition,
     position, department: facts.department || '', identityCategory: facts.identityCategory || '', workGroup: facts.workGroup || '', hasPositionDetails: Boolean(facts.department || facts.identityCategory || facts.workGroup) };
 }
-let generation = 0, disposed = false, clockTimer;
-function clear() { clearInterval(clockTimer); clockTimer = undefined; currentTimeText.value = ''; checkedAtText.value = ''; generation++; card.value = null; miniProgramImage.value = ''; verificationImage.value = ''; codeMode.value = 'verification'; valid.value = false; notice.value = ''; loading.value = false; qrLoading.value = false; }
+const scope = computed(() => JSON.stringify([route.name, route.query.token, route.query.area, session.status,
+  session.user?.id, session.user?.personId, session.context?.personId, session.context?.organizationId,
+  session.activeOrg?.id, session.context?.contextId, session.context?.role]));
+let generation = 0, policyGeneration = 0, disposed = false, clockTimer;
+function clearCode() {
+  miniProgramImage.value = '';
+  verificationImage.value = '';
+  codeMode.value = 'verification';
+  qrLoading.value = false;
+}
+function clear() {
+  generation++;
+  clearInterval(clockTimer);
+  clockTimer = undefined;
+  currentTimeText.value = '';
+  checkedAtText.value = '';
+  card.value = null;
+  valid.value = false;
+  notice.value = '';
+  loading.value = false;
+  clearCode();
+}
 function clearPolicy() {
+  policyGeneration++;
   savedPolicy = null;
   policyAllowed.value = false;
   policy.value = null;
@@ -120,8 +144,10 @@ function applyPolicy(result) {
 }
 async function loadPolicy() {
   if (publicView.value || policySaving.value || policyLoading.value || document.hidden || !isAuthenticated.value) return;
-  const attempt = generation;
-  const current = () => !disposed && attempt === generation && !document.hidden;
+  const attempt = ++policyGeneration;
+  const owner = scope.value;
+  const current = () => !disposed && owner === scope.value && attempt === policyGeneration && !document.hidden;
+  const draft = policyDirty.value ? policy.value : null;
   policyLoading.value = true;
   policyNotice.value = '';
   try {
@@ -129,9 +155,14 @@ async function loadPolicy() {
     if (!current()) return;
     policyAllowed.value = Boolean(access && ['identity.cardPolicy.read', 'identity.cardPolicy.update']
       .some(capability => access.grantedCapabilities.includes(capability)));
-    if (!policyAllowed.value) return;
+    if (!policyAllowed.value) { clearPolicy(); return; }
     const result = requireSuccess(await callApi('getIdentityCardPolicy', {}));
-    if (current()) applyPolicy(result);
+    if (!current()) return;
+    applyPolicy(result);
+    if (draft && canUpdatePolicy.value) {
+      if (draft.version === savedPolicy.version) policy.value = draft;
+      else policyNotice.value = authorizationCopy.conflict;
+    }
   } catch (_) {
     if (current() && policyAllowed.value) {
       policy.value = null;
@@ -141,14 +172,31 @@ async function loadPolicy() {
   } finally { if (current()) policyLoading.value = false; }
 }
 function changePolicy(key, value) {
-  if (!canUpdatePolicy.value || policySaving.value || !policy.value) return;
+  if (!canUpdatePolicy.value || policySaving.value || policyLoading.value || document.hidden || !policy.value) return;
   policy.value = { ...policy.value, [key]: value };
   policyNotice.value = '';
 }
+function syncPersonalCode(settings) {
+  if (managementOnly.value || publicView.value || document.hidden) return;
+  if (settings.issueEnabled && settings.publicVerificationEnabled) {
+    load();
+    return;
+  }
+  // Existing codes remain usable if only new issuance was turned off.
+  if (settings.publicVerificationEnabled && image.value) return;
+  if (!card.value || !valid.value) {
+    load({ allowCode: false });
+    return;
+  }
+  generation++;
+  clearCode();
+  notice.value = copy.codeDisabledByPolicy;
+}
 async function savePolicy() {
-  if (!canUpdatePolicy.value || !policyDirty.value || policySaving.value) return;
-  const attempt = generation;
-  const current = () => !disposed && attempt === generation && !document.hidden;
+  if (!canUpdatePolicy.value || !policyDirty.value || policySaving.value || policyLoading.value || document.hidden) return;
+  const attempt = ++policyGeneration;
+  const owner = scope.value;
+  const current = () => !disposed && owner === scope.value && attempt === policyGeneration;
   const { version, issueEnabled, publicVerificationEnabled } = policy.value;
   policySaving.value = true;
   policyNotice.value = '';
@@ -157,11 +205,13 @@ async function savePolicy() {
     if (!current()) return;
     applyPolicy(result);
     policyNotice.value = copy.management.saved;
+    syncPersonalCode(result.policy);
   } catch (error) {
     if (current()) {
       policy.value = null;
       canUpdatePolicy.value = false;
       policyNotice.value = errorText(error, authorizationCopy.operationFailed);
+      if (!card.value && !loading.value) load();
     }
   } finally { if (current()) policySaving.value = false; }
 }
@@ -172,14 +222,12 @@ function showOriginal() {
   const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
   return outputFile({ blob: new Blob([bytes], { type: mime }), fileName: copy.imageName + (mime === 'image/png' ? '.png' : '.jpg'), modes: ['preview', 'save'] });
 }
-async function load() {
+async function load({ allowCode = true } = {}) {
   clear();
-  clearPolicy();
-  if (document.hidden) return;
-  if (!publicView.value) loadPolicy();
-  if (managementOnly.value) return;
+  if (disposed || document.hidden || managementOnly.value || (!publicView.value && !isAuthenticated.value)) return;
   const attempt = generation;
-  const current = () => !disposed && attempt === generation && !document.hidden;
+  const owner = scope.value;
+  const current = () => !disposed && owner === scope.value && attempt === generation && !document.hidden;
   loading.value = true;
   try {
     const result = requireSuccess(await callApi(publicView.value ? 'verifyIdentityCard' : 'getMyIdentityCard', publicView.value ? {token: String(route.query.token || '')} : {}));
@@ -189,10 +237,10 @@ async function load() {
     checkedAtText.value = result.checkedAt ? formatDetailTime(result.checkedAt) : '';
     currentTimeText.value = formatCurrentTime();
     clockTimer = setInterval(() => {
-      if (current()) currentTimeText.value = formatCurrentTime();
+      if (!disposed && owner === scope.value && !document.hidden) currentTimeText.value = formatCurrentTime();
     }, 1000);
     if (publicView.value) return;
-    if (result.codeDisabledByPolicy === true) { notice.value = copy.codeDisabledByPolicy; return; }
+    if (!allowCode || result.codeDisabledByPolicy === true) { notice.value = copy.codeDisabledByPolicy; return; }
     qrLoading.value = true;
     const generated = requireSuccess(await callApi('createMyIdentityCardCode', {}));
     if (!current()) return;
@@ -207,9 +255,26 @@ function formatCurrentTime() {
   const now = Date.now();
   return formatDetailTime(now) + ':' + String(new Date(now).getUTCSeconds()).padStart(2, '0');
 }
-function visibility() { if (document.hidden) { clear(); clearPolicy(); } else load(); }
+function visibility() {
+  if (document.hidden) {
+    clear();
+    // Keep a pending write tied to this scope. Never replay it when the tab becomes visible.
+    if (!policySaving.value) {
+      policyGeneration++;
+      policyLoading.value = false;
+    }
+    return;
+  }
+  if (policySaving.value || disposed) return;
+  if (!publicView.value && route.name !== 'identityCard') { clear(); return; }
+  if (!publicView.value) loadPolicy();
+  load();
+}
 document.addEventListener('visibilitychange', visibility);
-watch(() => [route.name, route.query.token, route.query.area, session.context?.contextId, session.status], load, { immediate: true });
+watch(scope, () => {
+  clearPolicy();
+  visibility();
+}, { immediate: true });
 onBeforeUnmount(() => { disposed = true; clear(); clearPolicy(); document.removeEventListener('visibilitychange', visibility); });
 </script>
 <style scoped>
@@ -242,7 +307,8 @@ onBeforeUnmount(() => { disposed = true; clear(); clearPolicy(); document.remove
 .identity-verification .identity-result { font-size: var(--ui-type-section); font-weight: 800; gap: var(--ui-inline-gap); padding: var(--ui-field-gap); background: var(--ui-chip-green-bg); border-radius: var(--ui-field-radius); align-self: stretch; }
 .identity-verification .identity-member-state { font-size: var(--ui-type-emphasis); font-weight: 600; }
 .identity-verification .identity-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
-.identity-verification .identity-organization-field { grid-column: 1 / -1; }
+.identity-verification .identity-organization-field,
+.identity-verification .identity-field:last-child:nth-child(even) { grid-column: 1 / -1; }
 .identity-verification .identity-field { box-shadow: var(--ui-card-shadow); backdrop-filter: blur(12px); }
 .identity-verification .identity-field { padding: var(--ui-field-gap); border: 1px solid var(--ui-line-blue); border-radius: var(--ui-field-radius); background: var(--ui-field-bg); }
 .identity-verification .identity-time { border-bottom: 0; border-top: 1px solid var(--ui-line-blue); padding: var(--ui-field-gap) 0 0; align-items: flex-start; }

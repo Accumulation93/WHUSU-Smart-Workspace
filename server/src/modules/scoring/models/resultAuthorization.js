@@ -18,6 +18,12 @@ function assignment(source, organizationId) {
     workGroupId: row.workGroupId || '' };
 }
 
+function taskResource(row, organizationId) {
+  const id = row.assignmentId || row.scorerAssignmentId || row.scorerId || row.scorerKey || row.id || '';
+  return { id, type: 'scoring.tasks', organizationId, ownerPersonId: row.personId || row.scorerPersonId,
+    assignment: assignment({ ...row, assignmentId: id, organizationId }, organizationId) };
+}
+
 // 每次请求读取权威授权；整场计算仍用全部原始评分，授权只决定可返回的结果。
 async function read(reference, activityId, action) {
   if (!['read', 'export'].includes(action)) throw authorizationError('authorization_forbidden');
@@ -29,7 +35,8 @@ async function read(reference, activityId, action) {
       scorer_assignment_id,scorer_person_id,scorer_context_snapshot FROM score_records WHERE org_id=? AND activity_id=?`, [organizationId, activityId]);
     const allowedRecords = new Set(), targets = new Map();
     const versions = new Map(records.map(row => [row.id, Number(row.revision_number)]));
-    const permitted = (resource, capability) => session.check({ capability, resource, businessAllowed: true, legacyAllowed: false }).allowed;
+    let exportTasks;
+    const permitted = (resource, capability, source = session) => source.check({ capability, resource, businessAllowed: true, legacyAllowed: false }).allowed;
     for (const record of records) {
       const allowed = permitted({ id: record.id, type: 'scoring.results', organizationId,
         ownerPersonId: record.target_person_id, assignment: assignment(record.target_context_snapshot, organizationId) }, 'scoring.results.' + action);
@@ -40,6 +47,11 @@ async function read(reference, activityId, action) {
     }
     return {
       revision: session.revision,
+      beginTaskExport() {
+        if (action !== 'export' || !session.hasExplicitEntry('scoring.tasks.export')) return false;
+        exportTasks = [];
+        return true;
+      },
       diagnosticRecordIds: new Set(allowedRecords),
       record: id => allowedRecords.has(id),
       records: rows => rows.filter(row => allowedRecords.has(row.id || row.recordId)),
@@ -49,14 +61,22 @@ async function read(reference, activityId, action) {
         return permitted({ id: '', type: 'scoring.results', organizationId,
           ...(row.targetKind === 'object' ? {} : { ownerPersonId: row.personId || row.targetPersonId, assignment: assignment({ ...row, assignmentId: id, organizationId }, organizationId) }) }, 'scoring.results.' + action);
       },
-      task: row => permitted({ id: row.assignmentId || row.scorerAssignmentId || row.scorerId || row.scorerKey || row.id || '',
-        type: 'scoring.tasks', organizationId, ownerPersonId: row.personId || row.scorerPersonId,
-        assignment: assignment({ ...row, assignmentId: row.assignmentId || row.scorerAssignmentId || row.scorerId || row.scorerKey || row.id, organizationId }, organizationId) }, 'scoring.tasks.' + action),
+      task(row) {
+        const resource = taskResource(row, organizationId);
+        const allowed = permitted(resource, 'scoring.tasks.' + action);
+        if (allowed && exportTasks) exportTasks.push(resource);
+        return allowed;
+      },
       async confirm() {
         return pool.withTransaction(async currentConnection => {
           const current = await createAuthorizationSession(currentConnection, reference, { lock: true });
           if (current.mode !== 'enforced' || current.revision !== session.revision
             || !current.hasExplicitEntry('scoring.results.' + action) && !current.hasExplicitEntry('scoring.tasks.' + action)) {
+            throw authorizationError('authorization_forbidden');
+          }
+          // 生成表格期间授权可能到期或有拒绝规则开始生效，不能仅检查版本和成绩导出权限。
+          if (exportTasks && (!current.hasExplicitEntry('scoring.tasks.export')
+            || exportTasks.some(resource => !permitted(resource, 'scoring.tasks.export', current)))) {
             throw authorizationError('authorization_forbidden');
           }
           const [latest] = await currentConnection.query('SELECT id,revision_number FROM score_records WHERE org_id=? AND activity_id=?', [organizationId, activityId]);
@@ -69,4 +89,4 @@ async function read(reference, activityId, action) {
   });
 }
 
-module.exports = { read, assignment };
+module.exports = { read, assignment, taskResource };

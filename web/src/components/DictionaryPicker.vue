@@ -9,6 +9,6 @@ import ObjectSelectionDialog from './ObjectSelectionDialog.vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
 import controls from '@/locales/zh-CN/shared/controlLayout.js';
 import scoring from '@/locales/zh-CN/shared/scoringExtension.js';
-defineProps({ title: String, emptyText: String, options: Array, filters: Array, value: Array, departments: Array, confirmLabel: String, busy: Boolean });
+defineProps({ title: String, emptyText: String, options: Array, filters: Array, value: Array, departments: Array, confirmLabel: String, busy: Boolean, single: Boolean });
 defineEmits(['cancel', 'confirm']);
 </script>

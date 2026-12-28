@@ -7,7 +7,7 @@ const SLOT='__auditVerificationReport';
 function open(result){
 const app=getApp();
 if(!app.globalData)app.globalData={};
-// 一次性内存交接，不放 URL 或本地持久化；切换账号、组织或岗位立即失效。
+
 app.globalData[SLOT]={json:JSON.stringify(result),snapshot:orgSession.getSnapshot(),expires:Date.now()+60000};
 navigateToTrustedRoute('/subpackages/audit/pages/verificationReport/verificationReport',{
 fail:function(){delete app.globalData[SLOT];appToast.showToast({title:copy.reportOpenFailed,icon:'none'});}

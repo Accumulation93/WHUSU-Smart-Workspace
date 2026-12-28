@@ -5,6 +5,7 @@ const Module = require('module');
 const fs = require('fs');
 const path = require('path');
 
+let activeContext = null;
 let session = {
   role: 'user',
   contextId: 'context-user',
@@ -31,6 +32,7 @@ Module._load = function(request, parent, isMain) {
   if (request === '../../utils/authContext') {
     return {
       getRuntimeProfile(role) { return role === session.role ? profile : null; },
+      getActiveWorkContext() { return activeContext; },
       getWorkContexts() { return workContexts; }
     };
   }
@@ -61,6 +63,32 @@ const adminView = refresh();
 assert.strictEqual(adminView.personName, '管理员甲');
 assert.strictEqual(adminView.identityName, '超级管理员');
 assert.strictEqual(adminView.organizationName, '第四十三届学生会');
+
+// 旧目录的 name 可能是自然人姓名。明确的岗位或身份即使和姓名相同也应保留。
+workContexts[0].name = '  管理员甲  ';
+assert.strictEqual(refresh().identityName, '超级管理员');
+profile = { name: '管理员甲', accountType: 'super_admin' };
+assert.strictEqual(refresh().identityName, '超级管理员');
+profile = { name: '管理员甲', adminLevel: 'admin' };
+assert.strictEqual(refresh().identityName, '管理员');
+activeContext = { identityName: '活动审核主管' };
+assert.strictEqual(refresh().identityName, '活动审核主管');
+activeContext = { identityName: '管理员甲' };
+assert.strictEqual(refresh().identityName, profile.name);
+activeContext = null;
+workContexts[0].assignmentLabel = '管理员甲';
+assert.strictEqual(refresh().identityName, profile.name);
+
+session = { role: 'user', contextId: 'context-user', orgName: '演示组织' };
+profile = { name: '成员甲', accountType: 'user' };
+workContexts = [{ contextId: 'context-user', role: 'user', name: '成员甲' }];
+assert.strictEqual(refresh().identityName, '普通用户');
+activeContext = { identityName: '暂未分配岗位' };
+assert.strictEqual(refresh().identityName, activeContext.identityName);
+profile.assignmentLabel = '成员甲';
+assert.strictEqual(refresh().identityName, profile.assignmentLabel);
+profile.assignmentLabel = '职委 · 演示部';
+assert.strictEqual(refresh().identityName, profile.assignmentLabel);
 
 const projectRoot = path.resolve(__dirname, '..');
 const workspaceTemplate = fs.readFileSync(

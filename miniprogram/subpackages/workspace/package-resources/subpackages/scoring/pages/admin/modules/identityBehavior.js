@@ -1,8 +1,8 @@
 const appToast=require('../../../../../../../../utils/appToast');
 const showActionIssue=require('../../../../../utils/actionFeedback');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/identityBehavior');
-// Behavior: identity tab — auto-extracted from admin.js
-// Zero functional changes. All methods preserved exactly.
+
+
 const utils=require('./adminUtils');
 const{emptyIdentityForm}=utils;
 const orgSession=require('../../../../../../../../utils/orgSession');

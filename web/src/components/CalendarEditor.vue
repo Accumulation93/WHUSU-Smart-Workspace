@@ -9,19 +9,19 @@
       <template v-if="!sourceKind">
         <label class="field"><span class="field-label">{{ copy.name }}</span><input v-model="draft.title" class="field-input" :disabled="blocked" required /></label>
         <label class="field"><span class="field-label">{{ copy.location }}</span><input v-model="draft.location" class="field-input" :disabled="blocked" /></label>
-        <label class="field"><span class="field-label">{{ copy.description }}</span><textarea v-model="draft.description" class="field-textarea" :disabled="blocked"></textarea></label>
+        <label class="field"><span class="field-label">{{ copy.description }}</span><textarea v-model="draft.description" class="field-input field-textarea" rows="3" :disabled="blocked"></textarea></label>
         <label v-if="draft.id" class="field"><span class="field-label">{{ copy.scope }}</span><select :value="draft.scope" class="field-input" :disabled="blocked" @change="scopeChanged($event.target.value)"><option v-for="scope in ['instance','following','series']" :key="scope" :value="scope">{{ copy[scope] }}</option></select></label>
         <label class="row"><input v-model="draft.allDay" type="checkbox" :disabled="blocked" @change="allDayChanged" />{{ copy.allDay }}</label>
         <p v-if="draft.allDay" class="muted">{{ copy.endExclusive }}</p>
-        <div class="form-grid"><label v-for="field in ['startDate','endDate']" :key="field" class="field"><span class="field-label">{{ copy[field] }}</span><input v-model="draft[field]" type="date" class="field-input" :disabled="blocked" required /></label></div>
+        <div class="form-grid"><label v-for="field in ['startDate','endDate']" :key="field" class="field"><span class="field-label">{{ copy[field] }}</span><input :value="draft[field]" @input="dateChanged(field,$event.target.value)" type="date" class="field-input" :disabled="blocked" required /></label></div>
         <div v-if="!draft.allDay" class="form-grid"><label v-for="field in ['startTime','endTime']" :key="field" class="field"><span class="field-label">{{ copy[field] }}</span><input v-model="draft[field]" type="time" class="field-input" :disabled="blocked" required /></label></div>
         <label class="field"><span class="field-label">{{ copy.recurrence }}</span><select v-model="draft.recurrence.frequency" class="field-input" :disabled="blocked || (draft.id && draft.scope!=='series')"><option v-for="frequency in frequencies" :key="frequency" :value="frequency">{{ copy[frequency] }}</option></select></label>
         <template v-if="draft.recurrence.frequency!=='none'">
           <label class="field"><span class="field-label">{{ copy.interval }}</span><input v-model.number="draft.recurrence.interval" type="number" min="1" max="99" class="field-input" :disabled="blocked || (draft.id && draft.scope!=='series')" /></label>
-          <div v-if="draft.recurrence.frequency==='weekly'" class="row row-wrap"><label v-for="(weekday,index) in copy.weekdays" :key="weekday" class="selection-option-card"><input v-model="draft.recurrence.weekdays" type="checkbox" :value="index+1" :disabled="blocked || (draft.id && draft.scope!=='series')" />{{ weekday }}</label></div>
+          <div v-if="draft.recurrence.frequency==='weekly'" class="calendar-weekdays"><label v-for="(weekday,index) in copy.weekdays" :key="weekday" class="selection-option-card compact-choice"><input v-model="draft.recurrence.weekdays" type="checkbox" :value="index+1" :disabled="blocked || (draft.id && draft.scope!=='series')" />{{ weekday }}</label></div>
           <select v-model="endMode" class="field-input" :aria-label="copy.repeatEnd" :disabled="blocked || (draft.id && draft.scope!=='series')"><option value="none">{{ copy.unlimited }}</option><option value="until">{{ copy.byDate }}</option><option value="count">{{ copy.byCount }}</option></select>
-          <label v-if="endMode==='until'" class="field"><span class="field-label">{{ copy.until }}</span><input v-model="draft.recurrence.until" type="date" class="field-input" :disabled="blocked || (draft.id && draft.scope!=='series')" /></label>
-          <label v-if="endMode==='count'" class="field"><span class="field-label">{{ copy.count }}</span><input v-model.number="draft.recurrence.count" type="number" min="1" max="1000" class="field-input" :disabled="blocked || (draft.id && draft.scope!=='series')" /></label>
+          <label v-if="endMode==='until'" class="field"><span class="field-label">{{ copy.until }}</span><input v-model="draft.recurrence.until" type="date" :min="draft.startDate" class="field-input" :disabled="blocked || (draft.id && draft.scope!=='series')" required /></label>
+          <label v-if="endMode==='count'" class="field"><span class="field-label">{{ copy.count }}</span><input v-model.number="draft.recurrence.count" type="number" min="1" max="1000" class="field-input" :disabled="blocked || (draft.id && draft.scope!=='series')" required /></label>
         </template>
         <label class="field"><span class="field-label">{{ copy.reminders }}</span><select v-model.number="reminder" class="field-input" :aria-label="copy.reminders" :disabled="blocked"><option v-for="option in reminderOptions" :key="option.value" :value="option.value">{{ copy[option.label] }}</option></select></label>
         <select v-model="draft.visibility" class="field-input" :aria-label="copy.participants" :disabled="blocked || Boolean(draft.id)"><option value="private">{{ copy.private }}</option><option value="organization">{{ copy.organization }}</option></select>
@@ -50,14 +50,31 @@ const loading=ref(true),busy=ref(false),failed=ref(false),readOnly=ref(false),no
 const blocked=computed(()=>loading.value||busy.value||failed.value||readOnly.value||saved.value);
 const frequencies=['none','daily','weekly','monthly','yearly'];
 const reminderOptions=[{value:-1,label:'reminderNone'},{value:0,label:'reminderStart'},{value:5,label:'reminderFive'},{value:15,label:'reminderFifteen'},{value:30,label:'reminderThirty'},{value:60,label:'reminderHour'},{value:1440,label:'reminderDay'}];
+let autoEndDate = false;
 let generation=0,disposed=false,lastPayload='',requestId='',legacyNatureEdit=false,scopeDrafts=null;
-async function load(){const own=++generation;scopeDrafts=null;draft.value=view.blank(String(options.date || formatAbsoluteDate(new Date())));endMode.value='none';reminder.value=15;saved.value=false;loading.value=true;failed.value=false;readOnly.value=false;notice.value='';try{const config=requireSuccess(await callApi(sourceKind ? 'getCalendarParticipants' : 'getCalendarConfiguration',sourceKind ? {sourceKind,sourceId,edit:true} : {}));if(own!==generation||disposed)return;metadata.value=config;
+async function load(){const own=++generation;scopeDrafts=null;autoEndDate=false;draft.value=view.blank(String(options.date || formatAbsoluteDate(new Date())));endMode.value='none';reminder.value=15;saved.value=false;loading.value=true;failed.value=false;readOnly.value=false;notice.value='';try{const config=requireSuccess(await callApi(sourceKind ? 'getCalendarParticipants' : 'getCalendarConfiguration',sourceKind ? {sourceKind,sourceId,edit:true} : {}));if(own!==generation||disposed)return;metadata.value=config;
   if(sourceKind){readOnly.value=config.canEdit!==true;if(readOnly.value){draft.value.targets=[];return;}draft.value.targets=config.targets || [{type:'self'}];draft.value.version=config.version;}
   else if(options.id){const date=String(options.date);const result=requireSuccess(await callApi('getCalendar',{...view.period(date,'week',config.timezoneOffset),managed:true,detailId:options.id,occurrenceDate:date}));if(own!==generation||disposed)return;const item=result.items.find(item=>item.id===options.id&&item.occurrenceDate===date);if(!item?.canUpdate)throw new Error(copy.unavailable);scopeDrafts=view.createScopeDrafts(item,config.timezoneOffset);draft.value=JSON.parse(JSON.stringify(scopeDrafts.occurrence.draft));endMode.value=scopeDrafts.occurrence.ui.endMode;reminder.value=scopeDrafts.occurrence.ui.reminder;}
 legacyNatureEdit=(draft.value.targets||[]).some(clause=>clause.type==='scope'&&clause.natureIds==null&&!clause.sameNature);
 }catch(error){if(own===generation){failed.value=true;notice.value=errorText(error,copy.operationFailed);}}finally{if(own===generation)loading.value=false;}}
-function allDayChanged(){if(draft.value.allDay && draft.value.endDate<=draft.value.startDate)draft.value.endDate=view.addDays(draft.value.startDate,1);}
-function scopeChanged(nextScope){if(blocked.value||!scopeDrafts)return;const next=view.switchScopeDraft(scopeDrafts,draft.value,nextScope,{endMode:endMode.value,reminder:reminder.value});scopeDrafts=next.drafts;draft.value=next.draft;endMode.value=next.ui.endMode;reminder.value=next.ui.reminder;notice.value='';}
+function dateChanged(field, value) {
+  if (blocked.value) return;
+  const event = draft.value;
+  event[field] = value;
+  if (field === 'endDate') autoEndDate = false;
+  if (field === 'startDate' && value && autoEndDate) event.endDate = view.addDays(value, 1);
+}
+function allDayChanged() {
+  const event = draft.value;
+  if (event.allDay) {
+    autoEndDate = Boolean(event.startDate && event.endDate && event.endDate <= event.startDate);
+    if (autoEndDate) event.endDate = view.addDays(event.startDate, 1);
+  } else if (autoEndDate) {
+    event.endDate = event.startDate;
+    autoEndDate = false;
+  }
+}
+function scopeChanged(nextScope){if(blocked.value||!scopeDrafts)return;const next=view.switchScopeDraft(scopeDrafts,draft.value,nextScope,{endMode:endMode.value,reminder:reminder.value,autoEndDate});scopeDrafts=next.drafts;autoEndDate=Boolean(next.ui.autoEndDate);draft.value=next.draft;endMode.value=next.ui.endMode;reminder.value=next.ui.reminder;notice.value='';}
 async function save(){
   if(blocked.value)return;
   if((sourceKind||draft.value.visibility==='organization')&&(draft.value.targets||[]).some(clause=>clause.type==='scope'&&!clause.sameNature&&!(clause.natureIds||[]).length)){notice.value=relations.selectNatureRequired;return;}
@@ -71,3 +88,26 @@ watch(()=>session.context,()=>{generation++;draft.value=view.blank(String(option
 
 onBeforeUnmount(()=>{disposed=true;generation++;});
 </script>
+
+<style scoped>
+.field-textarea { resize: vertical; }
+.calendar-weekdays {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--ui-inline-gap);
+}
+.calendar-weekdays .compact-choice {
+  position: relative;
+  min-width: 0;
+  min-height: var(--ui-control-height);
+  padding: var(--ui-compact-padding-y);
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+.calendar-weekdays input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.calendar-weekdays .compact-choice:has(input:disabled) { cursor: default; opacity: 0.65; }
+@media (min-width: 520px) {
+  .calendar-weekdays { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+</style>

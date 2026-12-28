@@ -16,7 +16,7 @@
           </div>
           <div v-if="expanded !== question.key" class="stack-tight">
             <button type="button" class="question-preview" :disabled="blocked || drag.state.active" @click="expanded = question.key">{{ question.question || ui.copy_bbaa4d5edb }}</button>
-            <div class="row row-wrap"><span class="chip chip-blue">{{ extension.unknownRatio.template.questionWeight }} {{ question.weight }}</span><span class="chip chip-sky">{{ question.allowUnknown ? extension.unknownRatio.template.allowUnknownEnabled : extension.unknownRatio.template.allowUnknownDisabled }}</span><span v-if="question.scoreOptions?.length" class="chip chip-blue">{{ extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) }}</span><template v-else><span v-for="field in rangeFields" :key="field.key" class="chip chip-blue">{{ field.short }} {{ question[field.key] }}</span><span class="chip chip-blue">{{ ui.copy_358c64db1a }} {{ question.stepValue }}</span></template></div>
+            <div class="row row-wrap"><span class="chip chip-blue ui-static-badge">{{ extension.unknownRatio.template.questionWeight }} {{ question.weight }}</span><span class="chip chip-sky">{{ question.allowUnknown ? extension.unknownRatio.template.allowUnknownEnabled : extension.unknownRatio.template.allowUnknownDisabled }}</span><span v-if="question.scoreOptions?.length" class="chip chip-blue ui-static-badge">{{ extension.scoreOptions.template.preview({ scores: scoreOptionsTool.formatScoreOptions(question.scoreOptions) }) }}</span><template v-else><span v-for="field in rangeFields" :key="field.key" class="chip chip-blue ui-static-badge">{{ field.short }} {{ question[field.key] }}</span><span class="chip chip-blue ui-static-badge">{{ ui.copy_358c64db1a }} {{ question.stepValue }}</span></template></div>
           </div>
           <div v-else class="stack">
             <label class="field"><span class="field-label">{{ ui.copy_f7736be7ba }}</span><input v-model="question.question" class="field-input" :placeholder="ui.copy_3a1a234d95" :disabled="blocked" /></label>
@@ -32,7 +32,7 @@
       <div class="template-actions"><button type="button" class="btn btn-secondary" :disabled="blocked" @click="add">{{ ui.copy_9d31093860 }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="fileInput.click()">{{ ui.copy_47f9d64667 }}</button><button type="button" class="btn btn-secondary" :disabled="blocked || !form.questions.length" @click="startExport">{{ ui.copy_37b2d47dd4 }}</button><button type="submit" class="btn btn-primary" :disabled="blocked || drag.state.active"><AppLoading v-if="busy" compact />{{ ui.copy_7e4100d002 }}</button><button type="button" class="btn btn-secondary" :disabled="blocked" @click="reset">{{ ui.copy_6888d59833 }}</button></div>
       <FileInput ref="fileInput" hidden class="file-input"  accept=".csv,.xlsx" @change="importFile" />
     </form>
-    <section class="card stack"><span class="section-title">{{ ui.copy_c0ad13da27 }}</span><p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p><div class="list question-pane" tabindex="0" role="region" :aria-label="ui.copy_c0ad13da27"><article v-for="row in rows" :key="row.id" class="list-row question-card"><strong>{{ row.name }}</strong><span v-if="row.description" class="muted break-all">{{ row.description }}</span><span v-if="row.questionCount != null" class="chip chip-blue">{{ ui.questionCountLabel.replace('{count}', row.questionCount) }}</span><div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" v-if="canCreateRecord" @click="act(row,'duplicate')">{{ ui.copy_fbf1856932 }}</button><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="act(row,'delete')">{{ ui.copy_acc985cabc }}</button></div></article></div></section>
+    <section class="card stack"><span class="section-title">{{ ui.copy_c0ad13da27 }}</span><p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p><div class="list question-pane" tabindex="0" role="region" :aria-label="ui.copy_c0ad13da27"><article v-for="row in rows" :key="row.id" class="list-row question-card"><strong>{{ row.name }}</strong><span v-if="row.description" class="muted break-all">{{ row.description }}</span><span v-if="row.questionCount != null" class="chip chip-blue ui-static-badge">{{ ui.questionCountLabel.replace('{count}', row.questionCount) }}</span><div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" v-if="canCreateRecord" @click="act(row,'duplicate')">{{ ui.copy_fbf1856932 }}</button><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="act(row,'delete')">{{ ui.copy_acc985cabc }}</button></div></article></div></section>
     <GlassDialog v-if="sheets.length" :title="sourceName" @close="sheets=[]"><div class="stack"><button v-for="(sheet,index) in sheets" :key="index" type="button" class="selection-option-card" @click="chooseSheet(sheet)">{{ sheet.name }}</button></div></GlassDialog>
     <GlassDialog v-if="table" :title="ui.copy_0601453416" @close="table=null">
       <div class="stack"><ScoringGuidance>{{ ui.copy_03cf7db777 }}</ScoringGuidance><ScoringGuidance>{{ extension.scoreOptions.template.importHelp }}</ScoringGuidance>
@@ -142,7 +142,7 @@ async function save() {
       current={...request,confirmRescore:true,rescoreToken:impact.rescoreToken};
     }
     requireSuccess(result);
-    if(disposed || expected!==scope())return;props.state.resetAfterRead=true;await load();if(!disposed && expected===scope())showToast(messages.copy_743b13ea1b);
+    if(disposed || expected!==scope())return;props.state.resetAfterRead=true;await load();if(!disposed && expected===scope() && loadNotice.value)showToast(messages.copy_743b13ea1b);
   }
   catch(error){if(!disposed && expected===scope())actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(!disposed && expected===scope())busy.value=false;}
 }
@@ -150,7 +150,7 @@ async function act(row,action){
   if(blocked.value || (action==='delete' ? !canDeleteRecord.value : !canCreateRecord.value))return;const target={id:row.id,name:row.name},expected=scope();const current=()=>!disposed && expected===scope();busy.value=true;actionNotice.value='';
   try{if(action==='delete'){const confirmed=await confirmAction({title:messages.copy_697796da96,body:target.name+'\n'+messages.copy_4e5413a807,danger:true,confirmText:copy.common.confirm,cancelText:copy.common.cancel});if(!confirmed || !current() || props.disabled)return;}
     requireSuccess(await callApi(action==='delete'?'deleteScoreTemplate':'duplicateScoreTemplate',{id:target.id}));if(!current())return;
-    if(action==='delete' && form.value.id===target.id)reset();await load();if(current())showToast(action==='delete'?messages.copy_cf540b4349:messages.copy_e1035ed73b);
+    if(action==='delete' && form.value.id===target.id)reset();await load();if(current() && loadNotice.value)showToast(action==='delete'?messages.copy_cf540b4349:messages.copy_e1035ed73b);
   }catch(error){if(current())actionNotice.value=errorText(error,action==='delete'?messages.copy_076bb5d383:messages.copy_b433d31323);}finally{if(current())busy.value=false;}
 }
 async function importFile(event){
@@ -193,7 +193,7 @@ watch(scope,load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation
 .question-head .row { gap:var(--ui-score-key-gap);flex:none; }
 .question-expand { flex:1;min-width:0; }
 .drag-handle { touch-action:none;flex:none; }
-.question-preview { background:transparent;border:0;padding:0;text-align:left;color:var(--ui-text);font:inherit;line-height:var(--ui-leading-body);cursor:pointer;overflow-wrap:anywhere; }
+.question-preview {padding:0;text-align:left;line-height:var(--ui-leading-body);cursor:pointer;overflow-wrap:anywhere; }
 .question-numbers,.template-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-inline-gap); }
 .switch-field { align-content:start; }
 .question-dragging { opacity:var(--ui-disabled-opacity); }

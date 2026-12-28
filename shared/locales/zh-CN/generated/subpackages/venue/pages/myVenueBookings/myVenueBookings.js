@@ -7,14 +7,14 @@ module.exports = Object.freeze({
   cancelInUse: '借用已开始。如需提前结束，请选择“结束使用”。',
   cancelUnavailable: '这条借用当前不能取消，请刷新详情。',
   close: '关闭',
-  confirmEndContent: '结束后，借用结束时间将改为现在。是否结束使用？',
+  confirmEndContent: '现在结束使用吗？确认后，本次借用的结束时间会改为当前时间。',
   confirmEndTitle: '结束使用',
   copy_059dd7bc2c: "取消借用",
   copy_10bd4c9a19: '确认取消',
   copy_28981b382e: "暂无借用记录",
-  copy_301f0250ef: '这条借用未能取消，请刷新详情后查看。',
+  copy_301f0250ef: '暂时无法确认借用是否已取消。请刷新“我的借用”，核对借用状态。',
   copy_3b3b392755: "审批意见",
-  copy_589d645596: '是否取消这次借用？',
+  copy_589d645596: '要取消这次借用吗？取消后如需使用场地，请重新申请。',
   copy_5d5af942c5: '已驳回',
   copy_638da8ae60: "武汉大学学生会",
   copy_8f73640107: '待审批',
@@ -31,5 +31,5 @@ module.exports = Object.freeze({
   endUnavailable: '这条借用当前不能结束使用，请刷新详情。',
   endUse: '结束使用',
   navigationTitle: "我的借用 - WHUSU智慧工作台",
-  operationFailed: '本次操作未获通过，请刷新借用详情后查看。'
+  operationFailed: '暂时无法确认借用是否已结束。请刷新“我的借用”，核对结束时间。'
 });

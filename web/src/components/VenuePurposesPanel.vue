@@ -68,7 +68,7 @@ async function save() {
     if (!current()) return;
     props.state.awaitingRead = true;
     await load();
-    if (current()) showToast(ui.purposeSaved);
+    if (current() && loadNotice.value) showToast(ui.purposeSaved);
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_215e3c57da); }
   finally { if (current()) busy.value = false; }
 }
@@ -85,7 +85,7 @@ async function remove(row) {
     if (!current()) return;
     if (props.state.id === target.id) props.state.awaitingRead = true;
     await load();
-    if (current()) showToast(ui.purposeDeleted);
+    if (current() && loadNotice.value) showToast(ui.purposeDeleted);
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_076bb5d383); }
   finally { if (current()) busy.value = false; }
 }

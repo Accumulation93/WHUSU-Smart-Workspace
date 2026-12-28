@@ -46,7 +46,7 @@ test('旧活动提交和重试不读取位置，不提交坐标，拒绝时保�
         }
       };
       if (name.endsWith('/home')) return {text:{}};
-      if (name.includes('/locales/') || name.endsWith('/scoringScoreOptions')) return require(path.resolve(path.dirname(filename),name));
+      if (name.includes('/locales/') || name.endsWith('/scoringScoreOptions') || name.endsWith('/scoreFillSummary')) return require(path.resolve(path.dirname(filename),name));
       return {};
     }
   }, {filename});

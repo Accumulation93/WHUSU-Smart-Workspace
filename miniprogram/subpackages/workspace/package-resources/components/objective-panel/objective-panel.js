@@ -1,19 +1,24 @@
 'use strict';
+const{pageKeyboardBehavior}=require('../../../../../utils/pageKeyboard');
 
 const copy=require('../../locales/zh-CN/objectiveScoring');
+const{searchPlaceholder:peopleSearch,groupWithDepartment}=require('../../../../../locales/zh-CN/personnelPicker');
+const{objectiveRoleRows,objectiveRoleFilter}=require('../../utils/workGroupLabels');
 const{objectSearch,noMatchingObjects}=require('../../locales/zh-CN/scoringExtension');
 const{buildRows,parseRows,parseDecimal,parseAnswers}=require('../../utils/objectiveScoreTable');
 const{inputFile}=require('../../utils/fileIO');
 const{buildCsv,parseCsvContent,saveAndShareFile}=require('../../utils/tableFile');
 const{callFunction}=require('../../../../../utils/api');
+const{readPersonalDirectory}=require('../../utils/objectiveDirectory');
+const{roleTags}=require('../personnel-picker/personnelPickerModel');
 const appToast=require('../../../../../utils/appToast');
 const orgSession=require('../../../../../utils/orgSession');
 
 const failures={
-entry:[copy.entryFailed,copy.entryUnknown,copy.entrySaved,copy.entryRefreshFailed],
-save:[copy.saveFailed,copy.saveUnknown,copy.saved,copy.saveRefreshFailed],
-import:[copy.importFailed,copy.importUnknown,copy.imported,copy.importRefreshFailed],
-delete:[copy.deleteFailed,copy.deleteUnknown,copy.deleted,copy.deleteRefreshFailed]
+entry:[copy.entryFailed,copy.entryUnknown,copy.entryRefreshFailed],
+save:[copy.saveFailed,copy.saveUnknown,copy.saveRefreshFailed],
+import:[copy.importFailed,copy.importUnknown,copy.importRefreshFailed],
+delete:[copy.deleteFailed,copy.deleteUnknown,copy.deleteRefreshFailed]
 };
 
 function reasonText(response,fallback,entry){
@@ -44,13 +49,29 @@ manual:null,search:'',legacy:false,templates:[],templateName:'',questionViews:[]
 preview:null,scoreRows:[],selectedItem:null};
 }
 
+function nextEntrySession(panel){
+panel._entrySession=(panel._entrySession||0)+1;
+return panel._entrySession;
+}
+
+function isCurrentEntry(panel,event){
+const{manual,busy}=panel.data;
+const dataset=event&&event.currentTarget&&event.currentTarget.dataset;
+return manual&& !busy&& !panel._leaving&& !panel._hidden&&panel._mounted!==false&&
+dataset&&Number(dataset.entrySession)===manual.entrySession;
+}
+
 function questionViews(questions,answers){
-return(questions||[]).map((q,index)=>({
-index,inputType:q.minValue<0?'text':'digit',title:copy.questionHeader(index+1,q.question),weight:copy.questionWeight(q.weight),
-range:q.scoreOptions&&q.scoreOptions.length?copy.questionOptions(q.scoreOptions)
-:copy.questionRange(q.minValue,q.maxValue,q.stepValue,q.startValue),
-options:q.scoreOptions||[],value:answers&&answers[index]!=null?String(answers[index]):''
-}));
+return(questions||[]).map((q,index)=>{
+const scoreChoices=Array.from(new Set((q.scoreOptions||[]).map(String)));
+const hasOptions=scoreChoices.length>0;
+return{
+index,inputType:q.minValue<0?'text':'digit',rawTitle:q.question||'',
+title:q.question?copy.questionHeader(index+1,q.question):copy.questionNumber(index+1),weight:copy.questionWeight(q.weight),
+range:hasOptions?copy.questionOptions(scoreChoices):copy.questionRange(q.minValue,q.maxValue,q.stepValue,q.startValue),
+hasOptions,scoreChoices,value:answers&&answers[index]!=null?String(answers[index]):''
+};
+});
 }
 
 function importersOf(item){
@@ -59,8 +80,30 @@ if(item.importers)return item.importers;
 return item.importerId?[{kind:item.importerKind,id:item.importerId,label:item.importerLabel}]:[];
 }
 
-function importerLabel(row){
-return row.label||[row.name,row.department,row.identity,row.workGroup].filter(Boolean).join(' · ')||copy.importerUnavailable;
+function roleView(row){
+const tags=roleTags(row.roleView||{
+assignmentNatureLabel:row.assignmentNatureLabel,departmentName:row.department,
+workGroupName:row.workGroup||row.work_group,identityCategoryName:row.identity||row.identityCategory
+},row.name);
+if(row.roleView){
+const group=tags.find(tag=>tag.kind==='workGroup');
+if(group)group.text=row.roleView.workGroupName;
+if(row.roleView.roleName)tags.push({kind:'role',text:row.roleView.roleName});
+}
+return{label:tags.length&&row.name?row.name:row.label||row.name||'',tags};
+}
+
+function importerViews(importers,options){
+const directory=new Map();
+if(options&&importers.length){
+for(const row of options.members)directory.set('assignment:'+(row.assignmentId||row.id),row);
+for(const row of options.admins)directory.set('admin:'+row.id,row);
+}
+return importers.map(row=>{
+const key=row.kind+':'+row.id;
+const view=roleView(directory.get(key)||row);
+return{key,label:view.label||row.label||copy.importerUnavailable,tags:view.tags};
+});
 }
 
 function itemReference(item){
@@ -71,7 +114,11 @@ function alert(content,confirmText){
 return appToast.showModal({title:copy.title,content,showCancel:!!confirmText,confirmText});
 }
 
-function top(){
+function top(panel){
+if(panel.data.personal){
+panel.triggerEvent('requesttop');
+return;
+}
 wx.pageScrollTo({scrollTop:0,duration:0});
 }
 
@@ -88,6 +135,7 @@ return table;
 }
 
 Component({
+behaviors:[pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{
 initialActivityId:String,
@@ -96,7 +144,7 @@ combined:Boolean,
 saveCategoryLabel:String
 },
 data:{
-copy,scopes:[copy.allTargets,copy.selectedTargets],objectSearch,noMatchingObjects,busy:false,failed:false,
+copy,scopes:[copy.allTargets,copy.selectedTargets],peopleSearch,objectSearch,noMatchingObjects,busy:false,failed:false,
 activities:[],activity:null,groups:[],...closeState()
 },
 
@@ -121,6 +169,15 @@ attached(){
 this._mounted=true;
 orgSession.consume(this);
 if(this.data.combined&& !this.data.initialActivityId)return;
+if(this.data.personal&&typeof getCurrentPages==='function'){
+const pages=getCurrentPages();
+const host=pages[pages.length-1];
+const directory=host&&host.takeObjectiveDirectory&&host.takeObjectiveDirectory();
+if(directory){
+this.displayDirectory(directory,this.data.initialActivityId);
+return;
+}
+}
 return this.reload(this.data.initialActivityId||'');
 },
 detached(){
@@ -151,7 +208,11 @@ this._pendingMessage='';
 alert(message);
 }
 },
-hide(){this._hidden=true;}
+hide(){
+this._hidden=true;
+if(this.data.manual)this.setData({'manual.entrySession':nextEntrySession(this)});
+if(this._leaving)orgSession.beginRequest(this,'leaveEditor');
+}
 },
 
 methods:{
@@ -189,7 +250,10 @@ if(this.data.busy)return;
 const token=orgSession.beginRequest(this,'objective');
 const current=()=>orgSession.isRequestCurrent(this,token);
 this._readingDirectory=directoryOnly;
-this.setData({busy:true});
+
+const lock={busy:true};
+if(this.data.manual)lock['manual.entrySession']=nextEntrySession(this);
+this.setData(lock);
 try{
 await action(current);
 }catch(error){
@@ -210,21 +274,15 @@ if(response.status!=='success'|| !Array.isArray(response.activities)|| !Array.is
 throw{data:response};
 }
 const personal=this.data.personal;
-const items=response.items.filter(item=>item.canImport||(!personal&&item.canManage));
+let items,activities;
+if(personal){
+({items,activities}=readPersonalDirectory(response));
+}else{
+items=response.items.filter(item=>item.canImport||item.canManage);
 const assigned=new Set(items.map(item=>item.activityId));
-const activities=personal
-?response.activities.filter(row=>assigned.has(row.id)).map(row=>({...row,canManage:false}))
-:response.activities.filter(row=>row.canManage||assigned.has(row.id));
-const activity=activities.find(item=>item.id===activityId)||(!combined&&activities[0])||null;
-this._items=items.map(item=>Object.assign({},item,{
-canManage:!personal&&item.canManage,
-progress:copy.progress(item.importedCount,item.targetCount)
-}));
-this._options=null;
-this._rows=null;
-const{groups}=this.itemsFor(activity);
-this.setData({activities,activity,groups:combined?[]:groups,failed:false,...closeState()});
-this.publishCategories(activityId,groups,true);
+activities=response.activities.filter(row=>row.canManage||assigned.has(row.id));
+}
+this.displayDirectory({items,activities},activityId);
 if(afterImport){
 const stored=this._items.find(item=>item.id===afterImport.itemId);
 if(!stored||stored.revision!==afterImport.revision)throw new Error();
@@ -238,23 +296,41 @@ if(!storedRow||storedRow.score!==row.score||
 }
 this.renderScores(stored,targets,afterImport.search);
 }
-if(!combined||afterImport)top();
+if(!combined||afterImport)top(this);
+},
+
+displayDirectory({items,activities},activityId){
+const{personal,combined}=this.data;
+const activity=activities.find(item=>item.id===activityId)||(!combined&&activities[0])||null;
+this._items=items.map(item=>Object.assign({},item,{
+canManage:!personal&&item.canManage,
+progress:copy.progress(item.importedCount,item.targetCount)
+}));
+this._options=null;
+this._rows=null;
+const{groups}=this.itemsFor(activity);
+this.setData({activities,activity,groups:combined?[]:groups,failed:false,...closeState()});
+this.publishCategories(activityId,groups,true);
+if(personal)this.triggerEvent('directorychange',{available:activities.length>0});
 },
 
 itemsFor(activity){
 const directory=new Map();
+const personal=this.data.personal&& !this.data.combined;
 for(const item of this._items){
 if(!activity||item.activityId!==activity.id||(this.data.combined&&item.ruleId))continue;
 const key=item.categoryId?'category:'+item.categoryId:'legacy:'+item.id;
 if(!directory.has(key))directory.set(key,{
 key,id:item.id,name:item.categoryName||item.name,
 canAdd:!!item.categoryId&&item.canManage&& !item.locked,
-labels:item.canManage?importersOf(item).map(importerLabel):[],rules:[]
+labels:item.canManage?importerViews(importersOf(item)):[],rules:[]
 });
 const group=directory.get(key);
 const rule={id:item.id,name:item.name,canManage:item.canManage,canImport:item.canImport,
-canDelete:item.canDelete,locked:item.locked,weight:item.weight,scope:item.scope,progress:item.progress,
-templateName:item.templateName||'',questionCount:copy.questionCount((item.questions||[]).length||1)};
+canDelete:item.canDelete,locked:item.locked,weight:item.weight,scope:item.scope,
+progress:!personal||item.targetCount>0||item.importedCount>0?item.progress:'',
+templateName:personal&&item.ruleId&&item.templateName===item.name?'':item.templateName||'',
+questionCount:copy.questionCount((item.questions||[]).length||1)};
 if(this.data.combined){
 rule.tags=[
 {className:'tag-scope',label:rule.scope==='all'?copy.allTargets:copy.selectedTargets},
@@ -297,27 +373,35 @@ if(!current())return[];
 if(response.status!=='success'|| !Array.isArray(response.targets))throw{data:response};
 if(item&&item.revision!==response.revision)throw{data:{reason:'changed'}};
 const scope=importing&&item.scope==='selected'?new Set(item.targetIds):null;
-const targets=response.targets.filter(row=> !scope||scope.has(row.id));
+const directory=importing&&this.data.activity.targetKind==='assignment'
+?objectiveRoleRows(response.targets,groupWithDepartment):response.targets;
+const targets=directory.filter(row=> !scope||scope.has(row.id))
+.map(row=>row.label|| !row.name?row:{...row,label:row.name});
 this._options={templates:importing?[]:response.templates||[],members:importing?[]:response.members||[],admins:importing?[]:response.admins||[],targets,
 excludedScoreCount:Number(response.excludedScoreCount||0)};
 return targets;
 },
 
-async leaveEditor(){
-if(this.data.busy||this._leaving||this.data.picker||this._hidden)return false;
-const{draft,manual,preview,selectedItem}=this.data;
-if(!selectedItem&& !draft)return true;
-if(draft||manual||preview){
+async confirmDeparture(){
+if((this.data.busy&& !this._readingDirectory)||this._leaving||this.data.picker||this._hidden)return false;
+const{draft,manual,preview}=this.data;
+if(draft||(manual&&manual.dirty)||preview){
 const token=orgSession.beginRequest(this,'leaveEditor');
 this._leaving=true;
 try{
 const decision=await alert(preview?copy.discardPreviewConfirm:copy.discardConfirm,copy.confirmDiscard);
 if(!decision.confirm|| !orgSession.isRequestCurrent(this,token)||this._hidden||this.data.busy)return false;
+if(draft!==this.data.draft||manual!==this.data.manual||preview!==this.data.preview)return false;
 }finally{
 this._leaving=false;
 }
 }
-this.cancel();
+return true;
+},
+
+async leaveEditor(){
+if(this.data.busy|| !await this.confirmDeparture())return false;
+if(this.data.selectedItem||this.data.draft)this.cancel();
 return true;
 },
 
@@ -327,7 +411,7 @@ this._displayRows=null;
 this._options=null;
 this._rows=null;
 this.setData(closeState());
-top();
+top(this);
 },
 
 openEditor(event){
@@ -355,10 +439,10 @@ scope:item.scope,targetIds:item.targetIds.filter(key=>available.has(key))}
 const templates=this._options.templates.filter(row=>row.questions&&row.questions.length)
 .map(row=>({id:row.id,name:row.name,count:copy.questionCount(row.questions.length)}));
 const templateIndex=Math.max(0,templates.findIndex(row=>item&&item.templateId===row.id));
-this.setData({draft,editing:true,templates,templateIndex,legacy:!!item&& !item.templateId,importerLabels:importers.map(importerLabel),
+this.setData({draft,editing:true,templates,templateIndex,legacy:!!item&& !item.templateId,importerLabels:importerViews(importers,this._options),
 questionViews:questionViews(item&&item.questions),templateName:item&&item.templateName||'',
 targetCount:copy.targetCount(draft.targetIds.length)});
-top();
+top(this);
 });
 },
 
@@ -418,9 +502,10 @@ const kind=this.data.picker;
 const selected=new Set(ids);
 const retained=this.data.draft.importers.filter(row=>row.kind!==kind);
 const next=this.data.pickerOptions.filter(row=>selected.has(row.assignmentId||row.id));
+const selectedRows=next.map(row=>({...row,kind,id:row.assignmentId||row.id}));
 patch.importerLabels=this.data.importerLabels.filter((_,index)=>this.data.draft.importers[index].kind!==kind)
-.concat(next.map(importerLabel));
-patch['draft.importers']=retained.concat(next.map(row=>({kind,id:row.assignmentId||row.id})));
+.concat(importerViews(selectedRows));
+patch['draft.importers']=retained.concat(selectedRows.map(row=>({kind,id:row.id})));
 }else{
 patch['draft.targetIds']=ids;
 patch.targetCount=copy.targetCount(ids.length);
@@ -486,7 +571,7 @@ if(answer.confirm&&current())await this.write(current,'delete','deleteObjectiveS
 },
 
 async write(current,action,name,data){
-const[failure,unknown,done,refreshFailed]=failures[action];
+const[failure,unknown,refreshFailed]=failures[action];
 const entry=action==='entry'&&this.data.selectedItem;
 let result;
 try{
@@ -513,7 +598,6 @@ await this.directory(current,data.activityId,action==='import'||action==='entry'
 if(!current())return;
 const item=this._items.find(row=>row.id===(result.itemId||data.itemId));
 if(action==='delete'?item:(!item||item.revision!==result.revision))throw new Error();
-this.notify(done);
 }catch(_){
 if(!current())return;
 this.publishCategories(data.activityId,[],false);
@@ -530,7 +614,7 @@ const targets=await this.optionsFor(item,current,true);
 if(!current())return;
 if(!targets.length)return this.notify(copy.noTargets);
 this.renderScores(item,targets);
-top();
+top(this);
 });
 },
 
@@ -542,9 +626,8 @@ this.setData({selectedItem:{...item,questions:item.questions||[]},preview:null,m
 
 filteredScores(targets,search){
 const keyword=search.trim().toLowerCase();
-this._displayRows=targets.filter(row=> !keyword||
-[row.label,row.name,row.description].some(value=>value&&value.toLowerCase().includes(keyword)))
-.map(row=>({id:row.id,label:row.label||row.name,score:row.score}));
+this._displayRows=(keyword?targets.filter(objectiveRoleFilter(targets,keyword)):targets)
+.map(row=>({id:row.id,...roleView(row),score:row.score}));
 return{search,scoreRows:this._displayRows.slice(0,60)};
 },
 
@@ -562,36 +645,62 @@ this.setData(patch);
 },
 
 openEntry(event){
+if(this.data.manual||this.data.busy||this._hidden||this._leaving||this._mounted===false)return;
 const item=this.data.selectedItem;
 if(!item|| !item.canImport||item.locked)return this.notify(item&&item.locked?copy.locked:copy.forbidden);
 const target=this._options.targets.find(row=>row.id===event.currentTarget.dataset.id);
 if(!target||this.data.preview)return this.notify(copy.changed);
 const questions=questionViews(item.questions,target.answers);
-this.setData({manual:{id:target.id,label:target.label,title:copy.manualTitle(target.label),
-questions,score:target.score==null?'':String(target.score)}});
-top();
+const score=target.score==null?'':String(target.score);
+this._entryBaseline=questions.length?questions.map(question=>question.value):[score];
+const subject=roleView(target);
+this.setData({manual:{id:target.id,label:target.label||subject.label,title:copy.manualTitle(subject.label),tags:subject.tags,
+entrySession:nextEntrySession(this),questions,score,dirty:false}});
+top(this);
 },
 
-closeEntry(){
-if(!this.data.busy)this.setData({manual:null});
+closeEntry(event){
+if(isCurrentEntry(this,event))this.setData({manual:null});
 },
 
 answer(event){
-if(this.data.busy)return;
+if(!isCurrentEntry(this,event))return;
+const manual=this.data.manual;
 const{index,value}=event.currentTarget.dataset;
-const field=index==null?'manual.score':'manual.questions['+index+'].value';
-this.setData({[field]:value==null?event.detail.value:String(value)});
+const position=index==null?0:Number(index);
+if(manual.questions.length?(index==null|| !manual.questions[position]):index!=null)return;
+const field=index==null?'manual.score':'manual.questions['+position+'].value';
+const next=value==null?event.detail.value:String(value);
+const dirty=this._entryBaseline.some((original,i)=>{
+const current=i===position?next:manual.questions[i].value;
+if(original===current)return false;
+if(original===''|| !String(current).trim())return true;
+return Number(original)!==Number(current);
+});
+const patch={[field]:next,'manual.dirty':dirty};
+if(manual.invalidIndex===position)patch['manual.invalidIndex']= -1;
+this.setData(patch);
 },
 
-saveEntry(){
+saveEntry(event){
+if(!isCurrentEntry(this,event))return;
 const{manual,selectedItem}=this.data;
-if(!manual|| !selectedItem|| !selectedItem.canImport)return this.notify(copy.forbidden);
+if(!selectedItem|| !selectedItem.canImport)return this.notify(copy.forbidden);
 if(selectedItem.locked)return this.notify(copy.locked);
 const row={targetId:manual.id,rowNumber:2};
 if(manual.questions.length){
 const parsed=parseAnswers(manual.questions.map(question=>question.value),selectedItem.questions);
 const index=parsed.invalidIndex;
-if(index>=0)return this.notify(copy.invalidAnswer(index+1,selectedItem.questions[index].question));
+if(index>=0){
+const session=nextEntrySession(this);
+this.setData({'manual.invalidIndex':index,'manual.entrySession':session});
+return alert(copy.invalidAnswer(index+1,selectedItem.questions[index].question)).then(result=>{
+if(result&&result.confirm&& !this._hidden&& !this._leaving&&this._mounted!==false&&
+this.data.manual&&this.data.manual.entrySession===session&&this.data.manual.invalidIndex===index){
+this.triggerEvent('entryerror',{index,session});
+}
+});
+}
 row.answers=parsed.answers;
 row.score=parsed.score;
 }else{
@@ -600,13 +709,16 @@ if(row.score===null)return this.notify(copy.invalidScore);
 }
 const payload={...itemReference(selectedItem),rows:[row],confirm:false};
 return this.run(copy.entryFailed,async current=>{
+const session=this.data.manual.entrySession;
+const isCurrent=()=>current()&& !this._hidden&&this.data.manual&&
+this.data.manual.entrySession===session;
 const result=await callFunction({name:'importObjectiveScores',data:payload});
-if(!current())return;
+if(!isCurrent())return;
 if(result.status!=='success')return this.notify(reasonText(result,copy.entryFailed,selectedItem));
 if(result.revision!==selectedItem.revision||result.count!==1)return this.notify(copy.changed);
 const overwrite=result.overwrittenCount>0;
 const answer=await alert(copy.manualConfirm(manual.label,overwrite),overwrite?copy.confirmReplace:copy.confirmSave);
-if(answer.confirm&&current())await this.write(current,'entry','importObjectiveScores',{...payload,confirm:true});
+if(answer.confirm&&isCurrent())await this.write(current,'entry','importObjectiveScores',{...payload,confirm:true});
 });
 },
 
@@ -634,7 +746,7 @@ success:response=>resolve(response.data),fail:reject});
 if(!current())return;
 let sheet;
 if(csv){
-sheet=parseCsvContent(data);
+sheet=parseCsvContent(data,{preserveExtraColumns:true});
 }else{
 const parsed=await callFunction({name:'parseObjectiveScoreFile',data:{
 ...itemReference(item),fileName:file.name,fileBase64:data
@@ -657,18 +769,18 @@ if(response.revision!==item.revision||response.count!==rows.length)return this.n
 this._rows=rows;
 this._displayRows=rows.map(row=>{
 const target=targets.get(row.targetId);
-return{id:target.id,label:target.label,score:target.score,incoming:row.score};
+return{id:target.id,...roleView(target),score:target.score,incoming:row.score};
 });
 const preview={text:copy.importConfirm(item.name,response.count,response.overwrittenCount),
 button:response.overwrittenCount?copy.confirmReplace:copy.confirmImport};
 this.setData({preview,scoreRows:this._displayRows.slice(0,60)});
-top();
+top(this);
 });
 },
 
 discardPreview(){
 if(!this.data.busy)this.renderScores(this.data.selectedItem,this._options.targets,this.data.search);
-top();
+top(this);
 },
 
 confirmImport(){

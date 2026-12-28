@@ -44,10 +44,6 @@
   justify-content: center;
   width: 64rpx;
   height: 64rpx;
-  border: 1rpx solid var(--ui-line-blue);
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(239, 246, 255, 0.84) 100%);
-  box-shadow: 0 8rpx 18rpx rgba(37, 99, 235, 0.1), inset 0 1rpx 0 rgba(255, 255, 255, 0.9);
   box-sizing: border-box;
 }
 
@@ -56,11 +52,9 @@
   top: 50%;
   transform: translateY(-50%);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   color: var(--ui-text-nav-title);
-  /* 全站统一字号：12px（--ui-type-meta）是能让最长标题在 360px 以上手机完整显示的最大值。 */
   font-size: var(--ui-type-meta);
   font-weight: 500;
   line-height: 1;
@@ -68,12 +62,26 @@
   pointer-events: none;
 }
 
+.ui-navbar-heading-balance {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.ui-navbar-heading-content {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .ui-navbar-heading-text {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* 不给系统字体放大留空间：调大系统字号时标题才会一直完整显示。 */
+  line-height: 1.12;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }

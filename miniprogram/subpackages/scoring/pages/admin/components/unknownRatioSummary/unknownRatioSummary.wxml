@@ -33,7 +33,7 @@
           <text>{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}}</text>
           <text>{{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}}</text>
         </view>
-        <view class="template-limit">{{item.limitText}}</view>
+        <view class="ui-static-badge ui-static-badge--wrap">{{item.limitText}}</view>
       </view>
       <view class="activity-scorer-note" wx:if="{{item.scorerCount}}">{{scoringExtension.unknownRatio.results.scorerViolationLabel}} {{item.violatingScorerCount}} / {{item.scorerCount}}</view>
     </view>
@@ -53,7 +53,7 @@
           <text>{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}}</text>
           <text>{{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}}</text>
         </view>
-        <view class="template-limit" wx:if="{{item.limitText}}">{{item.limitText}}</view>
+        <view class="ui-static-badge ui-static-badge--wrap" wx:if="{{item.limitText}}">{{item.limitText}}</view>
       </view>
     </view>
   </view>

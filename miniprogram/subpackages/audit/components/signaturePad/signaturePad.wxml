@@ -1,9 +1,9 @@
 <view class="sigpad-wrap">
   <view class="sigpad-tools">
   <view class="sigpad-toolbar sigpad-modes">
-    <button class="{{mode === 'browse' ? 'primary-btn' : 'secondary-btn'}}" data-mode="browse" bindtap="setMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.browse}}</button>
-    <button class="{{mode === 'move' ? 'primary-btn' : 'secondary-btn'}}" data-mode="move" bindtap="setMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.move}}</button>
-    <button class="{{mode === 'pen' ? 'primary-btn' : 'secondary-btn'}}" data-mode="pen" bindtap="setMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.pen}}</button>
+    <button class="ui-choice-mode {{mode === 'browse' ? 'primary-btn' : 'secondary-btn'}}" data-mode="browse" bindtap="setMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.browse}}</button>
+    <button class="ui-choice-mode {{mode === 'move' ? 'primary-btn' : 'secondary-btn'}}" data-mode="move" bindtap="setMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.move}}</button>
+    <button class="ui-choice-mode {{mode === 'pen' ? 'primary-btn' : 'secondary-btn'}}" data-mode="pen" bindtap="setMode" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.pen}}</button>
   </view>
   <view class="sigpad-toolbar sigpad-actions">
     <button class="secondary-btn" disabled="{{!undoable}}" bindtap="onUndo" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.undo}}</button>
@@ -12,7 +12,7 @@
     <button class="secondary-btn" aria-label="{{copy.zoomOut}}" bindtap="zoomOut" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">−</button>
     <button class="secondary-btn" aria-label="{{copy.zoomIn}}" bindtap="zoomIn" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">+</button>
     <button class="secondary-btn sigpad-action-label" bindtap="fit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.fit}}</button>
-    <button class="{{toolsExpanded ? 'primary-btn' : 'secondary-btn'}} sigpad-action-label" disabled="{{mode === 'browse'}}" aria-expanded="{{toolsExpanded}}" bindtap="toggleTools" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.tools}}</button>
+    <button class="ui-choice-mode {{toolsExpanded ? 'primary-btn' : 'secondary-btn'}} sigpad-action-label" disabled="{{mode === 'browse'}}" aria-expanded="{{toolsExpanded}}" bindtap="toggleTools" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.tools}}</button>
   </view>
   </view>
   <view class="sigpad-body">
@@ -28,23 +28,23 @@
   <scroll-view id="kb-ink" scroll-top="{{dialogFieldScroll.ink}}" class="sigpad-settings-scroll" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}">
   <view class="sigpad-settings-content">
   <view wx:if="{{mode === 'pen' || mode === 'move'}}" class="sigpad-toolbar sigpad-palette">
-    <button class="secondary-btn sigpad-color {{color === '#000000' && !erasing ? 'sigpad-selected' : ''}}" aria-label="{{copy.black}}" data-color="#000000" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-black"></view></button>
-    <button class="secondary-btn sigpad-color {{color === '#0000ff' && !erasing ? 'sigpad-selected' : ''}}" aria-label="{{copy.blue}}" data-color="#0000ff" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-blue"></view></button>
-    <button class="secondary-btn sigpad-color {{color === '#ff0000' && !erasing ? 'sigpad-selected' : ''}}" aria-label="{{copy.red}}" data-color="#ff0000" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-red"></view></button>
-    <button class="{{custom ? 'primary-btn' : 'secondary-btn'}} sigpad-custom-btn" aria-expanded="{{custom}}" bindtap="toggleCustom" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.custom}}</button>
+    <button class="secondary-btn sigpad-color ui-choice {{color === '#000000' && !erasing ? 'is-selected' : ''}}" aria-pressed="{{color === '#000000' && !erasing}}" aria-label="{{copy.black}}" data-color="#000000" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-black"></view></button>
+    <button class="secondary-btn sigpad-color ui-choice {{color === '#0000ff' && !erasing ? 'is-selected' : ''}}" aria-pressed="{{color === '#0000ff' && !erasing}}" aria-label="{{copy.blue}}" data-color="#0000ff" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-blue"></view></button>
+    <button class="secondary-btn sigpad-color ui-choice {{color === '#ff0000' && !erasing ? 'is-selected' : ''}}" aria-pressed="{{color === '#ff0000' && !erasing}}" aria-label="{{copy.red}}" data-color="#ff0000" bindtap="setColor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-swatch sigpad-red"></view></button>
+    <button class="ui-choice-mode {{custom ? 'primary-btn' : 'secondary-btn'}} sigpad-custom-btn" aria-expanded="{{custom}}" bindtap="toggleCustom" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.custom}}</button>
   </view>
   <view wx:if="{{mode === 'pen'}}" class="sigpad-toolbar sigpad-pen-styles {{erasing ? 'sigpad-pen-styles--single' : ''}}" role="radiogroup" aria-label="{{copy.penStyle}}">
-    <button wx:if="{{!erasing}}" wx:for="{{penStyles}}" wx:key="value" class="{{penStyle === item.value ? 'primary-btn' : 'secondary-btn'}}" data-style="{{item.value}}" bindtap="setPenStyle" aria-pressed="{{penStyle === item.value}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
-    <button class="{{erasing ? 'primary-btn' : 'secondary-btn'}}" bindtap="toggleEraser" aria-pressed="{{erasing}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.erase}}</button>
+    <button wx:if="{{!erasing}}" wx:for="{{penStyles}}" wx:key="value" class="secondary-btn ui-choice {{penStyle === item.value ? 'is-selected' : ''}}" data-style="{{item.value}}" bindtap="setPenStyle" aria-pressed="{{penStyle === item.value}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</button>
+    <button class="secondary-btn ui-choice {{erasing ? 'is-selected' : ''}}" bindtap="toggleEraser" aria-pressed="{{erasing}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.erase}}</button>
   </view>
   <view wx:if="{{mode === 'pen'}}">
     <view class="sigpad-width-heading">{{erasing ? copy.eraserWidth : copy.width}}</view>
     <view class="sigpad-width-controls">
-      <view wx:for="{{widthOptions}}" wx:key="value" class="sigpad-width-option {{penWidth === item.value ? 'sigpad-width-option--active' : ''}}" data-width="{{item.value}}" bindtap="setWidth" aria-role="button" aria-pressed="{{penWidth === item.value}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-width-stroke" style="height: {{item.height}}px"></view><text class="sigpad-width-label">{{item.label}}</text></view>
+      <view wx:for="{{widthOptions}}" wx:key="value" class="sigpad-width-option ui-choice {{penWidth === item.value ? 'is-selected' : ''}}" data-width="{{item.value}}" bindtap="setWidth" aria-role="button" aria-pressed="{{penWidth === item.value}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><view class="sigpad-width-stroke" style="height: {{item.height}}px"></view><text class="sigpad-width-label">{{item.label}}</text></view>
     </view>
   </view>
   <view wx:if="{{custom && (mode === 'pen' || mode === 'move')}}" class="sigpad-colors">
-    <view class="field-label">{{copy.hex}}</view><input id="ink-color" data-kb="ink" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{colorInput}}" maxlength="7" bindchange="setHex" bindkeyboardheightchange="updateColorKeyboard" adjust-position="{{false}}" cursor-spacing="16" />
+    <view class="field-label">{{copy.hex}}</view><input id="ink-color" data-kb="ink" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{colorInput}}" maxlength="7" bindchange="setHex" bindkeyboardheightchange="onDialogKeyboardHeightChange" adjust-position="{{false}}" cursor-spacing="16" />
     <view class="field-label">{{copy.redChannel}}</view><slider class="sigpad-channel" value="{{red}}" min="0" max="255" data-channel="0" bindchanging="setChannel" />
     <view class="field-label">{{copy.greenChannel}}</view><slider class="sigpad-channel" value="{{green}}" min="0" max="255" data-channel="1" bindchanging="setChannel" />
     <view class="field-label">{{copy.blueChannel}}</view><slider class="sigpad-channel" value="{{blue}}" min="0" max="255" data-channel="2" bindchanging="setChannel" />

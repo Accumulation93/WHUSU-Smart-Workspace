@@ -355,6 +355,12 @@ export async function mockApi(page, options) {
         ]
       });
     }
+    if (name === 'previewTemplateSteps') {
+      return reply({ status: 'success', steps: [
+        { stepIndex: 1, name: 'Review', actionType: 'pass', conditionFacts: [{ conditionType: 'person', personNames: ['Morgan'] }] },
+        { stepIndex: 2, name: 'Sign', actionType: 'sign', conditionFacts: [{ conditionType: 'submitter' }] }
+      ] });
+    }
     if (name === 'uploadAuditFile') {
       return reply({
         status: 'success',

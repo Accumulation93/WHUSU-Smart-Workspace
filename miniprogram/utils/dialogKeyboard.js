@@ -25,7 +25,7 @@ const dialogKeyboardBehavior = defineBehavior({
         if (this._dialogKeyboardHandler !== handler) return;
         const value = Number(event && event.height);
         const height = Number.isFinite(value) ? Math.max(0, value) : 0;
-        dialogFocus.schedule(this, height);
+        if (dialogFocus.schedule(this, height) || this._dialogKeyboardIdle) return;
         if (height === Number(this.data.dialogKeyboardHeight || 0)) return;
         this.setData({ dialogKeyboardHeight: height });
       };
@@ -36,6 +36,7 @@ const dialogKeyboardBehavior = defineBehavior({
     unbindDialogKeyboard() {
       dialogFocus.stop(this);
       if (!this._dialogKeyboardBound) return;
+      if (this.data.dialogKeyboardHeight) this.setData({ dialogKeyboardHeight: 0 });
       this._dialogKeyboardBound = false;
       if (typeof wx.offKeyboardHeightChange === 'function' && this._dialogKeyboardHandler) {
         wx.offKeyboardHeightChange(this._dialogKeyboardHandler);
@@ -50,7 +51,10 @@ const dialogKeyboardBehavior = defineBehavior({
       const patch = {};
       keys.forEach((key) => {
         const name = String(key || '').trim();
-        if (name) patch[name] = false;
+        if (!name) return;
+        // 已关闭的锁无需在卸载时再次通知视图。保留嵌套字段的点路径。
+        const current = name.split('.').reduce((value, field) => value == null ? undefined : value[field], this.data);
+        if (current !== false) patch[name] = false;
       });
       // 键盘高度也必须一起清零：页面隐藏或切页签时若不复位，
       // 残留的 --kb-height 会把所有弹窗按 translate(-50%, -50% - kb/2) 永久上顶

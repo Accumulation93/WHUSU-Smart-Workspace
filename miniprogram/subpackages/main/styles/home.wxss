@@ -8,17 +8,6 @@ page {
     radial-gradient(circle at 18% 88%, rgba(125, 211, 252, 0.10) 0%, transparent 22%),
     linear-gradient(135deg, #f8fbff 0%, #f1f6fc 48%, #edf3fa 100%);
   color: #1e293b;
-  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-
-button,
-input,
-textarea,
-picker,
-view,
-text,
-scroll-view {
-  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
 }
 
 .page {
@@ -29,6 +18,7 @@ scroll-view {
 }
 
 .page::before {
+  z-index: -1;
   content: "";
   position: fixed;
   top: -120rpx;
@@ -41,6 +31,7 @@ scroll-view {
 }
 
 .page::after {
+  z-index: -1;
   content: "";
   position: fixed;
   left: -120rpx;
@@ -515,17 +506,10 @@ scroll-view {
   line-height: 1.7;
 }
 
-/* 管理员写的字段填写说明：与下方自动规则提醒分行，最多 3 行、超出省略。 */
+/* 填写说明与自动规则提醒分行，展开由 field-note 负责。 */
 .profile-field-hint {
   margin-top: 10rpx;
-  color: #2563eb;
-  font-size: var(--ui-type-meta);
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .activity-status-banner {
@@ -618,9 +602,6 @@ scroll-view {
 }
 
 /* ── Shared utility classes for cross-page use ── */
-.danger-link {
-  color: #dc2626;
-}
 
 .list-actions {
   display: flex;
@@ -664,28 +645,7 @@ scroll-view {
   padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
   line-height: var(--ui-line-control);
   margin: 0;
-  border: none;
-  border-radius: var(--ui-control-radius, 28rpx);
   font-size: var(--ui-type-value);
-  font-weight: 700;
-  letter-spacing: 0.5rpx;
-  box-shadow:
-    0 16rpx 30rpx rgba(15, 23, 42, 0.06),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-}
-
-.actions button::after {
-  border: none;
-}
-
-.actions button::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: -120%;
-  width: 72%;
-  height: 100%;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.24) 50%, rgba(255, 255, 255, 0) 100%);
 }
 
 .primary-btn,
@@ -695,49 +655,12 @@ scroll-view {
   min-width: 220rpx;
   min-height: var(--ui-control-height);
   height: auto;
-  border-radius: var(--ui-control-radius, 28rpx);
   line-height: var(--ui-line-control);
   font-size: var(--ui-type-control);
-  font-weight: 700;
   padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
-  letter-spacing: 0.3rpx;
-  transition: box-shadow 0.24s ease, opacity 0.18s ease, filter 0.24s ease, transform 0.18s ease;
 }
 
-.primary-btn {
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 45%, #60a5fa 100%);
-  color: #ffffff;
-  box-shadow:
-    0 20rpx 34rpx rgba(37, 99, 235, 0.20),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-}
-
-.secondary-btn {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.88) 100%);
-  color: var(--ui-secondary-text, #1e293b);
-  border: 1rpx solid rgba(219, 229, 241, 0.96);
-  box-shadow:
-    0 10rpx 22rpx rgba(15, 23, 42, 0.05),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.84);
-}
-
-.danger-btn {
-  background: linear-gradient(135deg, #ef4444 0%, #f87171 100%);
-  color: #ffffff;
-  box-shadow:
-    0 16rpx 30rpx rgba(239, 68, 68, 0.16),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.18);
-}
-
-.primary-btn:active,
-.secondary-btn:active,
-.danger-btn:active {
-  transform: translateY(2rpx) scale(0.985);
-  opacity: 0.94;
-  filter: saturate(1.03);
-}
-
-/* 人事信息提交按钮只保留业务视觉；几何沿用共享按钮令牌。 */
+/* 人事信息提交按钮仅在此设置表单布局。 */
 .profile-submit-btn {
   width: 100%;
   margin: var(--ui-action-gap) 0 0;
@@ -746,15 +669,6 @@ scroll-view {
   padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
   line-height: var(--ui-line-control);
   font-size: var(--ui-type-value);
-  border-radius: var(--ui-control-radius, 28rpx);
-  letter-spacing: 0.5rpx;
-  box-shadow:
-    0 16rpx 30rpx rgba(37, 99, 235, 0.12),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.28);
-}
-
-.profile-submit-btn-audit {
-  background: linear-gradient(135deg, #0284c7 0%, #2563eb 52%, #60a5fa 100%);
 }
 
 .dialog-layer {
@@ -820,7 +734,6 @@ scroll-view {
   padding: 16rpx 24rpx !important;
   line-height: 1.35 !important;
   margin-bottom: 0 !important;
-  border-radius: var(--ui-control-radius, 28rpx) !important;
   font-size: var(--ui-type-body) !important;
 }
 
@@ -913,20 +826,15 @@ scroll-view {
 .empty-desc {
   color: #64748b; font-size: var(--ui-type-control); line-height: 1.7; max-width: 480rpx;
 }
+.empty-card > .empty-desc {
+  margin-left: auto;
+  margin-right: auto;
+}
 
 /* 结果面板卡片 */
 .results-panel-card {
   padding-bottom: 24rpx;
   animation: glassFadeUp 0.42s ease both;
-}
-
-/* 结果总数 Chip */
-.results-count-chip {
-  flex-shrink: 0; padding: 10rpx 22rpx; border-radius: var(--ui-compact-radius, 18rpx);
-  background: linear-gradient(135deg, rgba(239,246,255,0.98) 0%, rgba(219,234,254,0.90) 100%);
-  border: 1rpx solid rgba(147,197,253,0.7);
-  color: #2563eb; font-size: var(--ui-type-meta); font-weight: 700;
-  letter-spacing: 0.2rpx;
 }
 
 /* 统计摘要条 */
@@ -996,8 +904,7 @@ scroll-view {
 .search-clear {
   flex: 0 0 auto;
   width: 36rpx; height: 36rpx; line-height: 36rpx; text-align: center;
-  font-size: var(--ui-type-meta); color: #94a3b8; border-radius: 50%;
-  background: rgba(148,163,184,0.12);
+  font-size: var(--ui-type-meta);
 }
 
 /* 结果滚动容器 */
@@ -1117,12 +1024,6 @@ scroll-view {
   margin-left: auto;
   padding: 6rpx 16rpx;
   font-size: var(--ui-type-meta);
-  font-weight: 500;
-  color: #2563eb;
-  background: transparent;
-  border: 1rpx solid rgba(37, 99, 235, 0.30);
-  border-radius: var(--ui-compact-radius, 18rpx);
-  letter-spacing: 0.2rpx;
   line-height: 1.4;
 }
 
@@ -1150,13 +1051,6 @@ scroll-view {
   border-radius: 999rpx; background: linear-gradient(180deg, #f59e0b 0%, #fbbf24 100%);
   box-shadow: 0 0 14rpx rgba(245,158,11,0.28);
 }
-.merit-group-count {
-  flex-shrink: 0; padding: 8rpx 20rpx; border-radius: var(--ui-compact-radius, 18rpx);
-  background: linear-gradient(135deg, rgba(255,251,235,0.98) 0%, rgba(254,243,199,0.90) 100%);
-  border: 1rpx solid rgba(252,211,77,0.55);
-  color: #b45309; font-size: var(--ui-type-caption); font-weight: 700;
-}
-
 /* 评优卡片网格 */
 .merit-card-row {
   display: flex; flex-wrap: wrap; gap: 16rpx; margin-bottom: 32rpx;
@@ -1239,7 +1133,6 @@ scroll-view {
   flex-shrink: 0; min-width: 160rpx;
   padding: 14rpx 24rpx !important;
   font-size: var(--ui-type-control) !important;
-  border-radius: var(--ui-compact-radius, 18rpx) !important;
 }
 
 /* ===== Popup styles (exact match with admin.wxss) ===== */
@@ -1257,7 +1150,7 @@ scroll-view {
 
 .popup-header { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-bottom: 18rpx; }
 .popup-title { color: #0f172a; font-size: var(--ui-type-section); font-weight: 700; }
-.popup-close { color: #2563eb; font-size: var(--ui-type-control); font-weight: 700; }
+.popup-close { font-size: var(--ui-type-control); }
 .popup-scroll { max-height: 58vh; }
 .desig-inner-scroll { margin-bottom: 8rpx; border-radius: 20rpx; background: rgba(248,250,252,0.6); border: 1rpx solid rgba(226,232,240,0.7); padding: 8rpx; box-sizing: border-box; }
 .desig-current-item { background: rgba(255,255,255,0.85); }
@@ -1319,7 +1212,6 @@ scroll-view {
 .card-actions > .pill-link,
 .card-actions > .pill-close {
   min-width: var(--ui-card-action-min-width);
-  border-radius: var(--ui-control-radius) !important;
   box-sizing: border-box;
 }
 
@@ -1332,9 +1224,7 @@ scroll-view {
 }
 .list-title { position: relative; padding-left: 18rpx; margin-bottom: 10rpx; color: #0f172a; font-size: var(--ui-type-emphasis); font-weight: 700; }
 .list-title::before { content: ""; position: absolute; left: 0; top: 50%; width: 8rpx; height: 24rpx; border-radius: 999rpx; transform: translateY(-50%); background: linear-gradient(180deg, #2563eb 0%, #60a5fa 100%); box-shadow: 0 0 14rpx rgba(59,130,246,0.24); }
-.link { display: inline-flex; align-items: center; justify-content: center; min-height: 36rpx; padding: 4rpx 14rpx; border-radius: var(--ui-compact-radius, 18rpx); font-size: var(--ui-type-control); font-weight: 600; line-height: 1.25; background: linear-gradient(135deg, rgba(239,246,255,0.92) 0%, rgba(219,234,254,0.72) 100%); color: #2563eb; border: 1rpx solid rgba(147,197,253,0.58); box-shadow: inset 0 1rpx 0 rgba(255,255,255,0.72); }
-.link:active { transform: scale(0.94); opacity: 0.85; }
-.danger { background: linear-gradient(135deg, rgba(254,242,242,0.94) 0%, rgba(254,226,226,0.78) 100%); color: #dc2626; border-color: rgba(252,165,165,0.58); }
+.link { display: inline-flex; align-items: center; justify-content: center; min-height: 36rpx; padding: 4rpx 14rpx; font-size: var(--ui-type-control); line-height: 1.25; }
 .button-row { display: flex; flex-wrap: wrap; gap: 14rpx; }
 .button-row button { flex: 1; min-width: 160rpx; }
 .inner-scroll { max-height: 100%; overflow-y: auto; }
@@ -1376,12 +1266,6 @@ scroll-view {
 }
 .result-group-head-right {
   display: flex; align-items: center; gap: 10rpx; flex-shrink: 0;
-}
-.result-group-count {
-  font-size: var(--ui-type-meta); font-weight: 600; color: #64748b;
-  padding: 6rpx 16rpx; border-radius: var(--ui-compact-radius, 18rpx);
-  background: rgba(241,245,249,0.60);
-  border: 1rpx solid rgba(148,163,184,0.18);
 }
 .result-group-arrow {
   font-size: var(--ui-type-caption); color: #94a3b8;
@@ -1611,11 +1495,8 @@ scroll-view {
   min-height: 76rpx;
   height: auto;
   padding: 14rpx 20rpx;
-  border-radius: var(--ui-control-radius, 28rpx);
   font-size: var(--ui-type-control);
-  font-weight: 700;
   line-height: 1.35;
-  letter-spacing: 0.3rpx;
   white-space: normal;
   word-break: normal;
   overflow-wrap: anywhere;
@@ -1624,17 +1505,8 @@ scroll-view {
 .audit-link-btn {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 36rpx;
-  padding: 6rpx 16rpx; border-radius: var(--ui-compact-radius, 18rpx); font-size: var(--ui-type-label); font-weight: 600;
-  line-height: 1.25; letter-spacing: 0.2rpx;
-  background: linear-gradient(135deg, rgba(219,234,254,0.88) 0%, rgba(191,219,254,0.76) 100%);
-  color: #2563eb; border: 1rpx solid rgba(147,197,253,0.52);
-  box-shadow: 0 6rpx 16rpx rgba(37,99,235,0.06);
-  transition: transform 0.15s ease, opacity 0.15s ease;
-}
-.audit-link-btn:active { transform: scale(0.94); opacity: 0.85; }
-.audit-link-danger {
-  background: linear-gradient(135deg, rgba(254,242,242,0.92) 0%, rgba(254,226,226,0.80) 100%);
-  color: #dc2626; border-color: rgba(252,165,165,0.52);
+  padding: 6rpx 16rpx; font-size: var(--ui-type-label);
+  line-height: 1.25;
 }
 
 /* ── Audit empty state ── */
@@ -1905,17 +1777,8 @@ scroll-view {
 .flow-action-btn {
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 36rpx;
-  padding: 6rpx 16rpx; border-radius: var(--ui-compact-radius, 18rpx); font-size: var(--ui-type-caption); font-weight: 600;
-  line-height: 1.25; letter-spacing: 0.2rpx;
-  background: linear-gradient(135deg, rgba(219,234,254,0.88) 0%, rgba(191,219,254,0.76) 100%);
-  color: #2563eb; border: 1rpx solid rgba(147,197,253,0.52);
-  box-shadow: 0 4rpx 12rpx rgba(37,99,235,0.06);
-  transition: transform 0.15s ease, opacity 0.15s ease;
-}
-.flow-action-btn:active { transform: scale(0.94); opacity: 0.85; }
-.flow-action-danger {
-  background: linear-gradient(135deg, rgba(254,242,242,0.92) 0%, rgba(254,226,226,0.80) 100%);
-  color: #dc2626; border-color: rgba(252,165,165,0.52);
+  padding: 6rpx 16rpx; font-size: var(--ui-type-caption);
+  line-height: 1.25;
 }
 
 /* ── Remaining steps separator ── */
@@ -2016,35 +1879,13 @@ scroll-view {
     opacity 0.18s ease,
     filter 0.20s ease !important;
 }
-
-/* Final small-control motion: no harsh shrink on pill actions. */
-.link:active,
-.audit-link-btn:active,
-.flow-action-btn:active {
-  transform: translate3d(0, 1rpx, 0) scale(0.984) !important;
-  opacity: 0.94 !important;
-  transition:
-    transform 0.16s cubic-bezier(0.2, 0.78, 0.22, 1),
-    opacity 0.16s ease,
-    box-shadow 0.18s ease !important;
-}
-
-/* Popup close is plain text plus x, not a pill button. */
 .popup-close {
   display: inline-flex !important;
   align-items: center !important;
   gap: 8rpx !important;
   padding: 4rpx 0 4rpx 16rpx !important;
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  color: #475569 !important;
   font-size: var(--ui-type-control) !important;
-  font-weight: 700 !important;
 }
-
-.popup-close::before { display: none !important; content: none !important; }
-.popup-close::after { content: "×" !important; color: #2563eb !important; font-size: var(--ui-type-value) !important; font-weight: 800 !important; line-height: 1 !important; }
 
 /* ═══════════════════════════════════════════════════════════
    平板适配 — 页面容器 + 网格布局（px 精确控制）
@@ -2315,12 +2156,8 @@ scroll-view {
   gap: 4rpx;
   flex-shrink: 0;
   padding: 7rpx 10rpx 7rpx 14rpx;
-  border-radius: var(--ui-compact-radius, 18rpx);
-  color: rgba(255, 255, 255, 0.94);
   font-size: var(--ui-type-caption);
-  font-weight: 700;
   white-space: nowrap;
-  background: rgba(255, 255, 255, 0.13);
 }
 
 @media (min-width: 520px) {
@@ -2444,7 +2281,6 @@ scroll-view {
   min-height: var(--ui-compact-height, 52rpx);
   margin: 0;
   padding: 6rpx 14rpx;
-  border-radius: var(--ui-control-radius, 14rpx);
   font-size: var(--ui-type-label);
   line-height: 1.35;
 }
@@ -2592,7 +2428,6 @@ scroll-view {
   .profile-account-action {
     min-height: var(--ui-compact-height, 32px);
     padding: 6px 12px;
-    border-radius: var(--ui-control-radius, 10px);
   }
 
   .profile-session-row {

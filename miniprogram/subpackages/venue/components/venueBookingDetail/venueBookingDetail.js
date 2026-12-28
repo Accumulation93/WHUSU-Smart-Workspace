@@ -15,6 +15,7 @@ Component({
   methods: {
     toggleFlowNode(e) {
       const key = e.currentTarget.dataset.nodeKey;
+      if (!key) return;
       this.setData({ expandedNodeKey: this.data.expandedNodeKey === key ? '' : key });
     }
   }

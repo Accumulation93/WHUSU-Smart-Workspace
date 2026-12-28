@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { mockApi } from './fixtures.js';
+import { expectChipActionGap } from './actionSurface.js';
 import ui from '../../src/locales/zh-CN/shared/objectiveScoring.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import files from '../../src/locales/zh-CN/shared/fileIO.js';
@@ -30,7 +31,7 @@ async function selectFile(page, values, name = 'data.csv', columns = header) {
   await button(page, files.browse).click();
   await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from([columns, ...values].join('\r\n')) });
 }
-async function setup(page, { admin = false, manage = false, object = false, locked = false, multi = false } = {}) {
+async function setup(page, { admin = false, manage = false, object = false, locked = false, multi = false, longForm = false, importers } = {}) {
   await page.addInitScript(() => { window.showSaveFilePicker = undefined; });
   const { calls } = await mockApi(page, admin ? { activeContextId: 'ctx-admin' } : {});
   const activity = { id: 'ac', name: 'Activity', targetKind: object ? 'object' : 'assignment', canManage: manage, locked };
@@ -47,7 +48,13 @@ async function setup(page, { admin = false, manage = false, object = false, lock
       templateName: template.name, questions, importers: [{ kind: item.importerKind, id: item.importerId, label: 'Lee' }] });
     Object.assign(targets[0], { answers: [20, 40] });
     Object.assign(targets[1], { answers: [30, 40], score: 70 });
+    if (longForm) {
+      item.questions = [...questions, ...Array.from({ length: 12 }, () => ({ ...questions[0] }))];
+      item.questions[0] = { ...item.questions[0], scoreLabel: 'First line\nSecond line' };
+      targets[0].answers.push(...Array(12).fill(0));
+    }
   }
+  if (importers) item.importers = importers;
   const state = { imports: [], saved: [], deleted: [], conflict: false, failRead: false, dropped: false, calls, targets, item };
   const on = (name, handler) => page.route('**/api/' + name, async route => {
     const data = handler(route.request().postDataJSON());
@@ -63,8 +70,10 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   await on('listObjectiveScoreItems', () => state.failRead ? null : ({ activities: [activity], items: state.deleted.length ? [] : [item, ...(state.added || [])] }));
   await on('getObjectiveScoreOptions', body => ({ revision: body.itemId ? item.revision : 0, excludedScoreCount: body.itemId ? 1 : 0,
     templates: [template, { ...template, id: 't2', signature: 'v2', name: 'Other', questions: questions.slice(0, 1) }],
-    targets: body.itemId ? targets : targets.map(row => ({ ...row, score: null })), members: [{ id: 'person', assignmentId: 'assignment1', name: 'Lee', department: 'A' },
-    { id: 'person', assignmentId: 'assignment2', name: 'Lee', department: 'B' }], admins: [{ id: 'admin1', name: 'Lee' }] }));
+    targets: body.itemId ? targets : targets.map(row => ({ ...row, score: null })), members: [
+      { id: 'person', assignmentId: 'assignment1', name: 'Lee', department: 'A', workGroup: 'Events', identity: 'Lead', assignmentNatureLabel: 'Staff', label: 'Lee · A · Events' },
+      { id: 'person', assignmentId: 'assignment2', name: 'Lee', department: 'B', workGroup: 'Events', identity: 'Member', assignmentNatureLabel: 'Trainee' }
+    ], admins: [{ id: 'admin1', name: 'Lee' }] }));
   await on('saveObjectiveScoreItem', body => {
     state.saved.push(body);
     if (body.itemId) Object.assign(item, body, { revision: item.revision + 1 });
@@ -87,12 +96,20 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   await page.goto(admin ? '/web/admin?subApp=scoring' : '/web/scoring/tasks');
   if (admin) {
     const rules = page.getByRole('tab', { name: adminCopy.copy_9ad6311419, exact: true });
-    if (manage) await rules.click();
+    if (manage) {
+      await rules.click();
+      await expect(rules).toHaveAttribute('aria-selected', 'true');
+    } else {
+      await expect(page.locator('.objective-item')).toBeVisible();
+      await expect(page.getByRole('tablist')).toHaveCount(0);
+    }
     await expect(page.getByRole('tab', { name: ui.categoryTitle })).toHaveCount(0);
     await expect(categoryMode(page)).toHaveCount(0);
-    await expect(rules).toHaveAttribute('aria-selected', 'true');
     await expect(objectiveTab(page)).toHaveCount(0);
-  } else await expect(objectiveTab(page)).toHaveAttribute('aria-selected', 'true');
+  } else {
+    await expect(page.getByRole('tabpanel', { name: ui.title })).toBeVisible();
+    await expect(page.getByRole('tablist')).toHaveCount(0);
+  }
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('.scoring-activity-select')).toHaveCount(1);
   await expect(page.locator('.targets-card, .publication-panel')).toHaveCount(0);
@@ -100,8 +117,46 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   return state;
 }
 
+const importers = [
+  { kind: 'assignment', id: 'assignment1', name: 'Lee', department: 'A', workGroup: 'Events', identity: 'Lead', assignmentNatureLabel: 'Staff', label: 'Lee · A · Events' },
+  { kind: 'assignment', id: 'assignment2', name: 'Lee', department: 'B', workGroup: 'Events', identity: 'Member', assignmentNatureLabel: 'Trainee', label: 'Lee · B · Events' },
+  { kind: 'admin', id: 'admin1', name: 'Lee', label: 'Legacy admin' }
+];
+
+test('objective importer tags keep assignments separate from admins and never enter the save payload', async ({ page }) => {
+  const state = await setup(page, { admin: true, manage: true, importers });
+  async function checkRows(parent) {
+    const rows = parent.locator('.objective-importer');
+    await expect(rows.locator('strong')).toHaveText(['Lee', 'Lee', 'Lee']);
+    await expect(rows.nth(0).locator('.assignment-tags .chip')).toHaveText(['Staff', 'A', 'Events', 'Lead']);
+    await expect(rows.nth(1).locator('.assignment-tags .chip')).toHaveText(['Trainee', 'B', 'Events', 'Member']);
+    await expect(rows.nth(2).locator('.assignment-tags')).toHaveCount(0);
+    expect(await rows.evaluateAll(nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1))).toBe(true);
+  }
+  await checkRows(page.locator('.objective-category'));
+  await button(page, ui.edit).click();
+  const form = page.locator('.objective-form');
+  await checkRows(form);
+  await button(form, adminCopy.saveScorerCategory).click();
+  await acknowledge(page, ui.saved);
+  expect(state.saved[0].importers).toEqual(importers.map(({ kind, id }) => ({ kind, id })));
+});
+
+test('objective importer labels support old rows and block saving an unavailable assignment', async ({ page }) => {
+  const state = await setup(page, { admin: true, manage: true, importers: [{ kind: 'assignment', id: 'retired', label: 'Former clerk' }] });
+  await expect(page.locator('.objective-category .objective-importer')).toHaveText('Former clerk');
+  await button(page, ui.edit).click();
+  const form = page.locator('.objective-form');
+  await expect(form.locator('.objective-importer .chip-orange')).toHaveText('Former clerk');
+  await button(form, adminCopy.saveScorerCategory).click();
+  await acknowledge(page, ui.invalidImporter);
+  expect(state.saved).toHaveLength(0);
+});
+
 test('objective member template, preview, cancellation, replacement and score readback', async ({ page }) => {
-  const state = await setup(page);
+  const state = await setup(page, { importers });
+  await expect(page.locator('.objective-importer')).toHaveCount(0);
+  await expect(page.locator('.objective-panel')).not.toContainText('Lee');
   await expect(button(page, ui.edit)).toHaveCount(0);
   await button(page, ui.download).click();
   const download = page.waitForEvent('download');
@@ -124,6 +179,7 @@ test('objective member template, preview, cancellation, replacement and score re
   expect(state.imports[2].rows).toEqual([{ targetId: 'a', score: 80, rowNumber: 2 }, { targetId: 'c', score: 0, rowNumber: 4 }]);
   const scores = dialog(page, ui.currentScore).locator('.objective-score');
   for (const [index, score] of [80, 71, 0].entries()) await expect(scores.nth(index)).toContainText(String(score));
+  await expectChipActionGap(button(scores.first(), ui.editScore));
 });
 
 test('objective file validation prevents duplicate, extra, out-of-scope and invalid final rows', async ({ page }) => {
@@ -156,6 +212,7 @@ test('objective assigned admin with no rule access uses the authorized single sh
 test('objective save separates assignment and admin keys, confirms exclusion before deletion', async ({ page }) => {
   const state = await setup(page, { admin: true, manage: true });
   await expect(button(page, ui.remove)).toHaveCount(0);
+  await expect(page.locator('.objective-category')).toContainText('Lee');
   await button(page, ui.edit).click();
   const form = page.locator('.objective-form');
   await form.locator('input').last().fill('0.125');
@@ -164,6 +221,7 @@ test('objective save separates assignment and admin keys, confirms exclusion bef
   const importer = dialog(page, ui.chooseImporter);
   await importer.locator('.personnel-option').last().click();
   await button(importer, picker.confirm).click();
+  await expectChipActionGap(button(form, ui.chooseImporter));
   await form.locator('select').nth(1).selectOption('selected');
   await button(form, ui.chooseTargets).click();
   const targets = dialog(page, ui.chooseTargets);
@@ -249,7 +307,8 @@ test('objective detail preserves missing scores, zero and weighted contribution 
   await mock('listIdentities', { identities: [] });
   await mock('listWorkGroups', { workGroups: [] });
   await mock('getScoreResults', { stats: {}, targetRecordRows: [], overviewRows: [{
-    targetId: 'a', name: 'Alex', hasFinalScore: false, finalScore: null, objectiveItems: [
+    targetId: 'a', name: 'Alex', hasFinalScore: false, finalScore: null,
+    expectedScorerCount: 0, submittedScorerCount: 0, objectiveItems: [
       { itemId: 'i1', name: 'A', score: 80, weight: 0.2, contributionScore: 16 },
       { itemId: 'i2', name: 'B', score: 0, weight: 1, contributionScore: 0 },
       { itemId: 'i3', name: 'C', score: null, weight: 1, contributionScore: null }
@@ -258,18 +317,59 @@ test('objective detail preserves missing scores, zero and weighted contribution 
   await page.goto('/web/admin?subApp=scoring&tab=results');
   await expect(page.locator('.result-rank-card')).toContainText(ui.missingResult);
   await page.locator('.result-rank-card').click();
+  await expect(page.locator('.result-rank-card .scoring-progress')).toHaveCount(0);
   const list = page.locator('.objective-results .list-row');
   await expect(list).toHaveCount(3);
   await expect(list.nth(0)).toContainText(ui.weightedScore + ' 16');
   await expect(list.nth(1)).toContainText(ui.currentScore + ' 0');
   await expect(list.nth(2)).toContainText(ui.missing);
+  const panel = page.locator('section').filter({ has: page.locator('.objective-results') }).last();
+  await expect(panel.getByText(adminCopy.targetScoresTitle('Alex'), { exact: true })).toBeVisible();
+  await expect(panel.locator('.objective-results .panel-head .chip')).toHaveText('3');
+  await expect(panel.getByText(adminCopy.copy_600dad22eb)).toHaveCount(0);
+  await expect(panel.locator('.scorer-results-heading')).toHaveCount(0);
+  await button(panel, adminCopy.copy_8ec888d575).click();
+  await expect(list).toHaveCount(0);
+  await mock('getScoreResults', { targetRecordRows: [
+    { scorerKey: 's', scorerName: 'Reviewer', status: 'pending' }
+  ] });
+  await page.locator('.result-rank-card').click();
+  await expect(panel.locator('.scorer-results-heading strong')).toHaveText(adminCopy.copy_b9b9929aee);
+  await expect(panel.locator('.scorer-results-heading .chip')).toHaveText('1');
+  await expect(panel.locator('.result-record')).toContainText('Reviewer');
+});
+
+test('personal objective list hides empty progress and duplicate linked template titles', async ({ page }) => {
+  await mockApi(page);
+  const activity = { id: 'a1', name: 'Personal objective activity', targetKind: 'assignment' };
+  const item = { id: 'empty', ruleId: 'r1', activityId: activity.id, name: 'Hours', templateName: 'Hours',
+    canImport: true, targetCount: 0, importedCount: 0, targetIds: [], weight: 1, revision: 1 };
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.route('**/api/listObjectiveScoreItems', route => route.fulfill({ json: { status: 'success', activities: [activity], items: [
+    item, { ...item, id: 'history', recordedCount: 1 }, { ...item, id: 'pending', targetCount: 2, name: 'Service', templateName: 'Form' },
+    { ...item, id: 'done', targetCount: 2, importedCount: 2, name: 'Planning' }
+  ] } }));
+  await page.route('**/api/getObjectiveScoreOptions', route => route.fulfill({ json: { status: 'success', revision: 1, targets: [] } }));
+  await page.goto('/web/scoring/tasks');
+  await expect(page.getByRole('tabpanel', { name: ui.title })).toBeVisible();
+  await expect(objectiveTab(page)).toHaveCount(0);
+  const rows = page.locator('.objective-item');
+  await expect(rows).toHaveCount(3);
+  const empty = rows.filter({ hasText: 'Hours' }).filter({ hasNotText: 'Planning' });
+  await expect(empty.getByText('Hours', { exact: true })).toHaveCount(1);
+  await expect(empty).not.toContainText(ui.progress(0, 0));
+  await expect(rows.filter({ hasText: 'Service' })).toContainText('Form');
+  await expect(rows.locator('.chip-blue').filter({ hasText: ui.progress(0, 2) })).toBeVisible();
+  await expect(rows.locator('.chip-green').filter({ hasText: ui.progress(2, 2) })).toBeVisible();
+  await button(empty, ui.manualEntry).click();
+  await expect(page.getByText(ui.noTargets, { exact: true })).toBeVisible();
 });
 
 test('objective business tab keeps the subjective activity and only lists personal imports', async ({ page }) => {
   await mockApi(page);
   const mock = (name, values) => page.route('**/api/' + name, route => route.fulfill({ json: { status: 'success', ...values } }));
   await mock('listAccessibleScoreActivities', { list: [{ id: 'subject', name: 'Subjective activity' }] });
-  await mock('getRateTargets', { targets: [] });
+  await mock('getRateTargets', { targets: [{ id: 'existing', name: 'History', scoreStatus: 'scored' }] });
   await mock('getPublicResults', { groups: [] });
   await mock('getPublicMeritList', { canDesignate: true, meritList: [] });
   await mock('listObjectiveScoreItems', {
@@ -428,6 +528,124 @@ test('objective tab closes with the session when the role expires', async ({ pag
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
+test('only assigned items with targets or history open an objective panel', async ({ page }, info) => {
+  await mockApi(page);
+  const activity = { id: 'visible', name: 'Current activity' };
+  const item = { id: 'empty', activityId: activity.id, name: 'Empty', canImport: true, targetCount: 0,
+    categoryId: 'service', categoryName: 'Service', weight: 1, revision: 1 };
+  const data = { activities: [activity], items: [item, { ...item, id: 'other', canImport: false, canManage: true, targetCount: 1 },
+    { ...item, id: 'missing', activityId: 'hidden', targetCount: 1 }] };
+  const mock = (name, result) => page.route('**/api/' + name, route => route.fulfill({ json: { status: 'success', ...result } }));
+  await mock('listAccessibleScoreActivities', { list: [activity] });
+  await mock('getRateTargets', { targets: [{ id: 'member', name: 'Previous rating', scoreStatus: 'scored' }], canScore: false });
+  await mock('getPublicResults', { status: 'not_published' });
+  await mock('getPublicMeritList', { status: 'no_permission' });
+  await mock('listObjectiveScoreItems', data);
+  await page.goto('/web/scoring/tasks');
+  await expect(page.locator('.target-card')).toBeVisible();
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.locator('.targets-card')).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: info.outputPath('subjective-only.png'), animations: 'disabled' });
+  data.items.push({ ...item, id: 'done', name: 'Completed', targetCount: 1, importedCount: 1 });
+  await page.reload();
+  await expect(page.getByRole('tab')).toHaveText([home.text.scoring, ui.title]);
+  const tabY = () => objectiveTab(page).evaluate(async el => {
+    const animations = document.getAnimations().filter(animation => animation.effect?.target?.contains(el)
+      && Number.isFinite(animation.effect.getComputedTiming().endTime));
+    await Promise.allSettled(animations.map(animation => animation.finished));
+    return el.getBoundingClientRect().top + scrollY;
+  });
+  const before = await tabY();
+  await objectiveTab(page).click();
+  await expect(page.locator('.objective-item')).toHaveCount(1);
+  expect(await tabY()).toBeCloseTo(before);
+  await expect(page.locator('.objective-item')).toContainText('Completed');
+  await expect(page.locator('.objective-panel')).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: info.outputPath('completed-objective.png'), animations: 'disabled' });
+  await page.route('**/api/listObjectiveScoreItems', route => route.fulfill({ status: 403, json: { status: 'forbidden' } }));
+  await button(page.locator('.objective-panel'), ui.refresh).click();
+  await expect(page.locator('.target-card')).toBeVisible();
+  await expect(page.locator('.objective-panel')).toHaveCount(0);
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+});
+
+test('manual score returns to the first invalid input or select after the warning closes', async ({ page }, info) => {
+  const state = await setup(page, { multi: true, longForm: true });
+  const scores = dialog(page, ui.currentScore);
+  await button(page, ui.manualEntry).click();
+  await button(scores.locator('.objective-score').first(), ui.editScore).click();
+  const form = dialog(page, ui.openImport);
+  const fields = form.locator('.objective-question');
+  await expect(fields).toHaveCount(14);
+  const note = fields.first().locator('.soft');
+  await expect(note).toHaveText(state.item.questions[0].scoreLabel, { useInnerText: true });
+  await expect(note).toHaveCSS('white-space', 'pre-wrap');
+  await expect(fields.nth(1).locator('.soft')).toHaveCount(0);
+  expect(await note.evaluate(el => parseFloat(getComputedStyle(el).fontSize)
+    < parseFloat(getComputedStyle(el.previousElementSibling).fontSize))).toBe(true);
+  const first = fields.first().locator('input');
+  const second = fields.nth(1).locator('select');
+  await first.fill('32');
+  await second.selectOption('');
+  const last = fields.last().locator('input');
+  await last.fill('15');
+  for (const [index, field] of [first, second].entries()) {
+    await last.scrollIntoViewIfNeeded();
+    await button(form, ui.save).click();
+    await acknowledge(page, ui.invalidAnswer(index + 1, 'Hours'));
+    await page.screenshot({ path: info.outputPath('correction-' + index + '.png'), animations: 'disabled' });
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(state.imports).toHaveLength(0);
+    if (!index) await first.fill('30');
+    else await second.selectOption('50');
+    await expect(field).not.toHaveAttribute('aria-invalid', 'true');
+  }
+  await expect(last).toHaveValue('15');
+  await button(form, ui.save).click();
+  await button(dialog(page, ui.manualEntry), copy.common.cancel).click();
+  expect(state.imports.map(row => row.confirm)).toEqual([false]);
+  await expect(first).toHaveValue('30');
+});
+
+test('objective search uses the activity type and keeps assignment details in the correct row', async ({ page }, info) => {
+  const state = await setup(page, { multi: true });
+  Object.assign(state.targets[0], { assignmentId: 'a', department: 'Events', work_group: 'Events · Logistics',
+    identityCategory: 'Leader', assignmentNatureLabel: 'Annual', label: 'Alex · Events · Logistics · Leader' });
+  Object.assign(state.targets[1], { assignmentId: 'b', department: 'Teams', workGroup: 'Logistics', identity: 'Member' });
+  await button(page, ui.manualEntry).click();
+  const scores = dialog(page, ui.currentScore);
+  const search = scores.getByRole('searchbox', { name: picker.searchPlaceholder });
+  await expect(search).toHaveAttribute('placeholder', picker.searchPlaceholder);
+  const rows = scores.locator('.objective-score');
+  await search.fill('Logistics');
+  await expect(rows).toHaveCount(2);
+  await search.fill(' annual ');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('.list-row-title')).toHaveText('Alex');
+  await expect(rows.locator('.assignment-tags .chip')).toHaveText(['Annual', 'Events', 'Logistics', 'Leader']);
+  await page.screenshot({ path: info.outputPath('objective-role.png'), animations: 'disabled' });
+  await button(rows.first(), ui.editScore).click();
+  const manual = dialog(page, ui.openImport);
+  await expect(manual.locator('.assignment-tags .chip')).toHaveText(['Annual', 'Events', 'Logistics', 'Leader']);
+  await button(manual, ui.cancel).click();
+  await expect(search).toHaveValue(' annual ');
+  expect(state.imports).toHaveLength(0);
+});
+
+test('objective objects retain their name and description search', async ({ page }) => {
+  const state = await setup(page, { object: true });
+  Object.assign(state.targets[1], { description: 'Unique object description' });
+  await button(page, ui.manualEntry).click();
+  const scores = dialog(page, ui.currentScore);
+  const search = scores.getByRole('searchbox', { name: extension.objectSearch });
+  await search.fill('unique object');
+  await expect(scores.locator('.objective-score')).toHaveCount(1);
+  await expect(scores.locator('.objective-score .list-row-title')).toHaveText('Alex B');
+  await expect(scores.locator('.assignment-tags')).toHaveCount(0);
+});
+
 test('objective manual and table entries replace one shared answer set with a single progress count', async ({ page }) => {
   const state = await setup(page, { multi: true });
   const scores = dialog(page, ui.currentScore);
@@ -581,4 +799,107 @@ test('objective manual server rejection names the question instead of a spreadsh
   await button(form, ui.save).click();
   await acknowledge(page, ui.changed);
   await expect(form).toHaveCount(0);
+});
+
+test('short dialog preserves toolbar focus, manual answer and both scroll positions', async ({ page }) => {
+  const state = await setup(page, { multi: true });
+  state.item.questions = Array.from({ length: 12 }, (_, index) => ({ ...questions[0], question:'Input '+index }));
+  state.targets.unshift(...Array.from({ length: 12 }, (_, i) => ({ ...state.targets[0], id:'prior-'+i, label:'Previous '+i })));
+  await page.setViewportSize({ width: 568, height: 660 });
+  await page.reload();
+  await button(page, ui.manualEntry).click();
+  const list = dialog(page, ui.currentScore);
+  const search = list.getByRole('searchbox');
+  await search.fill('o');
+  const node = await search.elementHandle();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await expect(list.locator('.dialog-body .dialog-toolbar input')).toBeVisible();
+  await expect(search).toBeFocused();
+  expect(await node.evaluate(input => input.isConnected)).toBe(true);
+  await expect(search).toHaveValue('o');
+  await page.setViewportSize({ width: 568, height: 660 });
+  await expect(list.locator('.dialog-body .dialog-toolbar input')).toHaveCount(0);
+  await expect(search).toBeFocused();
+  await search.fill('');
+  await button(page, ui.enterScore).click();
+  const form = dialog(page, ui.openImport);
+  const input = form.locator('input').last();
+  await expect(form.locator('input')).toHaveCount(12);
+  await input.fill('35');
+  const scroll = () => list.locator('.dialog-body').evaluate(el => el.scrollTop);
+  const previousScroll = await scroll();
+  expect(previousScroll).toBeGreaterThan(0);
+  const body = form.locator('.dialog-body');
+  const height = () => body.evaluate(el => el.clientHeight);
+  const initial = await height();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await expect.poll(height).toBeLessThan(initial);
+  await expect.poll(() => input.evaluate(node => {
+    const bounds = node.closest('.dialog-body').getBoundingClientRect();
+    const rect = node.getBoundingClientRect();
+    return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+  })).toBe(true);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('35');
+  await expect(button(form, ui.cancel)).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 568, height: 660 });
+  await expect.poll(height).toBe(initial);
+  await expect.poll(scroll).toBe(previousScroll);
+  await expect(input).toHaveValue('35');
+  await button(form, ui.cancel).click();
+  await expect(form).toHaveCount(0);
+  await expect.poll(scroll).toBe(previousScroll);
+  await expect(button(list, ui.enterScore)).toBeFocused();
+  await list.locator('.dialog-header button').click();
+  await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden');
+  expect(state.imports).toHaveLength(0);
+});
+
+test('objective entry keeps role details and group labels stable through filtering', async ({ page }, info) => {
+  const state = await setup(page, { multi: true });
+  const raw = 'Events · Logistics';
+  const distinct = picker.groupWithDepartment('Logistics', '');
+  for (const [index, workGroup] of [raw, 'Logistics'].entries()) {
+    const row = state.targets[index];
+    const label = ['Alex', 'Leader', 'Events', workGroup].join(' · ');
+    Object.assign(row, { assignmentId: row.id, department: 'Events', identity: 'Leader', workGroup,
+      label, assignmentLabel: ['Leader', 'Events', workGroup, index ? 'Reserve' : 'Primary'].join(' · ') });
+  }
+  await button(page, ui.manualEntry).click();
+  const scores = dialog(page, ui.currentScore);
+  const search = scores.getByRole('searchbox');
+  const rows = scores.locator('.objective-score');
+  await search.fill('Alex');
+  await expect(rows).toHaveCount(2);
+  await scores.screenshot({ path: info.outputPath('group-directory.png') });
+  await expect(rows.locator('.chip-green')).toHaveText([distinct, 'Logistics']);
+  await expect(rows.locator('.chip-role')).toHaveText(['Primary', 'Reserve']);
+  await search.fill(raw);
+  await expect(rows).toHaveCount(1);
+  await search.fill('primary');
+  await expect(rows.locator('.chip-green')).toHaveText(distinct);
+  await button(rows, ui.editScore).click();
+  const form = dialog(page, ui.openImport);
+  await expect(form.locator('.chip-green')).toHaveText(distinct);
+  await expect(form.locator('.chip-role')).toHaveText('Primary');
+  await form.screenshot({ path: info.outputPath('group-manual.png') });
+  await button(form, ui.save).click();
+  await button(dialog(page, ui.manualEntry), copy.common.cancel).click();
+  expect(state.imports[0].rows[0].targetId).toBe('a');
+});
+
+test('objective preview keeps the full directory title and the custom label for a single imported row', async ({ page }, info) => {
+  const state = await setup(page);
+  const raw = 'Events · Logistics';
+  const marked = picker.groupWithDepartment('Logistics', '');
+  Object.assign(state.targets[0], { assignmentId: 'a', department: 'Events', workGroup: raw,
+    label: 'Alex · Events · Logistics · Captain', assignmentLabel: 'Events · Logistics' });
+  Object.assign(state.targets[1], { assignmentId: 'b', department: 'Events', workGroup: 'Logistics',
+    label: 'Alex · Events · Logistics' });
+  await selectFile(page, ['T-a,' + state.targets[0].label + ',90']);
+  const preview = dialog(page, ui.preview);
+  await expect(preview.locator('.objective-score')).toHaveCount(1);
+  await expect(preview.locator('.assignment-tags .chip')).toHaveText(['Events', marked, 'Captain']);
+  await preview.screenshot({ path: info.outputPath('group-preview.png') });
+  expect(state.imports[0].rows).toEqual([{ targetId: 'a', rowNumber: 2, score: 90 }]);
 });

@@ -8,6 +8,26 @@ const { formatDateOnly, getSystemDate } = require('../../../utils/dateTime');
 const publicationAssignments = require('../services/publicationAssignments');
 const rateRule = require('./rateRule');
 
+// 任务按评分岗位授权。一次读取本组织的有效岗位和规则，不能拿活动编号替代岗位编号。
+async function taskDirectory(connection, organizationId, session) {
+  const participants = require('../services/participants');
+  const { taskResource } = require('./resultAuthorization');
+  const members = await participants.listParticipants(organizationId, 'assignment', connection);
+  const scorers = members.filter(member => {
+    const resource = taskResource({ ...participants.buildAssignmentFacts(member), personId: member.person_id }, organizationId);
+    return session.check({ capability: 'scoring.tasks.read', resource, businessAllowed: true, legacyAllowed: false }).allowed;
+  });
+  const byActivity = new Map();
+  if (scorers.length) {
+    const [rules] = await connection.query('SELECT * FROM rate_target_rules WHERE org_id=? AND is_active=1', [organizationId]);
+    for (const rule of rules) {
+      if (!byActivity.has(rule.activity_id)) byActivity.set(rule.activity_id, []);
+      byActivity.get(rule.activity_id).push(rule);
+    }
+  }
+  return { scorers, byActivity };
+}
+
 async function list(reference, purpose = '') {
   return pool.withTransaction(async connection => {
     const actor = await identity.loadActor(connection, reference, true);
@@ -17,14 +37,18 @@ async function list(reference, purpose = '') {
     const config = await require('../../../core/models/systemConfig').get();
     const today = getSystemDate(Date.now(), config && config.timezone);
     const result = [];
+    const tasks = purpose === 'tasks' ? await taskDirectory(connection, reference.organizationId, session) : null;
     for (const row of rows) {
       let managementAllowed = false;
       let activityDecision;
-      if (purpose) {
-        if (!['activities','rules','results','publications','templates','tasks'].includes(purpose)) throw authorizationError('authorization_forbidden');
+      const taskRules = tasks && (tasks.byActivity.get(row.id) || []);
+      if (tasks) {
+        if (!extension.visible(row, actor) || !taskRules.some(rule => tasks.scorers.some(member => rateRule.matchesScorer(rule, member)))) continue;
+      } else if (purpose) {
+        if (!['activities','rules','results','publications','templates'].includes(purpose)) throw authorizationError('authorization_forbidden');
         activityDecision = session.check({ capability: 'scoring.activities.read', resource: { id: row.id, type: 'scoring.activities', organizationId: reference.organizationId }, businessAllowed: true, legacyAllowed: false });
         managementAllowed = activityDecision.allowed;
-        if (!managementAllowed && ['results','tasks'].includes(purpose)) managementAllowed = session.check({ capability: 'scoring.' + purpose + '.read', resource: { id: row.id, type: 'scoring.' + purpose, organizationId: reference.organizationId }, businessAllowed: true, legacyAllowed: false }).allowed;
+        if (!managementAllowed && purpose === 'results') managementAllowed = session.check({ capability: 'scoring.' + purpose + '.read', resource: { id: row.id, type: 'scoring.' + purpose, organizationId: reference.organizationId }, businessAllowed: true, legacyAllowed: false }).allowed;
         if (!managementAllowed && purpose === 'templates') {
           const [templates] = await connection.query('SELECT id FROM score_question_templates WHERE org_id=?', [reference.organizationId]);
           managementAllowed = ['', ...templates.map(row => row.id)].some(id => ['read','create','update'].some(action => session.check({ capability: 'scoring.templates.' + action, resource: { id, type: 'scoring.templates', organizationId: reference.organizationId }, businessAllowed: true, legacyAllowed: false }).allowed));
@@ -41,7 +65,7 @@ async function list(reference, purpose = '') {
       } else if (!extension.visible(row, actor) || !session.check({capability:'scoring.currentActivity.read',resource:{id:row.id,type:'scoring.currentActivity',organizationId:reference.organizationId},businessAllowed:true,businessGranted:true,legacyAllowed:false}).allowed) continue;
       let canScore = false, canViewResults = false, canViewMeritList = false;
       if (actor.role === 'user' && actor.assignment) {
-        const [rules] = await connection.query('SELECT * FROM rate_target_rules WHERE org_id=? AND activity_id=? AND is_active=1', [reference.organizationId,row.id]);
+        const rules = taskRules || (await connection.query('SELECT * FROM rate_target_rules WHERE org_id=? AND activity_id=? AND is_active=1', [reference.organizationId,row.id]))[0];
         canScore = !row.is_paused && (!row.start_date || formatDateOnly(row.start_date) <= today) && (!row.end_date || formatDateOnly(row.end_date) >= today) && rules.some(rule => rateRule.matchesScorer(rule, { ...actor.assignment, assignmentId: actor.assignment.id, assignmentNature: actor.assignment.natureId }));
         const [pubs] = await connection.query('SELECT id FROM result_publications WHERE org_id=? AND activity_id=? AND is_published=1', [reference.organizationId,row.id]);
         if (pubs.length) {

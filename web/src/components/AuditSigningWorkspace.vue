@@ -148,7 +148,7 @@ async function recolorSelected(){
   finally{saving.value=false;}
 }
 const loadedImages=new Map(), pointers=new Map();
-let alive=true, sequence=0, observer=null, frame=null, gesture=null, stroke=null, panX=0, panY=0, current=null, camera=null, finished=false;
+let alive=true, sequence=0, observer=null, frame=null, gesture=null, stroke=null, panX=0, panY=0, current=null, finished=false;
 function applyColor(){ if(!/^#[0-9a-f]{6}$/i.test(colorInput.value)){exportNotice.value=text.colorInvalid;return;} color.value=normalizeColor(colorInput.value); erasing.value=false; exportNotice.value=''; }
 function setChannel(index,value){ const next=channels.value.slice();next[index]=Number(value);color.value='#'+next.map(channel=>channel.toString(16).padStart(2,'0')).join('');colorInput.value=color.value;erasing.value=false; }
 function imageOf(src){return signingAssets.image(props.draft,src).then(image=>{loadedImages.set(src,image);return image;});}
@@ -176,7 +176,7 @@ async function loadPage(number){
       const box=signatureGeometry(widthRatio===null?material:{...material,widthRatio},value.width,value.height,image.width,image.height,props.file.mimeType==='application/pdf');
       material.widthRatio=box.width/value.width;
     }
-    upgradePage(number,request);
+    if (!props.pad) upgradePage(number,request);
   }catch(_){if(alive && request===sequence){notice.value=text.failed;current=null;}}
   finally{if(alive && request===sequence){busy.value=false;render();}}
 }
@@ -191,18 +191,49 @@ async function upgradePage(number, request){
   }
 }
 function resize(){render();}
-function render(){if(!alive || frame!==null)return;frame=requestAnimationFrame(()=>{frame=null;if(!current || !surfaceRef.value)return;const surface=surfaceRef.value,context=surface.getContext('2d'),ink=inkRef.value;const rect=surface.getBoundingClientRect();if(!(rect.width>0&&rect.height>0))return;if(props.pad&&!stroke){const blank=blankPageSize(fileDraft,rect);current.width=blank.width;current.height=blank.height;}const size=surfaceSize(rect.width,rect.height,window.devicePixelRatio),ratio=size.ratio;for(const canvas of [surface,ink]){if(canvas.width!==size.width)canvas.width=size.width;if(canvas.height!==size.height)canvas.height=size.height;}camera=fitCamera(rect.width,rect.height,current.width,current.height,zoom.value,panX,panY);context.clearRect(0,0,surface.width,surface.height);context.save();context.scale(ratio,ratio);context.translate(camera.left,camera.top);context.scale(camera.width/current.width,camera.height/current.height);context.drawImage(current.image,0,0,current.width,current.height);
+function viewportCamera(rect) {
+  if (props.pad && !stroke) {
+    const blank = blankPageSize(fileDraft, rect);
+    current.width = blank.width;
+    current.height = blank.height;
+  }
+  return fitCamera(rect.width, rect.height, current.width, current.height, zoom.value, panX, panY);
+}
+function render() {
+  if (!alive || frame !== null) return;
+  frame = requestAnimationFrame(() => {
+    frame = null;
+    if (!current || !surfaceRef.value) return;
+    const surface = surfaceRef.value, context = surface.getContext('2d'), ink = inkRef.value;
+    const rect = surface.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+    const camera = viewportCamera(rect);
+    const size = surfaceSize(rect.width, rect.height, window.devicePixelRatio), ratio = size.ratio;
+    for (const canvas of [surface, ink]) {
+      if (canvas.width !== size.width) canvas.width = size.width;
+      if (canvas.height !== size.height) canvas.height = size.height;
+    }
+    context.clearRect(0, 0, surface.width, surface.height);
+    context.save();
+    context.scale(ratio, ratio);
+    context.translate(camera.left, camera.top);
+    context.scale(camera.width / current.width, camera.height / current.height);
+    context.drawImage(current.image, 0, 0, current.width, current.height);
   context.restore();
   ink.getContext('2d').clearRect(0,0,ink.width,ink.height);
   const hasMaterials=layers.value.some((layer,index)=>layer.kind==='material'||index>0&&layers.value[index-1].index>layer.index);
   if(!hasMaterials){renderViewportInk(ink.getContext('2d'),fileDraft.history,page.value,ink.width,ink.height,camera,ratio,stroke);context.drawImage(ink,0,0);return;}
   for(const layer of layers.value){if(layer.kind==='draw'){renderViewportLayer(ink.getContext('2d'),fileDraft.history,layer,ink.width,ink.height,camera,ratio,stroke);context.drawImage(ink,0,0);continue;}const material=adjustment.value?.id===layer.material._idx?{...layer.material,...adjustment.value.values}:layer.material;const image=loadedImages.get(material.previewSrc||material.imageData);if(!image)continue;const geometry=signatureGeometry(material,current.width,current.height,image.width,image.height,props.file.mimeType==='application/pdf');if(material.widthRatio!=null){const x=geometry.centerX/current.width,y=geometry.centerY/current.height;if(Math.abs(material.positionX-x)>1e-8)material.positionX=x;if(Math.abs(material.positionY-y)>1e-8)material.positionY=y;}context.save();context.scale(ratio,ratio);context.translate(camera.left,camera.top);context.scale(camera.width/current.width,camera.height/current.height);context.translate(geometry.centerX,geometry.centerY);context.rotate((material.rotation||0)*Math.PI/180);context.drawImage(image,-geometry.width/2,-geometry.height/2,geometry.width,geometry.height);if(activeId.value===material._idx && mode.value==='move'){context.strokeStyle='#2563eb';context.lineWidth=2*current.width/camera.width;context.strokeRect(-geometry.width/2,-geometry.height/2,geometry.width,geometry.height);}context.restore();}
   if(stroke&&stroke.type==='draw'&&!layers.value.some(layer=>layer.id===stroke.layerId)){renderViewportInk(ink.getContext('2d'),{operations:[],cursor:0},page.value,ink.width,ink.height,camera,ratio,stroke);context.drawImage(ink,0,0);}});}
-function point(event){return filePoint(event.clientX,event.clientY,surfaceRef.value.getBoundingClientRect(),camera);}
+function point(event) {
+  const rect = surfaceRef.value.getBoundingClientRect();
+  if (!(rect.width > 0 && rect.height > 0)) return null;
+  return filePoint(event.clientX, event.clientY, rect, viewportCamera(rect));
+}
 function distance(){const values=Array.from(pointers.values());return Math.hypot(values[0].x-values[1].x,values[0].y-values[1].y);}
 function midpoint(){const values=Array.from(pointers.values());return{x:(values[0].x+values[1].x)/2,y:(values[0].y+values[1].y)/2};}
-function start(event){if(busy.value||notice.value||saving.value||!camera)return;event.preventDefault();surfaceRef.value.setPointerCapture(event.pointerId);pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size>1){finishMove(false);stroke=null;gesture={kind:'pinch',distance:distance(),zoom:zoom.value,midX:midpoint().x,midY:midpoint().y,panX,panY};render();return;}const p=point(event);if(!p.inside)return;const material=activeMaterial.value;gesture={material:material?{id:material._idx,positionX:material.positionX,positionY:material.positionY}:null,kind:mode.value,x:event.clientX,y:event.clientY,panX,panY,point:p,moved:false,offsetX:material?p.x-material.positionX:0,offsetY:material?p.y-material.positionY:0};if(mode.value==='pen'){stroke={layerId:entryLayerId,page:page.value,type:erasing.value?'erase':'draw',color:color.value,penStyle:penStyle.value,width:penWidthRatio(penWidth.value,{width:current.width,height:current.height,pdf:props.file.mimeType==='application/pdf',pad:props.pad})*(erasing.value?5:1),points:[{x:p.x,y:p.y}]};render();}}
-function move(event){if(!pointers.has(event.pointerId)||!gesture)return;pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size>1){const mid=midpoint();zoom.value=clamp(gesture.zoom*distance()/Math.max(1,gesture.distance),1,16);const pan=pinchPan(surfaceRef.value.getBoundingClientRect(),gesture,zoom.value,mid.x,mid.y);panX=pan.x;panY=pan.y;render();return;}const p=point(event),g=gesture;g.moved=g.moved||Math.hypot(event.clientX-g.x,event.clientY-g.y)>3;if(g.kind==='pen'&&stroke){stroke.points.push({x:p.x,y:p.y});}else if(g.kind==='browse'){panX=g.panX+event.clientX-g.x;panY=g.panY+event.clientY-g.y;}else if(g.kind==='move'&&activeMaterial.value&&g.moved){activeMaterial.value.positionX=clamp(p.x-g.offsetX,0,1);activeMaterial.value.positionY=clamp(p.y-g.offsetY,0,1);}render();}
+function start(event){if(busy.value||notice.value||saving.value||!current)return;event.preventDefault();surfaceRef.value.setPointerCapture(event.pointerId);pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size>1){finishMove(false);stroke=null;gesture={kind:'pinch',distance:distance(),zoom:zoom.value,midX:midpoint().x,midY:midpoint().y,panX,panY};render();return;}const p=point(event);if(!p?.inside)return;const material=activeMaterial.value;gesture={material:material?{id:material._idx,positionX:material.positionX,positionY:material.positionY}:null,kind:mode.value,x:event.clientX,y:event.clientY,panX,panY,point:p,moved:false,offsetX:material?p.x-material.positionX:0,offsetY:material?p.y-material.positionY:0};if(mode.value==='pen'){stroke={layerId:entryLayerId,page:page.value,type:erasing.value?'erase':'draw',color:color.value,penStyle:penStyle.value,width:penWidthRatio(penWidth.value,{width:current.width,height:current.height,pdf:props.file.mimeType==='application/pdf',pad:props.pad})*(erasing.value?5:1),points:[{x:p.x,y:p.y}]};render();}}
+function move(event){if(!pointers.has(event.pointerId)||!gesture)return;pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});if(pointers.size>1){const mid=midpoint();zoom.value=clamp(gesture.zoom*distance()/Math.max(1,gesture.distance),1,16);const pan=pinchPan(surfaceRef.value.getBoundingClientRect(),gesture,zoom.value,mid.x,mid.y);panX=pan.x;panY=pan.y;render();return;}const p=point(event),g=gesture;if(!p)return;g.moved=g.moved||Math.hypot(event.clientX-g.x,event.clientY-g.y)>3;if(g.kind==='pen'&&stroke){stroke.points.push({x:p.x,y:p.y});}else if(g.kind==='browse'){panX=g.panX+event.clientX-g.x;panY=g.panY+event.clientY-g.y;}else if(g.kind==='move'&&activeMaterial.value&&g.moved){activeMaterial.value.positionX=clamp(p.x-g.offsetX,0,1);activeMaterial.value.positionY=clamp(p.y-g.offsetY,0,1);}render();}
 function finishMove(commit){
   const old=gesture&&gesture.material, material=old&&props.draft.materials.find(item=>item._idx===old.id);
   if(!material||gesture.kind!=='move')return;
@@ -210,7 +241,7 @@ function finishMove(commit){
   material.positionX=old.positionX;material.positionY=old.positionY;
   if(commit)commitMaterial(material,values);
 }
-function end(event){if(!pointers.has(event.pointerId))return;if(pointers.size===1&&gesture){if(stroke){const p=point(event);stroke.points.push({x:p.x,y:p.y});appendOperation(fileDraft.history,stroke);}else if(gesture.kind==='move'&&activeMaterial.value){if(!gesture.moved){const p=point(event);activeMaterial.value.positionX=p.x;activeMaterial.value.positionY=p.y;}finishMove(true);}}pointers.delete(event.pointerId);stroke=null;gesture=null;render();}
+function end(event){if(!pointers.has(event.pointerId))return;if(pointers.size===1&&gesture){if(stroke){const p=point(event);if(p)stroke.points.push({x:p.x,y:p.y});appendOperation(fileDraft.history,stroke);}else if(gesture.kind==='move'&&activeMaterial.value){if(!gesture.moved){const p=point(event);if(p){activeMaterial.value.positionX=p.x;activeMaterial.value.positionY=p.y;}}finishMove(true);}}pointers.delete(event.pointerId);stroke=null;gesture=null;render();}
 function cancelGesture(){finishMove(false);pointers.clear();stroke=null;gesture=null;render();}
 function wheel(event){if(!busy.value&&!notice.value)setZoom(zoom.value*(event.deltaY<0?1.1:1/1.1));}
 function setZoom(value,fit){zoom.value=clamp(value,1,16);if(fit){panX=0;panY=0;}render();}
@@ -249,8 +280,7 @@ onBeforeUnmount(()=>{alive=false;sequence+=1;requests.dispose();if(observer)obse
 .signing-topbar, .signing-bottom-bar { display: grid; gap: var(--ui-inline-gap); padding: var(--ui-inline-gap); }
 .signing-workspace .tabs { margin: 0; min-height: 0; padding: 0; }
 .signing-workspace .tab, .signing-workspace .btn-quiet, .signing-footer .btn {
-  min-height: var(--ui-signing-tool-height); padding: var(--ui-signing-tool-gap) var(--ui-inline-gap);
-  border-radius: var(--ui-compact-radius); font-size: var(--ui-type-meta); line-height: var(--ui-leading-control); white-space: nowrap;
+  min-height: var(--ui-signing-tool-height); padding: var(--ui-signing-tool-gap) var(--ui-inline-gap); line-height: var(--ui-leading-control); white-space: nowrap;
 }
 .signing-actions { display: grid; grid-template-columns: repeat(2,minmax(max-content,1fr)) repeat(3,minmax(0,1fr)) repeat(2,minmax(max-content,1.65fr)); gap: var(--ui-signing-tool-gap); }
 .signing-actions .btn-quiet { min-width: 0; padding-inline: var(--ui-signing-tool-gap); }
@@ -292,9 +322,7 @@ onBeforeUnmount(()=>{alive=false;sequence+=1;requests.dispose();if(observer)obse
 .signing-width-heading { margin-bottom: calc(-1 * var(--ui-signing-tool-gap)); font-size: var(--ui-type-meta); color: var(--ui-text-muted); }
 .signing-width-option {
   display: flex; align-items: center; justify-content: center; flex-direction: column;
-  gap: var(--ui-signing-tool-gap); min-width: 0; min-height: var(--ui-signing-tool-height); padding: var(--ui-signing-tool-gap);
-  border: 1px solid var(--ui-line); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg);
-  color: var(--ui-text-muted); font-size: var(--ui-type-micro); line-height: var(--ui-leading-control); cursor: pointer;
+  gap: var(--ui-signing-tool-gap); min-width: 0; min-height: var(--ui-signing-tool-height); padding: var(--ui-signing-tool-gap); line-height: var(--ui-leading-control); cursor: pointer;
 }
 
 .signing-width-stroke { display: block; width: 26px; min-height: 1px; border-radius: 999px; background: currentColor; }
@@ -305,10 +333,8 @@ onBeforeUnmount(()=>{alive=false;sequence+=1;requests.dispose();if(observer)obse
 .signing-layer-heading > span { font-size: var(--ui-type-meta); color: var(--ui-text-muted); }
 .signing-layer-strip { display: flex; gap: var(--ui-inline-gap); min-width: 0; overflow-x: auto; padding-bottom: var(--ui-signing-tool-gap); }
 .signing-layer-item {
-  flex: 0 0 auto; min-width: var(--ui-signing-layer-width); padding: var(--ui-signing-tool-gap) var(--ui-inline-gap);
-  border: 1px solid var(--ui-line); border-radius: var(--ui-compact-radius); background: var(--ui-card-bg); cursor: pointer;
+  flex: 0 0 auto; min-width: var(--ui-signing-layer-width); padding: var(--ui-signing-tool-gap) var(--ui-inline-gap); cursor: pointer;
 }
-.signing-layer-item[aria-selected=true] { border-color: var(--ui-blue-700); background: var(--ui-option-selected-bg); }
 .signing-layer-preview { position: relative; display: flex; justify-content: center; align-items: center; height: var(--ui-signing-preview-height); }
 .signing-layer-sheet {
   display: grid; place-items: center; width: var(--ui-signing-sheet-width); height: var(--ui-signing-sheet-height);

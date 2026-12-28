@@ -1,7 +1,10 @@
 import {test,expect} from '@playwright/test';
-import {mockApi} from './fixtures.js';
+import {expectCompactAction} from './actionSurface.js';
+import {mockApi,CURRENT_CONTEXT} from './fixtures.js';
+import feedbackCopy from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import copy from '../../src/locales/zh-CN/shared/calendar.js';
+import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 
 test('日程共享 Hero 随工作角色切换配色且只保留一份卡片间距', async ({ page }, testInfo) => {
   await setup(page);
@@ -11,7 +14,11 @@ test('日程共享 Hero 随工作角色切换配色且只保留一份卡片间�
   const inspect = async role => {
     await expect(page.getByRole('button', { name: copy.ruleManage, exact: true })).toBeVisible();
     if (role === 'admin') await expect(hero).toHaveClass(/workspace-hero-admin/);
-    else await expect(hero).not.toHaveClass(/workspace-hero-admin/);
+    else {
+      await expect(hero).not.toHaveClass(/workspace-hero-admin/);
+      await expect(hero.locator('.workspace-identity')).toHaveText(CURRENT_CONTEXT.assignmentLabel);
+      await expect(hero.locator('.workspace-context-identity')).toHaveText(CURRENT_CONTEXT.assignmentLabel);
+    }
     await page.locator('main.page').evaluate(async element => {
       await Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
     });
@@ -44,6 +51,9 @@ test('日程共享 Hero 随工作角色切换配色且只保留一份卡片间�
   await expect(hero).not.toHaveClass(/workspace-hero-admin/);
   await page.locator('.app-grid-item').filter({ hasText: copy.title }).click();
   await inspect('user');
+  await page.goto('/web/calendar/edit?date=2026-12-27');
+  await expect(hero.locator('.workspace-identity')).toHaveText(CURRENT_CONTEXT.assignmentLabel);
+  await expect(hero.locator('.workspace-context-identity')).toHaveText(CURRENT_CONTEXT.assignmentLabel);
   await page.goto('/web/workbench?subApp=scoring');
   await expect(hero).toBeVisible();
   await expect(hero).not.toHaveClass(/workspace-hero-admin/);
@@ -61,6 +71,140 @@ async function setup(page){
   });
   return calls;
 }
+
+test('calendar rejects invalid route dates and keeps navigation working after clearing a date',async({page})=>{
+  const calls=await setup(page);
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const input=page.getByLabel(copy.startDate,{exact:true});
+  const next=page.getByRole('button',{name:copy.next,exact:true});
+  for(const date of ['not-a-day','2026-02-29','9999-12-31','2026-02-10&date=2026-03-11']){
+    await page.goto('/web/calendar?id=bad-entry&date='+date);
+    await expect(page.locator('.calendar-count')).toBeVisible();
+    await expect(input).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+    await expect(page.getByRole('alert')).toHaveText(homeCopy.text.selectDate);
+    await next.click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  }
+  await page.goto('/web/calendar?date=2028-01-31');
+  await expect(page.locator('.calendar-count')).toBeVisible();
+  await input.fill('');
+  await expect(input).toHaveValue('2028-01-31');
+  await next.click();
+  await expect(input).toHaveValue('2028-02-29');
+  await page.locator('.calendar-view-tabs').getByRole('button',{name:copy.day,exact:true}).click();
+  await input.fill('2028-03-08');
+  await next.click();
+  await expect(input).toHaveValue('2028-03-09');
+  await page.getByRole('button',{name:copy.today,exact:true}).click();
+  await expect(input).not.toHaveValue('2028-03-09');
+  const reads=calls.filter(row=>row.name==='getCalendar');
+  expect(reads.every(row=>!row.body.detailId&&Date.parse(row.body.to)>Date.parse(row.body.from))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('calendar retry repeats only the failed read and restores configuration and deep-linked detail',async({page})=>{
+  await setup(page);
+  const item={id:'meeting',occurrenceDate:'2026-12-27',title:'Meeting',sourceKind:'manual',startAt:'2026-12-27T01:00:00Z',endAt:'2026-12-27T02:00:00Z'};
+  const reads=[];
+  const respond=(route,kind,json)=>{
+    reads.push(kind);
+    return route.fulfill({json:reads.indexOf(kind)===reads.length-1 ? {status:'error'} : {status:'success',...json}});
+  };
+  await page.route('**/api/getCalendarConfiguration',route=>respond(route,'config',{permissions:{manage:true,rules:true},timezoneOffset:480}));
+  await page.route('**/api/getCalendar',route=>respond(route,route.request().postDataJSON().detailId?'detail':'list',{items:[item]}));
+  await page.goto('/web/calendar?date=2026-12-27&id=meeting');
+  const retry=page.getByRole('button',{name:copy.retry,exact:true});
+  await expect(retry).toBeVisible();
+  await page.locator('.calendar-view-tabs').getByRole('button',{name:copy.day,exact:true}).click();
+  await expect(retry).toBeVisible();
+  expect(reads).toEqual(['config']);
+  await retry.click();
+  await expect(page.getByRole('button',{name:copy.ruleManage,exact:true})).toBeVisible();
+  await expect(page.getByLabel(copy.viewingRange,{exact:true})).toBeVisible();
+  await retry.click();
+  await expect.poll(()=>reads.length).toBe(5);
+  await retry.click();
+  await expect(page.getByRole('dialog',{name:item.title})).toBeVisible();
+  expect(reads).toEqual(['config','config','list','list','detail','detail']);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('calendar subscription shows unknown outcomes inside the dialog and requires a fresh confirmation',async({page},testInfo)=>{
+  await setup(page);
+  const writes=[];
+  await page.route('**/api/manageCalendarSubscription',route=>{
+    writes.push(route.request().postDataJSON().action);
+    if(writes.length===1)return route.abort('failed');
+    if(writes.length===3)return route.fulfill({json:{status:'error'}});
+    return route.fulfill({json:{status:'success',url:'https://example.invalid/feed',server:'https://example.invalid/feed',password:'test-only',username:'test-only'}});
+  });
+  await page.goto('/web/calendar');
+  const button=name=>page.getByRole('button',{name,exact:true});
+  const modal=page.getByRole('dialog');
+  await button(copy.systemCalendar).click();
+  for (const [index,name] of [copy.subscribe,copy.revokeSubscription].entries()){
+    await button(name).click();
+    await button(copy.save).click();
+    await expect(modal.getByRole('alert')).toHaveText(feedbackCopy.writeResultUnknown);
+    await expect(modal.getByRole('alert')).toBeInViewport();
+    await expect(button(copy.save)).toHaveCount(0);
+    await expect(button(copy.retry)).toHaveCount(0);
+    await page.screenshot({path:testInfo.outputPath('subscription-notice-'+index+'.png')});
+    await modal.locator('.dialog-footer button').click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(button(copy.copyAddress)).toHaveCount(0);
+    if(!index){
+      expect(writes).toEqual(['create']);
+      await button(name).click();
+      await expect(modal).toContainText(copy.subscriptionResetConfirm);
+      await button(copy.save).click();
+      await expect(button(copy.copyAddress)).toBeVisible();
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    }
+  }
+  expect(writes).toEqual(['create','create','revoke']);
+});
+
+test('calendar week aligns all 24 hour rows with unequal all-day and overlapping long meetings',async({page},testInfo)=>{
+  await setup(page);
+  const base={sourceKind:'manual',occurrenceDate:'2026-12-27',location:'Conference room A',title:'Long meeting for all departments and participating student groups'};
+  const items=[
+    {...base,id:'all',title:'All day meeting',allDay:true,startAt:'2026-12-26T16:00:00Z',endAt:'2026-12-27T16:00:00Z'},
+    {...base,id:'one',startAt:'2026-12-27T01:25:00Z',endAt:'2026-12-27T03:00:00Z'},
+    {...base,id:'two',startAt:'2026-12-27T01:40:00Z',endAt:'2026-12-27T02:00:00Z'},
+    {...base,id:'three',startAt:'2026-12-27T02:30:00Z',endAt:'2026-12-27T04:00:00Z'}
+  ];
+  await page.route('**/api/getCalendar',route=>route.fulfill({json:{status:'success',items}}));
+  await page.goto('/web/calendar?date=2026-12-27');
+  await page.locator('.calendar-view-tabs').getByRole('button',{name:copy.week,exact:true}).click();
+  const grid=page.locator('.calendar-columns');
+  const columns=grid.locator('.calendar-column');
+  await expect(columns).toHaveCount(7);
+  await expect(columns.last().locator('.calendar-event')).toHaveCount(4);
+  await expect(columns.last().locator('.calendar-all-day .calendar-event')).toHaveCount(1);
+  await expect(columns.last().locator('.calendar-hour').nth(9).locator('.calendar-event')).toHaveCount(2);
+  const measure=async()=>{
+    const metrics=await grid.evaluate(node=>{
+      const days=Array.from(node.querySelectorAll('.calendar-column'),day=>Array.from(day.querySelectorAll('.calendar-hour'),hour=>hour.getBoundingClientRect().top));
+      const spread=days[0].map((_,hour)=>days.map(day=>day[hour])).map(values=>Math.max(...values)-Math.min(...values));
+      const overflow=Math.max(...Array.from(node.querySelectorAll('.calendar-event'),row=>row.scrollWidth-row.clientWidth));
+      return {spread,overflow,pageOverflow:document.documentElement.scrollWidth-innerWidth};
+    });
+    expect(metrics.spread).toHaveLength(24);
+    expect(Math.max(...metrics.spread)).toBeLessThanOrEqual(1);
+    expect(metrics.overflow).toBeLessThanOrEqual(1);
+    expect(metrics.pageOverflow).toBeLessThanOrEqual(1);
+  };
+  await measure();
+  await columns.last().locator('.calendar-hour').nth(9).scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath('calendar-week-hours.png')});
+  await page.addStyleTag({content:'.calendar-columns .calendar-column {display:contents!important}'});
+  await measure();
+  await columns.last().locator('.calendar-all-day .calendar-event').click();
+  await expect(page.getByRole('dialog',{name:items[0].title})).toBeVisible();
+});
+
 test('日程四种视图和空状态可用，页面不横向溢出',async({page})=>{
   await setup(page);const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/web/calendar');
@@ -83,6 +227,27 @@ test('日程四种视图和空状态可用，页面不横向溢出',async({page}
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
   expect(errors).toEqual([]);
 });
+test('calendar empty results distinguish search and source from the viewing scope', async ({page}) => {
+  await setup(page);
+  await page.goto('/web/calendar');
+  const empty = page.locator('.empty-state.card');
+  await expect(empty).toHaveText(copy.empty);
+  await page.getByLabel(copy.viewingRange).selectOption({ label: copy.readableScheduleScope });
+  await expect(empty).toHaveText(copy.empty);
+  await page.getByLabel(copy.search).fill('  Example  ');
+  await expect(empty).toHaveText(homeCopy.text.noMatchingResults);
+  await page.getByLabel(copy.search).fill('   ');
+  await expect(empty).toHaveText(copy.empty);
+  await page.getByLabel(copy.source).selectOption('manual');
+  await expect(empty).toHaveText(homeCopy.text.noMatchingResults);
+  await page.getByLabel(copy.source).selectOption('');
+  await expect(empty).toHaveText(copy.empty);
+  await page.route('**/api/getCalendar', route => route.fulfill({ json: { status: 'error', message: 'Unavailable' } }));
+  await page.locator('.calendar-view-tabs').getByRole('button', { name: copy.list, exact: true }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(empty).toHaveCount(0);
+});
+
 test('calendar ranges retain actual review fields and the calendar timezone', async ({page}) => {
   await setup(page);
   await page.route('**/api/getCalendarConfiguration', route => route.fulfill({json:{status:'success',permissions:{},timezoneOffset:0}}));
@@ -103,6 +268,33 @@ test('个人日程真实表单参数包含日期时间和提醒',async({page})=>
   await expect(page).toHaveURL(/\/web\/calendar$/);
   const saved=calls.find(item=>item.name==='saveCalendarEvent');
   expect(saved.body).toMatchObject({title:'日程保存回归',startDate:'2026-11-02',startTime:'09:00',visibility:'private',reminders:[15]});
+});
+
+for (const end of ['until', 'count']) test('calendar rejects an empty repetition limit before saving ' + end, async ({page}, info) => {
+  const calls = await setup(page);
+  await page.goto('/web/calendar/edit?date=2026-11-02');
+  await page.getByLabel(copy.name, {exact:true}).fill('Bounded event');
+  await page.getByRole('combobox', {name:copy.recurrence, exact:true}).selectOption('daily');
+  await page.getByLabel(copy.repeatEnd, {exact:true}).selectOption(end);
+  const field = page.getByLabel(copy[end], {exact:true});
+  const save = page.getByRole('button', {name:copy.save, exact:true});
+  const writes = () => calls.filter(call => call.name === 'saveCalendarEvent');
+  await save.click();
+  await expect(field).toBeFocused();
+  expect(await field.evaluate(input => input.validity.valueMissing)).toBe(true);
+  expect(writes()).toHaveLength(0);
+  await field.fill(end === 'until' ? '2026-11-01' : '0');
+  await save.click();
+  expect(await field.evaluate(input => input.validity.rangeUnderflow)).toBe(true);
+  expect(writes()).toHaveLength(0);
+  const value = end === 'until' ? '2026-11-03' : 2;
+  await field.fill(String(value));
+  await field.locator('..').screenshot({path:info.outputPath('calendar-limit-' + end + '.png')});
+  await save.click();
+  await expect(page.locator('.calendar-editor')).toHaveCount(0);
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0].body.recurrence).toMatchObject({frequency:'daily', [end]:value});
+  expect(writes()[0].body.recurrence[end === 'until' ? 'count' : 'until']).toBeUndefined();
 });
 
 test('calendar month cells and date selector remain readable on narrow screens', async ({ page }) => {
@@ -174,9 +366,68 @@ test('rule create and edit reveal the form below a long rule directory', async (
   await page.getByRole('button', { name: copy.createRule, exact: true }).click();
   await expect(page.getByLabel(copy.ruleName, { exact: true })).toBeInViewport();
   await page.getByRole('button', { name: copy.cancel, exact: true }).click();
-  await page.getByRole('button', { name: copy.edit, exact: true }).first().click();
+  await expect(ruleActions.getByRole('button', { name: copy.edit, exact: true })).toHaveCount(0);
+  await ruleActions.getByRole('button', { name: copy.editAudienceGroup, exact: true }).click();
   await expect(page.getByLabel(copy.ruleName, { exact: true })).toBeInViewport();
   await expect(page.getByLabel(copy.ruleName, { exact: true })).toHaveValue('Rule 0');
+});
+
+test('calendar rule refresh keeps a draft on retry and releases the editor after either permission is lost', async ({ page }) => {
+  await setup(page);
+  const writes = [];
+  await page.route('**/api/saveCalendarRule', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  const rule = { id: 'one', name: 'Plan', version: 1, enabled: true, canUpdate: true,
+    audience: [{ type: 'scope', natureIds: ['n'], departmentIds: ['d'], workGroupIds: ['g'] }],
+    targets: [{ type: 'self' }], actions: ['assign'] };
+  let failed = false;
+  const rules = { status: 'success', people: [], departments: [{ id: 'd', name: 'Operations' }], identities: [],
+    natures: [{ id: 'n', name: 'Team' }], workGroups: [{ id: 'g', name: 'Planning', departmentId: 'd' }], rules: [rule] };
+  await page.route('**/api/getCalendarRules', route => route.fulfill({
+    json: failed ? { status: 'error', message: 'Unavailable' } : rules
+  }));
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.goto('/web/calendar');
+  await button(copy.ruleManage).click();
+  const edit = page.locator('article').getByRole('button', { name: copy.editAudienceGroup, exact: true });
+  await edit.click();
+  const name = page.getByLabel(copy.ruleName, { exact: true });
+  await name.fill('Pending');
+  failed = true;
+  await refresh();
+  await expect(button(copy.retry)).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await expect(edit).toHaveCount(0);
+  failed = false;
+  await button(copy.retry).click();
+  await expect(name).toHaveValue('Pending');
+  const groups = page.locator('form .calendar-condition').nth(2);
+  await groups.locator('summary').click();
+  await groups.getByRole('button').click();
+  await expect(page.getByRole('dialog').locator('.dictionary-option')).toContainText('Planning');
+  rule.canUpdate = false;
+  await refresh();
+  await expect(page.getByText(copy.forbidden, { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(name).toHaveCount(0);
+  await expect(edit).toHaveCount(0);
+  await expect(button(copy.systemCalendar)).toBeEnabled();
+  rule.canUpdate = true;
+  await refresh();
+  await edit.click();
+  await expect(name).toHaveValue(rule.name);
+  await expect(button(copy.systemCalendar)).toBeDisabled();
+  await page.route('**/api/getCalendarConfiguration', route => route.fulfill({
+    json: { status: 'success', permissions: { manage: true, rules: false }, timezoneOffset: 480 }
+  }));
+  await refresh();
+  await expect(button(copy.ruleManage)).toHaveCount(0);
+  await expect(name).toHaveCount(0);
+  await expect(button(copy.systemCalendar)).toBeEnabled();
+  expect(writes).toHaveLength(0);
 });
 
 test('readable calendar rules show only the granted edit and delete actions', async ({ page }) => {
@@ -204,7 +455,7 @@ test('readable calendar rules show only the granted edit and delete actions', as
   await expect(readOnlyCard.getByRole('checkbox')).toHaveCount(0);
   await expect(page.getByRole('button', { name: copy.createRule, exact: true })).toHaveCount(0);
   await expect(editCard.getByRole('button', { name: copy.duplicate, exact: true })).toHaveCount(0);
-  await editCard.getByRole('button', { name: copy.edit, exact: true }).click();
+  await editCard.getByRole('button', { name: copy.editAudienceGroup, exact: true }).click();
   await page.getByLabel(copy.ruleName, { exact: true }).fill('Updated rule');
   await page.getByRole('button', { name: copy.save, exact: true }).click();
   await expect(page.getByText('Updated rule', { exact: true })).toBeVisible();
@@ -220,6 +471,7 @@ test('安排规则复制后编辑保存，批量删除取消不发请求',async(
   await page.route('**/api/saveCalendarRule',async r=>{const body=r.request().postDataJSON();writes.push(body);config.rules.push({...body,id:'copy',version:1});await r.fulfill({json:{status:'success'}});});
   await page.route('**/api/batchCalendarRules',async r=>{writes.push(r.request().postDataJSON());await r.fulfill({json:{status:'success'}});});
   await page.goto('/web/calendar');await page.getByRole('button',{name:copy.ruleManage,exact:true}).click();
+  await expectCompactAction(page.getByRole('button',{name:copy.duplicate,exact:true}));
   await page.getByRole('button',{name:copy.duplicate,exact:true}).click();
   await page.getByLabel(copy.ruleName,{exact:true}).fill('复制后的安排');
   await page.getByRole('button',{name:copy.save,exact:true}).click();
@@ -504,9 +756,10 @@ test('calendar detail keeps leave and close aligned in the final action row',asy
 
 test('calendar uses a shared read only person table without merging names or clipping long roles',async({page},testInfo)=>{
   await setup(page);
-  const people=[{name:'Same name',personReference:'first',positions:[{identityCategory:'Member',department:'Department A',workGroup:'Group A'},{identityCategory:'Second role',department:'An unusually long department name that must wrap without hiding its ending',workGroup:'Coordination work group'}]},{name:'Same name',personReference:'second',positions:[]},...Array.from({length:28},(_,index)=>({name:'Participant '+index,positions:[{identityCategory:'Member',department:'Department '+index,workGroup:'Group '+index}]}))];
+  const people=[{name:'Same name',personReference:'first',positions:[{identityCategory:'Member',department:'Department A',workGroup:'Group A'},{identityCategory:'Second role',department:'An unusually long department name that must wrap without hiding its ending',workGroup:'Group A'}]},{name:'Same name',personReference:'second',positions:[]},...Array.from({length:28},(_,index)=>({name:'Participant '+index,positions:[{identityCategory:'Member',department:'Department '+index,workGroup:'Group '+index}]}))];
   people[2].positionNotice='Historical role not verified';people[2].positions=[{label:'Do not show inferred role'}];
   people[3].positions=[{label:'Original work role display'}];
+  people[4].positions=[{department:'Department A', workGroup:'Department A · Group A', identityCategory:'Member'}];
   const item={id:'roster-event',version:1,occurrenceDate:'2026-11-03',title:'Shared roster',sourceKind:'manual',startAt:'2026-11-03T01:00:00Z',endAt:'2026-11-03T02:00:00Z',visibility:'organization',attending:true,participants:people};
   await page.route('**/api/getCalendar',route=>route.fulfill({json:{status:'success',items:[item]}}));
   await page.route('**/api/resolvePersonLinks',route=>route.fulfill({json:{status:'success',links:[{ref:'reference:first',target:{kind:'contact',key:'contact-first'}}]}}));
@@ -523,6 +776,11 @@ test('calendar uses a shared read only person table without merging names or cli
   await expect(table.getByText('Original work role display',{exact:true})).toHaveCount(1);
   await expect(table.getByText('Same name',{exact:true})).toHaveCount(2);
   await expect(table.locator('tbody tr').first().locator('.readonly-person-position')).toHaveCount(2);
+  const roles = table.locator('tbody tr').first().locator('.readonly-person-position');
+  await expect(roles.locator('.chip-sky')).toHaveText(['Member', 'Second role']);
+  await expect(roles.locator('.chip-blue')).toHaveText(people[0].positions.map(position => position.department));
+  await expect(roles.locator('.chip-green')).toHaveText(['Group A', 'Group A']);
+  await expect(table.locator('tbody tr').nth(4).locator('.chip-green')).toHaveText(picker.groupWithDepartment('Group A',''));
   await expect(table.getByRole('link',{name:'Same name',exact:true})).toHaveAttribute('href',/contact-first/);
   await expect(table.getByText(copy.noPosition,{exact:true})).toBeVisible();
   const geometry=await table.evaluate(node=>{const tableBox=node.getBoundingClientRect(),nameBox=node.querySelector('th').getBoundingClientRect();return {width:tableBox.width,nameWidth:nameBox.width,overflow:node.scrollWidth-node.clientWidth,scroll:getComputedStyle(node).overflowY};});
@@ -533,6 +791,15 @@ test('calendar uses a shared read only person table without merging names or cli
   await page.screenshot({path:testInfo.outputPath('calendar-readonly-table-top.png')});
   await table.getByText('Participant 27',{exact:true}).scrollIntoViewIfNeeded();
   await expect(table.getByText('Participant 27',{exact:true})).toBeInViewport();
+  await dialog.locator('.dialog-body').evaluate(body => { body.scrollTop = body.scrollHeight; });
+  await expect(table.locator('tbody tr').last()).toBeInViewport({ ratio: 0.99 });
+  await expect(table.locator('tbody tr').last().locator('.chip-green')).toHaveText('Group 27');
+  expect(await table.evaluate(node => {
+    const body = node.closest('.dialog-body').getBoundingClientRect();
+    const row = node.querySelector('tbody tr:last-child').getBoundingClientRect();
+    return row.top >= body.top - 1 && row.bottom <= body.bottom + 1 &&
+      [...node.querySelectorAll('.chip')].every(chip => chip.scrollWidth <= chip.clientWidth + 1);
+  })).toBe(true);
   const footer=dialog.locator('.calendar-detail-footer');
   await expect(footer.getByRole('button',{name:copy.close,exact:true})).toBeInViewport();
   await page.screenshot({path:testInfo.outputPath('calendar-readonly-table-bottom.png')});
@@ -621,4 +888,112 @@ for (const saveScope of ['instance','following','series']) test('calendar scope 
   await expect(name).toHaveValue('Series title');
   await expect(page.getByLabel(copy.allDay,{exact:true})).not.toBeChecked();
   await expect(page.getByLabel(copy.reminders,{exact:true})).toHaveValue('60');
+});
+
+
+test('calendar restores timed dates after all day and preserves explicit and multi-day edits', async ({ page }, info) => {
+  const calls = await setup(page);
+  const field = key => page.getByLabel(copy[key], { exact: true });
+  const all = field('allDay'), start = field('startDate'), end = field('endDate');
+  const scope = page.getByRole('combobox', { name: copy.scope, exact: true });
+  const date = '2028-02-29';
+  const save = async () => {
+    await page.getByRole('button', { name: copy.save, exact: true }).click();
+    await expect(page).toHaveURL(/\/web\/calendar$/);
+    const body = calls.filter(item => item.name === 'saveCalendarEvent').at(-1).body;
+    expect(body).not.toHaveProperty('autoEndDate');
+    return body;
+  };
+  await page.goto('/web/calendar/edit?date=' + date);
+  await field('name').fill('Test event');
+  await all.check();
+  await expect(end).toHaveValue('2028-03-01');
+  await all.uncheck();
+  await expect(end).toHaveValue(date);
+  await all.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: info.outputPath('same-date.png'), scale: 'css', animations: 'disabled' });
+  const form = await save();
+  expect(form).toMatchObject({ allDay: false, startDate: date, endDate: date, startTime: '09:00', endTime: '10:00' });
+  const item = { id: 'saved', version: 1, occurrenceDate: date, visibility: 'private', targets: form.targets, canUpdate: true,
+    startAt: date + 'T01:00:00Z', endAt: date + 'T02:00:00Z', form, seriesForm: form };
+  await page.route('**/api/getCalendar', route => route.fulfill({ json: { status: 'success', items: [item] } }));
+  await page.goto('/web/calendar/edit?id=saved&date=' + date);
+  await expect(field('endTime')).toHaveValue('10:00');
+  await all.check();
+  await scope.selectOption('series');
+  await all.check();
+  await end.fill('2028-03-03');
+  await scope.selectOption('following');
+  await all.uncheck();
+  await expect(end).toHaveValue(date);
+  await all.check();
+  await start.fill('2028-12-31');
+  await expect(end).toHaveValue('2029-01-01');
+  await all.uncheck();
+  await expect(end).toHaveValue('2028-12-31');
+  await scope.selectOption('series');
+  await all.uncheck();
+  await expect(end).toHaveValue('2028-03-03');
+  await all.check();
+  await all.uncheck();
+  await expect(end).toHaveValue('2028-03-03');
+  await all.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: info.outputPath('explicit-end.png'), scale: 'css', animations: 'disabled' });
+  expect(await save()).toMatchObject({ id: item.id, scope: 'series', allDay: false, startDate: date, endDate: '2028-03-03' });
+});
+
+test('weekly choices wrap compactly and notes use the standard input styling', async ({ page }, info) => {
+  await mockApi(page);
+  await page.goto('/web/calendar/edit');
+  const description = page.getByLabel(copy.description, {exact:true});
+  await expect(description).toHaveCSS('resize', 'vertical');
+  await expect(description).not.toHaveCSS('border-radius', '0px');
+  await page.locator('select').filter({has:page.locator('option[value=weekly]')}).selectOption('weekly');
+  const week = page.locator('.calendar-weekdays');
+  await expect(week.locator('input')).toHaveCount(7);
+  await week.locator('input').first().check();
+  await expect(week.locator('input').first()).toBeChecked();
+  expect(await week.evaluate(el => el.scrollWidth <= el.clientWidth && new Set([...el.children].map(item => item.offsetTop)).size <= 2)).toBe(true);
+  await week.screenshot({path:info.outputPath('weekly-choices.png')});
+});
+
+test('short dialog keeps a full-length event title, last action and both footer rows reachable', async ({ page }) => {
+  await setup(page);
+  const date = '2026-11-14';
+  const item = {
+    id: 'meeting', occurrenceDate: date, title: '工作安排讨论会暨培训'.repeat(12),
+    startAt: date+'T01:00:00Z', endAt: date+'T02:00:00Z', sourceKind: 'manual',
+    description: 'Agenda '.repeat(40), visibility: 'organization', attending: true, canUpdate: true, canCancel: true
+  };
+  await page.route('**/api/getCalendar', route => route.fulfill({ json: { status: 'success', items: [item] } }));
+  await page.goto('/web/calendar?date='+date);
+  const event = page.locator('.calendar-event').first();
+  for (const [width, height] of [[320, 284], [568, 320], [768, 284], [844, 390]]) {
+    await page.setViewportSize({ width, height });
+    await event.click();
+    const dialog = page.getByRole('dialog', { name: item.title });
+    const title = dialog.locator('.dialog-heading');
+    await expect(title).toHaveText(item.title);
+    expect(await title.evaluate(node => {
+      node.scrollTop = node.scrollHeight;
+      return node.scrollHeight - node.scrollTop - node.clientHeight;
+    })).toBeLessThanOrEqual(1);
+    const body = dialog.locator('.dialog-body');
+    const offset = await page.evaluate(() => window.scrollY);
+    await body.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    const download = body.getByRole('button', { name: copy.download, exact: true });
+    await expect.poll(() => download.evaluate(node => {
+      const bounds = node.closest('.dialog-body').getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      return rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1;
+    })).toBe(true);
+    await expect(dialog.locator('.dialog-header button')).toBeInViewport({ ratio: 1 });
+    const actions = dialog.locator('.dialog-footer button');
+    await expect(actions).toHaveCount(4);
+    for (const action of await actions.all()) await expect(action).toBeInViewport({ ratio: 1 });
+    await actions.last().click();
+    await expect(dialog).toHaveCount(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(offset);
+    await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden');
+  }
 });

@@ -1,0 +1,46 @@
+/* 仅强调对象名称、选项和分节标题。正文、说明和计数不跟随整卡加粗。 */
+.flow-step-meta person-link,
+.flow-detail-processed-text person-link,
+.flow-detail-text person-link,
+.ui-object-name,
+.ui-list-filter-chip,
+.workspace-secondary-tabs > .tab,
+.app-view-tab,
+.message-tab,
+.dimension-option-name,
+.dimension-title,
+.permission-item-title,
+.configuration-name,
+.assignment-card-title,
+.activity-object-name,
+.scoring-activity-name,
+.scoring-object-table-name,
+.designation-name,
+.readonly-person-table-name,
+.portal-organization-name,
+.organization-meta-name,
+.result-col-target-name,
+.result-col-popup-name,
+.authorization-selected-name,
+.authorization-group-name,
+.identity-code-tab,
+.copy-summary-title,
+.scorer-card-title,
+.approval-card-title,
+.approval-file-name,
+.sig-source-section-title,
+.sig-source-item-name,
+.merit-group-head-title,
+.venue-rule-section-title,
+.result-group-mode-chip,
+.grade-band-bubble-name {
+  font-weight: var(--ui-weight-object, 700) !important;
+}
+
+.ui-object-note,
+.activity-list-description,
+.organization-item-meta,
+.identity-item-detail,
+.scoring-guidance-value {
+  font-weight: var(--ui-weight-body, 400);
+}

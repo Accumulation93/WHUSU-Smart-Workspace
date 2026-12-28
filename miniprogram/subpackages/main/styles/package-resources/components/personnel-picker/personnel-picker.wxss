@@ -1,0 +1,474 @@
+.personnel-picker-overlay {
+  --ui-dialog-width: min(704rpx, calc(100vw - 32rpx));
+  --ui-dialog-max-height: calc(100vh - 64rpx);
+}
+
+.personnel-picker-shell.popup-card {
+  overflow: hidden;
+  padding: var(--ui-dialog-padding, 32rpx);
+  border-radius: var(--ui-dialog-radius, 30rpx);
+  background: linear-gradient(145deg, rgba(255,255,255,0.985), rgba(247,250,255,0.95));
+  border: 1rpx solid rgba(255,255,255,0.90);
+  box-shadow:
+    0 28rpx 64rpx rgba(15,23,42,0.18),
+    inset 0 1rpx 0 rgba(255,255,255,0.96);
+  box-sizing: border-box;
+}
+
+.personnel-picker-header,
+.personnel-picker-footer {
+  flex: none;
+}
+
+.personnel-picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-dialog-section-gap, 20rpx);
+}
+
+.personnel-picker-header .personnel-picker-title-scroll.ui-dialog-scroll--x {
+  flex: 1 1 0%;
+  width: 0;
+  min-width: 0;
+}
+
+.personnel-picker-title {
+  min-width: 0;
+  color: #0f172a;
+  font-size: var(--ui-dialog-title-size, 30rpx);
+  font-weight: 800;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.personnel-picker-close {
+  flex: none;
+}
+
+.personnel-picker-body {
+  max-height: calc(100vh - 250rpx);
+  touch-action: pan-y;
+}
+
+.personnel-picker-shell .personnel-picker-body.ui-dialog-body.ui-dialog-content {
+  --picker-stack-edge: var(--ui-dialog-body-padding, 18rpx);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.personnel-picker-stack {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  padding-left: var(--picker-stack-edge);
+  padding-right: var(--picker-stack-edge);
+  gap: var(--ui-dialog-section-gap, 20rpx);
+}
+
+.personnel-picker-footer {
+  border-top: 1rpx solid rgba(219,229,241,0.72);
+  background: transparent;
+}
+
+.object-picker-actions.button-row {
+  margin: 0 0 var(--ui-list-gap);
+}
+.personnel-picker-shell .object-picker-actions.button-row > .secondary-btn {
+  font-size: var(--ui-type-meta);
+  min-height: var(--ui-control-height);
+}
+.object-picker-feedback { grid-column: 1 / -1; min-width: 0; }
+.object-picker-feedback:empty { display: none; }
+.object-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-list-gap);
+  padding: 2px 2px 4px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.object-picker-grid .personnel-picker-card {
+  min-width: 0;
+  margin: 0;
+  align-items: center;
+  gap: var(--ui-inline-gap);
+  min-height: var(--ui-control-height);
+}
+.object-picker-grid .personnel-picker-card:only-child,
+.object-picker-grid .object-picker-detail { grid-column: 1 / -1; }
+.object-picker-grid .personnel-picker-name { overflow-wrap: anywhere; }
+/* 短选项两侧预留相同宽度。图标贴右，切换选中状态时名称与标签不动。 */
+.object-picker-grid .object-picker-card:not(.object-picker-detail) {
+  position: relative;
+  --object-choice-icon: 22rpx;
+  padding-left: calc(var(--object-choice-icon) + 2 * var(--ui-label-gap));
+  padding-right: calc(var(--object-choice-icon) + 2 * var(--ui-label-gap));
+}
+.object-choice-mark {
+  position: absolute;
+  right: var(--ui-label-gap);
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+/* 已选对象整卡可取消。手机端只放大叉号，左右等量留白，保证长名称和标签仍在卡片中间。 */
+@media (max-width: 519px) {
+  .object-picker-grid .object-picker-current:not(.object-picker-detail) {
+    --object-choice-icon: calc(22rpx + 8px);
+  }
+  .object-picker-current:not(.object-picker-detail) .personnel-picker-name,
+  .object-picker-current:not(.object-picker-detail) .ui-role-tag {
+    text-wrap: balance;
+  }
+  .object-picker-current .object-choice-mark {
+    right: 8px;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%) scale(1.6);
+  }
+}
+@media (min-width: 520px) {
+  .object-picker-grid .object-picker-card:not(.object-picker-detail) { --object-choice-icon: 16px; }
+}
+@media (min-width: 900px) {
+  .object-picker-grid .object-picker-card:not(.object-picker-detail) { --object-choice-icon: 14px; }
+}
+.object-picker-grid .personnel-picker-card-selected .personnel-picker-name { color: var(--ui-blue-700); }
+.object-picker-description {
+  margin-top: var(--ui-label-gap);
+  color: var(--ui-text-muted);
+  font-size: var(--ui-type-meta);
+  line-height: var(--ui-leading-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.object-picker-inactive { opacity: .6; }
+@media (min-width: 520px) {
+  .object-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 900px) {
+  .object-picker-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .object-picker-grid .object-picker-detail { grid-column: span 2; }
+}
+
+.object-picker-grid .personnel-picker-card.object-picker-wide { grid-column: 1 / -1; }
+
+.personnel-picker-context {
+  color: #334155;
+  font-size: var(--ui-type-body);
+  line-height: 1.6;
+}
+
+.personnel-picker-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-inline-gap, 12rpx);
+  margin-bottom: var(--ui-section-gap, 16rpx);
+  color: #0f172a;
+  font-size: var(--ui-dialog-label-size);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+/* 已选仅作核对摘要，把首屏空间留给筛选与候选岗位。 */
+.personnel-picker-selected-head {
+  min-height: 60rpx;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+  color: #64748b;
+  font-size: var(--ui-dialog-meta-size);
+}
+
+/* 与同一行的文字操作保持相同最小高度，首次勾选不推移下方候选。 */
+@media (min-width: 520px) {
+  .personnel-picker-selected-head { min-height: 34px; }
+}
+@media (min-width: 900px) and (orientation: landscape) {
+  .personnel-picker-selected-head { min-height: 32px; }
+}
+
+.personnel-picker-count {
+  margin-right: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ui-blue-700);
+  font-size: var(--ui-dialog-meta-size);
+  font-weight: 600;
+}
+
+.personnel-picker-expand {
+  flex: none;
+  font-size: var(--ui-dialog-meta-size);
+}
+
+/* 堆叠间距由 stack 统一提供，避免筛选栏与候选区之间再次叠加分区间距。 */
+.personnel-picker-stack.ui-dialog-stack > .personnel-picker-section {
+  margin-top: 0;
+}
+
+.personnel-picker-stack > .personnel-picker-selection-summary,
+.personnel-picker-stack > .personnel-picker-toolbar {
+  padding-top: var(--ui-inline-gap);
+  padding-bottom: var(--ui-inline-gap);
+}
+
+.personnel-picker-section > .personnel-picker-section-head:not(.personnel-picker-selected-head) {
+  margin-bottom: var(--ui-inline-gap);
+}
+
+.personnel-picker-list {
+  width: 100%;
+  padding: 4rpx 0 0;
+  box-sizing: border-box;
+  touch-action: pan-y;
+}
+
+/* 微信滚动条贴着列表内容边缘，留白放在卡片外侧，保留原生滚动提示。 */
+.personnel-picker-list .personnel-picker-card:not(.object-picker-card) {
+  width: calc(100% - 14px);
+  margin-left: 7px;
+  margin-right: 7px;
+}
+.personnel-picker-list .object-picker-grid {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+
+/* 内容短时自然收缩，内容长时在自身视口内滚动，不恢复固定空白工作区。 */
+.personnel-picker-shell .personnel-picker-option-list {
+  height: auto;
+  min-height: 0;
+  max-height: min(56vh, var(--picker-list-cap, 56vh), max(var(--picker-list-floor), calc(var(--ui-dialog-available) - var(--picker-list-reserve))));
+}
+
+.personnel-picker-shell .personnel-picker-selected-list {
+  height: auto;
+  min-height: 0;
+  max-height: min(44vh, max(22vh, calc(246px - var(--kb-height, 0px))));
+  margin-top: var(--ui-inline-gap, 12rpx);
+}
+
+/* 单张已选卡的多行岗位尽量完整显示，长列表仍使用原有的独立滚动区。 */
+.personnel-picker-shell .personnel-picker-selected-list.personnel-picker-single-selection {
+  max-height: min(56vh, 320px);
+}
+
+.personnel-picker-card-content {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  gap: var(--ui-inline-gap, 12rpx);
+}
+
+.personnel-picker-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.personnel-picker-name {
+  color: #0f172a;
+  font-size: var(--ui-type-body);
+  font-weight: 800;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.personnel-picker-assignment-list,
+.personnel-picker-assignment {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  gap: var(--ui-label-gap, 6px);
+  flex-wrap: wrap;
+  align-items: center;
+}
+.personnel-picker-assignment-list {
+  margin-top: var(--ui-label-gap, 6px);
+}
+.personnel-picker-assignment + .personnel-picker-assignment {
+  padding-top: var(--ui-label-gap, 6px);
+  border-top: 1px solid var(--ui-line-blue);
+}
+.object-picker-grid .object-picker-card:not(.object-picker-detail) .personnel-picker-assignment {
+  justify-content: center;
+}
+
+.personnel-picker-empty,
+.personnel-picker-error {
+  padding: 20rpx 12rpx;
+  color: #64748b;
+  font-size: var(--ui-type-body);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.personnel-picker-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-inline-gap, 12rpx);
+  flex-wrap: wrap;
+}
+
+@media (min-width: 520px) and (max-width: 899px) {
+  .personnel-picker-overlay {
+    --ui-dialog-width: min(760px, calc(100vw - 48px));
+    --ui-dialog-max-height: calc(100vh - 48px);
+  }
+  .personnel-picker-body { max-height: calc(100vh - 190px); }
+  .personnel-picker-shell .personnel-picker-option-list { --picker-list-cap: 560px; }
+  .personnel-picker-shell .personnel-picker-selected-list { max-height: min(22vh, 200px); }
+  .personnel-picker-chevron { width: 6px; height: 6px; border-width: 1px; }
+  .personnel-picker-card-content { gap: 10px; }
+}
+
+@media (min-width: 900px) and (orientation: landscape) {
+  .personnel-picker-overlay {
+    --ui-dialog-width: min(1024px, calc(100vw - 44px));
+    --ui-dialog-max-height: calc(100vh - 44px);
+  }
+  .personnel-picker-body { max-height: calc(100vh - 174px); }
+  .personnel-picker-shell .personnel-picker-option-list { --picker-list-cap: 480px; }
+  .personnel-picker-shell .personnel-picker-selected-list { max-height: min(22vh, 180px); }
+  .personnel-picker-chevron { width: 6px; height: 6px; border-width: 1px; }
+  .personnel-picker-card-content { gap: 8px; }
+}
+
+/* 将标题、当前选择、筛选和操作区留在候选列表之外。短屏仍保留可独立滚动的列表。 */
+.personnel-picker-shell {
+  --picker-list-reserve: 784rpx;
+  --picker-list-floor: 296rpx;
+}
+.personnel-picker-shell .personnel-picker-object-list {
+  --picker-list-reserve: 680rpx;
+}
+/* 窄屏末卡的长部门标签换行后，收键盘时应能同时看见姓名与岗位。 */
+@media (max-width: 519px) and (orientation: portrait) {
+  .personnel-picker-shell .personnel-picker-option-list:not(.personnel-picker-object-list) {
+    --picker-list-floor: max(296rpx, calc(246px - var(--kb-height, 0px)));
+  }
+}
+/* 已选对象保留完整归属，给长部门标签比候选多留一列的空间。 */
+.personnel-picker-selected-list .object-picker-grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 520px) {
+  .personnel-picker-selected-list .object-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .personnel-picker-list .scroll-tail-space { max-height: 10px; }
+}
+@media (min-width: 900px) {
+  .personnel-picker-selected-list .object-picker-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 359px) and (orientation: portrait) {
+  .personnel-picker-option-list .object-picker-grid { grid-template-columns: minmax(0, 1fr); }
+  .personnel-picker-shell .personnel-picker-object-list {
+    --picker-list-floor: max(296rpx, calc(184px - var(--kb-height, 0px)));
+  }
+}
+@media (min-width: 520px) {
+  .personnel-picker-shell {
+    --picker-list-reserve: 434px;
+    --picker-list-floor: 164px;
+  }
+  .personnel-picker-shell .personnel-picker-object-list { --picker-list-reserve: 382px; }
+}
+
+/* 矮窗口输入时收紧上下与列表尾端留白。沿用弹窗提供的键盘高度，保留原点击尺寸。 */
+@media (max-height: 600px) {
+  .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid {
+    --picker-body-gap: max(0px, calc(var(--ui-dialog-body-padding) - var(--kb-height, 0px)));
+    --picker-panel-gap: max(0px, calc(var(--ui-dialog-section-padding) - var(--kb-height, 0px)));
+    --picker-inset: max(2px, var(--picker-body-gap));
+    padding-top: max(2px, var(--picker-panel-gap));
+    padding-bottom: max(2px, var(--picker-panel-gap));
+  }
+  .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-header {
+    padding-top: 0;
+    padding-bottom: max(0px, calc(2px - var(--kb-height, 0px)));
+    margin-bottom: var(--picker-inset);
+  }
+  .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-footer {
+    padding-top: var(--picker-inset);
+  }
+  .personnel-picker-stack { --ui-dialog-body-padding: var(--picker-inset); }
+  .personnel-picker-stack > .personnel-picker-section:not(.personnel-picker-selection-summary) {
+    padding-bottom: var(--picker-panel-gap);
+  }
+  .personnel-picker-option-list .object-picker-grid { padding-bottom: var(--picker-body-gap); }
+  .personnel-picker-shell .personnel-picker-body .personnel-picker-option-list .scroll-tail-space {
+    height: var(--picker-inset);
+  }
+}
+
+/* 已选和候选末卡后保留滚动留白，不再重复叠加卡间距。 */
+@media (max-width: 519px) and (max-height: 600px) {
+  .personnel-picker-list .personnel-picker-card:not(.object-picker-card):last-child {
+    margin-bottom: max(0px, calc(var(--ui-list-gap) - var(--kb-height, 0px)));
+  }
+  .personnel-picker-selected-list .personnel-picker-person-tail {
+    max-height: max(var(--picker-inset), calc(28rpx - var(--kb-height, 0px)));
+  }
+}
+
+/* 小屏键盘弹出后，标题、底栏和两行标签卡合计约 176px。优先收紧标签两侧留白。 */
+@media (max-width: 389px) and (max-height: 600px) {
+  .personnel-picker-card:not(.object-picker-card) .ui-role-tag {
+    --picker-tag-inset: min(8px, max(2px, calc(8px - var(--kb-height, 0px)), calc(var(--ui-dialog-available) - 176px)));
+    padding-left: var(--picker-tag-inset);
+    padding-right: var(--picker-tag-inset);
+  }
+}
+
+/* 极矮横屏收键后，长标题沿用横向滚动，末卡与操作区之间只保留列表尾部留白。 */
+@media (orientation: landscape) and (max-height: 360px) and (max-width: 640px),
+       (orientation: landscape) and (max-height: 300px) {
+  .personnel-picker-header .personnel-picker-title {
+    width: max-content;
+    white-space: nowrap;
+  }
+  .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid {
+    --picker-body-gap: max(0px, calc(2px - var(--kb-height, 0px)));
+  }
+  .personnel-picker-shell .personnel-picker-option-list .personnel-picker-card:last-child { margin-bottom: 0; }
+}
+@media (orientation: landscape) and (max-height: 360px) and (max-width: 640px) {
+  .personnel-picker-option-list .object-picker-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 极矮横屏上，长职能组名称和部门并排显示，保留完整文字与原点击高度。 */
+@media (orientation: landscape) and (min-width: 520px) and (max-width: 640px) and (max-height: 360px) {
+  .object-picker-grid .object-picker-card.object-picker-wide:not(.object-picker-detail) {
+    padding-top: var(--picker-body-gap);
+    padding-bottom: var(--picker-body-gap);
+  }
+  .object-picker-grid .object-picker-wide:not(.object-picker-detail) .personnel-picker-main {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-inline-gap);
+  }
+  .object-picker-wide:not(.object-picker-detail) .personnel-picker-name,
+  .object-picker-wide:not(.object-picker-detail) .personnel-picker-assignment-list {
+    flex: 1;
+    min-width: 0;
+    margin-top: 0;
+  }
+  .object-picker-wide:not(.object-picker-detail) .personnel-picker-name,
+  .object-picker-wide:not(.object-picker-detail) .ui-role-tag {
+    line-height: var(--ui-leading-control);
+  }
+}
+
+@media (orientation: landscape) and (max-height: 300px) and (max-width: 519px) {
+  .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid {
+    --picker-panel-gap: var(--picker-body-gap);
+  }
+  .personnel-picker-card:not(.object-picker-card) .ui-role-tag {
+    padding-left: 2px;
+    padding-right: 2px;
+  }
+}

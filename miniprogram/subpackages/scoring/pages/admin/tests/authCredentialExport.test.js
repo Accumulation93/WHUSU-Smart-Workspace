@@ -61,7 +61,9 @@ function createHarness() {
       if (id.endsWith('/actionFeedback')) return () => wxStub.showModal();
       if (id.indexOf('locales/zh-CN/generated') >= 0) return require(path.resolve(moduleDir, id));
       if (id === '../../../../../locales/zh-CN/home' || id === '../../../../../locales/zh-CN/authorization'
-        || id === '../../../../../utils/hrProfileStatusView') return require(path.resolve(moduleDir, id));
+        || id === '../../../../../utils/hrProfileStatusView' || id === '../../../../../utils/dialogFocus') {
+        return require(path.resolve(moduleDir, id));
+      }
       if (/utils\/api$/.test(id)) {
         return {
           callFunction: () => Promise.reject(new Error('未预期的 callFunction')),

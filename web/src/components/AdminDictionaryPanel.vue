@@ -18,10 +18,12 @@
       </label>
       <label v-if="kind === 'workGroups'" class="field">
         <span class="field-label">{{ ui.copy_7ee1272d5b }}</span>
-        <select v-model="form.departmentId" class="field-input" :disabled="blocked">
-          <option value="" disabled>{{ ui.copy_eada426deb }}</option>
-          <option v-for="department in departments" :key="department.id" :value="department.id">{{ department.name }}</option>
-        </select>
+        <WrappingSelect :label="departmentLabel">
+          <select v-model="form.departmentId" class="field-input" :disabled="blocked">
+            <option value="" disabled>{{ ui.copy_eada426deb }}</option>
+            <option v-for="department in departments" :key="department.id" :value="department.id">{{ department.name }}</option>
+          </select>
+        </WrappingSelect>
       </label>
       <label class="field">
         <span class="field-label">{{ config.description }}</span>
@@ -82,6 +84,7 @@
 </template>
 
 <script setup>
+import WrappingSelect from '@/components/WrappingSelect.vue';
 import WorkGroupLabel from './WorkGroupLabel.vue';
 import { useAdminCapability, useAdminAuthorizationAccess } from '@/runtime/adminCapabilities.js';
 const authorizationAccess = useAdminAuthorizationAccess();
@@ -139,6 +142,7 @@ const config = computed(() => configs[props.kind]);
 const editor = ref(null);
 const rows = ref([]);
 const departments = ref([]);
+const departmentLabel = computed(() => departments.value.find(item => item.id === form.value.departmentId)?.name || ui.copy_eada426deb);
 const natures = ref([]), relationEnabled=ref(false),natureFilter = ref(''), identityPreview = ref(null), pendingPayload = ref(null), descriptionChoice = ref(''), forceStage = ref(false);
 const visibleRows = computed(() => props.kind !== 'identities' || !natureFilter.value ? rows.value : rows.value.filter(row => natureFilter.value === 'pending' ? !(row.natureIds || []).length : (row.natureIds || []).includes(natureFilter.value)));
 function natureNames(ids) { return (ids || []).map(id => natures.value.find(item => item.id === id)?.name).filter(Boolean).join(' · '); }
@@ -217,10 +221,8 @@ async function save() {
     requireSuccess(await callApi(config.value.saveApi, payload));
     if (!current()) return;
     props.state.resetAfterRead = true;
-    const refreshed = await load();
-    if (!current()) return;
-    if (refreshed) reset();
-    showToast(config.value.saved);
+    await load();
+    if (current() && loadNotice.value) showToast(config.value.saved);
   } catch (error) { if (current()) actionNotice.value = errorText(error, dept.copy_215e3c57da); }
   finally { if (current()) busy.value = false; }
 }
@@ -234,7 +236,8 @@ async function confirmIdentity() {
     requireSuccess(await callApi('saveIdentity',{...pendingPayload.value,impactToken:preview.impactToken,mergeVersion:preview.version,descriptionChoice:descriptionChoice.value,forceDetach:forceStage.value}));
     if(disposed||expected!==scope())return;
     identityPreview.value=null;pendingPayload.value=null;props.state.resetAfterRead=true;
-    await load();if(disposed||expected!==scope())return;showToast(relations.saved);
+    await load();
+    if (!disposed && expected === scope() && loadNotice.value) showToast(relations.saved);
   } catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,dept.copy_215e3c57da);}
   finally{if(!disposed&&expected===scope())busy.value=false;}
 }
@@ -261,7 +264,7 @@ async function remove(row) {
     await load();
     if (!current()) return;
     if (form.value.id === target.id) reset();
-    showToast(config.value.deleted);
+    if (loadNotice.value) showToast(config.value.deleted);
   } catch (error) { if (current()) actionNotice.value = errorText(error, dept.copy_076bb5d383); }
   finally { if (current()) busy.value = false; }
 }

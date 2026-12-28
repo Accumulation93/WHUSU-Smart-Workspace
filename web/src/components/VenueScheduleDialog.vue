@@ -1,6 +1,6 @@
 <template>
   <GlassDialog :title="venue.name" :busy="bookingBusy" @close="close">
-    <div class="stack">
+    <div class="stack schedule-panel">
       <div class="schedule-nav">
         <button type="button" class="btn btn-secondary" :disabled="bookingBusy" @click="changeWeek(-7)">‹</button>
         <span>{{ ui.weekFrom(start) }}</span>
@@ -9,20 +9,21 @@
       <p v-if="notice" role="alert">{{ notice }}</p>
       <button v-if="notice" type="button" class="btn btn-secondary" @click="load">{{ copy.common.retry }}</button>
       <div v-if="loading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
-      <div v-else-if="!notice" class="schedule-scroll">
+      <div v-else-if="!notice" ref="scheduleScroll" class="schedule-scroll" @scroll.passive="measureDays">
         <div class="schedule-grid">
-          <div><div class="schedule-heading">{{ ui.copy_4202a27ca6 }}</div><div v-for="hour in 24" :key="hour" class="schedule-hour">{{ toTime((hour - 1) * 60) }}</div></div>
+          <div class="schedule-hours"><div class="schedule-heading"><span>{{ ui.copy_4202a27ca6 }}</span></div><div v-for="hour in 24" :key="hour" class="schedule-hour">{{ toTime((hour - 1) * 60) }}</div></div>
           <div v-for="(day, index) in columns" :key="day.date">
             <div class="schedule-heading">{{ weekdays[index] }}<br />{{ day.date.slice(5) }}</div>
             <div class="schedule-day">
               <div v-for="(slot, slotIndex) in day.openSlots" :key="'open-' + slotIndex" class="schedule-block open" :style="position(slot)" />
               <button v-for="minute in day.targets" :key="'target-' + minute" type="button" class="schedule-target" :aria-label="day.date + ' ' + toTime(minute)" :style="position({ timeStart: toTime(minute), timeEnd: toTime(Math.min(1440, minute + 30)) })" @click="select(day, minute)" />
-              <button v-for="(slot, slotIndex) in day.bookedSlots" :key="'booking-' + slotIndex" type="button" class="schedule-block event" :class="slot.status === 'pending' ? 'pending' : 'booked'" :style="position(slot)" @click="openBooking(slot)">{{ slot.title || ui.copy_8aa6e63e5e }}</button>
-              <button v-for="(slot, slotIndex) in day.activitySlots" :key="'activity-' + slotIndex" type="button" class="schedule-block event activity" :style="position(slot)" @click="activity = { ...slot, date: day.date }">{{ slot.ruleName || ui.copy_acd4c5c171 }}</button>
+              <button v-for="(slot, slotIndex) in day.bookedSlots" :key="'booking-' + slotIndex" type="button" class="schedule-block event" :class="slot.status === 'pending' ? 'pending' : 'booked'" :style="position(slot)" @click="openBooking(slot)" :title="slot.title || ui.copy_8aa6e63e5e"><span>{{ slot.title || ui.copy_8aa6e63e5e }}</span></button>
+              <button v-for="(slot, slotIndex) in day.activitySlots" :key="'activity-' + slotIndex" type="button" class="schedule-block event activity" :style="position(slot)" @click="activity = { ...slot, date: day.date }" :title="slot.ruleName || ui.copy_acd4c5c171"><span>{{ slot.ruleName || ui.copy_acd4c5c171 }}</span></button>
             </div>
           </div>
         </div>
       </div>
+      <span v-if="moreDays" class="schedule-more-days" aria-hidden="true"></span>
     </div>
     <template #footer><div class="row row-wrap schedule-legend"><span class="chip chip-green">{{ ui.copy_eb3a2a30a8 }}</span><span class="chip chip-orange">{{ ui.copy_1c5bbf664c }}</span><span class="chip chip-sky">{{ ui.copy_310d71700e }}</span><span class="chip chip-blue">{{ ui.copy_49eedaa56d }}</span><span class="chip">{{ ui.copy_6a72419c84 }}</span></div></template>
   </GlassDialog>
@@ -48,6 +49,19 @@ import { formatTimeRange, formatListTime } from '@/runtime/dateTime.js';
 import { session } from '@/runtime/session.js';
 import { cycleLabel } from '@/runtime/venueRules.js';
 import { addDays, weekStart, toMinute, toTime, startAllowed, scheduleInstant } from '@/runtime/venueTime.js';
+const scheduleScroll = ref(null), moreDays = ref(false);
+function measureDays() {
+  const node = scheduleScroll.value;
+  moreDays.value = Boolean(node && node.scrollWidth - node.clientWidth - node.scrollLeft > 1);
+}
+watch(scheduleScroll, (node, previous, cleanup) => {
+  measureDays();
+  if (!node) return;
+  const observer = new ResizeObserver(measureDays);
+  observer.observe(node);
+  observer.observe(node.firstElementChild);
+  cleanup(() => observer.disconnect());
+}, { flush: 'post' });
 const props = defineProps({ venue: { type: Object, required: true }, adminMode: Boolean, canBook: Boolean });
 const emit = defineEmits(['close', 'book', 'busy', 'editing']);
 const start = ref(weekStart(formatListTime(Date.now()).slice(0, 10)));
@@ -61,7 +75,7 @@ const columns = computed(() => Array.from({ length: 7 }, (_, index) => {
   const day = days.value.find(item => item.date === date) || { date, openSlots: [], bookedSlots: [], activitySlots: [] };
   const targets = new Set();
   for (const slot of day.openSlots || []) for (let minute = toMinute(slot.timeStart); minute < toMinute(slot.timeEnd); minute += 30) {
-    if (props.adminMode ? props.canBook && adminTime.freeRanges(day).some(range => minute >= range[0] && minute < Math.min(range[1], 1439)) : startAllowed(day, date, minute, props.venue.bookingWindow)) targets.add(minute);
+    if (props.canBook && (props.adminMode ? adminTime.freeRanges(day).some(range => minute >= range[0] && minute < Math.min(range[1], 1439)) : startAllowed(day, date, minute, props.venue.bookingWindow))) targets.add(minute);
   }
   return { ...day, targets: [...targets] };
 }));
@@ -78,7 +92,8 @@ function select(day, minute) {
 }
 function openBooking(slot) {
   if (slot.visibility !== 'details') { occupied.value = { timeStart: slot.timeStart, timeEnd: slot.timeEnd }; return; }
-  detail.value = { ...slot, fullTimeStart: scheduleInstant(slot.fullTimeStart), fullTimeEnd: scheduleInstant(slot.fullTimeEnd) };
+  detail.value = { ...slot, fullTimeStart: slot.timeStartInstant || scheduleInstant(slot.fullTimeStart),
+    fullTimeEnd: slot.timeEndInstant || scheduleInstant(slot.fullTimeEnd) };
 }
 function activityTime(boundary) {
   const slot = activity.value;
@@ -125,18 +140,82 @@ onBeforeUnmount(() => { disposed = true; generation++; });
 .schedule-nav { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; justify-content: center; gap: var(--ui-inline-gap); background: var(--ui-card-bg); }
 .schedule-nav > button { flex: none; width: var(--ui-control-height); min-width: var(--ui-control-height); padding: var(--ui-control-padding-y); }
 .schedule-nav > span { flex: 1; min-width: 0; text-align: center; white-space: nowrap; }
-.schedule-scroll { overflow-x: auto; }
-.schedule-grid { display: grid; grid-template-columns: var(--ui-schedule-time-width) repeat(7, minmax(var(--ui-schedule-day-width), 1fr)); }
-.schedule-heading { height: var(--ui-schedule-header-height); box-sizing: border-box; text-align: center; font-size: var(--ui-type-caption); line-height: 1.2; }
+.schedule-panel:has(.schedule-scroll) { position: relative; min-height: 0; flex-shrink: 1; }
+.schedule-hours .schedule-heading span { width: 2em; text-wrap: balance; }
+.schedule-more-days {
+  position: absolute;
+  pointer-events: none;
+  z-index: 6;
+  right: 0;
+  top: calc(var(--ui-control-height) + var(--ui-card-gap));
+  width: var(--ui-compact-height);
+  height: var(--ui-control-height);
+  display: grid;
+  place-items: center;
+  background: linear-gradient(to right, transparent, var(--ui-on-primary) 65%);
+  border-radius: 0 var(--ui-compact-radius) 0 0;
+}
+.schedule-more-days::after {
+  content: '';
+  width: var(--ui-inline-gap);
+  height: var(--ui-inline-gap);
+  border-top: 2px solid var(--ui-blue-700);
+  border-right: 2px solid var(--ui-blue-700);
+  transform: rotate(45deg);
+}
+.schedule-scroll {
+  --ui-schedule-hour-height: calc(2 * var(--ui-inline-control-height));
+  --ui-schedule-header-height: var(--ui-control-height);
+  --ui-schedule-time-width: var(--ui-control-height);
+  --ui-schedule-day-width: var(--ui-control-height);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: var(--ui-schedule-header-height);
+  scroll-padding-left: var(--ui-schedule-time-width);
+  border-radius: var(--ui-compact-radius);
+}
+.schedule-grid {
+  display: grid;
+  min-width: calc(var(--ui-schedule-time-width) + 7 * var(--ui-schedule-day-width));
+  grid-template-columns: var(--ui-schedule-time-width) repeat(7, minmax(var(--ui-schedule-day-width), 1fr));
+}
+.schedule-hours, .schedule-heading {
+  position: sticky;
+  z-index: 4;
+  background: var(--ui-on-primary);
+}
+.schedule-hours { left: 0; z-index: 5; text-align: center; color: var(--ui-text-body); }
+.schedule-heading {
+  top: 0;
+  background-image: linear-gradient(var(--ui-chip-blue-bg), var(--ui-chip-blue-bg));
+  font-weight: 700;
+  color: var(--ui-blue-900);
+  border-bottom: 1px solid var(--ui-line-blue);
+  display: grid;
+  place-content: center;
+  height: var(--ui-schedule-header-height);
+  box-sizing: border-box;
+  text-align: center;
+  font-size: var(--ui-type-caption);
+  line-height: 1.2;
+}
 .schedule-hour { height: var(--ui-schedule-hour-height); font-size: var(--ui-type-micro); border-top: 1px solid var(--ui-line); }
 .schedule-day { position: relative; height: calc(24 * var(--ui-schedule-hour-height)); background: var(--ui-line); border-left: 1px solid var(--ui-line-blue); }
-.schedule-block, .schedule-target { position: absolute; left: 0; width: 100%; border: 0; margin: 0; box-sizing: border-box; }
-.schedule-target { background: transparent; z-index: 1; cursor: pointer; }
-.schedule-target:focus-visible { outline: 2px solid var(--ui-blue-700); z-index: 3; }
-.schedule-block.open { background: var(--ui-chip-green-bg); }
-.event { display: flex; align-items: center; justify-content: center; text-align: center; font: inherit; font-size: var(--ui-type-micro); color: var(--ui-text); z-index: 2; overflow: hidden; cursor: pointer; }
-.booked { background: var(--ui-chip-orange-bg); }
-.pending { background: var(--ui-chip-sky-bg); }
-.activity { background: var(--ui-chip-blue-bg); }
+.schedule-block, .schedule-target { position: absolute; left: 0; width: 100%; margin: 0; box-sizing: border-box; }
+.schedule-target { z-index: 1; cursor: pointer; }
+.schedule-target:focus-visible { z-index: 3; }
+.event > span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.15;
+}
+@container schedule-event (min-height: 4.6em) {
+  .event > span { -webkit-line-clamp: 4; }
+}
+.event { container: schedule-event / size; padding: 0; display: flex; align-items: center; justify-content: center; text-align: center; z-index: 2; overflow: hidden; cursor: pointer; }
 .schedule-legend { min-width: 0; }
 </style>

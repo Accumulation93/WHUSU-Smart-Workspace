@@ -1,6 +1,7 @@
 const appToast = require('../../../../../utils/appToast');
 const groupPickerCopy = require('../../../../../locales/zh-CN/personnelPicker');
 const extension = require('../../../../../locales/zh-CN/scoringExtension');
+const ruleCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 const fieldMatching = require('../../../../../utils/hrFieldMatching');
@@ -468,7 +469,9 @@ function objectGroupChoices(names, selected) {
   const original = [...new Set(selected || [])];
   const options = [...new Set([...active, ...original])].map(group => ({
     id: 'g:' + group, name: group || extension.noGroup, group,
-    removeOnly: !active.has(group), extra: active.has(group) ? '' : extension.visibilityGroups.unavailableOption
+    // 分组名称由旧规则持有，当前活动暂时没有对应对象也可保留，移除后不能再勾回。
+    removeOnly: !active.has(group), keepOnConfirm: !active.has(group),
+    extra: active.has(group) ? '' : extension.visibilityGroups.unavailableOption
   }));
   return {options, value: original.map(group => 'g:' + group)};
 }
@@ -538,6 +541,22 @@ function buildPendingTemplateConfigForSave(form = {}) {
   };
 }
 
+// 仅移除本次编辑中消失的主观模板。其他失效引用仍交给保存校验，不能悄悄丢弃。
+function templatePolicyPatch(form, nextConfigs) {
+  const active = new Set(nextConfigs.filter(row => row.mode !== 'objective').map(row => row.templateId));
+  const removed = new Set((form.clauseTemplateConfigs || [])
+    .filter(row => row.mode !== 'objective' && !active.has(row.templateId)).map(row => row.templateId));
+  if (!removed.size) return {};
+  if (!active.size) return { clauseUnknownRatioMaxPercent: '', clauseUnknownRatioSubsetPolicies: [] };
+  const policies = [];
+  for (const policy of form.clauseUnknownRatioSubsetPolicies || []) {
+    const before = policy.templateIds || [];
+    const templateIds = before.filter(id => !removed.has(id));
+    if (!before.length || templateIds.length) policies.push({ ...policy, templateIds });
+  }
+  return { clauseUnknownRatioSubsetPolicies: policies };
+}
+
 function mergePendingTemplateConfig(form = {}) {
   const templateConfigs = [...(form.clauseTemplateConfigs || [])];
   const pending = buildPendingTemplateConfigForSave(form);
@@ -550,15 +569,14 @@ function mergePendingTemplateConfig(form = {}) {
   }
 
   const editingIndex = Number(form.clauseTemplateConfigEditingIndex);
+  if (templateConfigs.some((item, index) => index !== editingIndex
+    && String(item.templateId || '').trim() === pending.config.templateId)) {
+    return { ok: false, message: ruleCopy.copy_6a36edd369 };
+  }
   if (editingIndex >= 0 && templateConfigs[editingIndex]) {
     templateConfigs[editingIndex] = pending.config;
   } else {
-    const exists = templateConfigs.some((item) => (
-      String(item.templateId || '') === pending.config.templateId
-    ));
-    if (!exists) {
-      templateConfigs.push(pending.config);
-    }
+    templateConfigs.push(pending.config);
   }
 
   return {
@@ -627,7 +645,8 @@ function buildRuleClausesForSave(form = {}) {
     templateConfigs: mergedConfigResult.templateConfigs
   };
   const allTemplateIds = nextClause.templateConfigs.filter(config => config.mode !== 'objective').map(config => config.templateId).sort();
-  const allPercentText = String(form.clauseUnknownRatioMaxPercent == null ? '' : form.clauseUnknownRatioMaxPercent).trim();
+  const policyDraft = { ...form, ...templatePolicyPatch(form, nextClause.templateConfigs) };
+  const allPercentText = String(policyDraft.clauseUnknownRatioMaxPercent == null ? '' : policyDraft.clauseUnknownRatioMaxPercent).trim();
   if (allPercentText && allTemplateIds.length) {
     const allPercent = Number(allPercentText);
     if (!/^\d+(\.\d{1,2})?$/.test(allPercentText)
@@ -641,7 +660,7 @@ function buildRuleClausesForSave(form = {}) {
     });
   }
   const seenPolicyKeys = new Set(nextClause.unknownRatioPolicies.map(policy => policy.scopeType + '::' + policy.templateIds.slice().sort().join('|')));
-  for (const sourcePolicy of allTemplateIds.length && Array.isArray(form.clauseUnknownRatioSubsetPolicies) ? form.clauseUnknownRatioSubsetPolicies : []) {
+  for (const sourcePolicy of allTemplateIds.length && Array.isArray(policyDraft.clauseUnknownRatioSubsetPolicies) ? policyDraft.clauseUnknownRatioSubsetPolicies : []) {
     const percentText = String(sourcePolicy.maxPercent == null ? '' : sourcePolicy.maxPercent).trim();
     const selectedIds = [...new Set(Array.isArray(sourcePolicy.templateIds) ? sourcePolicy.templateIds : [])].sort();
     if (!percentText && !selectedIds.length) continue;
@@ -695,7 +714,12 @@ function buildRuleClausesForSave(form = {}) {
   };
 }
 
-function buildScorerUnknownRatioPolicy(maxPercentValue) {
+function hasSubjectiveRuleClause(clauses) {
+  return clauses.some(clause => (clause.templateConfigs || []).some(config => config.mode !== 'objective'));
+}
+
+function buildScorerUnknownRatioPolicy(maxPercentValue, clauses) {
+  if (clauses && !hasSubjectiveRuleClause(clauses)) return { ok: true, policy: null };
   const raw = String(maxPercentValue == null ? '' : maxPercentValue).trim();
   if (!raw) return { ok: true, policy: null };
   const maxPercent = Number(raw);
@@ -732,7 +756,7 @@ function buildRuleClauseText(clause = {}) {
 function buildRuleListItem(rule = {}) {
   const clauses = (rule.clauses || []).map((item) => normalizeClauseForEdit(item));
   const unknownRatioSummaries = [];
-  if (rule.scorerUnknownRatioPolicy) {
+  if (rule.scorerUnknownRatioPolicy && hasSubjectiveRuleClause(clauses)) {
     unknownRatioSummaries.push(extension.unknownRatio.policy.summary.scorerTotal({
       maxPercent: rule.scorerUnknownRatioPolicy.maxPercent
     }));
@@ -985,7 +1009,7 @@ function buildHrProfileFilterOptions(rows = []) {
       addFilterOption(identities, tuple.identityValue, tuple.identity);
       if (tuple.workGroupValue && tuple.workGroup && !workGroups.has(tuple.workGroupValue)) {
         workGroups.set(tuple.workGroupValue, {
-          value: tuple.workGroupValue, label: tuple.workGroup, departmentName: tuple.department
+          value: tuple.workGroupValue, label: tuple.workGroup, departmentName: tuple.department, departmentId: tuple.departmentValue
         });
       }
     });
@@ -1595,10 +1619,12 @@ module.exports = {
   getScopeLabel,
   normalizeTemplateConfigsForSave,
   buildPendingTemplateConfigForSave,
+  templatePolicyPatch,
   mergePendingTemplateConfig,
   hasPendingRuleClauseDraft,
   buildRuleClausesForSave,
   buildRuleClausesForBatchApply,
+  hasSubjectiveRuleClause,
   buildScorerUnknownRatioPolicy,
   buildRuleClauseText,
   buildRuleListItem,

@@ -1,4 +1,7 @@
-<template><a v-if="target" class="person-link" :href="router.resolve(personLinkRoute(target)).href" @click.stop.prevent="open" @keydown.stop>{{ name }}</a><span v-else>{{ name }}</span></template>
+<template>
+  <a v-if="target" class="person-name person-link" :href="router.resolve(personLinkRoute(target)).href" @click.stop.prevent="open" @keydown.stop>{{ name }}</a>
+  <span v-else class="person-name">{{ name }}</span>
+</template>
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -18,4 +21,3 @@ watch([reference, personLinkScope], refresh, { immediate: true });
 document.addEventListener('visibilitychange', refresh);
 onBeforeUnmount(() => { alive = false; generation++; target.value = null; document.removeEventListener('visibilitychange', refresh); });
 </script>
-<style scoped>.person-link{color:var(--ui-blue-700);text-decoration:underline;text-underline-offset:0.2em;cursor:pointer}.person-link:focus-visible{outline:2px solid var(--ui-blue-700);outline-offset:2px}</style>

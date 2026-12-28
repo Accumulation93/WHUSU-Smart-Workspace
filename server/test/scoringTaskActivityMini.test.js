@@ -12,6 +12,7 @@ function fixture() {
   vm.runInNewContext(fs.readFileSync(file,'utf8'), { Page(value){definition=value;},wx:{showToast(){}},require(name){
     if(name.endsWith('/appToast')) return {showToast(){}};
     if(name.endsWith('/actionFeedback')) return require('../../miniprogram/utils/actionFeedback');
+    if (name.endsWith('/workGroupScope')) return require(path.resolve(path.dirname(file), name));
     if(name.includes('/locales/')) return require(path.resolve(path.dirname(file),name));
     if(name.endsWith('/orgSession')) return {beginRequest(page,key){const value=(generations.get(key)||0)+1;generations.set(key,value);return {key,value};},isRequestCurrent(page,request){return request.value===generations.get(request.key);},invalidateRequests(){for(const [key,value] of generations)generations.set(key,value+1);}};
     return {};

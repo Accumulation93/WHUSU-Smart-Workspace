@@ -37,6 +37,36 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert(candidates.assignments.some(row=>row.assignmentId==='object-assignment2'));
     assert(candidates.assignments.every(row=>!Object.hasOwn(row,'student_id')&&!Object.hasOwn(row,'studentId')));
     assert.equal((await post('getScoreActivityCandidates',{activityId:activity.id})).status,'forbidden');
+    const taskRequest = { activityId: activity.id, reportType: 'detail', format: 'excel' };
+    async function taskSheet(reportType) {
+      const file = await post('exportScorerTaskStatus', { ...taskRequest, reportType });
+      assert.equal(file.status, 'success', file.message);
+      assert.equal(file.extension, 'xlsx');
+      const book = new (require('exceljs').Workbook)();
+      await book.xlsx.load(Buffer.from(file.fileContent, 'base64'));
+      const sheet = book.worksheets[0];
+      assert.doesNotMatch(JSON.stringify(sheet.getSheetValues()), /学号|audit-fixture|object-fixture|Second scorer|object-assignment|audit-assignment/);
+      return sheet;
+    }
+    const assignmentScope = [{ kind: 'records', ids: ['audit-assignment'] }];
+    const exportOnly = await grant('单岗对象任务导出', ['scoring.tasks.export'], assignmentScope);
+    try {
+      assert.equal((await post('getScorerTaskStatus', taskRequest)).status, 'forbidden');
+      const initial = await taskSheet('detail');
+      assert.equal(initial.rowCount, 3);
+      assert.equal(initial.columnCount, 6);
+      assert.deepEqual(initial.getRow(2).values.slice(5), ['Custom', 'G']);
+      assert.equal(initial.getCell('E3').value, objects.find(row => row.source_type === 'hr.departments').name);
+      await pool.query('INSERT INTO score_activities(id,name,org_id,target_kind) VALUES (?,?,?,?)',
+        ['foreign-export-activity', 'Foreign task', 'submit-b', 'object']);
+      try {
+        const foreign = await post('exportScorerTaskStatus', { ...taskRequest, activityId: 'foreign-export-activity' });
+        assert.equal(foreign.status, 'activity_not_found');
+        assert(!foreign.fileContent);
+      } finally {
+        await pool.query('DELETE FROM score_activities WHERE id=? AND org_id=?', ['foreign-export-activity', 'submit-b']);
+      }
+    } finally { await revoke(exportOnly); }
     await revoke(permission);
     permission = await grant('对象评分集成维护',capabilities);
     const directory = await post('listAccessibleScoreActivities');
@@ -90,6 +120,32 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     await workbook.xlsx.load(Buffer.from(exported.fileContent, 'base64'));
     assert.equal(workbook.worksheets[0].rowCount, 2, '筛选后的导出仅包含表头与一个对象');
     assert(workbook.worksheets[0].getRow(2).values.includes('Custom'));
+    const readOnly = await grant('单岗对象任务查看', ['scoring.tasks.read'], assignmentScope);
+    try {
+      const directory = await post('listAccessibleScoreActivities', { purpose: 'tasks' });
+      assert.equal(directory.status, 'success', directory.message);
+      assert(directory.list.some(row => row.id === activity.id && row.targetKind === 'object'));
+      const denied = await post('exportScorerTaskStatus', taskRequest);
+      assert.equal(denied.status, 'forbidden', '结果导出与任务查看均不授予任务导出');
+      assert(!denied.fileContent);
+      const list = await post('getScorerTaskStatus', taskRequest);
+      assert.equal(list.status, 'success', list.message);
+      assert.deepEqual(list.scorers.map(row => [row.assignmentId, row.expectedCount, row.submittedCount, row.pendingCount]),
+        [['audit-assignment', 2, 1, 1]]);
+      const limited = await grant('单岗对象任务导出', ['scoring.tasks.export'], assignmentScope);
+      try {
+        const summarySheet = await taskSheet('summary');
+        assert.equal(summarySheet.rowCount, 2);
+        assert.deepEqual(summarySheet.getRow(2).values.slice(5), ['2', '1', '1', '50']);
+        const detailSheet = await taskSheet('detail');
+        assert.equal(detailSheet.rowCount, 2);
+        assert.equal(detailSheet.getCell('E2').value, objects.find(row => row.source_type === 'hr.departments').name);
+        assert(!JSON.stringify(detailSheet.getSheetValues()).includes('Custom'));
+      } finally { await revoke(limited); }
+      assert.equal((await post('exportScorerTaskStatus', taskRequest)).status, 'forbidden');
+    } finally { await revoke(readOnly); }
+    assert.equal((await require('../../src/modules/scoring/utils/scoreCalc').computeValidScoreMap(activity.id,reference.organizationId,{connection:pool})).finalScoreMap.get(object.id).finalScore,80);
+    console.log('对象任务汇总和明细通过跨组织、单岗导出、撤权、提交后回读与分数不变检查');
     assert.equal((await post('submitScoreRecord',{...revisionPayload,answers:[{questionIndex:1,score:20},{questionIndex:2,score:10}]})).status,'invalid_score');
     assert.equal((await require('../../src/modules/scoring/utils/scoreCalc').computeValidScoreMap(activity.id,reference.organizationId,{connection:pool})).finalScoreMap.get(object.id).finalScore,80);
     assert.equal((await post('saveScoreActivity',{name:'Second open object activity',targetKind:'object',objects:[{name:'Another'}]})).status,'success');
@@ -112,6 +168,15 @@ module.exports = async function({pool,post,grant,revoke,reference}) {
     assert.equal((await notificationPermission()).get('audit-assignment').allowed(resource),true);
     await pool.query('UPDATE score_activities SET visibility_json=? WHERE id=?',[JSON.stringify({mode:'specified',assignmentIds:[]}),activity.id]);
     assert.equal((await post('getScoreFormData',{activityId:activity.id,targetId:object.id})).status,'forbidden');
+    const hiddenExport = await grant('隐藏活动任务导出', ['scoring.tasks.read', 'scoring.tasks.export'], assignmentScope);
+    try {
+      const directory = await post('listAccessibleScoreActivities', { purpose: 'tasks' });
+      assert.equal(directory.status, 'success', directory.message);
+      assert(!directory.list.some(row => row.id === activity.id));
+      const hidden = await post('exportScorerTaskStatus', taskRequest);
+      assert.equal(hidden.status, 'forbidden');
+      assert(!hidden.fileContent);
+    } finally { await revoke(hiddenExport); }
     assert(!(await post('listAccessibleScoreActivities')).list.some(row=>row.id===activity.id));
     tasks = await readTasks();
     assert(!tasks.some(row=>row.activity.id===activity.id),'活动隐藏后待办同步消失');

@@ -5,6 +5,7 @@
     "app-loading": "/components/app-loading/app-loading",
     "viewport-portal": "/components/viewport-portal/viewport-portal",
     "personnel-picker": "/subpackages/venue/package-resources/components/personnel-picker/personnel-picker",
+    "readonly-person-table": "/subpackages/venue/package-resources/components/readonly-person-table/readonly-person-table",
     "person-link": "/subpackages/venue/package-resources/components/person-link/person-link"
   }
 }

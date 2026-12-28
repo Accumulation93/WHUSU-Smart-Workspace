@@ -1,0 +1,323 @@
+/* 动作共用外观。页面只决定位置、可用宽度和操作内容。模式选项走 choices.wxss。 */
+page,
+.ui-overlay,
+.ui-sheet-overlay,
+.ui-portal-surface {
+  --ui-action-primary-fill: #306bec;
+  --ui-action-primary-text: #f8faff;
+  --ui-action-primary-pressed: #2a61dc;
+  --ui-action-paper: #ffffff;
+  --ui-action-line: #dce1e9;
+  --ui-action-muted: #f5f5f6;
+  --ui-action-danger-fill: #ef4444;
+  --ui-action-compact-text: #204db3;
+  --ui-disabled-text: #65758b;
+  --ui-disabled-bg: #f1f1f2;
+  --ui-disabled-border: #dedfe1;
+}
+
+/* 文字与图标模拟按钮也在自己的点击区域内居中，不改变复合卡片标题。 */
+text.ui-action-quiet,
+text.ui-action-primary,
+text.ui-action-danger,
+text.ui-action-icon,
+text.ui-action-close,
+text.ui-action-link,
+text.ui-action-muted,
+text.ui-action-success,
+text.ui-action-warning {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+/* 常规按钮。遗留类也只在这里指定外观。 */
+.secondary-btn,
+.dialog-btn,
+.sigpad-btn-secondary,
+.ui-action-quiet,
+.pending-toolbar-action,
+.kb-quick-btn,
+.hr-template-action,
+.permission-secondary,
+.ui-action-muted,
+.ui-action-icon,
+.ui-action-close,
+.ui-navbar-back,
+.ui-overlay .popup-close,
+.ui-overlay .organization-picker-close,
+.ui-sheet-overlay .sheet-close {
+  color: var(--ui-secondary-text, #1e293b);
+  border: 1px solid var(--ui-action-line);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-action-paper);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+.ui-action-muted {
+  color: #475569;
+  background: var(--ui-action-muted);
+  box-shadow: none;
+}
+
+/* 轻量文字操作与图标动作不规定宽度，长标题沿用所在行的对齐。 */
+.link,
+.action-btn,
+.audit-link-btn,
+.flow-action-btn,
+.step-action-link,
+.pending-action-link,
+.pill-link,
+.header-nav-btn,
+.mark-all-read,
+.ui-action-link,
+.ui-action-icon,
+.ui-action-close,
+.ui-action-quiet,
+.ui-action-muted,
+.ui-action-primary,
+.ui-action-success,
+.ui-action-danger,
+.ui-action-warning,
+.ui-overlay .popup-close,
+.ui-overlay .organization-picker-close,
+.ui-sheet-overlay .sheet-close {
+  border-radius: var(--ui-compact-radius);
+  font-weight: 700;
+  box-sizing: border-box;
+}
+
+.link,
+.action-btn,
+.audit-link-btn,
+.flow-action-btn,
+.step-action-link,
+.pending-action-link,
+.pill-link,
+.header-nav-btn,
+.mark-all-read {
+  color: var(--ui-action-compact-text);
+  background: var(--ui-action-paper);
+  border: 1px solid var(--ui-action-line);
+  box-shadow: none;
+}
+
+.ui-action-link,
+.ui-action-icon,
+.ui-action-close,
+.ui-navbar-back,
+.ui-overlay .popup-close,
+.ui-overlay .organization-picker-close,
+.ui-sheet-overlay .sheet-close {
+  color: var(--ui-action-compact-text);
+}
+.ui-action-link {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.ui-action-quiet {
+  color: var(--ui-secondary-text, #1e293b);
+}
+.ui-navbar-back,
+.portal-nav-exit.ui-action-icon {
+  border-radius: 50%;
+  border-color: var(--ui-line-blue);
+  background: var(--ui-action-paper);
+}
+.ui-action-icon.directory-icon-action { border-radius: var(--ui-compact-radius); }
+.ui-action-quiet:active,
+.secondary-btn:active,
+.ui-action-icon:active,
+.ui-action-close:active,
+.ui-action-muted:active,
+.ui-action-held {
+  background: #e9eaec;
+  box-shadow: none;
+}
+
+.primary-btn:not(.ui-choice-mode),
+.approve-btn,
+.profile-submit-btn,
+.page-submit-btn,
+.template-save-btn,
+.purpose-save-btn,
+.sigpad-btn-primary,
+.action-btn.primary,
+.pending-action-link.approve,
+.approval-btn-approve,
+.ui-action-primary {
+  color: var(--ui-action-primary-text);
+  background: var(--ui-action-primary-fill);
+  border: 1px solid transparent;
+  box-shadow: none;
+  font-weight: 700;
+}
+.primary-btn.ui-press-button:not(.ui-choice-mode),
+.primary-btn:not(.ui-choice-mode):active,
+.action-btn.primary:active,
+.action-btn.primary.ui-press-chip,
+.pending-action-link.approve:active,
+.pending-action-link.approve.ui-press-chip,
+.ui-action-primary.ui-press-chip,
+.ui-action-primary.ui-action-held,
+.ui-action-primary:active {
+  background: var(--ui-action-primary-pressed);
+  box-shadow: none;
+}
+
+.danger-btn,
+.reject-btn,
+.approval-btn-reject,
+.ui-action-swipe {
+  color: #ffffff;
+  background: var(--ui-action-danger-fill);
+  border: 1px solid transparent;
+  font-weight: 700;
+  box-shadow: none;
+}
+.ui-action-swipe {
+  border-radius: 0 16rpx 16rpx 0;
+  box-shadow: none;
+}
+.link.danger,
+.audit-link-danger,
+.flow-action-danger,
+.step-action-danger,
+.pending-action-link.reject,
+.pill-close,
+.ui-action-danger {
+  color: #b42334;
+  background: #fff5f5;
+  border: 1px solid #f1ced4;
+  box-shadow: none;
+}
+.ui-action-success {
+  color: #116a45;
+  background: #f0fbf5;
+  border: 1px solid #b9dfca;
+}
+.ui-action-warning {
+  color: #92400e;
+  background: #fff8ed;
+  border: 1px solid #efd9b9;
+}
+
+.card-actions > .link,
+.card-actions > .action-btn,
+.card-actions > .audit-link-btn,
+.card-actions > .pending-action-link,
+.card-actions > .pill-link,
+.card-actions > .pill-close {
+  border-radius: var(--ui-control-radius);
+}
+
+.pill-close,
+.modal-close,
+.popup-close,
+.ui-action-close,
+.ui-overlay .popup-close,
+.ui-overlay .organization-picker-close,
+.ui-sheet-overlay .sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: var(--ui-compact-height);
+  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
+  border-radius: var(--ui-compact-radius);
+  font-weight: 700;
+  line-height: 1.35;
+}
+.popup-close::after {
+  content: "×";
+  margin-left: 8rpx;
+  color: #3b82f6;
+  font-size: var(--ui-type-value);
+  font-weight: 800;
+}
+
+/* 列表与行内小操作。直接标记点击目标，原生按钮与文字按钮共用同一组外观。
+   业务页只管排列和可用宽度，危险款叠加 ui-action-danger。 */
+button.ui-action-compact,
+view.ui-action-compact,
+text.ui-action-compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  box-sizing: border-box;
+  color: #2563eb;
+  background: linear-gradient(135deg, rgba(239,246,255,.92), rgba(219,234,254,.72));
+  border: 1rpx solid rgba(147,197,253,.58);
+  border-radius: var(--ui-compact-radius);
+  box-shadow: inset 0 1rpx 0 rgba(255,255,255,.72);
+  font-weight: 700;
+}
+.ui-action-compact.ui-action-danger {
+  color: #dc2626;
+  background: linear-gradient(135deg, rgba(254,242,242,.94), rgba(254,226,226,.78));
+  border-color: rgba(252,165,165,.58);
+  box-shadow: inset 0 1rpx 0 rgba(255,255,255,.72);
+}
+.card-actions > .ui-action-compact {
+  border-radius: var(--ui-control-radius);
+}
+
+/* 色彩直接画在点击表面。按压只改变本体颜色与缩放，不叠阴影、透明蒙版或滤镜。 */
+.ui-action-compact:active,
+.ui-action-compact.ui-press-button,
+.ui-action-compact.ui-press-chip,
+button.ui-press-button,
+button.ui-press-chip,
+.ui-action-icon.ui-press-card,
+.ui-action-icon.ui-press-chip,
+.ui-action-close.ui-press-chip,
+.ui-action-primary.ui-press-chip,
+.ui-action-quiet.ui-press-chip,
+.ui-action-danger.ui-press-chip,
+.ui-action-link.ui-press-chip,
+.ui-action-swipe.ui-press-chip {
+  opacity: 1;
+  box-shadow: none;
+  filter: none;
+}
+
+/* 禁用只降低操作强调，不降低文字可读性；统一覆盖业务按钮和按压反馈。 */
+[aria-disabled="true"].ui-action-compact,
+button[disabled],
+[aria-disabled="true"].ui-text-action,
+[aria-disabled="true"].ui-action-danger,
+[aria-disabled="true"].ui-action-success,
+[aria-disabled="true"].ui-action-warning,
+[aria-disabled="true"].ui-action-swipe,
+[aria-disabled="true"].ui-action-close,
+[aria-disabled="true"].ui-action-muted,
+[aria-disabled="true"].ui-action-quiet,
+[aria-disabled="true"].ui-action-link,
+[aria-disabled="true"].ui-action-icon,
+[aria-disabled="true"].ui-action-primary,
+button.primary-btn[disabled],
+button.ui-choice-mode[disabled],
+view.disabled,
+text.disabled,
+.calendar-panel .calendar-actions-disabled > .link,
+.button-disabled,
+.action-btn-disabled,
+.kb-nav-btn-disabled,
+.time-kb-key-gray,
+.sort-arrow-disabled,
+.order-btn-disabled,
+.hr-template-option-move.is-disabled,
+.hr-member-select.is-disabled {
+  color: var(--ui-disabled-text, #65758b) !important;
+  background: var(--ui-disabled-bg, #f1f1f2) !important;
+  border-color: var(--ui-disabled-border, #d5dfeb) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  filter: none !important;
+  transform: none !important;
+  animation: none !important;
+}

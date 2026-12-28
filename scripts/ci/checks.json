@@ -99,6 +99,15 @@
       "scripts/list-filter-row-test.js"
     ],
     [
+      "scripts/field-note-picker-test.js"
+    ],
+    [
+      "scripts/work-group-scope-test.js"
+    ],
+    [
+      "scripts/scoring-question-scroll-test.js"
+    ],
+    [
       "scripts/user-visible-copy-audit.js",
       "--strict"
     ],

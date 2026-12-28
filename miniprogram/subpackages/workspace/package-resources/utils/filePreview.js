@@ -117,7 +117,7 @@ const tmpPath=wx.env.USER_DATA_PATH+'/af_'+fileToken+'.'+ext;
 
 const fs=wx.getFileSystemManager();
 
-// Clean up stale temp file first
+
 try{fs.accessSync(tmpPath);fs.unlinkSync(tmpPath);}catch(_){}
 
 function onWritten(){
@@ -131,7 +131,7 @@ data:result.data,
 encoding:'base64',
 success:onWritten,
 fail:function(writeErr){
-// Last resort: sync write
+
 try{
 const altPath=wx.env.USER_DATA_PATH+'/af_fb_'+Date.now()+'_'+fileToken+'.'+ext;
 fs.writeFileSync(altPath,result.data,'base64');
@@ -201,7 +201,7 @@ toast(localeCopy.copy_9f1e38ec09);
 }else if(res.statusCode===409){
 toast(localeCopy.fileIntegrityFailure);
 }else{
-// Non-200 status — try fallback
+
 fallbackDownload(fileId,fileName);
 }
 },
@@ -210,7 +210,7 @@ if(!orgSession.isCurrent(organizationSnapshot)){
 hideLoading();
 return;
 }
-// Try fallback via base64 API
+
 fallbackDownload(fileId,fileName);
 }
 });
@@ -241,7 +241,7 @@ const fileType=options.fileType||undefined;
 
 const fs=wx.getFileSystemManager();
 
-// Clean up old file first
+
 try{fs.accessSync(filePath);fs.unlinkSync(filePath);}catch(_){}
 
 fs.writeFile({
@@ -252,7 +252,7 @@ success:function(){
 outputFile({filePath,fileName,fileType});
 },
 fail:function(err){
-// Sync fallback
+
 try{
 fs.writeFileSync(filePath,data,encoding);
 outputFile({filePath,fileName,fileType});

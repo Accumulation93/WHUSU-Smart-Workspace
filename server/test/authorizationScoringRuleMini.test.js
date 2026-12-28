@@ -16,7 +16,8 @@ function harness(actions) {
       if (name.endsWith('/appToast')) return context.wx;
       if (name.endsWith('/actionFeedback')) return reason => issues.push(reason);
       if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => current };
-      if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
+      if (name.endsWith('/workGroupLabels')) return require(path.resolve(path.dirname(filename), name));
+      if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) return require(path.resolve(path.dirname(filename), name));
       if (name === './editorNavigation') return require(path.resolve(path.dirname(filename), name));
       return {};
     }

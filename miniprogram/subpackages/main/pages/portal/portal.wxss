@@ -11,11 +11,6 @@ page {
     radial-gradient(circle at 18% 88%, rgba(125, 211, 252, 0.10) 0%, transparent 22%),
     linear-gradient(135deg, #f8fbff 0%, #f1f6fc 48%, #edf3fa 100%);
   color: #1e293b;
-  font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-
-button, input, textarea, picker, view, text, scroll-view {
-  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
 }
 
 .page {
@@ -26,6 +21,7 @@ button, input, textarea, picker, view, text, scroll-view {
 }
 
 .page::before {
+  z-index: -1;
   content: "";
   position: fixed;
   top: -120rpx; right: -90rpx;
@@ -36,6 +32,7 @@ button, input, textarea, picker, view, text, scroll-view {
 }
 
 .page::after {
+  z-index: -1;
   content: "";
   position: fixed;
   left: -120rpx; bottom: 150rpx;
@@ -332,24 +329,7 @@ button, input, textarea, picker, view, text, scroll-view {
   padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
   line-height: var(--ui-line-control);
   margin: 0;
-  border: none;
-  border-radius: var(--ui-control-radius, 28rpx);
   font-size: var(--ui-type-value);
-  font-weight: 700;
-  letter-spacing: 0.5rpx;
-  box-shadow:
-    0 16rpx 30rpx rgba(15, 23, 42, 0.06),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-}
-
-.actions button::after { border: none; }
-
-.actions button::before {
-  content: "";
-  position: absolute;
-  top: 0; left: -120%;
-  width: 72%; height: 100%;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.24) 50%, rgba(255, 255, 255, 0) 100%);
 }
 
 .primary-btn, .secondary-btn, .danger-btn {
@@ -357,44 +337,9 @@ button, input, textarea, picker, view, text, scroll-view {
   min-width: 220rpx;
   min-height: var(--ui-control-height);
   height: auto;
-  border-radius: var(--ui-control-radius, 28rpx);
   line-height: var(--ui-line-control);
   font-size: var(--ui-type-control);
-  font-weight: 700;
   padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
-  letter-spacing: 0.3rpx;
-  transition: box-shadow 0.24s ease, opacity 0.18s ease, filter 0.24s ease, transform 0.18s ease;
-}
-
-.primary-btn {
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 45%, #60a5fa 100%);
-  color: #ffffff;
-  box-shadow:
-    0 20rpx 34rpx rgba(37, 99, 235, 0.20),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-}
-
-.secondary-btn {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.88) 100%);
-  color: var(--ui-secondary-text, #1e293b);
-  border: 1rpx solid rgba(219, 229, 241, 0.96);
-  box-shadow:
-    0 10rpx 22rpx rgba(15, 23, 42, 0.05),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.84);
-}
-
-.danger-btn {
-  background: linear-gradient(135deg, #ef4444 0%, #f87171 100%);
-  color: #ffffff;
-  box-shadow:
-    0 16rpx 30rpx rgba(239, 68, 68, 0.16),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.18);
-}
-
-.primary-btn:active, .secondary-btn:active, .danger-btn:active {
-  transform: translateY(2rpx) scale(0.985);
-  opacity: 0.94;
-  filter: saturate(1.03);
 }
 
 /* ── 页脚 ── */
@@ -416,29 +361,7 @@ button, input, textarea, picker, view, text, scroll-view {
 }
 
 /* ── 通知卡片 ── */
-.notification-badge {
-  flex-shrink: 0; min-width: 40rpx; height: 40rpx; padding: 0 10rpx; border-radius: var(--ui-compact-radius, 18rpx);
-  display: flex; align-items: center; justify-content: center;
-  background: linear-gradient(135deg, rgba(254,242,242,0.94) 0%, rgba(254,226,226,0.84) 100%);
-  color: #dc2626; font-size: var(--ui-type-meta); font-weight: 800;
-  border: 1rpx solid rgba(252,165,165,0.5);
-}
-
-.todo-count {
-  flex-shrink: 0;
-  min-width: 64rpx;
-  height: 40rpx;
-  padding: 0 16rpx;
-  border-radius: 20rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, rgba(239,246,255,0.96) 0%, rgba(219,234,254,0.86) 100%);
-  color: #2563eb;
-  font-size: var(--ui-type-meta);
-  font-weight: 800;
-  border: 1rpx solid rgba(147,197,253,0.5);
-}
+.notification-badge, .todo-count { flex-shrink: 0; }
 
 .notification-list {
   position: relative; z-index: 1;
@@ -469,11 +392,8 @@ button, input, textarea, picker, view, text, scroll-view {
 }
 
 .message-text-action {
-  color: #2563eb;
   font-size: var(--ui-type-meta);
-  font-weight: 700;
   padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  border-radius: var(--ui-compact-radius, 18rpx);
 }
 
 .message-loading-more {
@@ -510,10 +430,6 @@ button, input, textarea, picker, view, text, scroll-view {
   justify-content: center;
   width: 64rpx;
   height: 64rpx;
-  border: 1rpx solid var(--ui-line-blue);
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(239, 246, 255, 0.84) 100%);
-  box-shadow: 0 8rpx 18rpx rgba(37, 99, 235, 0.1), inset 0 1rpx 0 rgba(255, 255, 255, 0.9);
   box-sizing: border-box;
 }
 
@@ -567,17 +483,11 @@ button, input, textarea, picker, view, text, scroll-view {
   align-items: center;
   gap: 6rpx;
   padding: 8rpx 18rpx;
-  border: 1rpx solid rgba(147,197,253,0.72);
-  border-radius: var(--ui-compact-radius, 18rpx);
-  background: linear-gradient(135deg, rgba(255,255,255,0.92) 0%, rgba(239,246,255,0.78) 100%);
-  box-shadow: 0 8rpx 18rpx rgba(37,99,235,0.06), inset 0 1rpx 0 rgba(255,255,255,0.86);
   box-sizing: border-box;
 }
 
 .app-scan-label {
-  color: #2563eb;
   font-size: var(--ui-type-caption);
-  font-weight: 650;
   line-height: 1.3;
 }
 
@@ -610,11 +520,7 @@ button, input, textarea, picker, view, text, scroll-view {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 0 16rpx 16rpx 0;
-  background: linear-gradient(135deg, #ef4444 0%, #f87171 100%);
-  color: #ffffff;
   font-size: var(--ui-type-control);
-  font-weight: 800;
   z-index: 0;
 }
 
@@ -705,9 +611,9 @@ button, input, textarea, picker, view, text, scroll-view {
   font-weight: 700;
   line-height: 1.45;
   background: rgba(248,250,252,0.74);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
 }
 
 .portal-identity-meta-current {
@@ -746,7 +652,7 @@ button, input, textarea, picker, view, text, scroll-view {
 }
 
 .notification-time {
-  color: #94a3b8; font-size: var(--ui-type-micro); margin-top: 4rpx;
+  color: var(--ui-text-muted); font-size: var(--ui-type-micro); margin-top: 4rpx;
 }
 
 .notification-empty {
@@ -755,7 +661,7 @@ button, input, textarea, picker, view, text, scroll-view {
 }
 
 .notification-empty-text {
-  color: #94a3b8; font-size: var(--ui-type-control);
+  color: var(--ui-text-muted); font-size: var(--ui-type-control);
 }
 
 /* ── 弹窗 ── */
@@ -782,18 +688,6 @@ button, input, textarea, picker, view, text, scroll-view {
   box-shadow: 0 22rpx 44rpx rgba(15, 23, 42, 0.14);
 }
 
-.dialog-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  border-radius: var(--ui-compact-radius, 18rpx);
-  background: linear-gradient(135deg, rgba(219, 234, 254, 0.94) 0%, rgba(191, 219, 254, 0.86) 100%);
-  color: #2563eb;
-  font-size: var(--ui-type-meta);
-  font-weight: 700;
-}
-
 .dialog-title {
   margin-top: 18rpx;
   color: #0f172a;
@@ -807,10 +701,6 @@ button, input, textarea, picker, view, text, scroll-view {
   color: #64748b;
   font-size: var(--ui-type-control, 24rpx);
   line-height: var(--ui-leading-relaxed, 1.7);
-}
-
-.message-switch-badge {
-  border-radius: var(--ui-compact-radius, 18rpx);
 }
 
 .message-switch-org-name {
@@ -915,11 +805,7 @@ button, input, textarea, picker, view, text, scroll-view {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 50%;
-  background: rgba(148, 163, 184, 0.22);
-  color: #64748b;
   font-size: var(--ui-type-meta);
-  font-weight: 700;
 }
 
 /* ── 宫格视图 ── */
@@ -1136,7 +1022,6 @@ button, input, textarea, picker, view, text, scroll-view {
 
   .app-scan-btn {
     padding: 6px 12px;
-    border-radius: 10px;
     gap: 4px;
   }
 
@@ -1327,12 +1212,8 @@ button, input, textarea, picker, view, text, scroll-view {
   gap: 4rpx;
   flex-shrink: 0;
   padding: 7rpx 10rpx 7rpx 14rpx;
-  border-radius: var(--ui-compact-radius, 18rpx);
-  color: rgba(255, 255, 255, 0.94);
   font-size: var(--ui-type-caption);
-  font-weight: 700;
   white-space: nowrap;
-  background: rgba(255, 255, 255, 0.13);
 }
 
 @media (min-width: 520px) {

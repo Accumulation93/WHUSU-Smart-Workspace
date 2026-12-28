@@ -121,13 +121,15 @@ assert.match(miniScore, /!currentQuestion\.isDiscrete/);
 assert.match(miniScoreScript, /scoreMatchesOptions\(score, scoreOptions\)/);
 assert.match(miniScoreScript, /onDiscreteScoreTap/);
 assert.match(miniScoreScript, /currentQuestion\.isDiscrete/);
+const scoreCopy = require('../../miniprogram/subpackages/scoring/package-resources/locales/zh-CN/generated/subpackages/scoring/pages/score/score');
 const miniQuestionApi = vm.runInNewContext(
   miniScoreScript.slice(miniScoreScript.indexOf('function isStepAligned'), miniScoreScript.indexOf('Page({'))
     + '; ({ normalizeQuestion, validateQuestion, computeSummaries })',
   {
     scoreOptionsTool: scoreOptions,
     scoringExtension: require('../src/locales/zh-CN/scoringExtension'),
-    localeCopy: {}
+    scoreFillSummary: require('../../shared/scoreFillSummary').scoreFillSummary,
+    localeCopy: scoreCopy
   }
 );
 const miniQuestion = miniQuestionApi.normalizeQuestion({
@@ -149,9 +151,48 @@ assert.equal(partial.pageTotalScore, 0);
 assert.equal(partial.templateSummaries[0].allUnknown, true);
 assert.equal(partial.templateSummaries[1].allUnknown, false);
 const unanswered = miniQuestionApi.computeSummaries([withheld, { ...realZero, templateId: 'a', score: '', allowUnknown: false }]);
+const ratio = (value, max) => scoreCopy.scoreRatio.replace('{value}', value).replace('{max}', max);
+assert.ok(scoreCopy.incompleteScore);
 assert.equal(unanswered.pageAllUnknown, false);
 assert.equal(unanswered.questionList[1].templateFooterAllUnknown, false);
 assert.equal(unanswered.questionList[1].templateFooterMax, 16);
+assert.equal(unanswered.pageTotalText, ratio(scoreCopy.incompleteScore, 16));
+assert.equal(unanswered.pageTotalScore, null);
+assert.equal(unanswered.pageTotalNote, scoreCopy.unknownCountNote(1));
+assert.equal(onlyUnknown.pageTotalText, require('../src/locales/zh-CN/scoringExtension').unknownRatio.fill.notScored);
+assert.equal(onlyUnknown.pageTotalNote, scoreCopy.unknownCountNote(1));
+assert.equal(partial.pageTotalNote, scoreCopy.unknownCountNote(1));
+assert.equal(partial.questionList[1].templateFooterNote, '');
+assert.equal(partial.templateSummaries[1].note, '');
+const blank = { ...miniQuestion, templateId: 'a', score: '', allowUnknown: false };
+const scored = { ...blank, score: '5', questionWeight: 1.5 };
+const mixed = miniQuestionApi.computeSummaries([withheld, blank, scored, realZero]);
+assert.equal(mixed.pageTotalText, ratio(scoreCopy.incompleteScore, 36));
+assert.equal(mixed.pageTotalScore, null);
+assert.equal(mixed.pageTotalNote, scoreCopy.unknownCountNote(1));
+assert.equal(mixed.questionList[2].templateFooterText, ratio(scoreCopy.incompleteScore, 20));
+assert.equal(mixed.questionList[2].templateFooterScore, null);
+assert.equal(mixed.questionList[3].templateFooterText, ratio(0, 16));
+assert.equal(mixed.questionList[2].templateFooterNote, scoreCopy.unknownCountNote(1));
+assert.equal(mixed.templateSummaries[0].text, mixed.questionList[2].templateFooterText);
+assert.equal(mixed.templateSummaries[0].note, mixed.questionList[2].templateFooterNote);
+const noUnknown = miniQuestionApi.computeSummaries([blank, { ...blank, score: 0 }]);
+assert.equal(noUnknown.pageTotalNote, '');
+assert.equal(noUnknown.pageTotalMax, 16);
+assert.equal(noUnknown.pageTotalScore, null);
+assert.equal(noUnknown.pageTotalText, ratio(scoreCopy.incompleteScore, 16));
+assert.equal(miniQuestionApi.computeSummaries([blank]).pageTotalText, ratio(scoreCopy.incompleteScore, 8));
+assert.equal(miniQuestionApi.computeSummaries([blank], true).pageTotalText, scoreCopy.historicalScoreUnavailable);
+assert.equal(miniQuestionApi.computeSummaries([blank, scored], true).pageTotalText, scoreCopy.historicalScoreUnavailable);
+const invalid = miniQuestionApi.computeSummaries([{ ...blank, score: 4 }, scored]);
+assert.equal(invalid.pageTotalText, ratio(scoreCopy.incompleteScore, 20));
+const completed = miniQuestionApi.computeSummaries([withheld, { ...blank, score: '2' }, scored, realZero]);
+assert.equal(completed.pageTotalText, ratio(9.5, 36));
+assert.equal(completed.pageTotalNote, scoreCopy.unknownCountNote(1));
+assert.equal(completed.pageTotalScore, 9.5);
+assert.equal(completed.questionList[2].templateFooterText, ratio(9.5, 20));
+assert.equal(miniQuestionApi.computeSummaries([{ ...blank, isUnknown: true }]).pageTotalText, ratio(scoreCopy.incompleteScore, 8));
+assert.equal(miniQuestionApi.computeSummaries([withheld, {...withheld, score: 5}]).pageTotalNote, scoreCopy.unknownCountNote(2));
 assert.deepEqual(miniQuestion.quickScores, ['0', '2', '3', '5', '8']);
 assert.equal(miniQuestionApi.validateQuestion({ ...miniQuestion, score: '3' }).ok, true);
 assert.equal(miniQuestionApi.validateQuestion({ ...miniQuestion, score: '4' }).errorText,
@@ -161,7 +202,16 @@ assert.match(miniTemplate, /scoringExtension\.scoreOptions\.template\.help/);
 assert.match(miniTemplate, /scoringExtension\.scoreOptions\.template\.importHelp/);
 const webFill = fs.readFileSync(path.join(root, '../web/src/views/scoring/ScoringFillView.vue'), 'utf8');
 assert.match(webFill, /discrete-score-options/);
-assert.match(webFill, /!currentQuestion\.isDiscrete/);
+const keyboard = fs.readFileSync(path.join(root, '../web/src/components/ScoreKeyboard.vue'), 'utf8');
+assert.match(webFill, /<ScoreKeyboard v-if="form && !form\.readOnly && !review && !loading && currentQuestion"/);
+assert.match(webFill, /<button v-if="review"[^>]*@click="reviewAction"/);
+assert.match(keyboard, /keyboard-navigation[\s\S]*<template v-if="!question\.isDiscrete">[\s\S]*keyboard-numpad/);
+assert.match(miniScore, /class="kb-nav-row"[\s\S]*<block wx:if="{{!submissionReview && currentQuestion && !currentQuestion\.isDiscrete && !keyboardCollapsed}}">[\s\S]*class="kb-numpad"/);
+assert.ok(miniScore.includes('class="score-option-section" wx:if="{{item.isDiscrete && !submissionReview}}"'));
+assert.ok(miniScore.includes('class="unknown-option-row" wx:if="{{!readOnly && !submissionReview && item.allowUnknown}}"'));
+assert.ok(miniScore.includes('wx:if="{{submissionReview}}" class="kb-nav-btn kb-nav-btn-submit kb-review-action'));
+assert.ok(miniScore.includes('class="page-submit-bar" wx:if="{{!readOnly && !submissionReview &&'));
+assert.equal(miniScore.split('{{submissionActionText}}').length, 2, '待核对或冲突时只显示一个操作入口');
 const webTemplate = fs.readFileSync(path.join(root, '../web/src/runtime/templateQuestions.js'), 'utf8');
 assert.match(webTemplate, /formatScoreInput/);
 assert.match(webTemplate, /scoreOptions/);

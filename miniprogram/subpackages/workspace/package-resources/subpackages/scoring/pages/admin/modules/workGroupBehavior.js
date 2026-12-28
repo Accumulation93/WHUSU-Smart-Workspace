@@ -1,8 +1,8 @@
 const showActionIssue=require('../../../../../utils/actionFeedback');
 const appToast=require('../../../../../../../../utils/appToast');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/workGroupBehavior');
-// Behavior: workGroup tab — auto-extracted from admin.js
-// Zero functional changes. All methods preserved exactly.
+
+
 const utils=require('./adminUtils');
 const{emptyWorkGroupForm}=utils;
 const orgSession=require('../../../../../../../../utils/orgSession');

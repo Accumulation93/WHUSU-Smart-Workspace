@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockApi } from './fixtures.js';
+import venueUi from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
 import text from '../../src/locales/zh-CN/shared/adminGovernance.js';
 import responseMessages from '../../src/locales/zh-CN/shared/responseMessages.js';
 
@@ -10,8 +11,8 @@ test('rule deletion alone cannot open booking records or approvals', async ({ pa
   const unauthorized = [];
   page.on('request', request => { if (/\/(listAllVenueBookings|getPendingVenueApprovals)$/.test(request.url())) unauthorized.push(request.url()); });
   await page.goto('/web/venue/manage');
-  await expect(page.locator('.venue-admin-tabs button')).toHaveCount(1);
-  await expect(page.locator('.venue-admin-tabs button')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(venueUi.copy_efffdc0050, { exact: true })).toBeVisible();
+  await expect(page.locator('.venue-admin-tabs')).toHaveCount(0);
   expect(unauthorized).toEqual([]);
 });
 

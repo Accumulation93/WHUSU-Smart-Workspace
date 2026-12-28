@@ -36,7 +36,7 @@ Component({
       if (this._writeInFlight || this.data.confirmation) return;
       const request = orgSession.beginRequest(this, 'detail');
       const current = () => this._visible && orgSession.isRequestCurrent(this, request);
-      this.setData({ loading: true, notice: '' });
+      this.setData({ loading: true, notice: '', detail: null });
       try {
         const config = await callFunction({ name: 'getCalendarConfiguration', data: {} });
         if (!current()) return;
@@ -55,7 +55,7 @@ Component({
           participants: item.participants || [],
           participantsTitle: copy.participantsCount.replace('{count}', String((item.participants || []).length))
         });
-        this.setData({ detail, loading: false });
+        this.setData({ detail, loading: false, participantsExpanded: this.data.participantsExpanded && detail.participants.length > 0 });
       } catch (error) {
         if (current()) this.setData({ detail: null, participantsExpanded: false, loading: false, notice: getErrorText(error, copy.operationFailed) });
       }
@@ -63,11 +63,11 @@ Component({
     toggleParticipants: function() { if (this.data.detail) this.setData({ participantsExpanded: !this.data.participantsExpanded }); },
     edit: function() {
       const item = this.data.detail;
-      if (!this.data.busy && item && item.canUpdate) this.triggerEvent('edit', { id: item.id, date: item.occurrenceDate });
+      if (this._visible && !this.data.loading && !this.data.busy && !this.data.confirmation && item && item.canUpdate) this.triggerEvent('edit', { id: item.id, date: item.occurrenceDate });
     },
     confirm: function(e) {
       const item = this.data.detail, action = e.currentTarget.dataset.action;
-      if (this._visible === false || this.data.busy || !['leave', 'cancel'].includes(action)) return;
+      if (this._visible === false || this.data.loading || this.data.busy || this.data.confirmation || !['leave', 'cancel'].includes(action)) return;
       if (!item || (action === 'leave' ? !item.attending || item.visibility === 'private' : !item.canCancel)) return showActionIssue('changed');
       this._target = { id: item.id, version: item.version, occurrenceDate: item.occurrenceDate, action };
       this.setData({ confirmation: true, action, scopeIndex: 0, notice: '' });
@@ -75,10 +75,10 @@ Component({
     cancel: function() { if (!this.data.busy) { this._target = null; this.setData({ confirmation: false, notice: '' }); } },
     close: function() { if (!this.data.busy) this.triggerEvent('close'); },
     dismiss: function() { if (this.data.confirmation) this.cancel(); else this.close(); },
-    scope: function(e) { const scopeIndex = Number(e.detail.value); if (!this.data.busy && scopes[scopeIndex]) this.setData({ scopeIndex }); },
+    scope: function(e) { const scopeIndex = Number(e.detail.value); if (this.data.confirmation && !this.data.busy && scopes[scopeIndex]) this.setData({ scopeIndex }); },
     noop: function() {},
     async execute() {
-      if (this._writeInFlight || this.data.busy || !this.data.confirmation || !this._target) return;
+      if (!this._visible || this.data.loading || this._writeInFlight || this.data.busy || !this.data.confirmation || !this._target) return;
       const data = Object.assign({}, this._target, { scope: scopes[this.data.scopeIndex] });
       const contextId = orgSession.getSnapshot().contextId;
       this._writeInFlight = true; this.setData({ busy: true, notice: '' });
@@ -95,11 +95,11 @@ Component({
     },
     addPhone: function() {
       const item = this.data.detail;
-      if (this.data.busy) return;
+      if (!this._visible || this.data.loading || this.data.busy || this.data.confirmation) return;
       if (!item || !this.data.canAdd) return showActionIssue('unavailable');
       wx.addPhoneCalendar({ title: item.title, startTime: Math.floor(Date.parse(item.startAt) / 1000), endTime: String(Math.floor(Date.parse(item.endAt) / 1000)), allDay: item.allDay,
         description: item.description || '', location: item.location || '', alarm: (item.reminders || []).length > 0, alarmOffset: ((item.reminders || [])[0] || 0) * 60,
-        success: () => { if (this._visible) this.setData({ notice: copy.added }); }, fail: () => { if (this._visible) this.setData({ notice: copy.unsupported }); } });
+        success: () => { if (this._visible && this.data.detail === item && !this.data.confirmation) this.setData({ notice: copy.added }); }, fail: () => { if (this._visible && this.data.detail === item && !this.data.confirmation) this.setData({ notice: copy.unsupported }); } });
     }
   }
 });

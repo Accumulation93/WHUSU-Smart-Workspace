@@ -169,7 +169,21 @@ test('评分填写按题目校验并与服务端约定一致', async ({ page }) 
   await expect(page.getByRole('heading', { name: '张同学' })).toBeVisible();
   await expect(page.getByText('工作完成情况', { exact: false })).toBeVisible();
 
-  await expect(page.locator('.score-question .soft').first()).toContainText(extension.unknownRatio.fill.questionWeight + '1');
+  await expect(page.locator('.score-question .score-rule-line').first()).toContainText(extension.unknownRatio.fill.questionWeight + '1');
+  await expect(page.locator('.score-question .ui-static-badge--index')).toHaveText(['1', '2']);
+  await expect(page.locator('.score-question .ui-static-badge--score').first()).toHaveText(scoreCopy.scoreValue.replace('{value}', 10));
+  const layout = await page.locator('.score-question').evaluateAll(cards => {
+    const first=cards[0];
+    const size=selector=>parseFloat(getComputedStyle(first.querySelector(selector)).fontSize);
+    return {
+      title:size('.list-row-title'), description:size('.score-description-text'),
+      gap:cards[1].getBoundingClientRect().top-first.getBoundingClientRect().bottom,
+      previous:parseFloat(getComputedStyle(first.parentElement).getPropertyValue('--ui-list-gap'))
+    };
+  });
+  expect(layout.description).toBeLessThan(layout.title);
+  expect(layout.gap).toBeGreaterThan(layout.previous);
+  await expect(page.locator('.score-question .score-rule-line').first().locator('span').last()).toHaveText(scoreCopy.scoreStep(0.5));
 
   // 未填写完整时不得提交
   await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).click();
@@ -270,17 +284,67 @@ test('unknown answers exclude their maximum and reopening never preselects a zer
   await mockScoring(page, { form });
   await login(page);
   await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
-  const totals = page.locator('.panel-head strong');
   const absent = page.getByText(extension.unknownRatio.fill.notScored, { exact: true });
+  const total = page.locator('.score-summary .score-summary-value').last();
+  const line = (value, max) => scoreCopy.scoreRatio.replace('{value}', value).replace('{max}', max);
+  await expect(page.getByText(scoreCopy.copy_3e5a801039, { exact: true })).toHaveCount(2);
   await expect(absent).toHaveCount(2);
-  await expect(totals.filter({ hasText: scoreCopy.scoreRatio.replace('{value}', 0).replace('{max}', 20) })).toHaveCount(3);
+  await expect(page.locator('.score-summary-value').filter({ hasText: line(0, 20) })).toHaveCount(3);
+  await expect(total).toHaveText(line(0, 20) + scoreCopy.unknownCountNote(1));
   const questions = page.locator('.score-question');
   await questions.last().locator('.unknown-answer-button').click();
   await expect(absent).toHaveCount(5);
+  await expect(total).toHaveText(extension.unknownRatio.fill.notScored + scoreCopy.unknownCountNote(2));
   await questions.first().locator('.unknown-answer-button').click();
   await expect(questions.first().locator('.score-input')).toHaveValue('');
   await expect(absent).toHaveCount(2);
-  await expect(totals.filter({ hasText: scoreCopy.scoreRatio.replace('{value}', 0).replace('{max}', 10) })).toHaveCount(3);
+  await expect(page.getByText(line(scoreCopy.incompleteScore, 10), { exact: true })).toHaveCount(3);
+  await expect(total).toHaveText(line(scoreCopy.incompleteScore, 10) + scoreCopy.unknownCountNote(1));
+  await questions.first().locator('.score-input').fill('7');
+  await expect(total).toHaveText(line(7, 10) + scoreCopy.unknownCountNote(1));
+  await questions.last().locator('.unknown-answer-button').click();
+  await expect(total).toHaveText(line(7, 30));
+  await expect(page.locator('.score-summary-note')).toHaveCount(0);
+});
+
+test('score totals count the full maximum for blanks and invalid drafts and show zero only after completion', async ({page}) => {
+  await mockScoring(page, {form:scoreForm()});
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  const total = page.locator('.score-summary .score-summary-value');
+  const inputs = page.locator('.score-input');
+  const ratio = value => scoreCopy.scoreRatio.replace('{value}', value).replace('{max}', 20);
+  await expect(total).toHaveText(ratio(scoreCopy.incompleteScore));
+  await expect(page.getByText(scoreCopy.copy_3e5a801039, { exact: true })).toHaveCount(0);
+  await inputs.first().fill('0');
+  await expect(total).toHaveText(ratio(scoreCopy.incompleteScore));
+  await inputs.last().fill('15');
+  await expect(total).toHaveText(ratio(scoreCopy.incompleteScore));
+  await inputs.last().fill('0');
+  await expect(total).toHaveText(ratio(0));
+  await inputs.first().fill('8');
+  await expect(total).toHaveText(ratio(8));
+  await inputs.last().fill('');
+  await expect(total).toHaveText(ratio(scoreCopy.incompleteScore));
+  await expect(page.locator('.score-summary-value')).toHaveCount(1);
+  await expect(page.locator('.score-summary-note, .unknown-answer-button')).toHaveCount(0);
+});
+
+test('historical answers without a template do not make the original score look like the maximum', async ({page}) => {
+  const form = scoreForm();
+  form.readOnly = true;
+  form.readOnlyReason = 'historical_snapshot_degraded';
+  form.templateBundle.degraded = true;
+  Object.assign(form.templateBundle.questions[0], { score: '7', maxValue: 7 });
+  Object.assign(form.templateBundle.questions[1], { score: '0', isUnknown: true });
+  await mockScoring(page, {form});
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  await expect(page.locator('.score-question .value')).toHaveText([
+    scoreCopy.scoreValue.replace('{value}', 7), extension.unknownRatio.fill.selected
+  ]);
+  await expect(page.locator('.score-question .soft, .score-summary-value, .score-summary')).toHaveCount(0);
+  await expect(page.locator('.score-question .ui-static-badge--score')).toHaveCount(0);
 });
 
 test('评分页显示规则级比例并说明累计超限的适用范围', async ({ page }) => {

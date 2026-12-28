@@ -1,7 +1,7 @@
 <template>
   <div class="page stack">
     <WorkspaceHero :tone="session.context?.role === 'admin' ? 'admin' : 'blue'" :page-name="copy.workRole.title" :person-name="session.context?.name || session.user?.name || ''" :identity-name="session.context?.assignmentLabel || session.context?.identityName || roleLabelOf(session.context)" :organization-name="session.context?.organizationName || ''" @switch="organizationPanel?.scrollIntoView({ block: 'start' })" />
-    <section ref="organizationPanel" class="card stack">
+    <section ref="organizationPanel" class="card stack organization-panel">
       <div class="card-title">{{ copy.workRole.organizationLabel }}</div>
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
       <AppLoading v-if="loading" :text="copy.common.loading" />
@@ -12,26 +12,29 @@
           v-model="keyword"
           class="field-input"
           type="search"
+          :disabled="applying"
           :placeholder="copy.workRole.searchPlaceholder"
         />
       </label>
       <div v-if="loaded && !organizations.length" class="empty-state">{{ copy.workRole.noSelectableOrg }}</div>
+      <div v-else-if="loaded && !filteredOrganizations.length" class="empty-state" role="status">{{ copy.workRole.noMatchingOrg }}</div>
       <div v-else-if="organizations.length" class="row row-wrap">
         <button
           v-for="organization in filteredOrganizations"
           :key="organization.id"
           type="button"
-          class="btn-quiet"
-          :class="{ 'tab-active': organization.id === draftOrganizationId }"
+          class="btn-quiet organization-option"
+          :disabled="applying"
+          :aria-pressed="organization.id === draftOrganizationId"
           @click="draftOrganizationId = organization.id"
         >
-          {{ organization.name }}
+          <span>{{ organization.name }}</span>
           <span v-if="organization.id === currentOrganizationId" class="soft">· {{ copy.workRole.currentBadge }}</span>
         </button>
       </div>
     </section>
 
-    <section class="card stack">
+    <section v-if="selectedVisible" class="card stack">
       <div class="card-title">{{ copy.workRole.assignmentTitle }}</div>
       <div v-if="loaded && !assignments.length && !admins.length" class="empty-state">{{ copy.workRole.emptyAssignment }}</div>
       <div v-else class="list">
@@ -56,7 +59,7 @@
       <p class="soft">{{ copy.workRole.selectOrgHint }}</p>
     </section>
 
-    <section v-if="admins.length" class="card stack">
+    <section v-if="selectedVisible && admins.length" class="card stack">
       <div class="card-title">{{ copy.workRole.adminTitle }}</div>
       <div class="list">
         <button
@@ -108,6 +111,7 @@ const filteredOrganizations = computed(() => {
   return organizations.value.filter((item) => String(item.name || '').toLowerCase().includes(query));
 });
 
+const selectedVisible = computed(() => filteredOrganizations.value.some(item => item.id === draftOrganizationId.value));
 const draftContexts = computed(() => (session.workContexts || [])
   .filter((item) => item.organizationId === draftOrganizationId.value));
 
@@ -137,7 +141,7 @@ async function ensureLoaded() {
 }
 
 async function apply(item) {
-  if (applying.value || item.isCurrent) return;
+  if (applying.value || !selectedVisible.value || item.organizationId !== draftOrganizationId.value || item.isCurrent) return;
   applying.value = true;
   loadNotice.value = '';
   try {
@@ -162,29 +166,16 @@ onMounted(ensureLoaded);
   gap: var(--ui-inline-gap);
   width: 100%;
   padding: var(--ui-list-padding-y) var(--ui-list-padding-x);
-  border: 1px solid rgba(226, 237, 247, 0.9);
-  border-radius: var(--ui-list-radius);
-  background: var(--ui-list-bg);
-  color: var(--ui-text);
-  font-family: inherit;
-  font-size: var(--ui-type-body);
   text-align: left;
   cursor: pointer;
 }
 
-.role-row-current {
-  border-color: var(--ui-line-blue);
-  background: linear-gradient(135deg, rgba(219, 234, 254, 0.7) 0%, rgba(239, 246, 255, 0.6) 100%);
-}
-
 .role-row:disabled {
   cursor: default;
-  opacity: 0.7;
 }
 
-.tab-active {
-  background: var(--ui-chip-blue-bg);
-  color: var(--ui-chip-blue-text);
-  font-weight: 600;
-}
+.organization-panel { scroll-margin-top: calc(var(--ui-navbar-height) + var(--ui-card-gap)); }
+.organization-option { min-width: 0; max-width: 100%; gap: var(--ui-inline-gap); }
+.organization-option > span, .role-row .soft { overflow-wrap: anywhere; }
+.organization-option > .soft, .role-row > .chip { flex: none; }
 </style>

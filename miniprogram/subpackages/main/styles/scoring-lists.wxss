@@ -1,0 +1,23 @@
+/* 只滚动名单与范围，标题、筛选和新增操作留在外面。短列表不预留空行。 */
+.scoring-catalog-scroll,
+.scoring-rules-section .rule-bounded-scroll {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: min(44vh, 360px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  border-radius: var(--ui-list-radius);
+}
+
+@media (min-width: 520px) {
+  .scoring-catalog-scroll,
+  .scoring-rules-section .rule-bounded-scroll { max-height: min(44vh, 440px); }
+}
+
+@media (min-width: 900px) {
+  .scoring-catalog-scroll,
+  .scoring-rules-section .rule-bounded-scroll { max-height: min(44vh, 400px); }
+}

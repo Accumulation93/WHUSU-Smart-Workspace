@@ -102,3 +102,83 @@ test('补充资料日期按字面取年月日、时间戳列归为日期时间�
   assert.equal(validateProfileField({ type: 'text', label: '昵称', maxLength: 1 }, '𠮷'), '');
   assert.notEqual(validateProfileField({ type: 'text', label: '昵称', maxLength: 1 }, '𠮷好'), '');
 });
+
+test('刷新人事与受限目录时，新部门职能组可选，旧组不再隐式筛掉当前成员', async t => {
+  const session = require('../../../../../utils/orgSession');
+  t.mock.method(session, 'beginRequest', () => ({}));
+  t.mock.method(session, 'isRequestCurrent', () => true);
+  const original = global.Behavior;
+  let behavior;
+  try {
+    global.Behavior = definition => definition;
+    behavior = require('../modules/hrInfoBehavior');
+  } finally {
+    if (original) global.Behavior = original;
+    else delete global.Behavior;
+  }
+  const row = (id, role = id, groupName = '项目组') => ({
+    id, hrId: id, name: '模拟' + id, assignmentCount: 1,
+    assignments: [{ assignmentId: 'job-' + id, departmentId: id, department: id + '部', workGroupId: 'g' + id,
+      workGroup: groupName, assignmentNature: 'n' + role, assignmentNatureLabel: '性质' + role,
+      identityCategoryId: 'i' + role, identityCategoryName: '身份' + role }]
+  });
+  for (const method of ['loadHrProfileAdminData', 'loadHrGovernanceDirectory']) {
+    let rows = [row('a'), row('b')];
+    const page = {
+      ...behavior.methods, data: { hrProfileFilters: { ...emptyHrProfileFilters(), keyword: '模拟' } },
+      setData(values) { Object.assign(this.data, values); }, setLoading() {},
+      async callCloud() { return { status: 'success', rows }; },
+      async loadHrGovernanceRows() { return new Map(rows.map(value => [value.id, value])); },
+      mergeHrGovernanceRows: values => values, applyHrGovernancePermissions: value => value,
+      buildHrMemberActionState: () => ({ selectedHrMemberIds: [] })
+    };
+    const select = (field, value) => page.onHrProfileFilterGroupChange({ detail: { field, value } });
+    await page[method]();
+    select('departments', ['a']);
+    select('workGroups', ['ga']);
+    assert.deepEqual(page.data.hrProfileRows.map(item => item.id), ['a']);
+    rows = [row('b')];
+    await page[method]();
+    assert.deepEqual(page.data.hrProfileActiveFilterChips, []);
+    assert.deepEqual(page.data.hrProfileRows.map(item => item.id), ['b']);
+    assert.deepEqual(page.data.hrProfileFilterOptions.workGroups.map(item => item.value), ['gb']);
+    assert.equal(page.data.hrProfileFilters.keyword, '模拟');
+    rows = [row('a'), row('b')];
+    await page[method]();
+    select('departments', ['a','b']);
+    select('workGroups', ['ga','gb']);
+    rows = [row('b')];
+    await page[method]();
+    assert.deepEqual(page.data.hrProfileFilters.departments, ['b']);
+    assert.deepEqual(page.data.hrProfileFilters.workGroups, ['gb']);
+    select('departments', []);
+    rows = [row('a')];
+    await page[method]();
+    assert.deepEqual(page.data.hrProfileFilters.workGroups, []);
+    assert.deepEqual(page.data.hrProfileRows.map(item => item.id), ['a']);
+    rows = [row('a', 'a', 'a部 · 项目组'), row('b')];
+    await page[method]();
+    select('departments', ['a']);
+    select('workGroups', ['ga']);
+    select('assignmentNatures', ['na']);
+    select('identities', ['ia']);
+    const group = page.data.hrProfileActiveFilterChips.find(item => item.category === 'workGroups');
+    assert.equal(group.label, '项目组');
+    assert.equal(group.departmentName, 'a部');
+    rows = [row('a', 'b'), row('b')];
+    await page[method]();
+    assert.deepEqual(page.data.hrProfileFilters.assignmentNatures, []);
+    assert.deepEqual(page.data.hrProfileFilters.identities, []);
+    assert.deepEqual(page.data.hrProfileRows.map(item => item.id), ['a']);
+    select('departments', ['a','b']);
+    assert.deepEqual(page.data.hrProfileFilterOptions.workGroups.map(item => item.value), ['ga','gb']);
+    assert.deepEqual(page.data.hrProfileFilters.workGroups, ['ga']);
+    select('workGroups', ['ga','gb']);
+    select('departments', ['b']);
+    select('workGroups', ['ga']);
+    select('identities', ['ia']);
+    assert.deepEqual(page.data.hrProfileFilters.workGroups, ['gb']);
+    assert.deepEqual(page.data.hrProfileFilters.identities, []);
+    assert.deepEqual(page.data.hrProfileRows.map(item => item.id), ['b']);
+  }
+});

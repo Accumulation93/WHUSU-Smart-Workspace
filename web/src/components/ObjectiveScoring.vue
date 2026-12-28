@@ -19,23 +19,26 @@
         <div class="row row-wrap">
           <span v-if="management && !group.first.ruleId" class="chip chip-blue">{{ ui.legacyCategoryLabel }}</span>
           <strong class="break-all" :class="{ 'section-title': !management }">{{ group.name }}</strong>
-          <span class="chip chip-blue">{{ ui.ruleCount(group.rules.length) }}</span>
+          <span class="chip chip-blue ui-static-badge">{{ ui.ruleCount(group.rules.length) }}</span>
           <button v-if="group.first.categoryId && group.first.canManage && !activity.locked && !group.first.locked"
             type="button" class="btn-quiet" :disabled="busy || disabled" @click="edit(null, group.first)">{{ ui.addRule }}</button>
         </div>
-        <div v-if="management && group.first.canManage" class="row row-wrap">
+        <div v-if="management && group.first.canManage" class="stack-tight">
           <span class="field-label">{{ ui.importer }}</span>
-          <span v-for="person in group.first.importers" :key="person.kind + person.id" class="chip chip-sky">{{ person.label || ui.importerUnavailable }}</span>
+          <div v-for="person in group.first.importers" :key="person.kind + person.id" class="objective-importer row row-wrap">
+            <strong class="break-all">{{ person.name || person.label || ui.importerUnavailable }}</strong>
+            <AssignmentTags v-if="person.kind === 'assignment'" :assignment="person" />
+          </div>
           <span v-if="!group.first.importers?.length" class="muted break-all">{{ group.first.importerLabel || ui.importerUnavailable }}</span>
         </div>
       <div v-for="item in group.rules" :key="item.id" class="objective-item" :class="management ? 'stack-tight' : 'list-row person-summary-row'">
         <strong class="list-row-title">{{ item.name }}</strong>
         <div class="row row-wrap">
-          <span class="chip chip-sky">{{ ui.weight }} {{ item.weight }}</span>
+          <span class="chip chip-sky ui-static-badge">{{ ui.weight }} {{ item.weight }}</span>
           <span class="chip chip-blue">{{ item.scope === 'selected' ? ui.selectedTargets : ui.allTargets }}</span>
-          <span v-if="item.templateName" class="chip chip-sky">{{ item.templateName }}</span>
-          <span v-if="item.questions?.length" class="chip chip-sky">{{ ui.questionCount(item.questions.length) }}</span>
-          <span class="chip" :class="item.importedCount === item.targetCount ? 'chip-green' : 'chip-blue'">{{ ui.progress(item.importedCount, item.targetCount) }}</span>
+          <span v-if="item.templateName && (management || !item.ruleId || item.templateName !== item.name)" class="chip chip-sky">{{ item.templateName }}</span>
+          <span v-if="item.questions?.length" class="chip chip-sky ui-static-badge">{{ ui.questionCount(item.questions.length) }}</span>
+          <span v-if="management || item.targetCount > 0 || item.importedCount > 0" class="chip ui-static-badge" :class="item.importedCount === item.targetCount ? 'chip-green' : 'chip-blue'">{{ ui.progress(item.importedCount, item.targetCount) }}</span>
         </div>
         <p v-if="item.locked && !activity.locked" class="notice-line">{{ ui.locked }}</p>
         <div v-if="item.canManage && !item.locked && !activity.locked" class="row row-wrap">
@@ -61,24 +64,25 @@
   </section>
   <GlassDialog v-if="review" :title="review.payload ? ui.preview : ui.currentScore" :busy="busy" @close="review = null">
     <template v-if="!review.payload" #toolbar>
-      <input v-model="search" class="field-input" type="search" :placeholder="extension.objectSearch" :aria-label="extension.objectSearch" />
+      <input v-model="search" class="field-input" type="search" :placeholder="searchHint" :aria-label="searchHint" />
     </template>
     <strong class="break-all">{{ activity.name }} · {{ review.item.name }}</strong>
     <p v-if="review.payload" class="dialog-desc">{{ ui.importConfirm(review.item.name, review.rows.length, review.overwritten) }}</p>
     <p v-if="!visibleRows.length" class="empty-state">{{ extension.noMatchingObjects }}</p>
     <div v-for="row in visibleRows" :key="row.id" class="list-row person-summary-row objective-score">
-      <strong class="list-row-title">{{ row.label }}</strong>
+      <strong class="list-row-title">{{ row.roleView ? row.name : row.label || row.name }}</strong>
+      <AssignmentTags v-if="row.roleView" :assignment="row.roleView" :work-group-label="row.roleView.workGroupName" />
       <div class="row row-wrap">
-        <span class="chip" :class="row.score == null ? 'chip-orange' : 'chip-sky'">{{ ui.currentScore }} {{ row.score ?? ui.missing }}</span>
-        <span v-if="review.payload" class="chip chip-blue">{{ ui.incomingScore }} {{ row.incoming }}</span>
+        <span class="chip ui-static-badge" :class="row.score == null ? 'chip-orange' : 'chip-sky'">{{ ui.currentScore }} {{ row.score ?? ui.missing }}</span>
+        <span v-if="review.payload" class="chip chip-blue ui-static-badge">{{ ui.incomingScore }} {{ row.incoming }}</span>
       </div>
       <details v-if="row.answers?.length || row.incomingAnswers?.length" class="stack-tight">
         <summary>{{ ui.questionCount(review.item.questions.length) }}</summary>
         <div v-for="(q, index) in review.item.questions" :key="index" class="stack-tight">
           <span class="break-all">{{ ui.questionHeader(index + 1, q.question) }}</span>
           <div class="row row-wrap">
-            <span class="chip chip-sky">{{ ui.currentScore }} {{ row.answers?.[index] ?? ui.missing }}</span>
-            <span v-if="row.incomingAnswers" class="chip chip-blue">{{ ui.incomingScore }} {{ row.incomingAnswers[index] }}</span>
+            <span class="chip chip-sky ui-static-badge">{{ ui.currentScore }} {{ row.answers?.[index] ?? ui.missing }}</span>
+            <span v-if="row.incomingAnswers" class="chip chip-blue ui-static-badge">{{ ui.incomingScore }} {{ row.incomingAnswers[index] }}</span>
           </div>
         </div>
       </details>
@@ -90,7 +94,7 @@
       <button type="button" class="btn btn-primary" :disabled="busy" @click="submitImport">{{ review.overwritten ? ui.confirmReplace : ui.confirmImport }}</button>
     </template>
   </GlassDialog>
-  <ObjectiveManualScore v-if="manual && review" :activity="activity" :item="review.item" :target="manual" :busy="busy"
+  <ObjectiveManualScore v-if="manual && review" :activity="activity" :item="review.item" :target="manual" :busy="busy" :notice-open="!!notice"
     @notice="notice = $event" @cancel="manual = null" @save="submitManual" />
   <GlassDialog v-if="notice" :title="ui.title" compact @close="notice = ''">
     <p class="dialog-desc" role="status">{{ notice }}</p>
@@ -104,6 +108,7 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/objectiveScoring.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
+import picker from '@/locales/zh-CN/shared/personnelPicker.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText } from '@/runtime/api.js';
 import { readObjectiveDirectory } from '@/runtime/objectiveDirectory.js';
@@ -112,6 +117,8 @@ import { confirmAction } from '@/runtime/notify.js';
 import { buildCsv, readTable } from '@/runtime/tableFiles.js';
 import { outputFile } from '@/runtime/fileIO.js';
 import { buildRows, parseRows } from '@/shared/objectiveScoreTable.js';
+import { objectiveRoleRows, objectiveRoleFilter } from '@/shared/workGroupLabels.js';
+import AssignmentTags from './AssignmentTags.vue';
 import FileInput from './FileInput.vue';
 import GlassDialog from './GlassDialog.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
@@ -127,12 +134,15 @@ const activity = computed(() => activities.value.find(row => row.id === activity
 const items = computed(() => allItems.value.filter(item => item.activityId === activityId.value));
 const manual = shallowRef(null);
 const search = ref('');
+const isPersonnel = computed(() => activity.value?.targetKind === 'assignment');
+const searchHint = computed(() => isPersonnel.value ? picker.searchPlaceholder : extension.objectSearch);
 watch(() => review.value?.item.id, () => { search.value = ''; });
 const visibleRows = computed(() => {
   const query = search.value.trim().toLowerCase();
   const rows = review.value?.rows || [];
-  return !query || review.value?.payload ? rows :
-    rows.filter(row => [row.name, row.label, row.description].some(value => String(value || '').toLowerCase().includes(query)));
+  if (!query || review.value?.payload) return rows;
+  if (isPersonnel.value) return rows.filter(objectiveRoleFilter(rows, query));
+  return rows.filter(row => [row.name, row.label, row.description].some(value => String(value || '').toLowerCase().includes(query)));
 });
 const groups = computed(() => {
   const grouped = new Map();
@@ -192,7 +202,12 @@ async function reload() {
   const current = request();
   busy.value = true;
   try { await readList(current); }
-  catch (error) { if (current()) invalidate(error.feedback || (error.statusCode === 403 ? ui.forbidden : ui.loadFailed)); }
+  catch (error) {
+    if (!current()) return;
+    const denied = error.statusCode === 403 || ['forbidden', 'no_permission'].includes(error.status);
+    invalidate(error.feedback || (denied ? ui.forbidden : ui.loadFailed));
+    if (denied && !props.management) emit('unavailable');
+  }
   finally { if (current()) busy.value = false; }
 }
 function activate() {
@@ -227,7 +242,8 @@ async function options(item, editing = false) {
     return data;
   }
   const ids = new Set(item.targetIds);
-  const targets = item.scope === 'selected' ? data.targets.filter(row => ids.has(row.id)) : data.targets;
+  const directory = isPersonnel.value ? objectiveRoleRows(data.targets, picker.groupWithDepartment) : data.targets;
+  const targets = item.scope === 'selected' ? directory.filter(row => ids.has(row.id)) : directory;
   if (!targets.length) reject(ui.noTargets);
   return targets;
 }
@@ -396,4 +412,5 @@ function submitImport() {
 .objective-panel .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .objective-panel .rule-row { flex-direction: column; align-items: stretch; min-width: 0; flex: none; cursor: default; }
 .objective-item { gap: var(--ui-list-gap); }
+.objective-score:has(> .btn-quiet) { gap: var(--ui-field-gap); }
 </style>

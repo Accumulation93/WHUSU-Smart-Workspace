@@ -25,11 +25,13 @@
 
 <script setup>
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
-import { workGroupFilters } from '@/runtime/objectPickerFilters.js';
+import { workGroupFilters, draftGroupIds, workGroupsForDepartments } from '@/runtime/objectPickerFilters.js';
 import WorkGroupLabel from './WorkGroupLabel.vue';
 import DictionaryPicker from './DictionaryPicker.vue';
 import controls from '@/locales/zh-CN/shared/controlLayout.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
+import relations from '@/locales/zh-CN/shared/identityNatureRelations.js';
+import { sameDepartmentChoices } from '@/shared/scoringObjectChoices.js';
 import { dimensions, optionName, groupDepartment } from '@/runtime/scoringParticipantScope.js';
 
 const text = extension.participantScope;
@@ -37,6 +39,7 @@ const props = defineProps({
   modelValue: { type: Object, required: true },
   dictionaries: { type: Object, required: true },
   target: Boolean,
+  scorerDepartments: Array,
   disabled: Boolean
 });
 const emit = defineEmits(['update:modelValue', 'picking']);
@@ -47,7 +50,7 @@ const choices = computed(() => (props.target ? ['any', 'same', 'specified'] : ['
 function compatible(key, item) {
   const { departmentIds, natureIds } = props.modelValue;
   if (key === 'workGroupIds' && Array.isArray(departmentIds) && departmentIds.length) {
-    return departmentIds.includes(item.departmentId);
+    return workGroupsForDepartments([item], departmentIds).length > 0;
   }
   if (key === 'identityIds' && Array.isArray(natureIds) && natureIds.length) {
     return item.natureIds?.some(id => natureIds.includes(id));
@@ -65,7 +68,12 @@ const fields = computed(() => dimensions.map(({ key, label }) => {
 }));
 
 function update(key, value) {
-  if (!props.disabled) emit('update:modelValue', { ...props.modelValue, [key]: value });
+  if (props.disabled) return;
+  const next = { ...props.modelValue, [key]: value };
+  if (key === 'departmentIds' && Array.isArray(value) && value.length && Array.isArray(next.workGroupIds)) {
+    next.workGroupIds = draftGroupIds([...props.dictionaries.workGroupIds.values()], value, next.workGroupIds);
+  }
+  emit('update:modelValue', next);
 }
 function setMode(field, mode) {
   if (mode === 'specified') open(field);
@@ -78,16 +86,24 @@ function open({ key, label, ids }) {
   const selected = new Set(ids);
   const options = [];
   for (const id of new Set([...catalog.keys(), ...selected])) {
-    const selectable = catalog.has(id) && compatible(key, catalog.get(id));
-    if (selectable || selected.has(id)) options.push({
-      id, name: optionName(props.dictionaries, key, id), removeOnly: !selectable, departmentId: catalog.get(id)?.departmentId,
+    const item = catalog.get(id);
+    const selectable = !!item && compatible(key, item);
+    if (!selectable && !selected.has(id)) continue;
+    let unavailableReason = '';
+    if (!selectable && key === 'workGroupIds' && item?.departmentId) unavailableReason = text.groupMismatch;
+    if (!selectable && key === 'identityIds' && item?.natureIds?.length) unavailableReason = relations.incompatible;
+    options.push({
+      id, name: item?.name || optionName(props.dictionaries, key, id), displayName: key === 'workGroupIds' ? item?.displayName : '',
+      removeOnly: !selectable, unavailableReason, departmentId: item?.departmentId,
       departmentName: key === 'workGroupIds' ? groupDepartment(props.dictionaries, id) : ''
     });
   }
-  const filters = key === 'workGroupIds'
-    ? workGroupFilters([...props.dictionaries.departmentIds.values()], props.modelValue.departmentIds)
-    : [];
-  picker.value = { key, label, ids: ids.slice(), options, filters };
+  const group = key === 'workGroupIds';
+  const departments = group ? [...props.dictionaries.departmentIds.values()] : [];
+  const inherited = group && props.target && props.modelValue.departmentIds === 'same'
+    && sameDepartmentChoices(options, departments, props.scorerDepartments, text.department, text.same);
+  const choices = inherited || { options, filters: group ? workGroupFilters(departments, props.modelValue.departmentIds) : [] };
+  picker.value = { key, label, ids: ids.slice(), ...choices };
   emit('picking', true);
 }
 function close() {
@@ -100,7 +116,7 @@ function confirm(ids) {
   close();
   if (field) update(field.key, ids.slice());
 }
-watch([() => props.disabled, () => props.modelValue, () => props.dictionaries], close);
+watch([() => props.disabled, () => props.modelValue, () => props.dictionaries, () => props.scorerDepartments], close);
 onBeforeUnmount(close);
 </script>
 
@@ -111,8 +127,7 @@ onBeforeUnmount(close);
 .scope-actions { display:flex; gap:var(--ui-inline-gap); }
 .scope-actions button {
   min-width:0; min-height:var(--ui-control-height); align-items:center; justify-content:center;
-  padding:var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  color:var(--ui-text); text-align:center; font-size:var(--ui-type-control); line-height:var(--ui-leading-control);
+  padding:var(--ui-compact-padding-y) var(--ui-compact-padding-x); text-align:center; line-height:var(--ui-leading-control);
   overflow-wrap:anywhere;
 }
 .scope-actions button { flex:1 1 0; }

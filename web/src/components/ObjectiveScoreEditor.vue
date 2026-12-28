@@ -1,6 +1,6 @@
 <template>
   <div class="stack objective-form">
-    <section class="stack-tight">
+    <section class="field">
       <label class="field">
         <span class="field-label">{{ ui.categoryName }}</span>
         <input v-model="categoryName" class="field-input" :disabled="busy || !!category" :placeholder="ui.categoryPlaceholder" />
@@ -14,8 +14,9 @@
         </select>
       </label>
       <span class="muted">{{ ui.importerCount(selected.length) }}</span>
-      <div class="row row-wrap">
-        <span v-for="person in selected" :key="person.kind + person.id" class="chip" :class="person.valid ? 'chip-blue' : 'chip-orange'">{{ person.label || ui.importerUnavailable }}</span>
+      <div v-for="person in selected" :key="person.kind + person.id" class="objective-importer row row-wrap">
+        <strong class="break-all" :class="{ 'chip chip-orange': !person.valid }">{{ person.name || person.label || ui.importerUnavailable }}</strong>
+        <AssignmentTags v-if="person.kind === 'assignment'" :assignment="person" />
       </div>
       <p v-if="inactive" class="notice-line">{{ ui.inactiveImporter }}</p>
       <template v-if="!category">
@@ -57,7 +58,7 @@
     <p v-if="item && !templateId && !questions.length" class="muted">{{ ui.legacyHint }}</p>
     <div v-if="questions.length" class="row row-wrap">
       <strong class="break-all">{{ chosen?.name || item?.templateName }}</strong>
-      <span class="chip chip-blue">{{ ui.questionCount(questions.length) }}</span>
+      <span class="chip chip-blue ui-static-badge">{{ ui.questionCount(questions.length) }}</span>
     </div>
     <ObjectiveQuestions :questions="questions" />
     <div class="rule-actions">
@@ -79,6 +80,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/objectiveScoring.js';
 import { parseDecimal } from '@/shared/objectiveScoreTable.js';
 import admin from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
+import AssignmentTags from './AssignmentTags.vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import ObjectiveQuestions from './ObjectiveQuestions.vue';
@@ -107,7 +109,7 @@ onBeforeUnmount(() => emit('picking', false));
 const assignment = row => ({
   ...row,
   assignmentId: row.assignmentId || row.id,
-  assignmentLabel: row.assignmentLabel || [row.department, row.identity, row.workGroup].filter(Boolean).join(' · ') || row.label
+  assignmentLabel: row.assignmentLabel || row.label
 });
 const members = computed(() => props.options.members.map(assignment));
 const importers = computed(() => kind.value === 'assignment' ? members.value : props.options.admins);
@@ -117,7 +119,7 @@ const directory = computed(() => ({
 }));
 const selected = computed(() => chosenIds.value.map(person => {
   const row = directory.value[person.kind]?.get(person.id);
-  return { ...person, valid: !!row, label: row?.label || (row ? [row.name, row.assignmentLabel].filter(Boolean).join(' · ') : person.label) };
+  return { ...(row || person), kind: person.kind, id: person.id, valid: !!row, label: row?.label || person.label };
 }));
 const inactive = computed(() => selected.value.some(row => !row.valid));
 const selectedByKind = computed(() => selected.value.filter(row => row.kind === kind.value)

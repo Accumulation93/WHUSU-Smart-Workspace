@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.resolve(__dirname, '..');
 const admin = path.join(root, 'miniprogram/subpackages/scoring/pages/admin');
+const pickerModel = require('../miniprogram/components/personnel-picker/personnelPickerModel');
 let behavior;
 vm.runInNewContext(fs.readFileSync(path.join(admin, 'modules/auditBehavior.js'), 'utf8'), {
   module: { exports: {} },
@@ -14,6 +15,7 @@ vm.runInNewContext(fs.readFileSync(path.join(admin, 'modules/auditBehavior.js'),
     if (name.includes('locales/')) return require(path.resolve(admin, 'modules', name));
     if (name.endsWith('/adminUtils')) return { showShortToast() {}, getErrorText: error => error.message };
     if (name.endsWith('/auditConditionView')) return require(path.join(root, 'shared/auditConditionView'));
+    if (name.endsWith('/personnelPickerModel')) return pickerModel;
     return {};
   },
   wx: { nextTick(callback) { callback(); }, createSelectorQuery() {
@@ -34,6 +36,31 @@ function createPage() {
   });
 }
 async function run() {
+for (const [method, key] of [['openStarterConditionPicker', 'auditStarterConditionForm'], ['openStepConditionPicker', 'auditStepConditionForm']]) {
+  const editor = createPage();
+  const departments = [{ id: 'd1', name: '甲部' }, { id: 'd2', name: '乙部' }];
+  editor._hrList = [{ id: 'hr', name: '测试成员', assignments: departments.map(({ id, name }, index) => ({
+    assignmentId: 'a' + index, departmentId: id, department: name, workGroupId: 'g' + index, workGroup: '策划组'
+  })) }];
+  const open = target => editor[method]({ currentTarget: { dataset: { target } } });
+  editor.data[key] = { conditionType: 'person', assignmentIds: 'a0', personHrIds: 'hr' };
+  open('personHrIds');
+  const rows = pickerModel.normalizeOptions(editor.data.auditAssignmentPickerOptions, 'assignment');
+  assert.equal(editor.data.auditAssignmentPickerValue.join(), 'a0');
+  for (const [index, {name}] of departments.entries()) {
+    const groups = pickerModel.workGroupOptions(rows, '', name);
+    assert.equal(pickerModel.knownGroupDepartment(rows, name), name);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[1].workGroupId, 'g' + index);
+    const result = pickerModel.filterOptions(rows, { workGroup: groups[1] });
+    assert.deepEqual(result.map(item => item.selectionKey), ['a' + index]);
+  }
+  editor.confirmAuditAssignmentPicker({ detail: { keys: ['a1'] } });
+  open('personHrIds');
+  assert.equal(editor.data.auditAssignmentPickerValue.join(), 'a1');
+  assert.equal(editor.data[key].personHrIds, 'hr');
+  assert.equal(editor.data[key].assignmentRows[0].key, 'a1');
+}
 const page = createPage();
 page.openAuditTemplateStepEditor();
 page.data.auditTemplateStepForm.name = '审批步骤';

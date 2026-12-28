@@ -4,12 +4,10 @@
     <view class="list-title">{{localeCopy.copy_86937eac2b}}</view>
     <button class="secondary-btn hr-profile-export-btn ui-motion-button" wx:if="{{canBrowseHrInfo}}" disabled="{{loadingMap.exportHrProfiles}}" bindtap="emitExport" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.exportHrProfiles}}" />{{localeCopy.copy_b26bdbb604}}</button>
   </view>
-  <view class="hr-directory-query-grid">
-    <view class="field field-half">
-      <view class="field-label">{{localeCopy.hrDirectoryKeyword}}</view>
-      <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input class="ui-list-filter-input" bindinput="emitKeywordInput" value="{{keyword}}" placeholder="{{localeCopy.hrDirectoryKeywordPlaceholder}}" /></view>
-    </view>
-    <button class="secondary-btn compact-action hr-advanced-filter-toggle ui-motion-button" bindtap="emitToggleFilters" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{advancedVisible ? localeCopy.hrCollapseFilters : localeCopy.hrAdvancedFilters}}</button>
+  <view class="hr-directory-query-grid ui-inline-field-row">
+    <view class="field-label">{{localeCopy.hrDirectoryKeyword}}</view>
+    <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input bindtouchstart="onPageFieldTouch" class="ui-list-filter-input" bindinput="emitKeywordInput" value="{{keyword}}" placeholder="{{localeCopy.hrDirectoryKeywordPlaceholder}}" id="page-member-search" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" /></view>
+    <button class="secondary-btn compact-action hr-advanced-filter-toggle ui-motion-button ui-action-compact" bindtap="emitToggleFilters" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{advancedVisible ? localeCopy.hrCollapseFilters : localeCopy.hrAdvancedFilters}}</button>
   </view>
   <view class="ui-list-filter ui-list-filter-stack">
     <list-filter-row label="{{localeCopy.hrDirectorySearchField}}" range="{{filterOptions.searchFields}}" range-key="label" value="{{searchFieldIndex}}" bindchange="emitSearchFieldChange" />
@@ -28,7 +26,15 @@
     <list-filter-row multiple="{{true}}" label="{{localeCopy.hrAccountStatus}}" range="{{filterOptions.accountStates}}" range-key="label" data-field="accountStates" bindchange="emitFilterGroupChange" />
     <list-filter-row multiple="{{true}}" label="{{localeCopy.hrBindingStatus}}" range="{{filterOptions.bindingStates}}" range-key="label" data-field="bindingStates" bindchange="emitFilterGroupChange" />
   </view>
-  <view class="hr-active-filter-chips" wx:if="{{activeFilterChips.length}}"><view class="ui-list-filter-chip is-active ui-list-filter-opener" wx:for="{{activeFilterChips}}" wx:key="id"><text>{{item.label}}</text><text class="hr-active-filter-remove ui-motion-chip" data-category="{{item.category}}" data-value="{{item.value}}" catchtap="emitClearChip" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text></view></view>
+  <view class="hr-active-filter-chips" wx:if="{{activeFilterChips.length}}">
+    <view class="ui-list-filter-chip is-active ui-list-filter-opener" wx:for="{{activeFilterChips}}" wx:key="id">
+      <view class="hr-active-filter-details">
+        <text>{{item.label}}</text>
+        <text wx:if="{{item.departmentName}}" class="ui-role-tag ui-role-tag-department">{{item.departmentName}}</text>
+      </view>
+      <text class="hr-active-filter-remove ui-motion-chip ui-action-icon" data-category="{{item.category}}" data-value="{{item.value}}" catchtap="emitClearChip" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">×</text>
+    </view>
+  </view>
   <view class="hr-member-tools">
     <view class="field hr-member-tools-validity" wx:if="{{canVerifyIdentity}}">
       <view class="field-label">{{localeCopy.verificationCodeValidity}}</view>
@@ -38,14 +44,14 @@
     </view>
     <view class="hr-member-tools-summary" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}">{{fmt.one(localeCopy.selectedMembersCount, selectionCount)}}</view>
     <view class="hr-member-tools-actions">
-      <button class="secondary-btn compact-action ui-motion-button" bindtap="emitReset" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bed15e0757}}</button>
-      <button class="secondary-btn compact-action ui-motion-button" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canSelectAll}}" bindtap="emitSelectAll" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_00c8a8f256}}</button>
-      <button class="secondary-btn compact-action ui-motion-button" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canInvertSelection}}" bindtap="emitInvertSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_ba3a4b8440}}</button>
-      <button class="secondary-btn compact-action ui-motion-button" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}" disabled="{{authActionLoadingKey || !canClearSelection}}" bindtap="emitClearSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_6888d59833}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact" bindtap="emitReset" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bed15e0757}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canSelectAll}}" bindtap="emitSelectAll" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_00c8a8f256}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canInvertSelection}}" bindtap="emitInvertSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_ba3a4b8440}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact" wx:if="{{canVerifyIdentity || canGlobalAccountManage}}" disabled="{{authActionLoadingKey || !canClearSelection}}" bindtap="emitClearSelection" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_6888d59833}}</button>
       <button class="primary-btn compact-action ui-motion-button" wx:if="{{canVerifyIdentity}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canIssueVerification}}"  bindtap="emitIssueVerification" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-verify-batch'}}" />{{localeCopy.copy_6b7249dab1}}</button>
-      <button class="secondary-btn compact-action ui-motion-button" wx:if="{{canVerifyIdentity}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canRevokeVerification}}"  bindtap="emitRevokeVerification" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-verify-revoke-batch'}}" />{{localeCopy.copy_265032194a}}</button>
-      <button class="secondary-btn compact-action ui-motion-button" wx:if="{{canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canIssueRecovery}}"  bindtap="emitIssueRecovery" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-recovery-batch'}}" />{{localeCopy.copy_bbb93316d5}}</button>
-      <button class="secondary-btn compact-action ui-motion-button" wx:if="{{canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canRevokeRecovery}}"  bindtap="emitRevokeRecovery" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-recovery-revoke'}}" />{{localeCopy.copy_1cda406196}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact ui-action-danger" wx:if="{{canVerifyIdentity}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canRevokeVerification}}"  bindtap="emitRevokeVerification" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-verify-revoke-batch'}}" />{{localeCopy.copy_265032194a}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact" wx:if="{{canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canIssueRecovery}}"  bindtap="emitIssueRecovery" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-recovery-batch'}}" />{{localeCopy.copy_bbb93316d5}}</button>
+      <button class="secondary-btn compact-action ui-motion-button ui-action-compact ui-action-danger" wx:if="{{canGlobalAccountManage}}" disabled="{{governanceUnavailable || authActionLoadingKey || !canRevokeRecovery}}"  bindtap="emitRevokeRecovery" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{authActionLoadingKey === 'member-recovery-revoke'}}" />{{localeCopy.copy_1cda406196}}</button>
     </view>
     <view class="field-hint hr-governance-warning" wx:if="{{governanceUnavailable}}">{{localeCopy.copy_f2dd354103}}</view>
   </view>

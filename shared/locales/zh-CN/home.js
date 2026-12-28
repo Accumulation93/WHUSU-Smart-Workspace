@@ -66,6 +66,9 @@ const text = Object.freeze({
   scoringResults: '考核结果',
   totalPeople: '共 {count} 人',
   publicationCount: '公示人数',
+  publicationFilteredCount: '筛选结果',
+  publicationObjectCount: '共 {count} 个对象',
+  publicationObjectCountValue: '{count} 个对象',
   maxScore: '最高分',
   averageScore: '平均分',
   peopleCount: '{count} 人',
@@ -85,7 +88,7 @@ const text = Object.freeze({
   unrated: '未评级',
   merit: '评优',
   meritGroup: '评优组别',
-  designatedCount: '已指定人数',
+  designatedCount: '已用名额',
   involvedDepartments: '涉及部门',
   edit: '编辑',
   noDesignatedMember: '暂未指定人选',
@@ -97,7 +100,7 @@ const text = Object.freeze({
   studentId: '学号',
   belongingDepartment: '所属部门',
   workDivision: '职能组',
-  profileManagedByAdmin: '基础信息由管理员维护，如需修改请联系管理员。',
+  profileManagedByAdmin: '如需修改基础信息，请联系管理员。',
   loadingProfile: '正在加载本人资料',
   profileLoadFailed: '本人资料未能加载，请重试',
   reloadProfile: '重新加载',
@@ -123,19 +126,19 @@ const text = Object.freeze({
   copy: '复制',
   saved: '关闭恢复码',
   loginPassphrase: '登录口令',
-  passphraseDescription: '设置后可用于口令登录',
+  passphraseDescription: '保存后可用学号和口令登录，各组织共用这一口令。',
   passphrasePlaceholder: '输入新的登录口令',
   savePassphrase: '保存口令',
   loginDevices: '登录设备',
   loginSessions: '登录记录',
-  loginSessionsDescription: '可结束不再使用的登录；多条记录可能来自同一台设备。',
+  loginSessionsDescription: '同一台设备可能有多条登录记录。你可以单独结束其他登录。',
   sessionCount: '{count} 条',
   currentSession: '当前登录',
   otherSession: '其他登录',
   endSession: '结束登录',
   noSessions: '暂无登录记录',
   sessionEnded: '这条登录记录已结束',
-  loginDevicesDescription: '可退出不再使用的设备',
+  loginDevicesDescription: '退出设备会结束你在该设备上的所有登录。',
   deviceCount: '{count} 台',
   recentActivity: '最近活动',
   current: '当前',
@@ -198,7 +201,7 @@ const text = Object.freeze({
   enteringScorePage: '正在打开评分页面',
   enterScorePageFailed: '评分页面未能打开，请重试',
   refreshLater: '请稍后重试',
-  unlimitedPeople: '不限人数'
+  unlimitedPeople: '名额不限'
 });
 
 const format = Object.freeze({
@@ -266,10 +269,10 @@ const format = Object.freeze({
     return `请重新打开“${name}”的评分页面。`;
   },
   exactQuota(value) {
-    return `需指定 ${value} 人`;
+    return `需选 ${value} 个工作角色`;
   },
   maximumQuota(value) {
-    return `最多指定 ${value} 人`;
+    return `最多选 ${value} 个工作角色`;
   }
 });
 

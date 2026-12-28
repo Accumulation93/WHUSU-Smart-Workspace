@@ -53,7 +53,7 @@
 
 .verification-match-status,
 .verification-match-file,
-.verification-match-action {
+.verification-match-action--current {
   flex: none;
   padding: var(--ui-compact-padding-y, 5rpx) var(--ui-compact-padding-x, 14rpx);
   border-radius: var(--ui-compact-radius, 18rpx);
@@ -80,6 +80,10 @@
 .verification-match-files-label { margin-top: 0; }
 
 .verification-match-file {
+  max-width: 100%;
+  min-width: 0;
+  word-break: break-all;
+  overflow-wrap: anywhere;
   color: #2563eb;
   background: rgba(219, 234, 254, 0.76);
 }
@@ -92,14 +96,4 @@
   color: #15803d;
   background: rgba(209, 250, 229, 0.78);
   border-color: rgba(110, 231, 183, 0.58);
-}
-
-.verification-match-action--interactive {
-  color: #2563eb;
-  background: rgba(219, 234, 254, 0.76);
-}
-
-.verification-match-action--pressed {
-  color: #ffffff;
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
 }

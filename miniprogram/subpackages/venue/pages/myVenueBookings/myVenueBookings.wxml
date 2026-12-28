@@ -5,20 +5,24 @@
 
   <!-- Quick nav -->
   <view class="header-nav">
-    <text class="header-nav-btn ui-motion-chip" bindtap="goVenueBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba7787dd8d}}</text>
+    <text class="header-nav-btn ui-motion-chip ui-action-compact" bindtap="goVenueBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ba7787dd8d}}</text>
   </view>
 
   <view class="card">
-    <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
-    <view class="section-title">{{localeCopy.copy_decce2c059}}（{{bookings.length}}）</view>
+    <view class="card-loading-overlay" wx:if="{{loading || actionPending}}"><app-loading compact="{{true}}" /></view>
+    <view class="section-title">{{localeCopy.copy_decce2c059}}<text wx:if="{{bookingsLoaded}}">（{{bookings.length}}）</text></view>
     <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
-      <view class="audit-empty-state" wx:if="{{!bookings.length}}"><view class="audit-empty-text">{{localeCopy.copy_28981b382e}}</view></view>
+      <view class="stack-tight" wx:if="{{errorText}}">
+        <view class="booking-meta">{{errorText}}</view>
+        <button class="secondary-btn ui-motion-button" bindtap="loadBookings" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{retryAction}}</button>
+      </view>
+      <view class="audit-empty-state" wx:elif="{{bookingsLoaded && !loading && !bookings.length}}"><view class="audit-empty-text">{{localeCopy.copy_28981b382e}}</view></view>
       <view class="booking-item ui-motion-card" wx:for="{{bookings}}" wx:key="id" data-id="{{item.id}}" bindtap="openBookingDetail" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
         <view class="booking-header">
           <view class="booking-title">{{item.title || localeCopy.copy_9639901862}}</view>
-          <text class="status-tag {{item.displayStatus}}">{{item._statusLabel}}</text>
+          <text class="ui-static-badge ui-static-badge--status-{{item.displayStatus}}">{{item._statusLabel}}</text>
         </view>
-        <view class="booking-meta">{{item.venueName}} · {{item.venueLocation || '-'}}</view>
+        <view class="booking-meta">{{item.venueName}}<text wx:if="{{item.venueLocation}}"> · {{item.venueLocation}}</text></view>
         <view class="booking-meta">{{item.timeRangeText}}</view>
         <view wx:if="{{item.creatorSubmissionText}}" class="booking-meta">
           <view wx:if="{{item.creatorName}}">{{borrowerLabel}} {{item.creatorName}}</view>
@@ -27,8 +31,8 @@
         <view class="booking-meta" wx:if="{{item.description}}">{{item.description}}</view>
         <view class="booking-meta" wx:if="{{item.approvalComment}}"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{item.approvalComment}}</view>
         <view class="booking-actions" wx:if="{{item._canCancel || item._canEnd}}">
-          <text wx:if="{{item._canCancel}}" class="link danger ui-motion-chip" data-id="{{item.id}}" catchtap="cancelBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_059dd7bc2c}}</text>
-          <button wx:if="{{item._canEnd}}" class="secondary-btn booking-end-action ui-motion-button" data-id="{{item.id}}" catchtap="endBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.endUse}}</button>
+          <text wx:if="{{item._canCancel}}" class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" catchtap="cancelBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_059dd7bc2c}}</text>
+          <button wx:if="{{item._canEnd}}" class="secondary-btn booking-end-action ui-motion-button ui-action-compact" data-id="{{item.id}}" catchtap="endBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.endUse}}</button>
         </view>
       </view>
     </scroll-view>

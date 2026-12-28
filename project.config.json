@@ -227,6 +227,22 @@
       },
       {
         "type": "file",
+        "value": "components/field-note/field-note.js"
+      },
+      {
+        "type": "file",
+        "value": "components/field-note/field-note.json"
+      },
+      {
+        "type": "file",
+        "value": "components/field-note/field-note.wxml"
+      },
+      {
+        "type": "file",
+        "value": "components/field-note/field-note.wxss"
+      },
+      {
+        "type": "file",
         "value": "components/hr-profile-migration-dialog/hr-profile-migration-dialog.js"
       },
       {
@@ -663,6 +679,22 @@
       },
       {
         "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/auditConditionChips/auditConditionChips.js"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/auditConditionChips/auditConditionChips.json"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/auditConditionChips/auditConditionChips.wxml"
+      },
+      {
+        "type": "file",
+        "value": "subpackages/scoring/pages/admin/components/auditConditionChips/auditConditionChips.wxss"
+      },
+      {
+        "type": "file",
         "value": "subpackages/scoring/pages/admin/components/dictionaryLoadFailure/dictionaryLoadFailure.js"
       },
       {
@@ -1051,11 +1083,27 @@
       },
       {
         "type": "file",
+        "value": "utils/objectiveDirectory.js"
+      },
+      {
+        "type": "file",
         "value": "utils/objectiveScoreTable.js"
       },
       {
         "type": "file",
         "value": "utils/personLinks.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/pickerList.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/scoreFillSummary.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/scoringObjectChoices.js"
       },
       {
         "type": "file",
@@ -1068,6 +1116,14 @@
       {
         "type": "file",
         "value": "utils/tableFile.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/workGroupLabels.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/workGroupScope.js"
       }
     ],
     "include": []

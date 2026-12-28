@@ -1,11 +1,11 @@
 'use strict';
 
-// 图片 Data URL 工具。
-// 小程序没有 atob / Buffer，这里手写 base64 前缀解码，按文件真实字节判定图片类型，
-// 不依赖 wx.chooseImage 临时文件路径的扩展名：压缩后的临时路径经常没有扩展名，
-// 或扩展名与实际编码不一致，会导致服务端图片类型校验失败。
-// 判定口径与 server/src/modules/audit/utils/auditImageData.js 的 detectImageMimeType 一致：
-// PNG（含透明通道）、JPEG、WebP、GIF、BMP。
+
+
+
+
+
+
 
 const BASE64_ALPHABET='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 const MAX_IMAGE_BYTES=2*1024*1024;
@@ -71,9 +71,9 @@ if(text.charAt(text.length-2)==='=')padding+=1;
 return Math.max(0,Math.floor(text.length*3/4)-padding);
 }
 
-// 把 readFile 读到的 base64 组装成 Data URL。
-// 返回 { ok: true, mimeType, byteLength, dataUrl }，或 { ok: false, reason }，
-// reason 为 unsupported（格式不支持）或 too_large（超过体积上限）。
+
+
+
 function buildImageDataUrl(value,options){
 const base64=stripBase64(value);
 if(!base64)return{ok:false,reason:'unsupported'};

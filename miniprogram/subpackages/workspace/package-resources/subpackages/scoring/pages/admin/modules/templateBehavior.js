@@ -1,13 +1,13 @@
 const appToast=require('../../../../../../../../utils/appToast');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
-// Behavior: template tab — auto-extracted from admin.js
-// Zero functional changes. All methods preserved exactly.
+
+
 const utils=require('./adminUtils');
 const extension=require('../../../../../locales/zh-CN/scoringExtension');
 const commonCopy=require('../../../../../../../../locales/zh-CN/common');
 const{revealScoringEditor}=require('./editorNavigation');
 const{TEMPLATE_CSV_FIELDS,emptyTemplateForm,createEmptyQuestion,normalizeTemplateQuestionForForm,
-applyTemplateQuestionScoreInput,moveItem,refreshTemplateConfigSortOrder}=utils;
+applyTemplateQuestionScoreInput,moveItem}=utils;
 const{chooseTableFile,buildCsv,saveAndShareFile}=require('../../../../../utils/tableFile');
 const orgSession=require('../../../../../../../../utils/orgSession');
 
@@ -58,14 +58,15 @@ return;
 const rawValue=e.detail.value;
 const value=field==='scoreLabel'?rawValue:rawValue.trim();
 
-// Write to a separate data object to avoid re-rendering the wx:for list,
-// which would destroy the input element and dismiss the keyboard.
+
+
 this.setData({
 [`questionInputValues.${questionIndex}.${field}`]:value
 });
 },
 
 onTemplateQuestionBlur(e){
+if(this.onPageFieldBlur)this.onPageFieldBlur(e);
 const{index,field}=e.currentTarget.dataset;
 const questionIndex=Number(index);
 let inputValues=this.data.questionInputValues;
@@ -230,8 +231,8 @@ this._dragLastY=touchY;
 let self=this;
 let now=Date.now();
 
-// Accumulate scroll delta every frame based on finger position relative to scroll view edges.
-// Middle zone (between middleTop and middleBottom) = no scroll at all.
+
+
 let sr=this._questionDragScrollRect;
 if(sr){
 let viewHeight=sr.bottom-sr.top;
@@ -255,8 +256,8 @@ self._dragEffectiveScrollTop=Math.max(0,(self._dragEffectiveScrollTop||0)+scroll
 }
 }
 
-// Throttle expensive DOM queries + setData to ~30fps.
-// Scroll delta still accumulates every frame — setData applies the latest.
+
+
 if(self._lastUpdateTime&&now-self._lastUpdateTime<33)return;
 self._lastUpdateTime=now;
 
@@ -288,7 +289,7 @@ let ghostHeight=draggedRect?draggedRect.height:80;
 ghostTop=Math.max(sr.top,Math.min(sr.bottom-ghostHeight,ghostTop));
 }
 
-// Single batched setData for all visual updates
+
 let update={};
 if(newInsertIndex!==self.data.dragInsertIndex)update.dragInsertIndex=newInsertIndex;
 if(ghostTop!==self.data.dragGhostTop)update.dragGhostTop=ghostTop;
@@ -302,7 +303,7 @@ let state=this._questionDragState;
 if(!state)return;
 let fromIndex=state.currentIndex;
 let insertIndex=this.data.dragInsertIndex;
-// Adjust: if inserting after dragged item, account for its removal
+
 let toIndex=insertIndex>fromIndex?insertIndex-1:insertIndex;
 if(toIndex!==fromIndex&&toIndex>=0&&toIndex<this.data.templateForm.questions.length){
 let questions=moveItem(this.data.templateForm.questions,fromIndex,toIndex);
@@ -346,14 +347,15 @@ let updates={
 expandedQuestionIndex:isExpanded? -1:index,
 questionFocusIndex:-1
 };
-// When collapsing, flush any pending input values to the question data
+
 if(isExpanded){
 this._flushQuestionInputs();
 }
 this.setData(updates);
 },
 
-onQuestionContentFocus(){
+onQuestionContentFocus(e){
+if(e&&this.onPageFieldFocus)this.onPageFieldFocus(e);
 if(this.data.questionFocusIndex>=0){
 this.setData({questionFocusIndex:-1});
 }
@@ -366,7 +368,7 @@ revealScoringEditor(this,'#scoring-template-editor');
 },
 
 async saveTemplate(){
-// Flush any pending question input values before saving
+
 this._flushQuestionInputs();
 
 let form=this.data.templateForm||emptyTemplateForm();
@@ -376,7 +378,7 @@ if(!name){
 appToast.showToast({title:localeCopy.copy_9a51765619,icon:'none'});
 return;
 }
-// Validate each question
+
 let validationErrors={};
 let firstInvalidIndex= -1;
 let rawQuestions=form.questions||[];
@@ -497,7 +499,7 @@ const item=this.data.templateList[index];
 if(!item){
 return;
 }
-// 规则候选或字段受限的目录不是完整模板，不能用默认空题覆盖真实题目。
+
 if(!Array.isArray(item.questions)){
 appToast.showModal({title:localeCopy.copy_44db0286b0,content:localeCopy.copy_d6b9c2f034,showCancel:false});
 return;
@@ -556,7 +558,7 @@ this.setLoading('duplicateTemplate',false);
 }
 },
 
-// ========== Template Table Import / Export ==========,
+
 
 importTableTemplate(){
 const _this=this;
@@ -569,7 +571,7 @@ if(dataRows.length===0&&headers.length<=1){
 appToast.showToast({title:localeCopy.copy_d2791c48ce,icon:'none'});
 return;
 }
-// Auto-fill empty template name/description from file name
+
 const baseName=(tableData.fileName||'').replace(/\.(xlsx?|xls|csv)$/i,'');
 if(baseName){
 const form=_this.data.templateForm;
@@ -578,11 +580,11 @@ if(!(form.name||'').trim())updates['templateForm.name']=baseName;
 if(!(form.description||'').trim())updates['templateForm.description']=baseName;
 if(Object.keys(updates).length)_this.setData(updates);
 }
-// Build samples (first 5 data rows)
+
 const sampleRows=dataRows.slice(0,5);
-// Auto-map columns
+
 const mapping=_this._buildTemplateCsvMapping(headers);
-// Build mapping rows for dialog
+
 const csvImportRows=headers.map((header,idx)=>{
 const mapped=mapping[idx]||'';
 const fieldDef=TEMPLATE_CSV_FIELDS.find(f=>f.key===mapped);
@@ -595,7 +597,7 @@ optionIndex:mapped?TEMPLATE_CSV_FIELDS.findIndex(f=>f.key===mapped)+1:0,
 optionLabel:fieldDef?fieldDef.label:localeCopy.copy_26eba7c49d
 };
 });
-// Build picker labels
+
 const mappingLabels=[localeCopy.copy_26eba7c49d].concat(TEMPLATE_CSV_FIELDS.map(f=>f.label));
 _this.setData({
 showTemplateCsvDialog:true,
@@ -645,7 +647,7 @@ current+=ch;
 }
 }
 result.push(current);
-// Filter out completely empty rows
+
 if(result.length===1&&result[0].trim()==='')return[];
 if(result.every(c=>c.trim()===''))return[];
 return result;
@@ -654,7 +656,7 @@ return result;
 _buildTemplateCsvMapping(headers){
 const mapping={};
 const usedFields=new Set();
-// First pass: exact / substring matches
+
 for(let ci=0;ci<headers.length;ci++){
 const hdr=headers[ci].toLowerCase().trim();
 for(const field of TEMPLATE_CSV_FIELDS){
@@ -669,7 +671,7 @@ break;
 if(mapping[ci])break;
 }
 if(!mapping[ci]){
-// Substring match
+
 for(const field of TEMPLATE_CSV_FIELDS){
 if(usedFields.has(field.key))continue;
 for(const alias of field.aliases){
@@ -683,7 +685,7 @@ if(mapping[ci])break;
 }
 }
 }
-// Second pass: Jaccard similarity for unmapped columns
+
 for(let ci=0;ci<headers.length;ci++){
 if(mapping[ci])continue;
 const hdr=headers[ci].toLowerCase().trim();
@@ -724,7 +726,7 @@ const selectedIndex=Number(e.detail.value);
 const rows=this.data.templateCsvImportRows.slice();
 const mapping=Object.assign({},this.data.templateCsvMapping);
 if(selectedIndex===0){
-// "忽略"
+
 delete mapping[idx];
 rows[idx].optionIndex=0;
 rows[idx].optionLabel=localeCopy.copy_26eba7c49d;
@@ -747,7 +749,7 @@ const mapping=this.data.templateCsvMapping;
 const rows=this.data.templateCsvFullRows;
 const replaceMode=this.data.templateCsvReplaceMode;
 
-// Resolve which CSV column maps to which field
+
 const fieldToCol={};
 for(const ci in mapping){
 fieldToCol[mapping[ci]]=Number(ci);
@@ -804,7 +806,7 @@ appToast.showToast({title:localeCopy.copy_d1f2f20702,icon:'none'});
 return;
 }
 
-// Flush any pending question inputs
+
 this._flushQuestionInputs();
 
 let finalQuestions;
@@ -900,15 +902,15 @@ saveAndShareFile(buildCsv(headers,rows),localeCopy.copy_44db0286b0,'csv');
 startTemplateConfigDrag(e){
 const index=Number(e.currentTarget.dataset.index);
 const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch||Number.isNaN(index))return;
-let touchY=touch.clientY!=null?touch.clientY:touch.pageY;
+if(!touch||touch.clientY==null|| !this.data.ruleForm.clauseTemplateConfigs[index])return;
+const touchY=touch.clientY;
 this._templateConfigDragStartY=touchY;
-this._templateConfigDragState={currentIndex:index};
+const state=this._templateConfigDragState={currentIndex:index};
 this._templateConfigEffectiveScrollTop=this.data.templateConfigScrollTop||0;
 this.setData({dragActive:true,draggingClauseTemplateIndex:index,dragTemplateInsertIndex:index,dragTemplateGhostVisible:false});
 let self=this;
 wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(rects){
-if(rects&&rects.length){
+if(self._templateConfigDragState===state&&rects&&rects.length){
 self._templateConfigCardRects=rects;
 let cardRect=rects[index];
 if(cardRect){
@@ -926,15 +928,16 @@ dragTemplateGhostVisible:true
 }
 }).exec();
 wx.createSelectorQuery().in(this).select('.template-config-scroll').boundingClientRect(function(rect){
-if(rect)self._templateConfigDragScrollRect=rect;
+if(self._templateConfigDragState===state&&rect)self._templateConfigDragScrollRect=rect;
 }).exec();
 },
 
 onTemplateConfigDragMove(e){
-if(!this._templateConfigDragState||this.data.draggingClauseTemplateIndex<0)return;
+const state=this._templateConfigDragState;
+if(!state||this.data.draggingClauseTemplateIndex<0)return;
 let touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch)return;
-let touchY=touch.clientY!=null?touch.clientY:touch.pageY;
+if(!touch||touch.clientY==null)return;
+const touchY=touch.clientY;
 this._templateConfigDragLastY=touchY;
 let self=this;
 let now=Date.now();
@@ -964,7 +967,7 @@ if(self._templateConfigLastUpdateTime&&now-self._templateConfigLastUpdateTime<33
 self._templateConfigLastUpdateTime=now;
 
 wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(rects){
-if(!rects|| !rects.length|| !self._templateConfigDragState)return;
+if(!rects|| !rects.length||self._templateConfigDragState!==state)return;
 self._templateConfigCardRects=rects;
 let y=self._templateConfigDragLastY;
 if(y==null)return;
@@ -998,18 +1001,15 @@ if(Object.keys(update).length)self.setData(update);
 }).exec();
 },
 
-endTemplateConfigDrag(){
-let state=this._templateConfigDragState;
+endTemplateConfigDrag(e){
+const state=this._templateConfigDragState;
 if(!state)return;
-let fromIndex=state.currentIndex;
-let insertIndex=this.data.dragTemplateInsertIndex;
-let toIndex=insertIndex>fromIndex?insertIndex-1:insertIndex;
-if(toIndex!==fromIndex&&toIndex>=0&&toIndex<=this.data.ruleForm.clauseTemplateConfigs.length-1){
-let configs=refreshTemplateConfigSortOrder(moveItem(this.data.ruleForm.clauseTemplateConfigs,fromIndex,toIndex));
-this.setData({
-ruleForm:{...this.data.ruleForm,clauseTemplateConfigs:configs}
-});
-}
+const from=state.currentIndex;
+const insert=this.data.dragTemplateInsertIndex;
+const to=insert>from?insert-1:insert;
+const configs=this.data.ruleForm.clauseTemplateConfigs;
+const patch=(!e||e.type!=='touchcancel')&&to!==from&&configs[from]&&configs[to]
+?this.buildClauseTemplateListPatch(moveItem(configs,from,to)):{};
 this._templateConfigDragState=null;
 this._templateConfigCardRects=null;
 this._templateConfigDragScrollRect=null;
@@ -1021,11 +1021,11 @@ this._templateConfigCardWidth=null;
 this._templateConfigEffectiveScrollTop=null;
 this._templateConfigFingerOffsetInCard=null;
 this._templateConfigLastUpdateTime=null;
-this.setData({dragActive:false,draggingClauseTemplateIndex:-1,dragTemplateInsertIndex:-1,dragTemplateGhostVisible:false});
+this.setData({...patch,dragActive:false,draggingClauseTemplateIndex:-1,dragTemplateInsertIndex:-1,dragTemplateGhostVisible:false});
 },
 
 onTemplateConfigDragCancel(){
-this.endTemplateConfigDrag();
+this.endTemplateConfigDrag({type:'touchcancel'});
 },
 
 deleteTemplate(e){

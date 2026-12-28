@@ -7,6 +7,7 @@ const vm = require('vm');
 
 const projectRoot = path.resolve(__dirname, '../..');
 const locale = require('../../miniprogram/locales/zh-CN/main');
+const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -45,11 +46,13 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
   let definition = null;
 
   const api = {
+    getErrorText: require('../../miniprogram/utils/api').getErrorText,
     async callFunction(options) {
       calls.push(options.name);
       const queue = responseQueues[options.name] || [];
       assert.ok(queue.length, `缺少 ${options.name} 的模拟响应`);
       const next = queue.shift();
+      if (typeof next === 'function') return next(options.data);
       if (next instanceof Error) throw next;
       return clone(next);
     },
@@ -61,14 +64,17 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
     }
   };
   const orgSession = {
+    getAuthenticatedState() { return runtime.session || null; },
     beginRequest() { return {}; },
     isRequestCurrent() { return true; },
+    isCurrent(session) { return session.orgId === 'org-a' && session.role === 'user'; },
     getSnapshot() { return { orgId: 'org-a', contextId: '', role: 'user' }; },
     consume() { return { changed: false }; },
     invalidateRequests() {},
     commitContext() {}
   };
   const mocks = {
+    '../../../../utils/pageKeyboard': require('../../miniprogram/utils/pageKeyboard'),
     '../../../../utils/api': api,
     '../../../../utils/orgSession': orgSession,
     // 本组仅验证消息批量操作；可选绑定的生命周期在专项测试中覆盖。
@@ -85,7 +91,9 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
       normalizeProfile(value) { return value; },
       resolveContextId() { return ''; }
     },
-    '../../../../utils/notificationNavigationReceipt': { stage() { return true; }, clear() {}, take() { return null; } },
+    '../../../../utils/notificationNavigationReceipt': { stage() { return true; }, clear() {}, take() { return null; },
+      whenOpened: require('../../miniprogram/utils/notificationNavigationReceipt').whenOpened },
+    '../../../../locales/zh-CN/generated/utils/trustedNavigation': require('../../miniprogram/locales/zh-CN/generated/utils/trustedNavigation'),
     '../../../../utils/trustedNavigation': {
       navigateToTrustedRoute(url, handlers) {
         if (runtime.navigationSucceeds === false) {
@@ -101,6 +109,7 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
     },
     '../../../../utils/eventBus': { on() {}, off() {} },
     '../../../../utils/messageFactsView': require('../../shared/messageFactsView'),
+    '../../../../utils/messageRoleTags': require('../../miniprogram/utils/messageRoleTags'),
     '../../../../locales/zh-CN/messageFacts': require('../../shared/locales/zh-CN/messageFacts'),
     '../../../../utils/adminPermissions': {
       filterPortalCards(cards) { return cards; },
@@ -163,6 +172,181 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
   return { page, calls, toasts, modals };
 }
 
+async function testMessageTabAvailability() {
+  const center = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter';
+  const portal = 'miniprogram/subpackages/main/pages/portal/portal';
+  const markup = path => fs.readFileSync(projectRoot + '/' + path + '.wxml', 'utf8');
+  assert.ok(markup(center).includes('wx:if="{{showMessageTabs}}" class="tabs-card'));
+  assert.ok(markup(portal).includes('ui-compact-segmented" wx:if="{{filteredPortalCards.length}}"'));
+  assert.ok(markup(portal).includes('wx:if="{{notifications.length || notificationCount || notificationPartial}}"'));
+  assert.ok(markup(portal).includes('wx:if="{{todos.length || todoCount || todoPartial}}"'));
+  const event = tab => ({currentTarget: {dataset: {tab}}});
+  const empty = {items: [], total: 0, unreadCount: 0};
+  const notice = { ...empty, items: [{id: 'read', isRead: true}], total: 1 };
+  const task = { ...empty, items: [{id: 'todo'}], total: 1 };
+  const firstPage = loadPage(center + '.js', {}).page;
+  firstPage.applyOverviewPage(task, false);
+  assert.equal(firstPage.data.showMessageTabs, false);
+  firstPage.applyOverviewPage(notice, true);
+  assert.equal(firstPage.data.showMessageTabs, true);
+  const pending = loadPage(center + '.js', {}).page;
+  pending.applyOverviewPage(notice, true);
+  assert.equal(pending.data.showMessageTabs, true);
+  pending.switchTab(event('notifications'));
+  assert.equal(pending.data.activeTab, 'notifications');
+  pending.applyOverviewPage(empty, false);
+  assert.equal(pending.data.showMessageTabs, false);
+  let settle;
+  const late = loadPage(center + '.js', {
+    deleteAllNotifications: [() => new Promise(resolve => { settle = resolve; })]
+  });
+  late.page.applyOverviewPage(task, false);
+  late.page.applyOverviewPage(notice, true);
+  late.page.switchTab(event('notifications'));
+  late.page.deleteAllNotifications();
+  const writing = late.modals[0].success({confirm: true});
+  late.page.onHide();
+  settle({status: 'error'});
+  await writing;
+  late.page._isPageVisible = true;
+  late.page.applyOverviewPage(notice, true);
+  assert.equal(late.page.data.showMessageTabs, true);
+  assert.equal(late.page.data.notifications.length, 1);
+  for (const first of [true, false]) {
+    for (const activeTab of ['todos', 'notifications']) {
+      const { page, modals, calls } = loadPage(center + '.js', {
+        deleteAllNotifications: [{ status: 'success' }]
+      });
+      page.setData({ activeTab });
+      assert.equal(page.data.showMessageTabs, false);
+      page.applyOverviewPage(empty, first);
+      page.applyOverviewPage(empty, !first);
+      assert.equal(page.data.showMessageTabs, false);
+      assert.equal(page.data.activeTab, activeTab);
+      page.applyOverviewPage(notice, true);
+      assert.equal(page.data.activeTab, 'notifications');
+      assert.equal(page.data.showMessageTabs, false);
+      page.switchTab(event('todos'));
+      page.switchTab(event('invalid'));
+      assert.equal(page.data.activeTab, 'notifications');
+      page.applyOverviewPage(task, false);
+      assert.equal(page.data.showMessageTabs, true);
+      page.switchTab(event('todos'));
+      assert.equal(page.data.activeTab, 'todos');
+      page.applyOverviewPage({ ...empty, partial: true }, true);
+      assert.equal(page.data.showMessageTabs, true);
+      page.applyOverviewPage(empty, false);
+      assert.equal(page.data.activeTab, 'notifications');
+      assert.equal(page.data.partial, true);
+      page.markOverviewFailed(false);
+      assert.equal(page.data.showMessageTabs, true);
+      page.switchTab(event('todos'));
+      assert.equal(page.data.todoError, true);
+      assert.equal(page.data.partial, false);
+      page.applyOverviewPage(notice, true);
+      page.applyOverviewPage(task, false);
+      page.switchTab(event('notifications'));
+      page.deleteAllNotifications();
+      await modals[0].success({confirm: true});
+      assert.equal(page.data.showMessageTabs, false);
+      assert.equal(page.data.activeTab, 'todos');
+      assert.deepEqual(calls, ['deleteAllNotifications']);
+      page.applyOverviewPage(notice, true);
+      assert.equal(page.data.showMessageTabs, true);
+      assert.equal(page.data.notifications.length, 1);
+    }
+  }
+}
+
+async function testOrganizationRefreshSafety() {
+  const base = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter';
+  const a = { id: 'a', name: '甲单位' }, b = { id: 'b', name: '乙单位' };
+  const result = (...organizations) => ({ status: 'success', items: [], organizations });
+  const pick = (page, index, organizationId) => page.selectOrganizationOption({ currentTarget: { dataset: { index, organizationId } } });
+  const reordered = loadPage(base + '.js', {
+    listTodos: [result(a, b)], listNotifications: [result(b, a)]
+  });
+  const page = reordered.page;
+  page.data.organizationOptions = page.buildOrganizationOptions([a, b]);
+  page.openOrganizationPicker();
+  pick(page, 1, 'a');
+  await page.loadOverview(true);
+  assert.equal(page.data.organizationOptions[page.data.pendingOrganizationIndex].id, 'a');
+  pick(page, 1, 'a');
+  const reads = [];
+  page.loadOverview = () => reads.push(clone(page.selectedOrganizationData()));
+  page.confirmOrganizationPicker();
+  assert.deepEqual(reads, [{organizationId: 'a'}]);
+  assert.equal(page.data.selectedOrganizationName, '甲单位');
+  assert.ok(fs.readFileSync(path.join(projectRoot, base + '.wxml'), 'utf8').includes('data-organization-id="{{item.id}}"'));
+  const missing = loadPage(base + '.js', { listTodos: [result(b)], listNotifications: [result(b)] });
+  missing.page.data.organizationOptions = missing.page.buildOrganizationOptions([a, b]);
+  missing.page.openOrganizationPicker();
+  pick(missing.page, 1, 'a');
+  await missing.page.loadOverview(true);
+  missing.page.confirmOrganizationPicker();
+  assert.equal(missing.page.data.organizationPickerVisible, true);
+  assert.equal(missing.page.data.pendingOrganizationIndex, -1);
+  assert.equal(missing.page.data.selectedOrganizationId, '');
+  assert.deepEqual(missing.toasts, [locale.messageCenter.messages.selectOrganization]);
+  assert.deepEqual(missing.calls, ['listTodos','listNotifications']);
+  missing.page.closeOrganizationPicker();
+  missing.page.openOrganizationPicker();
+  assert.equal(missing.page.data.pendingOrganizationIndex, 0);
+}
+
+async function testClearScopeCannotExpand() {
+  const base = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js';
+  const all = { status: 'success', organizations: [], items: [{id:'new'}], total: 1 };
+  const sent = [];
+  const {page, modals, toasts} = loadPage(base, {
+    listTodos: [{status:'org_access_denied'}, all],
+    listNotifications: [all, all],
+    deleteAllNotifications: [data => { sent.push(clone(data)); return {status:'success'}; }]
+  });
+  seedNotifications(page);
+  page.data.selectedOrganizationId = 'a';
+  page.deleteAllNotifications();
+  await page.loadOverview(true);
+  await page._overviewPromise;
+  assert.equal(page.data.selectedOrganizationId, '');
+  await modals[0].success({confirm:true});
+  assert.deepEqual(sent, []);
+  assert.deepEqual(toasts, [locale.messageCenter.messages.selectOrganization]);
+  assert.equal(page.data.notifications[0].id, 'new');
+}
+
+async function testScopeSwitchDuringWrite() {
+  const base = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js';
+  for (const route of ['deleteAllNotifications', 'markAllNotificationsRead', 'deleteNotification']) {
+    let resolve, sent;
+    const hold = new Promise(done => {resolve = done;});
+    const {page, modals, toasts} = loadPage(base, { [route]: [data => { sent = clone(data); return hold; }] });
+    seedNotifications(page);
+    page.data.selectedOrganizationId = 'a';
+    page.data.notifications[0].organizationId = 'a';
+    page.data.organizationOptions = page.buildOrganizationOptions([{id:'a',name:'甲'},{id:'b',name:'乙'}]);
+    let pending;
+    if (route === 'deleteAllNotifications') {
+      page.deleteAllNotifications();
+      pending = modals[0].success({confirm:true});
+    } else if (route === 'markAllNotificationsRead') pending = page.markAllRead();
+    else pending = page.deleteNotification({currentTarget:{dataset:{id:'notice-before'}}});
+    assert.equal(sent.organizationId, 'a');
+    page.loadOverview = () => {};
+    page.openOrganizationPicker();
+    page.selectOrganizationOption({currentTarget:{dataset:{index:2,organizationId:'b'}}});
+    page.confirmOrganizationPicker();
+    page.setData({notifications:[{id:'new',organizationId:'b'}],notificationTotal:1});
+    resolve({status:'error'});
+    await pending;
+    assert.equal(page.data.selectedOrganizationId, 'b');
+    assert.equal(page.data.notifications[0].id, 'new');
+    assert.equal(page.data.notificationTotal, 1);
+    assert.deepEqual(toasts, []);
+  }
+}
+
 function testOrganizationScopePicker() {
   const base = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter';
   const view = fs.readFileSync(path.join(projectRoot, base + '.wxml'), 'utf8');
@@ -176,7 +360,7 @@ function testOrganizationScopePicker() {
   page.data.organizationOptions = page.buildOrganizationOptions([{id: 'a', name: 'Alpha'}, {id: 'b', name: 'Beta'}]);
   const reads = [];
   page.loadOverview = () => reads.push(clone(page.selectedOrganizationData()));
-  const select = index => page.selectOrganizationOption({currentTarget: {dataset: {index}}});
+  const select = index => page.selectOrganizationOption({currentTarget: {dataset: {organizationId: page.data.organizationOptions[index].id}}});
   page.openOrganizationPicker();
   select(1);
   select(2);
@@ -202,12 +386,144 @@ function testOrganizationScopePicker() {
 }
 
 function seedNotifications(page) {
+  if (page.markAllRead) page.data.activeTab = 'notifications';
   page.data.notifications = [{ id: 'notice-before', isRead: false }];
   page.data.notificationTotal = 1;
   page.data.unreadCount = 1;
   page.data.notificationCount = 1;
   page.data.partial = false;
   page.data.messagePartial = false;
+}
+
+async function testNotificationReadiness() {
+  const center = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter';
+  const portal = 'miniprogram/subpackages/main/pages/portal/portal';
+  const item = { id: 'notice-before', organizationId: 'a', isRead: false };
+  const organizations = [{ id: 'a' }, { id: 'b' }];
+  const todos = { status: 'success', organizations, items: [], total: 0 };
+  const notifications = { ...todos, items: [item], total: 1, unreadCount: 1 };
+  const failure = { status: 'error' };
+  const event = { currentTarget: { dataset: { id: item.id } } };
+  const select = (page, organizationId) => {
+    page.openOrganizationPicker();
+    page.selectOrganizationOption({ currentTarget: { dataset: { organizationId } } });
+    page.confirmOrganizationPicker();
+  };
+  const switchTo = (page, tab) => page.switchTab({ currentTarget: { dataset: { tab } } });
+
+  for (const pathName of [center, portal]) {
+    const isPortal = pathName === portal;
+    const load = page => isPortal ? page.loadMessageOverview(true) : page.loadOverview(true, true);
+    const retry = page => isPortal ? page.retryMessageOverview() : page.retryOverview();
+    const mark = isPortal ? 'markAllNotificationsRead' : 'markAllRead';
+    const view = fs.readFileSync(path.join(projectRoot, pathName + '.wxml'), 'utf8');
+    const actions = view.split('\n').filter(row => row.includes('class="message-actions"') || row.includes('bindtap="markAllNotificationsRead"') || row.includes('catchtap="deleteNotification"'));
+    assert.equal(actions.length, 2);
+    for (const row of actions) {
+      assert.match(row, /!notificationLoading && !notificationError && !notificationPartial/);
+    }
+    for (const bad of [failure, { ...notifications, partial: true }, { ...notifications, failedOrganizations: [{ id: 'b' }] }]) {
+      let finish;
+      const h = loadPage(pathName + '.js', {
+        listTodos: [todos, todos, { ...todos, partial: true }],
+        listNotifications: [notifications, () => new Promise(resolve => { finish = resolve; }), notifications],
+        markAllNotificationsRead: [data => {
+          assert.deepStrictEqual(clone(data), isPortal ? {} : { organizationId: 'a' });
+          return { status: 'success' };
+        }]
+      });
+      const page = h.page;
+      if (!isPortal) page.setData({ activeTab: 'notifications', selectedOrganizationId: 'a' });
+      await load(page);
+      if (isPortal) Object.assign(page.data.notifications[0], { _swipeX: -72, _showDelete: true });
+      const pending = load(page);
+      await page[mark]();
+      await page.deleteNotification(event);
+      if (!isPortal) page.deleteAllNotifications();
+      assert.equal(h.calls.length, 4);
+      assert.equal(h.modals.length, 0);
+      assert.equal(h.toasts.at(-1), feedback.busy);
+      finish(bad);
+      await pending;
+      assert.equal(page.data.notificationError, bad === failure);
+      assert.equal(page.data.notificationPartial, bad !== failure);
+      assert.equal(page.data.notifications.length, 1);
+      if (isPortal) assert.equal(page.data.notifications[0]._swipeX, 0);
+      await page[mark]();
+      await page.deleteNotification(event);
+      if (!isPortal) page.deleteAllNotifications();
+      assert.equal(h.modals.length, 0);
+      assert.equal(h.calls.length, 4);
+      assert.equal(h.toasts.at(-1), bad === failure ? feedback.readFailed : feedback.partialRead);
+      assert.equal(page.data.notifications[0].isRead, false);
+      await retry(page);
+      assert.equal(page.data.notificationError || page.data.notificationPartial, false);
+      assert.equal(page.data.todoPartial, true);
+      if (!isPortal) {
+        assert.equal(page.data.partial, false);
+        switchTo(page, 'todos');
+        assert.equal(page.data.partial, true);
+        switchTo(page, 'notifications');
+        assert.equal(page.data.partial, false);
+      }
+      await page[mark]();
+      assert.equal(page.data.notifications[0].isRead, true);
+      assert.deepStrictEqual(h.calls, ['listTodos','listNotifications','listTodos','listNotifications','listTodos','listNotifications','markAllNotificationsRead']);
+    }
+    const h = loadPage(pathName + '.js', {
+      listTodos: [todos], listNotifications: [notifications],
+      deleteNotification: [data => {
+        assert.deepStrictEqual(clone(data), { id: item.id, organizationId: 'a' });
+        return { status: 'success' };
+      }]
+    });
+    seedNotifications(h.page);
+    await h.page.deleteNotification(event);
+    assert.deepStrictEqual(h.calls, ['deleteNotification','listTodos','listNotifications']);
+  }
+
+  for (const after of [failure, { ...notifications, partial: true }, { ...notifications, items: [{ ...item, id: 'replacement' }] }, notifications]) {
+    const h = loadPage(center + '.js', {
+      listTodos: [todos, todos], listNotifications: [notifications, after],
+      deleteAllNotifications: [data => {
+        assert.deepStrictEqual(clone(data), { organizationId: 'a' });
+        return { status: 'success' };
+      }]
+    });
+    const page = h.page;
+    page.setData({ activeTab: 'notifications', selectedOrganizationId: 'a' });
+    await page.loadOverview(true);
+    page.deleteAllNotifications();
+    await page.loadOverview(true);
+    await h.modals[0].success({ confirm: true });
+    const same = after === notifications;
+    assert.equal(h.calls.filter(x => x === 'deleteAllNotifications').length, same ? 1 : 0);
+    assert.equal(h.toasts.length, same ? 0 : 1);
+    assert.equal(page.data.notificationTotal, same ? 0 : 1);
+  }
+
+  let late;
+  const h = loadPage(center + '.js', {
+    listTodos: [{ ...todos, partial: true }, todos, failure],
+    listNotifications: [notifications, () => new Promise(resolve => { late = resolve; }),
+      { ...notifications, items: [{ ...item, id: 'new', organizationId: 'b' }] }]
+  });
+  const page = h.page;
+  page.setData({ activeTab: 'notifications', selectedOrganizationId: 'a' });
+  await page.loadOverview(true);
+  page.deleteAllNotifications();
+  const first = page.loadOverview(true);
+  select(page, 'b');
+  await page._overviewPromise;
+  await h.modals[0].success({ confirm: true });
+  late({ ...notifications, partial: true });
+  await first;
+  assert.equal(page.data.notifications[0].id, 'new');
+  assert.equal(page.data.selectedOrganizationId, 'b');
+  assert.equal(page.data.todoError, true);
+  assert.equal(page.data.partial || page.data.notificationPartial || page.data.todoPartial || page.data.notificationError, false);
+  assert.equal(h.calls.length, 6);
+  assert.deepEqual(h.toasts, [locale.messageCenter.messages.selectOrganization]);
 }
 
 async function testMessageCenterMarkAllPartialRefreshesTruth() {
@@ -263,7 +579,8 @@ async function testMessageCenterMarkAllFailureRollsBackAndRefreshes() {
   assert.deepStrictEqual(harness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
   assert.strictEqual(harness.page.data.unreadCount, 1);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-after-failure');
-  assert.deepStrictEqual(harness.toasts, [locale.messageCenter.messages.incomplete]);
+  assert.equal(harness.modals.at(-1).title, feedback.unknownTitle);
+  assert.equal(harness.modals.at(-1).content, feedback.writeResultUnknown);
 }
 
 async function testMessageCenterClearPartialRefreshesTruth() {
@@ -320,7 +637,8 @@ async function testMessageCenterClearFailureRollsBackAndRefreshes() {
   assert.strictEqual(harness.page.data.notificationTotal, 1);
   assert.strictEqual(harness.page.data.unreadCount, 1);
   assert.strictEqual(harness.page.data.notifications[0].id, 'notice-after-clear-failure');
-  assert.deepStrictEqual(harness.toasts, [locale.messageCenter.messages.clearFailed]);
+  assert.equal(harness.modals.at(-1).title, feedback.unknownTitle);
+  assert.equal(harness.modals.at(-1).content, feedback.writeResultUnknown);
 }
 
 async function testMessageCenterSingleDeleteFailureRestoresCompleteState() {
@@ -343,7 +661,42 @@ async function testMessageCenterSingleDeleteFailureRestoresCompleteState() {
   assert.strictEqual(harness.page.data.notificationTotal, 3);
   assert.strictEqual(harness.page.data.unreadCount, 2);
   assert.strictEqual(harness.page.data.partial, true);
-  assert.deepStrictEqual(harness.toasts, [locale.messageCenter.messages.deleteFailed]);
+  assert.equal(harness.modals.at(-1).title, feedback.unknownTitle);
+  assert.equal(harness.modals.at(-1).content, feedback.writeResultUnknown);
+}
+
+async function testNotificationWriteFeedback() {
+  const base = 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js';
+  const event = {currentTarget:{dataset:{id:'notice-before'}}};
+  for (const route of ['markAllNotificationsRead','deleteNotification','deleteAllNotifications']) {
+    for (const result of [{status:'forbidden'},{status:'request_in_progress'},new Error('timeout')]) {
+      const h = loadPage(base,{[route]:[result],getMessageOverview:[createOverview([])]});
+      seedNotifications(h.page);
+      if (route==='deleteAllNotifications') {
+        h.page.deleteAllNotifications();
+        await h.modals[0].success({confirm:true});
+      } else if (route==='deleteNotification') await h.page.deleteNotification(event);
+      else await h.page.markAllRead();
+      const modal=h.modals.at(-1);
+      assert.deepEqual(h.calls,[route,'listTodos','listNotifications']);
+      const denied=result.status==='forbidden';
+      assert.equal(modal.title,denied ? feedback.incompleteTitle : feedback.unknownTitle);
+      assert.equal(modal.content,denied ? feedback.forbidden : result.status==='request_in_progress' ? feedback.writeStillPending : feedback.writeResultUnknown);
+      assert.equal(modal.showCancel,false);
+    }
+  }
+  for (const throws of [false,true]) {
+    const h=loadPage(base,{deleteNotification:[{status:'success'}],listTodos:[{status:'success',items:[]}],listNotifications:[new Error('network')]});
+    seedNotifications(h.page);
+    if (throws) h.page.loadOverview=async()=>{throw new Error('network');};
+    await h.page.deleteNotification(event);
+    assert.deepEqual(h.calls,throws?['deleteNotification']:['deleteNotification','listTodos','listNotifications']);
+    assert.equal(h.page.data.notificationTotal,0);
+    assert.equal(h.page.data.notifications.length,0);
+    assert.ok(h.modals[0].title);
+    assert.equal(h.modals[0].title,locale.home.text.completed);
+    assert.equal(h.modals[0].content,feedback.readFailed);
+  }
 }
 
 async function testMessageCenterPaginationAndReadCacheFailuresRemainRecoverable() {
@@ -433,6 +786,51 @@ async function testNotificationReadWaitsForNavigationSuccess() {
   assert.strictEqual(writeFailure.page.data.unreadCount, 1);
 }
 
+async function testPortalMarkAllStale() {
+  for(const reason of ['hidden','switched']) {
+    let finish;
+    const h=loadPage('miniprogram/subpackages/main/pages/portal/portal.js',{
+      markAllNotificationsRead:[()=>new Promise(done=>{finish=done;})]
+    });
+    seedNotifications(h.page);
+    const pending=h.page.markAllNotificationsRead();
+    if(reason==='hidden')h.page.onHide();
+    else h.page._messageRevision++;
+    h.page.setData({notifications:[{id:'next'}],notificationCount:3});
+    finish({status:'error'});
+    await pending;
+    assert.equal(h.page.data.notifications[0].id,'next');
+    assert.equal(h.page.data.notificationCount,3);
+    assert.deepEqual(h.calls,['markAllNotificationsRead']);
+    assert.equal(h.modals.length+h.toasts.length,0);
+  }
+}
+
+async function testPortalWriteFeedback() {
+  const base='miniprogram/subpackages/main/pages/portal/portal.js';
+  const event={currentTarget:{dataset:{id:'notice-before'}}};
+  for(const action of ['markAllNotificationsRead','deleteNotification']) {
+    for(const result of [{status:'forbidden'},{status:'error'},{status:'request_in_progress'}, new Error('timeout')]) {
+      const h=loadPage(base,{[action]:[result],getMessageOverview:[createOverview([])]});
+      seedNotifications(h.page);
+      await h.page[action](event);
+      assert.deepEqual(h.calls,[action,'listTodos','listNotifications']);
+      const denied=result.status==='forbidden';
+      assert.equal(h.modals.length,1);
+      assert.equal(h.modals[0].title,denied ? feedback.incompleteTitle : feedback.unknownTitle);
+      assert.equal(h.modals[0].content,denied ? feedback.forbidden : result.status==='request_in_progress' ? feedback.writeStillPending : feedback.writeResultUnknown);
+    }
+  }
+  const h=loadPage(base,{deleteNotification:[{status:'success'}],listTodos:[{status:'success',items:[]}],listNotifications:[new Error('timeout')]});
+  seedNotifications(h.page);
+  await h.page.deleteNotification(event);
+  assert.deepEqual(h.calls,['deleteNotification','listTodos','listNotifications']);
+  assert.equal(h.page.data.notifications.length,0);
+  assert.equal(h.page.data.notificationCount,0);
+  assert.equal(h.modals[0].title,locale.home.text.completed);
+  assert.equal(h.modals[0].content,feedback.readFailed);
+}
+
 async function testPortalMarkAllPartialAndFailureRefreshTruth() {
   const partialHarness = loadPage(
     'miniprogram/subpackages/main/pages/portal/portal.js',
@@ -446,7 +844,7 @@ async function testPortalMarkAllPartialAndFailureRefreshTruth() {
   assert.deepStrictEqual(partialHarness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
   assert.strictEqual(partialHarness.page.data.notificationCount, 1);
   assert.strictEqual(partialHarness.page.data.notifications[0].id, 'portal-real');
-  assert.deepStrictEqual(partialHarness.toasts, [locale.portal.messages.partialBulkAction]);
+  assert.deepStrictEqual(partialHarness.toasts, [locale.messageCenter.messages.partialBulkAction]);
 
   const failureHarness = loadPage(
     'miniprogram/subpackages/main/pages/portal/portal.js',
@@ -460,7 +858,8 @@ async function testPortalMarkAllPartialAndFailureRefreshTruth() {
   assert.deepStrictEqual(failureHarness.calls, ['markAllNotificationsRead', 'listTodos', 'listNotifications']);
   assert.strictEqual(failureHarness.page.data.notificationCount, 1);
   assert.strictEqual(failureHarness.page.data.notifications[0].id, 'portal-after-failure');
-  assert.deepStrictEqual(failureHarness.toasts, [locale.portal.messages.incomplete]);
+  assert.equal(failureHarness.modals[0].title,feedback.unknownTitle);
+  assert.equal(failureHarness.modals[0].content,feedback.writeResultUnknown);
 
   const successHarness = loadPage(
     'miniprogram/subpackages/main/pages/portal/portal.js',
@@ -492,6 +891,70 @@ async function testUnavailableMessageClicksStayOnPage() {
   }
 }
 
+function testRecipientRoleTags() {
+  const assignment = {
+    organizationId: 'org-a', contextId: 'ctx-a', role: 'user', type: 'assignment', assignmentId: 'assignment-a',
+    identityCategoryName: '职委', department: '文体部', workGroupId: 'wg', workGroup: '策划 · 联络组',
+    assignmentLabel: '职委 · 文体部 · 策划 · 联络组'
+  };
+  const item = {
+    organizationId: 'org-a', contextId: 'ctx-a', role: 'user', identityType: 'assignment',
+    assignmentLabel: assignment.assignmentLabel, workContextTags: [{ kind: 'role', text: 'UNTRUSTED' }]
+  };
+  for (const [path, method] of [['main/pages/portal/portal', 'formatMessageItems'], ['message/pages/messageCenter/messageCenter', 'formatItems']]) {
+    const session = {};
+    const h = loadPage('miniprogram/subpackages/' + path + '.js', {}, { session });
+    const portal = method === 'formatMessageItems';
+    const open = portal ? 'openMessageSwitchDialog' : 'openSwitchDialog';
+    const close = portal ? 'closeMessageSwitchDialog' : 'closeSwitchDialog';
+    const target = portal ? 'messageSwitchOrganizationName' : 'switchOrganizationName';
+    for (const notification of [false, true]) {
+      const format = row => clone(h.page[method]([row], notification)[0]);
+      for (const category of ['unknown', 'constructor']) {
+        assert.equal(format({category}).categoryLabel, notification ? locale.messageCenter.messages.notification : locale.portal.messages.todo);
+      }
+      session.workContexts = [{ ...assignment, organizationId: 'org-b' }];
+      const selected = format({ ...item, organizationId: 'org-b', organizationName: '组织乙' });
+      h.page[open](selected, notification ? 'notification' : 'todo');
+      assert.equal(h.page.data.switchAcrossOrganizations, true);
+      assert.equal(h.page.data[target], selected.organizationName);
+      assert.deepStrictEqual(clone(h.page.data.switchRoleTags), selected.workContextTags);
+      h.page[close]();
+      assert.deepStrictEqual(clone(h.page.data.switchRoleTags), []);
+      session.workContexts = [];
+      h.page[open](selected, notification ? 'notification' : 'todo');
+      assert.equal(h.page.data[target], selected.organizationName + ' · ' + item.assignmentLabel);
+      assert.deepStrictEqual(clone(h.page.data.switchRoleTags), []);
+      h.page[close]();
+      session.workContexts = [assignment, { ...assignment, contextId: 'ctx-b', department: '学习部' }];
+      const valid = format(item);
+      h.page[open](valid, notification ? 'notification' : 'todo');
+      assert.equal(h.page.data.switchAcrossOrganizations, false);
+      h.page[close]();
+      assert.equal(valid.workContextName, item.assignmentLabel);
+      assert.deepStrictEqual(valid.workContextTags, [
+        { kind: 'identity', text: '职委' }, { kind: 'department', text: '文体部' }, { kind: 'workGroup', text: '策划 · 联络组' }
+      ]);
+      for (const patch of [{ contextId: '' }, { organizationId: 'other' }, { assignmentId: 'other' },
+        { assignmentLabel: '原岗位' }, { contextId: 'ctx-b' }]) {
+        const row = { ...item, ...patch };
+        assert.deepStrictEqual(format(row).workContextTags, []);
+        assert.equal(format(row).workContextName, row.assignmentLabel);
+      }
+      for (const workContexts of [[], [assignment, assignment], [{ ...assignment, department: '' }],
+        [{ ...assignment, workGroup: '' }], [{ ...assignment, assignmentLabel: '其他岗位' }]]) {
+        session.workContexts = workContexts;
+        assert.deepStrictEqual(format(valid).workContextTags, []);
+        assert.equal(format(valid).workContextName, item.assignmentLabel);
+      }
+      session.workContexts = [assignment];
+      assert.deepStrictEqual(format({ ...item, role: 'admin' }).workContextTags, []);
+      assert.deepStrictEqual(format({ ...item, identityType: 'membership' }).workContextTags, []);
+    }
+    assert.deepStrictEqual(h.calls, []);
+  }
+}
+
 function testRegistrationAndServerContract() {
   const appConfig = JSON.parse(fs.readFileSync(path.join(projectRoot, 'miniprogram/app.json'), 'utf8'));
   const messagePackage = appConfig.subPackages.find((item) => item.root === 'subpackages/message');
@@ -509,7 +972,14 @@ function testRegistrationAndServerContract() {
 }
 
 (async function run() {
+  testRecipientRoleTags();
   testOrganizationScopePicker();
+  await testMessageTabAvailability();
+  await testOrganizationRefreshSafety();
+  await testClearScopeCannotExpand();
+  await testScopeSwitchDuringWrite();
+  await testNotificationReadiness();
+  await testNotificationWriteFeedback();
   testRegistrationAndServerContract();
   await testUnavailableMessageClicksStayOnPage();
   await testMessageCenterMarkAllPartialRefreshesTruth();
@@ -522,6 +992,8 @@ function testRegistrationAndServerContract() {
   await testMessageCenterPaginationAndReadCacheFailuresRemainRecoverable();
   await testNotificationReadWaitsForNavigationSuccess();
   await testPortalMarkAllPartialAndFailureRefreshTruth();
+  await testPortalWriteFeedback();
+  await testPortalMarkAllStale();
   console.log('跨组织通知批量操作前端一致性测试通过');
 })().catch((error) => {
   console.error(error);

@@ -230,29 +230,50 @@ test('日程返回时保留当前日期、筛选和结果，换岗位后清空�
   assert.equal(invalidated, 2);
 });
 
-test('从复制记录的子页面返回重新读取原记录，换组织只读新列表', () => {
+test('从复制记录返回时先复查接收权限，换组织只读新列表', async () => {
   let changed = false;
+  let permissions = ['hr.departments.receive'];
+  const reads = [];
   const page = loadPage('org/pages/organizationCopy/organizationCopy.js', {
-    orgSession: { consume: () => ({ changed, snapshot: { role: 'admin' } }), invalidateRequests() {} }
+    orgSession: {
+      consume: () => ({ changed, snapshot: { role: 'admin' } }), invalidateRequests() {},
+      beginRequest: () => ({}), isRequestCurrent: () => true
+    },
+    authorizationAccess: {
+      async readCurrentAuthorizationAccess() {
+        reads.push('permissions');
+        return { mode: 'enforced', grantedCapabilities: permissions };
+      }
+    },
+    api: { getErrorText: () => 'error' }
   });
-  let opened;
-  let loads = 0;
-  page.openDraft = id => { opened = id; };
-  page.load = () => { loads++; };
-  page._batch = { id: 'copy-record', legacy: true };
-  page.setData({ batchDraft: page._batch, tab: 'drafts' });
-  page.onHide();
+  page.openDraft = record => reads.push([record.id, record.legacy]);
+  page.call = async (name, data) => {
+    reads.push([name, data.tab]);
+    return { status: 'success', items: [] };
+  };
+  const leave = () => {
+    page._batch = { id: 'copy-record', legacy: true };
+    page.setData({ batchDraft: page._batch, tab: 'incoming' });
+    page.onHide();
+    assert.equal(page.data.batchDraft, null);
+  };
+  leave();
+  await page.onShow();
+  assert.deepEqual(reads.splice(0), ['permissions', ['copy-record', true]]);
+  assert.equal(page.data.tab, 'incoming');
+  leave();
+  permissions = ['hr.departments.share'];
+  await page.onShow();
+  assert.deepEqual(reads.splice(0), ['permissions', ['getOrganizationConfigurationBatchWorkspace', 'source']]);
+  assert.equal(page.data.tab, 'source');
   assert.equal(page.data.batchDraft, null);
-  page.onShow();
-  assert.equal(opened.id, 'copy-record');
-  assert.equal(opened.legacy, true);
-  assert.equal(page.data.tab, 'drafts');
-  assert.equal(loads, 0);
-  page._batch = { id: 'copy-record' };
-  page.setData({ batchDraft: page._batch });
-  page.onHide();
+  leave();
   changed = true;
-  page.onShow();
-  assert.equal(loads, 1);
+  permissions = ['hr.departments.receive'];
+  await page.onShow();
+  assert.deepEqual(reads, ['permissions', ['getOrganizationConfigurationBatchWorkspace', 'incoming']]);
   assert.equal(page.data.batchDraft, null);
+  assert.equal(page.data.notice, '');
+  assert.equal(page.data.ready, true);
 });

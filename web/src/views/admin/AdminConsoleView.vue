@@ -18,7 +18,7 @@
       <AppLoading v-if="permissionLoading || objectiveLoading" /><span v-else class="notice-line">{{ permissionNotice || copy.errors.permissionDenied }}</span>
       <button v-if="permissionNotice" type="button" class="btn-quiet" @click="loadPermissions">{{ personnel.dictionaryRetry }}</button>
     </section>
-    <div v-if="tabs.length" class="tabs admin-tabs workspace-secondary-tabs" role="tablist" :aria-label="module.label">
+    <div v-if="tabs.length > 1" class="tabs admin-tabs workspace-secondary-tabs" role="tablist" :aria-label="module.label">
       <button
         v-for="tab in tabs"
         :key="tab.key"
@@ -34,7 +34,9 @@
       </button>
     </div>
 
-    <div v-if="activeTab === 'hrInfo'" class="tabs workspace-secondary-tabs"><button v-if="canMembers || canMigration" class="tab" :class="{ 'tab-active': hrMode === 'profiles' }" :disabled="actionBusy" @click="hrMode = 'profiles'">{{ copy.admin.tabHr }}</button><button v-if="canDirectory" class="tab" :class="{ 'tab-active': hrMode === 'directory' }" :disabled="actionBusy" @click="hrMode = 'directory'">{{ directoryCopy.title }}</button><button v-if="canReadAuthPolicy" class="tab" :class="{ 'tab-active': hrMode === 'policy' }" :disabled="actionBusy" @click="hrMode='policy'">{{ accountCopy.copy_aef40f4a64 }}</button></div>
+    <div v-if="activeTab === 'hrInfo' && hrTabs.length > 1" class="tabs workspace-secondary-tabs">
+      <button v-for="item in hrTabs" :key="item.key" class="tab" :class="{ 'tab-active': hrMode === item.key }" :disabled="actionBusy" @click="hrMode = item.key">{{ item.label }}</button>
+    </div>
     <ContactDirectoryAdmin v-if="activeTab === 'hrInfo' && hrMode === 'directory' && canDirectory" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminActivityPanel v-if="activeTab === 'activities'" :state="activityState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
     <AdminTemplatePanel v-else-if="activeTab === 'templates'" :state="templateState" :disabled="permissionLoading || !!permissionNotice" @busy="actionBusy = $event" />
@@ -82,7 +84,7 @@
       <div v-else-if="!loadNotice && !filteredRows.length" class="empty-state">{{ copy.admin.memberEmpty }}</div>
       <div v-else class="list">
         <div v-for="row in filteredRows" :key="row.hrId || row.id" class="list-row">
-          <div class="list-row-main stack-tight">
+          <div class="list-row-main" :class="canReadGovernance && row.personId ? 'field' : 'stack-tight'">
             <PersonLink class="list-row-title break-all" :name="row.name" :hr-id="row.hrId || row.id" />
             <span class="row row-wrap">
               <span v-if="row.studentId" class="muted">{{ row.studentId }}</span>
@@ -145,11 +147,11 @@ import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import authorizationCopy from '@/locales/zh-CN/shared/authorization.js';
 import accountCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
-import { ADMIN_TABS, adminModule, adminTabs } from '@/runtime/adminNavigation.js';
+import { ADMIN_TABS, adminModule, adminTabs, personnelPanelAccess } from '@/runtime/adminNavigation.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 import { emptyTemplateForm } from '@/runtime/templateQuestions.js';
 import { emptyRuleForm } from '@/runtime/scoringRuleForm.js';
-import { provideAdminCapabilities, hasAdminCapability } from '@/runtime/adminCapabilities.js';
+import { provideAdminCapabilities } from '@/runtime/adminCapabilities.js';
 import { readCurrentAuthorizationAccess } from '@/runtime/authorizationAccess.js';
 
 const router = useRouter();
@@ -166,18 +168,18 @@ const permissionLoading = ref(false);
 const permissionNotice = ref('');
 const profile = ref(null);
 const hrMode = ref(route.query.copyKind === 'hr.directoryRules' ? 'directory' : 'profiles');
-const canDirectory = computed(() => ['read', 'create', 'update', 'delete'].some(action => hasAdminCapability(profile.value, 'hr.directory.manage', 'hr.directoryRules.' + action)));
-const canReadProfiles = computed(() => hasAdminCapability(profile.value, 'hr.people', 'hr.people.read')
-  || hasAdminCapability(profile.value, 'hr.profile_review', 'hr.profileReview.read'));
-const canReadGovernance = computed(() => [
-  ['auth.identity.verify', 'auth.identity.read'],
-  ['auth.accounts.recover', 'auth.recovery.read'],
-  ...['read', 'update', 'freeze', 'unbindWechat', 'resetPassphrase', 'revokePassphrase', 'revokeSession', 'manageRecoveryCode', 'approveRecovery']
-    .map(action => ['auth.accounts.global_manage', 'auth.accounts.' + action])
-].some(([legacy, capability]) => hasAdminCapability(profile.value, legacy, capability)));
+const hrAccess = computed(() => personnelPanelAccess(profile.value));
+const canDirectory = computed(() => hrAccess.value.directory);
+const canReadProfiles = computed(() => hrAccess.value.profiles);
+const canReadGovernance = computed(() => hrAccess.value.governance);
 const canMembers = computed(() => canReadProfiles.value || canReadGovernance.value);
-const canMigration = computed(() => hasAdminCapability(profile.value, 'hr.people', 'hr.profileMigration.read'));
-const canReadAuthPolicy = computed(() => hasAdminCapability(profile.value, 'auth.policy.manage', 'auth.policy.read'));
+const canMigration = computed(() => hrAccess.value.migration);
+const canReadAuthPolicy = computed(() => hrAccess.value.policy);
+const hrTabs = computed(() => [
+  { key: 'profiles', label: copy.admin.tabHr, visible: canMembers.value || canMigration.value },
+  { key: 'directory', label: directoryCopy.title, visible: canDirectory.value },
+  { key: 'policy', label: accountCopy.copy_aef40f4a64, visible: canReadAuthPolicy.value }
+].filter(item => item.visible));
 provideAdminCapabilities(profile);
 const actionBusy = ref(false);
 const { available: objectiveAccess, manageable: objectiveManage, loading: objectiveLoading, failed: objectiveFailed,
@@ -230,7 +232,8 @@ const roleLine = computed(() => {
 const filteredRows = computed(() => {
   const query = keyword.value.trim().toLowerCase();
   if (!query) return rows.value;
-  return rows.value.filter((row) => String(row.name || '').toLowerCase().indexOf(query) >= 0);
+  return rows.value.filter((row) => String(row.name || '').toLowerCase().includes(query)
+    || (row.studentId && String(row.studentId).toLowerCase().includes(query)));
 });
 
 function accountState(row) {
@@ -311,7 +314,7 @@ async function loadPermissions() {
     if (!current()) return;
     if (result.organizationId && result.organizationId !== session.context?.organizationId) throw new Error(copy.errors.permissionDenied);
     profile.value = result;
-    if (!canMembers.value && !canMigration.value) hrMode.value = canDirectory.value ? 'directory' : canReadAuthPolicy.value ? 'policy' : 'profiles';
+    if (!hrTabs.value.some(item => item.key === hrMode.value)) hrMode.value = hrTabs.value[0]?.key || 'profiles';
     const requested = route.query.tab;
     if (activeTab.value === 'rules' && objectiveAccess.value) return;
     activeTab.value = tabs.value.some(tab => tab.key === requested) ? requested

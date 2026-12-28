@@ -30,13 +30,15 @@ const impact = {
   rescoreToken: 'rescore-token'
 };
 const page = {
+  data: { currentActivityId: 'activity-a', authorizationEnforced: true,
+    actionCapabilities: { 'scoring.rules.update': true } },
   async callCloud(name, payload) {
     calls.push({ name, payload });
     if (payload.confirmRescore !== true) return { status: 'rescore_required', impact };
     return { status: 'success', count: 2, ids: ['r1', 'r2'] };
   }
 };
-const request = { rules: [{ id: 'r1' }, { id: 'r2' }] };
+const request = { rules: ['r1', 'r2'].map(id => ({ id, activityId: page.data.currentActivityId })) };
 
 (async () => {
   modalConfirm = false;

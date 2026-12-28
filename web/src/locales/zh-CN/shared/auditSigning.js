@@ -1,7 +1,7 @@
 // 由 scripts/sync-shared-modules.js 从唯一源生成，请勿直接修改；修改唯一源后重新运行 node scripts/sync-shared-modules.js --write
 'use strict';
 const sharedModule = Object.freeze({
-  either: '签名或盖章', eitherRequired: '请至少添加签名或印章',
+  either: '签名或盖章', eitherRequired: '这一步需要签名或盖章，也可以同时添加两者。',
   signedOrStamped: '已签名或盖章',
   originalRequired: '无法读取签署前原件，请编辑申请并重新上传附件后提交。',
   title: '签署文件', padTitle: '手写签名', browse: '浏览', move: '定位', pen: '手写',
@@ -21,12 +21,12 @@ const sharedModule = Object.freeze({
   previousPage: '上一页', nextPage: '下一页', pagePosition: '第 {0} 页，共 {1} 页',
   objects: '签名与印章', signature: '签名', stamp: '印章', addInk: '直接书写',
   confirm: '确认并返回', saveDraftAndReturn: '暂存并返回', cancel: '取消', retry: '重新加载', loading: '正在打开文件',
-  failed: '文件加载失败，请重试', stale: '当前审批步骤已变化，请返回申请详情查看。',
-  empty: '请先写下内容', clearTitle: '清空手写笔迹', clearBody: '此文件中本审批步骤添加的手写笔迹将被清空。已放置的签名、印章和文件正文会保留。',
+  failed: '文件未能打开，请重新加载。', stale: '审批步骤已变化，请返回申请详情核对最新进度。',
+  empty: '请先在签名板上签名。', clearTitle: '清空手写笔迹', clearBody: '要清空这一步在本文件所有页面上写的笔迹吗？已放置的签名、印章和文件正文都会保留。',
   clearPadTitle: '清空签名', clearPadBody: '签名板上的笔迹将被清空。',
   unavailable: '当前文件暂不支持直接签署', exportFailed: '书写图片生成失败，请重试',
   tooLarge: '书写图片超过 2 MiB，请减少书写内容后重试。',
-  stampLoading: '正在加载可用印章', stampEmpty: '暂无可用印章', stampFailed: '印章加载失败，请重试',
+  stampLoading: '正在加载可用印章', stampEmpty: '当前工作角色暂无可用印章。如需盖章，请联系管理员核对用章权限。', stampFailed: '印章加载失败，请重试',
   imageLoading: '正在加载印章图片', imageFailed: '印章图片加载失败，请重试',
   processing: '处理中', future: '未到达', stopped: '已终止', withdrawn: '已撤回',
   savingDraft: '正在暂存签章', preparingSignature: '正在生成签名',
@@ -38,17 +38,17 @@ const sharedModule = Object.freeze({
   history: '撤回前记录', showHistory: '查看撤回前记录', hideHistory: '收起历史记录',
   actorUnknown: '未记录当时的处理人', assignmentUnknown: '未记录处理时的工作角色',
   details: '详细检查', digest: '技术信息', certificates: '证书信息', summary: '验证结果',
-  back: '返回', size: '大小', rotation: '旋转', pendingRead: '操作已完成，请重新加载结果',
+  back: '返回', size: '大小', rotation: '旋转', pendingRead: '操作已完成。请重新加载查看最新结果，无需再次提交。',
   colorInvalid: '请输入带 # 的 6 位颜色代码，例如 #000000。', signAgain: '继续书写', remove: '移除',
   draftLost: '书写草稿已失效，请重新打开签署页面',
   saveTemplate: '保存到签名库', rewrite: '重新书写', signatureLoading: '正在加载个人签名',
-  signatureSaveFailed: '个人签名未能保存到签名库，请重试。',
-  draftConfirmHelp: '选择『暂存并返回』后，材料先保留在草稿里。选择『通过』并成功提交本步骤后，才会保存这些材料。',
+  signatureSaveFailed: '暂时无法确认签名是否已保存。请先到“我的签名”核对，避免重复添加。',
+  draftConfirmHelp: '“暂存并返回”只把笔迹、签名和印章留在当前草稿中。回到申请详情后，选择“通过”并提交成功，签章才会正式保存。',
   draftConfirmHelpTitle: '暂存说明',
   draftConfirmHelpAction: '暂存说明',
   newSignature: '新建签名', saveToLibrary: '同时保存到签名库', recolor: '修改所选签名颜色',
   signatureFailed: '个人签名加载失败，请重试', signatureEmpty: '暂无个人签名',
-  sourceFailure: '文件来源核实失败', externalFailure: '第三方证书信任检查未通过', more: '加载更多'
+  sourceFailure: '文件的签署来源未通过核对', externalFailure: '第三方证书信任检查未通过', more: '加载更多'
 });
 
 export default sharedModule;

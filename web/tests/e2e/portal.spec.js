@@ -1,12 +1,50 @@
 import { expect, test } from '@playwright/test';
+import { expectCompactAction, expectSolidAction } from './actionSurface.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import messageCopy from '../../src/locales/zh-CN/shared/messageFacts.js';
-import { callsOf, mockApi, STORED_PASSPHRASE, STORED_STUDENT_ID } from './fixtures.js';
+import { callsOf, mockApi, sessionPayload, STORED_PASSPHRASE, STORED_STUDENT_ID } from './fixtures.js';
 
 const WEB_BASE = '/web';
 const ROLE_LABEL = '综合事务 · 办公室';
 // 测试会话里的当前组织名，用来证明底部不会显示它。
 const ORG_NAME = '测试组织';
+
+test('logout is solid coral and remains clear on press', async ({ page }) => {
+  await mockApi(page);
+  await page.goto('/web/portal');
+  await expectCompactAction(page.locator('.notification-item .btn-quiet-danger').first(), true);
+  await expectSolidAction(page.locator('.message-text-action').first());
+  const logout = page.locator('.portal-session-footer .btn-danger');
+  await expect(logout).toHaveCSS('background-color', 'rgb(239, 68, 68)');
+  await expect(logout).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expectSolidAction(logout);
+  await logout.hover();
+  await page.mouse.down();
+  try {
+    await expectSolidAction(logout);
+  } finally {
+    await page.mouse.move(1, 1);
+    await page.mouse.up();
+  }
+});
+
+test('portal search has one clear action and keeps native keyboard behavior', async ({ page }) => {
+  await mockApi(page);
+  await page.goto(`${WEB_BASE}/portal`);
+  const input = page.locator('.app-search-input');
+  const clear = page.locator('.app-search-clear');
+  await input.fill('test');
+  await expectSolidAction(clear);
+  const bounds = await input.boundingBox();
+  await input.click({ position: { x: bounds.width - 7, y: bounds.height / 2 } });
+  await expect(input).toHaveValue('test');
+  await clear.click();
+  await expect(input).toHaveValue('');
+  await expect(clear).toHaveCount(0);
+  await input.fill('test');
+  await input.press('Escape');
+  await expect(input).toHaveValue('');
+});
 
 test('application services wait for access and appear together without staggered animations', async ({ page }) => {
   await mockApi(page);
@@ -25,6 +63,7 @@ test('application services wait for access and appear together without staggered
   await requested;
   const services = page.locator('section.card').filter({ has: page.locator('.app-search-bar') });
   await expect(services.getByRole('status')).toBeVisible();
+  await expect(services.locator('.compact-segmented')).toHaveCount(0);
   await expect(services.locator('.app-grid-item')).toHaveCount(0);
   await services.evaluate(element => {
     window.portalCardCounts = [0];
@@ -80,6 +119,10 @@ test('门户搜索与宫格、列表和空结果保持清晰间距', async ({ pa
   await page.getByPlaceholder(copy.portal.view.searchPlaceholder).fill('no-matching-application-20261126');
   await expect(services.getByText(copy.portal.view.noMatchingApps, { exact: true })).toBeVisible();
   await checkResult('empty', '.notification-empty');
+  await expect(services.locator('.compact-segmented')).toHaveCount(0);
+  await page.locator('.app-search-clear').click();
+  await expect(services.locator('.compact-segmented-item-active')).toHaveText(copy.portal.view.list);
+  await expect(services.locator('.nav-row').first()).toBeVisible();
   await testInfo.attach('portal-search-spacing', { body: JSON.stringify(measurements), contentType: 'application/json' });
   console.log(JSON.stringify({ project: testInfo.project.name, measurements }));
 });
@@ -266,4 +309,48 @@ test('未知地址给出入口而不是白屏', async ({ page }) => {
   await mockApi(page);
   await page.goto(`${WEB_BASE}/not-a-real-page`);
   await expect(page.getByText(copy.common.notFoundTitle)).toBeVisible();
+});
+
+
+test('organization search hides stale roles and long organization labels remain accessible', async ({ page }, info) => {
+  if (info.project.name === 'phone') await page.setViewportSize({width:320,height:568});
+  const api = await mockApi(page);
+  const data = sessionPayload();
+  const longName = 'AnotherOrganizationWithALongUnbrokenNameForSelection'.repeat(2);
+  const other = { id:'org-2', name:longName, roles:['user'], contextIds:['ctx-2'] };
+  data.organizations.push(other, ...[3,4,5].map(i=>({id:'org-'+i,name:'Org '+i,roles:['user'],contextIds:[]})));
+  data.workContexts.push({...data.workContexts[0],contextId:'ctx-2',organizationId:other.id,organizationName:longName,label:'Another role',isCurrent:false});
+  await page.route('**/api/auth/contexts', route => route.fulfill({json:data}));
+  await page.goto('/web/work-role');
+  const search = page.getByRole('searchbox');
+  await search.fill('no matching name');
+  await expect(page.getByRole('status')).toContainText(copy.workRole.noMatchingOrg);
+  await expect(page.locator('.role-row')).toHaveCount(0);
+  await search.fill('Another');
+  await expect(page.locator('.role-row')).toHaveCount(0);
+  const org = page.getByRole('button',{name:longName,exact:true});
+  await expect(org).toHaveCSS('font-weight', '700');
+  await org.click();
+  await expect(org).toHaveAttribute('aria-pressed','true');
+  await expect(org).toHaveCSS('font-weight', '700');
+  await expect(page.locator('.role-row')).toHaveCount(1);
+  await expect(page.locator('.role-row')).toContainText('Another role');
+  await expect(page.locator('.role-row .list-row-title')).toHaveCSS('font-weight', '700');
+  await expect(page.locator('.role-row .soft').first()).toHaveCSS('font-weight', '400');
+  await search.clear();
+  await expect(org).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(callsOf(api.calls,'auth/contexts/activate')).toHaveLength(0);
+  await page.goto('/web/messages?tab=notifications');
+  const scope = page.getByRole('combobox',{name:copy.messages.organizationScope});
+  await scope.focus();
+  await scope.press('ArrowDown');
+  await scope.press('ArrowDown');
+  await expect(scope).toHaveValue(other.id);
+  await expect(page.locator('.wrapping-select-value')).toHaveText(longName);
+  expect(await scope.evaluate(element => {
+    const r = element.getBoundingClientRect(), parent = element.parentElement.getBoundingClientRect();
+    return r.width >= parent.width-3 && r.height >= parent.height-3 && parent.right <= innerWidth;
+  })).toBe(true);
+  await expect.poll(()=>callsOf(api.calls,'listNotifications').at(-1)?.body.organizationId).toBe(other.id);
 });

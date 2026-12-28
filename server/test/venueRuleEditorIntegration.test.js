@@ -71,7 +71,8 @@ async function main() {
           beginRequest(owner) { return { owner }; },
           isRequestCurrent(owner, request) { return request.owner === owner; }
         };
-        if (name.endsWith('/venueRuleDisplay') || name.endsWith('/venueBookingDetail')) return require(path.resolve(base, name));
+        if (name.endsWith('/venueRuleDisplay') || name.endsWith('/venueBookingDetail') ||
+            name.endsWith('/personnelPickerModel') || name.endsWith('/workGroupScope')) return require(path.resolve(base, name));
         return {};
       },
       wx: { nextTick: callback => callback() }
@@ -89,10 +90,17 @@ async function main() {
         if (callback) callback();
       }
     });
-    page.data.rulesVenueId = 'venue';
+    page.data.ruleTabs = ['open', 'activity', 'booking', 'bookingWindow'].map(key => ({ key }));
     page.data.allDepartments = [{ id: 'd', name: '部门' }];
     page.data.allWorkGroups = [{ id: 'g', name: '职能组' }];
     const event = (type, id) => ({ currentTarget: { dataset: { type, id } } });
+    // 生产页面先读取场地，再从场地卡打开规则窗口。窗口关闭后保存回调不会再刷新列表。
+    await page.loadVenues();
+    assert.equal(page.data.venueLoadFailed, false);
+    await page.openRules(event('', 'venue'));
+    assert.equal(page.data.rulesVenueId, 'venue');
+    assert.equal(page.data.rulesVisible, true);
+    assert.equal(page.data.rulesFailed, false);
     let participantRead;
     page.loadActivityParticipantConfiguration = function() {
       participantRead = definition.loadActivityParticipantConfiguration.call(this);
@@ -115,6 +123,9 @@ async function main() {
       const endpoint = type === 'open' ? 'saveVenueOpenRule' : 'saveVenueActivityRule';
       const first = calls.find(call => call.name === endpoint);
       assert.equal(first.result.status, 'success', JSON.stringify(first.result));
+      const readback = type === 'open' ? 'listVenueOpenRules' : 'listVenueActivityRules';
+      assert.ok(calls.slice(calls.indexOf(first) + 1).some(call => call.name === readback && call.data.venueId === 'venue'
+        && call.result.status === 'success' && call.result.rules.some(row => row.id === first.result.id)));
       const records = type === 'open' ? page.data.openRules : page.data.activityRules;
       assert.equal(records.length, 1);
       await openRuleEditor(type, first.result.id);
@@ -239,6 +250,8 @@ async function main() {
         page.openRuleEditor(event('booking', id));
         await page.loadBookingRuleReferences();
         assert.equal(page.data.bookingApproverValue[0].assignmentId, 'assignment-other');
+        assert.equal(page.data.ruleForm._approverTags.find(tag => tag.kind === 'department').text, selected.department);
+        assert.equal(page.data.ruleForm._approverTags.find(tag => tag.kind === 'nature').text, selected.assignmentNatureName);
       }
     }
     const legacyCycles = [

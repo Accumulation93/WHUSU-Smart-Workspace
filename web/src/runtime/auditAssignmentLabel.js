@@ -1,3 +1,20 @@
+import { shortGroupName } from '../shared/workGroupLabels.js';
+
+export function auditSnapshotTags(snapshot, assignmentId, personId, actorId) {
+  if (!snapshot || typeof snapshot !== 'object' || !assignmentId || snapshot.assignmentId !== assignmentId) return null;
+  if (new Set([snapshot.personId, personId, actorId].filter(Boolean)).size > 1) return null;
+  const { identityCategory, department, workGroup } = snapshot;
+  if ((snapshot.identityCategoryName && snapshot.identityCategoryName !== identityCategory)
+    || (snapshot.identity && snapshot.identity !== identityCategory)
+    || (snapshot.departmentName && snapshot.departmentName !== department)
+    || (snapshot.workGroupName && snapshot.workGroupName !== workGroup)) return null;
+  const fields = [identityCategory, department, workGroup];
+  if (fields.some(value => typeof value !== 'string' || !value || value.trim() !== value)
+    || fields.join(' · ') !== snapshot.assignmentLabel || auditAssignmentLabel(snapshot) !== snapshot.assignmentLabel
+    || shortGroupName(workGroup, department) !== workGroup) return null;
+  return { identityCategory, scope: { department, workGroup } };
+}
+
 export function auditAssignmentLabel(snapshot) {
   let source = snapshot;
   if (typeof source === 'string') {

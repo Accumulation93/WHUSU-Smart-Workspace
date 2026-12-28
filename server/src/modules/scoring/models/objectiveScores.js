@@ -47,6 +47,25 @@ function member(row) {
     label: [row.name, assignmentLabel].filter(Boolean).join(' · ') };
 }
 
+async function labeledMembers(connection, orgId, rows) {
+  if (!rows.length) return [];
+  const [natures] = await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=?', [orgId]);
+  const labels = new Map(natures.map(nature => [nature.id, nature.name]));
+  return rows.map(row => {
+    const data = member(row);
+    const assignmentNatureLabel = labels.get(row.assignment_kind) || '';
+    return { ...data, assignmentNatureLabel, label: [data.label, assignmentNatureLabel].filter(Boolean).join(' · ') };
+  });
+}
+
+// 派生规则用原始岗位行判定范围，返回候选时只保留录入与表格显示所需的字段。
+function entryTarget(row) {
+  return { id: row.id, assignmentId: row.assignmentId, name: row.name, label: row.label,
+    assignmentLabel: row.assignmentLabel, assignmentNature: row.assignmentNature,
+    assignmentNatureLabel: row.assignmentNatureLabel, department: row.department, identity: row.identity,
+    identityCategory: row.identityCategory, workGroup: row.workGroup, work_group: row.workGroup };
+}
+
 async function directory(connection, orgId, actor) {
   const rows = await participants.listParticipants(orgId, 'assignment', connection);
   const [admins] = await connection.query(
@@ -55,13 +74,7 @@ async function directory(connection, orgId, actor) {
       WHERE g.status = 'active' AND g.admin_level = 'super_admin' AND (g.org_id = ? OR g.org_id = '' OR ? = 1)
         AND EXISTS (SELECT 1 FROM accounts a WHERE a.person_id = g.person_id AND a.status = 'verified')
       ORDER BY p.name, g.id`, [orgId, actor.unifiedAuthorization ? 1 : 0]);
-  const [natures] = await connection.query('SELECT id,name FROM assignment_natures WHERE org_id=?', [orgId]);
-  const labels = new Map(natures.map(nature => [nature.id, nature.name]));
-  const members = rows.map(row => {
-    const data = member(row);
-    const assignmentNatureLabel = labels.get(row.assignment_kind) || '';
-    return { ...data, assignmentNatureLabel, label: [data.label, assignmentNatureLabel].filter(Boolean).join(' · ') };
-  });
+  const members = await labeledMembers(connection, orgId, rows);
   return { members, admins };
 }
 
@@ -144,7 +157,11 @@ async function list(reference, input) {
         const source = linked.get(config.templateId);
         const assignees = item.rule_id ? [] : rules.people(item).map(row => {
           const subject = (row.kind === 'admin' ? people.admins : importers).find(record => record.id === row.id);
-          return { ...row, label: subject?.label || subject?.name || '' };
+          const entry = { kind: row.kind, id: row.id, label: subject?.label || subject?.name || '' };
+          if (!canManage || !subject) return entry;
+          if (row.kind === 'admin') return { ...entry, name: subject.name };
+          return { ...entry, name: subject.name, department: subject.department, workGroup: subject.workGroup,
+            identity: subject.identity, assignmentNatureLabel: subject.assignmentNatureLabel };
         });
         result.items.push({ id: item.id, activityId: activity.id,
           ...(item.rule_id ? { ruleId: item.rule_id, clauseId: config.clauseId } : {}),
@@ -220,7 +237,11 @@ async function options(reference, input) {
     const allowed = ctx.allowedTargets || (canManage ? ids : applicableIds(item, ids));
     const values = await scores(connection, ctx);
     const excludedScoreCount = canManage ? [...values.keys()].filter(id => !ids.has(id)).length : 0;
-    return { revision: item?.revision || 0, excludedScoreCount, targets: candidates.filter(row => allowed.has(row.id)).map(row => ({ ...row, score: values.get(row.id)?.score ?? null, answers: values.get(row.id)?.answers ?? null })),
+    const permitted = candidates.filter(row => allowed.has(row.id));
+    const visible = ctx.candidates && activity.target_kind !== 'object'
+      ? (await labeledMembers(connection, orgId, permitted)).map(entryTarget) : permitted;
+    return { revision: item?.revision || 0, excludedScoreCount,
+      targets: visible.map(row => ({ ...row, score: values.get(row.id)?.score ?? null, answers: values.get(row.id)?.answers ?? null })),
       templates: canManage ? await rules.choices(connection, reference) : [],
       members: canManage ? eligible(activity, members) : [], admins: canManage ? admins : [] };
   });

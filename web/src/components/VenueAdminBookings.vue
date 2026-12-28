@@ -1,6 +1,9 @@
 <template>
   <section class="card stack">
-    <div class="stack-tight"><span class="section-title">{{ ui.copy_6f2d641ad8 }}</span><p class="muted">{{ ui.copy_644b2a280c }}</p></div>
+    <div class="stack-tight">
+      <span class="section-title">{{ ui.copy_6f2d641ad8 }}</span>
+      <p v-if="canApprove" class="muted">{{ ui.copy_644b2a280c }}</p>
+    </div>
     <div class="field"><span class="field-label">{{ ui.copy_c18d8cf657 }}</span>
       <div class="booking-dates">
         <label class="field-input date-surface"><span>{{ state.from || ui.copy_31b34bfc08 }}</span><input v-model="state.from" type="date" :aria-label="ui.copy_31b34bfc08" :disabled="busy || disabled" @change="load" /></label>
@@ -16,7 +19,7 @@
       <button type="button" class="btn-quiet" :class="{ 'btn-quiet-primary': !state.venueId }" :aria-pressed="!state.venueId" :disabled="busy || disabled" @click="filter('venueId', '')">{{ ui.copy_835048fcaf }}</button>
       <button v-for="venue in venues" :key="venue.id" type="button" class="btn-quiet" :class="{ 'btn-quiet-primary': state.venueId === venue.id }" :aria-pressed="state.venueId === venue.id" :disabled="busy || disabled" @click="filter('venueId', venue.id)">{{ venue.name }}</button>
     </div></div>
-    <template v-if="loadNotice"><p role="alert" class="notice-line">{{ loadNotice }}</p><button type="button" class="btn-quiet" :disabled="busy || loading" @click="load">{{ copy.common.retry }}</button></template>
+    <template v-if="loadNotice"><p role="alert" class="notice-line">{{ loadNotice }}</p><button type="button" class="btn-quiet" :disabled="busy || loading || disabled" @click="load">{{ copy.common.retry }}</button></template>
     <p v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></p>
     <p v-if="deleteNotice" class="notice-line" role="status">{{ deleteNotice }}</p>
     <p v-else-if="!loading && !loadNotice && !rows.length" class="empty-state">{{ ui.copy_28981b382e }}</p>
@@ -86,19 +89,29 @@ async function load() {
   const request = ++generation, expected = scope();
   const current = () => !disposed && request === generation && expected === scope();
   const selection = { ...props.state }, computedStatus = ['inUse', 'completed'].includes(selection.status);
+  const read = async (name, data) => {
+    try { return requireSuccess(await callApi(name, data)); }
+    catch (error) {
+      if (current() && (error.statusCode === 403 || error.statusCode === 401 || error.status === 'forbidden'
+        || error.status === 'permission_denied' || error.code === 'authorization_forbidden')) {
+        rows.value = []; venues.value = []; target.value = null; action.value = '';
+      }
+      throw error;
+    }
+  };
   loading.value = true;
   try {
     const [pending, timed, resources] = await Promise.all([
-      callApi('listAllVenueBookings', { status: 'pending', venueId: selection.venueId || undefined }).then(requireSuccess),
-      callApi('listAllVenueBookings', { status: computedStatus ? 'approved' : selection.status || undefined, venueId: selection.venueId || undefined,
-        timeFrom: selection.from ? selection.from + ' 00:00' : undefined, timeTo: selection.to ? selection.to + ' 23:59' : undefined }).then(requireSuccess),
-      callApi('listVenues', {}).then(requireSuccess)
+      read('listAllVenueBookings', { status: 'pending', venueId: selection.venueId || undefined }),
+      read('listAllVenueBookings', { status: computedStatus ? 'approved' : selection.status || undefined, venueId: selection.venueId || undefined,
+        timeFrom: selection.from ? selection.from + ' 00:00' : undefined, timeTo: selection.to ? selection.to + ' 23:59' : undefined }),
+      read('listVenues', {})
     ]);
     if (!current()) return;
     if (!Array.isArray(pending.bookings) || !Array.isArray(timed.bookings) || !Array.isArray(resources.venues)) throw new Error();
     const ids = new Set(pending.bookings.map(row => row.id));
     const merged = [...pending.bookings, ...timed.bookings.filter(row => !ids.has(row.id))];
-    rows.value = computedStatus ? merged.filter(row => venueStatus(row) === selection.status) : merged;
+    rows.value = selection.status ? merged.filter(row => venueStatus(row) === selection.status) : merged;
     venues.value = resources.venues; loadNotice.value = '';
   } catch (error) { if (current()) loadNotice.value = errorText(error, ui.copy_e52119b17e); }
   finally { if (current()) loading.value = false; }
@@ -114,10 +127,12 @@ async function submit() {
   const endpoint = (action.value === 'approve' ? 'approveVenueBooking' : 'rejectVenueBooking') + (flow ? 'Step' : '');
   busy.value = true; actionNotice.value = '';
   try {
-    const result = requireSuccess(await callApi(endpoint, { id: row.id, comment: comment.value }));
+    requireSuccess(await callApi(endpoint, { id: row.id, comment: comment.value }));
     if (!current()) return;
     target.value = null; action.value = ''; await load();
-    if (current()) showToast(endpoint.startsWith('reject') ? ui.bookingRejected : flow ? ui.bookingApprovalStepPassed : ui.bookingApproved);
+    if (!current()) return;
+    if (flow && endpoint === 'approveVenueBookingStep') showToast(ui.bookingApprovalStepPassed);
+    else if (loadNotice.value) showToast(endpoint.startsWith('reject') ? ui.bookingRejected : ui.bookingApproved);
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_0531ed9e78); }
   finally { if (current()) busy.value = false; }
 }
@@ -130,8 +145,8 @@ async function directApprove(row) {
       confirmText: directCopy.directApproveAction, cancelText: governance.cancel }) || !current()) return;
     requireSuccess(await callApi('directApproveVenueBooking', { id: row.id }));
     if (!current()) return;
-    showToast(directCopy.venue.directApproveSucceeded);
     await load();
+    if (current() && loadNotice.value) showToast(directCopy.venue.directApproveSucceeded);
   } catch (error) { if (current()) deleteNotice.value = errorText(error, directCopy.directApproveChanged); }
   finally { if (current()) busy.value = false; }
 }
@@ -168,7 +183,7 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); emit
 .filter-scroll button { flex: none; white-space: nowrap; }
 .booking-dates { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; align-items: stretch; gap: var(--ui-inline-gap); }
 .booking-dates > span { align-self: center; }
-.booking-dates > .btn-quiet, .date-surface { min-height: var(--ui-inline-control-height); margin: 0; padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); font-size: var(--ui-type-caption); line-height: var(--ui-leading-control); }
+.booking-dates > .btn-quiet, .date-surface { min-height: var(--ui-inline-control-height); margin: 0; padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); line-height: var(--ui-leading-control); }
 .date-surface { position: relative; display: block; min-width: 0; }
 .date-surface input { position: absolute; inset: 0; width: 100%; height: 100%; min-width: 0; opacity: 0; cursor: pointer; }
 .date-surface:focus-within { outline: 2px solid var(--ui-blue-400); }

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockApi } from './fixtures.js';
+import { expectChipActionGap } from './actionSurface.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import states from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/adminUtils.js';
 import home from '../../src/locales/zh-CN/shared/home.js';
@@ -12,13 +13,14 @@ test('account directory uses account states and never shows server labels or sta
   await page.route('**/api/listHrGovernance', route => route.fulfill({ json: { status: 'success', rows: [
     { id: 'a', name: 'Frozen member', accountId: 'account-a', auth: { status: 'frozen' } },
     { id: 'b', name: 'Unknown member', accountId: 'account-b', auth: { status: 'private_backend_status' } },
-    { id: 'c', name: 'Normal member', accountId: 'account-c', auth: { status: 'verified' } }
+    { id: 'c', personId: 'person-c', name: 'Normal member', accountId: 'account-c', auth: { status: 'verified' } }
   ] } }));
   await page.goto('/web/admin/auth');
   await expect(page).toHaveURL(/\/admin\?subApp=hr&tab=hrInfo/);
   await expect(page.getByText(accountCopy.copy_f6eb285e87, { exact: true })).toBeVisible();
   await expect(page.getByText(accountCopy.accountStateUnknown, { exact: true })).toBeVisible();
   await expect(page.getByText(accountCopy.copy_8e4abe3d58, { exact: true })).toBeVisible();
+  await expectChipActionGap(page.getByRole('button', { name: copy.admin.memberDetailTitle, exact: true }));
   await expect(page.getByText('private_backend_status')).toHaveCount(0);
   await expect(page.getByText(copy.audit.statusLabels.withdrawn, { exact: true })).toHaveCount(0);
   await page.route('**/api/listHrGovernance', route => route.fulfill({ json: { status: 'error', message: 'private_backend_failure' } }));

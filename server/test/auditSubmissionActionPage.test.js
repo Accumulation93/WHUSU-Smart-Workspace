@@ -66,13 +66,25 @@ function page(allowed) {
   allowed.enterEditMode();
   assert.equal(allowed.data.editMode, true);
   await allowed.resubmit();
+  assert.equal(calls.length, 0, '修改尚未保存，不能跳过编辑直接提交旧申请');
+  allowed.cancelEdit();
+  await allowed.resubmit();
   assert.equal(calls[0].name, 'resubmitAudit');
   assert.equal(calls[0].data.submissionId, 'submission');
   assert.equal(calls[1], 'reload');
-  await allowed.withdraw();
-  await modal.success({ confirm: false });
+  assert.equal(allowed.data.editMode, false);
+  assert.equal(allowed.data.pendingActionRead, true);
+  await allowed.resubmit();
   assert.equal(calls.length, 2);
-  await modal.success({ confirm: true });
+  const active = page(true);
+  active.data.submission.status = 'in_progress';
+  await active.withdraw();
+  const cancelled = modal;
+  await cancelled.success({ confirm: false });
+  await cancelled.success({ confirm: true });
+  assert.equal(calls.length, 2);
+  await active.withdraw();
+  await Promise.all([modal.success({ confirm: true }), modal.success({ confirm: true })]);
   assert.equal(calls[2].name, 'withdrawSubmission');
   assert.equal(calls[3], 'back');
   console.log('PASS 审核页面禁止操作零请求、获准编辑重提、撤回确认取消与成功返回');
@@ -201,7 +213,7 @@ function page(allowed) {
       return { status: 'success', id: 'submission' };
     };
     if (editing) {
-      form.setData({ editType: 'ad_hoc', editTitle: 'Edit', editFiles: [{ id: 'attachment' }] });
+      form.setData({ editMode: true, editType: 'ad_hoc', editTitle: 'Edit', editFiles: [{ id: 'attachment' }] });
       await form.saveEdit();
       assert.equal(calls.at(-1), 'reload');
     } else {

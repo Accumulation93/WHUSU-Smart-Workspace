@@ -15,11 +15,11 @@ const messageCenter = require('./messages');
 
 const passwordBinding = Object.freeze({
   title: '绑定当前微信',
-  note: '是否将当前微信绑定到刚刚口令登录的账号？仅在这是你本人的账号时绑定，也可以暂不绑定。',
+  note: '要将当前微信绑定到刚用口令登录的账号吗？请只绑定本人账号，也可以跳过。',
   confirm: '确认绑定',
   cancel: '暂不绑定',
   success: '绑定成功',
-  failed: '暂未确认绑定结果，请稍后查看；当前登录不受影响。'
+  failed: '暂时无法确认微信绑定结果。当前登录不受影响，请稍后再查看。'
 });
 
 const authContext = Object.freeze({

@@ -5,6 +5,8 @@
 .calendar-panel > .card,.calendar-panel > .section-control-card { margin:0 !important; }
 .calendar-primary-tabs { margin:0; }
 .calendar-primary-tabs > button { margin:0;min-width:0;display:flex;align-items:center;justify-content:center;text-align:center; }
+.calendar-page .tabs.calendar-view-tabs { display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) !important;margin:0 !important; }
+.calendar-view-tabs > .tab { min-width:0;padding-inline:var(--ui-tab-gap); }
 .calendar-panel-heading { display:flex;align-items:center;justify-content:space-between;gap:var(--ui-inline-gap); }
 .calendar-panel-heading > .section-title { flex:1;min-width:0; }
 .calendar-panel-heading > button { flex:none;width:auto;min-width:0;margin:0; }
@@ -33,12 +35,30 @@
 
 .calendar-hour { display:flex;flex-direction:column;gap:var(--ui-field-gap);min-height:var(--ui-field-control-height);padding-block:var(--ui-compact-padding-y);border-top:1px solid rgba(147,197,253,.25); }
 
-.calendar-week-columns { display:flex;gap:var(--ui-field-gap); }
-.calendar-day-column { flex:1;min-width:0;box-sizing:border-box; }
-.calendar-week-columns-wide .calendar-day-column { flex:0 0 calc(var(--ui-field-control-height) * 5); }
+.calendar-timeline { width:100%;min-width:0; }
+.calendar-day-header,.calendar-hour { min-width:0; }
+/* 按天依次填入表头和 24 小时。全天项或某格内容增高时，七天共享同一行高。 */
+.calendar-week-columns-wide {
+  display:grid;
+  grid-auto-flow:column;
+  grid-template-columns:repeat(7,minmax(0,1fr));
+  grid-template-rows:auto repeat(24,auto);
+  column-gap:var(--ui-field-gap);
+  row-gap:var(--ui-inline-gap);
+  min-width:calc(var(--ui-field-control-height) * 35);
+}
 
-.calendar-page .ui-inline-control-row { display:grid;grid-template-columns:var(--ui-field-control-height) minmax(0,1fr) var(--ui-field-control-height) auto;gap:var(--ui-inline-gap); }
+/* 周重复和规则操作沿用短选项的触控高度，分别按周历和三项权限等宽排列。 */
+.calendar-actions.calendar-weekdays { grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--ui-inline-gap); }
+.calendar-actions.calendar-rule-permissions { grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ui-inline-gap); }
+.calendar-weekdays > .selection-option-card,.calendar-rule-permissions > .selection-option-card { padding-inline:var(--ui-label-gap); }
+
+.calendar-page .ui-inline-control-row { --ui-inline-control-height:var(--ui-field-control-height);display:grid;align-items:stretch;grid-template-columns:var(--ui-field-control-height) minmax(0,1fr) var(--ui-field-control-height) auto;gap:var(--ui-inline-gap); }
 .calendar-page .ui-inline-control-row > button,.calendar-page .ui-inline-control-row > picker { width:100%;min-width:0;margin:0; }
+/* 原生 picker 可能多一层内容容器。单列网格让它占满日期栏，日期表面跟随行高。 */
+.calendar-page .ui-inline-control-row > picker { display:grid;grid-template-columns:minmax(0,1fr); }
+.calendar-page .ui-inline-control-row > button,.calendar-page .ui-inline-control-row .picker-display { height:auto !important; }
+.calendar-page .ui-inline-control-row .picker-display { display:flex !important;width:100%;min-height:100% !important;text-align:center;padding-block:0 !important;padding-inline:var(--ui-label-gap) !important; }
 .calendar-actions > button { width:100%;min-width:0;margin:0;display:flex;align-items:center;justify-content:center;text-align:center; }
 .calendar-actions--with-rules > button { padding-inline:var(--ui-compact-padding-x); }
 @media (min-width: 390px) {

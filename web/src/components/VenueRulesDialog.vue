@@ -1,6 +1,6 @@
 <template>
   <GlassDialog :title="ui.copy_ea512602ff + ' · ' + venue.name" :busy="busy || approvalBusy || awaitingRead" @close="close">
-    <template #toolbar><nav class="tabs workspace-secondary-tabs"><button v-for="tab in tabs" :key="tab.key" type="button" class="tab" :class="{ 'tab-active': active === tab.key }" :aria-pressed="active === tab.key" :disabled="busy || approvalBusy || awaitingRead" @click="active = tab.key; load()">{{ tab.label }}</button></nav></template>
+    <template v-if="tabs.length > 1" #toolbar><nav class="tabs workspace-secondary-tabs"><button v-for="tab in tabs" :key="tab.key" type="button" class="tab" :class="{ 'tab-active': active === tab.key }" :aria-pressed="active === tab.key" :disabled="busy || approvalBusy || awaitingRead" @click="active = tab.key; load()">{{ tab.label }}</button></nav></template>
     <h2 class="section-title">{{ tabs.find(tab => tab.key === active)?.title }}</h2>
     <VenueApprovalRules v-if="active === 'booking'" :venue="venue" @busy="approvalBusy = $event" @editing="approvalEditing = $event" />
     <template v-else>
@@ -71,7 +71,7 @@ const tabs = computed(() => {
   const items = [{ key: 'open', label: ui.rulesTabOpen, title: ui.rulesSectionOpen }, { key: 'activity', label: ui.rulesTabActivity, title: ui.rulesSectionActivity }, { key: 'booking', label: ui.rulesTabApproval, title: ui.rulesSectionApproval }, { key: 'bookingWindow', label: ui.rulesTabWindow, title: ui.rulesSectionWindow }];
   if (authorizationAccess.value?.mode !== 'enforced') return items.filter(item => ['open', 'activity'].includes(item.key) || props.canApprove || canReadApprovals.value);
   const resources = { open: ['venue.openRules'], activity: ['venue.activityRules'], booking: ['venue.approvals', 'venue.bookingRules'], bookingWindow: ['venue.bookingWindows'] };
-  return items.filter(item => resources[item.key].some(key => authorizationAccess.value.grantedCapabilities.some(capability => capability.startsWith(key + '.'))));
+  return items.filter(item => resources[item.key].some(key => authorizationAccess.value.grantedCapabilities.some(capability => ['read', 'create', 'update', 'delete'].some(action => capability === key + '.' + action))));
 });
 const blocked = computed(() => busy.value || loading.value || !!loadNotice.value || awaitingRead.value || editor.value?.participants?.state === 'loading');
 const rows = computed(() => records.value[active.value] || []);
@@ -141,7 +141,7 @@ async function write(endpoint, payload) {
     if (!current()) return;
     awaitingRead.value = true; await load();
     const successText = { saveVenueActivityRule: ui.activityRuleSaved, saveVenueOpenRule: ui.openRuleSaved, saveVenueBookingWindow: ui.bookingWindowSaved }[endpoint];
-    if (current() && successText) showToast(successText);
+    if (current() && loadNotice.value && successText) showToast(successText);
   }
   catch (error) { if (current()) actionNotice.value = error?.code === 'calendar_invalidRule' ? flowCopy.incomplete : errorText(error, ui.copy_215e3c57da); }
   finally { if (current()) busy.value = false; }
@@ -181,7 +181,7 @@ async function remove(row) {
   try {
     if (!await confirmAction({ title: ui.copy_7f31eec657, body: target.name, danger: true, confirmText: copy.common.confirm, cancelText: copy.common.cancel }) || !current() || !canDeleteRecord.value) return;
     requireSuccess(await callApi(type === 'open' ? 'deleteVenueOpenRule' : 'deleteVenueActivityRule', { id: target.id }));
-    if (current()) { awaitingRead.value = true; await load(); if (current()) showToast(type === 'open' ? ui.openRuleDeleted : ui.activityRuleDeleted); }
+    if (current()) { awaitingRead.value = true; await load(); if (current() && loadNotice.value) showToast(type === 'open' ? ui.openRuleDeleted : ui.activityRuleDeleted); }
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_076bb5d383); }
   finally { if (current()) busy.value = false; }
 }

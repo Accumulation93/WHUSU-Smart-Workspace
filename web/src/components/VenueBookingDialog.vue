@@ -1,9 +1,12 @@
 <template>
   <GlassDialog :title="native.copy_2b262b7940 + ' · ' + venue.name" :busy="submitting" @close="$emit('close')">
     <p v-if="!canSubmitBooking" class="notice-line">{{ native.noActiveAssignmentNotice }}</p>
-    <label class="field"><span class="field-label">{{ native.copy_bbb0cc00c9 }}</span>
-      <input v-model="title" class="field-input" :disabled="submitting" :placeholder="native.copy_cb696a9796" />
-    </label>
+    <div class="field">
+      <label class="field-label" :for="titleId">{{ native.copy_bbb0cc00c9 }}</label>
+      <input :id="titleId" ref="titleInput" v-model="title" class="field-input" :disabled="submitting" :placeholder="native.copy_cb696a9796"
+        :aria-invalid="invalidField === 'title'" :aria-describedby="invalidField === 'title' ? titleId + '-error' : undefined" />
+      <p v-if="invalidField === 'title'" :id="titleId + '-error'" role="alert" class="notice-line">{{ native.copy_7db68605c6 }}</p>
+    </div>
     <div v-if="purposes.length" class="row row-wrap">
       <button v-for="purpose in purposes" :key="purpose.id" type="button" class="btn-quiet" :disabled="submitting" @click="title = purpose.text">{{ purpose.text }}</button>
     </div>
@@ -50,29 +53,37 @@
     <label class="field"><span class="field-label">{{ native.copy_5b5ccadb74 }}</span>
       <textarea v-model="description" class="field-input" rows="3" :disabled="submitting" :placeholder="native.copy_2edf3fde90" />
     </label>
-    <label v-if="allowSelect" class="field"><span class="field-label">{{ native.copy_3bc010171a }}</span>
-      <select v-model="flowId" class="field-input" :disabled="submitting"><option value="">{{ native.copy_29ea17e75c }}</option><option v-for="flow in flows" :key="flow.id" :value="flow.id">{{ flow.name }}</option></select>
-    </label>
+    <div v-if="allowSelect" class="field">
+      <label class="field-label" :for="flowInputId">{{ native.copy_3bc010171a }}</label>
+      <select :id="flowInputId" ref="flowInput" v-model="flowId" class="field-input" :disabled="submitting"
+        :aria-invalid="invalidField === 'flow'" :aria-describedby="invalidField === 'flow' ? flowInputId + '-error' : undefined">
+        <option value="">{{ native.copy_29ea17e75c }}</option><option v-for="flow in flows" :key="flow.id" :value="flow.id">{{ flow.name }}</option>
+      </select>
+      <p v-if="invalidField === 'flow'" :id="flowInputId + '-error'" role="alert" class="notice-line">{{ native.copy_29ea17e75c }}</p>
+    </div>
     <div v-if="allowDesignate" class="field"><span class="field-label">{{ native.copy_66a92fc57e }}</span>
       <ReadonlyPersonTable v-if="selected.length" :people="selectedRows" />
       <button type="button" class="btn btn-secondary booking-approver-action" :disabled="submitting || candidatesLoading" @click="chooseApprovers">{{ native.copy_6986f4a5fd }}</button>
     </div>
-    <p v-if="notice" role="alert" class="notice-line">{{ notice }}</p>
-    <div v-if="dayError || referenceError" class="stack-tight">
+    <div v-if="dayError || referenceError" ref="loadFeedback" class="stack-tight">
       <p v-if="dayError" role="alert" class="notice-line">{{ dayError }}</p>
       <p v-if="referenceError && referenceError !== dayError" role="alert" class="notice-line">{{ referenceError }}</p>
       <button type="button" class="btn-quiet" :disabled="submitting || loading || referencesLoading" @click="retryLoad">{{ copy.common.retry }}</button>
     </div>
     <template #footer>
       <VenueTimeKeyboard v-if="keyboard" :key="keyboard.handle + keyboard.field" :value="keyboard.handle === 'start' ? start : end" :initial-field="keyboard.field" :label="keyboard.handle === 'start' ? native.copy_deb776d2af : native.copy_2bd6adcbb9" :validate="keyboardValid" @confirm="confirmTime" />
-      <button v-else type="button" class="btn btn-primary" :disabled="submitting || loading || referencesLoading || !!dayError || !day?.openSlots?.length || !ready || !canSubmitBooking" @click="submit">{{ native.copy_02ef2f799d }}</button>
+      <div v-else class="booking-actions stack-tight">
+        <p v-if="unresolved" role="alert" class="notice-line">{{ unresolved }}</p>
+        <p v-if="notice" role="alert" class="notice-line">{{ notice }}</p>
+        <button type="button" class="btn btn-primary" :disabled="submitBlocked" @click="submit">{{ native.copy_02ef2f799d }}</button>
+      </div>
     </template>
   </GlassDialog>
   <PersonnelPicker v-if="pickerVisible" :title="native.copy_0522689efc" :options="candidates" :value="selected" @cancel="pickerVisible = false" @confirm="confirmSelection" />
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import GlassDialog from './GlassDialog.vue';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
@@ -81,7 +92,7 @@ import native from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/ven
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, requireSuccess, errorText, createRequestId } from '@/runtime/api.js';
 import { session } from '@/runtime/session.js';
-import { canSubmitVenueBooking } from '@/runtime/venueBookingAccess.js';
+import { canSubmitVenueBooking, venueWriteNeedsReview } from '@/runtime/venueBookingAccess.js';
 import { formatListTime } from '@/runtime/dateTime.js';
 import { toMinute, toTime, startAllowed, rangeError } from '@/runtime/venueTime.js';
 import { showToast } from '@/runtime/notify.js';
@@ -89,7 +100,11 @@ const props = defineProps({ venue: { type: Object, required: true }, initialDate
 const emit = defineEmits(['close', 'saved']);
 const today = formatListTime(Date.now()).slice(0, 10);
 const date = ref(props.initialDate || today); const title = ref(''); const description = ref('');
+const titleId = useId(); const flowInputId = useId();
+const titleInput = ref(null); const flowInput = ref(null); const invalidField = ref('');
+const loadFeedback = ref(null);
 const start = ref(''); const end = ref(''); const day = ref(null); const notice = ref('');
+const unresolved = ref('');
 const loading = ref(false); const submitting = ref(false); const ready = ref(false);
 const dayError = ref(''); const referenceError = ref(''); const referencesLoading = ref(false);
 const purposes = ref([]); const flows = ref([]); const flowId = ref(''); const allowSelect = ref(false);
@@ -100,6 +115,8 @@ const selectedRows = computed(() => selected.value.map(person => ({ ...person, p
 const track = ref(null); const requestId = createRequestId();
 const keyboard = ref(null);
 const canSubmitBooking = computed(() => canSubmitVenueBooking(session.context));
+const submitBlocked = computed(() => submitting.value || !!unresolved.value || candidatesLoading.value || loading.value
+  || referencesLoading.value || !!dayError.value || !day.value?.openSlots?.length || !ready.value || !canSubmitBooking.value);
 let disposed = false; let sequence = 0; let drag = null; let animationFrame = 0;
 let timeFocus;
 const context = session.context?.contextId;
@@ -155,11 +172,14 @@ async function loadDay() {
   finally { if (current() && request === sequence) loading.value = false; }
 }
 async function chooseApprovers() {
+  if (submitting.value || candidatesLoading.value) return;
+  notice.value = '';
   const selectedFlow = flowId.value; candidatesLoading.value = true;
   try {
     const result = requireSuccess(await callApi('listVenueApproverCandidates', { venueId: props.venue.id, flowId: selectedFlow }));
     if (!current() || selectedFlow !== flowId.value) return;
     candidates.value = (result.candidates || []).map(person => ({ assignmentId: person.assignmentId, name: person.name,
+      departmentId: person.assignment?.departmentId, workGroupId: person.assignment?.workGroupId,
       assignmentLabel: person.assignmentLabel || person.assignment?.assignmentLabel, department: person.assignment?.departmentName,
       identity: person.assignment?.identityCategoryName, workGroup: person.assignment?.workGroupName })).filter(person => person.assignmentId);
     pickerVisible.value = true;
@@ -167,14 +187,21 @@ async function chooseApprovers() {
   finally { candidatesLoading.value = false; }
 }
 function confirmSelection(items) { selected.value = items; pickerVisible.value = false; }
+async function requireField(name, control) {
+  invalidField.value = name;
+  await nextTick();
+  if (!current() || invalidField.value !== name || !control) return;
+  control.focus({ preventScroll: true });
+  control.closest('.field')?.scrollIntoView({ block: 'nearest' });
+}
 async function submit() {
-  if (submitting.value || loading.value || referencesLoading.value || dayError.value || !ready.value || !current()) return;
-  if (!canSubmitBooking.value) { notice.value = native.noActiveAssignment; return; }
-  if (!title.value.trim()) { notice.value = native.copy_7db68605c6; return; }
-  if (allowSelect.value && !flowId.value) { notice.value = native.copy_29ea17e75c; return; }
+  if (submitBlocked.value || !current()) return;
+  notice.value = '';
+  if (!title.value.trim()) return requireField('title', titleInput.value);
+  if (allowSelect.value && !flowId.value) return requireField('flow', flowInput.value);
   const invalid = rangeError(day.value, date.value, start.value, end.value, props.venue.bookingWindow);
   if (invalid) { notice.value = invalid; return; }
-  submitting.value = true; notice.value = '';
+  submitting.value = true;
   try {
     const result = requireSuccess(await callApi('createVenueBooking', { venueId: props.venue.id, title: title.value.trim(), description: description.value,
       timeStart: date.value + 'T' + start.value, timeEnd: date.value + 'T' + end.value, flowId: flowId.value,
@@ -182,11 +209,20 @@ async function submit() {
     if (!current()) return;
     showToast(copy.venue.createDone);
     emit('saved', result.id);
-  } catch (error) { if (current()) notice.value = errorText(error); }
+  } catch (error) {
+    if (!current()) return;
+    if (venueWriteNeedsReview(error)) unresolved.value = errorText(error);
+    else notice.value = errorText(error);
+  }
   finally { submitting.value = false; }
 }
 watch(date, loadDay);
-watch(flowId, () => { selected.value = []; pickerVisible.value = false; });
+watch(title, value => { if (value.trim() && invalidField.value === 'title') invalidField.value = ''; });
+watch(flowId, value => {
+  if (value && invalidField.value === 'flow') invalidField.value = '';
+  selected.value = []; pickerVisible.value = false;
+});
+watch([dayError, referenceError], () => loadFeedback.value?.scrollIntoView({ block: 'nearest' }), { flush: 'post' });
 async function loadReferences() {
   referencesLoading.value = true; ready.value = false;
   try {
@@ -218,13 +254,14 @@ onBeforeUnmount(() => { disposed = true; cancelAnimationFrame(animationFrame); }
 .booked { background: var(--ui-chip-orange-bg); }
 .activity { background: var(--ui-chip-blue-bg); }
 .booking-selection { border: 2px solid var(--ui-blue-700); box-sizing: border-box; }
-.booking-handle { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; transform: translateX(-50%); border: 0; padding: 0; font: inherit; font-size: var(--ui-type-caption); background: transparent; color: var(--ui-blue-700); touch-action: none; white-space: nowrap; }
-.booking-handle-label { border-radius: var(--ui-compact-radius); padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); background: var(--ui-chip-blue-bg); font-weight: 700; pointer-events: none; }
-.booking-handle.end .booking-handle-label { background: var(--ui-chip-green-bg); }
+.booking-handle { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; transform: translateX(-50%); padding: 0; touch-action: none; white-space: nowrap; }
+.booking-handle-label { padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); pointer-events: none; }
 .booking-handle.start { bottom: 100%; }
-.booking-handle.end { top: 100%; color: var(--ui-chip-green-text); }
+.booking-handle.end { top: 100%; }
 .booking-ticks { display: flex; justify-content: space-between; font-size: var(--ui-type-caption); }
 .time-display { display: flex; align-items: center; gap: var(--ui-inline-gap); }
 .time-check { color: var(--ui-chip-green-text); }
 .booking-approver-action { align-self: flex-start; flex: none; max-width: 100%; }
+.booking-actions { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.booking-actions .notice-line { text-wrap: balance; }
 </style>

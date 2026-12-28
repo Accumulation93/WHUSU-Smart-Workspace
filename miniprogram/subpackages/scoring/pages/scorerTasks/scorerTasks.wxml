@@ -11,10 +11,11 @@
         <button class="secondary-btn task-activity-retry ui-motion-button" disabled="{{activityLoading}}" bindtap="loadActivities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.copy_8029e5c326}}</button>
       </view>
     </view>
-    <view class="stats-grid scorer-stats-grid">
+    <view wx:if="{{tasksReady || loading || activityLoading}}" class="stats-grid scorer-stats-grid">
       <view class="stat-card stat-card-accent">
         <view class="stat-label">{{localeCopy.copy_010476007d}}</view>
-        <view class="stat-value">{{stats.totalPendingScorers || 0}}</view>
+        <view wx:if="{{tasksReady}}" class="stat-value">{{stats.totalPendingScorers || 0}}</view>
+        <view wx:else class="stat-value"><app-loading compact="{{true}}" /></view>
       </view>
     </view>
 
@@ -24,20 +25,20 @@
         <view class="field-label">{{localeCopy.copy_d6b32891ae}}</view>
         <view class="ui-list-filter-search">
         <ui-icon name="search" tone="muted" sizeRole="row-leading" />
-        <input
+        <input bindtouchstart="onPageFieldTouch"
           class="ui-list-filter-input"
           value="{{keyword}}"
           bindinput="onKeywordInput"
           bindconfirm="onKeywordConfirm"
           confirm-type="search"
-          placeholder="{{localeCopy.copy_9ce810a320}}"
+          placeholder="{{localeCopy.copy_9ce810a320}}" id="page-scorer-search" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard"
         />
         </view>
       </view>
       <view class="ui-list-filter ui-list-filter-stack">
-        <list-filter-row label="{{localeCopy.copy_7ee1272d5b}}" range="{{filterOptions.departments}}" value="{{pk.idx(filterOptions.departments, filters.department)}}" data-field="department" bindchange="onFilterChange" />
-        <list-filter-row label="{{localeCopy.copy_c1965e0690}}" range="{{filterOptions.identities}}" value="{{pk.idx(filterOptions.identities, filters.identity)}}" data-field="identity" bindchange="onFilterChange" />
-        <list-filter-row label="{{localeCopy.copy_303b7a8611}}" range="{{filterOptions.workGroups}}" value="{{pk.idx(filterOptions.workGroups, filters.workGroup)}}" data-field="workGroup" bindchange="onFilterChange" />
+        <list-filter-row id="task-department-filter" label="{{localeCopy.copy_7ee1272d5b}}" range="{{filterOptions.departments}}" value="{{pk.idx(filterOptions.departments, filters.department)}}" data-field="department" bindchange="onFilterChange" />
+        <list-filter-row id="task-identity-filter" label="{{localeCopy.copy_c1965e0690}}" range="{{filterOptions.identities}}" value="{{pk.idx(filterOptions.identities, filters.identity)}}" data-field="identity" bindchange="onFilterChange" />
+        <list-filter-row id="task-group-filter" label="{{localeCopy.copy_303b7a8611}}" range="{{filterOptions.workGroups}}" range-key="label" value="{{workGroupIndex}}" data-field="workGroup" data-department="{{filters.department}}" bindchange="onFilterChange" />
       </view>
       <view class="button-row compact-row scorer-filter-actions">
         <button class="secondary-btn ui-motion-button" disabled="{{loading}}" bindtap="loadData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_8029e5c326}}</button>
@@ -52,19 +53,25 @@
       </view>
     </view>
 
-    <view class="list-card">
+    <view class="list-card" wx:if="{{tasksReady || loading}}">
       <view class="list-title">{{localeCopy.copy_5a47791b4b}}</view>
-      <scroll-view class="inner-scroll large-scroll" scroll-y>
+      <app-loading wx:if="{{loading}}" text="{{localeCopy.copy_8dfeae7ced}}" />
+      <scroll-view wx:elif="{{scorerRows.length}}" class="inner-scroll large-scroll" scroll-y>
         <view class="task-table ui-data-grid--complex">
           <view class="task-table-head ui-data-row ui-data-row--header">
             <view class="task-col task-col-name ui-data-cell ui-data-cell--primary">{{localeCopy.copy_b9b9929aee}}</view>
             <view class="task-col task-col-progress ui-data-cell">{{localeCopy.copy_12b44cbb96}}</view>
             <view class="task-col task-col-action ui-data-cell ui-data-cell--action">{{localeCopy.copy_6dcfc3571c}}</view>
           </view>
-          <view class="task-table-row ui-motion-chip ui-data-row" wx:for="{{scorerRows}}" wx:key="scorerKey" data-index="{{index}}" bindtap="openPendingPopup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+          <view class="task-table-row ui-motion-chip ui-data-row" wx:for="{{scorerRows}}" wx:key="scorerKey" data-index="{{index}}" data-scorer-key="{{item.scorerKey}}" bindtap="openPendingPopup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
             <view class="task-col task-col-name ui-data-cell ui-data-cell--primary">
               <text class="ui-data-cell-label">{{localeCopy.copy_b9b9929aee}}</text>
-              <view class="ui-data-cell-content"><view class="task-name"><person-link name="{{item.scorerName}}" assignment-id="{{item.assignmentId || item.scorerAssignmentId}}" /></view><view class="task-meta" wx:if="{{!item._showAssignmentChip}}">{{item.department}}</view><view class="assignment-chip" wx:if="{{item._showAssignmentChip}}">{{item._assignmentChipText}}</view></view>
+              <view class="ui-data-cell-content">
+                <view class="task-name"><person-link name="{{item.scorerName}}" assignment-id="{{item.assignmentId || item.scorerAssignmentId}}" /></view>
+                <view class="ui-role-tags task-role-tags" wx:if="{{item.roleTags.length}}">
+                  <text wx:for="{{item.roleTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                </view>
+              </view>
             </view>
             <view class="task-col task-col-progress ui-data-cell">
               <text class="ui-data-cell-label">{{localeCopy.copy_44b244e636}}</text>
@@ -84,8 +91,8 @@
             </view>
           </view>
         </view>
-        <view class="empty-inline" wx:if="{{!scorerRows.length}}">{{localeCopy.copy_b7c3654faa}}</view>
       </scroll-view>
+      <view class="empty-inline" wx:else>{{localeCopy.copy_b7c3654faa}}</view>
     </view>
   </view>
 
@@ -100,7 +107,7 @@
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid-body" catchtap="noop">
       <view class="popup-header ui-dialog-header">
         <view class="popup-title">{{pendingPopupTitle}}</view>
-        <text class="popup-close ui-motion-chip" catchtap="closePendingPopup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
+        <text class="popup-close ui-motion-chip ui-action-close" catchtap="closePendingPopup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
         <view class="ui-dialog-scroll-content">
@@ -121,3 +128,4 @@
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
 <app-toast />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

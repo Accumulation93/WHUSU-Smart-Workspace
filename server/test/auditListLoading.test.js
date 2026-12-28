@@ -42,7 +42,7 @@ async function main() {
     Page(value) { definition = value; },
     setTimeout(callback) { timer = callback; return 1; }, clearTimeout() { timer = null; },
     require(name) {
-      if (name.endsWith('/utils/api')) return { callFunction: args => requestImpl(args),
+      if (name.endsWith('/utils/api')) return { callFunction: args => requestImpl(args), showShortToast() {},
         formatAuditTime: auditTime.formatListTime, getErrorText: (error, fallback) => error.message || fallback };
       if (name.endsWith('/utils/orgSession')) return session;
       return ownRequire(name);

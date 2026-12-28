@@ -1,5 +1,5 @@
 <view wx:if="{{item.clauses.length}}" class="publication-detail-actions">
-  <button class="secondary-btn publication-detail-toggle ui-motion-button" aria-expanded="{{expanded}}" catchtap="toggleDetails" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{expanded ? localeCopy.copy_5fd0089e2a : localeCopy.copy_0addb950ff}}</button>
+  <button class="secondary-btn publication-detail-toggle ui-motion-button ui-action-compact" aria-expanded="{{expanded}}" catchtap="toggleDetails" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{expanded ? localeCopy.copy_5fd0089e2a : localeCopy.copy_0addb950ff}}</button>
 </view>
 <view wx:if="{{expanded}}" class="publication-readonly-details">
   <view class="publication-detail-table"><view class="publication-detail-row"><view class="publication-detail-label">{{merit ? publicationNatureCopy.meritDesignatorNatures : publicationNatureCopy.resultViewerNatures}}</view><view class="publication-detail-value">{{item.natureLabel}}</view></view></view>

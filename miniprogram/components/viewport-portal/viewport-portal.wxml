@@ -1,5 +1,5 @@
 <root-portal enable="{{true}}">
-  <view class="ui-portal-surface" style="--kb-height: {{portalKeyboardHeight}}px;">
+  <view class="ui-portal-surface {{portalKeyboardHeight ? 'ui-portal-surface--typing' : ''}}" style="--kb-height: {{portalKeyboardHeight}}px;">
     <slot></slot>
   </view>
 </root-portal>

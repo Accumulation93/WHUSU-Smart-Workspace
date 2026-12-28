@@ -1,13 +1,13 @@
 <template>
   <div :role="interactive ? 'button' : undefined" :tabindex="interactive && !disabled ? 0 : undefined" :aria-disabled="interactive && disabled" class="result-rank-card" :class="`rank-${tone}`" @click="interactive && !disabled && $emit('open')" @keydown.enter.self.prevent="interactive && !disabled && $emit('open')" @keydown.space.self.prevent="interactive && !disabled && $emit('open')">
-    <span v-if="mode !== 'grade' && hasFinalScore" class="result-rank-badge">{{ medals[rank - 1] || rank }}</span>
+    <span v-if="mode !== 'grade' && hasFinalScore" class="result-rank-badge" :class="medals[rank - 1] ? 'rank-medal' : 'ui-static-badge ui-static-badge--index'">{{ medals[rank - 1] || rank }}</span>
     <div class="result-member">
       <strong><span v-if="member.targetKind === 'object'">{{ member.name }}</span><PersonLink v-else :name="member.name" :assignment-id="member.targetAssignmentId || member.assignmentId" :hr-id="member.targetHrId" /></strong>
-      <AssignmentTags v-if="member.targetKind !== 'object'" :assignment="member" />
+      <AssignmentTags v-if="member.targetKind !== 'object'" :assignment="member" :work-group-label="member.resultGroupLabel" />
       <span v-else-if="member.groupName">{{ member.groupName }}</span>
       <slot />
     </div>
-    <div class="result-score" :class="{ 'result-score-empty': mode !== 'grade' && !hasFinalScore }"><strong>{{ value }}</strong><span>{{ mode === 'grade' ? home.grade : home.earnedScore }}</span></div>
+    <div class="result-score" :class="{ 'result-score-empty': mode !== 'grade' && !hasFinalScore }"><strong>{{ value }}</strong><span v-if="hasFinalScore">{{ mode === 'grade' ? home.grade : home.earnedScore }}</span></div>
   </div>
 </template>
 <script setup>
@@ -29,13 +29,11 @@ const value = computed(() => props.mode === 'grade' ? props.member.grade || home
   : hasFinalScore.value ? Number(props.member.finalScore).toFixed(3) : extension.unknownRatio.results.noFinalScore);
 </script>
 <style scoped>
-.result-rank-card { display: flex; align-items: center; gap: var(--ui-inline-gap); padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-radius: var(--ui-list-radius); background: var(--ui-list-bg); border: var(--ui-list-border); box-shadow: var(--ui-list-shadow); backdrop-filter: blur(12px); }
-.result-rank-card[role=button] { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.result-rank-card[aria-disabled=true] { cursor: default; opacity: var(--ui-disabled-opacity); }
-.rank-gold { background: var(--ui-rank-gold-bg); border-color: var(--ui-rank-gold-border); }
-.rank-silver { background: var(--ui-rank-silver-bg); border-color: var(--ui-rank-silver-border); }
-.rank-bronze { background: var(--ui-rank-bronze-bg); border-color: var(--ui-rank-bronze-border); }
-.result-rank-badge { flex: none; width: var(--ui-rank-badge-size); height: var(--ui-rank-badge-size); border-radius: var(--ui-compact-radius); display: flex; align-items: center; justify-content: center; font-size: var(--ui-type-dialog); font-weight: 800; background: var(--ui-chip-blue-bg); color: var(--ui-chip-blue-text); }
+.result-rank-card { display: flex; align-items: center; gap: var(--ui-inline-gap); padding: var(--ui-list-padding-y) var(--ui-list-padding-x); }
+.result-rank-card[role=button] { width: 100%; text-align: left; cursor: pointer; }
+.result-rank-card[aria-disabled=true] { cursor: default; }
+.result-rank-badge { flex: none; }
+.rank-medal { width: var(--ui-rank-badge-size); height: var(--ui-rank-badge-size); border-radius: var(--ui-compact-radius); display: flex; align-items: center; justify-content: center; font-size: var(--ui-type-dialog); font-weight: 800; color: var(--ui-chip-blue-text); }
 .rank-gold .result-rank-badge { background: var(--ui-rank-gold-badge); }
 .rank-silver .result-rank-badge { background: var(--ui-rank-silver-badge); }
 .rank-bronze .result-rank-badge { background: var(--ui-rank-bronze-badge); }
@@ -46,5 +44,5 @@ const value = computed(() => props.mode === 'grade' ? props.member.grade || home
 .result-score strong { color: var(--ui-blue-700); font-size: var(--ui-type-dialog); font-variant-numeric: tabular-nums; }
 .result-score-empty { max-width: 46%; }
 .result-score-empty strong { color: var(--ui-text-muted); font-size: var(--ui-type-meta); font-weight: 600; line-height: var(--ui-leading-body); text-align: right; }
-.result-score > span { color: var(--ui-text-soft); font-size: var(--ui-type-caption); }
+.result-score > span { color: var(--ui-text-muted); font-size: var(--ui-type-caption); }
 </style>

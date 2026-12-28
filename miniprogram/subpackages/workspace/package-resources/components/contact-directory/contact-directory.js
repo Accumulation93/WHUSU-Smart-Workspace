@@ -1,9 +1,17 @@
 'use strict';
+const{pageKeyboardBehavior}=require('../../../../../utils/pageKeyboard');
 const showActionIssue=require('../../utils/actionFeedback');
 const appToast=require('../../../../../utils/appToast');
+const workGroupScope=require('../../utils/workGroupScope');
 const copy=require('../../../../../locales/zh-CN/contactDirectory');
-const{all:allFilterOptions,confirm:confirmLabel}=require('../../../../../locales/zh-CN/personnelPicker');
+const feedback=require('../../../../../locales/zh-CN/requestFeedback');
+const common=require('../../../../../locales/zh-CN/common');
+const picker=require('../../../../../locales/zh-CN/personnelPicker');
+const{all:allFilterOptions,confirm:confirmLabel}=picker;
 const relations=require('../../../../../locales/zh-CN/identityNatureRelations');
+const auth=require('../../../../../locales/zh-CN/authorization');
+const scopeLabels={copy,relations,auth,picker,groupMismatch:require('../../locales/zh-CN/scoringExtension').participantScope.groupMismatch};
+const home=require('../../../../../locales/zh-CN/home').text;
 const view=require('../../utils/contactDirectoryView');
 const{callFunction,getErrorText,showShortToast}=require('../../../../../utils/api');
 const session=require('../../../../../utils/orgSession');
@@ -15,13 +23,62 @@ const dimensions=[
 {key:'identityCategoryIds',same:'sameIdentity',label:copy.identity,options:'identities'},
 {key:'workGroupIds',same:'sameWorkGroup',label:copy.workGroup,options:'workGroups'}
 ];
+
+function directoryProjector(metadata){
+const project=workGroupScope.summaryProjector(metadata,auth.unavailableReference);
+const departments=new Set(metadata.departments.filter(row=>row.name).map(row=>row.id));
+const groups=new Map(metadata.workGroups.map(row=>[row.id,row.departmentId]));
+return(clause,editable)=>{
+const result=project(clause);
+if(clause.sameDepartment|| !(clause.departmentIds||[]).length)return result;
+for(const group of result.selectedGroups){
+const department=groups.get(group.id);
+if(!departments.has(department)||clause.departmentIds.includes(department))continue;
+group.highlightDepartment=true;
+if(editable)result.groupWarning=scopeLabels.groupMismatch;
+else{
+group.departmentName=auth.dimensionLabel(auth.fieldLabels.departmentId,group.departmentName);
+}
+}
+return result;
+};
+}
+function ruleSummary(rule,metadata,project){
+const projected={...rule};
+const groups={};
+for(const key of['audience','targets']){
+const clauses=rule[key].map(clause=>project(clause,rule.canUpdate!==false));
+projected[key]=clauses.map(item=>item.textClause);
+groups[key]=clauses;
+}
+const sections=view.ruleSections(projected,metadata,copy,relations);
+for(const section of sections){
+if(!groups[section.key])continue;
+section.groups.forEach((group,index)=>{
+const clause=groups[section.key][index];
+group.selectedGroups=clause.selectedGroups;
+group.groupWarning=clause.groupWarning||'';
+});
+}
+return sections;
+}
+
+
+function stalePicker(data,event){
+const row=event&&event.currentTarget&&event.currentTarget.dataset;
+return row&&row.pickerRevision!=null&&Number(row.pickerRevision)!==data.pickerRevision;
+}
+
 Component({
+behaviors:[pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{admin:{type:Boolean,value:false},initialKey:{type:String,value:''},copyId:{type:String,value:''}},
 data:{copy,allFilterOptions,relations,groups:[],hasContacts:false,rules:[],selected:[],selectedText:'',query:'',tagGroups:[],selectedTags:[],tagsSelected:false,loading:false,busy:false,notice:'',loadFailed:false,
 contact:null,detailKey:'',detailLoading:false,detailNotice:'',hasDetailFields:false,hasRelatedPositions:false,expandedFilters:{},fieldsExpanded:false,validationAnchor:'',
+pickerRevision:0,groupPicker:null,chooseLabel:picker.choose,groupSearch:home.search,groupNoMatch:home.noMatchingResults,
 draft:null,activeSection:'',activeClause:'',batchMode:false,canCreateRule:false,hasDeletableRules:false,
-fieldsSummary:'',sections:[],fields:[],people:[],pickerVisible:false,pickerValue:[],deleteTargets:null,deleteText:'',typeLabels:[copy.selectPeople,copy.scope,copy.self]},
+fieldsSummary:'',sections:[],fields:[],people:[],pickerVisible:false,pickerValue:[],deleteTargets:null,deleteText:'',
+deleteUnconfirmed:false,closeAction:common.actions.close,refreshAction:feedback.refreshAction,typeLabels:[copy.selectPeople,copy.scope,copy.self]},
 lifetimes:{
 attached:function(){this.activate();},
 detached:function(){this.clearPrivate();}
@@ -39,10 +96,12 @@ if(!this.data.admin&&this.properties.initialKey)this.openContact({currentTarget:
 else this.load();
 },
 clearPrivate:function(){
+this._groupTarget=null;
+if(this.data.groupPicker)this.setData({groupPicker:null});
 if(this._changed)eventBus.off('org:changed',this._changed);
 this._changed=null;
 this._active=false;session.invalidateRequests(this);this._groups=[];this._metadata=null;this._picker=null;
-this.setData({activeSection:'',activeClause:'',batchMode:false,canCreateRule:false,hasDeletableRules:false,fieldsSummary:'',groups:[],hasContacts:false,rules:[],selected:[],draft:null,sections:[],fields:[],people:[],pickerVisible:false,pickerValue:[],query:'',tagGroups:[],selectedTags:[],tagsSelected:false,busy:false,deleteTargets:null,contact:null,detailKey:'',detailLoading:false,detailNotice:'',hasDetailFields:false,hasRelatedPositions:false,expandedFilters:{},fieldsExpanded:false});
+this.setData({activeSection:'',activeClause:'',batchMode:false,canCreateRule:false,hasDeletableRules:false,fieldsSummary:'',groups:[],hasContacts:false,rules:[],selected:[],draft:null,sections:[],fields:[],people:[],pickerVisible:false,pickerValue:[],query:'',tagGroups:[],selectedTags:[],tagsSelected:false,busy:false,deleteTargets:null,deleteUnconfirmed:false,contact:null,detailKey:'',detailLoading:false,detailNotice:'',hasDetailFields:false,hasRelatedPositions:false,expandedFilters:{},fieldsExpanded:false});
 this.triggerEvent('pickerchange',{visible:false});
 this.triggerEvent('busychange',{busy:false});
 },
@@ -56,15 +115,19 @@ const result=await callFunction({name:this.data.admin?'getContactDirectoryConfig
 if(!this.current(request))return;
 if(result.status!=='success')throw result;
 if(this.data.admin){
-this._metadata=result;
+const metadata={...result,...workGroupScope.scopeDirectory(result),
+people:view.directoryPeople(result,picker.groupWithDepartment)};
+this._metadata=metadata;
+const project=directoryProjector(metadata);
 const rules=result.rules.map(rule=>Object.assign({},rule,{canUpdate:rule.canUpdate!==false,
-canDelete:rule.canDelete!==false,summary:view.ruleSections(rule,result,copy,relations)}));
+canDelete:rule.canDelete!==false,summary:ruleSummary(rule,metadata,project)}));
 const hasDeletableRules=rules.some(rule=>rule.canDelete);
 this.setData({rules,canCreateRule:result.canCreate!==false,hasDeletableRules,
-batchMode:hasDeletableRules&&this.data.batchMode,people:view.peopleOptions(result.people),
-selected:[],selectedText:copy.selectedRules.replace('{count}','0'),loadFailed:false});
+batchMode:hasDeletableRules&&this.data.batchMode,people:view.peopleOptions(metadata.people),
+selected:[],selectedText:copy.selectedRules.replace('{count}','0'),loadFailed:false,
+deleteTargets:null,deleteUnconfirmed:false});
 }else{
-this._groups=view.decorateGroups(result.groups,dateFormatter,copy);
+this._groups=view.decorateGroups(result.groups,dateFormatter,copy,picker.groupWithDepartment);
 const filterState=this.directoryFilterState(this.data.query,this.data.selectedTags);
 this.setData(Object.assign({loadFailed:false},filterState));
 }
@@ -80,8 +143,26 @@ if(this.data.rules.some(rule=>rule.id===id))this.edit({currentTarget:{dataset:{i
 },
 directoryFilterState:function(query,selectedTags){
 const available=view.availableTagKeys(this._groups||[]);
-const selected=(Array.isArray(selectedTags)?selectedTags:[]).filter(key=>available.has(key));
-const tagGroups=view.tagGroups(this._groups||[],copy,selected);
+let selected=(Array.isArray(selectedTags)?selectedTags:[]).filter(key=>available.has(key));
+const departments=new Set(selected.filter(key=>key.startsWith('department:')));
+let tagGroups=view.tagGroups(this._groups||[],copy,selected);
+if(departments.size){
+const allowed=new Set();
+for(const group of this._groups||[]){
+for(const item of group.items||[]){
+const tags=item.tags||[];
+if(!tags.some(tag=>departments.has(tag.key)))continue;
+for(const tag of tags)if(tag.category==='workGroup')allowed.add(tag.key);
+}
+}
+selected=selected.filter(key=> !key.startsWith('workGroup:')||allowed.has(key));
+for(const field of tagGroups){
+if(field.key!=='workGroup')continue;
+field.options=field.options.filter(option=>allowed.has(option.key));
+field.selectedCount=field.options.filter(option=>option.selected).length;
+}
+tagGroups=tagGroups.filter(field=>field.options.length);
+}
 const groups=view.filterGroups(this._groups||[],query,selected);
 return{
 query,
@@ -93,13 +174,35 @@ hasContacts:groups.length>0
 };
 },
 search:function(event){this.setData(this.directoryFilterState(event.detail.value,this.data.selectedTags));},
+setDirectoryTags:function(selected){
+const previous=this.data.tagGroups.find(row=>row.key==='workGroup');
+const next=this.directoryFilterState(this.data.query,selected);
+const current=next.tagGroups.find(row=>row.key==='workGroup');
+const changed=current&&current.selectedCount&&previous&&(current.options.length!==previous.options.length
+||current.options.some((option,index)=>option.key!==previous.options[index].key));
+this.setData(next,()=>{if(changed)this.revealSelectedWorkGroup();});
+},
+revealSelectedWorkGroup:function(){
+const index=this.data.tagGroups.findIndex(row=>row.key==='workGroup');
+if(!this._active||this.data.detailKey||index<0|| !this.data.tagGroups[index].selectedCount)return;
+const row=this.data.tagGroups[index];
+const query=this.createSelectorQuery();
+query.select('#directory-tags-workGroup').boundingClientRect();
+query.selectAll('#directory-tags-workGroup .is-active').boundingClientRect();
+query.exec(result=>{
+if(!this._active||this.data.detailKey||row!==this.data.tagGroups[index])return;
+const strip=result[0],options=result[1];
+if(!strip|| !options|| !options.length||options.some(box=>box.left>=strip.left-1&&box.right<=strip.right+1))return;
+this.setData({['tagGroups['+index+'].scrollTarget']:options[0].id});
+});
+},
 toggleTag:function(event){
 const key=String(event.currentTarget.dataset.key||'');
 if(!key)return;
 const selected=this.data.selectedTags.includes(key)
 ?this.data.selectedTags.filter(item=>item!==key)
 :this.data.selectedTags.concat([key]);
-this.setData(this.directoryFilterState(this.data.query,selected));
+this.setDirectoryTags(selected);
 },
 clearTagGroup:function(event){
 const key=event.currentTarget.dataset.key;
@@ -107,12 +210,13 @@ const group=this.data.tagGroups.find(item=>item.key===key);
 if(!group|| !group.selectedCount)return;
 const groupKeys=new Set(group.options.map(option=>option.key));
 const selected=this.data.selectedTags.filter(tag=> !groupKeys.has(tag));
-this.setData(this.directoryFilterState(this.data.query,selected));
+this.setDirectoryTags(selected);
 },
 clearTags:function(){this.setData(this.directoryFilterState(this.data.query,[]));},
 openContact:async function(event){
 const key=event.currentTarget.dataset.key||this.data.detailKey;
-const basic=(this._groups||[]).flatMap(group=>group.items).find(item=>item.key===key)||(key===this.properties.initialKey||(this.data.contact&&(this.data.contact.related||[]).some(item=>item.key===key))?{key,name:'',related:[]}:null);
+const retry=this.data.detailNotice&&key===this.data.detailKey;
+const basic=(this._groups||[]).flatMap(group=>group.items).find(item=>item.key===key)||(retry||key===this.properties.initialKey||(this.data.contact&&(this.data.contact.related||[]).some(item=>item.key===key))?{key,name:'',related:[]}:null);
 if(!basic)return;
 const request=session.beginRequest(this,'contactDetail');
 this.setData({detailKey:key,contact:basic,detailLoading:true,detailNotice:'',hasDetailFields:false,hasRelatedPositions:false},()=>this.scrollTo('#directory-detail'));
@@ -120,7 +224,7 @@ try{
 const result=await callFunction({name:'getContactDirectory',data:{key}});
 if(!this.current(request)||this.data.detailKey!==key)return;
 if(result.status!=='success'|| !result.contact)throw result;
-const contact=view.decorateContact(result.contact,dateFormatter,copy);
+const contact=view.decorateContact(result.contact,dateFormatter,copy,picker.groupWithDepartment,this._groups||[]);
 this.setData({contact,detailLoading:false,hasDetailFields:contact.fields.length>0,hasRelatedPositions:contact.related.length>0});
 }catch(error){
 if(this.current(request)&&this.data.detailKey===key)this.setData({detailLoading:false,detailNotice:getErrorText(error,copy.loadFailed)});
@@ -131,7 +235,10 @@ const key=event.currentTarget.dataset.filter;
 this.setData({['expandedFilters.'+key]:!this.data.expandedFilters[key]},()=>this.refreshEditor());
 },
 toggleFields:function(){this.setData({activeSection:this.data.activeSection==='fields'?'':'fields',fieldsExpanded:this.data.activeSection!=='fields'});},
-toggleBatch:function(){if(!this.blocked()&&this.data.hasDeletableRules)this.setData({batchMode:!this.data.batchMode});},
+toggleBatch:function(){
+if(this.blocked()|| !this.data.hasDeletableRules)return;
+this.setSelection([],!this.data.batchMode);
+},
 toggleRuleDetails:function(event){
 const index=this.data.rules.findIndex(rule=>rule.id===event.currentTarget.dataset.id);
 if(index>=0)this.setData({['rules['+index+'].expanded']:!this.data.rules[index].expanded});
@@ -140,14 +247,18 @@ editSection:function(event){if(!this.blocked())this.setData({activeSection:event
 finishSection:function(){this.setData({activeSection:'',activeClause:''},()=>this.refreshEditor());},
 editClause:function(event){if(!this.blocked())this.setData({activeClause:event.currentTarget.dataset.section+'-'+event.currentTarget.dataset.index},()=>this.refreshEditor());},
 finishClause:function(){this.setData({activeClause:''},()=>this.refreshEditor());},
-copyValue:function(event){wx.setClipboardData({data:event.currentTarget.dataset.value,success:()=>showShortToast(copy.copied),fail:()=>showShortToast(copy.copyFailed)});},
+copyValue:function(event){wx.setClipboardData({data:event.currentTarget.dataset.value,success:()=>showShortToast(copy.copied,'success'),fail:()=>showShortToast(copy.copyFailed)});},
 callPhone:function(event){wx.makePhoneCall({phoneNumber:event.currentTarget.dataset.phone});},
 locate:function(event){
 const key=event.currentTarget.dataset.key;
-if(!(this._groups||[]).some(group=>group.items.some(item=>item.key===key)))return this.openContact(event);
+const target=(this._groups||[]).flatMap(group=>group.items).find(item=>item.key===key);
+if(!target)return this.openContact(event);
 session.beginRequest(this,'contactDetail');
 this.setData(Object.assign({contact:null,detailKey:'',detailLoading:false,detailNotice:'',hasDetailFields:false,hasRelatedPositions:false},
-this.directoryFilterState('',this.data.selectedTags)),()=>this.scrollTo('#contact-'+key));
+this.directoryFilterState('',view.tagsForPosition(target,this.data.selectedTags))),()=>{
+this.revealSelectedWorkGroup();
+this.scrollTo('#contact-'+key);
+});
 },
 toggleRelated:function(event){
 const group=Number(event.currentTarget.dataset.group),index=Number(event.currentTarget.dataset.index);
@@ -180,9 +291,12 @@ const draft=this.data.draft,metadata=this._metadata;
 if(!draft|| !metadata)return;
 const peopleIds=new Set((metadata.people||[]).map(person=>person.personId));
 const departments=new Map(metadata.departments.map(item=>[item.id,item.name]));
-const summaries=view.ruleSections(draft,metadata,copy,relations);
+const summaries=ruleSummary(draft,metadata,directoryProjector(metadata));
+const bySection=new Map(summaries.map(section=>[section.key,section.groups]));
 const sections=['audience','targets'].map(key=>({key,title:copy[key],help:copy[key+'Help'],typeLabel:copy[key+'Type'],addLabel:key==='audience'?copy.addAudience:copy.addTargets,removeLabel:key==='audience'?copy.removeAudience:copy.removeTargets,chooseLabel:key==='audience'?copy.chooseAudience:copy.chooseTargets,clauses:draft[key].map((clause,index)=>({
-expanded:this.data.activeClause===key+'-'+index,lines:summaries.find(section=>section.key===key).groups[index].lines,
+expanded:this.data.activeClause===key+'-'+index,lines:bySection.get(key)[index].lines,
+selectedGroups:bySection.get(key)[index].selectedGroups,
+groupWarning:bySection.get(key)[index].groupWarning,
 title:copy[key+'GroupTitle'](index+1),help:clause.type==='self'?copy.selfHelp:copy[key+(clause.type==='scope'?'ScopeHelp':'PeopleHelp')],
 sameNature:Boolean(clause.sameNature),
 unrestrictedNature:!(clause.natureIds||[]).length&& !clause.sameNature,
@@ -197,8 +311,10 @@ filterKey:key+'-'+index+'-'+dimension.key,
 expanded:Boolean(this.data.expandedFilters[key+'-'+index+'-'+dimension.key]),
 summary:clause[dimension.same]?copy[dimension.same]:((clause[dimension.key]||[]).length?copy.selectedOptions.replace('{count}',String(clause[dimension.key].length)):copy.any),
 sameLabel:copy[dimension.same],isSame:Boolean(clause[dimension.same]),
-choices:(metadata[dimension.options]||[]).filter(option=>dimension.key!=='identityCategoryIds'|| !(clause.natureIds||[]).length||(option.natureIds||[]).some(id=>clause.natureIds.includes(id))).map(option=>({id:option.id,
-name:option.name,departmentName:departments.get(option.departmentId)||'',
+choices:view.scopeOptions(metadata,clause,dimension,auth.unavailableReference).filter(option=>{
+return dimension.key!=='identityCategoryIds'|| !(clause.natureIds||[]).length||(option.natureIds||[]).some(id=>clause.natureIds.includes(id));
+}).map(option=>({id:option.id,
+name:option.name,departmentName:departments.get(option.departmentId)||option.departmentName||'',
 selected:(clause[dimension.key]||[]).includes(option.id)}))
 }))
 }))}));
@@ -210,7 +326,10 @@ cancel:function(){if(!this.data.busy)this.setData({draft:null,sections:[],fields
 typeChange:function(event){
 if(this.blocked())return;
 const{section,index}=event.currentTarget.dataset;
-this.setData({['draft.'+section+'['+index+']']:view.blankClause(['people','scope','self'][Number(event.detail.value)])},()=>this.refreshEditor());
+const type=['people','scope','self'][Number(event.detail.value)];
+const clause=this.data.draft&&this.data.draft[section][Number(index)];
+if(!clause|| !type||type===clause.type)return;
+this.setData({['draft.'+section+'['+index+']']:view.blankClause(type)},()=>this.refreshEditor());
 },
 addClause:function(event){
 if(this.blocked())return;
@@ -228,7 +347,21 @@ toggleChoice:async function(event){
 if(this.blocked())return;
 const{section,index,key,id}=event.currentTarget.dataset;
 const path=section?'draft.'+section+'['+index+'].'+key:'draft.fieldIds';
-const old=(section?this.data.draft[section][Number(index)][key]:this.data.draft.fieldIds)||[];
+const draft=this.data.draft,source=draft&&section&&draft[section][Number(index)];
+if(!draft||(section&& !source))return;
+if(key==='departmentIds'||key==='workGroupIds'){
+const metadata=this._metadata;
+const change=view.scopeChange(metadata,source,key,id,scopeLabels);
+if(!change)return showActionIssue('changed');
+const{departmentIds,workGroupIds}=source;
+if(change.dialog&& !(await appToast.showModal({...change.dialog,content:change.dialog.body})).confirm)return;
+if(this._metadata!==metadata||this.data.draft!==draft||draft[section][Number(index)]!==source||
+source.departmentIds!==departmentIds||source.workGroupIds!==workGroupIds||this.blocked())return;
+const updates={};
+for(const field of Object.keys(change.patch))updates['draft.'+section+'['+index+'].'+field]=change.patch[field];
+return this.setData(updates,()=>this.refreshEditor());
+}
+const old=(section?source[key]:draft.fieldIds)||[];
 const next=old.includes(id)?old.filter(value=>value!==id):old.concat([id]);
 const patch={[path]:next};
 if(key==='natureIds'){
@@ -256,22 +389,96 @@ const patch={[prefix+'natureIds']:[]};
 if(section==='targets')patch[prefix+'sameNature']=false;
 this.setData(patch,()=>this.refreshEditor());
 },
-sameChange:function(event){
+sameChange:async function(event){
 if(this.blocked())return;
 const{section,index,same,key}=event.currentTarget.dataset;
-this.setData({['draft.'+section+'['+index+'].'+same]:event.detail.value,
-['draft.'+section+'['+index+'].'+key]:[]},()=>this.refreshEditor());
+const draft=this.data.draft,metadata=this._metadata;
+if(section!=='targets'|| !draft)return;
+const clause=draft.targets[Number(index)];
+const enabled=Boolean(event.detail.value);
+const prefix='draft.targets['+index+'].';
+if(key==='departmentIds'||key==='workGroupIds'){
+const change=view.relativeScopeChange(metadata,clause,key,enabled,scopeLabels);
+if(!change)return;
+if(change.dialog){
+const target=this.data.sections.findIndex(item=>item.key===section);
+const dimension=dimensions.findIndex(item=>item.key===key);
+if(target>=0&&this.data.sections[target].clauses[index]){
+this.setData({['sections['+target+'].clauses['+index+'].dimensions['+dimension+'].isSame']:Boolean(clause[same])});
+}
+const result=await appToast.showModal({...change.dialog,content:change.dialog.body});
+if(!result.confirm||this.blocked()||this._active===false||this._metadata!==metadata||
+this.data.draft!==draft||draft.targets[Number(index)]!==clause|| !change.current(clause))return;
+}
+const updates={};
+for(const field of Object.keys(change.patch))updates[prefix+field]=change.patch[field];
+return this.setData(updates,()=>this.refreshEditor());
+}
+this.setData({[prefix+same]:enabled,[prefix+key]:[]},()=>this.refreshEditor());
+},
+openGroups(event){
+if(this.blocked()||this.data.pickerVisible||this.data.groupPicker||this._active===false)return;
+const{section,index}=event.currentTarget.dataset;
+const draft=this.data.draft,metadata=this._metadata;
+const source=draft&&draft[section]&&draft[section][index];
+const dialog=metadata&&view.groupPicker(metadata,source,scopeLabels);
+if(!dialog)return showActionIssue('changed');
+this._groupTarget={section,index,draft,source,metadata,snapshot:JSON.stringify(source)};
+this.setData({groupPicker:dialog,pickerRevision:this.data.pickerRevision+1});
+this.triggerEvent('pickerchange',{visible:true});
+},
+closeGroups(event){
+if(stalePicker(this.data,event))return;
+this._groupTarget=null;
+this.setData({groupPicker:null});
+this.triggerEvent('pickerchange',{visible:false});
+},
+async confirmGroups(event){
+if(stalePicker(this.data,event))return;
+const target=this._groupTarget;
+if(!target|| !this.data.groupPicker)return;
+const{section,index,draft,source,metadata,snapshot}=target;
+this.closeGroups();
+const current=()=> !this.blocked()&&this._active!==false&&this.data.draft===draft&&
+this._metadata===metadata&&draft[section][index]===source&&JSON.stringify(source)===snapshot;
+if(!current())return showActionIssue('changed');
+const change=view.groupPickerChange(metadata,source,event.detail.ids,scopeLabels);
+if(!change)return showActionIssue('changed');
+if(!change.patch)return;
+if(change.dialog){
+this._groupTarget=target;
+const result=await appToast.showModal({...change.dialog,content:change.dialog.body});
+if(this._groupTarget!==target)return;
+this._groupTarget=null;
+if(!result.confirm|| !current())return;
+}
+this.setData({['draft.'+section+'['+index+'].workGroupIds']:change.patch.workGroupIds},()=>this.refreshEditor());
 },
 openPeople:function(event){
-if(this.blocked())return;
-this._picker=event.currentTarget.dataset;
-const ids=this.data.draft[this._picker.section][Number(this._picker.index)].personIds;
-this.setData({pickerVisible:true,pickerValue:ids,pickerTitle:this._picker.section==='audience'?copy.chooseAudience:copy.chooseTargets});this.triggerEvent('pickerchange',{visible:true});
+if(this.blocked()||this.data.groupPicker||this.data.pickerVisible||this._active===false)return;
+const{section,index}=event.currentTarget.dataset;
+const draft=this.data.draft,source=draft&&draft[section]&&draft[section][index];
+if(!source||source.type!=='people')return showActionIssue('changed');
+this._groupTarget=null;
+this._picker={section,index,draft,source,metadata:this._metadata,ids:source.personIds};
+const ids=source.personIds;
+this.setData({pickerVisible:true,pickerRevision:this.data.pickerRevision+1,pickerValue:ids,pickerTitle:this._picker.section==='audience'?copy.chooseAudience:copy.chooseTargets});this.triggerEvent('pickerchange',{visible:true});
 },
-closePeople:function(){this._picker=null;this.setData({pickerVisible:false,pickerValue:[]});this.triggerEvent('pickerchange',{visible:false});},
+closePeople:function(event){
+if(stalePicker(this.data,event))return;
+this._picker=null;
+this.setData({pickerVisible:false,pickerValue:[]});
+this.triggerEvent('pickerchange',{visible:false});
+},
 confirmPeople:function(event){
-if(!this._picker)return;
-this.setData({['draft.'+this._picker.section+'['+this._picker.index+'].personIds']:event.detail.keys,activeClause:''},()=>this.refreshEditor());
+if(stalePicker(this.data,event)|| !this._picker|| !this.data.pickerVisible)return;
+const{section,index,draft,source,metadata,ids}=this._picker;
+if(this.blocked()||this._active===false||this.data.draft!==draft||metadata!==this._metadata||
+draft[section][index]!==source||source.personIds!==ids||source.type!=='people'){
+this.closePeople();
+return showActionIssue('changed');
+}
+this.setData({['draft.'+section+'['+index+'].personIds']:event.detail.keys,activeClause:''},()=>this.refreshEditor());
 this.closePeople();
 },
 toggleRule:function(event){
@@ -281,10 +488,16 @@ const id=event.currentTarget.dataset.id;
 const selected=this.data.selected.includes(id)?this.data.selected.filter(value=>value!==id):this.data.selected.concat([id]);
 this.setSelection(selected);
 },
-setSelection:function(selected){
-const allowed=this.data.rules.filter(rule=>rule.canDelete!==false&&selected.includes(rule.id)).map(rule=>rule.id);
-this.setData({selected:allowed,selectedText:copy.selectedRules.replace('{count}',String(allowed.length)),
-rules:this.data.rules.map(rule=>Object.assign({},rule,{selected:allowed.includes(rule.id)}))});
+setSelection:function(selected,batchMode=this.data.batchMode){
+const requested=new Set(selected);
+const allowed=[];
+const patch={batchMode};
+this.data.rules.forEach((rule,index)=>{
+const checked=batchMode&&rule.canDelete!==false&&requested.has(rule.id);
+if(checked)allowed.push(rule.id);
+if(!!rule.selected!==checked)patch['rules['+index+'].selected']=checked;
+});
+this.setData({...patch,selected:allowed,selectedText:copy.selectedRules.replace('{count}',String(allowed.length))});
 },
 selectAll:function(){if(!this.blocked())this.setSelection(this.data.rules.map(rule=>rule.id));},
 clearSelection:function(){if(!this.blocked())this.setSelection([]);},
@@ -329,11 +542,17 @@ deleteSelected:function(){
 if(this.blocked()|| !this.data.selected.length)return;
 const targets=this.data.rules.filter(rule=>rule.canDelete!==false&&this.data.selected.includes(rule.id));
 if(!targets.length)return;
-this.setData({deleteTargets:targets,deleteText:copy.confirmDelete.replace('{count}',String(targets.length))},()=>this.scrollTo('#directory-delete'));
+this.setData({deleteTargets:targets,deleteText:copy.confirmDelete.replace('{count}',String(targets.length)),notice:''},()=>this.scrollTo('#directory-delete'));
 },
-cancelDelete:function(){if(!this.data.busy)this.setData({deleteTargets:null});},
+cancelDelete:function(){
+if(this.data.busy|| !this.data.deleteTargets)return;
+const pending=this.data.deleteUnconfirmed;
+this.setData({deleteTargets:null,notice:pending?feedback.writeResultUnknown:''},()=>{
+if(pending)this.scrollTo('#directory-refresh');
+});
+},
 confirmDelete:function(){
-if(this._active===false||this.data.loading||this.data.busy||this.data.loadFailed|| !this.data.deleteTargets)return;
+if(this._active===false||this.data.loading||this.data.busy||this.data.loadFailed||this.data.deleteUnconfirmed|| !this.data.deleteTargets)return;
 if(!this.data.deleteTargets.every(target=>this.data.rules.some(rule=>rule.id===target.id&&rule.canDelete!==false)))return showActionIssue('changed');
 this.write('batchContactDirectoryRules',{action:'delete',rules:this.data.deleteTargets.map(rule=>({id:rule.id,version:rule.version}))});
 },
@@ -344,11 +563,24 @@ this.triggerEvent('busychange',{busy:true});
 try{
 const result=await callFunction({name,data});
 if(!this.current(request))return;
-if(result.status!=='success')throw result;
-if(name==='saveContactDirectoryRule')showShortToast(copy.saved);
+if(!result||result.status!=='success')throw result;
 this.setData({draft:null,sections:[],fields:[],deleteTargets:null});
 await this.load();
-}catch(error){if(this.current(request))this.setData({notice:getErrorText(error,copy.operationFailed)||copy.operationFailed});}
+}catch(error){
+if(!this.current(request))return;
+if(name==='batchContactDirectoryRules'&&data.action==='delete'){
+const reason=error&&getErrorText(error);
+
+if(!reason||error.timedOut||error.statusCode>=500||error.statusCode===408||
+(!error.status&& !error.code&& !error.statusCode)||
+['error','network_failed','unrecognized_response','request_in_progress'].includes(error.status)||
+[feedback.writeResultUnknown,feedback.unsupportedResult,feedback.writeStillPending].includes(reason)){
+this.setData({deleteUnconfirmed:true,loadFailed:true,deleteText:feedback.unknownTitle,notice:copy.verifyRuleDeletion});
+return;
+}
+}
+this.setData({notice:getErrorText(error,copy.operationFailed)||copy.operationFailed});
+}
 finally{if(this.current(request)){this.setData({busy:false});this.triggerEvent('busychange',{busy:false});}}
 }
 }

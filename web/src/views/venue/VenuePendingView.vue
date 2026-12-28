@@ -8,14 +8,14 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <VenueNav v-if="!embedded" active="pending" />
+    <VenueNav v-slot="{ canViewHistory }" active="pending" :pending-count="loaded && !loadNotice ? items.length : undefined" :embedded="embedded" :embedded-access="embeddedAccess" :blocked="submitting || !!target" @enter="load">
 
     <section class="card stack">
       <div class="panel-head">
         <div class="stack-tight">
           <span class="section-title">{{ copy.venue.pendingTitle }}</span>
         </div>
-        <button type="button" class="btn-quiet" @click="router.push({ name: 'venueHistory' })">{{ copy.venue.historyTitle }}</button>
+        <button v-if="canViewHistory" type="button" class="btn-quiet" @click="router.push({ name: 'venueHistory' })">{{ copy.venue.historyTitle }}</button>
       </div>
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
       <button v-if="loadNotice" type="button" class="btn btn-secondary" :disabled="loading" @click="load">{{ native.retryPending }}</button>
@@ -48,6 +48,7 @@
         </div>
       </div>
     </section>
+    </VenueNav>
     <footer v-if="!embedded" class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
     <GlassDialog v-if="target" :title="target.title || native.copy_48283f4043" :busy="submitting" @close="closeDetail">
       <VenueFlowTimeline :progress="progress" />
@@ -61,16 +62,16 @@
         <div v-if="canDesignate" class="field">
           <span class="field-label">{{ native.copy_3fc6899daa }}</span>
           <ReadonlyPersonTable v-if="selected.length" :people="selectedRows" />
-          <button type="button" class="btn btn-secondary" :disabled="submitting || candidatesLoading" @click="openPicker">{{ native.copy_6986f4a5fd }}</button>
+          <button type="button" class="btn btn-secondary" :disabled="submitting || candidatesLoading || needsReview" @click="openPicker">{{ native.copy_6986f4a5fd }}</button>
         </div>
         <label class="field"><span class="field-label">{{ native.copy_bddb855314 }}</span>
           <textarea v-model="comment" class="field-input" rows="3" :disabled="submitting" :placeholder="action === 'approve' ? native.copy_bef4bbef62 : native.copy_a93266a8d4" />
         </label>
       </template>
-      <p v-if="actionError" role="alert" class="notice-line">{{ actionError }}</p>
+      <p v-if="actionError" ref="actionFeedback" role="alert" class="notice-line">{{ actionError }}</p>
       <template v-if="action" #footer>
         <button type="button" class="btn btn-secondary" :disabled="submitting" @click="closeDetail">{{ native.copy_06dbb49961 }}</button>
-        <button type="button" class="btn" :class="action === 'approve' ? 'btn-primary' : 'btn-danger'" :disabled="submitting || candidatesLoading" @click="submitApproval">{{ action === 'approve' ? native.copy_49ef170f0b : native.copy_cd42af3f87 }}</button>
+        <button type="button" class="btn" :class="action === 'approve' ? 'btn-primary' : 'btn-danger'" :disabled="submitting || candidatesLoading || needsReview" @click="submitApproval">{{ action === 'approve' ? native.copy_49ef170f0b : native.copy_cd42af3f87 }}</button>
       </template>
     </GlassDialog>
     <PersonnelPicker v-if="pickerVisible" :title="native.copy_1f13a570b9" :options="candidates" :value="selected" @cancel="pickerVisible = false" @confirm="confirmSelection" />
@@ -90,12 +91,13 @@ import copy from '@/locales/zh-CN/index.js';
 import venueCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import native from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
+import { venueWriteNeedsReview } from '@/runtime/venueBookingAccess.js';
 import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
 import { showToast } from '@/runtime/notify.js';
 import { formatListTime, formatTimeRange } from '@/runtime/dateTime.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
-defineProps({ embedded: Boolean });
+const props = defineProps({ embedded: Boolean, embeddedAccess: Object });
 const emit = defineEmits(['busy', 'editing']);
 const router = useRouter();
 const route = useRoute();
@@ -107,6 +109,8 @@ const target = ref(null);
 const action = ref('');
 const comment = ref('');
 const actionError = ref('');
+const actionFeedback = ref(null);
+const needsReview = ref(false);
 const submitting = ref(false);
 const candidatesLoading = ref(false);
 const pickerVisible = ref(false);
@@ -120,6 +124,7 @@ let polling;
 let disposed = false;
 watch(submitting, value => emit('busy', value), { flush: 'sync' });
 watch(target, value => emit('editing', Boolean(value)), { flush: 'sync' });
+watch(actionError, () => actionFeedback.value?.scrollIntoView({ block: 'nearest' }), { flush: 'post' });
 const progress = computed(() => target.value ? {
   totalSteps: target.value.approvalTotalSteps, currentStep: target.value.approvalCurrentStep,
   flowId: target.value.currentFlowId, flowSteps: target.value.flowSteps, snapshots: target.value.snapshots
@@ -155,16 +160,18 @@ function openDetail(item, requestedAction = '') {
   action.value = requestedAction;
   comment.value = '';
   actionError.value = '';
+  needsReview.value = false;
   selected.value = [];
 }
 function closeDetail() {
   if (submitting.value) return;
   target.value = null;
   pickerVisible.value = false;
+  if (needsReview.value) load();
 }
 function confirmSelection(items) { selected.value = items; pickerVisible.value = false; }
 async function openPicker() {
-  if (!canDesignate.value || candidatesLoading.value) return;
+  if (!canDesignate.value || submitting.value || candidatesLoading.value || needsReview.value) return;
   const current = target.value;
   const context = session.context?.contextId;
   candidatesLoading.value = true;
@@ -175,17 +182,18 @@ async function openPicker() {
     candidates.value = (result.candidates || []).flatMap(person => (person.assignments?.length ? person.assignments : [person.assignment || person]).map(assignment => ({
       assignmentId: assignment.assignmentId || person.assignmentId,
       name: person.name, assignmentLabel: assignment.assignmentLabel || person.assignmentLabel,
+      departmentId: assignment.departmentId, workGroupId: assignment.workGroupId,
       department: assignment.departmentName || assignment.department,
       identity: assignment.identityCategoryName || assignment.identityName,
       workGroup: assignment.workGroupName || assignment.workGroup
     }))).filter(item => item.assignmentId);
     pickerVisible.value = true;
-  } catch (error) { if (target.value === current) actionError.value = errorText(error); }
+  } catch (error) { if (!disposed && target.value === current && context === session.context?.contextId) actionError.value = errorText(error); }
   finally { candidatesLoading.value = false; }
 }
 async function submitApproval() {
   const current = target.value;
-  if (submitting.value || loading.value || loadNotice.value || !loaded.value || !action.value || current?.canProcessInCurrentContext !== true) return;
+  if (submitting.value || candidatesLoading.value || needsReview.value || loading.value || loadNotice.value || !loaded.value || !action.value || current?.canProcessInCurrentContext !== true) return;
   const request = generation;
   const context = session.context?.contextId;
   const flow = Boolean(current.approvalFlowId) && current.approvalCurrentStep !== null
@@ -194,13 +202,20 @@ async function submitApproval() {
   submitting.value = true;
   actionError.value = '';
   try {
-    const result = requireSuccess(await callApi(endpoint, { id: current.id, comment: comment.value,
+    requireSuccess(await callApi(endpoint, { id: current.id, comment: comment.value,
       flowId: current.currentFlowId, nextApproverAssignmentIds: canDesignate.value ? selected.value.map(item => item.assignmentId) : [] }));
     if (request !== generation || context !== session.context?.contextId) return;
-    showToast(action.value === 'approve' ? (flow ? native.stepApproved : native.approvalPassed) : native.approvalRejected);
+    const approved = action.value === 'approve';
     target.value = null;
     await load();
-  } catch (error) { if (request === generation && context === session.context?.contextId) actionError.value = errorText(error); }
+    if (disposed || context !== session.context?.contextId) return;
+    if (approved && flow) showToast(native.stepApproved);
+    else if (loadNotice.value) showToast(approved ? native.approvalPassed : native.approvalRejected);
+  } catch (error) {
+    if (request !== generation || context !== session.context?.contextId) return;
+    needsReview.value = venueWriteNeedsReview(error);
+    actionError.value = errorText(error);
+  }
   finally { submitting.value = false; }
 }
 
@@ -210,24 +225,28 @@ async function load() {
   loading.value = true;
   loadNotice.value = '';
   try {
-    const result = requireSuccess(await callApi('listPendingVenueApprovals', {}));
+    const result = requireSuccess(await callApi('listPendingVenueApprovals', {}), native.copy_e52119b17e);
     if (request !== generation || context !== session.context?.contextId) return;
     items.value = Array.isArray(result.pending) ? result.pending : [];
     loaded.value = true;
     await completeMessageReceipt(route);
   } catch (error) {
     if (request !== generation || context !== session.context?.contextId) return;
-    loadNotice.value = errorText(error, copy.venue.loadFailed);
+    loadNotice.value = errorText(error, native.copy_e52119b17e);
   } finally {
     if (request === generation) loading.value = false;
   }
 }
 
-watch(() => session.context?.contextId, () => { generation++; loaded.value = false; target.value = null; pickerVisible.value = false; items.value = []; load(); });
+watch(() => session.context?.contextId, () => { generation++; loaded.value = false; target.value = null; pickerVisible.value = false; items.value = []; if (props.embedded) load(); });
 function updatePolling() {
   window.clearInterval(polling);
   if (!document.hidden) polling = window.setInterval(() => { if (!target.value && !loading.value) load(); }, 30000);
 }
-onMounted(() => { load(); updatePolling(); document.addEventListener('visibilitychange', updatePolling); });
+onMounted(() => { if (props.embedded) load(); updatePolling(); document.addEventListener('visibilitychange', updatePolling); });
 onBeforeUnmount(() => { disposed = true; generation++; target.value = null; pickerVisible.value = false; candidates.value = []; selected.value = []; items.value = []; window.clearInterval(polling); document.removeEventListener('visibilitychange', updatePolling); emit('busy', false); emit('editing', false); });
 </script>
+
+<style scoped>
+.notice-line[role="alert"] { overflow-wrap: anywhere; text-wrap: balance; }
+</style>

@@ -11,11 +11,8 @@
             <div v-if="person.positionNotice" class="readonly-person-empty">{{ person.positionNotice }}</div>
             <div v-else-if="!person.positions?.length" class="readonly-person-empty">{{ positionEmptyText }}</div>
             <template v-else><div v-for="(position,positionIndex) in person.positions" :key="positionIndex" class="readonly-person-position">
-              <span v-if="position.label" class="readonly-person-role">{{ position.label }}</span>
-              <template v-else><span v-if="position.identityCategory" class="readonly-person-role">{{ position.identityCategory }}</span>
-              <span v-if="position.department">{{ position.department }}</span>
-              <span v-if="position.workGroup">{{ position.workGroup }}</span>
-              <span v-if="!position.identityCategory && !position.department && !position.workGroup">{{ positionEmptyText }}</span></template>
+              <span v-if="position.label && !hasRole(position)" class="readonly-person-role">{{ position.label }}</span>
+              <AssignmentTags v-else :assignment="position" :person-name="person.name" :work-group-label="groupNames.get(position)">{{ positionEmptyText }}</AssignmentTags>
             </div></template>
           </td>
         </tr>
@@ -25,8 +22,25 @@
 </template>
 <script setup>
 import PersonLink from './PersonLink.vue';
+import { computed } from 'vue';
+import { groupLabels } from '@/shared/workGroupLabels.js';
+import picker from '@/locales/zh-CN/shared/personnelPicker.js';
+import AssignmentTags from './AssignmentTags.vue';
 import home from '@/locales/zh-CN/shared/home.js';
-defineProps({people:{type:Array,default:()=>[]},emptyText:{type:String,default:''},positionEmptyText:{type:String,default:''}});
+function hasRole(position) {
+  return position.assignmentNatureLabel || position.assignmentNatureName || position.natureName ||
+    position.departmentName || position.department || position.workGroupName || position.workGroup ||
+    position.identityCategoryName || position.identityCategory || position.identity ||
+    position.positionName || position.roleName || position.assignmentName;
+}
+const props = defineProps({people:{type:Array,default:()=>[]},emptyText:{type:String,default:''},positionEmptyText:{type:String,default:''}});
+const groupNames = computed(() => {
+  const rows = props.people.flatMap(person => person.positionNotice ? [] : person.positions || []);
+  const labels = groupLabels(rows.map(row => ({
+    name: row.workGroupName || row.workGroup, departmentName: row.departmentName || row.department, departmentId: row.departmentId
+  })), picker.groupWithDepartment);
+  return new Map(rows.map((row, index) => [row, row.workGroupLabel || labels[index]]));
+});
 </script>
 <style scoped>
 .readonly-person-table { min-width:0;border:var(--ui-result-label-border);border-radius:var(--ui-field-radius);background:var(--ui-result-label-bg);overflow:hidden; }
@@ -38,6 +52,6 @@ td { border-top:1px solid var(--ui-line-blue);color:var(--ui-text-muted); }
 .readonly-person-name { font-weight:700;color:var(--ui-text); }
 .readonly-person-position { display:flex;flex-direction:column;gap:var(--ui-label-gap); }
 .readonly-person-position + .readonly-person-position { margin-top:var(--ui-field-gap);padding-top:var(--ui-field-gap);border-top:1px solid var(--ui-line); }
-.readonly-person-role { color:var(--ui-text); }
+.readonly-person-role { color:var(--ui-text);white-space:pre-wrap;overflow-wrap:anywhere; }
 @media(min-width:520px){.readonly-person-name-column { width:calc(var(--ui-type-body) * 7.5); }}
 </style>

@@ -43,7 +43,7 @@ async function getAll(filters = {}, connection = pool, activeSession, options = 
     ) = ?`;
     params.push(filters.submittedAssignmentId);
   }
-  sql += ' ORDER BY created_at DESC';
+  sql += ' ORDER BY s.created_at DESC, s.id DESC';
 
   if (filters.limit) {
     sql += ' LIMIT ?';
@@ -112,7 +112,7 @@ async function getOwnHistory(assignmentId, limit, offset, reference) {
       LEFT JOIN audit_submission_steps handled_step ON handled_step.submission_id=e.submission_id
         AND handled_step.sort_order=e.step_index AND handled_step.round=COALESCE(e.round,1) AND handled_step.org_id=e.org_id
       WHERE ${historyAssignmentSql}=? AND s.org_id=? AND e.org_id=? AND e.event_type IN ('approve','reject')
-        AND (${scope.sql}) GROUP BY s.id ORDER BY my_last_action_at DESC LIMIT ? OFFSET ?`,
+        AND (${scope.sql}) GROUP BY s.id ORDER BY my_last_action_at DESC, s.id DESC LIMIT ? OFFSET ?`,
     [assignmentId, organizationId, organizationId, ...scope.params, limit, offset]);
     if (!rows.length) return { rows, mySteps: [] };
     const [mySteps] = await connection.query(`SELECT e.submission_id,e.step_index AS sort_order,

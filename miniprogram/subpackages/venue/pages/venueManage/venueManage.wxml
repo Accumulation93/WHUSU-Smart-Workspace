@@ -1,3 +1,4 @@
 <page-meta page-style="{{(editing || rulesVisible || ruleEditorVisible || activityParticipantPickerVisible || bookingApproverPickerVisible || scheduleVisible || occupiedPopupVisible || activityDetailVisible || bookingDetailVisible || adminBookingVisible || purposeVisible || condMultiPickerVisible || approvalPopupVisible || pendingDialogVisible || contextSwitchGuardVisible ? 'overflow: hidden;' : '') + ' --kb-height: ' + dialogKeyboardHeight + 'px;' + ' --ui-navbar-height: ' + navTopPx + 'px;'}}"></page-meta>
 <ui-navbar title="{{navigationTitle}}" />
 <include src="./venueManagementContent.wxml" />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

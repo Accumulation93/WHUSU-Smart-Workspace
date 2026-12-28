@@ -7,8 +7,7 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="venue" :business-label="copy.venue.title" :blocked="!!bookingVenue">
-    <VenueNav active="browse" :secondary="hasPrimaryTabs" />
+    <VenueNav v-slot="{ canBook, canViewSchedule }" active="browse" :blocked="!!bookingVenue" @enter="enterBrowse">
 
     <section class="card stack">
       <div class="panel-head">
@@ -27,34 +26,34 @@
             <div class="row row-wrap"><span class="chip" :class="venue.approvalType === 'direct' ? 'chip-green' : 'chip-blue'">{{ venue.approvalType === 'direct' ? venueCopy.copy_4f15bb9939 : venueCopy.copy_761b97e0d4 }}</span><span v-for="(label, index) in bookingWindowLabels(venue.bookingWindow)" :key="index" class="chip" :class="index ? 'chip-orange' : 'chip-sky'">{{ label }}</span></div>
           </div>
           <div class="list-row-actions">
-            <button type="button" class="btn-quiet" @click="scheduleVenue = venue">{{ venueCopy.copy_391b522838 }}</button>
-            <button type="button" class="btn-quiet btn-quiet-primary" :disabled="loading || !!loadNotice || !canSubmitBooking" @click="goCreate(venue)">
+            <button v-if="canViewSchedule" type="button" class="btn-quiet" @click="scheduleVenue = venue">{{ venueCopy.copy_391b522838 }}</button>
+            <button v-if="canBook" type="button" class="btn-quiet btn-quiet-primary" :disabled="loading || !!loadNotice || !canSubmitBooking" @click="goCreate(venue)">
               {{ venueCopy.copy_183fdf9907 }}
             </button>
           </div>
         </div>
       </div>
     </section>
-    </AuthorizedManagementTabs>
+    <VenueScheduleDialog v-if="scheduleVenue && canViewSchedule" :venue="scheduleVenue" :can-book="canBook && canSubmitBooking" @close="scheduleVenue = null" @book="bookFromSchedule" />
+    <VenueBookingDialog v-if="bookingVenue && canBook" :venue="bookingVenue" :initial-date="bookingSelection.date" :initial-time="bookingSelection.time" @close="closeBooking" @saved="bookingSaved" />
+    </VenueNav>
     <footer class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
-    <VenueScheduleDialog v-if="scheduleVenue" :venue="scheduleVenue" @close="scheduleVenue = null" @book="bookFromSchedule" />
-    <VenueBookingDialog v-if="bookingVenue" :venue="bookingVenue" :initial-date="bookingSelection.date" :initial-time="bookingSelection.time" @close="closeBooking" @saved="bookingSaved" />
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import VenueBookingDialog from '@/components/VenueBookingDialog.vue';
 import VenueScheduleDialog from '@/components/VenueScheduleDialog.vue';
 import VenueNav from '@/components/VenueNav.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
-import AuthorizedManagementTabs from '@/components/AuthorizedManagementTabs.vue';
 import portalCopy from '@/locales/zh-CN/shared/portal.js';
 import copy from '@/locales/zh-CN/index.js';
 import venueCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
+import { hasCapability } from '@/shared/authorizationAccessView.js';
 import { canSubmitVenueBooking } from '@/runtime/venueBookingAccess.js';
 import { bookingWindowLabels } from '@/runtime/venueTime.js';
 
@@ -111,22 +110,24 @@ async function load() {
   loading.value = true;
   loadNotice.value = '';
   try {
-    const result = requireSuccess(await callApi('listVenuesForBooking', {}));
+    const result = requireSuccess(await callApi('listVenuesForBooking', {}), venueCopy.venueListLoadFailed);
     if (request !== generation || context !== session.context?.contextId) return;
     venues.value = Array.isArray(result.venues) ? result.venues : [];
   } catch (error) {
     if (request !== generation || context !== session.context?.contextId) return;
-    loadNotice.value = errorText(error, copy.venue.loadFailed);
+    loadNotice.value = errorText(error, venueCopy.venueListLoadFailed);
   } finally {
     if (request === generation) loading.value = false;
   }
 }
 
-onMounted(async () => {
+async function enterBrowse(access) {
+  const context = session.context;
   await load();
-  if (route.name === 'venueBookingCreate') bookingVenue.value = venues.value.find(venue => String(venue.id) === String(route.query.venueId)) || null;
-});
-watch(() => session.context?.contextId, () => { bookingVenue.value = null; scheduleVenue.value = null; venues.value = []; load(); });
+  if (context !== session.context) return;
+  if (route.name === 'venueBookingCreate' && canSubmitBooking.value && (session.identityModel !== 'unified' || hasCapability(access, 'venue.bookings.create', false))) bookingVenue.value = venues.value.find(venue => String(venue.id) === String(route.query.venueId)) || null;
+}
+watch(() => session.context?.contextId, () => { generation++; bookingVenue.value = null; scheduleVenue.value = null; venues.value = []; });
 onBeforeUnmount(() => { generation++; });
 </script>
 

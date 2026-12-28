@@ -12,4 +12,3 @@
 .configuration-values { display: flex; flex-direction: column; min-width: 0; gap: var(--ui-label-gap); }
 .configuration-value + .configuration-value { border-top: 1px solid rgba(191,219,254,.7); padding-top: var(--ui-label-gap); }
 .configuration-tags { display: flex; flex-wrap: wrap; gap: var(--ui-label-gap); }
-.configuration-tag { max-width: 100%; box-sizing: border-box; padding: var(--ui-label-gap) var(--ui-inline-gap); border: 1px solid rgba(147,197,253,.64); border-radius: var(--ui-field-radius); color: var(--ui-blue-700); background: linear-gradient(135deg,rgba(219,234,254,.76),rgba(239,246,255,.88)); line-height: var(--ui-leading-body); white-space: normal; overflow-wrap: break-word; }

@@ -60,6 +60,7 @@
 
 .signing-bottom-bar { position: relative; display: grid; gap: var(--signing-gap); padding: var(--signing-gap); border: 1px solid var(--ui-line); border-radius: var(--ui-field-radius); background: linear-gradient(145deg,#ffffff,#f1f7ff); box-shadow: 0 4px 14px rgba(30,58,138,.07), inset 0 1px 0 rgba(255,255,255,.84); }
 .signing-footer-tools, .signing-pages { display: flex; align-items: center; gap: var(--signing-gap); min-width: 0; }
+.signing-footer-tools { flex-wrap: wrap; }
 .signing-pages { margin-left: auto; font-size: var(--ui-type-meta); white-space: nowrap; }
 .signing-pages > text { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .signing-pages > button { width: var(--signing-tool-height); min-width: var(--signing-tool-height); }
@@ -69,10 +70,10 @@
 .signing-footer { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--signing-gap); }
 .signing-page .signing-bottom-bar button, .signing-page .signing-sidepanel button {
   display: flex; align-items: center; justify-content: center; text-align: center;
-  min-height: var(--signing-tool-height); height: auto; padding: 4px 8px; margin: 0;
-  border-radius: var(--ui-compact-radius); font-size: var(--ui-type-meta); line-height: var(--ui-line-control);
+  min-height: var(--signing-tool-height); height: auto; padding: 4px 8px; margin: 0; font-size: var(--ui-type-meta); line-height: var(--ui-line-control);
 }
-.signing-footer > button { width: 100%; min-width: 0; box-sizing: border-box; }
+.signing-bottom-bar > .signing-return { grid-column: 1 / -1; }
+.signing-bottom-bar > .signing-return, .signing-footer > button { width: 100%; min-width: 0; box-sizing: border-box; }
 .signing-save-option { display: flex; align-items: center; min-height: var(--signing-tool-height); padding: 4px 8px; box-sizing: border-box; font-size: var(--ui-type-meta); line-height: 1.4; }
 .signing-bottom-bar > .signing-notice { position: absolute; z-index: 4; bottom: calc(100% + var(--signing-gap)); left: 0; right: 0; padding: var(--signing-gap); border-radius: var(--ui-field-radius); background: linear-gradient(145deg,#ffffff,#eff6ff); }
 

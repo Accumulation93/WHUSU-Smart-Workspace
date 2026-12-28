@@ -7,18 +7,49 @@ const submittedText = require('../../package-resources/locales/zh-CN/generated/s
 const localeCopy = require('../../../../locales/zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking');
 const pendingCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
-const { computeDisplayStatus, prepareVenueBookingDetail, formatActivityTimeRange } = require('../../utils/venueBookingDetail');
+const { computeDisplayStatus, validBookingRows, prepareVenueBookingDetail, buildScheduleBooking, formatActivityTimeRange } = require('../../utils/venueBookingDetail');
 const { buildFlowTimeline } = require('../../utils/flowTimeline');
 const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
 const portalCopy = require('../../../../locales/zh-CN/portal');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
-const { managementTabAllowed } = require('../../../../utils/authorizationAccessView');
+const { managementTabAllowed, hasCapability } = require('../../../../utils/authorizationAccessView');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
+
+function isVenueAccessDenied(error) {
+  return Number(error && error.statusCode) === 403 || ['forbidden', 'permission_denied', 'authorization_forbidden']
+    .some(code => error && (error.status === code || error.code === code));
+}
+
+function venueTabAccess(access, assigned, admin) {
+  const enforced = access.mode === 'enforced';
+  const can = key => !enforced || hasCapability(access, key);
+  const approvalContext = assigned || admin;
+  const history = approvalContext && can('venue.bookings.read') && can('venue.approvalHistory.read');
+  return {
+    browse: can('venue.resources.read'),
+    bookings: assigned && can('venue.bookings.read'),
+    approvals: history || approvalContext && can('venue.bookings.approve'),
+    management: enforced && ['venue', 'bookings', 'pending', 'purposes'].some(tab => managementTabAllowed(access, tab)),
+    history
+  };
+}
+
+// 待办包含其他岗位的申请，当前岗位的历史权限单独判断。
+function venueTabPatch(access, selected, count) {
+  const tabs = { browse: access.browse, bookings: access.bookings,
+    approvals: access.approvals || count > 0, management: access.management };
+  const keys = Object.keys(tabs).filter(key => tabs[key]);
+  return {
+    venueAccessError: keys.length ? '' : feedback.forbidden,
+    venueTabs: tabs, showVenueTabs: keys.length > 1, managementAvailable: tabs.management,
+    historyAvailable: access.history, activeTab: keys.includes(selected) ? selected : keys[0] || 'browse'
+  };
+}
 
 function showBookingFailure(result, fallback) {
   if (result && (result.silent || result.status === 'org_context_required' || result.status === 'request_cancelled')) return;
@@ -44,6 +75,23 @@ const {
 } = require('../../utils/workContextPresentation');
 
 const HOURS = ['00:00','01:00','02:00','03:00','04:00','05:00','06:00','07:00','08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:00','17:00','18:00','19:00','20:00','21:00','22:00','23:00','24:00'];
+function emptyBookingFlow() {
+  return {
+    bookingFlowLoading: false, bookingFlowFailed: false,
+    approvalFlowOptions: [], allowUserSelectFlow: false, selectedFlowId: '', selectedFlowName: '',
+    selectedFlowAllowDesignateFirst: false,
+    firstApproverLoading: false, firstApproverPickerVisible: false, approverCandidates: [],
+    firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: []
+  };
+}
+
+function emptyNextApprovers() {
+  return {
+    nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
+    nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
+  };
+}
+
 function approvalPersonRows(items) {
   return items.map(function(person) {
     return {
@@ -58,6 +106,8 @@ const BASE_MIN = 0;
 const HEADER_H = 58;
 const TEXT_OFFSET = 22;
 const TOTAL_MIN = 24 * 60;
+// 刻度和占用可显示 24:00，同日预约的最晚可提交结束时间为 23:59。
+const LAST_BOOKING_MINUTE = TOTAL_MIN - 1;
 const SNAP = 10;
 const MINUTE_OPTS = [0,10,20,30,40,50];
 
@@ -291,12 +341,12 @@ function findSmartEnd(startMin, openMerged, blockedMerged) {
   if (ideal > slotEnd) ideal = slotEnd;
   if (ideal <= startMin) ideal = startMin + 1;
 
-  return Math.min(ideal, TOTAL_MIN);
+  return Math.min(ideal, LAST_BOOKING_MINUTE);
 }
 
 /** Check if endMin is still valid given startMin. */
 function isEndStillValid(startMin, endMin, openMerged, blockedMerged) {
-  if (endMin <= startMin) return false;
+  if (endMin <= startMin || endMin > LAST_BOOKING_MINUTE) return false;
   if (findBlockedOverlap(startMin, endMin, blockedMerged)) return false;
   if (findOpenGap(startMin, endMin, openMerged) >= 0) return false;
   return true;
@@ -310,6 +360,10 @@ Page({
 
   onResize() {
     this.applyNavigationBarMetrics();
+    if (this.data.bookingVisible && this.data.timelineBlocks.length) {
+      this._dragHandle = null;
+      wx.nextTick(() => this._queryTimelineWidth());
+    }
   },
 
   behaviors: [dialogKeyboardBehavior],
@@ -334,6 +388,9 @@ Page({
       'nextApproverPickerVisible'
     ],
     localeCopy,
+    authorizationCopy,
+    venueAccessError: '',
+    venueTabs: {}, showVenueTabs: false, managementAvailable: false, historyAvailable: false,
     canSubmitVenueBooking: false,
     activeTab: 'browse', loading: false,
     venues: [],
@@ -343,6 +400,7 @@ Page({
     activityDetailVisible: false, activityDetail: null,
     occupiedPopupVisible: false, occupiedPopupTime: '',
     bookingVisible: false, bookingVenueId: '', bookingVenueName: '',
+    bookingScheduleLoading: false, bookingScheduleError: '', bookingSaving: false, bookingRetryText: feedback.retryAction,
     bookingStartDate: '', bookingStartDateDisplay: '',
     bookingEndDate: '', bookingEndDateDisplay: '',
     bookingTitle: '', bookingDesc: '',
@@ -364,11 +422,12 @@ Page({
     purposes: [],
     statusLabels: { pending:localeCopy.copy_8f73640107, approved:localeCopy.copy_ce171a2581, rejected:localeCopy.copy_5d5af942c5, cancelled:localeCopy.copy_fd4601c1f9, inUse:localeCopy.copy_ad310c8780, completed:localeCopy.copy_2220286f1c },
     HOUR_HEIGHT: HOUR_HEIGHT, HEADER_H: HEADER_H,
-    myBookings: [], pendingApprovalCount: 0, expandedNodeKey: '',
+    myBookings: [], myBookingsLoading: false, myBookingsLoaded: false, myBookingsError: '', pendingApprovalCount: 0, expandedNodeKey: '',
 
     // ── Approvals tab ──
     pending: [],
     pendingCopy,
+    pendingErrorText: '',
     pendingLoadFailed: false,
     pendingLoaded: false,
     lastUpdateTime: '',
@@ -379,12 +438,8 @@ Page({
     approvalAction: '',
     approvalComment: '',
     approvalSubmitting: false,
-    approvalFlowOptions: [], allowUserSelectFlow: false, selectedFlowId: '', selectedFlowName: '',
-    selectedFlowAllowDesignateFirst: false,
-    firstApproverPickerVisible: false, approverCandidates: [],
-    firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: [],
-    nextApproverPickerVisible: false, nextApproverCandidates: [],
-    nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: [], canDesignateNext: false,
+    ...emptyBookingFlow(),
+    ...emptyNextApprovers(),
     heroName: localeCopy.copy_592351d93c, heroIdentity: localeCopy.copy_5c8d830c46, heroSubtitle: '',
     venuePageName: localeCopy.copy_9ba3b8c8a9, venueManagementName: '',
 
@@ -418,26 +473,48 @@ Page({
     const organizationState = orgSession.consume(this);
     if (organizationState.changed) {
       this._clearApprovalSyncTimer();
+      this._venueTabAccess = null;
       orgSession.invalidateRequests(this);
+      this._bookingFlowRequest = null;
+      this._cancelBookingDay();
+      this._bookingSaveRequest = null;
+      this._timetableRequest = null;
+      this._timetableDayData = [];
       this.setData({
-        venues: [], timetableColumns: [], purposes: [], myBookings: [], pending: [], pendingLoadFailed: false, pendingLoaded: false,
+        ...emptyBookingFlow(), ...emptyNextApprovers(),
+        approvalAction: '', approvalComment: '', occupiedPopupVisible: false, _kbVisible: false,
+        venues: [], timetableColumns: [], purposes: [], myBookings: [], myBookingsLoading: false, myBookingsLoaded: false, myBookingsError: '', pending: [], pendingLoadFailed: false, pendingLoaded: false,
         pendingApprovalCount: 0, lastPendingCount: 0, lastPendingSignature: '',
         scheduleVisible: false, bookingDetailVisible: false, bookingDetail: null,
         activityDetailVisible: false, activityDetail: null,
-        bookingVisible: false, approvalVisible: false, approvalTarget: null,
-        expandedNodeKey: '', loading: false, managementAvailable: false,
-        activeTab: this.data.activeTab === 'management' ? 'browse' : this.data.activeTab
+        bookingVisible: false, bookingScheduleLoading: false, bookingScheduleError: '', bookingSaving: false, _dayData: null,
+        bookingVenueId: '', bookingVenueName: '', bookingTitle: '', bookingDesc: '', bookingTimeStart: '', bookingTimeEnd: '',
+        approvalVisible: false, approvalTarget: null,
+        expandedNodeKey: '', loading: false, managementAvailable: false, historyAvailable: false,
+        venueTabs: {}, showVenueTabs: false, activeTab: 'browse', venueAccessError: ''
       });
+    } else if (this.data.bookingVisible) {
+      if (this.data.bookingSaving && !this._bookingSaveRequest) {
+        this.setData({ bookingSaving: false });
+        showActionIssue('unknown');
+      }
+      if (this._bookingFlowRequest) this.loadApprovalFlowOptions(this.data.bookingVenueId);
+      const pending = this._bookingDayRequest;
+      if (pending && pending.venueId === this.data.bookingVenueId) {
+        this._loadScheduleForDate(pending.dateStr, pending.presetTime, pending.options);
+      } else if (this.data.timelineBlocks.length) {
+        wx.nextTick(() => this._queryTimelineWidth());
+      }
+    } else if (this.data.scheduleVisible && this._timetableRequest) {
+      // 隐藏页面会使未结束的周表请求失效，返回时只恢复原周的读取。
+      this.loadTimetable();
     }
-    this.refreshManagementAccess();
     this._loadUserInfo();
     this._loadWorkContextState();
     this._initWeekStart();
-    this.loadVenues();
-    this.loadPurposes();
-    this.loadPendingCount();
-    if (this.data.activeTab === 'bookings') this.loadMyBookings();
-    if (this.data.activeTab === 'approvals') this.loadPendingData();
+    this._directoryRequested = false;
+    if (!this._openManagementArea && this.data.activeTab === 'browse') this._ensureVenueDirectory();
+    this.refreshManagementAccess(true);
     this.startPolling();
     if (!this._boundVenueChanged) {
       this._boundVenueChanged = this._onVenueChanged.bind(this);
@@ -447,9 +524,11 @@ Page({
 
   onHide() {
     this._isPageVisible = false;
+    this._cancelTimelineWork();
     this._managementAccessGeneration = (this._managementAccessGeneration || 0) + 1;
     orgSession.invalidateRequests(this);
-    this.setData({ managementDialogVisible: false, loading: false });
+    if (this._bookingDayRequest || this._timetableRequest) appToast.hideLoading();
+    this.setData({ managementDialogVisible: false, loading: false, myBookingsLoading: false, firstApproverLoading: false });
     this._clearApprovalSyncTimer();
     this.stopPolling();
     if (this._boundVenueChanged) {
@@ -459,6 +538,11 @@ Page({
   },
 
   onUnload() {
+    orgSession.invalidateRequests(this);
+    if (this._timetableRequest) appToast.hideLoading();
+    this._timetableRequest = null;
+    this._cancelBookingDay();
+    this._bookingFlowRequest = null;
     this.unbindDialogKeyboard();
     this.releaseDialogScrollLock();
     this._isPageVisible = false;
@@ -470,52 +554,124 @@ Page({
     }
   },
 
-  _onVenueChanged() {
-    this.loadPendingCount();
-    if (this.data.activeTab === 'bookings') this.loadMyBookings();
+  _onVenueChanged(change) {
+    // 本页写入成功后已自行回读，仍需接收其他页面发来的变更。
+    if (change && change === this._localVenueChange) return;
     if (this.data.activeTab === 'approvals') this.loadPendingData();
+    else if (this.data.canSubmitVenueBooking || orgSession.getSnapshot().role === 'admin') this.loadPendingCount();
+    if (this.data.activeTab === 'bookings') this.loadMyBookings();
     if (this.data.scheduleVisible) this.loadTimetable();
   },
 
   _emitVenueChanged(reason, bookingId) {
-    eventBus.emit('venue:changed', { reason: reason || '', bookingId: bookingId || '' });
+    this._localVenueChange = { reason: reason || '', bookingId: bookingId || '' };
+    try {
+      eventBus.emit('venue:changed', this._localVenueChange);
+    } finally {
+      this._localVenueChange = null;
+    }
     eventBus.emit('approval:done');
   },
 
   async loadPendingCount() {
     const request = orgSession.beginRequest(this, 'venuePendingCount');
     try {
-      let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
-      if (orgSession.isRequestCurrent(this, request) && res.status === 'success') this.setData({ pendingApprovalCount: (res.pending || []).length });
+      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
+      if (orgSession.isRequestCurrent(this, request) && res.status === 'success' && Array.isArray(res.pending)) {
+        this.setData(this._pendingCountPatch(res.pending.length));
+      }
     } catch (_) {}
   },
 
+  _pendingCountPatch(count) {
+    const patch = { pendingApprovalCount: count };
+    if (this._venueTabAccess && !this._venueTabAccess.approvals && this.data.venueTabs.approvals !== (count > 0)) {
+      Object.assign(patch, venueTabPatch(this._venueTabAccess, this.data.activeTab, count));
+      if (patch.activeTab === 'bookings' && this.data.activeTab !== 'bookings') this.loadMyBookings();
+      if (patch.activeTab === 'browse' && patch.venueTabs.browse) this._ensureVenueDirectory();
+    }
+    return patch;
+  },
+
   switchTab(e) {
-    let tab = e.currentTarget.dataset.tab;
-    if (this.data.managementDialogVisible || tab === 'management' && !this.data.managementAvailable) return;
+    const tab = e.currentTarget.dataset.tab;
+    if (this.data.managementDialogVisible || this.data.venueTabs[tab] !== true) return;
+    this._openManagementArea = false;
+    if (tab === this.data.activeTab) return;
     this.setData({ activeTab: tab });
+    if (tab === 'browse') this._ensureVenueDirectory();
     if (tab === 'bookings') this.loadMyBookings();
     if (tab === 'approvals') this.loadPendingData();
   },
 
-  async refreshManagementAccess() {
+  _ensureVenueDirectory() {
+    if (this._directoryRequested) return;
+    this._directoryRequested = true;
+    this.loadVenues();
+    if (this.data.canSubmitVenueBooking) this.loadPurposes();
+  },
+
+  _applyVenueAccess(access, reload, errorText) {
+    const admin = orgSession.getSnapshot().role === 'admin';
+    const assigned = this.data.canSubmitVenueBooking;
+    this._venueTabAccess = venueTabAccess(access, assigned, admin);
+    const patch = venueTabPatch(this._venueTabAccess, this._openManagementArea ? 'management' : this.data.activeTab,
+      errorText ? 0 : this.data.pendingApprovalCount);
+    this._openManagementArea = false;
+    if (errorText) patch.venueAccessError = errorText;
+    if (!patch.venueTabs.approvals && (this.data.pendingLoaded || errorText)) {
+      orgSession.beginRequest(this, 'venuePendingCount');
+      orgSession.beginRequest(this, 'venuePendingApprovals');
+      orgSession.beginRequest(this, 'pendingVenueCandidates');
+      Object.assign(patch, { pending: [], pendingLoaded: false, pendingApprovalCount: 0,
+        pendingLoadFailed: false, approvalVisible: false, approvalTarget: null, ...emptyNextApprovers() });
+    }
+    if (!patch.venueTabs.bookings && (this.data.myBookingsLoaded || this.data.myBookingsLoading)) {
+      orgSession.beginRequest(this, 'venueMyBookings');
+      Object.assign(patch, { myBookingsLoaded: false, myBookingsLoading: false, myBookings: [], myBookingsError: '' });
+    }
+    const changed = patch.activeTab !== this.data.activeTab;
+    this.setData(patch);
+    if (reload || changed) {
+      if (patch.activeTab === 'browse' && patch.venueTabs.browse) this._ensureVenueDirectory();
+      if (patch.activeTab === 'bookings') this.loadMyBookings();
+      if (patch.activeTab === 'approvals') this.loadPendingData();
+      else if (reload && (assigned || admin)) this.loadPendingCount();
+    }
+  },
+
+  async refreshManagementAccess(reload) {
     const generation = (this._managementAccessGeneration || 0) + 1;
     this._managementAccessGeneration = generation;
-    this.setData({ authorizationCopy });
+    const request = orgSession.beginRequest(this, 'venueManagementAccess');
+    const current = () => this._isPageVisible && generation === this._managementAccessGeneration
+      && orgSession.isRequestCurrent(this, request);
     try {
       const access = await readCurrentAuthorizationAccess();
-      if (!this._isPageVisible || generation !== this._managementAccessGeneration) return;
-      const available = access && access.mode === 'enforced'
-        && ['venue', 'bookings', 'pending', 'purposes'].some(tab => managementTabAllowed(access, tab));
-      const activeTab = available && this._openManagementArea ? 'management'
-        : !available && this.data.activeTab === 'management' ? 'browse' : this.data.activeTab;
-      this._openManagementArea = false;
-      this.setData({ managementAvailable: Boolean(available), activeTab });
+      if (!current() || !access) return;
+      const requested = this._openManagementArea || this.data.activeTab === 'management';
+      this._applyVenueAccess(access, reload);
+      if (requested && !this.data.managementAvailable) showActionIssue('forbidden');
     } catch (error) {
-      if (this._isPageVisible && generation === this._managementAccessGeneration
-        && ['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) this.setData({ managementAvailable: false,
-        activeTab: this.data.activeTab === 'management' ? 'browse' : this.data.activeTab });
+      if (!current() || (error && (error.silent || error.status === 'org_context_required' || error.status === 'request_cancelled'))) return;
+      const requested = this._openManagementArea || this.data.activeTab === 'management';
+      this._applyVenueAccess({ mode: 'enforced' }, false, isVenueAccessDenied(error) ? feedback.forbidden : feedback.readFailed);
+      if (!requested) return;
+      if (isVenueAccessDenied(error)) return showActionIssue('forbidden');
+      appToast.showModal({
+        title: feedback.incompleteTitle, content: feedback.readFailed, confirmText: feedback.retryAction,
+        success: result => {
+          if (!result.confirm || !current()) return;
+          this._openManagementArea = true;
+          this.refreshManagementAccess(reload);
+        }
+      });
     }
+  },
+
+  retryVenueAccess() {
+    this._directoryRequested = false;
+    this.refreshManagementAccess(true);
   },
 
   onManagementDialogChange(e) {
@@ -537,9 +693,10 @@ Page({
           })
         });
       }
-      else showShortToast(res.message || localeCopy.copy_e52119b17e);
-    } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_e52119b17e)); }
-    finally { if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false }); }
+      else showShortToast(getErrorText(res, localeCopy.venueListLoadFailed));
+    } catch (e) {
+      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.venueListLoadFailed));
+    } finally { if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false }); }
   },
 
   async loadPurposes() {
@@ -548,16 +705,25 @@ Page({
       let res = await callFunction({ name: 'listVenueBookingPurposes', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res.status === 'success') this.setData({ purposes: res.purposes || [] });
-      else showShortToast(res.message || localeCopy.copy_e52119b17e);
-    } catch (_) {}
+      else showShortToast(getErrorText(res, localeCopy.purposeListLoadFailed));
+    } catch (error) {
+      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(error, localeCopy.purposeListLoadFailed));
+    }
   },
 
   _initWeekStart() {
     const today = getSystemDate();
-    this.setData({ scheduleWeekStart: getSystemWeekStart(), bookingStartDate: today, bookingStartDateDisplay: today, bookingEndDate: today, bookingEndDateDisplay: today });
+    // 同一工作角色从后台返回时，保留已打开的周表日期与申请草稿。
+    if (this.data.bookingVisible) return;
+    this.setData({
+      scheduleWeekStart: this.data.scheduleVisible ? this.data.scheduleWeekStart : getSystemWeekStart(),
+      bookingStartDate: today, bookingStartDateDisplay: today, bookingEndDate: today, bookingEndDateDisplay: today
+    });
   },
 
-  onSelectPurpose(e) { this.setData({ bookingTitle: e.currentTarget.dataset.text }); },
+  onSelectPurpose(e) {
+    if (this.data.bookingVisible && !this._bookingSaveRequest) this.setData({ bookingTitle: e.currentTarget.dataset.text });
+  },
 
   // ═══ Timetable ═══
   async openSchedule(e) {
@@ -566,21 +732,33 @@ Page({
     this.setData({ scheduleVisible:true, scheduleVenueId:id, scheduleVenueName:v?v.name:'', timetableColumns:[] });
     await this.loadTimetable();
   },
-  closeSchedule() { this.setData({ scheduleVisible:false, bookingDetailVisible:false, activityDetailVisible:false, activityDetail:null, expandedNodeKey:'' }); },
+  closeSchedule() {
+    if (this._timetableRequest) appToast.hideLoading();
+    this._timetableRequest = null;
+    this.setData({ scheduleVisible:false, bookingDetailVisible:false, activityDetailVisible:false, activityDetail:null, expandedNodeKey:'' });
+  },
 
   async loadTimetable() {
     const request = orgSession.beginRequest(this, 'venueTimetable');
+    this._timetableRequest = request;
     let _a = this.data, scheduleVenueId = _a.scheduleVenueId, scheduleWeekStart = _a.scheduleWeekStart;
-    this.setData({ scheduleWeekLabel: localeCopy.weekFrom(scheduleWeekStart) });
+    this._timetableDayData = [];
+    this.setData({ scheduleWeekLabel: localeCopy.weekFrom(scheduleWeekStart), timetableColumns: [] });
     const dateTo = addDateDays(scheduleWeekStart, 6);
     appToast.showLoading({title:localeCopy.copy_fc99c4cc7b});
     try {
       let res = await callFunction({name:'getVenueSchedule',data:{venueId:scheduleVenueId,dateFrom:scheduleWeekStart,dateTo}});
-      if (!orgSession.isRequestCurrent(this, request)) return;
-      if(res.status==='success') this._buildTimetable(res.dailySchedules||[]);
-	      else showShortToast(res.message || localeCopy.copy_e52119b17e);
-    } catch(e) { showShortToast(getErrorText(e,localeCopy.copy_e52119b17e)); }
-    finally { appToast.hideLoading(); }
+      if (!orgSession.isRequestCurrent(this, request) || !this.data.scheduleVisible) return;
+      if (res.status === 'success' && Array.isArray(res.dailySchedules)) this._buildTimetable(res.dailySchedules);
+      else showShortToast(getErrorText(res, localeCopy.timetableLoadFailed));
+    } catch (e) {
+      if (orgSession.isRequestCurrent(this, request) && this.data.scheduleVisible) showShortToast(getErrorText(e, localeCopy.timetableLoadFailed));
+    } finally {
+      if (this._timetableRequest === request && orgSession.isRequestCurrent(this, request)) {
+        this._timetableRequest = null;
+        appToast.hideLoading();
+      }
+    }
   },
 
   _buildTimetable(dailySchedules) {
@@ -657,7 +835,7 @@ Page({
         let b = dayData.bookedSlots[bi];
         let _c = calcBlock(b.timeStart,b.timeEnd), top3 = _c.top, height3 = _c.height;
         eventBlocks.push({top:top3+HEADER_H+TEXT_OFFSET,height:height3,status:b.status==='pending'?'pending':'booked',label:b.title||localeCopy.copy_8aa6e63e5e,type:'booking',
-          booking:{id:b.id,venueId:b.venueId,venueName:b.venueName||'',venueLocation:b.venueLocation||'',title:b.title,description:b.description,visibility:b.visibility||'details',userId:b.userId,userName:b.userName,userDept:b.userDept||'',userIdentity:b.userIdentity||'',userWorkGroup:b.userWorkGroup||'',orgName:b.orgName||'',creatorType:b.creatorType,creatorName:b.creatorName,creatorLabel:b.creatorLabel,creatorAssignmentId:b.creatorAssignmentId||'',creatorAssignmentLabel:b.creatorAssignmentLabel||'',approverHrId:b.approverHrId,approvalComment:b.approvalComment||'',createdAt:b.createdAt,timeStart:b.fullTimeStart||b.timeStart,timeEnd:b.fullTimeEnd||b.timeEnd,timeStartDisplay:b.timeStart,timeEndDisplay:b.timeEnd,status:b.status,approvalProgress:b.approvalProgress||null}});
+          booking:buildScheduleBooking(b)});
       }
     }
     return {date:dateStr,label:label,dateDisplay:dateDisplay,openBlocks:openBlocks,eventBlocks:eventBlocks,timeTargets:timeTargets};
@@ -702,8 +880,8 @@ Page({
 
   viewMyBookingDetail(e) {
     let id = e.currentTarget.dataset.id;
-    let item = this.data.myBookings.find(function(b){return sameRecordId(b.id, id);});
-    if (!item) return;
+    const item = this._myBookingById(id);
+    if (!item) return showActionIssue('changed');
     this.setData({ bookingDetailVisible: true, bookingDetail: prepareVenueBookingDetail(item), expandedNodeKey: '' });
   },
 
@@ -717,14 +895,9 @@ Page({
     if (!this._guardScheduleStart(date, time)) return;
     this._openBookingForm(date, time);
   },
-  onTimetableOpenTap(e) {
-    let date=e.currentTarget.dataset.date;
-    let timeY=Math.round((e.detail.y-HEADER_H)/(HOUR_HEIGHT/2));
-    if(timeY<0)return;
-    let idx=Math.min(Math.max(timeY,0),47), h=Math.floor(idx/2), m=(idx%2)*30;
-    let time=String(h).padStart(2,'0')+':'+String(m).padStart(2,'0');
-    if (!this._guardScheduleStart(date, time)) return;
-    this._openBookingForm(date, time);
+  onTimetableOpenTap() {
+    // 仅带明确日期和时刻的半小时单元可发起借用，留白和表头没有对应时刻。
+    showShortToast(localeCopy.copy_6491116806);
   },
 
   _getScheduleDayData(dateStr) {
@@ -738,6 +911,7 @@ Page({
   },
 
   _isScheduleStartAllowed(dayData, dateStr, minute, bookingWindow) {
+    if (minute >= LAST_BOOKING_MINUTE) return false;
     if (!dayData || !dayData.openSlots || !dayData.openSlots.length) return false;
     let inOpen = false;
     for (let i = 0; i < dayData.openSlots.length; i++) {
@@ -764,15 +938,14 @@ Page({
   _openBookingForm(date, presetTime) {
     if (!this._guardBookingEligibility()) return;
     this.setData({
-      bookingVisible: true, bookingVenueId: this.data.scheduleVenueId, bookingVenueName: this.data.scheduleVenueName,
+      bookingVisible: true, bookingScheduleError: '', bookingVenueId: this.data.scheduleVenueId, bookingVenueName: this.data.scheduleVenueName,
       bookingStartDate: date, bookingStartDateDisplay: date, bookingEndDate: date, bookingEndDateDisplay: date,
       bookingTimeStart: '', bookingTimeEnd: '', timeStartInput: '', timeEndInput: '',
       bookingTitle: '', bookingDesc: '', timelineBlocks: [], timelineSelection: null,
       startHandleX: 0, endHandleX: 0, _timelineWidth: 0,
       startHours: [], endHours: [], startMinIdx: -1, endMinIdx: -1,
       _dayData: null,
-      selectedFlowId: '', selectedFlowName: '', selectedFlowAllowDesignateFirst: false,
-      firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: []
+      ...emptyBookingFlow()
     });
     this.loadApprovalFlowOptions(this.data.scheduleVenueId);
     this._loadScheduleForDate(date, presetTime);
@@ -784,27 +957,45 @@ Page({
     let v = this.data.venues.find(function(x){return sameRecordId(x.id, id);});
     let today = this.data.bookingStartDate;
     this.setData({
-      bookingVisible: true, bookingVenueId: id, bookingVenueName: v ? v.name : '',
+      bookingVisible: true, bookingScheduleError: '', bookingVenueId: id, bookingVenueName: v ? v.name : '',
       bookingStartDate: today, bookingStartDateDisplay: today, bookingEndDate: today, bookingEndDateDisplay: today,
       bookingTitle: '', bookingDesc: '', bookingTimeStart: '', bookingTimeEnd: '',
       timeStartInput: '', timeEndInput: '', timelineBlocks: [], timelineSelection: null,
       startHandleX: 0, endHandleX: 0, _timelineWidth: 0,
       startHours: [], endHours: [], startMinIdx: -1, endMinIdx: -1,
       _dayData: null,
-      selectedFlowId: '', selectedFlowName: '', selectedFlowAllowDesignateFirst: false,
-      firstApproverAssignmentIds: [], firstApproverSelections: [], firstApproverRows: []
+      ...emptyBookingFlow()
     });
     this.loadApprovalFlowOptions(id);
     this._loadScheduleForDate(today);
   },
-  closeBooking() { if (this.data._kbVisible) { this.onKbClose(); return; } this.setData({ bookingVisible: false }); },
+
+  closeBooking() {
+    if (this.data._kbVisible) { this.onKbClose(); return; }
+    if (this._bookingSaveRequest) return;
+    this._cancelBookingDay();
+    this._bookingFlowRequest = null;
+    orgSession.beginRequest(this, 'firstVenueCandidates');
+    this.setData({ bookingVisible: false, bookingScheduleLoading: false, bookingScheduleError: '', ...emptyBookingFlow() });
+  },
+
+  retryBookingFlow() {
+    if (!this.data.bookingVisible || this._bookingFlowRequest || !this.data.bookingFlowFailed) return;
+    return this.loadApprovalFlowOptions(this.data.bookingVenueId);
+  },
 
   async loadApprovalFlowOptions(venueId) {
-    if (!venueId) return;
+    if (!venueId || !this.data.bookingVisible) return;
+    const request = orgSession.beginRequest(this, 'bookingFlowOptions');
+    this._bookingFlowRequest = request;
+    this.setData({ bookingFlowLoading: true, bookingFlowFailed: false });
+    const current = () => this._bookingFlowRequest === request && orgSession.isRequestCurrent(this, request)
+      && this.data.bookingVisible && this.data.bookingVenueId === venueId;
     try {
       const res = await callFunction({ name: 'getVenueApprovalFlowOptions', data: { venueId } });
-      if (res.status === 'success') {
-        const options = res.flows || [];
+      if (!current()) return;
+      if (res.status === 'success' && Array.isArray(res.flows)) {
+        const options = res.flows;
         const fixedSingleFlow = !res.allowUserSelect && options.length === 1 ? options[0] : null;
         this.setData({
           approvalFlowOptions: options,
@@ -816,15 +1007,30 @@ Page({
           firstApproverSelections: [],
           firstApproverRows: []
         });
+      } else {
+        this.setData({ bookingFlowFailed: true });
+        showActionIssue('read');
       }
-    } catch (_) {}
+    } catch (error) {
+      if (current()) {
+        this.setData({ bookingFlowFailed: true });
+        showShortToast(getErrorText(error, feedback.readFailed) || feedback.readFailed);
+      }
+    } finally {
+      if (current()) {
+        this._bookingFlowRequest = null;
+        this.setData({ bookingFlowLoading: false });
+      }
+    }
   },
 
   onBookingFlowSelect(e) {
     const index = Number(e.detail.value);
     const option = (this.data.approvalFlowOptions || [])[index];
-    if (!option) return;
+    if (!this.data.bookingVisible || this._bookingSaveRequest || !option || sameRecordId(option.id, this.data.selectedFlowId)) return;
+    orgSession.beginRequest(this, 'firstVenueCandidates');
     this.setData({
+      firstApproverLoading: false, firstApproverPickerVisible: false, approverCandidates: [],
       selectedFlowId: option.id,
       selectedFlowName: option.name || '',
       selectedFlowAllowDesignateFirst: Boolean(option.allowDesignateFirst),
@@ -835,69 +1041,133 @@ Page({
   },
 
   async openFirstApproverPicker() {
+    const { bookingVisible, bookingVenueId: venueId, selectedFlowId: flowId, selectedFlowAllowDesignateFirst } = this.data;
+    if (!bookingVisible || this.data._kbVisible || this.data.loading || this._bookingSaveRequest ||
+        this.data.firstApproverLoading || this.data.firstApproverPickerVisible) return;
+    if (!venueId || !flowId || !selectedFlowAllowDesignateFirst) return showActionIssue('changed');
+    const request = orgSession.beginRequest(this, 'firstVenueCandidates');
+    this.setData({ firstApproverLoading: true });
+    const current = () => orgSession.isRequestCurrent(this, request) && this.data.bookingVisible && !this.data._kbVisible
+      && this.data.bookingVenueId === venueId && this.data.selectedFlowId === flowId && this.data.selectedFlowAllowDesignateFirst;
     try {
-      const res = await callFunction({
-        name: 'listVenueApproverCandidates',
-        data: { venueId: this.data.bookingVenueId, flowId: this.data.selectedFlowId }
-      });
+      const res = await callFunction({ name: 'listVenueApproverCandidates', data: { venueId, flowId } });
+      if (!current()) return;
       if (res.status === 'success') {
         this.setData({
-          firstApproverPickerVisible: true,
+          firstApproverLoading: false, firstApproverPickerVisible: true,
           approverCandidates: decorateApproverCandidates(res.candidates)
         });
       } else showShortToast(res.message || localeCopy.copy_e58fa637eb);
-    } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb)); }
+    } catch (e) {
+      if (current()) showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb));
+    } finally {
+      if (current() && this.data.firstApproverLoading) this.setData({ firstApproverLoading: false });
+    }
   },
 
   closeFirstApproverPicker() {
-    this.setData({ firstApproverPickerVisible: false });
+    orgSession.beginRequest(this, 'firstVenueCandidates');
+    this.setData({ firstApproverLoading: false, firstApproverPickerVisible: false, approverCandidates: [] });
   },
 
   confirmFirstApprovers(e) {
+    if (!this.data.firstApproverPickerVisible || !this.data.bookingVisible || !this.data.selectedFlowAllowDesignateFirst) return;
+    orgSession.beginRequest(this, 'firstVenueCandidates');
     const detail = e.detail || {};
     const items = Array.isArray(detail.items) ? detail.items : [];
     this.setData({
       firstApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       firstApproverSelections: items,
       firstApproverRows: approvalPersonRows(items),
-      firstApproverPickerVisible: false
+      firstApproverPickerVisible: false, approverCandidates: []
     });
+  },
+
+  _cancelTimelineWork() {
+    this._timelineMeasure = null;
+    if (this._timelineRetry) clearTimeout(this._timelineRetry);
+    this._timelineRetry = null;
+    this._dragHandle = null;
+    this._pendingSetData = null;
+  },
+
+  _cancelBookingDay() {
+    this._cancelTimelineWork();
+    if (this._bookingDayRequest) appToast.hideLoading();
+    this._bookingDayRequest = null;
+    this._bookingRetryTime = null;
+  },
+
+  retryBookingSchedule() {
+    if (!this.data.bookingScheduleError || this._bookingDayRequest) return;
+    return this._loadScheduleForDate(this.data.bookingStartDate, this._bookingRetryTime);
   },
 
   async _loadScheduleForDate(dateStr, presetTime, options) {
     options = options || {};
     let venueId = this.data.bookingVenueId;
-    if (!venueId || !dateStr) return;
+    if (!venueId || !dateStr || !this.data.bookingVisible || this._bookingSaveRequest) return;
+    const request = orgSession.beginRequest(this, 'venueBookingDay');
+    const pending = { request, venueId, dateStr, presetTime, options };
+    this._cancelTimelineWork();
+    this._bookingDayRequest = pending;
+    this.setData({ bookingScheduleLoading: true });
+    const current = () => this._bookingDayRequest === pending && orgSession.isRequestCurrent(this, request)
+      && this.data.bookingVisible && this.data.bookingVenueId === venueId;
     appToast.showLoading({ title: localeCopy.copy_96eaa4c0be });
+    let readError = '';
     try {
       let res = await callFunction({ name: 'getVenueSchedule', data: { venueId: venueId, dateFrom: dateStr, dateTo: dateStr } });
+      if (!current()) return false;
       if (res.status === 'success') {
-        let dayData = (res.dailySchedules || [])[0];
-        if (options.rejectInvalidDate && (!dayData || !this._hasSelectableStart(dayData, dateStr))) {
+        const dayData = Array.isArray(res.dailySchedules) && res.dailySchedules.find(day => day && day.date === dateStr);
+        if ((res.venueId != null && !sameRecordId(res.venueId, venueId)) || !dayData || !Array.isArray(dayData.openSlots)) {
+          readError = feedback.readFailed;
+          showActionIssue('read');
+          return false;
+        }
+        if (options.rejectInvalidDate && !this._hasSelectableStart(dayData, dateStr)) {
           showShortToast(localeCopy.copy_aa510c50b5);
           if (options.previousDate) {
             this.setData({ bookingStartDate: options.previousDate, bookingStartDateDisplay: options.previousDate });
           }
           return false;
         }
-        if (dayData) {
-          if (options.resetSelection) {
-            this.setData({
-              bookingStartDate: dateStr, bookingStartDateDisplay: dateStr, bookingEndDate: dateStr, bookingEndDateDisplay: dateStr,
-              bookingTimeStart: '', bookingTimeEnd: '', timeStartInput: '', timeEndInput: '',
-              timelineBlocks: [], timelineSelection: null, _timelineWidth: 0,
-              startHandleX: 0, endHandleX: 0, startHours: [], endHours: [], startMinIdx: -1, endMinIdx: -1,
-              _kbVisible: false
-            });
-          }
-          this._applyDateSchedule(dayData, dateStr, presetTime);
-        } else {
-          this.setData({ timelineBlocks: [], timelineSelection: null, _dayData: null });
+        if (options.resetSelection) {
+          this.setData({
+            bookingStartDate: dateStr, bookingStartDateDisplay: dateStr, bookingEndDate: dateStr, bookingEndDateDisplay: dateStr,
+            bookingTimeStart: '', bookingTimeEnd: '', timeStartInput: '', timeEndInput: '',
+            timelineBlocks: [], timelineSelection: null, _timelineWidth: 0,
+            startHandleX: 0, endHandleX: 0, startHours: [], endHours: [], startMinIdx: -1, endMinIdx: -1,
+            _kbVisible: false
+          });
         }
+        this._dragHandle = null;
+        if (dayData.openSlots.length) this._applyDateSchedule(dayData, dateStr, presetTime);
+        else this.setData({ _dayData: dayData, bookingScheduleError: '', timelineBlocks: [], timelineSelection: null });
+        this._bookingRetryTime = null;
         return true;
-      } else { showShortToast(res.message || localeCopy.copy_ab5ebc56e8); }
-    } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_e52119b17e)); }
-    finally { appToast.hideLoading(); }
+      }
+      readError = getErrorText(res, feedback.readFailed) || feedback.readFailed;
+      showShortToast(readError);
+    } catch (e) {
+      if (current()) {
+        readError = getErrorText(e, feedback.readFailed) || feedback.readFailed;
+        showShortToast(readError);
+      }
+    } finally {
+      if (current()) {
+        this._bookingDayRequest = null;
+        // 改选日期失败时保留原时段。首次读取失败则允许按原日期和预选时间重试。
+        const patch = { bookingScheduleLoading: false };
+        if (readError && !this.data._dayData && this.data.bookingStartDate === dateStr) {
+          this._bookingRetryTime = presetTime;
+          patch.bookingScheduleError = readError;
+        }
+        this.setData(patch);
+        appToast.hideLoading();
+      }
+    }
     return false;
   },
 
@@ -943,7 +1213,7 @@ Page({
     let setObj = {
       timelineBlocks: timeline,
       bookingTimeStart: startTime, timeStartInput: startTime,
-      startHours: openHours, _dayData: dayData,
+      startHours: openHours, _dayData: dayData, bookingScheduleError: '',
       _timelineWidth: fallbackW
     };
 
@@ -1114,6 +1384,10 @@ Page({
       if (!opts.silent) showShortToast(localeCopy.copy_560bd817fb);
       return false;
     }
+    if (endMin > LAST_BOOKING_MINUTE) {
+      if (!opts.silent) showShortToast(localeCopy.copy_6491116806);
+      return false;
+    }
     if (endMin <= startMin) {
       if (!opts.silent) showShortToast(localeCopy.copy_0b091cba77);
       return false;
@@ -1213,22 +1487,24 @@ Page({
   // ═══════════════════ Timeline dimension & rendering ═══════════════════
 
   _queryTimelineWidth(retries) {
-    retries = retries || 0;
-    let self = this;
-    wx.createSelectorQuery().select('.timeline-drag-container').boundingClientRect().exec(function(rects) {
-      if (rects && rects[0] && rects[0].width) {
-        self.setData({ _timelineWidth: rects[0].width });
-        self._updateHandlePositions();
-      } else if (retries < 8) {
-        setTimeout(function() { self._queryTimelineWidth(retries + 1); }, 150);
-      } else {
-        // Fallback: use window width minus estimated padding
-        try {
-          let wInfo = wx.getWindowInfo ? wx.getWindowInfo() : null;
-          let ww = wInfo ? wInfo.windowWidth : 375;
-          self.setData({ _timelineWidth: ww - 64 });
-          self._updateHandlePositions();
-        } catch(e) {}
+    if (this._isPageVisible === false || !this.data.bookingVisible || !this.data.timelineBlocks.length) return;
+    if (this._timelineRetry) clearTimeout(this._timelineRetry);
+    this._timelineRetry = null;
+    const measure = {};
+    this._timelineMeasure = measure;
+    wx.createSelectorQuery().select('.timeline-drag-container').boundingClientRect().exec(rects => {
+      if (this._timelineMeasure !== measure || !this.data.bookingVisible || !this.data.timelineBlocks.length) return;
+      const width = rects && rects[0] && rects[0].width;
+      if (width > 0) {
+        const start = timeToMin(this.data.bookingTimeStart);
+        const end = timeToMin(this.data.bookingTimeEnd);
+        this.setData({
+          _timelineWidth: width,
+          startHandleX: Math.round(start / TOTAL_MIN * width),
+          endHandleX: Math.round((end || start) / TOTAL_MIN * width)
+        });
+      } else if ((retries || 0) < 8) {
+        this._timelineRetry = setTimeout(() => this._queryTimelineWidth((retries || 0) + 1), 150);
       }
     });
   },
@@ -1296,6 +1572,7 @@ Page({
   // ═══════════════════ Touch / drag ═══════════════════
 
   onHandleTouchStart(e) {
+    if (this._isPageVisible === false || !this.data.bookingVisible || this.data.bookingScheduleLoading || this._bookingSaveRequest) return;
     this._dragHandle = e.currentTarget.dataset.handle;
     this._dragStartX = e.touches[0].clientX;
     this._dragStartPx = this.data[this._dragHandle === 'start' ? 'startHandleX' : 'endHandleX'];
@@ -1321,7 +1598,7 @@ Page({
   },
 
   _isMinValid(min, isStart, m) {
-    if (min < 0 || min > TOTAL_MIN) return false;
+    if (min < 0 || min > LAST_BOOKING_MINUTE) return false;
     const bookingWindow = this._getVenueBookingWindow(this.data.bookingVenueId);
     if (isStart) return this._isScheduleStartAllowed(this.data._dayData, this.data.bookingStartDate, min, bookingWindow);
     const startMin = timeToMin(this.data.bookingTimeStart);
@@ -1337,7 +1614,7 @@ Page({
 
     let dx = e.touches[0].clientX - this._dragStartX;
     let px = Math.max(0, Math.min(w, this._dragStartPx + dx));
-    let rawMin = snapMin(Math.round(px / w * TOTAL_MIN));
+    let rawMin = Math.min(LAST_BOOKING_MINUTE, snapMin(Math.round(px / w * TOTAL_MIN)));
 
     let isStart = this._dragHandle === 'start';
     let merged = this._getMergedIntervals();
@@ -1489,6 +1766,7 @@ Page({
   // ═══════════════════ Text input ═══════════════════
 
   async onStartDateChange(e) {
+    if (!this.data.bookingVisible || this._bookingSaveRequest) return;
     let d = e.detail.value;
     const today = getSystemDate();
     const previousDate = this.data.bookingStartDate;
@@ -1504,6 +1782,8 @@ Page({
 
   /** Open keyboard for a time field. e.currentTarget.dataset.target = 'startHour'|'startMin'|'endHour'|'endMin' */
   onKbOpen(e) {
+    if (!this.data.bookingVisible || this.data.firstApproverPickerVisible || this._bookingSaveRequest) return;
+    orgSession.beginRequest(this, 'firstVenueCandidates');
     let target = e.currentTarget.dataset.target;
     let isStart = target.indexOf('start') === 0;
     let curTime = isStart ? this.data.bookingTimeStart : this.data.bookingTimeEnd;
@@ -1511,7 +1791,7 @@ Page({
     if (curTime) { let p = curTime.split(':'); h = p[0]; m = p[1]; }
     let field = target.indexOf('Hour') >= 0 ? 'hour' : 'min';
     this.setData({
-      _kbVisible: true, _kbTarget: target, _kbField: field,
+      firstApproverLoading: false, _kbVisible: true, _kbTarget: target, _kbField: field,
       _kbHourVal: h, _kbMinVal: m, _kbSelected: true
     });
     this._computeGrayKeys();
@@ -1659,131 +1939,101 @@ Page({
 
     // ── Semantic: deep validation ──
     if (target && target.indexOf('start') === 0) {
-      this._applyStartSemanticGray(gray, target, field, hVal, mVal);
+      this._applyStartSemanticGray(gray, field, hVal, mVal);
     } else if (target && target.indexOf('end') === 0) {
-      this._applyEndSemanticGray(gray, target, field, hVal, mVal);
+      this._applyEndSemanticGray(gray, field, hVal, mVal);
     }
 
     let upd = { _kbGray: gray, _kbField: field, _kbSelected: sel };
     this.setData(upd);
   },
 
-  /** Semantic gray for start time: past / blocked / closed checks. */
-  _applyStartSemanticGray(gray, target, field, hVal, mVal) {
-    const today = getSystemDate();
-    if (this.data.bookingStartDate !== today) return;
-    const currentMinute = getSystemMinuteOfDay();
-    const nowHour = Math.floor(currentMinute / 60), nowMin = currentMinute % 60;
-    let dayData = this.data._dayData;
-    if (!dayData) return;
-
-    if (target === 'startHour' && field === 'hour') {
-      // Only check when we know the final hour (checking second digit or single-digit complete)
-      if (hVal.length === 1) {
-        let prefix = parseInt(hVal);
-        for (let d = 0; d <= 9; d++) {
-          let result = prefix * 10 + d;
-          if (result <= 23 && result < nowHour) gray[d] = true;
+  // 首位既可以直接表示 9 点，也可以继续输入 09、19、23 等两位小时。
+  _grayUnavailableHours(gray, prefix, valid) {
+    if (prefix.length >= 2) return;
+    for (let digit = 0; digit <= 9; digit++) {
+      if (gray[digit] || valid(Number(prefix + digit))) continue;
+      let found = false;
+      if (!prefix && digit < 3) {
+        for (let hour = digit * 10; hour <= Math.min(23, digit * 10 + 9); hour++) {
+          if (valid(hour)) { found = true; break; }
         }
       }
-      // When empty: gray first digits that can't form ANY valid future hour
-      if (hVal === '') {
-        for (let d = 0; d <= 9; d++) {
-          let anyValid = false;
-          for (let ds = 0; ds <= 9; ds++) {
-            let fullH = d * 10 + ds;
-            if (fullH <= 23 && fullH >= nowHour) { anyValid = true; break; }
-          }
-          if (!anyValid) gray[d] = true;
-        }
-      }
-    }
-
-    if (target === 'startMin' && field === 'min') {
-      let curH = parseInt(hVal);
-      if (isNaN(curH) || curH > nowHour) return;
-      if (curH < nowHour) return;
-      // Same hour: gray minutes ≤ nowMin, or not in open slot, or blocked
-      let blockedMerged = buildBlockedIntervals(dayData);
-      let openSlots = dayData.openSlots || [];
-      for (let m = 0; m < 60; m++) {
-        if (m <= nowMin) { this._markGrayForMin(gray, m, mVal); continue; }
-        let absMin = curH * 60 + m;
-        let inOpen = false;
-        for (let oi = 0; oi < openSlots.length; oi++) {
-          if (absMin >= timeToMin(openSlots[oi].timeStart) && absMin < timeToMin(openSlots[oi].timeEnd)) { inOpen = true; break; }
-        }
-        if (!inOpen) { this._markGrayForMin(gray, m, mVal); continue; }
-        for (let bi = 0; bi < blockedMerged.length; bi++) {
-          if (absMin >= blockedMerged[bi].start && absMin < blockedMerged[bi].end) { this._markGrayForMin(gray, m, mVal); break; }
-        }
-      }
+      if (!found) gray[digit] = true;
     }
   },
 
-  /** Semantic gray for end time: must be > start, no blocked/gap crossing. */
-  _applyEndSemanticGray(gray, target, field, hVal, mVal) {
-    let startTime = this.data.bookingTimeStart;
-    if (!startTime) return;
-    let sH = parseInt(startTime.split(':')[0]);
-    let sM = parseInt(startTime.split(':')[1]);
-    let dayData = this.data._dayData;
-    if (!dayData) return;
-
-    if (target === 'endHour' && field === 'hour') {
-      if (hVal.length === 1) {
-        let prefix = parseInt(hVal);
-        for (let d = 0; d <= 9; d++) {
-          if (prefix * 10 + d < sH) gray[d] = true;
-        }
-      }
-      // When empty: gray first digits that can't form ANY valid end hour (> startHour)
-      if (hVal === '') {
-        for (let d = 0; d <= 9; d++) {
-          let anyValid = false;
-          for (let ds = 0; ds <= 9; ds++) {
-            let fullH = d * 10 + ds;
-            if (fullH <= 23 && fullH > sH) { anyValid = true; break; }
-          }
-          if (!anyValid) gray[d] = true;
-        }
-      }
+  _applyStartSemanticGray(gray, field, hVal, mVal) {
+    const ranges = this._getMergedIntervals();
+    if (!ranges) return;
+    const date = this.data.bookingStartDate;
+    const window = this._getVenueBookingWindow(this.data.bookingVenueId);
+    if (field === 'min') {
+      const hour = Number(hVal || 0);
+      this._grayUnavailableMinutes(gray, mVal, minute =>
+        this._isScheduleStartAllowed(this.data._dayData, date, hour * 60 + minute, window));
+      return;
     }
-
-    if (target === 'endMin' && field === 'min') {
-      let curH = parseInt(hVal);
-      if (isNaN(curH) || curH < sH) return;
-      let startMinAbs = sH * 60 + sM;
-      let blockedMerged = buildBlockedIntervals(dayData);
-      let openMerged = mergeIntervals(slotsToIntervals(dayData.openSlots || []));
-      for (let m = 0; m < 60; m++) {
-        if (curH === sH && m <= sM) { this._markGrayForMin(gray, m, mVal); continue; }
-        let absEnd = curH * 60 + m;
-        if (findBlockedOverlap(startMinAbs, absEnd, blockedMerged)) { this._markGrayForMin(gray, m, mVal); continue; }
-        if (findOpenGap(startMinAbs, absEnd, openMerged) >= 0) { this._markGrayForMin(gray, m, mVal); continue; }
+    // 只查每个小时和开放区间相交后的第一个空闲分钟，避免逐分钟反复解析日期。
+    const now = Date.now();
+    const midnight = systemDateTimeToTimestamp(date, '00:00');
+    const deadline = bookingWindowAdvanceMinutes(window, 'deadline') || 0;
+    const earliest = Math.floor((now - midnight) / 60000 + deadline) + 1;
+    this._grayUnavailableHours(gray, hVal, hour => {
+      for (const slot of ranges.openMerged) {
+        let first = Math.max(hour * 60, slot.start, earliest);
+        const until = Math.min(hour * 60 + 60, slot.end, LAST_BOOKING_MINUTE);
+        if (first >= until) continue;
+        for (const block of ranges.blockedMerged) {
+          if (block.start > first) break;
+          if (block.end > first) first = block.end;
+        }
+        if (first < until && isBookingStartInWindow(date, first, window, now)) return true;
       }
+      return false;
+    });
+  },
+
+  _applyEndSemanticGray(gray, field, hVal, mVal) {
+    const ranges = this._getMergedIntervals();
+    if (!ranges || !this.data.bookingTimeStart) return;
+    const start = timeToMin(this.data.bookingTimeStart);
+    const valid = end => this._isMinValid(end, false, ranges);
+    if (field === 'hour') {
+      this._grayUnavailableHours(gray, hVal, hour => {
+        const first = Math.max(start + 1, hour * 60);
+        return first < hour * 60 + 60 && valid(first);
+      });
+    } else {
+      this._grayUnavailableMinutes(gray, mVal, minute => valid(Number(hVal || 0) * 60 + minute));
     }
   },
 
-  /** Gray a minute digit key based on current minute input state. */
-  _markGrayForMin(gray, m, curMinVal) {
-    if (curMinVal === '') {
-      if (m < 10) gray[m] = true;
-    } else if (curMinVal.length === 1) {
-      let tens = parseInt(curMinVal);
-      if (m >= tens * 10 && m < (tens + 1) * 10) gray[m % 10] = true;
+  // 首键既可以单独确认（如 4 分），也可能是十位（如 45 分）。
+  _grayUnavailableMinutes(gray, prefix, isValid) {
+    if (prefix.length >= 2) return;
+    for (let digit = 0; digit < 10; digit++) {
+      if (gray[digit] || isValid(Number(prefix + digit))) continue;
+      let hasSuffix = false;
+      if (!prefix && digit < 6) {
+        for (let suffix = 0; suffix < 10; suffix++) {
+          if (isValid(digit * 10 + suffix)) { hasSuffix = true; break; }
+        }
+      }
+      if (!hasSuffix) gray[digit] = true;
     }
   },
 
   // ═══════════════════ Duration chips ═══════════════════
 
   onDurationTap(e) {
+    if (!this.data.bookingVisible || this._bookingSaveRequest) return;
     let minutes = parseInt(e.currentTarget.dataset.minutes);
     if (!minutes) return;
     if (!this.data.bookingTimeStart) { showShortToast(localeCopy.copy_560bd817fb); return; }
     let startMin = timeToMin(this.data.bookingTimeStart);
-    let endMin = startMin + minutes;
-    if (endMin > TOTAL_MIN) endMin = TOTAL_MIN;
+    const endMin = startMin + minutes;
+    if (endMin > LAST_BOOKING_MINUTE) return showShortToast(localeCopy.copy_6491116806);
     let ok = this._setEndTime(minToTime(endMin));
     if (!ok) this.setData({ timeEndInput: this.data.bookingTimeEnd || '' });
     else this.setData({ timeEndInput: this.data.bookingTimeEnd });
@@ -1791,14 +2041,20 @@ Page({
 
   // ═══════════════════ Form submit ═══════════════════
 
-  onFieldInput(e) { this.setData({[e.currentTarget.dataset.field]:e.detail.value}); },
+  onFieldInput(e) {
+    if (this.data.bookingVisible && !this._bookingSaveRequest) this.setData({[e.currentTarget.dataset.field]:e.detail.value});
+  },
 
   async submitBooking() {
+    if (!this.data.bookingVisible || this._bookingSaveRequest || this.data._kbVisible || this.data.firstApproverPickerVisible ||
+        this.data.bookingScheduleLoading || this.data.bookingFlowLoading || this.data.firstApproverLoading) return;
+    if (this.data.bookingFlowFailed || this.data.bookingScheduleError) return showActionIssue('read');
     if (!this._guardBookingEligibility()) return;
     let _a = this.data, vid = _a.bookingVenueId, sd = _a.bookingStartDate,
         st = _a.bookingTimeStart, et = _a.bookingTimeEnd, title = _a.bookingTitle, desc = _a.bookingDesc, dd = _a._dayData;
     if(!vid||!sd||!st||!et){showShortToast(localeCopy.copy_9dc5c7d79f);return;}
-    if(!title){showShortToast(localeCopy.copy_7db68605c6);return;}
+    if (!String(title || '').trim()) return showShortToast(localeCopy.copy_7db68605c6);
+    if (dd && dd.date && dd.date !== sd) return showActionIssue('changed');
     if (this.data.allowUserSelectFlow && !this.data.selectedFlowId) { showShortToast(localeCopy.copy_29ea17e75c); return; }
     const today = getSystemDate();
     if (sd === today && timeToMin(st) < getSystemMinuteOfDay()) { showShortToast(localeCopy.copy_10df33d76e); return; }
@@ -1807,7 +2063,9 @@ Page({
     let err = this._validateRange(dd, sd, st, et);
     if(err) { showShortToast(err); return; }
     const request = orgSession.beginRequest(this, 'createVenueBooking');
-    this.setData({loading:true});
+    this._cancelTimelineWork();
+    this._bookingSaveRequest = request;
+    this.setData({ bookingSaving: true });
     try {
       let res = await callFunction({
         name: 'createVenueBooking',
@@ -1820,7 +2078,9 @@ Page({
       if (!orgSession.isRequestCurrent(this, request)) return;
       if(res.status==='success'){
         showShortToast(submittedText, 'success');
-        this.setData({bookingVisible:false});
+        this._bookingFlowRequest = null;
+        orgSession.beginRequest(this, 'firstVenueCandidates');
+        this.setData({ bookingVisible: false, ...emptyBookingFlow() });
         this.loadPendingCount();
         if (this.data.activeTab === 'bookings') this.loadMyBookings();
         if (this.data.scheduleVisible) this.loadTimetable();
@@ -1833,7 +2093,16 @@ Page({
       } else showBookingFailure(res, localeCopy.copy_ccd4af477f);
     } catch(e) {
       if (orgSession.isRequestCurrent(this, request)) showBookingFailure(e, localeCopy.copy_ccd4af477f);
-    } finally { if (orgSession.isRequestCurrent(this, request)) this.setData({loading:false}); }
+    } finally {
+      if (this._bookingSaveRequest === request) {
+        this._bookingSaveRequest = null;
+        if (orgSession.isRequestCurrent(this, request)) this.setData({ bookingSaving: false });
+        else if (this._isPageVisible && this.data.bookingVisible && orgSession.isCurrent(request.snapshot)) {
+          this.setData({ bookingSaving: false });
+          showActionIssue('unknown');
+        }
+      }
+    }
   },
 
   _validateRange(dayData, sd, st, et) {
@@ -1841,6 +2110,7 @@ Page({
     let bookedSlots = dayData ? (dayData.bookedSlots||[]) : [];
     let activitySlots = dayData ? (dayData.activitySlots||[]) : [];
     let rs = timeToMin(st), re = timeToMin(et);
+    if (re > LAST_BOOKING_MINUTE) return localeCopy.copy_6491116806;
     let mo = mergeIntervals(slotsToIntervals(openSlots));
     let gap = findOpenGap(rs, re, mo);
     if(gap >= 0) return localeCopy.venueClosedAt(minToTime(gap));
@@ -1854,36 +2124,62 @@ Page({
 
   async loadMyBookings() {
     const request = orgSession.beginRequest(this, 'venueMyBookings');
-    this.setData({loading:true});
+    this.setData({ myBookingsLoading: true, myBookingsError: '', myBookingsLoaded: false });
     try {
       const res = await callFunction({ name: 'listMyVenueBookings', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'org_context_required' || res.status === 'request_cancelled') return;
-      if (res.status !== 'success' || !Array.isArray(res.bookings)) return showActionIssue('read');
-      this.setData({ myBookings: res.bookings.map(booking => prepareVenueBookingDetail(booking)) });
+      if (res && (res.status === 'org_context_required' || res.status === 'request_cancelled')) return;
+      if (!res || res.status !== 'success' || !validBookingRows(res.bookings)) return this._myBookingsFailure(res);
+      const myBookings = res.bookings.map(booking => prepareVenueBookingDetail(booking));
+      const patch = { myBookings, myBookingsLoaded: true };
+      if (this.data.activeTab === 'bookings' && this.data.bookingDetailVisible && this.data.bookingDetail) {
+        patch.bookingDetail = myBookings.find(row => sameRecordId(row.id, this.data.bookingDetail.id)) || null;
+        patch.bookingDetailVisible = !!patch.bookingDetail;
+      }
+      this.setData(patch);
     } catch (error) {
-      if (orgSession.isRequestCurrent(this, request) && getErrorText(error)) showActionIssue('read');
+      if (orgSession.isRequestCurrent(this, request)) this._myBookingsFailure(error);
+    } finally {
+      if (orgSession.isRequestCurrent(this, request)) this.setData({ myBookingsLoading: false });
     }
-    finally { if (orgSession.isRequestCurrent(this, request)) this.setData({loading:false}); }
+  },
+
+  _myBookingsFailure(error) {
+    const message = getErrorText(error, localeCopy.copy_e52119b17e);
+    const denied = isVenueAccessDenied(error);
+    const patch = { myBookingsError: message || localeCopy.copy_e52119b17e, myBookingsLoaded: false };
+    if (denied) patch.myBookings = [];
+    if (this.data.activeTab === 'bookings') Object.assign(patch, { bookingDetailVisible: false, bookingDetail: null });
+    this.setData(patch);
+    if (message && (!this.data.activeTab || this.data.activeTab === 'bookings')) {
+      if (denied) showActionIssue('forbidden');
+      else showActionIssue('read');
+    }
+  },
+
+  _myBookingById(id) {
+    if (this.data.myBookingsLoading || this.data.myBookingsError || this.data.myBookingsLoaded === false) return null;
+    return this.data.myBookings.find(row => sameRecordId(row.id, id));
   },
 
   async cancelMyBooking(e) {
     let id = e.currentTarget.dataset.id;
     let that = this;
-    let booking = this.data.myBookings.find(function(b){return sameRecordId(b.id, id);});
-    if (!booking) return showActionIssue('changed');
+    const booking = this._myBookingById(id);
+    if (!booking || booking.canCancel === false) return showActionIssue('changed');
     if (booking.displayStatus === 'inUse') { showShortToast(localeCopy.copy_a22e0c994a); return; }
     if (booking.displayStatus === 'completed') { showShortToast(localeCopy.copy_7d2ebd6d78); return; }
+    if (booking.displayStatus !== 'pending' && booking.displayStatus !== 'approved') return showActionIssue('changed');
     const request = orgSession.beginRequest(this, 'cancelVenueBooking');
     appToast.showModal({
       title: localeCopy.copy_10bd4c9a19, content: localeCopy.copy_ff9e9017e0,
       success: async function(r) {
         if (!r.confirm || !orgSession.isRequestCurrent(that, request)) return;
+        if (that._myBookingById(id) !== booking) return showActionIssue('changed');
         try {
           let res = await callFunction({name:'cancelVenueBooking',data:{id:id}});
           if (!orgSession.isRequestCurrent(that, request)) return;
           if(res.status==='success'){
-            showShortToast(res.message || localeCopy.copy_fd4601c1f9);
             let bookings = that.data.myBookings.map(function(b) {
               return sameRecordId(b.id, id) ? Object.assign({}, b, { status: 'cancelled', displayStatus: 'cancelled' }) : b;
             });
@@ -1900,16 +2196,18 @@ Page({
   async endMyBooking(e) {
     let id = e.currentTarget.dataset.id;
     let that = this;
+    const booking = this._myBookingById(id);
+    if (!booking || booking.canEnd === false || booking.displayStatus !== 'inUse') return showActionIssue('changed');
     const request = orgSession.beginRequest(this, 'endVenueBooking');
     appToast.showModal({
       title: localeCopy.copy_1df9bf856e, content: localeCopy.copy_e7c53f5f68,
       success: async function(r) {
         if (!r.confirm || !orgSession.isRequestCurrent(that, request)) return;
+        if (that._myBookingById(id) !== booking) return showActionIssue('changed');
         try {
           let res = await callFunction({name:'endVenueBooking',data:{id:id}});
           if (!orgSession.isRequestCurrent(that, request)) return;
           if(res.status==='success'){
-            showShortToast(res.message || localeCopy.copy_26f5cb7f15);
             that.loadMyBookings();
             that.loadPendingCount();
             that._emitVenueChanged('end', id);
@@ -1941,14 +2239,35 @@ Page({
     return formatSystemClock(Date.now(), true);
   },
 
+  _pendingReadFailure(error, polling) {
+    const denied = isVenueAccessDenied(error);
+    if (polling && !denied) return;
+    const message = getErrorText(error, pendingCopy.copy_e52119b17e);
+    const patch = { pendingLoadFailed: true, pendingErrorText: message };
+    if (denied) {
+      orgSession.beginRequest(this, 'pendingVenueCandidates');
+      orgSession.beginRequest(this, 'venuePendingCount');
+      Object.assign(patch, {
+        pending: [], pendingLoaded: false, pendingApprovalCount: 0, lastPendingCount: 0, lastPendingSignature: '', lastUpdateTime: '',
+        approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '',
+        nextApproverPickerVisible: false, nextApproverCandidates: [], canDesignateNext: false,
+        nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
+      });
+    }
+    const notify = !polling || this.data.approvalVisible;
+    this.setData(patch);
+    if (message && notify) showShortToast(message);
+  },
+
   async loadPendingData() {
+    orgSession.beginRequest(this, 'venuePendingCount');
     const request = orgSession.beginRequest(this, 'venuePendingApprovals');
     this.setData({ loading: true });
     try {
       let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
-        let pending = (res.pending || []).map(function(rawItem) {
+      if (res.status === 'success' && Array.isArray(res.pending)) {
+        const pending = res.pending.map(function(rawItem) {
           const item = decoratePendingBooking(rawItem);
           if (item.approvalTotalSteps > 0) {
             item._approvalPercent = Math.round(item.approvalCurrentStep / item.approvalTotalSteps * 100);
@@ -1969,38 +2288,33 @@ Page({
         });
         this.setData({
           pending: pending,
+          pendingErrorText: '',
           pendingLoadFailed: false,
           pendingLoaded: true,
-          pendingApprovalCount: pending.length,
+          ...this._pendingCountPatch(pending.length),
           lastPendingCount: pending.length,
           lastPendingSignature: this._buildPendingSignature(pending),
           lastUpdateTime: this._formatTime()
         });
-      } else if (res.status === 'forbidden') {
-        this.setData({ pendingLoadFailed: true });
-        showShortToast(res.message || localeCopy.copy_bba7f8b8ba);
-      } else {
-        this.setData({ pendingLoadFailed: true });
-        showShortToast(pendingCopy.copy_e52119b17e);
-      }
+      } else this._pendingReadFailure(res);
     } catch (e) {
-      if (!orgSession.isRequestCurrent(this, request)) return;
-      this.setData({ pendingLoadFailed: true });
-      showShortToast(pendingCopy.copy_e52119b17e);
+      if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e);
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
     }
   },
 
   async checkForUpdates() {
-    if (this.data.activeTab !== 'approvals') return;
+    if (!this._isPageVisible || this.data.activeTab !== 'approvals' || this.data.loading || this.data.approvalSubmitting) return;
+    const request = orgSession.beginRequest(this, 'venuePendingApprovals');
     try {
-      let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
-      if (res.status === 'success') {
-        let pending = res.pending || [];
+      const res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
+      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+      if (res.status === 'success' && Array.isArray(res.pending)) {
+        const pending = res.pending;
         let count = pending.length;
         let signature = this._buildPendingSignature(pending);
-        if (count !== this.data.lastPendingCount || signature !== this.data.lastPendingSignature) {
+        if (this.data.pendingLoadFailed || count !== this.data.lastPendingCount || signature !== this.data.lastPendingSignature) {
           this.loadPendingData();
         } else if (count > 0) {
           this.setData({ lastUpdateTime: this._formatTime() });
@@ -2008,8 +2322,10 @@ Page({
         if (count !== this.data.pendingApprovalCount) {
           this.setData({ pendingApprovalCount: count });
         }
-      }
-    } catch (e) {}
+      } else this._pendingReadFailure(res, true);
+    } catch (e) {
+      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e, true);
+    }
   },
 
   startPolling() {
@@ -2068,8 +2384,7 @@ Page({
       && Number(flow.stepIndex) + 1 < Number(flow.totalSteps);
     this.setData({
       approvalVisible: true, approvalTarget: item, approvalAction: 'approve', approvalComment: '',
-      canDesignateNext: Boolean(canDesignateNext),
-      nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
+      ...emptyNextApprovers(), canDesignateNext: Boolean(canDesignateNext)
     });
   },
 
@@ -2079,11 +2394,12 @@ Page({
     let item = this.data.pending.find(function(p) { return sameRecordId(p.id, id); });
     if (!item) return;
     if (!this._guardApprovalContext(item)) return;
-    this.setData({ approvalVisible: true, approvalTarget: item, approvalAction: 'reject', approvalComment: '' });
+    this.setData({ ...emptyNextApprovers(), approvalVisible: true, approvalTarget: item, approvalAction: 'reject', approvalComment: '' });
   },
 
   closeApproval() {
-    this.setData({ approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '' });
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
+    this.setData({ ...emptyNextApprovers(), approvalVisible: false, approvalTarget: null, approvalAction: '', approvalComment: '', expandedNodeKey: '' });
   },
 
   onApprovalCommentInput(e) {
@@ -2091,34 +2407,46 @@ Page({
   },
 
   async openNextApproverPicker() {
+    const target = this.data.approvalTarget;
+    if (!this.data.approvalVisible || this.data.approvalAction !== 'approve' || this.data.approvalSubmitting) return;
+    if (!target || !this.data.canDesignateNext) return showActionIssue('changed');
+    const request = orgSession.beginRequest(this, 'pendingVenueCandidates');
     try {
-      const target = this.data.approvalTarget;
-      if (!target) return;
       const res = await callFunction({
         name: 'listVenueApproverCandidates',
         data: { bookingId: target.id, flowId: target.currentFlowId }
       });
+      if (!orgSession.isRequestCurrent(this, request) || this.data.approvalTarget !== target) return;
       if (res.status === 'success') {
         this.setData({
           nextApproverPickerVisible: true,
           nextApproverCandidates: decorateApproverCandidates(res.candidates)
         });
       } else showShortToast(res.message || localeCopy.copy_e58fa637eb);
-    } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb)); }
+    } catch (e) {
+      if (orgSession.isRequestCurrent(this, request) && this.data.approvalTarget === target) showShortToast(getErrorText(e, localeCopy.copy_e58fa637eb));
+    }
   },
 
   closeNextApproverPicker() {
-    this.setData({ nextApproverPickerVisible: false });
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
+    this.setData({ nextApproverPickerVisible: false, nextApproverCandidates: [] });
   },
 
   confirmNextApprovers(e) {
+    if (!this.data.nextApproverPickerVisible || !this.data.approvalVisible || this.data.approvalAction !== 'approve' || this.data.approvalSubmitting) return;
+    if (!this.data.approvalTarget || !this.data.canDesignateNext) {
+      this.closeNextApproverPicker();
+      return showActionIssue('changed');
+    }
+    orgSession.beginRequest(this, 'pendingVenueCandidates');
     const detail = e.detail || {};
     const items = Array.isArray(detail.items) ? detail.items : [];
     this.setData({
       nextApproverAssignmentIds: Array.isArray(detail.keys) ? detail.keys : [],
       nextApproverSelections: items,
       nextApproverRows: approvalPersonRows(items),
-      nextApproverPickerVisible: false
+      nextApproverPickerVisible: false, nextApproverCandidates: []
     });
   },
 
@@ -2142,7 +2470,7 @@ Page({
       if (action === 'approve') data.nextApproverAssignmentIds = this.data.nextApproverAssignmentIds || [];
       let res = await callFunction({ name: endpoint, data: data });
       if (res.status === 'success') {
-        showShortToast(action === 'approve' ? (isFlowApprovalTarget(target) ? pendingCopy.stepApproved : pendingCopy.approvalPassed) : pendingCopy.approvalRejected);
+        if (action === 'approve' && isFlowApprovalTarget(target)) showShortToast(pendingCopy.stepApproved, 'success');
         that.closeApproval();
 
         const targetId = target.id;
@@ -2180,10 +2508,14 @@ Page({
     let id = e.currentTarget.dataset.id;
     let item = this.data.pending.find(function(p) { return sameRecordId(p.id, id); });
     if (item) {
-      this.setData({ approvalVisible: true, approvalTarget: item, approvalAction: '', approvalComment: '' });
+      this.setData({ ...emptyNextApprovers(), approvalVisible: true, approvalTarget: item, approvalAction: '', approvalComment: '' });
     }
   },
 
-  toggleFlowNode(e) { let key = e.currentTarget.dataset.nodeKey; this.setData({ expandedNodeKey: this.data.expandedNodeKey === key ? '' : key }); },
+  toggleFlowNode(e) {
+    const key = e.currentTarget.dataset.nodeKey;
+    if (!key) return;
+    this.setData({ expandedNodeKey: this.data.expandedNodeKey === key ? '' : key });
+  },
   noop() {}
 });

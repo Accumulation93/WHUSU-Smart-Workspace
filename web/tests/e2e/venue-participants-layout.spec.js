@@ -107,6 +107,35 @@ test('participant conditions keep compact actions and preserve selection after s
 });
 
 
+test('collapsed venue participants distinguish selected namesakes without showing other members or identifiers', async ({ page }, info) => {
+  await mockApi(page);
+  const people = [
+    { personId: 'person-first', name: 'Member', assignments: [
+      { id: 'role-one', assignmentLabel: 'Hidden', departmentName: 'North', workGroupName: 'Planning' },
+      { id: 'role-two', departmentName: 'East', workGroupName: 'Planning' }
+    ] },
+    { personId: 'person-second', name: 'Member', assignments: [{ id: 'role-three', departmentName: 'South', workGroupName: 'Planning' }] },
+    { personId: 'person-third', name: 'Member', assignments: [{ id: 'role-four', departmentName: 'Hidden' }] }
+  ];
+  const targets = [{ type: 'people', personIds: ['person-first', 'person-second'] }];
+  await page.route('**/api/getCalendarParticipants', route => route.fulfill({ json: {
+    status: 'success', canEdit: true, version: 1, people, participants: [], targets,
+    departments: [], identities: [], workGroups: [], natures: []
+  } }));
+  await page.goto('/web/calendar/edit?sourceKind=venue_activity&sourceId=activity');
+  const card = page.locator('.calendar-condition-card');
+  const rows = card.locator('.participant-name-row');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().locator('.chip-blue')).toHaveText(['North', 'East']);
+  await expect(rows.last().locator('.chip-blue')).toHaveText('South');
+  await expect(card).not.toContainText(/Hidden|person-|role-/);
+  expect(await card.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await card.screenshot({ path: info.outputPath('venue-participant-namesakes.png') });
+  await card.getByRole('button', { name: copy.editParticipantSource, exact: true }).click();
+  await expect(rows).toHaveCount(0);
+  await expect(card.locator('.readonly-person-table tbody tr')).toHaveCount(2);
+});
+
 test('booking detail reuses the same person table and preserves separate role groups',async({page},info)=>{
   await mockApi(page);
   await page.clock.setFixedTime(new Date('2035-01-01T00:00:00Z'));

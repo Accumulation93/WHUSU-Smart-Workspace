@@ -5,6 +5,7 @@
 .detail-val { flex: 1; min-width: 0; color: #1e293b; line-height: 1.62; white-space: pre-wrap; overflow-wrap: anywhere; }
 .audit-flow-summary--spaced { margin-top: 8rpx; }
 .audit-flow--spaced { margin-top: 6rpx; }
+.venue-flow-status { margin-top: var(--ui-label-gap, 6rpx); }
 .assignment-chip {
   display: inline-flex;
   max-width: 100%;
@@ -21,7 +22,7 @@
   box-sizing: border-box;
 }
 .assignment-chip--compact { margin-left: 8rpx; padding: 4rpx 10rpx; }
-.flow-detail-assignment { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4rpx; margin-top: 6rpx; }
+.flow-detail-assignment { font-size: var(--ui-type-caption); line-height: 1.6; display: flex; align-items: flex-start; flex-wrap: wrap; gap: 4rpx; margin-top: 6rpx; }
 
 /* 组件通过 apply-shared 接收页面导入的 home.wxss；流程卡不得复制第二套。 */
 

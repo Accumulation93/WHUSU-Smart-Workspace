@@ -37,6 +37,17 @@ test('活动重复、历史引用与删除前记录变化使用具体本地拒�
   assert.equal(isReadOnly('deleteScoreActivity'), false);
 });
 
+test('评分公示及审批详情读取失败不能当作提交结果未知', () => {
+  for (const name of [
+    'listAccessibleScoreActivities', 'getLatestPublishedScoreActivity', 'getPublicResults', 'getPublicMeritList',
+    'listAvailableFlowTemplates', 'previewTemplateSteps', 'listMySubmissions', 'listPendingApprovals',
+    'listMyApprovalHistory', 'getSubmissionDetail'
+  ]) assert.equal(isReadOnly(name), true, name);
+  for (const name of ['submitScoreRecord', 'updateAuditSubmission', 'resubmitAudit', 'withdrawAudit', 'approveStep']) {
+    assert.equal(isReadOnly(name), false, name);
+  }
+});
+
 test('混合接口只将已核对的读取动作作为读取，空策略动作仍按写入', () => {
   assert.equal(isReadOnly('admin/auth/policy'), false);
   assert.equal(isReadOnly('admin/auth/policy', { action: 'get' }), true);
@@ -62,12 +73,32 @@ test('业务事实和成功结构保留，成功消息不从后端显示', () =>
   assert.equal(feedback.presentResult(null, copy).status, 'unrecognized_response');
 });
 
+test('场地查询断网或超时可重试，清理旧通知和变更申请仍按操作结果未确认处理', () => {
+  for (const name of ['listVenuesForBooking', 'listMyVenueBookings', 'listVenueApprovalHistory',
+    'getVenueApprovalHistoryDetail', 'listVenueApproverCandidates']) {
+    const readOnly = isReadOnly(name);
+    assert.equal(feedback.feedbackText(null, copy, { readOnly }), copy.readFailed, name);
+    assert.equal(feedback.feedbackText(null, copy, { readOnly, timedOut: true }), copy.readTimeout, name);
+  }
+  for (const name of ['listPendingVenueApprovals', 'createVenueBooking', 'approveVenueBooking',
+    'rejectVenueBooking', 'cancelVenueBooking', 'endVenueBooking']) {
+    assert.equal(feedback.feedbackText(null, copy, { readOnly: isReadOnly(name) }), copy.writeResultUnknown, name);
+  }
+});
+
 test('场地借用明确冲突按已审结果码说明，不解析后端句子', () => {
   for (const code of ['venue_booking_outside_open_hours', 'venue_booking_activity_conflict', 'venue_booking_existing_conflict', 'venue_booking_request_changed']) {
     assert.equal(feedback.feedbackText({ status: 'conflict', code, message: 'UNTRUSTED' }, copy, { messages }), messages[code]);
     assert.ok(messages[code]);
   }
   assert.equal(feedback.feedbackText({ status: 'conflict', message: messages.venue_booking_existing_conflict }, copy, { messages }), copy.writeResultUnknown);
+});
+
+test('日程导出只读取数据，日程增改和人员调整仍按写入提示', () => {
+  assert.equal(feedback.feedbackText(null, copy, { readOnly: isReadOnly('exportCalendar') }), copy.readFailed);
+  for (const name of ['saveCalendarEvent', 'changeCalendarParticipation', 'saveCalendarParticipants']) {
+    assert.equal(isReadOnly(name), false, name);
+  }
 });
 
 test('HTTP认证和限流优先，等待时间只接收受约束整数', () => {

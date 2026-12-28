@@ -1,3 +1,3 @@
 :host { display: inline; }
-.person-link { color: #2563eb; text-decoration: underline; text-decoration-color: #93c5fd; }
+.person-link { color: inherit; text-decoration: none; }
 .person-link-pressed { opacity: 0.72; }

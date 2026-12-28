@@ -21,9 +21,9 @@ module.exports = {
   management: {
     title: '身份卡管理',
     issue: '允许生成核验码',
-    issueHelp: '关闭后，无法生成新核验码。公开核验开启时，已生成且未过期的核验码仍可使用。',
+    issueHelp: '关闭后不再生成新码。若仍允许公开核验，未过期的码可继续使用。',
     publicVerification: '允许公开核验',
-    publicVerificationHelp: '关闭后，无法生成新核验码，已生成的核验码也无法公开核验。有权查看的人员仍可查看身份卡资料。',
+    publicVerificationHelp: '关闭后无法生成新码，已有的码也不能公开核验。身份卡查看权限不变。',
     readOnly: '你可以查看身份卡设置。修改设置需要另行授权。',
     loadFailed: '暂时无法读取身份卡设置。请重试。',
     saved: '身份卡设置已保存'

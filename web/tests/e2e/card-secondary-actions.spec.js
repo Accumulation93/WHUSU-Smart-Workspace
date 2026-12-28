@@ -14,7 +14,7 @@ function css(file, width) {
     .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
 }
 const surfaces = [
-  { name: 'calendar', style: 'workspace/components/calendar-rules/calendar-rules', host: 'calendar-page', actions: `<view class="link ui-text-action" role="button">${calendar.edit}</view><view class="link ui-text-action" role="button">${calendar.duplicate}</view><view class="link ui-text-action" role="button">${calendar.disabled}</view>` },
+  { name: 'calendar', style: 'workspace/components/calendar-rules/calendar-rules', host: 'calendar-page', actions: `<view class="link ui-text-action" role="button">${calendar.editAudienceGroup}</view><view class="link ui-text-action" role="button">${calendar.duplicate}</view><view class="link ui-text-action" role="button">${calendar.disabled}</view>` },
   { name: 'audit', style: 'workspace/pages/admin/admin', host: 'page', actions: `<view class="link danger-link audit-record-action ui-text-action" role="button">${governance.deleteConfirm}</view>` },
   { name: 'venue', style: 'venue/pages/venueManage/venueManage', host: 'page venue-manage-page', rowClass: 'booking-secondary-actions', actions: `<button class="secondary-btn link">${direct.directApproveAction}</button><button class="danger-btn link danger">${governance.deleteConfirm}</button>` },
   { name: 'history', style: 'org/pages/authorizationChanges/authorizationChanges', host: 'page permission-page', actions: `<button class="secondary-btn link authorization-compact">${ui.previewRestore}</button>` },
@@ -46,8 +46,14 @@ test('native card secondary actions stay compact and right aligned', async ({ pa
     await page.screenshot({ path: testInfo.outputPath('native-card-' + surface.name + '.png'), fullPage: true, animations: 'disabled' });
     if (['calendar', 'audit'].includes(surface.name)) {
       if (surface.name === 'calendar') await row.evaluate(node => node.classList.add('calendar-actions-disabled'));
-      await row.locator('[role="button"]').first().evaluate(node => node.setAttribute('aria-disabled', 'true'));
-      await expect(row.locator('[role="button"]').first()).toHaveCSS('opacity', '0.55');
+      const disabled = row.locator('[role="button"]').first();
+      await disabled.evaluate(node => node.setAttribute('aria-disabled', 'true'));
+      await expect(disabled).toHaveCSS('opacity', '1');
+      await expect(disabled).toHaveCSS('color', 'rgb(101, 117, 139)');
+      await expect(disabled).toHaveCSS('background-color', 'rgb(241, 241, 242)');
+      await expect(disabled).toHaveCSS('background-image', 'none');
+      await expect(disabled).toHaveCSS('box-shadow', 'none');
+      await expect(disabled).toHaveCSS('filter', 'none');
     }
   }
 });

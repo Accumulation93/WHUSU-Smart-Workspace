@@ -12,7 +12,7 @@
         </view>
         <view wx:if="{{config.expanded}}" class="configuration-details">
           <configuration-detail sections="{{config.preview.sections}}" />
-          <view wx:if="{{config.canEdit}}" class="configuration-actions"><button class="secondary-btn configuration-edit ui-motion-button" disabled="{{disabled}}" data-item-index="{{config.itemIndex}}" bindtap="edit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.editCopied}}</button></view>
+          <view wx:if="{{config.canEdit}}" class="configuration-actions"><button class="secondary-btn configuration-edit ui-motion-button ui-action-compact" disabled="{{disabled}}" data-item-index="{{config.itemIndex}}" bindtap="edit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{text.editCopied}}</button></view>
         </view>
       </view>
     </view>

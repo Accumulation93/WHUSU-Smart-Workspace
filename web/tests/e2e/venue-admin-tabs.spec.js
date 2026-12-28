@@ -39,6 +39,7 @@ test('native venue tabs preserve purpose drafts and successful writes reread wit
   });
   await page.goto('/web/venue/manage');
   await expect(page.locator('.venue-admin-tabs button')).toHaveText([ui.copy_ceffdfcdd7, ui.copy_20ba89a1cc, ui.copy_e7f0a24301, ui.bookingPurposesTab]);
+  await expect(page.getByText(ui.copy_257b230e01, { exact: true })).toBeVisible();
   const originalViewport = page.viewportSize();
   await page.setViewportSize({ width: 310, height: 844 });
   const tabGeometry = await page.locator('.venue-admin-tabs button').evaluateAll(elements => elements.map(element => {
@@ -62,6 +63,7 @@ test('native venue tabs preserve purpose drafts and successful writes reread wit
   await expect(page.getByRole('alert')).toHaveText(messages.venue_purpose_duplicate);
   await page.getByRole('button', { name: ui.copy_4f9ebda03b, exact: true }).click();
   await expect(page.getByRole('button', { name: copy.common.retry, exact: true })).toBeEnabled();
+  await expect(page.locator('.toast')).toHaveText(ui.purposeSaved);
   await tab(page, ui.copy_ceffdfcdd7).click();
   await tab(page, ui.bookingPurposesTab).click();
   await expect(page.getByLabel(ui.copy_a97eb08acb)).toHaveValue(' Meeting ');
@@ -88,7 +90,8 @@ test('purpose edit accepts 200 unicode codepoints, rejects 201 and delete confir
     purposes = []; return route.fulfill({ json: { status: 'success' } });
   });
   await page.goto('/web/venue/manage');
-  await expect(page.locator('.venue-admin-tabs button')).toHaveText([ui.bookingPurposesTab]);
+  await expect(page.getByText(ui.copy_d37b64cc9d, { exact: true })).toBeVisible();
+  await expect(page.locator('.venue-admin-tabs')).toHaveCount(0);
   await page.getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
   const input = page.getByLabel(ui.copy_a97eb08acb);
   await input.fill('😀'.repeat(201));
@@ -120,6 +123,7 @@ test('purpose edit accepts 200 unicode codepoints, rejects 201 and delete confir
   await page.setViewportSize(originalViewport);
   await page.getByRole('button', { name: ui.copy_27e5395986, exact: true }).click();
   await expect(input).toHaveValue(''); await expect(page.locator('.purpose-row')).toContainText('😀'.repeat(200));
+  await expect(page.locator('.toast')).toHaveCount(0);
   const remove = page.locator('.purpose-row').getByRole('button', { name: ui.copy_acc985cabc, exact: true });
   await remove.click();
   await expect(page.getByRole('dialog')).toContainText('😀'.repeat(200));
@@ -158,6 +162,7 @@ test('management list merges pending outside date range, filters computed status
   });
   await page.goto('/web/venue/manage'); await tab(page, ui.copy_20ba89a1cc).click();
   await expect(page.locator('.booking-row')).toHaveCount(2);
+  await expect(page.getByText(ui.copy_644b2a280c, { exact: true })).toBeVisible();
   expect(requests.some(request => request.status === 'pending' && !request.timeFrom && !request.timeTo)).toBe(true);
   expect(requests.some(request => / 00:00$/.test(request.timeFrom) && / 23:59$/.test(request.timeTo))).toBe(true);
   await page.getByRole('button', { name: ui.copy_dc59906817, exact: true }).click();
@@ -171,6 +176,71 @@ test('management list merges pending outside date range, filters computed status
   await tab(page, ui.copy_e7f0a24301).click();
   await expect(page).toHaveURL(/venue\/manage$/);
   await expect(tab(page, ui.copy_e7f0a24301)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('booking filters match displayed status and keep out-of-range pending rows only in all or pending', async ({ page }) => {
+  await setup(page, { 'venue.bookings': true });
+  await page.clock.setFixedTime(new Date('2026-12-31T04:00:00Z'));
+  const pending = [{ id: 'old', title: 'Outside', status: 'pending' }, { id: 'recent', title: 'Inside', status: 'pending' }];
+  const timed = [pending[1],
+    { id: 'next', title: 'Upcoming', status: 'approved', timeStart: '2026-12-31T05:00:00Z', timeEnd: '2026-12-31T06:00:00Z' },
+    { id: 'now', title: 'Active', status: 'approved', timeStart: '2026-12-31T04:00:00Z', timeEnd: '2026-12-31T05:00:00Z' },
+    { id: 'past', title: 'Past', status: 'approved', timeStart: '2026-12-31T03:00:00Z', timeEnd: '2026-12-31T04:00:00Z' },
+    { id: 'utc', title: 'Legacy', status: 'approved', timeStart: '2026-12-31 04:00:00.000', timeEnd: '2026-12-31 05:00:00.000' },
+    { id: 'no', title: 'Rejected', status: 'rejected' }, { id: 'gone', title: 'Cancelled', status: 'cancelled' }];
+  const requests = [];
+  await page.route('**/api/listAllVenueBookings', route => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    const bookings = body.timeFrom ? timed.filter(row => !body.status || row.status === body.status) : pending;
+    return route.fulfill({ json: { status: 'success', bookings } });
+  });
+  await page.goto('/web/venue/manage');
+  const titles = page.locator('.booking-row .list-row-title');
+  const all = ['Outside', 'Inside', 'Upcoming', 'Active', 'Past', 'Legacy', 'Rejected', 'Cancelled'];
+  await expect(titles).toHaveText(all);
+  for (const [label, status, expected] of [
+    [ui.copy_858ac5210a, 'approved', ['Upcoming']], [ui.copy_e168d7f67e, 'approved', ['Active', 'Legacy']],
+    [ui.copy_dc59906817, 'approved', ['Past']], [ui.copy_b7adca39ec, 'rejected', ['Rejected']],
+    [ui.copy_6ba7eb982c, 'cancelled', ['Cancelled']], [ui.copy_310d71700e, 'pending', ['Outside', 'Inside']],
+    [ui.copy_835048fcaf, undefined, all]
+  ]) {
+    requests.length = 0;
+    await page.locator('.filter-scroll').first().getByRole('button', { name: label, exact: true }).click();
+    await expect(titles).toHaveText(expected);
+    expect(requests).toContainEqual({ status: 'pending' });
+    const range = requests.find(body => body.timeFrom);
+    expect(range.status).toBe(status);
+    expect(range.timeFrom).toMatch(/ 00:00$/);
+    expect(range.timeTo).toMatch(/ 23:59$/);
+  }
+});
+
+test('revoked booking access clears the previous list and retry reloads read-only data', async ({ page }) => {
+  await setup(page, { 'venue.bookings': true, 'venue.approvals': true });
+  let denied = 0;
+  const writes = [];
+  page.on('request', request => { if (/\/(?:approve|reject|directApprove|delete)VenueBooking/.test(request.url())) writes.push(request.url()); });
+  await page.route('**/api/listAllVenueBookings', route => {
+    const body = route.request().postDataJSON();
+    if (denied && body.timeFrom) return route.fulfill({ status: denied, json: { status: 'forbidden' } });
+    return route.fulfill({ json: { status: 'success', bookings: [{ id: 'private', title: 'Private', status: 'pending', userCanApprove: true }] } });
+  });
+  await page.goto('/web/venue/manage');
+  await tab(page, ui.copy_20ba89a1cc).click();
+  const approve = page.locator('.booking-row').getByRole('button', { name: ui.copy_1bb7eb3e1a, exact: true });
+  for (const http of [200, 403]) {
+    await expect(approve).toBeEnabled();
+    denied = http;
+    await page.locator('.filter-scroll').first().getByRole('button', { name: ui.copy_310d71700e, exact: true }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.locator('.booking-row')).toHaveCount(0);
+    await expect(page.locator('.filter-scroll').last().getByText('Room', { exact: true })).toHaveCount(0);
+    denied = 0;
+    await page.getByRole('button', { name: copy.common.retry, exact: true }).click();
+    await expect(approve).toBeEnabled();
+  }
+  expect(writes).toEqual([]);
 });
 
 test('management approval keeps failed comments and uses step endpoint with native parameters before rereading', async ({ page }) => {
@@ -204,10 +274,52 @@ test('booking permission alone shows no approvals and independent read failures 
     return route.fulfill({ json: fail && !body.timeFrom ? { status: 'error', message: 'Pending read failed' } : { status: 'success', bookings: [{ id: 'b1', title: 'Retained', status: 'pending', userCanApprove: true }] } });
   });
   await page.goto('/web/venue/manage'); await expect(page.locator('.booking-row')).toHaveCount(1);
-  await expect(page.locator('.venue-admin-tabs button')).toHaveText([ui.copy_20ba89a1cc]);
+  await expect(page.getByText(ui.copy_6f2d641ad8, { exact: true })).toBeVisible();
+  await expect(page.locator('.venue-admin-tabs')).toHaveCount(0);
+  await expect(page.getByText(ui.copy_644b2a280c, { exact: true })).toHaveCount(0);
   await expect(page.locator('.booking-actions')).toHaveCount(0);
   fail = true; await page.getByRole('button', { name: ui.copy_dc59906817, exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText(feedback.readFailed); await expect(page.locator('.booking-row')).toContainText('Retained');
   await page.locator('.booking-row').click(); await expect(page.getByRole('dialog')).toHaveCount(0);
   fail = false; await page.getByRole('button', { name: copy.common.retry, exact: true }).click(); await expect(page.locator('.booking-row')).toHaveCount(0);
+});
+
+test('venue descriptions only promise actions held by the active management role', async ({ page }, testInfo) => {
+  await setup(page);
+  const read = ['venue.resources.read', 'venue.bookings.read'];
+  const updates = ['venue.resources.update', 'venue.openRules.update', 'venue.approvals.update'];
+  const approve = 'venue.bookings.approve';
+  const full = [...read, ...updates, approve];
+  let granted = read;
+  await page.route('**/api/getCurrentAuthorizationAccess', route => route.fulfill({ json: {
+    status: 'success', mode: 'enforced', role: 'admin', contextId: 'ctx-admin', organizationId: 'org-1',
+    capabilities: full, grantedCapabilities: granted
+  } }));
+  await page.route('**/api/listAllVenueBookings', route => route.fulfill({ json: {
+    status: 'success', bookings: [{ id: 'b', title: 'Schedule', venueName: 'Room', venueLocation: 'Building A',
+      displayFacts: { venueName: 'Room', creatorName: 'Member', creatorType: 'user', assignmentLabel: 'Role' },
+      status: 'pending', userCanApprove: true }]
+  } }));
+  for (const [name, permissions, manages, approves] of [
+    ['read', read, false, false],
+    ['partial', [...read, updates[0], updates[1], approve], false, true],
+    ['rules', [...read, ...updates], true, false],
+    ['full', full, true, true]
+  ]) {
+    granted = permissions;
+    await page.goto('/web/venue/manage');
+    await expect(page.locator('.venue-resource')).toHaveCount(1);
+    await expect(page.getByText(ui.copy_efffdc0050, { exact: true })).toBeVisible();
+    if (name === 'read' || name === 'full') await page.locator('section').filter({ has: page.locator('.venue-resource') }).last()
+      .screenshot({ path: testInfo.outputPath(name + '-venues.png') });
+    await expect(page.getByText(ui.copy_257b230e01, { exact: true })).toHaveCount(manages ? 1 : 0);
+    await expect(page.getByRole('button', { name: ui.copy_e040ae3016, exact: true })).toHaveCount(permissions.includes(updates[0]) ? 1 : 0);
+    await tab(page, ui.copy_20ba89a1cc).click();
+    await expect(page.locator('.booking-row')).toContainText('Room · Building A');
+    await expect(page.getByText(ui.copy_6f2d641ad8, { exact: true }).last()).toBeVisible();
+    if (name === 'read' || name === 'full') await page.locator('section').filter({ has: page.locator('.booking-row') }).last()
+      .screenshot({ path: testInfo.outputPath(name + '-bookings.png') });
+    await expect(page.getByText(ui.copy_644b2a280c, { exact: true })).toHaveCount(approves ? 1 : 0);
+    await expect(page.locator('.booking-actions button')).toHaveCount(approves ? 2 : 0);
+  }
 });

@@ -1,6 +1,6 @@
 'use strict';
 
-// 不依赖浏览器全局或 Node Buffer，供微信 AppService 的表格上传/导出使用。
+
 const ALPHABET='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 function encodeBinaryBase64(binary){
 const chunks=[];

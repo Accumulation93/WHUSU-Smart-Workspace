@@ -1,8 +1,8 @@
 const appToast=require('../../../../../../../../utils/appToast');
 const showActionIssue=require('../../../../../utils/actionFeedback');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/settingsBehavior');
-// Behavior: settings tab — auto-extracted from admin.js
-// Zero functional changes. All methods preserved exactly.
+
+
 const utils=require('./adminUtils');
 const orgSession=require('../../../../../../../../utils/orgSession');
 const dateTime=require('../../../../../../../../utils/dateTime');
@@ -261,7 +261,7 @@ appToast.showLoading({title:localeCopy.copy_4706701186,mask:true});
 
 let createdOrganization=null;
 try{
-// 创建确认后立即保存已生成的编号，后续失败不能重复创建。
+
 const saveResult=await this.callCloud('saveOrganization',{name:organizationName});
 if(saveResult.status!=='success'){
 appToast.hideLoading();
@@ -273,7 +273,7 @@ return;
 createdOrganization=saveResult.organization;
 this.setData({orgFormData:{id:createdOrganization.id,name:organizationName}});
 await this.loadOrganizations();
-// 设置系统默认值，不切换当前会话。
+
 const result=await this.callCloud('switchOrganization',{
 organizationId:saveResult.organization.id,
 organizationName

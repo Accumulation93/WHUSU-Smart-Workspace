@@ -53,6 +53,7 @@ async function run() {
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { Component: value => { definition = value; }, wx: global.wx,
     require(name) {
       if (name.endsWith('/orgSession')) return session;
+      if (name.endsWith('/pageKeyboard')) return require('../miniprogram/utils/pageKeyboard');
       if (name.endsWith('/eventBus')) return { on() {}, off() {} };
       if (name.endsWith('/api')) return { callFunction: () => new Promise(resolve => { resolveRead = resolve; }), getErrorText: () => 'failed' };
       if (name.endsWith('/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 80 }) };

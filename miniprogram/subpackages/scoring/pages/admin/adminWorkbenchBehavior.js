@@ -1,3 +1,4 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const appToast = require('../../../../utils/appToast');
 const generatedLocaleCopy = require('../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const personnelLocaleCopy = require('../../../../locales/zh-CN/adminPersonnel');
@@ -17,6 +18,7 @@ const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
 const adminPermissions = require('../../../../utils/adminPermissions');
+const { readPersonalDirectory } = require('../../../../utils/objectiveDirectory');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
@@ -46,6 +48,7 @@ const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 
 module.exports = Behavior({
   behaviors: [
+    pageKeyboardBehavior,
     sharedApi,
     dialogKeyboardBehavior,
     dictionaryFeedbackBehavior,
@@ -110,8 +113,10 @@ module.exports = Behavior({
     canReadAdmins: false,
     canWriteAdmins: false,
     hrInfoMode: 'profiles',
+    hrInfoModes: [],
+    canUseHrProfiles: false,
     activeTab: utils.TAB_LIST[0],
-    visibleTabs: utils.TAB_LIST,
+    visibleTabs: [],
     subAppLabel: '',
     subjectiveAvailable: false,
     objectiveEditing: false,
@@ -151,7 +156,7 @@ module.exports = Behavior({
     adminLevelOptions: [localeCopy.copy_fd31650797],
     adminLevelValues: ['admin'],
     activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,
-    activityList: [],
+    activityList: [], activityListNotice: '',
     currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
     currentActivityName: '',
     templateForm: emptyTemplateForm(),
@@ -168,6 +173,7 @@ module.exports = Behavior({
       'directoryPickerVisible',
       'dragActive',
       'showTemplateCsvDialog',
+      'showHrTemplateEditor',
       'hrProfileExportVisible',
       'hrTemplateSwitchVisible',
       'hrTemplateSwitchBlockVisible',
@@ -240,7 +246,7 @@ module.exports = Behavior({
     resultFilterOptions: {
       departments: [localeCopy.copy_31d4595959],
       identities: [localeCopy.copy_31d4595959],
-      workGroups: [localeCopy.copy_31d4595959]
+      workGroups: [{ label: localeCopy.copy_31d4595959, value: localeCopy.copy_31d4595959, departmentName: '' }]
     },
     resultViewOptions: [
       { value: 'overview', label: localeCopy.copy_a6f7e5f124 },
@@ -365,6 +371,7 @@ module.exports = Behavior({
     detailWorkGroupValue: 0,
     detailFieldValues: {},
     detailFieldDates: {},
+    detailFieldDateTexts: {},
     detailFieldDateTimes: {},
     detailHrPendingValues: {},
     detailHrAuditStatus: '',
@@ -517,6 +524,7 @@ module.exports = Behavior({
     showDesignationPicker: false,
     designationPickerClauseId: '',
     designationPickerPubId: '',
+    designationPickerQuota: '',
     designationPickerHrList: [],
     designationPickerFilteredList: [],
     designationPickerSelectedIds: [],
@@ -542,7 +550,8 @@ module.exports = Behavior({
     meritSummaryFilterWg: localeCopy.copy_31d4595959,
     meritSummaryDeptOptions: [localeCopy.copy_31d4595959],
     meritSummaryIdentOptions: [localeCopy.copy_31d4595959],
-    meritSummaryWgOptions: [localeCopy.copy_31d4595959],
+    meritSummaryWgOptions: [{label: localeCopy.copy_31d4595959, departmentName: ''}],
+    meritSummaryWgIndex: 0,
     meritSummaryLoading: false,
     meritSummaryLoaded: false,
     meritSummaryLoadFailed: false,
@@ -573,9 +582,12 @@ module.exports = Behavior({
     this.bindDialogKeyboard();
     const consumed = orgSession.consume(this);
     const organizationChanged = consumed.changed;
-    const preservedTab = this.data.activeTab;
     if (organizationChanged) {
       orgSession.invalidateRequests(this);
+      this._stampFileOwner = null;
+      this._verifyFileOwner = null;
+      this._stampImageData = '';
+      this._verificationFileBase64 = '';
       this._bootstrapKey = '';
       this._bootstrapComplete = false;
       this._bootstrapPromise = null;
@@ -584,8 +596,8 @@ module.exports = Behavior({
       this._hrList = [];
       this.setData({
         authBatchOutcome: null, authActionLoadingKey: '',
-        activeTab: preservedTab,
-        activityList: [],
+        hasPermission: false, objectivePending: false,
+        activityList: [], activityListNotice: '',
         currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId: '',
         currentActivityName: '',
         activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,
@@ -708,6 +720,9 @@ module.exports = Behavior({
         stampGrantSaving: false,
         stampGrantError: '',
         stampLoadError: '',
+        stampForm: { id: '', name: '', imageData: '' }, stampFormError: '', stampImagePreview: '', stampImageReading: false,
+        verificationFilePath: '', verificationFileName: '', verificationFileReading: false, verificationFileSize: 0,
+        verificationInputNumber: '', verificationResult: null,
         auditFlowTemplates: [], auditTemplateLoadError: '',
         auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '',
         stamps: [],
@@ -734,8 +749,8 @@ module.exports = Behavior({
     }
     this.startPermissionCheckGuard();
     this.bootstrapPage().then(() => {
-      if (!orgSession.isCurrent(consumed.snapshot)) return null;
-      const activeTab = organizationChanged ? preservedTab : this.data.activeTab;
+      if (!this._pageVisible || !this.data.hasPermission || !orgSession.isCurrent(consumed.snapshot)) return null;
+      const activeTab = this.data.activeTab;
       if (this._subApp === 'scoring' && ['results', 'publications'].indexOf(activeTab) >= 0) {
         return this._refreshActiveOrganizationTab(activeTab);
       }
@@ -756,6 +771,7 @@ module.exports = Behavior({
   },
 
   workbenchHide() {
+    this._correctionTarget = null;
     this._tabRun = (this._tabRun || 0) + 1;
     this._identityPendingPayload = null;
     this._pageVisible = false;
@@ -776,12 +792,14 @@ module.exports = Behavior({
       } : {}),
       identityPreview: null, identityVisibleList: [], identityNatureOptions: [], identityActionNotice: '',
       authBatchOutcome: null, authActionLoadingKey: '',
+      savingDetailHr: false, personCorrectionVisible: false, personCorrectionPreview: null,
+      personCorrectionConfirmed: false, personCorrectionProfileValues: {},
       auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '', 'loadingMap.auditTemplateDirectory': false,
       auditPersonnelPickerVisible: false, auditPersonnelPickerOptions: [], auditPersonnelPickerValue: [],
       auditMultiPickerVisible: false, auditMultiPickerItems: [], auditMultiPickerValue: [], auditMultiPickerFilters: [], auditMultiPickerDeptTabs: [],
       auditAssignmentPickerVisible: false, auditAssignmentPickerOptions: [], auditAssignmentPickerValue: [], auditAssignmentPickerHint: '',
       verificationPermissions: [], verificationGrantHrId: '', verificationGrantHrName: '', verificationResult: null,
-      verificationFilePath: '', verificationFileName: '', verificationFileBase64: '', verificationFileSize: 0,
+      'loadingMap.verifyChain': false,
       managedDepartmentList: [], managedIdentityList: [], managedWorkGroupList: [] });
     this.unbindDialogKeyboard();
     this.clearPermissionCheckGuard();
@@ -796,6 +814,10 @@ module.exports = Behavior({
 
   workbenchUnload() {
     this._pageVisible = false;
+    this._stampFileOwner = null;
+    this._verifyFileOwner = null;
+    this._stampImageData = '';
+    this._verificationFileBase64 = '';
     this.unbindDialogKeyboard();
     this.releaseDialogScrollLock();
     this.clearPermissionCheckGuard();
@@ -881,6 +903,9 @@ module.exports = Behavior({
   onObjectiveCategories(event) {
     const { activityId, groups, ready, assignments } = event.detail;
     if (activityId !== this.data.currentActivityId || this.data.activeTab !== 'rules') return;
+    // 面板挂载时会先通知空目录，父页切换页签已清空时不能在本次更新里再写一次。
+    if (!ready && !this.data.objectiveReady && !groups.length && !(this.data.objectiveCategories || []).length &&
+        !Object.keys(assignments || {}).length && !Object.keys(this.data.objectiveByRule || {}).length) return;
     this.setData({ objectiveCategories: groups, objectiveByRule: assignments || {}, objectiveReady: Boolean(ready) });
   },
 
@@ -899,8 +924,20 @@ module.exports = Behavior({
     if (action === 'remove') return panel.remove(event);
   },
 
+  onObjectiveEntryError(event) {
+    const { index, session } = event.detail;
+    const panel = this.selectComponent('#objective-panel');
+    if (!panel) return;
+    const { revealScoringEditor } = require('./modules/editorNavigation');
+    revealScoringEditor(this, '#objective-answer-' + index, '#objective-panel', () =>
+      this.selectComponent('#objective-panel') === panel && panel.data.manual &&
+      panel.data.manual.entrySession === session && panel.data.manual.invalidIndex === index);
+  },
+
   onObjectiveStateChange(event) {
     const { busy, visible, editing } = event.detail;
+    if (this.data.objectiveBusy === Boolean(busy) && this.data.objectivePickerVisible === Boolean(visible) &&
+        this.data.objectiveEditing === Boolean(editing)) return;
     this.setData({ objectiveBusy: Boolean(busy), objectivePickerVisible: Boolean(visible), objectiveEditing: Boolean(editing) });
     if (this.data.embeddedWorkbench) this.triggerEvent('objectivechange', { busy, visible });
   },
@@ -908,9 +945,21 @@ module.exports = Behavior({
   onObjectiveScoresChanged() {
     this._scoreResultsLoadedKey = '';
     this._scoreResultsLoadedAt = 0;
+    if (this.data.embeddedWorkbench) this.triggerEvent('ruleschanged');
   },
 
-  applySubAppFilter(profileOverride) {
+  onPersonalDirectoryChange(event) {
+    if (event.detail.available || !this._pageVisible || !this.data.hasPermission ||
+        this.data.activeTab !== 'rules' || this.data.subjectiveAvailable) return;
+    const tabs = this._visibleTabs.filter(tab => tab !== 'rules');
+    this._visibleTabs = tabs;
+    const activeTab = tabs[0] || '';
+    this.setData({ visibleTabs: tabs, activeTab, hasPermission: tabs.length > 0,
+      objectiveBusy: false, objectiveEditing: false, objectivePickerVisible: false });
+    if (activeTab === 'results' || activeTab === 'publications') this._refreshActiveOrganizationTab(activeTab);
+  },
+
+  applySubAppFilter(profileOverride, personalAvailable = false) {
     const subApp = this._subApp || 'scoring';
     const SUB_APP_ADMIN_TABS = {
       scoring: ['activities', 'templates', 'rules', 'results', 'publications'],
@@ -921,8 +970,8 @@ module.exports = Behavior({
     const profile = profileOverride || adminPermissions.getAdminProfile();
     this._visibleTabs = adminPermissions.filterTabs(SUB_APP_ADMIN_TABS[subApp] || SUB_APP_ADMIN_TABS.scoring, profile);
     const subjectiveAvailable = this._visibleTabs.includes('rules');
-    if (subApp === 'scoring' && !subjectiveAvailable && (this._visibleTabs.length || orgSession.getSnapshot().role === 'admin')) {
-      // 导入资格由项目分派单独决定。仅有导入任务不开放其他管理页面。
+    if (subApp === 'scoring' && !this.data.embeddedWorkbench && !subjectiveAvailable && personalAvailable) {
+      // 内嵌工作台由业务首页提供录入入口，独立管理页只为实际分配的任务补充入口。
       const trailing = this._visibleTabs.findIndex(tab => tab === 'results' || tab === 'publications');
       this._visibleTabs.splice(trailing < 0 ? this._visibleTabs.length : trailing, 0, 'rules');
     }
@@ -1006,7 +1055,9 @@ module.exports = Behavior({
     } catch (error) {
       if (!this._pageVisible || authorizationGeneration !== this._authorizationReadGeneration || this.sessionIdentityChanged(activeSession)) return;
       this.clearPermissionCheckGuard();
-      this.setData({ user: null, hasPermission: false, permissionChecked: true, isSuperAdmin: false,
+      this._bootstrapKey = '';
+      this._visibleTabs = [];
+      this.setData({ user: null, hasPermission: false, visibleTabs: [], permissionChecked: true, isSuperAdmin: false,
         canReadOrganizations: false, canRenameOwnOrganization: false, organizationList: [], orgFormVisible: false,
         canManageAdmins: false, canReadAdmins: false, canWriteAdmins: false, permissionNotice: authorizationCopy.operationFailed });
       return;
@@ -1046,11 +1097,13 @@ module.exports = Behavior({
       activeSession = orgSession.getSnapshot();
       activeRole = activeSession.role || '';
       if (!adminProfile || activeRole !== 'admin') {
+        this._bootstrapKey = '';
         this._visibleTabs = [];
         this.clearPermissionCheckGuard();
         this.setData({
           user: null,
           hasPermission: false,
+          visibleTabs: [],
           permissionChecked: true,
           isSuperAdmin: false,
           canManageAdmins: false,
@@ -1086,7 +1139,21 @@ module.exports = Behavior({
     const isSuperAdmin = !!adminProfile && activeRole === 'admin' && adminProfile.adminLevel === 'super_admin';
     const actionCapabilities = {};
     (access.grantedCapabilities || []).forEach(capability => { actionCapabilities[capability] = true; });
-    this.applySubAppFilter(adminProfile);
+    let personalAvailable = false;
+    let permissionNotice = '';
+    if (this._subApp === 'scoring' && !this.data.embeddedWorkbench &&
+        !adminPermissions.filterTabs(['rules'], adminProfile).length) {
+      try {
+        const response = await callFunction({ name: 'listObjectiveScoreItems', data: {} });
+        personalAvailable = readPersonalDirectory(response).items.length > 0;
+      } catch (error) {
+        if (!(error && (error.statusCode === 403 || (error.data && error.data.status === 'forbidden')))) {
+          permissionNotice = this.data.objectiveCopy.loadFailed;
+        }
+      }
+      if (!this._pageVisible || authorizationGeneration !== this._authorizationReadGeneration || this.sessionIdentityChanged(activeSession)) return;
+    }
+    this.applySubAppFilter(adminProfile, personalAvailable);
 
     const allowed = (legacy, actions) => access.mode === 'enforced'
       ? actions.some(action => actionCapabilities[action] === true) : adminPermissions.hasAny(adminProfile, legacy);
@@ -1100,8 +1167,14 @@ module.exports = Behavior({
       'auth.accounts.resetPassphrase', 'auth.accounts.revokePassphrase', 'auth.accounts.revokeSession',
       'auth.accounts.manageRecoveryCode', 'auth.accounts.approveRecovery'
     ]);
-    const canUseHrProfiles = canReadAuthGovernance || allowed(['hr.people', 'hr.people.delete', 'hr.import', 'hr.profile_review', 'auth.policy.manage'],
-      ['hr.people.read', 'hr.people.create', 'hr.people.update', 'hr.people.delete', 'hr.import.read', 'hr.profileReview.read', 'auth.policy.read']);
+    const canUseHrProfiles = canReadAuthGovernance || allowed(['hr.people', 'hr.people.delete', 'hr.import', 'hr.profile_review'],
+      ['hr.people.read', 'hr.people.create', 'hr.people.update', 'hr.people.delete', 'hr.import.read', 'hr.import.create', 'hr.profileReview.read',
+        'hr.profileMigration.read', 'hr.profileMigration.request', 'hr.profileMigration.approve', 'hr.profileMigration.execute']);
+    const canManageAuthPolicy = allowed(['auth.policy.manage'], ['auth.policy.read', 'auth.policy.update']);
+    const hrInfoModes = [];
+    if (canUseHrProfiles) hrInfoModes.push('profiles');
+    if (canManageDirectory) hrInfoModes.push('directory');
+    if (canManageAuthPolicy) hrInfoModes.push('policy');
     const activeOrgId = activeSession.orgId || '';
     const bootstrapKey = [
       this._subApp || 'scoring',
@@ -1112,10 +1185,15 @@ module.exports = Behavior({
       adminProfile.adminLevel || '',
       access.mode,
       access.revision,
+      this._visibleTabs.join(','),
+      hrInfoModes.join(','),
+      personalAvailable,
       (adminProfile.permissionKeys || []).slice().sort().join(',')
     ].join('::');
 
     if (this._bootstrapKey === bootstrapKey && (this._bootstrapComplete || this._bootstrapPromise)) {
+      this.clearPermissionCheckGuard();
+      this.setData({ permissionChecked: true, permissionNotice });
       return this._bootstrapPromise;
     }
     this._bootstrapKey = bootstrapKey;
@@ -1135,6 +1213,7 @@ module.exports = Behavior({
       authorizationEnforced: access.mode === 'enforced',
       actionCapabilities,
       hasPermission: this._visibleTabs.length > 0,
+      permissionNotice,
       objectivePending: false,
       permissionChecked: true,
       isSuperAdmin,
@@ -1161,7 +1240,9 @@ module.exports = Behavior({
       canReviewHrProfile: allowed(['hr.profile_review'], ['hr.profileReview.approve']),
       canBrowseHrInfo,
       canManageDirectory,
-      hrInfoMode: !canUseHrProfiles && canManageDirectory ? 'directory' : this.data.hrInfoMode,
+      canUseHrProfiles,
+      hrInfoModes,
+      hrInfoMode: hrInfoModes.includes(this.data.hrInfoMode) ? this.data.hrInfoMode : (hrInfoModes[0] || ''),
       canManageHrProfileTemplates: allowed(['hr.profile_templates.manage'], ['hr.profileTemplates.create', 'hr.profileTemplates.update']),
       canReadHrProfileTemplates: allowed(['hr.profile_templates.manage', 'hr.profile_templates.select', 'hr.profile_templates.manage.delete'], ['hr.profileTemplates.read', 'hr.profileSelection.read']),
       canCreateHrProfileTemplates: allowed(['hr.profile_templates.manage'], ['hr.profileTemplates.create']),
@@ -1178,7 +1259,7 @@ module.exports = Behavior({
       canEditAuthPolicy: allowed(['auth.policy.manage'], ['auth.policy.update']),
       canRecoverAccounts: allowed(['auth.accounts.recover'], ['auth.recovery.update']),
       canGlobalAccountManage: allowed(['auth.accounts.global_manage'], ['auth.accounts.update']),
-      canManageAuthPolicy: allowed(['auth.policy.manage'], ['auth.policy.read', 'auth.policy.update']),
+      canManageAuthPolicy,
       currentOrganizationId: activeOrgId,
       currentOrganizationName: activeOrgName || this.data.currentOrganizationName,
       resultViewOptions: [
@@ -1333,7 +1414,8 @@ module.exports = Behavior({
   switchHrInfoMode(e) {
     if (this.data.directoryBusy) return;
     const mode = String(e.currentTarget.dataset.mode || 'profiles');
-    if (mode === this.data.hrInfoMode) return;
+    if (!this.data.hasPermission || this.data.activeTab !== 'hrInfo' || mode === this.data.hrInfoMode ||
+        !this.data.hrInfoModes.includes(mode)) return;
     this.setData({ hrInfoMode: mode });
     if (mode === 'directory') return;
     if (mode === 'policy') {
@@ -1373,7 +1455,7 @@ module.exports = Behavior({
     if (this.data.scoringWorkspace && this.data.activeTab === tab) return;
     const run = this._tabRun = (this._tabRun || 0) + 1;
     this.setData(tab === 'rules' && this.data.activeTab !== tab
-      ? { activeTab: tab, objectiveEditing: false, objectiveReady: false, objectiveCategories: [] }
+      ? { activeTab: tab, objectiveEditing: false, objectiveReady: false, objectiveCategories: [], objectiveByRule: {} }
       : { activeTab: tab });
     if (tab === 'activities' || tab === 'templates') this.loadActivityList();
     if (tab === 'results') {

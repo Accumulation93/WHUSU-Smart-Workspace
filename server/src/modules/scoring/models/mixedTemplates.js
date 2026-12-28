@@ -7,8 +7,10 @@ const labels = require('../../../locales/zh-CN/scoringExtension');
 const { matchesScorer, matchesTarget } = require('../services/scoreExpectations');
 
 function participant(row) {
+  // 规则匹配读取 identityId，活动可见性读取 identityCategoryId。两处必须来自同一岗位。
+  const identityId = row.identity_id || row.identityId || row.identityCategoryId;
   return { id: row.id, assignmentId: row.id, personId: row.person_id || row.personId,
-    identityId: row.identity_id || row.identityId, departmentId: row.department_id || row.departmentId,
+    identityId, identityCategoryId: identityId, departmentId: row.department_id || row.departmentId,
     workGroupId: row.work_group_id || row.workGroupId, assignmentNature: row.assignment_kind || row.assignmentNature,
     natureId: row.assignment_kind || row.assignmentNature };
 }

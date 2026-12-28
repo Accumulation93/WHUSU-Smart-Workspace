@@ -55,3 +55,22 @@ test('members with no applicable supplemental fields still see their profile and
   await page.getByRole('button', { name: '通讯录', exact: true }).click();
   await expect(page.getByText('TEST12345', { exact: true })).toHaveCount(0);
 });
+
+
+test('long profile options wrap without losing required validation or the selected value', async ({ page }, info) => {
+  if (info.project.name === 'phone') await page.setViewportSize({width:320,height:568});
+  await mockApi(page);
+  const value = 'AppliedInterdisciplinaryResearchGroup'.repeat(3);
+  await page.route('**/api/getUserHrProfile',route=>route.fulfill({json:{
+    status:'success',profile:{name:'Profile owner'},template:{editMode:'direct',description:value,
+      fields:[{id:'group',type:'sequence',required:true,label:value,hint:value,options:[value]}]},values:{group:''}
+  }}));
+  await page.goto('/web/hr/profile');
+  const select = page.getByRole('combobox',{name:value});
+  await expect(select).toBeEnabled();
+  expect(await select.evaluate(e=>e.validity.valueMissing)).toBe(true);
+  await select.selectOption(value);
+  await expect(page.locator('.wrapping-select-value')).toHaveText(value);
+  expect(await select.evaluate(e=>e.validity.valid && e.value===e.parentElement.querySelector('.wrapping-select-value').textContent)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

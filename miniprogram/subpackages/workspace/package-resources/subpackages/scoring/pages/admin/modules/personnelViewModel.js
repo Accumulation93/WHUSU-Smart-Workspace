@@ -1,3 +1,5 @@
+const{roleTags}=require('../../../../../components/personnel-picker/personnelPickerModel');
+
 function safeText(value){
 return String(value==null?'':value).trim();
 }
@@ -11,10 +13,32 @@ safeText(item.workGroup)
 ].filter(Boolean).join(' · ');
 }
 
-function normalizeAssignments(organizations,noPositionText){
+function assignmentDisplay(item,personName){
+const identity=safeText(item.identityCategoryName||item.identity);
+const tags=roleTags({
+name:item.name,
+assignmentNatureLabel:item.assignmentNatureLabel,
+departmentName:item.department||item.departmentName,
+workGroupName:item.workGroup||item.workGroupName,
+identityCategoryName:identity,
+assignmentLabel:item.assignmentLabel
+},personName);
+const group=tags.find(tag=>tag.kind==='workGroup');
+const extra=tags.find(tag=>tag.kind==='role');
+const role=safeText(item.positionName||item.roleName||item.assignmentName)||(extra&&extra.text)||'';
+return{displayWorkGroup:group?group.text:'',extraRole:role===identity?'':role};
+}
+
+function normalizeAssignments(organizations,noPositionText,enforced=false,personName=''){
+
+const allowed=(organization,flag)=>organization.canEditAssignments===true
+&&(flag===true||(!enforced&&flag===undefined));
 return(organizations||[]).map((organization)=>Object.assign({},organization,{
+canAddAssignment:allowed(organization,organization.canAddAssignment),
 hasAssignments:Array.isArray(organization.assignments)&&organization.assignments.length>0,
-assignments:(organization.assignments||[]).map((assignment)=>Object.assign({},assignment,{
+assignments:(organization.assignments||[]).map((assignment)=>Object.assign({},assignment,assignmentDisplay(assignment,personName),{
+canEdit:allowed(organization,assignment.canEdit),
+canDelete:allowed(organization,assignment.canDelete),
 assignmentNature:safeText(assignment.assignmentNature||assignment.assignmentKind),
 identityCategoryId:safeText(assignment.identityCategoryId||assignment.identityId),
 identityCategoryName:safeText(assignment.identityCategoryName||assignment.identity),

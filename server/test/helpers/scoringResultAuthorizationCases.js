@@ -62,6 +62,21 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal(overview.status, 'success', JSON.stringify(overview));
   assert.equal(overview.overviewRows.length, 1);
   assert.equal(overview.overviewRows[0].finalScore, 80);
+  // 只允许导出这条结果，没有任何任务导出权限。评分人任务范围不能改变已经获准查看的总分。
+  const selectedExport = await grant('仅导出指定评分', ['scoring.results.export'], [{ kind: 'records', ids: [saved.recordId] }]);
+  const readExport = async reportType => {
+    const result = await post('exportScoreResults', { ...request, reportType, format: 'excel' });
+    assert.equal(result.status, 'success', result.message);
+    const book = new (require('exceljs').Workbook)();
+    await book.xlsx.load(Buffer.from(result.fileContent, 'base64'));
+    assert.equal(book.worksheets.length, 1);
+    assert(!JSON.stringify(book.worksheets[0].getSheetValues()).includes('学号'));
+    return book.worksheets[0];
+  };
+  const overviewSheet = await readExport('overview');
+  assert.equal(overviewSheet.rowCount, 2);
+  assert.equal(overviewSheet.getCell('A2').text, overview.overviewRows[0].name);
+  assert.equal(Number(overviewSheet.getCell('E2').text), overview.overviewRows[0].finalScore);
   // 即使另一条没有授权的记录因历史依据不完整被计算器跳过，也不能把剩余可见记录作为最终分展示。
   await pool.query(`INSERT INTO score_records(id,activity_id,rule_id,scorer_id,scorer_person_id,scorer_assignment_id,
     scorer_context_snapshot,scorer_subject_key,target_id,target_person_id,target_assignment_id,target_context_snapshot,
@@ -71,6 +86,9 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
       target_subject_key,template_config_signature,NULL,updated_at,org_id FROM score_records WHERE id=?`, [saved.recordId]);
   assert.equal((await post('getScoreResults', request)).overviewRows.length, 0);
   assert.equal((await post('getScoreResults', { ...request, dataType: 'recordDetail', recordId: 'result-hidden-record' })).status, 'not_found');
+  assert.equal((await readExport('overview')).rowCount, 1);
+  assert.equal((await readExport('detail')).rowCount, 2);
+  await revoke(selectedExport);
   await pool.query("DELETE FROM score_records WHERE id='result-hidden-record'");
   assert.equal((await post('getScoreResults', { ...request, dataType: 'recordDetail', recordId: saved.recordId })).status, 'success');
   assert.equal((await post('exportScoreResults', request)).status, 'forbidden');

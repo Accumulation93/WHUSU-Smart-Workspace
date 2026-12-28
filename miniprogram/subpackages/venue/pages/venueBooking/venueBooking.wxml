@@ -19,10 +19,10 @@ module.exports = { hour: hour, min: min };
   <workspace-hero class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{venuePageName}}"></workspace-hero>
 
   <!-- Tab bar -->
-  <view class="tabs-card workspace-primary-tabs">
-    <view class="feature-tab {{activeTab === 'browse' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="browse" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3ecbe06312}}</view>
-    <view class="feature-tab {{activeTab === 'bookings' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="bookings" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b40ec83bc1}}</view>
-    <view class="feature-tab {{activeTab === 'approvals' ? 'feature-tab-active' : ''}} feature-tab-approvals ui-motion-chip" data-tab="approvals" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+  <view class="tabs-card workspace-primary-tabs" wx:if="{{showVenueTabs}}">
+    <view wx:if="{{venueTabs.browse}}" class="feature-tab {{activeTab === 'browse' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="browse" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_3ecbe06312}}</view>
+    <view wx:if="{{venueTabs.bookings}}" class="feature-tab {{activeTab === 'bookings' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="bookings" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_b40ec83bc1}}</view>
+    <view wx:if="{{venueTabs.approvals}}" class="feature-tab {{activeTab === 'approvals' ? 'feature-tab-active' : ''}} feature-tab-approvals ui-motion-chip" data-tab="approvals" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
       {{localeCopy.copy_5aaf844f1e}}
       <text class="approval-tab-badge" wx:if="{{pendingApprovalCount > 0}}">{{pendingApprovalCount > 99 ? '99+' : pendingApprovalCount}}</text>
     </view>
@@ -31,13 +31,17 @@ module.exports = { hour: hour, min: min };
   <venue-management wx:if="{{managementAvailable && activeTab === 'management'}}" embedded="{{true}}" binddialogchange="onManagementDialogChange" />
 
   <!-- ═══════════════════ BROWSE TAB ═══════════════════ -->
-  <view class="venue-workspace-panel" wx:if="{{activeTab === 'browse'}}">
+  <view class="card" wx:if="{{venueAccessError}}">
+    <view class="empty-text">{{venueAccessError}}</view>
+    <button class="secondary-btn ui-motion-button" bindtap="retryVenueAccess" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{bookingRetryText}}</button>
+  </view>
+  <view class="venue-workspace-panel" wx:elif="{{activeTab === 'browse'}}">
     <view class="card">
       <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
       <view class="section-title">{{localeCopy.copy_b210c95498}}</view>
       <view class="work-context-notice" wx:if="{{!canSubmitVenueBooking}}">
         <view class="work-context-notice-text">{{localeCopy.noActiveAssignmentNotice}}</view>
-        <text class="work-context-notice-action ui-motion-chip" bindtap="goWorkContextSwitch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.switchWorkContext}}</text>
+        <text class="work-context-notice-action ui-action-link ui-motion-chip" bindtap="goWorkContextSwitch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.switchWorkContext}}</text>
       </view>
       <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll" scroll-y>
         <view class="empty-state" wx:if="{{!venues.length}}">
@@ -54,7 +58,7 @@ module.exports = { hour: hour, min: min };
             </view>
           </view>
           <view class="venue-actions">
-            <text class="action-btn ui-motion-chip" data-id="{{item.id}}" bindtap="openSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_391b522838}}</text>
+            <text class="action-btn ui-motion-chip ui-action-compact" data-id="{{item.id}}" bindtap="openSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_391b522838}}</text>
             <text class="action-btn primary {{!canSubmitVenueBooking ? 'action-btn-disabled' : ''}} ui-motion-chip" data-id="{{item.id}}" bindtap="openBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_183fdf9907}}</text>
           </view>
         </view>
@@ -65,25 +69,30 @@ module.exports = { hour: hour, min: min };
   <!-- ═══════════════════ BOOKINGS TAB ═══════════════════ -->
   <view class="venue-workspace-panel" wx:if="{{activeTab === 'bookings'}}">
     <view class="card">
-      <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
+      <view class="card-loading-overlay" wx:if="{{myBookingsLoading}}"><app-loading compact="{{true}}" /></view>
       <view class="section-title">{{localeCopy.copy_decce2c059}}</view>
       <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll" scroll-y>
-        <view class="empty-state" wx:if="{{!myBookings.length}}">
+        <view wx:if="{{myBookingsError}}" class="stack-tight">
+          <view class="booking-item-meta">{{myBookingsError}}</view>
+          <button class="secondary-btn ui-motion-button" bindtap="loadMyBookings" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{bookingRetryText}}</button>
+        </view>
+        <view class="empty-state" wx:elif="{{myBookingsLoaded && !myBookings.length}}">
           <view class="empty-text">{{localeCopy.copy_28981b382e}}</view>
         </view>
-        <view class="booking-item ui-motion-card" wx:for="{{myBookings}}" wx:key="id" bindtap="viewMyBookingDetail" data-id="{{item.id}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+        <view class="booking-item ui-motion-card" wx:for="{{myBookingsLoaded ? myBookings : []}}" wx:key="id" bindtap="viewMyBookingDetail" data-id="{{item.id}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <view class="booking-item-head">
             <view class="booking-item-title">{{item.title || localeCopy.copy_9639901862}}</view>
-            <text class="status-tag {{item.displayStatus}}">{{statusLabels[item.displayStatus] || item.status}}</text>
+            <text class="ui-static-badge ui-static-badge--status-{{item.displayStatus}}">{{statusLabels[item.displayStatus] || item.status}}</text>
           </view>
-          <view class="booking-item-meta">{{item.venueName}} · {{item.timeRangeText}}</view>
+          <view class="booking-item-meta">{{item.venueName}}<text wx:if="{{item.venueLocation}}"> · {{item.venueLocation}}</text></view>
+          <view class="booking-item-meta">{{item.timeRangeText}}</view>
           <view class="booking-item-meta" wx:if="{{item.description}}">{{item.description}}</view>
           <view class="booking-item-meta" wx:if="{{item.approvalComment}}"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{item.approvalComment}}</view>
-          <view class="booking-item-foot" wx:if="{{item.displayStatus === 'pending' || item.displayStatus === 'approved'}}">
-            <text class="link danger ui-motion-chip" data-id="{{item.id}}" catchtap="cancelMyBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_059dd7bc2c}}</text>
+          <view class="booking-item-foot" wx:if="{{item.canCancel !== false && (item.displayStatus === 'pending' || item.displayStatus === 'approved')}}">
+            <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" catchtap="cancelMyBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_059dd7bc2c}}</text>
           </view>
-          <view class="booking-item-foot" wx:if="{{item.displayStatus === 'inUse'}}">
-            <button class="secondary-btn booking-end-action ui-motion-button" data-id="{{item.id}}" catchtap="endMyBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_591a108272}}</button>
+          <view class="booking-item-foot" wx:if="{{item.canEnd !== false && item.displayStatus === 'inUse'}}">
+            <button class="secondary-btn booking-end-action ui-motion-button ui-action-compact" data-id="{{item.id}}" catchtap="endMyBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_591a108272}}</button>
           </view>
         </view>
       </scroll-view>
@@ -97,13 +106,13 @@ module.exports = { hour: hour, min: min };
       <view class="pending-toolbar">
         <view class="section-title">{{localeCopy.copy_5aaf844f1e}}</view>
         <view class="pending-toolbar-actions">
-          <button class="secondary-btn pending-toolbar-action ui-motion-chip" bindtap="goApprovalHistory" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_8650ae5bf6}}</button>
-          <button class="secondary-btn pending-toolbar-action ui-motion-chip" disabled="{{loading}}" bindtap="loadPendingData" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">⟳ {{localeCopy.copy_545113905f}}</button>
+          <button wx:if="{{historyAvailable}}" class="secondary-btn pending-toolbar-action ui-motion-chip ui-action-compact" bindtap="goApprovalHistory" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_8650ae5bf6}}</button>
+          <button class="secondary-btn pending-toolbar-action ui-motion-chip ui-action-compact" disabled="{{loading}}" bindtap="loadPendingData" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">⟳ {{localeCopy.copy_545113905f}}</button>
         </view>
       </view>
       <text class="pending-toolbar-time" wx:if="{{lastUpdateTime}}">{{localeCopy.copy_47cd44e2ed}} {{lastUpdateTime}}</text>
       <view wx:if="{{pendingLoadFailed}}" class="stack-tight">
-        <text>{{pendingCopy.copy_e52119b17e}}</text>
+        <text>{{pendingErrorText || pendingCopy.copy_e52119b17e}}</text>
         <button class="secondary-btn ui-motion-button" disabled="{{loading}}" bindtap="loadPendingData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{pendingCopy.retryPending}}</button>
       </view>
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
@@ -124,7 +133,7 @@ module.exports = { hour: hour, min: min };
           </view>
           <view class="pending-actions-col" wx:if="{{!item._requiresContextSwitch && !pendingLoadFailed && !loading}}">
             <text class="pending-action-link approve ui-motion-chip" data-id="{{item.id}}" catchtap="openApprove" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1bb7eb3e1a}}</text>
-            <text class="pending-action-link reject ui-motion-chip" data-id="{{item.id}}" catchtap="openReject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0c90eb0204}}</text>
+            <text class="pending-action-link reject ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" catchtap="openReject" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0c90eb0204}}</text>
           </view>
         </view>
         <view class="audit-empty-state" wx:if="{{!pending.length && !loading && pendingLoaded && !pendingLoadFailed}}">
@@ -141,15 +150,16 @@ module.exports = { hour: hour, min: min };
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card timetable-popup ui-dialog-shell ui-dialog-shell--wide ui-data-grid--specialized" catchtap="noop">
       <view class="popup-header ui-dialog-header">
-        <view class="popup-title">{{scheduleVenueName}}</view>
+        <view class="popup-title">{{localeCopy.copy_391b522838}}</view>
         <text class="popup-close ui-motion-chip" catchtap="closeSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <view class="schedule-nav">
-        <text class="nav-arrow ui-motion-card" catchtap="onTimetablePrevWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'‹'}}</text>
+        <text class="nav-arrow ui-action-icon ui-motion-card" catchtap="onTimetablePrevWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'‹'}}</text>
         <text class="nav-label">{{scheduleWeekLabel}}</text>
-        <text class="nav-arrow ui-motion-card" catchtap="onTimetableNextWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'›'}}</text>
+        <text class="nav-arrow ui-action-icon ui-motion-card" catchtap="onTimetableNextWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'›'}}</text>
       </view>
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-x scroll-y class="timetable-scroll ui-dialog-body ui-dialog-content ui-dialog-content--workspace ui-dialog-scroll--both ui-data-grid--specialized">
+        <view class="schedule-venue-name">{{scheduleVenueName}}</view>
         <view class="timetable-body">
           <view class="tt-time-col">
             <view class="tt-time-header">{{localeCopy.copy_4202a27ca6}}</view>
@@ -184,12 +194,14 @@ module.exports = { hour: hour, min: min };
   <viewport-portal wx:if="{{occupiedPopupVisible}}">
   <view class="popup-mask ui-overlay" wx:if="{{occupiedPopupVisible}}" bindtap="closeOccupiedPopup">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card ui-dialog-shell ui-dialog-shell--compact" catchtap="noop">
+    <view class="popup-card ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_a1f843d887}}</view><text class="popup-close ui-motion-chip" catchtap="closeOccupiedPopup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <view class="ui-dialog-compact-content">
-        <view class="detail-row" wx:if="{{occupiedPopupTime}}"><text class="detail-key">{{localeCopy.copy_789e05b4e1}}</text><text class="detail-val">{{occupiedPopupTime}}</text></view>
-        <view class="detail-row"><text class="detail-val">{{localeCopy.copy_c46b04a9c5}}</text></view>
-      </view>
+      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-compact-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+        <view class="ui-dialog-scroll-content">
+          <view class="detail-row" wx:if="{{occupiedPopupTime}}"><text class="detail-key">{{localeCopy.copy_789e05b4e1}}</text><text class="detail-val">{{occupiedPopupTime}}</text></view>
+          <view class="detail-row"><text class="detail-val">{{localeCopy.copy_c46b04a9c5}}</text></view>
+        </view>
+      </scroll-view>
       <view class="button-row ui-dialog-footer">
         <button class="primary-btn ui-motion-button" catchtap="closeOccupiedPopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e75039f02b}}</button>
       </view>
@@ -228,28 +240,29 @@ module.exports = { hour: hour, min: min };
   </viewport-portal>
 
   <!-- ═══════════════════ BOOKING FORM ═══════════════════ -->
-  <viewport-portal wx:if="{{bookingVisible}}">
+  <viewport-portal wx:if="{{bookingVisible}}" keyboard-height="{{dialogBodyInset.booking || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{bookingVisible}}" bindtap="closeBooking">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card booking-form-popup ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header">
-        <view class="popup-title">{{localeCopy.copy_2b262b7940}} · {{bookingVenueName}}</view>
+        <view class="popup-title">{{localeCopy.copy_2b262b7940}}</view>
         <text class="popup-close ui-motion-chip" catchtap="closeBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <scroll-view id="kb-booking" scroll-top="{{dialogFieldScroll.booking}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
-        <view class="form-body ui-dialog-stack ui-dialog-scroll-content">
+        <view class="form-body ui-dialog-stack ui-dialog-scroll-content" bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel" bindtap="onDialogFieldTap">
+          <view class="schedule-venue-name">{{bookingVenueName}}</view>
           <!-- Title -->
           <view class="field">
             <view class="field-label">{{localeCopy.copy_bbb0cc00c9}} <text class="required">*</text></view>
-            <input id="field-booking-0" data-kb="booking" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{bookingTitle}}" data-field="bookingTitle" bindinput="onFieldInput" placeholder="{{localeCopy.copy_cb696a9796}}" placeholder-class="field-placeholder" adjust-position="{{false}}" cursor-spacing="24" />
+            <input disabled="{{bookingSaving}}" id="field-booking-0" data-kb="booking" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{bookingTitle}}" data-field="bookingTitle" bindinput="onFieldInput" placeholder="{{purposes.length ? localeCopy.copy_cb696a9796 : localeCopy.copy_7db68605c6}}" placeholder-class="field-placeholder" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-booking-0'}}" data-kb-disabled="{{bookingSaving}}" />
             <view class="chip-row" wx:if="{{purposes.length}}">
-              <text wx:for="{{purposes}}" wx:key="id" class="chip {{bookingTitle === item.text ? 'active' : ''}} ui-motion-chip" data-text="{{item.text}}" catchtap="onSelectPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.text}}</text>
+              <text wx:for="{{purposes}}" wx:key="id" aria-disabled="{{bookingSaving}}" class="chip {{bookingTitle === item.text ? 'active' : ''}} ui-motion-chip" data-text="{{item.text}}" catchtap="onSelectPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.text}}</text>
             </view>
           </view>
           <!-- Date (same-day only) -->
           <view class="field">
             <view class="field-label">{{localeCopy.copy_39fcaa02ad}}</view>
-            <picker class="ui-field-control-host" mode="date" value="{{bookingStartDate}}" bindchange="onStartDateChange">
+            <picker class="ui-field-control-host" mode="date" value="{{bookingStartDate}}" bindchange="onStartDateChange" disabled="{{bookingSaving}}">
               <view class="picker-display ui-field-control {{bookingStartDate ? 'picker-has-value' : ''}}">{{bookingStartDateDisplay || localeCopy.copy_9d1ff80fae}}</view>
             </picker>
           </view>
@@ -270,13 +283,13 @@ module.exports = { hour: hour, min: min };
                 <view wx:if="{{timelineSelection}}" class="timeline-selection" style="left:{{timelineSelection.left}}%;width:{{timelineSelection.width}}%;"></view>
               </view>
               <!-- Start handle (above bar) -->
-              <view class="tl-handle-wrap tl-handle-start" style="left:{{startHandleX}}px;" data-handle="start"
+              <view class="tl-handle-wrap tl-handle-start" style="left:{{_timelineWidth ? startHandleX * 100 / _timelineWidth : 0}}%;" data-handle="start"
                     bindtouchstart="onHandleTouchStart" catchtouchmove="onHandleTouchMove" bindtouchend="onHandleTouchEnd">
                 <view class="tl-tag tl-tag-start">{{bookingTimeStart ? bookingTimeStart + localeCopy.copy_c51e10955c : localeCopy.copy_c51e10955c}}</view>
                 <text class="tl-arrow tl-arrow-down">▼</text>
               </view>
               <!-- End handle (below bar) -->
-              <view class="tl-handle-wrap tl-handle-end" style="left:{{endHandleX}}px;" data-handle="end"
+              <view class="tl-handle-wrap tl-handle-end" style="left:{{_timelineWidth ? endHandleX * 100 / _timelineWidth : 0}}%;" data-handle="end"
                     bindtouchstart="onHandleTouchStart" catchtouchmove="onHandleTouchMove" bindtouchend="onHandleTouchEnd">
                 <text class="tl-arrow tl-arrow-up">▲</text>
                 <view class="tl-tag tl-tag-end">{{bookingTimeEnd ? bookingTimeEnd + localeCopy.copy_ed57cd26dc : localeCopy.copy_ed57cd26dc}}</view>
@@ -293,7 +306,12 @@ module.exports = { hour: hour, min: min };
           <!-- ★ Start time ★ -->
           <view class="field">
             <view class="field-label">{{localeCopy.copy_deb776d2af}} <text class="required">*</text></view>
-            <view wx:if="{{timelineBlocks.length}}" class="time-section-new">
+            <view wx:if="{{bookingScheduleLoading && !timelineBlocks.length}}" class="field-hint"><app-loading compact="{{true}}" /></view>
+            <block wx:elif="{{bookingScheduleError}}">
+              <view class="field-hint">{{bookingScheduleError}}</view>
+              <button class="secondary-btn booking-approver-action ui-motion-button" catchtap="retryBookingSchedule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{bookingRetryText}}</button>
+            </block>
+            <view wx:elif="{{timelineBlocks.length}}" class="time-section-new">
               <!-- Custom keyboard display -->
               <view class="time-kb-display-row ui-field-control">
                 <view class="time-kb-display-box {{_kbTarget === 'startHour' && _kbVisible ? 'time-kb-display-active' : ''}} ui-motion-chip" data-target="startHour" catchtap="onKbOpen" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{fmt.hour(bookingTimeStart)}}</view>
@@ -309,14 +327,14 @@ module.exports = { hour: hour, min: min };
           <view wx:if="{{bookingTimeStart && timelineBlocks.length}}" class="field">
             <view class="field-label">{{localeCopy.copy_552d783261}}</view>
             <view class="duration-row">
-              <text class="duration-chip {{bookingTimeEnd && item.minutes === _activeDuration ? 'duration-chip-active' : ''}} ui-motion-chip" wx:for="{{durationChips}}" wx:key="label" data-minutes="{{item.minutes}}" catchtap="onDurationTap" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</text>
+              <text aria-disabled="{{bookingSaving}}" class="duration-chip {{bookingTimeEnd && item.minutes === _activeDuration ? 'duration-chip-active' : ''}} ui-motion-chip" wx:for="{{durationChips}}" wx:key="label" data-minutes="{{item.minutes}}" catchtap="onDurationTap" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</text>
             </view>
           </view>
 
           <!-- ★ End time ★ -->
-          <view class="field">
+          <view class="field" wx:if="{{timelineBlocks.length}}">
             <view class="field-label">{{localeCopy.copy_2bd6adcbb9}} <text class="required">*</text></view>
-            <view wx:if="{{timelineBlocks.length && bookingTimeStart}}" class="time-section-new">
+            <view wx:if="{{bookingTimeStart}}" class="time-section-new">
               <view class="time-kb-display-row ui-field-control">
                 <view class="time-kb-display-box {{_kbTarget === 'endHour' && _kbVisible ? 'time-kb-display-active' : ''}} ui-motion-chip" data-target="endHour" catchtap="onKbOpen" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{fmt.hour(bookingTimeEnd)}}</view>
                 <text class="time-kb-display-colon">:</text>
@@ -330,23 +348,27 @@ module.exports = { hour: hour, min: min };
           <!-- Description -->
           <view class="field">
             <view class="field-label">{{localeCopy.copy_5b5ccadb74}}</view>
-            <textarea id="field-booking-1" data-kb="booking" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{bookingDesc}}" data-field="bookingDesc" bindinput="onFieldInput" placeholder="{{localeCopy.copy_2edf3fde90}}" adjust-position="{{false}}" cursor-spacing="24" />
+            <textarea disabled="{{bookingSaving}}" id="field-booking-1" data-kb="booking" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{bookingDesc}}" data-field="bookingDesc" bindinput="onFieldInput" placeholder="{{localeCopy.copy_2edf3fde90}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-booking-1'}}" data-kb-disabled="{{bookingSaving}}" />
+          </view>
+          <view wx:if="{{bookingFlowFailed}}" class="field">
+            <view class="field-label">{{localeCopy.copy_3bc010171a}}</view>
+            <button class="secondary-btn booking-approver-action ui-motion-button" catchtap="retryBookingFlow" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{bookingRetryText}}</button>
           </view>
           <view class="field" wx:if="{{allowUserSelectFlow}}">
             <view class="field-label">{{localeCopy.copy_3bc010171a}} <text class="required">*</text></view>
-            <picker class="ui-field-control-host" range="{{approvalFlowOptions}}" range-key="name" value="{{pk.idx(approvalFlowOptions, selectedFlowId)}}" bindchange="onBookingFlowSelect">
+            <picker class="ui-field-control-host" range="{{approvalFlowOptions}}" range-key="name" value="{{pk.idx(approvalFlowOptions, selectedFlowId)}}" bindchange="onBookingFlowSelect" disabled="{{bookingSaving}}">
               <view class="picker-display ui-field-control {{selectedFlowId ? 'picker-has-value' : ''}}">{{selectedFlowId ? selectedFlowName : localeCopy.copy_29ea17e75c}}</view>
             </picker>
           </view>
           <view class="field" wx:if="{{selectedFlowId && selectedFlowAllowDesignateFirst}}">
             <view class="field-label">{{localeCopy.copy_66a92fc57e}}</view>
             <readonly-person-table wx:if="{{firstApproverRows.length}}" people="{{firstApproverRows}}" />
-            <button class="secondary-btn booking-approver-action ui-motion-button" disabled="{{loading}}" catchtap="openFirstApproverPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6986f4a5fd}}</button>
+            <button class="secondary-btn booking-approver-action ui-motion-button" disabled="{{loading || bookingSaving || firstApproverLoading}}" catchtap="openFirstApproverPicker" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{firstApproverLoading}}" />{{localeCopy.copy_6986f4a5fd}}</button>
           </view>
         </view>
       </scroll-view>
       <view class="button-row booking-form-actions ui-dialog-footer">
-        <button class="primary-btn ui-motion-button" disabled="{{loading}}" catchtap="submitBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_02ef2f799d}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{loading || bookingSaving || bookingScheduleLoading || !timelineBlocks.length || bookingFlowLoading || bookingFlowFailed || firstApproverLoading || _kbVisible}}" catchtap="submitBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading || bookingSaving || bookingScheduleLoading || bookingFlowLoading}}" />{{localeCopy.copy_02ef2f799d}}</button>
       </view>
     </view>
     </view>
@@ -354,16 +376,17 @@ module.exports = { hour: hour, min: min };
   <personnel-picker visible="{{firstApproverPickerVisible}}" title="{{localeCopy.copy_0522689efc}}" options="{{approverCandidates}}" value="{{firstApproverSelections}}" selectionLevel="assignment" multiple="{{true}}" bindconfirm="confirmFirstApprovers" bindcancel="closeFirstApproverPicker" bindretry="openFirstApproverPicker" />
 
   <!-- ═══════════════════ APPROVAL / DETAIL POPUP ═══════════════════ -->
-  <viewport-portal wx:if="{{approvalVisible}}">
+  <viewport-portal wx:if="{{approvalVisible}}" keyboard-height="{{dialogBodyInset.approval || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{approvalVisible}}" bindtap="closeApproval">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header">
-        <view class="popup-title">{{approvalTarget.title || localeCopy.copy_48283f4043}}</view>
+        <view class="popup-title">{{localeCopy.copy_48283f4043}}</view>
         <text class="popup-close ui-motion-chip" catchtap="closeApproval" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <scroll-view id="kb-approval" scroll-top="{{dialogFieldScroll.approval}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
         <view class="detail-body ui-dialog-stack ui-dialog-scroll-content">
+          <view class="detail-title" wx:if="{{approvalTarget.title}}">{{approvalTarget.title}}</view>
           <!-- Flow progress bar -->
           <view wx:if="{{approvalTarget.approvalTotalSteps > 0}}" class="audit-flow-summary">
             <view class="audit-flow-progress-bar">
@@ -374,19 +397,25 @@ module.exports = { hour: hour, min: min };
 
           <!-- Full flow timeline -->
           <view wx:if="{{approvalTarget._flowTimeline && approvalTarget._flowTimeline.length}}" class="audit-flow">
-            <view class="{{node.nodeClass}} {{expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node._key}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+            <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
               <view class="flow-left-col">
                 <view class="{{node.dotClass}}">{{node.icon}}</view>
                 <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
               </view>
               <view class="flow-right-col">
-                <view class="flow-info {{expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                  <view class="flow-info-title">{{node.stepName}}<text class="flow-step-status-tag flow-step-status-tag--inline flow-tag-{{node.state}}">{{node.label}}</text></view>
+                <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
+                  <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
                   <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                  <view wx:if="{{node.state === 'done' || node.state === 'rejected'}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                  <view wx:if="{{expandedNodeKey === node._key && (node.state === 'done' || node.state === 'rejected')}}" class="flow-expand-detail">
+                  <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
+                  <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
                     <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                    <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>{{node.approverAssignmentText}}</view>
+                    <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
+                      <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
+                      <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
+                        <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                      </view>
+                      <text wx:else>{{node.approverAssignmentText}}</text>
+                    </view>
                     <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
                     <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
                   </view>
@@ -402,11 +431,11 @@ module.exports = { hour: hour, min: min };
           <view class="context-switch-notice context-switch-notice--detail" wx:if="{{approvalTarget._requiresContextSwitch}}">
             <view class="context-switch-title">{{localeCopy.contextSwitchRequired}}</view>
             <view class="context-switch-detail" wx:if="{{approvalTarget._requiredContextText}}">{{approvalTarget._requiredContextText}}</view>
-            <text class="context-switch-action ui-motion-chip" catchtap="goWorkContextSwitch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.switchWorkContext}}</text>
+            <text class="context-switch-action ui-action-link ui-motion-chip" catchtap="goWorkContextSwitch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.switchWorkContext}}</text>
           </view>
           <view class="detail-row"><text class="detail-key">{{localeCopy.copy_4202a27ca6}}</text><text class="detail-val">{{approvalTarget.timeRangeText}}</text></view>
           <view class="detail-row" wx:if="{{approvalTarget.description}}"><text class="detail-key">{{localeCopy.copy_c5d9511809}}</text><text class="detail-val">{{approvalTarget.description}}</text></view>
-          <view class="detail-row"><text class="detail-key">{{localeCopy.copy_8aee737e64}}</text><text class="status-tag pending">{{localeCopy.copy_310d71700e}}</text></view>
+          <view class="detail-row"><text class="detail-key">{{localeCopy.copy_8aee737e64}}</text><text class="ui-static-badge ui-static-badge--status-pending">{{localeCopy.copy_310d71700e}}</text></view>
           <view class="detail-row" wx:if="{{approvalTarget.approvalCurrentStep >= 0}}"><text class="detail-key">{{localeCopy.copy_9e26c149ee}}</text><text class="detail-val">{{approvalTarget._currentStepText}} · {{approvalTarget.currentStepName}}</text></view>
 
           <!-- Approval action area -->
@@ -418,7 +447,7 @@ module.exports = { hour: hour, min: min };
             </view>
             <view class="field field--approval-comment">
               <view class="field-label">{{localeCopy.copy_bddb855314}}</view>
-              <textarea id="field-approval-2" data-kb="approval" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{approvalComment}}" bindinput="onApprovalCommentInput" placeholder="{{approvalAction === 'approve' ? localeCopy.copy_bef4bbef62 : localeCopy.copy_a93266a8d4}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <textarea id="field-approval-2" data-kb="approval" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{approvalComment}}" bindinput="onApprovalCommentInput" placeholder="{{approvalAction === 'approve' ? localeCopy.copy_bef4bbef62 : localeCopy.copy_a93266a8d4}}" adjust-position="{{false}}" cursor-spacing="24" />
             </view>
           </view>
         </view>
@@ -441,33 +470,34 @@ module.exports = { hour: hour, min: min };
 
   <!-- ★ Custom time keyboard ★ (independent viewport portal above the booking dialog) -->
   <viewport-portal wx:if="{{_kbVisible}}">
+  <view class="time-keyboard-mask" catchtap="onKbClose" catchtouchmove="noop"></view>
   <view class="time-keyboard ui-portal-surface" catchtap="noop">
     <view class="time-kb-display">
       <view class="time-kb-box {{_kbField === 'hour' ? 'time-kb-box-active' : ''}} {{_kbField === 'hour' && _kbSelected ? 'time-kb-box-selected' : ''}} ui-motion-chip" data-field="hour" catchtap="onKbSwitchField" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{_kbHourVal || '--'}}</view>
       <text class="time-kb-colon">:</text>
       <view class="time-kb-box {{_kbField === 'min' ? 'time-kb-box-active' : ''}} {{_kbField === 'min' && _kbSelected ? 'time-kb-box-selected' : ''}} ui-motion-chip" data-field="min" catchtap="onKbSwitchField" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{_kbMinVal || '--'}}</view>
-      <view class="time-kb-confirm ui-motion-chip" catchtap="onKbConfirm" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bd24ac5b0c}}</view>
+      <view class="time-kb-confirm ui-action-primary ui-motion-chip" catchtap="onKbConfirm" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_bd24ac5b0c}}</view>
     </view>
     <view class="time-kb-numpad">
       <view class="time-kb-row">
-        <view class="time-kb-key {{_kbGray[1] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="1" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">1</view>
-        <view class="time-kb-key {{_kbGray[2] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="2" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">2</view>
-        <view class="time-kb-key {{_kbGray[3] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="3" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">3</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[1] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="1" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">1</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[2] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="2" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">2</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[3] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="3" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">3</view>
       </view>
       <view class="time-kb-row">
-        <view class="time-kb-key {{_kbGray[4] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="4" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">4</view>
-        <view class="time-kb-key {{_kbGray[5] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="5" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">5</view>
-        <view class="time-kb-key {{_kbGray[6] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="6" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">6</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[4] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="4" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">4</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[5] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="5" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">5</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[6] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="6" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">6</view>
       </view>
       <view class="time-kb-row">
-        <view class="time-kb-key {{_kbGray[7] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="7" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">7</view>
-        <view class="time-kb-key {{_kbGray[8] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="8" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">8</view>
-        <view class="time-kb-key {{_kbGray[9] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="9" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">9</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[7] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="7" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">7</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[8] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="8" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">8</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[9] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="9" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">9</view>
       </view>
       <view class="time-kb-row">
-        <view class="time-kb-key time-kb-key-colon {{_kbGray[':'] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key=":" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">:</view>
-        <view class="time-kb-key {{_kbGray[0] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="0" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">0</view>
-        <view class="time-kb-key time-kb-key-bs ui-motion-chip" catchtap="onKbBackspace" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">⌫</view>
+        <view class="time-kb-key time-kb-key-colon ui-action-quiet {{_kbGray[':'] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key=":" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">:</view>
+        <view class="time-kb-key ui-action-quiet {{_kbGray[0] ? 'time-kb-key-gray' : ''}} ui-motion-chip" data-key="0" catchtap="onKbKey" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">0</view>
+        <view class="time-kb-key time-kb-key-bs ui-action-quiet ui-motion-chip" catchtap="onKbBackspace" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">⌫</view>
       </view>
     </view>
   </view>
@@ -476,3 +506,4 @@ module.exports = { hour: hour, min: min };
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
 <app-toast />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

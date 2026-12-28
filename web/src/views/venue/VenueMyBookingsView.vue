@@ -7,7 +7,7 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <VenueNav active="myBookings" />
+    <VenueNav active="myBookings" :blocked="busy" @enter="load">
 
     <section class="card stack">
       <div class="panel-head">
@@ -47,6 +47,7 @@
         </div>
       </div>
     </section>
+    </VenueNav>
     <footer class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
     <GlassDialog v-if="detail" :title="copy.venue.detailTitle" @close="detail = null"><VenueBookingDetail :booking="detail" /></GlassDialog>
   </div>
@@ -63,8 +64,9 @@ import copy from '@/locales/zh-CN/index.js';
 import venueCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
 import mineCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js';
 import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
-import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
-import { formatListTime, formatTimeRange } from '@/runtime/dateTime.js';
+import { callApi, createLocalError, errorText, requireSuccess } from '@/runtime/api.js';
+import { formatTimeRange } from '@/runtime/dateTime.js';
+import { venueStatus as displayStatus } from '@/runtime/venuePresentation.js';
 import { confirmAction, showToast } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
@@ -88,18 +90,6 @@ const roleLine = computed(() => {
   if (!context) return '';
   return context.assignmentLabel || context.identityName || roleLabelOf(context);
 });
-
-function displayStatus(booking) {
-  if (booking.status === 'cancelled') return 'cancelled';
-  if (booking.status === 'rejected') return 'rejected';
-  if (booking.status === 'approved') {
-    const start = Date.parse(booking.timeStart);
-    const end = booking.timeEnd ? new Date(booking.timeEnd).getTime() : 0;
-    if (end && end <= Date.now()) return 'completed';
-    return Number.isFinite(start) && start <= Date.now() ? 'inUse' : 'approved';
-  }
-  return 'pending';
-}
 
 function statusLabel(booking) {
   const status = displayStatus(booking);
@@ -141,9 +131,12 @@ async function load() {
   loading.value = true;
   loadNotice.value = '';
   try {
-    const result = requireSuccess(await callApi('listMyVenueBookings', {}));
+    const result = requireSuccess(await callApi('listMyVenueBookings', {}), mineCopy.copy_e52119b17e);
     if (request !== generation) return;
-    bookings.value = Array.isArray(result.bookings) ? result.bookings : [];
+    if (!Array.isArray(result.bookings) || result.bookings.some(item => !item?.id)) {
+      throw createLocalError(mineCopy.copy_e52119b17e);
+    }
+    bookings.value = result.bookings;
     const bookingId = String(route.query.bookingId || '');
     if (bookingId && openedBookingId !== bookingId) {
       const booking = bookings.value.find(item => String(item.id) === bookingId);
@@ -155,7 +148,9 @@ async function load() {
     if (request === generation) await completeMessageReceipt(route);
   } catch (error) {
     if (request !== generation) return;
-    loadNotice.value = errorText(error, copy.venue.loadFailed);
+    bookings.value = [];
+    detail.value = null;
+    loadNotice.value = errorText(error, mineCopy.copy_e52119b17e);
   } finally {
     if (request === generation) loading.value = false;
   }
@@ -196,14 +191,15 @@ async function endBooking(booking) {
   try {
     requireSuccess(await callApi('endVenueBooking', { id: booking.id }));
     if (context !== session.context?.contextId) return;
-    showToast(copy.venue.endSuccess);
     await load();
+    if (context === session.context?.contextId && loadNotice.value) showToast(copy.venue.endSuccess);
   } catch (error) {
-    if (context === session.context?.contextId) loadNotice.value = errorText(error, copy.venue.operationFailed);
+    if (context === session.context?.contextId) loadNotice.value = errorText(error, mineCopy.operationFailed);
   } finally { busy.value = false; }
 }
 
-watch([() => session.context?.contextId, () => route.query.bookingId], () => { openedBookingId = ''; bookings.value = []; detail.value = null; load(); }, { immediate: true });
+watch(() => route.query.bookingId, () => { openedBookingId = ''; bookings.value = []; detail.value = null; load(); });
+watch(() => session.context?.contextId, () => { generation++; openedBookingId = ''; bookings.value = []; detail.value = null; });
 onBeforeUnmount(() => { generation++; });
 </script>
 

@@ -1,0 +1,126 @@
+/* 只用于静态标记。短数字保持单行，长说明显式使用 --wrap。 */
+.ui-static-badge {
+  --ui-badge-min-height: 28px;
+  --ui-badge-padding-x: 10px;
+  --ui-badge-padding-y: 5px;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: var(--ui-badge-min-height);
+  padding: var(--ui-badge-padding-y) var(--ui-badge-padding-x);
+  border: 1px solid var(--ui-line-blue);
+  border-radius: var(--ui-compact-radius);
+  background: linear-gradient(135deg, rgba(239, 246, 255, 0.98), rgba(219, 234, 254, 0.76));
+  color: var(--ui-blue-700);
+  font-size: var(--ui-type-meta);
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.ui-static-badge--index {
+  min-width: var(--ui-badge-min-height);
+  padding-left: calc(var(--ui-badge-padding-x) - 2px);
+  padding-right: calc(var(--ui-badge-padding-x) - 2px);
+}
+
+.ui-static-badge--index,
+.ui-static-badge--score {
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-static-badge--wrap {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 申请的 pending 代表待处理，流程的 pending 则代表尚未到达。 */
+.ui-static-badge--status-cancelled,
+.ui-static-badge--step-pending,
+.ui-static-badge--muted {
+  color: #475569;
+  border-color: rgba(148, 163, 184, 0.48);
+  background: linear-gradient(135deg, rgba(241, 245, 249, 0.96), rgba(226, 232, 240, 0.78));
+}
+
+.ui-static-badge--status-inUse,
+.ui-static-badge--status-completed,
+.ui-static-badge--info {
+  color: #0369a1;
+  border-color: rgba(56, 189, 248, 0.38);
+  background: linear-gradient(135deg, rgba(240, 249, 255, 0.96), rgba(224, 242, 254, 0.9));
+}
+
+.ui-static-badge--status-approved,
+.ui-static-badge--step-done,
+.ui-static-badge--success {
+  color: #15803d;
+  border-color: rgba(74, 222, 128, 0.42);
+  background: linear-gradient(135deg, rgba(240, 253, 244, 0.96), rgba(209, 250, 229, 0.86));
+}
+
+.ui-static-badge--status-pending,
+.ui-static-badge--step-active,
+.ui-static-badge--warning {
+  color: #9a3412;
+  border-color: rgba(251, 146, 60, 0.42);
+  background: linear-gradient(135deg, rgba(255, 247, 237, 0.96), rgba(255, 237, 213, 0.9));
+}
+
+.ui-static-badge--accent {
+  color: #6d28a1;
+  border-color: rgba(167, 139, 250, 0.36);
+  background: linear-gradient(135deg, rgba(250, 245, 255, 0.96), rgba(237, 233, 254, 0.9));
+}
+
+.ui-static-badge--status-rejected,
+.ui-static-badge--step-rejected,
+.ui-static-badge--danger {
+  color: #b91c1c;
+  border-color: rgba(248, 113, 113, 0.42);
+  background: linear-gradient(135deg, rgba(254, 242, 242, 0.96), rgba(254, 226, 226, 0.9));
+}
+
+/* 题干优先折行。空间连四个字都放不下时，完整的分值另起一行。 */
+.ui-question-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: var(--ui-inline-gap);
+}
+
+.ui-question-title {
+  flex: 1 1 4em;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ui-question-heading > .ui-static-badge--score {
+  margin-left: auto;
+}
+
+@media (min-width: 520px) {
+  .ui-static-badge {
+    --ui-badge-min-height: 32px;
+    --ui-badge-padding-x: 12px;
+  }
+}
+
+@media (min-width: 900px) {
+  .ui-static-badge {
+    --ui-badge-min-height: 30px;
+    --ui-badge-padding-x: 11px;
+    --ui-badge-padding-y: 4px;
+  }
+}

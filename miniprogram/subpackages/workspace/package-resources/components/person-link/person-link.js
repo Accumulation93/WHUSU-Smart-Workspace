@@ -21,7 +21,7 @@ this._target=target;this.setData({available:Boolean(target)});
 },
 async open(){
 if(!this._target|| !session.isCurrent(this._scope))return;
-// 离开原业务前再次读取权限，目标页面仍独立授权。
+
 await this.refresh();
 if(this._visible&&this._target)links.open(this._target);
 }

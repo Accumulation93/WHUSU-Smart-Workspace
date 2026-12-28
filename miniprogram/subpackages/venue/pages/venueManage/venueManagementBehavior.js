@@ -1,10 +1,141 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const appToast = require('../../../../utils/appToast');
+const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const calendarDateTime = require('../../../../utils/dateTime');
 const factsCopy = require('../../../../locales/zh-CN/venueFacts');
 const calendarCopy = require('../../../../locales/zh-CN/calendar');
 const natureCopy = require('../../../../locales/zh-CN/identityNatureRelations');
 const pickerCopy = require('../../../../locales/zh-CN/personnelPicker');
+const personnelModel = require('../../package-resources/components/personnel-picker/personnelPickerModel');
+const responseMessages = require('../../../../locales/zh-CN/responseMessages');
+const selectionCopy = require('../../package-resources/locales/zh-CN/scoringExtension');
+const workGroupScope = require('../../package-resources/utils/workGroupScope');
+
+// 正常回读直接展示列表。回读失败时，在同一条消息中区分已保存和未刷新。
+function showVenueReadFailure(savedTitle, content) {
+  if (typeof savedTitle === 'string') appToast.showModal({ title: savedTitle, content, showCancel: false });
+  else showShortToast(content);
+}
+
+function showVenueBookingWriteFailure(result, rejection) {
+  if (result && (result.silent || result.status === 'org_context_required' || result.status === 'request_cancelled')) return;
+  const code = result && (result.code || result.status);
+  const fallback = code && !['unrecognized_response', 'error'].includes(code) ? rejection : undefined;
+  const content = getErrorText(result, fallback);
+  if (!content || content === feedback.writeResultUnknown || content === feedback.unsupportedResult) return showActionIssue('unknown');
+  appToast.showModal({ title: feedback.incompleteTitle, content, showCancel: false });
+}
+
+function bookingApprover(data, form) {
+  if (!form.approverAssignmentId) return null;
+  return data.bookingApproverOptions.find(item => item.assignmentId === form.approverAssignmentId &&
+    (!form.approverHrId || item.hrId === form.approverHrId));
+}
+
+function availableGroups(references) {
+  const departments = new Set(references.departments.map(row => row.id));
+  return references.workGroups.filter(row => row.departmentId && departments.has(row.departmentId));
+}
+
+function bookingReferenceIssue(data, payload) {
+  if (payload.steps) {
+    for (const step of payload.steps) {
+      for (const rule of step.rules) {
+        const issue = flowGroupIssue(data, {
+          deptScope: rule.departmentScope, deptIds: parseCsvArray(rule.specificDepartmentId),
+          wgScope: rule.workGroupScope, wgIds: parseCsvArray(rule.specificWorkGroupId)
+        });
+        if (issue) return issue;
+      }
+    }
+    return '';
+  }
+  if (data.bookingReferencesLoading || data.bookingReferencesError) return data.bookingReferencesError || localeCopy.copy_8bc3aa5b58;
+  if (payload.ruleType === 'identity' && !data.bookingRuleReferences.identities.some(row => row.id && row.id === payload.approverIdentityId)) {
+    return payload.approverIdentityId ? flowManagementCopy.unavailableReference : flowManagementCopy.chooseIdentity;
+  }
+  if (payload.ruleType === 'person' && (!payload.approverHrId || !bookingApprover(data, payload))) {
+    return payload.approverAssignmentId || payload.approverHrId ? flowManagementCopy.unavailableReference : flowManagementCopy.chooseApprover;
+  }
+  const refs = data.bookingRuleReferences;
+  if (payload.scopeDepartmentId && !refs.departments.some(row => row.id === payload.scopeDepartmentId)) return flowManagementCopy.unavailableReference;
+  if (payload.scopeWorkGroupId && !availableGroups(refs).some(row => row.id === payload.scopeWorkGroupId &&
+      (!payload.scopeDepartmentId || row.departmentId === payload.scopeDepartmentId))) return flowManagementCopy.unavailableReference;
+  return '';
+}
+
+function flowDepartmentIssue(data, cond) {
+  if (cond.deptScope !== 'specific') return '';
+  if (!(cond.deptIds || []).length) return responseMessages.work_group_department_required;
+  const available = new Set(data.allDepartments.map(department => String(department.id)));
+  return cond.deptIds.every(id => available.has(id)) ? '' : selectionCopy.participantScope.unavailable;
+}
+
+function flowGroupIssue(data, cond) {
+  if (cond.deptScope === 'specific' && !(cond.deptIds || []).length) return localeCopy.copy_6ee8d85d0a;
+  const departmentIssue = flowDepartmentIssue(data, cond);
+  if (departmentIssue || cond.wgScope !== 'specific') return departmentIssue;
+  if (!(cond.wgIds || []).length) return localeCopy.copy_eed7859498;
+  const groups = new Map(availableGroups({ departments: data.allDepartments, workGroups: data.allWorkGroups })
+    .map(group => [String(group.id), group]));
+  if (cond.wgIds.some(id => !groups.has(id))) return selectionCopy.participantScope.unavailable;
+  if (cond.deptScope !== 'specific') return '';
+  const covered = new Set(cond.wgIds.map(id => groups.get(id).departmentId));
+  if (Array.from(covered).some(id => !cond.deptIds.includes(id))) return selectionCopy.participantScope.groupMismatch;
+  const missing = data.allWorkGroups.find(group => cond.deptIds.includes(group.departmentId) && !covered.has(group.departmentId));
+  if (!missing) return '';
+  const department = data.allDepartments.find(item => item.id === missing.departmentId);
+  return localeCopy.departmentWorkGroupRequired(department.name);
+}
+
+function flowDepartmentPatch(cond, ids, groups) {
+  const selected = cond.wgIds || [];
+  const previous = new Set(cond.deptIds || []);
+  if (ids.length && previous.size === ids.length && ids.every(id => previous.has(id))) return { ...cond };
+  const conflicts = ids.length ? workGroupScope.conflicts(ids, selected, groups) : groups;
+  return { ...cond, deptIds: ids, wgIds: workGroupScope.retain(selected, conflicts) };
+}
+
+// 窗口切层或列表换序后，忽略上一层传来的操作和旧下标。
+function currentRuleEditorEvent(data, event) {
+  const target = event && event.currentTarget;
+  const revision = target && target.dataset && target.dataset.ruleRevision;
+  return data.ruleEditorVisible && !data.ruleSaving && (revision == null || Number(revision) === data.ruleEditorRevision);
+}
+
+function currentFlowLayerEvent(data, layer, event) {
+  const form = data.ruleForm;
+  if (!currentRuleEditorEvent(data, event) || data.ruleEditorType !== 'booking' ||
+      form.ruleType !== 'flow' || data.condMultiPickerVisible) return false;
+  if (form._editingConditionIdx != null) return layer === 'condition';
+  return layer === (form._editingStepIdx == null ? 'flow' : 'step');
+}
+
+function canReadFlowIdentities(page) {
+  return canOperate(page, 'venue.approvals', 'create') || canOperate(page, 'venue.approvals', 'update');
+}
+
+function requireFlowIdentities(page) {
+  if (!page.data.authorizationEnforced) return true;
+  if (!canReadFlowIdentities(page)) {
+    showActionIssue('forbidden');
+    return false;
+  }
+  if (page.data.flowIdentityState === 'ready') return true;
+  showActionIssue('read');
+  return false;
+}
+
+function flowListIndex(value) {
+  return /^[0-9]+$/.test(String(value)) ? Number(value) : -1;
+}
+
+function closedConditionPicker() {
+  return { condMultiPickerVisible: false, condMultiPickerItems: [], condMultiPickerValues: [],
+    condMultiPickerFilters: [], condMultiPickerDeptTabs: [], condMultiPickerTarget: '' };
+}
+
 function readNatureIds(rule) {
   const value=rule.natureIds==null?rule.nature_ids:rule.natureIds;
   if(value==null)return null;
@@ -29,7 +160,7 @@ const flowManagementCopy = require('../../package-resources/locales/zh-CN/venueF
 const controlLayoutCopy = require('../../package-resources/locales/zh-CN/controlLayout');
 const adminTimeSelection = require('../../utils/adminTimeSelection');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
-const { prepareVenueBookingDetail, formatActivityTimeRange } = require('../../utils/venueBookingDetail');
+const { prepareVenueBookingDetail, validBookingRows, buildScheduleBooking, formatActivityTimeRange } = require('../../utils/venueBookingDetail');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const {
   getSystemDate,
@@ -43,6 +174,20 @@ const BASE_MIN = 0;
 const HEADER_H = 58; // rpx — matches .tt-time-header height
 const TEXT_OFFSET = 22; // rpx — align block top with time-label text (centered 19rpx text in 64rpx row)
 const BOOKING_PURPOSE_MAX_LENGTH = 200;
+const VENUE_NAME_LIMIT = 200;
+const VENUE_LOCATION_LIMIT = 500;
+const OPEN_CYCLE_TYPES = ['daily', 'weekly', 'monthly', 'yearly', 'range'];
+
+// 场地写接口接收完整资料，缺少读取权限的字段不能用空值覆盖。
+function completeVenue(row) {
+  return row && typeof row.name === 'string'
+    && ['location', 'description', 'image_url'].every(key => Object.prototype.hasOwnProperty.call(row, key));
+}
+
+function canConfigureVenue(page, id) {
+  return !!(page.data.ruleTabs || []).length && (!page.data.authorizationEnforced
+    || (page.data.configurationVenues || []).some(item => item.id === id));
+}
 
 function yearlyRangeLabels(value) {
   const rows = Array.isArray(value) ? value : value && Array.isArray(value.values) ? value.values : [];
@@ -292,10 +437,11 @@ function bookingWindowMinutes(item) {
 }
 
 module.exports = Behavior({
-  behaviors: [dialogKeyboardBehavior],
+  behaviors: [dialogKeyboardBehavior, pageKeyboardBehavior],
   data: {
     navigationTitle: localeCopy.navigationTitle,
     navTopPx: 0,
+    heroTone: 'blue',
     controlLayoutCopy,
     localeCopy,
     authorizationCopy,
@@ -330,7 +476,8 @@ module.exports = Behavior({
     activeTab: 'venue',  // 'venue' | 'bookings' | 'pending' | 'purposes'
     pendingDialogVisible: false,
     pendingPermissionReady: false,
-    hasPermission: true,
+    permissionLoadFailed: false,
+    hasPermission: false,
     canApproveVenue: false,
     canDeleteVenueBookings: false,
     directApprovalCopy,
@@ -340,16 +487,16 @@ module.exports = Behavior({
     currentOrganizationName: '',
     adminDisplayName: localeCopy.copy_c01a9aef59,
     adminLevelLabel: localeCopy.copy_fd31650797,
-    visibleTabs: [
-      { key: 'venue', label: localeCopy.copy_ceffdfcdd7 },
-      { key: 'bookings', label: localeCopy.copy_20ba89a1cc },
-      { key: 'pending', label: localeCopy.copy_e7f0a24301 },
-      { key: 'purposes', label: localeCopy.bookingPurposesTab }
-    ],
+    visibleTabs: [],
 
     venues: [],
     configurationVenues: [],
     additionalVenues: [],
+    venueLoadFailed: false,
+    venueSaving: false,
+    deletingVenue: '',
+    venueNameLimit: VENUE_NAME_LIMIT,
+    venueLocationLimit: VENUE_LOCATION_LIMIT,
     loading: false,
     editing: false,
     editId: '',
@@ -359,6 +506,9 @@ module.exports = Behavior({
 
     // Rules popup for selected venue
     rulesVisible: false,
+    rulesLoading: false,
+    rulesFailed: false,
+    flowFlagSaving: false,
     rulesVenueId: '',
     rulesVenueName: '',
     rulesTab: 'open', // 'open' | 'activity' | 'booking' | 'flow'
@@ -414,11 +564,12 @@ module.exports = Behavior({
     bookingApproverValue: [],
     ruleEditId: '',
     ruleEditorType: '',
+    ruleEditorRevision: 0,
     ruleEditorScrollIntoView: '',
     ruleForm: { name: '', cycleType: 'weekly', cycleValues: [], _cycleTypeIndex: 1, timeStart: '09:00', timeEnd: '18:00', ruleType: 'admin' },
 
     // Reference data
-    allIdentities: [], natureCopy, allNatures: [],
+    allIdentities: [], natureCopy, allNatures: [], flowIdentityState: 'idle',
     allHrPersons: [],
 
     // Yearly date picker state
@@ -444,6 +595,7 @@ module.exports = Behavior({
     scheduleVenueId: '',
     scheduleVenueName: '',
     scheduleWeekStart: '',
+    scheduleWeekLabel: '',
     timetableColumns: [],
     timetableScrollTop: 0,
     // Pre-computed for data-time binding (same approach as data-date)
@@ -461,7 +613,7 @@ module.exports = Behavior({
     bookingDetail: null,
 
     // Admin quick booking from timetable
-    adminBookingVisible: false,
+    adminBookingVisible: false, adminBookingSaving: false,
     adminBookingVenueId: '',
     adminBookingVenueName: '',
     adminBookingStartDate: '',
@@ -493,6 +645,8 @@ module.exports = Behavior({
     // ── Bookings tab (borrow management) ──
     bookings: [],
     bookingsLoading: false,
+    bookingsLoaded: false,
+    bookingsLoadFailed: false,
     occupiedPopupVisible: false, occupiedPopupTime: '',
     filterStatus: '',
     filterVenueId: '',
@@ -546,16 +700,23 @@ module.exports = Behavior({
     this._activityParticipantGeneration = (this._activityParticipantGeneration || 0) + 1;
     this._activityParticipantOriginal = '';
     this._authorizationVisible = false;
+    this._bookingReferencesGeneration = (this._bookingReferencesGeneration || 0) + 1;
     this.setData({ actionCapabilities: {}, hasPermission: false, visibleTabs: [],
+      venueSaving: false, deletingVenue: '', venueLoadFailed: false, editId: '', editName: '', editLocation: '', editDesc: '',
+      rulesVenueId: '', rulesVenueName: '', rulesLoading: false, rulesFailed: false, flowFlagSaving: false,
+      bookingsLoaded: false, bookingsLoadFailed: false, bookingsLoading: false,
+      directApprovingBooking: '', deletingVenueBooking: '', bookingDetail: null, approvalPopupTarget: null,
+      approvalPopupVisible: false, approvalPopupId: '', approvalPopupComment: '',
       editing: false, rulesVisible: false, ruleEditorVisible: false, purposeVisible: false, activityParticipantPickerVisible: false, ruleSaving: false,
       activityParticipantState: 'unused', activityParticipantCanEdit: false, activityParticipantMetadata: {}, activityParticipantTargets: [], activityParticipantVersion: 0,
-      venues: [], configurationVenues: [], additionalVenues: [], bookings: [], purposes: [], openRules: [], activityRules: [], bookingRules: [], approvalFlows: [], approvalFlowsLoaded: false });
+      venues: [], configurationVenues: [], additionalVenues: [], bookings: [], purposes: [], openRules: [], activityRules: [], bookingRules: [], approvalFlows: [], approvalFlowsLoaded: false,
+      ...closedConditionPicker(), allDepartments: [], allWorkGroups: [],
+      allIdentities: [], allNatures: [], allHrPersons: [], flowIdentityState: 'idle',
+      bookingApproverPickerVisible: false, bookingApproverValue: [], bookingApproverOptions: [],
+      bookingRuleReferences: { identities: [], departments: [], workGroups: [] },
+      pendingPermissionReady: false, permissionLoadFailed: false, pendingDialogVisible: false });
     this.releaseDialogScrollLock();
     this.unbindDialogKeyboard();
-    this._bookingReferencesGeneration = (this._bookingReferencesGeneration || 0) + 1;
-    this.setData({ bookingApproverPickerVisible: false, bookingApproverValue: [], bookingApproverOptions: [],
-      bookingRuleReferences: { identities: [], departments: [], workGroups: [] } });
-    this.setData({ pendingPermissionReady: false, pendingDialogVisible: false });
     this._adminTimelineDrag = null;
     this._adminAvailabilityGeneration = (this._adminAvailabilityGeneration || 0) + 1;
     orgSession.invalidateRequests(this);
@@ -563,11 +724,11 @@ module.exports = Behavior({
   },
 
   managementUnload() {
-    this.releaseDialogScrollLock();
     this.managementHide();
   },
 
   async preparePermissionsAndLoad() {
+    if (this.data.permissionLoadFailed) this.setData({ permissionLoadFailed: false });
     const organizationState = orgSession.consume(this);
     this._orgContextVersion = organizationState.snapshot.version;
     if (organizationState.changed) {
@@ -575,12 +736,18 @@ module.exports = Behavior({
       const activeTab = this.data.activeTab;
       this.setData({
         activeTab,
-        venueSearch: '', bookingSearch: '', bookingStatusFilter: 'all',
+        editing: false, editId: '', editName: '', editLocation: '', editDesc: '', venueSaving: false, deletingVenue: '', venueLoadFailed: false,
+        rulesVenueId: '', rulesVenueName: '', rulesLoading: false, rulesFailed: false, flowFlagSaving: false, ruleSaving: false,
+        venueSearch: '', bookingSearch: '', filterStatus: '', filterVenueId: '',
+        bookingsLoaded: false, bookingsLoadFailed: false, directApprovingBooking: '', bookingDetail: null,
+        approvalPopupVisible: false, approvalPopupTarget: null, approvalPopupId: '', approvalPopupComment: '',
         bookingsPage: 1, selectedBooking: null, scheduleVisible: false,
-        adminBookingVisible: false, occupiedPopupVisible: false, occupiedPopupTime: '', purposeEditId: '', purposeEditText: '',
+        adminBookingVisible: false, adminBookingSaving: false, adminBookingVenueId: '', adminBookingVenueName: '',
+        adminBookingTitle: '', adminBookingDesc: '', _adminDayData: null, occupiedPopupVisible: false, occupiedPopupTime: '', purposeEditId: '', purposeEditText: '',
         rulesVisible: false, ruleEditorVisible: false, bookingDetailVisible: false,
         venues: [], configurationVenues: [], additionalVenues: [], bookings: [], purposes: [], openRules: [], activityRules: [], bookingRules: [],
         approvalFlow: null, approvalFlowSteps: [], timetableColumns: [],
+        allIdentities: [], allNatures: [], allHrPersons: [], flowIdentityState: 'idle',
         loading: false, bookingsLoading: false, deletingVenueBooking: ''
       });
     }
@@ -595,7 +762,7 @@ module.exports = Behavior({
         : await adminPermissions.refreshMyPermissions();
     } catch (error) {
       if (this._authorizationVisible && orgSession.isRequestCurrent(this, permissionRequest)) {
-        this.setData({ hasPermission: false, visibleTabs: [], activeTab: '', pendingPermissionReady: false });
+        this.setData({ hasPermission: false, visibleTabs: [], pendingPermissionReady: false, permissionLoadFailed: true });
         showShortToast(getErrorText(error, localeCopy.copy_e52119b17e));
       }
       return;
@@ -647,15 +814,17 @@ module.exports = Behavior({
     if (!visibleTabs.length) return;
 
     this._initWeekStart();
-    this._initBookingsTimeRange();
-    const venueLoad = this.loadVenues();
+    if (!organizationState.previous || organizationState.changed) this._initBookingsTimeRange();
+    const venueLoad = allowedKeys.includes('venue') || allowedKeys.includes('bookings') ? this.loadVenues() : null;
     if (allowedKeys.indexOf('venue') >= 0) {
       this.loadReferenceData();
     }
     const purposeLoad = allowedKeys.indexOf('purposes') >= 0 ? this.loadPurposes() : Promise.resolve();
     await Promise.all([venueLoad, purposeLoad]);
+    if (!orgSession.isRequestCurrent(this, permissionRequest) || !this._authorizationVisible) return;
     await this.openCopiedConfiguration();
-    if (activeTab === 'bookings') {
+    if (!orgSession.isRequestCurrent(this, permissionRequest) || !this._authorizationVisible) return;
+    if (activeTab === 'bookings' && this.data.activeTab === 'bookings') {
       this.loadBookingsData();
     }
   },
@@ -670,11 +839,12 @@ module.exports = Behavior({
     }
     const tabs = { 'venue.approvals': 'booking', 'venue.bookingRules': 'booking', 'venue.bookingWindows': 'bookingWindow',
       'venue.openRules': 'open', 'venue.activityRules': 'activity' };
-    if (!tabs[target.copyKind] || !(this.data.venues || []).some(venue => venue.id === target.venueId)) return;
+    if (!tabs[target.copyKind] || !canConfigureVenue(this, target.venueId)) return;
     if (!canOperate(this, target.copyKind, target.copyKind === 'venue.bookingWindows' ? 'create' : 'update')) return;
     const request = orgSession.beginRequest(this, 'copyEditor');
     await this.openRules({ currentTarget: { dataset: { id: target.venueId } } });
-    if (!orgSession.isRequestCurrent(this, request)) return;
+    if (!orgSession.isRequestCurrent(this, request) || !this.data.rulesVisible
+      || this.data.rulesVenueId !== target.venueId || this.data.rulesFailed || this.data.rulesLoading) return;
     const tab = tabs[target.copyKind];
     this.setData({ rulesTab: tab });
     if (target.copyKind === 'venue.approvals') {
@@ -721,7 +891,7 @@ module.exports = Behavior({
   // ── Main tab switching ──
   switchTab(e) {
     const tab = e.currentTarget.dataset.tab;
-    if (!(this.data.visibleTabs || []).some(function(item) { return item.key === tab; })) return;
+    if (tab === this.data.activeTab || !this.data.visibleTabs.some(item => item.key === tab)) return;
     this.setData({ activeTab: tab });
     if (tab === 'bookings') {
       this.loadBookingsData();
@@ -732,31 +902,47 @@ module.exports = Behavior({
   },
 
   async loadReferenceData() {
-    if (this.data.authorizationEnforced) return;
+    const scoped = !!this.data.authorizationEnforced;
     const request = orgSession.beginRequest(this, 'manageReferences');
+    if (scoped && !canReadFlowIdentities(this)) {
+      // 后台刷新遇到权限收回时，废弃未结束的请求并清掉上一权限范围的字典。
+      this.setData({ flowIdentityState: 'idle', allIdentities: [], allNatures: [], allHrPersons: [] });
+      if (this.data.ruleEditorVisible && this.data.ruleForm.ruleType === 'flow') showActionIssue('forbidden');
+      return;
+    }
+    const current = () => orgSession.isRequestCurrent(this, request) &&
+      scoped === !!this.data.authorizationEnforced && (!scoped || canReadFlowIdentities(this));
+    if (scoped) this.setData({ flowIdentityState: 'loading', allIdentities: [], allNatures: [], allHrPersons: [] });
     try {
       const [identRes, hrRes] = await Promise.all([
         callFunction({ name: 'listIdentities', data: {} }),
-        callFunction({ name: 'listHrInfo', data: {} })
+        scoped ? null : callFunction({ name: 'listHrInfo', data: {} })
       ]);
-      if (!orgSession.isRequestCurrent(this, request) || this.data.authorizationEnforced) return;
-      if ([identRes, hrRes].some(result => result.status === 'org_context_required' || result.status === 'request_cancelled')) return;
-      const identitiesLoaded = identRes.status === 'success' && Array.isArray(identRes.identities);
-      const peopleLoaded = hrRes.status === 'success' && Array.isArray(hrRes.list);
+      if (!current()) return;
+      if ([identRes, hrRes].some(result => result && (result.status === 'org_context_required' || result.status === 'request_cancelled'))) {
+        if (scoped) this.setData({ flowIdentityState: 'idle' });
+        return;
+      }
+      const identitiesLoaded = identRes.status === 'success' && Array.isArray(identRes.identities)
+        && (!scoped || Array.isArray(identRes.natureOptions));
+      const peopleLoaded = !scoped && hrRes.status === 'success' && Array.isArray(hrRes.list);
       this.setData({
+        flowIdentityState: identitiesLoaded ? 'ready' : 'failed',
         allIdentities: identitiesLoaded ? identRes.identities : [],
         allNatures: identitiesLoaded ? identRes.natureOptions || [] : [],
         allHrPersons: peopleLoaded ? hrRes.list : []
       }, () => this._refreshRuleEditorRuleLabels());
-      if (!identitiesLoaded || !peopleLoaded) showActionIssue('read');
+      if (!identitiesLoaded || (!scoped && !peopleLoaded)) showActionIssue('read');
     } catch (error) {
-      if (!orgSession.isRequestCurrent(this, request) || this.data.authorizationEnforced || !getErrorText(error)) return;
-      this.setData({ allIdentities: [], allNatures: [], allHrPersons: [] }, () => this._refreshRuleEditorRuleLabels());
-      showActionIssue('read');
+      if (!current()) return;
+      this.setData({ flowIdentityState: 'failed', allIdentities: [], allNatures: [], allHrPersons: [] },
+        () => this._refreshRuleEditorRuleLabels());
+      if (getErrorText(error)) showActionIssue('read');
     }
   },
 
-  async loadVenues() {
+  async loadVenues(savedTitle) {
+    if (this._authorizationVisible === false) return;
     const request = orgSession.beginRequest(this, 'manageVenues');
     this.setData({ loading: true });
     try {
@@ -769,8 +955,21 @@ module.exports = Behavior({
       if (res.status !== 'success' || scheduleRes.status !== 'success') {
         throw createResultError(res.status !== 'success' ? res : scheduleRes, localeCopy.copy_e52119b17e);
       }
-      const venues = res.venues || [];
+      if (!Array.isArray(res.venues) || !Array.isArray(scheduleRes.venues)) throw createResultError(res);
+      const names = new Set();
+      const duplicates = new Set();
+      for (const venue of res.venues || []) {
+        if (names.has(venue.name)) duplicates.add(venue.name);
+        names.add(venue.name);
+      }
       const configurationVenues = res.configurationVenues || [];
+      const configurableIds = new Set(configurationVenues.map(item => item.id));
+      const venues = res.venues.map(venue => ({
+        ...venue,
+        showFilterLocation: Boolean(venue.name && duplicates.has(venue.name) && venue.location),
+        configuration: !this.data.authorizationEnforced || configurableIds.has(venue.id),
+        complete: completeVenue(venue)
+      }));
       const known = new Set(venues.map(venue => venue.id));
       const extra = new Map();
       for (const { id, name } of configurationVenues) {
@@ -779,70 +978,100 @@ module.exports = Behavior({
       for (const { id, name } of scheduleRes.venues || []) {
         if (!known.has(id)) extra.set(id, Object.assign({}, extra.get(id), { id, name, schedule: true }));
       }
-      this.setData({ venues, configurationVenues, additionalVenues: Array.from(extra.values()) });
+      const resetFilter = this.data.filterVenueId && !known.has(this.data.filterVenueId);
+      this.setData({ venues, configurationVenues, additionalVenues: Array.from(extra.values()),
+        venueLoadFailed: false, loading: false,
+        ...(resetFilter ? { filterVenueId: '' } : {}) });
+      if (resetFilter && this.data.activeTab === 'bookings' && (this.data.bookingsLoading || this.data.bookingsLoaded)) this.loadBookingsData();
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
-    } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      this.setData({ venueLoadFailed: true, loading: false });
+      const message = getErrorText(e, localeCopy.copy_e52119b17e);
+      showVenueReadFailure(savedTitle, message);
     }
   },
 
   // ── Venue CRUD ──
   startAdd() {
+    if (this.data.venueSaving || this.data.deletingVenue || this.data.editing || this.data.loading) return;
     if (!requireVenueWrite(this, 'venue.resources', 'create')) return;
     this.setData({ editing: true, editId: '', editName: '', editLocation: '', editDesc: '' });
   },
 
   startEdit(e) {
+    if (this.data.venueSaving || this.data.deletingVenue || this.data.editing || this.data.loading) return;
     if (!requireVenueWrite(this, 'venue.resources', 'update')) return;
     const v = this.data.venues.find(v => v.id === e.currentTarget.dataset.id);
-    if (!v) return;
+    if (this.data.venueLoadFailed || !completeVenue(v)) return showActionIssue('unavailable');
     this.setData({ editing: true, editId: v.id, editName: v.name, editLocation: v.location || '', editDesc: v.description || '' });
   },
 
-  cancelEdit() { this.setData({ editing: false }); },
+  cancelEdit() {
+    if (!this.data.venueSaving) this.setData({ editing: false });
+  },
 
   async saveVenue() {
+    if (!this.data.editing || this.data.venueSaving) return;
     const { editId, editName, editLocation, editDesc } = this.data;
     if (!requireVenueWrite(this, 'venue.resources', editId ? 'update' : 'create')) return;
-    if (!editName) { showShortToast(localeCopy.copy_4514e50856); return; }
-    this.setData({ loading: true });
+    const name = String(editName || '').trim();
+    if (!name) { showShortToast(localeCopy.copy_4514e50856); return; }
+    if (unicodeLength(name) > VENUE_NAME_LIMIT || unicodeLength(editLocation) > VENUE_LOCATION_LIMIT) return showActionIssue('invalid');
+    const data = { id: editId, name, location: editLocation, description: editDesc };
+    if (editId) {
+      const original = this.data.venues.find(venue => venue.id === editId);
+      if (!completeVenue(original) || this.data.venueLoadFailed) return showActionIssue('unavailable');
+      data.imageUrl = original.image_url || '';
+    }
+    const request = orgSession.beginRequest(this, 'manageVenueSave');
+    this.setData({ venueSaving: true });
     try {
-      const res = await callFunction({
-        name: 'saveVenue',
-        data: { id: editId, name: editName, location: editLocation, description: editDesc }
-      });
-      if (res.status === 'success') {
-        showShortToast(localeCopy.venueSaved);
-        this.setData({ editing: false });
-        this.loadVenues();
-      } else throw createResultError(res, localeCopy.copy_215e3c57da);
-    } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_215e3c57da)); }
-    finally { this.setData({ loading: false }); }
+      const res = await callFunction({ name: 'saveVenue', data });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (!res || res.status !== 'success') throw createResultError(res);
+      this.setData({ editing: false, venueSaving: false });
+      await this.loadVenues(localeCopy.venueSaved);
+    } catch (e) {
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      this.setData({ venueSaving: false });
+      showShortToast(getErrorText(e));
+    }
   },
 
   async deleteVenue(e) {
+    if (this.data.deletingVenue || this.data.venueSaving || this.data.loading) return;
     if (!requireVenueWrite(this, 'venue.resources', 'delete')) return;
     const id = e.currentTarget.dataset.id;
-    const that = this;
-    appToast.showModal({
-      title: localeCopy.copy_7f31eec657, content: localeCopy.copy_8ec6962e84,
-      success: async (r) => {
-        if (!r.confirm) return;
-        try {
-          const res = await callFunction({ name: 'deleteVenue', data: { id } });
-          if (res.status === 'success') { showShortToast(localeCopy.venueDeleted); that.loadVenues(); }
-          else throw createResultError(res, localeCopy.copy_076bb5d383);
-        } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_076bb5d383)); }
-      }
-    });
+    const venue = this.data.venues.find(item => item.id === id);
+    if (this.data.venueLoadFailed || !venue || !venue.name) return showActionIssue('unavailable');
+    const request = orgSession.beginRequest(this, 'manageVenueDelete');
+    this.setData({ deletingVenue: id });
+    try {
+      const result = await appToast.showModal({
+        title: localeCopy.copy_7f31eec657, content: venue.name + '\n' + localeCopy.copy_8ec6962e84,
+        confirmColor: '#ef4444'
+      });
+      if (!orgSession.isRequestCurrent(this, request) || !result.confirm) return;
+      if (!requireVenueWrite(this, 'venue.resources', 'delete')) return;
+      if (this.data.venueLoadFailed || !this.data.venues.some(item => item.id === id && item.name === venue.name)) return showActionIssue('changed');
+      const res = await callFunction({ name: 'deleteVenue', data: { id } });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (!res || res.status !== 'success') throw createResultError(res);
+      await this.loadVenues(localeCopy.venueDeleted);
+    } catch (e) {
+      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e));
+    } finally {
+      if (orgSession.isRequestCurrent(this, request)) this.setData({ deletingVenue: '' });
+    }
   },
 
   // ── Rules ──
   async openRules(e) {
+    if (this._authorizationVisible === false || this.data.flowFlagSaving || this.data.ruleSaving || this.data.deletingVenue) return;
     const id = e.currentTarget.dataset.id;
     const v = [...this.data.configurationVenues, ...this.data.venues].find(v => v.id === id);
-    if (!v || !(this.data.ruleTabs || []).length) return;
+    if (!v || this.data.venueLoadFailed) return showActionIssue('unavailable');
+    if (!canConfigureVenue(this, id)) return showActionIssue('forbidden');
     this.setData({
       rulesVisible: true,
       rulesVenueId: id,
@@ -860,18 +1089,32 @@ module.exports = Behavior({
       approvalFlowSteps: []
     });
 
-    const initialLoads = [this.loadOpenRules(), this.loadActivityRules(), this.loadApprovalFlow()];
-    await Promise.all(initialLoads);
-    if (this.data.rulesVenueId === id) {
-      await this.loadBookingRules();
-    }
+    await this.refreshRules();
   },
 
-  closeRules() { this.setData({ rulesVisible: false }); },
+  async refreshRules(savedTitle) {
+    const id = this.data.rulesVenueId;
+    if (!this.data.rulesVisible || !id || this._authorizationVisible === false) return;
+    const request = orgSession.beginRequest(this, 'manageRules');
+    this.setData({ rulesLoading: true, rulesFailed: false });
+    const results = await Promise.all([
+      this.loadOpenRules(), this.loadActivityRules(), this.loadApprovalFlow(), this.loadBookingRules()
+    ]);
+    if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== id) return;
+    const rulesFailed = results.includes(false);
+    this.setData({ rulesLoading: false, rulesFailed });
+    if (rulesFailed) showVenueReadFailure(savedTitle, feedback.readFailed);
+  },
+
+  closeRules() {
+    if (this.data.flowFlagSaving || this.data.ruleSaving) return;
+    orgSession.beginRequest(this, 'copyEditor');
+    this.setData({ rulesVisible: false, rulesVenueId: '', rulesVenueName: '', rulesLoading: false, rulesFailed: false });
+  },
 
   switchRulesTab(e) {
     const tab = e.currentTarget.dataset.tab;
-    if (!(this.data.ruleTabs || []).some(item => item.key === tab)) return;
+    if (tab === this.data.rulesTab || !(this.data.ruleTabs || []).some(item => item.key === tab)) return;
     this.setData({ rulesTab: tab });
   },
 
@@ -882,13 +1125,16 @@ module.exports = Behavior({
     try {
       const res = await callFunction({ name: 'listVenueOpenRules', data: { venueId } });
       if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== venueId) return;
-      if (res.status === 'success') {
-        const rules = (res.rules || []).map(r => ({
-          ...r, _cycleLabel: this.getCycleLabel(r.cycle_type, r.cycle_values)
+      if (res.status === 'success' && Array.isArray(res.rules)) {
+        const rules = res.rules.map(r => ({
+          ...r, _cycleLabel: r.cycle_type ? this.getCycleLabel(r.cycle_type, r.cycle_values) : '',
+          _timeLabel: r.time_start && r.time_end ? factsCopy.timeRange(r.time_start.substring(0, 5), r.time_end.substring(0, 5)) : ''
         }));
         this.setData({ openRules: rules });
+        return true;
       }
-    } catch (_) {}
+      return false;
+    } catch (_) { return false; }
   },
 
   async loadActivityRules() {
@@ -898,16 +1144,18 @@ module.exports = Behavior({
     try {
       const res = await callFunction({ name: 'listVenueActivityRules', data: { venueId } });
       if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== venueId) return;
-      if (res.status === 'success') {
-        const rules = (res.rules || []).map(r => ({
+      if (res.status === 'success' && Array.isArray(res.rules)) {
+        const rules = res.rules.map(r => ({
           ...r,
-          _cycleLabel: this.getCycleLabel(r.cycle_type, r.cycle_values),
+          _cycleLabel: r.cycle_type ? this.getCycleLabel(r.cycle_type, r.cycle_values) : '',
           _detailCycleLabel: formatActivityCycleLabel(r.cycle_type, r.cycle_values),
-          _activitySummary: this.getCycleLabel(r.cycle_type, r.cycle_values) + ' · ' + (r.time_start || '09:00').substring(0, 5) + ' - ' + (r.time_end || '18:00').substring(0, 5) + ' · ' + formatActivityCycleLabel(r.cycle_type, r.cycle_values)
+          _timeLabel: r.time_start && r.time_end ? factsCopy.timeRange(r.time_start.substring(0, 5), r.time_end.substring(0, 5)) : ''
         }));
         this.setData({ activityRules: rules });
+        return true;
       }
-    } catch (_) {}
+      return false;
+    } catch (_) { return false; }
   },
 
   async loadBookingRules() {
@@ -917,13 +1165,18 @@ module.exports = Behavior({
     try {
       const res = await callFunction({ name: 'listVenueBookingRules', data: { venueId, includeInactive: true } });
       if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== venueId) return;
-      if (res.status === 'success') {
+      if (res.status === 'success' && Array.isArray(res.rules)) {
         this.setData({
           bookingWindowForm: bookingWindowFromRow(res.bookingWindow),
-          bookingRules: buildBookingRuleDisplayList(res.rules)
+          bookingRules: buildBookingRuleDisplayList(res.rules).map(rule => ({
+            ...rule,
+            _ruleTypeLabel: ['person', 'identity'].includes(rule.rule_type) ? this.getRuleTypeLabel(rule.rule_type) : rule._ruleTypeLabel
+          }))
         });
+        return true;
       }
-    } catch (_) {}
+      return false;
+    } catch (_) { return false; }
   },
 
   // ── Rule Editor ──
@@ -931,7 +1184,7 @@ module.exports = Behavior({
     if (!idArray || !idArray.length) return '';
     return idArray.map(id => {
       const item = (sourceList || []).find(it => String(it.id) === String(id));
-      return item ? item.name : '';
+      return item ? item.name : selectionCopy.visibilityGroups.unavailableOption;
     }).filter(Boolean).join('、');
   },
 
@@ -968,6 +1221,20 @@ module.exports = Behavior({
     next._workGroupValue = this._formatRuleScopeValue(
       next.workGroupScope, next.specificWorkGroupId, this.data.allWorkGroups, localeCopy.copy_9384e056f9
     );
+    next._workGroupRows = [];
+    if (next.workGroupScope === 'specific') {
+      const departments = new Map((this.data.allDepartments || []).map(item => [item.id, item.name]));
+      const groups = new Map((this.data.allWorkGroups || []).filter(item => departments.has(item.departmentId))
+        .map(item => [item.id, item]));
+      next._workGroupRows = parseCsvArray(next.specificWorkGroupId).map(id => {
+        const group = groups.get(id);
+        return {
+          id,
+          name: group && group.name || selectionCopy.visibilityGroups.unavailableOption,
+          departmentName: group && (departments.get(group.departmentId) || group.departmentName) || ''
+        };
+      });
+    }
     next._identityValue = this._formatRuleScopeValue(
       next.identityScope, next.specificIdentityId, this.data.allIdentities, localeCopy.copy_1deb0dba7e
     );
@@ -985,6 +1252,7 @@ module.exports = Behavior({
   _decorateEditingCondition(condition) {
     const next = { ...(condition || {}) };
     const display = this._decorateRuleDisplay({
+      natureIds: next.natureIds,
       departmentScope: next.deptScope || 'all',
       specificDepartmentId: (next.deptIds || []).join(','),
       workGroupScope: next.wgScope || 'all',
@@ -1000,6 +1268,7 @@ module.exports = Behavior({
     next._identityLabel = display._identityLabel;
     next._departmentValue = display._departmentValue;
     next._workGroupValue = display._workGroupValue;
+    next._workGroupRows = display._workGroupRows;
     next._identityValue = display._identityValue;
     next._natureValue = display._natureValue;
     return next;
@@ -1019,7 +1288,7 @@ module.exports = Behavior({
   },
 
   openRuleEditor(e) {
-    if (this.data.ruleSaving) return;
+    if (this.data.ruleSaving || this.data.flowFlagSaving || this.data.rulesLoading || this.data.rulesFailed) return;
     this._activityParticipantGeneration = (this._activityParticipantGeneration || 0) + 1;
     this._activityParticipantOriginal = '';
     const type = e.currentTarget.dataset.type; // 'open' | 'activity' | 'booking'
@@ -1032,7 +1301,8 @@ module.exports = Behavior({
         const r = this.data.openRules.find(r => r.id === ruleId);
         if (r) {
           const cv = typeof r.cycle_values === 'string' ? JSON.parse(r.cycle_values) : (r.cycle_values || []);
-          form = { ...form, name: r.name || '', cycleType: r.cycle_type, cycleValues: cv, timeStart: (r.time_start || '09:00').substring(0, 5), timeEnd: (r.time_end || '18:00').substring(0, 5) };
+          form = { ...form, name: r.name || '', cycleType: r.cycle_type, _cycleTypeIndex: OPEN_CYCLE_TYPES.indexOf(r.cycle_type),
+            cycleValues: cv, timeStart: (r.time_start || '09:00').substring(0, 5), timeEnd: (r.time_end || '18:00').substring(0, 5) };
         }
       } else if (type === 'activity') {
         const r = this.data.activityRules.find(r => r.id === ruleId);
@@ -1069,6 +1339,7 @@ module.exports = Behavior({
     form._editingCondition = null;
     this.setData({
       ruleEditorVisible: true, ruleEditId: ruleId, ruleEditorType: type, ruleForm: form,
+      ruleEditorRevision: this.data.ruleEditorRevision + 1,
       activityParticipantState: type === 'activity' ? 'loading' : 'unused', activityParticipantCanEdit: false,
       activityParticipantMetadata: {}, activityParticipantTargets: [], activityParticipantVersion: 0,
       ruleEditorScrollIntoView: '',
@@ -1111,7 +1382,8 @@ module.exports = Behavior({
   async loadBookingRuleReferences() {
     const generation = this._bookingReferencesGeneration = (this._bookingReferencesGeneration || 0) + 1;
     const request = orgSession.beginRequest(this, 'bookingRuleReferences');
-    this.setData({ bookingReferencesLoading: true, bookingReferencesError: '' });
+    const reset = this.data.condMultiPickerTarget === 'bookingGroup' ? closedConditionPicker() : {};
+    this.setData({ ...reset, bookingApproverPickerVisible: false, bookingReferencesLoading: true, bookingReferencesError: '' });
     try {
       const result = await callFunction({ name: 'getVenueRuleCandidates', data: {} });
       if (!orgSession.isRequestCurrent(this, request) || generation !== this._bookingReferencesGeneration || !this.data.ruleEditorVisible) return;
@@ -1130,48 +1402,108 @@ module.exports = Behavior({
     const refs = this.data.bookingRuleReferences;
     const identities = [{ id: '', name: flowManagementCopy.chooseIdentity }].concat(refs.identities);
     const departments = [{ id: '', name: flowManagementCopy.allDepartments }].concat(refs.departments);
-    const groups = [{ id: '', name: flowManagementCopy.allWorkGroups }].concat(refs.workGroups.filter(item => !form.scopeDepartmentId || item.departmentId === form.scopeDepartmentId));
-    const selected = this.data.bookingApproverOptions.find(item => item.assignmentId === form.approverAssignmentId);
+    const directory = workGroupScope.scopeDirectory({ departments: refs.departments, workGroups: availableGroups(refs) });
+    const groups = [{ id: '', name: flowManagementCopy.allWorkGroups }].concat(directory.workGroups
+      .filter(item => !form.scopeDepartmentId || item.departmentId === form.scopeDepartmentId));
+    const selected = bookingApprover(this.data, form);
+    // 与选择器使用同一份完整岗位目录，避免选中后丢掉同部门重名组的区分标记。
+    const role = selected && personnelModel.normalizeOptions(this.data.bookingApproverOptions, 'assignment')
+      .find(item => item.assignmentId === String(selected.assignmentId));
     this.setData({
       'ruleForm._identityOptions': identities, 'ruleForm._departmentOptions': departments, 'ruleForm._groupOptions': groups,
       'ruleForm._identityIndex': identities.findIndex(item => item.id === form.approverIdentityId),
       'ruleForm._departmentIndex': departments.findIndex(item => item.id === (form.scopeDepartmentId || '')),
       'ruleForm._groupIndex': groups.findIndex(item => item.id === (form.scopeWorkGroupId || '')),
-      'ruleForm._approverLabel': selected ? selected.name + ' · ' + selected.assignmentLabel : (form.approverAssignmentId ? flowManagementCopy.unavailableReference : flowManagementCopy.chooseApprover),
+      'ruleForm._approverTags': role ? personnelModel.roleTags(role, selected.name, natureCopy.natureMissing, pickerCopy.assignmentUnavailable) : [],
       bookingApproverValue: selected ? [selected] : []
     });
   },
 
+  openBookingGroupPicker(e) {
+    if (!currentRuleEditorEvent(this.data, e) || this.data.bookingApproverPickerVisible) return;
+    const { ruleForm, ruleEditorVisible, ruleEditorType, ruleSaving, bookingReferencesLoading, bookingReferencesError, condMultiPickerVisible } = this.data;
+    if (!ruleEditorVisible || ruleEditorType !== 'booking' || ruleForm.ruleType === 'flow' || ruleSaving ||
+        bookingReferencesLoading || bookingReferencesError || condMultiPickerVisible) return;
+    const refs = this.data.bookingRuleReferences;
+    if (ruleForm.scopeDepartmentId && !refs.departments.some(row => row.id === ruleForm.scopeDepartmentId)) {
+      return showShortToast(flowManagementCopy.unavailableReference);
+    }
+    const items = (ruleForm._groupOptions || []).filter(row => row.id);
+    const ids = new Set(items.map(row => row.departmentId));
+    const department = ruleForm.scopeDepartmentId;
+    const filters = [{ key: 'departmentId', label: pickerCopy.department,
+      options: refs.departments.filter(item => department ? item.id === department : ids.has(item.id)),
+      ...(department ? { defaultId: department } : {}) }];
+    this.setData({
+      ruleEditorRevision:this.data.ruleEditorRevision + 1,
+      condMultiPickerVisible:true, condMultiPickerTarget:'bookingGroup', condMultiPickerTitle:flowManagementCopy.workGroup,
+      condMultiPickerFilters:filters, condMultiPickerDeptTabs:[], condMultiPickerItems:items,
+      condMultiPickerValues:ruleForm.scopeWorkGroupId ? [ruleForm.scopeWorkGroupId] : []
+    });
+  },
+
   onBookingReferenceChange(e) {
-    const fields = { identity: ['approverIdentityId', '_identityOptions'], department: ['scopeDepartmentId', '_departmentOptions'], group: ['scopeWorkGroupId', '_groupOptions'] };
+    if (!currentRuleEditorEvent(this.data, e) || this.data.ruleEditorType !== 'booking' ||
+        this.data.condMultiPickerVisible || this.data.bookingApproverPickerVisible ||
+        this.data.bookingReferencesLoading || this.data.bookingReferencesError) return;
+    const fields = { identity: ['approverIdentityId', '_identityOptions'], department: ['scopeDepartmentId', '_departmentOptions'] };
     const field = fields[e.currentTarget.dataset.kind];
-    if (!field) return;
-    const item = (this.data.ruleForm[field[1]] || [])[Number(e.detail.value)];
-    if (!item) return;
+    if (!field || (e.currentTarget.dataset.kind === 'identity' && this.data.ruleForm.ruleType !== 'identity')) return;
+    const item = (this.data.ruleForm[field[1]] || [])[flowListIndex(e.detail && e.detail.value)];
+    if (!item) return showActionIssue('changed');
     const patch = { ['ruleForm.' + field[0]]: item.id };
-    if (e.currentTarget.dataset.kind === 'department') patch['ruleForm.scopeWorkGroupId'] = '';
+    const form = this.data.ruleForm;
+    if (e.currentTarget.dataset.kind === 'department' && form.scopeWorkGroupId) {
+      const generation = this._bookingReferencesGeneration;
+      const department = form.scopeDepartmentId;
+      if (item.id === department) return;
+      const group = form.scopeWorkGroupId;
+      return workGroupScope.reconcile(item.id ? [item.id] : [], [group], availableGroups(this.data.bookingRuleReferences), kept => {
+        if (generation !== this._bookingReferencesGeneration || !currentRuleEditorEvent(this.data, e) ||
+          this.data.ruleForm !== form || form.scopeDepartmentId !== department || form.scopeWorkGroupId !== group) return;
+        this.setData({ ...patch, 'ruleForm.scopeWorkGroupId': kept[0] || '' }, () => this.refreshBookingRuleReferences());
+      }, this.data.bookingRuleReferences.departments);
+    }
     this.setData(patch, () => this.refreshBookingRuleReferences());
   },
 
-  openBookingApproverPicker() {
-    if (!this.data.bookingReferencesLoading && !this.data.bookingReferencesError) this.setData({ bookingApproverPickerVisible: true });
+  openBookingApproverPicker(e) {
+    const data = this.data;
+    if (!currentRuleEditorEvent(data, e) || data.ruleEditorType !== 'booking' || data.ruleForm.ruleType !== 'person' ||
+        data.condMultiPickerVisible || data.bookingApproverPickerVisible || data.bookingReferencesLoading || data.bookingReferencesError) return;
+    this.setData({ bookingApproverPickerVisible: true, ruleEditorRevision: data.ruleEditorRevision + 1 });
   },
 
-  closeBookingApproverPicker() { this.setData({ bookingApproverPickerVisible: false }); },
+  closeBookingApproverPicker(e) {
+    if (currentRuleEditorEvent(this.data, e)) this.setData({ bookingApproverPickerVisible: false });
+  },
 
   confirmBookingApprover(e) {
-    const item = (e.detail.items || [])[0];
+    const data = this.data;
+    if (!data.bookingApproverPickerVisible || !currentRuleEditorEvent(data, e) || data.ruleEditorType !== 'booking' ||
+        data.ruleForm.ruleType !== 'person' || data.ruleSaving || data.bookingReferencesLoading || data.bookingReferencesError) return;
+    const items = e.detail && e.detail.items;
+    if (!Array.isArray(items) || items.length > 1) return showActionIssue('changed');
+    const choice = items[0];
+    const item = choice && bookingApprover(data, { approverAssignmentId: choice.assignmentId, approverHrId: choice.hrId });
+    if (items.length && !item) return showShortToast(flowManagementCopy.unavailableReference);
     this.setData({ bookingApproverPickerVisible: false, 'ruleForm.approverAssignmentId': item ? item.assignmentId : '',
       'ruleForm.approverHrId': item ? item.hrId : '' }, () => this.refreshBookingRuleReferences());
   },
 
-  closeRuleEditor() {
-    if (this.data.ruleSaving) return;
+  closeRuleEditor(e) {
+    if (!currentRuleEditorEvent(this.data, e)) return;
+    if (e && this.data.ruleForm.ruleType === 'flow') {
+      if (this.data.condMultiPickerVisible) return;
+      if (this.data.ruleForm._editingConditionIdx != null) return this.cancelRuleFlowCondEdit(e);
+      if (this.data.ruleForm._editingStepIdx != null) return this.cancelRuleFlowStepEdit(e);
+    }
     this._activityParticipantGeneration = (this._activityParticipantGeneration || 0) + 1;
     this._activityParticipantOriginal = '';
     this._clearRuleEditorRevealTimer();
     this._bookingReferencesGeneration = (this._bookingReferencesGeneration || 0) + 1;
     this.setData({
+      ...closedConditionPicker(),
       bookingApproverPickerVisible: false,
       activityParticipantPickerVisible: false,
       activityParticipantState: 'unused', activityParticipantCanEdit: false, activityParticipantMetadata: {}, activityParticipantTargets: [], activityParticipantVersion: 0,
@@ -1192,18 +1524,23 @@ module.exports = Behavior({
 
   _revealRuleEditorPart(target) {
     if (!target || !this.data.ruleEditorVisible) return;
+    const revision = this.data.ruleEditorRevision;
     this._clearRuleEditorRevealTimer();
     this.setData({ ruleEditorScrollIntoView: '' }, () => {
       wx.nextTick(() => {
+        if (!this.data.ruleEditorVisible || revision !== this.data.ruleEditorRevision) return;
         this._ruleEditorRevealTimer = setTimeout(() => {
           this._ruleEditorRevealTimer = null;
-          if (this.data.ruleEditorVisible) this.setData({ ruleEditorScrollIntoView: target });
+          if (this.data.ruleEditorVisible && revision === this.data.ruleEditorRevision) {
+            this.setData({ ruleEditorScrollIntoView: target });
+          }
         }, 60);
       });
     });
   },
 
   onFieldInput(e) {
+    if (this.data.venueSaving || !this.data.editing) return;
     const f = e.currentTarget.dataset.field;
     this.setData({ [f]: e.detail.value });
   },
@@ -1217,7 +1554,7 @@ module.exports = Behavior({
   onCycleTypeChange(e) {
     if (this.data.ruleSaving) return;
     const isActivity = this.data.ruleEditorType === 'activity';
-    const types = isActivity ? ['daily', 'weekly', 'monthly', 'yearly'] : ['daily', 'weekly', 'monthly', 'yearly', 'range'];
+    const types = isActivity ? ['daily', 'weekly', 'monthly', 'yearly'] : OPEN_CYCLE_TYPES;
     const idx = parseInt(e.detail.value);
     const ct = types[idx] || 'weekly';
     let cycleValues = [];
@@ -1234,10 +1571,15 @@ module.exports = Behavior({
   },
 
   onBookingRuleTypeChange(e) {
-    const idx = parseInt(e.detail.value);
+    if (!currentRuleEditorEvent(this.data, e) || this.data.ruleEditorType !== 'booking' || this.data.ruleForm.ruleType === 'flow' ||
+        this.data.condMultiPickerVisible || this.data.bookingApproverPickerVisible) return;
+    const idx = flowListIndex(e.detail && e.detail.value);
     const types = this.data.ruleForm._ruleTypes || ['admin', 'direct'];
-    const rt = types[idx] || 'admin';
+    const rt = types[idx];
+    if (!rt) return showActionIssue('changed');
+    if (rt === this.data.ruleForm.ruleType) return;
     const update = {
+      ruleEditorRevision: this.data.ruleEditorRevision + 1,
       'ruleForm.ruleType': rt,
       'ruleForm._ruleTypeIndex': idx,
       'ruleForm._editingStepIdx': null,
@@ -1375,9 +1717,12 @@ module.exports = Behavior({
     this.setData({ 'ruleForm.cycleValues': cv });
   },
 
-  async saveRule() {
-    if (this.data.ruleSaving || this.data.ruleEditorType === 'activity' && this.data.activityParticipantState === 'loading') return;
+  async saveRule(e) {
+    if (!currentRuleEditorEvent(this.data, e) || this.data.ruleEditorType === 'activity' && this.data.activityParticipantState === 'loading') return;
+    if (this.data.bookingApproverPickerVisible || this.data.condMultiPickerVisible) return;
     const flow = this.data.ruleEditorType === 'booking' && this.data.ruleForm.ruleType === 'flow';
+    if (flow && !currentFlowLayerEvent(this.data, 'flow', e)) return;
+    const revision = this.data.ruleEditorRevision;
     if (!requireVenueWrite(this, ruleResource(this.data.ruleEditorType, flow), (flow ? this.data.selectedFlowId : this.data.ruleEditId) ? 'update' : 'create')) return;
     if (this.data.ruleEditorType === 'booking' && this.data.ruleForm.ruleType !== 'flow'
       && (this.data.bookingReferencesLoading || this.data.bookingReferencesError)) return;
@@ -1428,8 +1773,9 @@ module.exports = Behavior({
       } else {
         endpoint = 'saveVenueBookingRule';
         data = { id: ruleEditId, venueId: rulesVenueId, ruleType: ruleForm.ruleType,
-          approverIdentityId: ruleForm.approverIdentityId || '', approverHrId: ruleForm.approverHrId || '',
-          approverAssignmentId: ruleForm.approverAssignmentId || '',
+          approverIdentityId: ruleForm.ruleType === 'identity' ? ruleForm.approverIdentityId || '' : '',
+          approverHrId: ruleForm.ruleType === 'person' ? ruleForm.approverHrId || '' : '',
+          approverAssignmentId: ruleForm.ruleType === 'person' ? ruleForm.approverAssignmentId || '' : '',
           scopeDepartmentId: ruleForm.scopeDepartmentId || '', scopeWorkGroupId: ruleForm.scopeWorkGroupId || '',
           sortOrder: ruleForm.sortOrder };
       }
@@ -1450,31 +1796,42 @@ module.exports = Behavior({
         });
       });
       if (!confirmed || !orgSession.isCurrent(snapshot) || this.data.ruleForm !== ruleForm) return;
+      if (!currentRuleEditorEvent(this.data, e) || revision !== this.data.ruleEditorRevision ||
+          (flow && !currentFlowLayerEvent(this.data, 'flow', e))) return;
       if (!requireVenueWrite(this, ruleResource(ruleEditorType, ruleForm.ruleType === 'flow'),
         (ruleForm.ruleType === 'flow' ? this.data.selectedFlowId : ruleEditId) ? 'update' : 'create')) return;
     }
+    if (ruleEditorType === 'booking') {
+      if (flow && data.steps.some(step => step.rules.length) && !requireFlowIdentities(this)) return;
+      const issue = bookingReferenceIssue(this.data, data);
+      if (issue) return showShortToast(issue);
+    }
     const saveRequest = orgSession.beginRequest(this, 'venueRuleSave');
+    const savingBookingRule = endpoint === 'saveVenueBookingRule';
+    let savedTitle = '';
     this.setData({ ruleSaving: true });
     try {
       const res = await callFunction({ name: endpoint, data });
       if (!orgSession.isRequestCurrent(this, saveRequest)) return;
       if (res.status === 'success') {
-        const successText = { saveVenueOpenRule: localeCopy.openRuleSaved, saveVenueActivityRule: localeCopy.activityRuleSaved,
+        savedTitle = { saveVenueOpenRule: localeCopy.openRuleSaved, saveVenueActivityRule: localeCopy.activityRuleSaved,
           saveVenueApprovalWholeFlow: localeCopy.approvalFlowSaved, saveVenueBookingRule: localeCopy.bookingRuleSaved }[endpoint];
-        if (successText) showShortToast(successText);
         this._activityParticipantGeneration = (this._activityParticipantGeneration || 0) + 1;
         this._activityParticipantOriginal = '';
         this.setData({ ruleEditorVisible: false, activityParticipantPickerVisible: false,
           activityParticipantState: 'unused', activityParticipantCanEdit: false, activityParticipantMetadata: {}, activityParticipantTargets: [], activityParticipantVersion: 0 });
-        await Promise.all([
-          this.loadOpenRules(),
-          this.loadActivityRules(),
-          this.loadApprovalFlow()
-        ]);
-        await this.loadBookingRules();
+        await this.refreshRules(savedTitle);
+      } else if (savingBookingRule) {
+        showVenueBookingWriteFailure(res, localeCopy.copy_215e3c57da);
       } else throw createResultError(res, localeCopy.copy_215e3c57da);
-    } catch (e) { if (orgSession.isRequestCurrent(this, saveRequest)) showShortToast(e && e.code === 'calendar_invalidRule' ? flowManagementCopy.incomplete : getErrorText(e, localeCopy.copy_215e3c57da)); }
-    finally { if (orgSession.isRequestCurrent(this, saveRequest)) this.setData({ ruleSaving: false }); }
+    } catch (e) {
+      if (!orgSession.isRequestCurrent(this, saveRequest)) return;
+      if (savedTitle) return showVenueReadFailure(savedTitle, feedback.readFailed);
+      if (savingBookingRule) return showVenueBookingWriteFailure(e, localeCopy.copy_215e3c57da);
+      showShortToast(e && e.code === 'calendar_invalidRule' ? flowManagementCopy.incomplete : getErrorText(e, localeCopy.copy_215e3c57da));
+    } finally {
+      if (orgSession.isRequestCurrent(this, saveRequest)) this.setData({ ruleSaving: false });
+    }
   },
 
   async deleteRule(e) {
@@ -1486,10 +1843,7 @@ module.exports = Behavior({
     try {
       const res = await callFunction({ name: ep, data: { id } });
       if (res.status === 'success') {
-        showShortToast(type === 'open' ? localeCopy.openRuleDeleted : type === 'activity' ? localeCopy.activityRuleDeleted : localeCopy.bookingRuleDeleted);
-        this.loadOpenRules();
-        this.loadActivityRules();
-        this.loadBookingRules();
+        await this.refreshRules(type === 'open' ? localeCopy.openRuleDeleted : type === 'activity' ? localeCopy.activityRuleDeleted : localeCopy.bookingRuleDeleted);
       } else throw createResultError(res, localeCopy.copy_076bb5d383);
     } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_076bb5d383)); }
   },
@@ -1542,6 +1896,7 @@ module.exports = Behavior({
   // ── Bookings tab (borrow management, ported from venueBookings) ──
 
   async directApproveBooking(e) {
+    if (!this._bookingListReady()) return;
     const id = e.currentTarget.dataset.id;
     const booking = this.data.bookings.find(item => item.id === id && item.canDirectApprove);
     if (!booking || this.data.directApprovingBooking) return;
@@ -1562,8 +1917,7 @@ module.exports = Behavior({
       this.setData({ selectedBooking: null });
       eventBus.emit('venue:changed', { reason: 'directApproval' });
       eventBus.emit('approval:done');
-      showShortToast(directApprovalCopy.venue.directApproveSucceeded);
-      await this.loadBookingsData();
+      await this.loadBookingsData(directApprovalCopy.venue.directApproveSucceeded);
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request) && !error.silent) showShortToast(getErrorText(error, directApprovalCopy.directApproveChanged));
     } finally {
@@ -1572,6 +1926,7 @@ module.exports = Behavior({
   },
 
   async deleteVenueBooking(e) {
+    if (!this._bookingListReady()) return;
     if (this.data.deletingVenueBooking || this._authorizationVisible === false) return;
     if (!this.data.canDeleteVenueBookings) return showActionIssue('forbidden');
     const id = e.currentTarget.dataset.id;
@@ -1580,7 +1935,7 @@ module.exports = Behavior({
     try {
       const preview = await callFunction({ name: 'previewVenueBookingDeletion', data: { id } });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (preview.status !== 'success') throw new Error(preview.message || governanceCopy.failed);
+      if (preview.status !== 'success') throw createResultError(preview, governanceCopy.failed);
       const confirmation = await new Promise(resolve => appToast.showModal({ title: governanceCopy.deleteTitle,
         content: governanceCopy.deleteBody.replace('{0}', preview.record.title),
         confirmText: governanceCopy.deleteConfirm, cancelText: governanceCopy.cancel,
@@ -1591,8 +1946,7 @@ module.exports = Behavior({
       if (result.status !== 'success') throw createResultError(result, governanceCopy.failed);
       this.setData({ bookings: this.data.bookings.filter(item => item.id !== id), selectedBooking: null });
       eventBus.emit('venue:changed', { reason: 'deleted' });
-      showShortToast(governanceCopy.deleted);
-      await this.loadBookingsData();
+      await this.loadBookingsData(governanceCopy.deleted);
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request) && !error.silent) appToast.showModal({ title: governanceCopy.deleteTitle, content: getErrorText(error, governanceCopy.failed), showCancel: false });
     } finally {
@@ -1600,7 +1954,12 @@ module.exports = Behavior({
     }
   },
 
-  async loadBookingsData() {
+  _bookingListReady() {
+    return this._authorizationVisible !== false && !this.data.bookingsLoading && !this.data.bookingsLoadFailed;
+  },
+
+  async loadBookingsData(savedTitle) {
+    if (this._authorizationVisible === false) return;
     const request = orgSession.beginRequest(this, 'manageBookings');
     this.setData({ bookingsLoading: true });
     try {
@@ -1630,14 +1989,14 @@ module.exports = Behavior({
       const [pendingRes, timeRes] = await Promise.all([pendingReq, timeReq]);
       if (!orgSession.isRequestCurrent(this, request)) return;
 
-      // 非 success 状态提示错误
-      if (pendingRes.status !== 'success' && pendingRes.status !== undefined)
-        showShortToast(pendingRes.message || localeCopy.copy_e52119b17e);
-      if (timeRes.status !== 'success' && timeRes.status !== undefined)
-        showShortToast(timeRes.message || localeCopy.copy_e52119b17e);
-
-      const pendingList = (pendingRes.status === 'success' ? pendingRes.bookings : []) || [];
-      const timeList = (timeRes.status === 'success' ? timeRes.bookings : []) || [];
+      // 两份记录都读取成功后才能替换目录，拒绝或缺少数据不能当作空列表。
+      for (const result of [pendingRes, timeRes]) {
+        if (!result || result.status !== 'success' || !validBookingRows(result.bookings)) {
+          throw createResultError(result || {}, localeCopy.copy_e52119b17e);
+        }
+      }
+      const pendingList = pendingRes.bookings;
+      const timeList = timeRes.bookings;
 
       // Merge: pending at top (deduped), then time-filtered non-pending
       const pendingIds = new Set(pendingList.map(b => b.id));
@@ -1647,16 +2006,17 @@ module.exports = Behavior({
       // Compute display status and approval percent for each booking
       let bookings = merged.map(prepareVenueBookingDetail);
 
-      // Client-side filter for computed statuses (inUse / completed)
-      if (computedStatuses.includes(filterStatus)) {
+      // 全部保留日期外待审批，指定状态则只展示与卡片标签相同的记录。
+      if (filterStatus) {
         bookings = bookings.filter(b => b.displayStatus === filterStatus);
       }
 
-      this.setData({ bookings });
+      this.setData({ bookings, bookingsLoaded: true, bookingsLoading: false, bookingsLoadFailed: false });
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
-    } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ bookingsLoading: false });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      const forbidden = e.status === 'forbidden' || e.statusCode === 403;
+      this.setData({ bookingsLoadFailed: true, bookingsLoading: false, ...(forbidden ? { bookings: [] } : {}) });
+      if (!e.silent) showVenueReadFailure(savedTitle, forbidden ? feedback.forbidden : feedback.readFailed);
     }
   },
 
@@ -1670,28 +2030,24 @@ module.exports = Behavior({
   },
 
   onTimeFromChange(e) {
+    if (!calendarDateTime.formatDateOnly(e.detail.value) || (this.data.timeTo && e.detail.value > this.data.timeTo)) return showActionIssue('invalid');
     this.setData({ timeFrom: e.detail.value, timeFromDisplay: e.detail.value });
     this.loadBookingsData();
   },
   onTimeToChange(e) {
+    if (!calendarDateTime.formatDateOnly(e.detail.value) || (this.data.timeFrom && e.detail.value < this.data.timeFrom)) return showActionIssue('invalid');
     this.setData({ timeTo: e.detail.value, timeToDisplay: e.detail.value });
     this.loadBookingsData();
   },
   onClearTime() {
-    const to = getSystemDate();
-    const from = addDateDays(to, -7);
-    this.setData({
-      timeFrom: from,
-      timeTo: to,
-      timeFromDisplay: from,
-      timeToDisplay: to
-    });
+    this._initBookingsTimeRange();
     this.loadBookingsData();
   },
 
   // ── Step-aware approve/reject (with confirmation popup) ──
 
   openApprovePopup(e) {
+    if (!this._bookingListReady()) return;
     const id = e.currentTarget.dataset.id;
     const booking = this.data.bookings.find(b => b.id === id);
     if (!booking) return;
@@ -1705,6 +2061,7 @@ module.exports = Behavior({
   },
 
   openRejectPopup(e) {
+    if (!this._bookingListReady()) return;
     const id = e.currentTarget.dataset.id;
     const booking = this.data.bookings.find(b => b.id === id);
     if (!booking) return;
@@ -1734,7 +2091,7 @@ module.exports = Behavior({
 
   async submitApprovalAction() {
     const { approvalPopupId, approvalPopupAction, approvalPopupComment, approvalPopupTarget } = this.data;
-    if (this._authorizationVisible === false || !this.data.approvalPopupVisible) return;
+    if (!this._bookingListReady() || !this.data.approvalPopupVisible || this.data.loading) return;
     if (!approvalPopupId || !approvalPopupAction) return showActionIssue('changed');
 
     const target = approvalPopupTarget
@@ -1753,9 +2110,8 @@ module.exports = Behavior({
         data: { id: approvalPopupId, comment: approvalPopupComment }
       });
       if (res.status === 'success') {
-        showShortToast(label);
         this.closeApprovalPopup();
-        this.loadBookingsData();
+        this.loadBookingsData(label);
         if (this.data.scheduleVisible) this.loadVenueTimetable();
         eventBus.emit('venue:changed', { reason: approvalPopupAction, bookingId: approvalPopupId });
         eventBus.emit('approval:done');
@@ -1770,11 +2126,15 @@ module.exports = Behavior({
   },
 
   // ── Admin Timetable / Schedule ──
+  _setScheduleWeek(scheduleWeekStart) {
+    this.setData({ scheduleWeekStart, scheduleWeekLabel: bookingCopy.weekFrom(scheduleWeekStart) });
+  },
   _initWeekStart() {
-    this.setData({ scheduleWeekStart: getSystemWeekStart() });
+    this._setScheduleWeek(getSystemWeekStart());
   },
 
   async openVenueSchedule(e) {
+    if (this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     const id = e.currentTarget.dataset.id;
     const venue = this.data.venues.find(item => item.id === id)
       || this.data.additionalVenues.find(item => item.id === id && item.schedule);
@@ -1782,7 +2142,9 @@ module.exports = Behavior({
     this.setData({ scheduleVisible: true, scheduleVenueId: id, scheduleVenueName: venue.name, timetableColumns: [] });
     await this.loadVenueTimetable();
   },
-  closeVenueSchedule() { this.setData({ scheduleVisible: false, bookingDetailVisible: false, activityDetailVisible: false, activityDetail: null, expandedNodeKey: '' }); },
+  closeVenueSchedule() {
+    if (this.data.adminBookingVisible || this.data.adminBookingSaving) return;
+    this.setData({ scheduleVisible: false, bookingDetailVisible: false, activityDetailVisible: false, activityDetail: null, expandedNodeKey: '' }); },
 
   onTimetableScroll(e) {
     _timetableScrollTop = e.detail.scrollTop || 0;
@@ -1791,6 +2153,7 @@ module.exports = Behavior({
   async loadVenueTimetable() {
     const request = orgSession.beginRequest(this, 'manageTimetable');
     const { scheduleVenueId, scheduleWeekStart } = this.data;
+    if (this.data.timetableColumns.length) this.setData({ timetableColumns: [] });
     const dateTo = addDateDays(scheduleWeekStart, 6);
     appToast.showLoading({ title: localeCopy.copy_fc99c4cc7b });
     try {
@@ -1798,12 +2161,11 @@ module.exports = Behavior({
         name: 'getVenueSchedule',
         data: { venueId: scheduleVenueId, dateFrom: scheduleWeekStart, dateTo }
       });
-      if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
-        this._buildAdminTimetable(res.dailySchedules || []);
-      }
+      if (!orgSession.isRequestCurrent(this, request) || !this.data.scheduleVisible) return;
+      if (res.status === 'success' && Array.isArray(res.dailySchedules)) this._buildAdminTimetable(res.dailySchedules);
+      else showShortToast(res.message || localeCopy.copy_e52119b17e);
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
+      if (orgSession.isRequestCurrent(this, request) && this.data.scheduleVisible) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
     } finally {
       if (orgSession.isRequestCurrent(this, request)) appToast.hideLoading();
     }
@@ -1875,23 +2237,7 @@ module.exports = Behavior({
           status: b.status === 'pending' ? 'pending' : 'booked',
           label: b.title || localeCopy.copy_8aa6e63e5e,
           type: 'booking',
-          booking: {
-            id: b.id, venueId: b.venueId, venueName: b.venueName || '', venueLocation: b.venueLocation || '',
-            title: b.title, description: b.description,
-            visibility: b.visibility || 'details',
-            userId: b.userId, userName: b.userName,
-            userDept: b.userDept || '', userIdentity: b.userIdentity || '', userWorkGroup: b.userWorkGroup || '',
-            orgName: b.orgName || '',
-            creatorType: b.creatorType, creatorName: b.creatorName, creatorLabel: b.creatorLabel,
-            creatorAssignmentId: b.creatorAssignmentId || '', creatorAssignmentLabel: b.creatorAssignmentLabel || '',
-            approverHrId: b.approverHrId, approvalComment: b.approvalComment || '', createdAt: b.createdAt,
-            timeStart: b.fullTimeStart || b.timeStart,
-            timeEnd: b.fullTimeEnd || b.timeEnd,
-            timeStartDisplay: b.timeStart,
-            timeEndDisplay: b.timeEnd,
-            status: b.status,
-            approvalProgress: b.approvalProgress || null
-          }
+          booking: buildScheduleBooking(b)
         });
       }
     }
@@ -1900,11 +2246,11 @@ module.exports = Behavior({
   },
 
   onTimetablePrevWeek() {
-    this.setData({ scheduleWeekStart: addDateDays(this.data.scheduleWeekStart, -7) });
+    this._setScheduleWeek(addDateDays(this.data.scheduleWeekStart, -7));
     this.loadVenueTimetable();
   },
   onTimetableNextWeek() {
-    this.setData({ scheduleWeekStart: addDateDays(this.data.scheduleWeekStart, 7) });
+    this._setScheduleWeek(addDateDays(this.data.scheduleWeekStart, 7));
     this.loadVenueTimetable();
   },
 
@@ -1968,13 +2314,17 @@ module.exports = Behavior({
   closeOccupiedPopup() { this.setData({ occupiedPopupVisible: false, occupiedPopupTime: '' }); },
 
   onTimeTargetTap(e) {
+    if (!this.data.scheduleVisible || this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     if (this.data.authorizationEnforced && !this.data.actionCapabilities['venue.bookings.createApproved']) return showActionIssue('forbidden');
     // Same pattern as date: data-date + data-time from DOM, no coordinate math
     const date = e.currentTarget.dataset.date;
     const time = e.currentTarget.dataset.time;
-    if (!date || !time) return;
+    const day = this.data.timetableColumns.find(column => column.date === date);
+    if (!day || !day.timeTargets.some(target => target.time === time)) return this.onTimetableOpenTap();
     this.setData({
       adminBookingVisible: true,
+      adminBookingVenueId: this.data.scheduleVenueId,
+      adminBookingVenueName: this.data.scheduleVenueName,
       adminBookingStartDate: date,
       adminBookingStartDateDisplay: date,
       adminBookingEndDate: date,
@@ -2010,6 +2360,7 @@ module.exports = Behavior({
   },
 
   viewBookingDetail(e) {
+    if (!this._bookingListReady()) return;
     let id = e.currentTarget.dataset.id;
     let item = this.data.bookings.find(function(b) { return b.id === id; });
     if (!item) return;
@@ -2022,13 +2373,15 @@ module.exports = Behavior({
 
   // ── Admin Quick Booking ──
   closeAdminBooking() {
+    if (this.data.adminBookingSaving) return;
     this._adminTimelineDrag = null;
     this._adminAvailabilityGeneration = (this._adminAvailabilityGeneration || 0) + 1;
     appToast.hideLoading();
-    this.setData({ adminBookingVisible: false });
+    this.setData({ adminBookingVisible: false, adminBookingVenueId: '', adminBookingVenueName: '' });
   },
 
   onAdminStartDateChange(e) {
+    if (!this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     const d = e.detail.value;
     this.setData({
       adminBookingStartDate: d, adminBookingStartDateDisplay: d,
@@ -2047,14 +2400,17 @@ module.exports = Behavior({
     const generation = (this._adminAvailabilityGeneration || 0) + 1;
     this._adminAvailabilityGeneration = generation;
     const request = orgSession.beginRequest(this, 'adminAvailability');
+    const venueId = this.data.scheduleVenueId;
     this.setData({ adminTimelineBlocks: [], adminTimelineSelection: null, _adminDayData: null, adminStartHours: [], adminEndHours: [] });
     appToast.showLoading({ title: localeCopy.copy_96eaa4c0be });
     try {
       const res = await callFunction({ name: 'getVenueSchedule',
-        data: { venueId: this.data.scheduleVenueId, dateFrom: dateStr, dateTo: dateStr } });
+        data: { venueId, dateFrom: dateStr, dateTo: dateStr } });
       if (generation !== this._adminAvailabilityGeneration || !this.data.adminBookingVisible || !orgSession.isRequestCurrent(this, request)) return;
-      if (res.status !== 'success') throw createResultError(res, localeCopy.copy_e52119b17e);
+      if (res.status !== 'success') return showShortToast(getErrorText(res, feedback.readFailed) || feedback.readFailed);
       const dayData = (res.dailySchedules || [])[0];
+      if (venueId !== this.data.scheduleVenueId || (res.venueId != null && res.venueId !== venueId) ||
+          (dayData && dayData.date && dayData.date !== dateStr)) return showActionIssue('changed');
       const first = adminTimeSelection.freeRanges(dayData)[0];
       const start = presetTime || this.data.adminBookingTimeStart || (first ? adminTimeSelection.time(first[0]) : '');
       const chosen = adminTimeSelection.choose(dayData, start, this.data.adminBookingTimeEnd, true);
@@ -2062,7 +2418,7 @@ module.exports = Behavior({
         _adminDayData: dayData || null, adminTimelineBlocks: dayData ? this._buildAdminTimeline(dayData) : []
       }));
     } catch (e) {
-      if (generation === this._adminAvailabilityGeneration && orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
+      if (generation === this._adminAvailabilityGeneration && orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, feedback.readFailed) || feedback.readFailed);
     } finally {
       if (generation === this._adminAvailabilityGeneration) appToast.hideLoading();
     }
@@ -2074,6 +2430,7 @@ module.exports = Behavior({
   onAdminEndMinChange(e) { this._onAdminTimePicker('end', 'minute', e); },
 
   _onAdminTimePicker(handle, field, e) {
+    if (this.data.adminBookingSaving) return;
     const prefix = handle === 'start' ? 'adminStart' : 'adminEnd';
     const index = Number(e.detail.value);
     const hour = this.data[prefix + 'Hours'][field === 'hour' ? index : this.data[prefix + 'HourIdx']];
@@ -2113,6 +2470,7 @@ module.exports = Behavior({
   },
 
   onAdminTimelineStart(e) {
+    if (this.data.adminBookingSaving) return;
     const touch = e.touches && e.touches[0];
     const handle = e.currentTarget.dataset.handle;
     if (!touch || (handle !== 'start' && handle !== 'end')) return;
@@ -2162,21 +2520,26 @@ module.exports = Behavior({
   },
 
   onAdminSelectPurpose(e) {
+    if (!this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     const text = e.currentTarget.dataset.text;
     this.setData({ adminBookingTitle: text });
   },
 
   onAdminFieldInput(e) {
+    if (!this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     this.setData({ [e.currentTarget.dataset.field]: e.detail.value });
   },
 
   async submitAdminBooking() {
+    if (!this.data.adminBookingVisible || this.data.adminBookingSaving) return;
     if (!requireVenueWrite(this, 'venue.bookings', 'createApproved')) return;
     const { scheduleVenueId, adminBookingStartDate, adminBookingTitle, adminBookingTimeStart, adminBookingTimeEnd, adminBookingDesc, _adminDayData } = this.data;
     if (!scheduleVenueId || !adminBookingStartDate || !adminBookingTimeStart || !adminBookingTimeEnd) {
       showShortToast(localeCopy.copy_9dc5c7d79f); return;
     }
-    if (!adminBookingTitle) { showShortToast(localeCopy.copy_7db68605c6); return; }
+    if (scheduleVenueId !== this.data.adminBookingVenueId || !_adminDayData ||
+        _adminDayData.date !== adminBookingStartDate) return showActionIssue('changed');
+    if (!String(adminBookingTitle || '').trim()) { showShortToast(localeCopy.copy_7db68605c6); return; }
     const timeStart = adminBookingStartDate + 'T' + adminBookingTimeStart;
     const timeEnd = adminBookingStartDate + 'T' + adminBookingTimeEnd;
     if (timeStart >= timeEnd) { showShortToast(localeCopy.copy_0b091cba77); return; }
@@ -2204,37 +2567,54 @@ module.exports = Behavior({
       }
     }
 
-    this.setData({ loading: true });
+    const request = orgSession.beginRequest(this, 'createAdminVenueBooking');
+    const current = () => orgSession.isRequestCurrent(this, request) && this.data.adminBookingVisible
+      && this.data.adminBookingVenueId === scheduleVenueId && this.data.scheduleVenueId === scheduleVenueId;
+    this._adminTimelineDrag = null;
+    this._adminBookingRequest = request;
+    this.setData({ adminBookingSaving: true });
     try {
       const res = await callFunction({
         name: 'createAdminVenueBooking',
         data: { venueId: scheduleVenueId, title: adminBookingTitle, description: adminBookingDesc,
                 timeStart, timeEnd }
       });
+      if (!current()) return;
       if (res.status === 'success') {
-        showShortToast(localeCopy.bookingCreated);
-        this.setData({ adminBookingVisible: false });
+        if (!this.data.scheduleVisible) showShortToast(localeCopy.bookingCreated, 'success');
+        this.setData({ adminBookingVisible: false, adminBookingVenueId: '', adminBookingVenueName: '', _adminDayData: null });
         if (this.data.scheduleVisible) this.loadVenueTimetable();
-      } else throw createResultError(res, localeCopy.copy_ccd4af477f);
-    } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_ccd4af477f)); }
-    finally { this.setData({ loading: false }); }
+      } else showVenueBookingWriteFailure(res, localeCopy.copy_ccd4af477f);
+    } catch (e) {
+      if (current()) showVenueBookingWriteFailure(e, localeCopy.copy_ccd4af477f);
+    } finally {
+      if (this._adminBookingRequest === request) {
+        this._adminBookingRequest = null;
+        this.setData({ adminBookingSaving: false });
+      }
+    }
   },
 
   // ── Purpose Management ──
   openPurposeManager() {
-    // Switch to purposes tab instead of opening popup
+    if (!this.data.visibleTabs.some(item => item.key === 'purposes')) return;
     this.setData({ activeTab: 'purposes', purposeEditId: '', purposeEditText: '' });
     this.loadPurposes();
   },
   closePurposeManager() { this.setData({ purposeVisible: false }); },
 
-  async loadPurposes() {
+  async loadPurposes(savedTitle) {
     const request = orgSession.beginRequest(this, 'managePurposes');
     try {
       const res = await callFunction({ name: 'listVenueBookingPurposes', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') this.setData({ purposes: res.purposes || [] });
-    } catch (_) {}
+      if (!res || res.status !== 'success' || !Array.isArray(res.purposes)) throw createResultError(res, feedback.readFailed);
+      this.setData({ purposes: res.purposes });
+    } catch (e) {
+      if (!orgSession.isRequestCurrent(this, request) || e.silent) return;
+      const message = getErrorText(e, feedback.readFailed);
+      showVenueReadFailure(savedTitle, message);
+    }
   },
 
   onPurposeFieldInput(e) {
@@ -2267,9 +2647,8 @@ module.exports = Behavior({
         data: { id: purposeEditId, text: normalizedText }
       });
       if (res.status === 'success') {
-        showShortToast(localeCopy.purposeSaved);
         this.setData({ purposeEditId: '', purposeEditText: '' });
-        this.loadPurposes();
+        await this.loadPurposes(localeCopy.purposeSaved);
       } else throw createResultError(res, localeCopy.copy_215e3c57da);
     } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_215e3c57da)); }
   },
@@ -2298,7 +2677,7 @@ module.exports = Behavior({
     if (!target || !target.id) return;
     try {
       const res = await callFunction({ name: 'deleteVenueBookingPurpose', data: { id: target.id } });
-      if (res.status === 'success') { showShortToast(localeCopy.purposeDeleted); this.loadPurposes(); }
+      if (res.status === 'success') await this.loadPurposes(localeCopy.purposeDeleted);
       else throw createResultError(res, localeCopy.copy_076bb5d383);
     } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_076bb5d383)); }
   },
@@ -2314,8 +2693,8 @@ module.exports = Behavior({
     try {
       const res = await callFunction({ name: 'listVenueApprovalFlows', data: { venueId, includeInactive: true } });
       if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== venueId) return;
-      if (res.status === 'success') {
-        const flows = (res.flows || []).map(flow => Object.assign({}, flow, {
+      if (res.status === 'success' && Array.isArray(res.flows)) {
+        const flows = res.flows.map(flow => Object.assign({}, flow, {
           readableSteps: Array.isArray(flow.steps),
           completeMetadata: hasFlowMetadata(flow)
         }));
@@ -2343,15 +2722,19 @@ module.exports = Behavior({
         if (!this.data.allDepartments.length || !this.data.allWorkGroups.length) {
           this.loadFlowReferenceData();
         }
+        return true;
       }
-    } catch (_) {}
+      return false;
+    } catch (_) { return false; }
   },
 
   addApprovalFlow() {
+    if (this.data.flowFlagSaving || this.data.rulesLoading || this.data.rulesFailed) return;
     if (!requireVenueWrite(this, 'venue.approvals', 'create')) return;
     this._openApprovalFlowEditor({
       id: '',
       name: localeCopy.copy_9835b165c7,
+      is_active: 1,
       allow_user_select: 0,
       allow_designate_first: 0,
       allow_designate_next: 0,
@@ -2400,19 +2783,29 @@ module.exports = Behavior({
         data: { venueId: this.data.rulesVenueId, bookingWindow: windowForm }
       });
       if (res.status === 'success') {
-        showShortToast(localeCopy.bookingWindowSaved);
-        await this.loadBookingRules();
+        await this.refreshRules(localeCopy.bookingWindowSaved);
       } else throw createResultError(res, localeCopy.copy_215e3c57da);
     } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_215e3c57da)); }
   },
 
   async toggleApprovalFlowFlag(e) {
-    if (!requireVenueWrite(this, 'venue.approvals', 'update')) return;
+    if (this.data.flowFlagSaving || this.data.rulesLoading || this.data.rulesFailed || this._authorizationVisible === false) return;
     const id = String(e.currentTarget.dataset.id || '');
     const field = String(e.currentTarget.dataset.field || '');
     const value = Boolean(e.detail.value);
     const flow = (this.data.approvalFlows || []).find(function(item) { return item.id === id; });
-    if (!flow || !FLOW_FLAGS.includes(field) || (this.data.authorizationEnforced && !hasFlowMetadata(flow))) return showActionIssue('changed');
+    if (!flow || !FLOW_FLAGS.includes(field) || !hasFlowMetadata(flow)) return showActionIssue('changed');
+    if (!requireVenueWrite(this, 'venue.approvals', 'update')) {
+      this.setData({ approvalFlows: this.data.approvalFlows });
+      return;
+    }
+    const venueId = this.data.rulesVenueId;
+    if (!venueId || !this.data.rulesVisible) return showActionIssue('changed');
+    const request = orgSession.beginRequest(this, 'manageFlowFlag');
+    // 三个字段由同一个接口整体保存。第二次操作必须基于上一次已确认的值。
+    const original = this.data.approvalFlows;
+    const next = original.map(item => item.id === id ? { ...item, [field]: value ? 1 : 0 } : item);
+    this.setData({ approvalFlows: next, flowFlagSaving: true });
     const allowUserSelect = field === 'allow_user_select'
       ? value
       : Number(flow.allow_user_select) === 1;
@@ -2426,7 +2819,7 @@ module.exports = Behavior({
       const res = await callFunction({
         name: 'saveVenueApprovalFlowMeta',
         data: {
-          venueId: this.data.rulesVenueId,
+          venueId,
           flowId: id,
           name: flow.name || localeCopy.copy_890d7f4874,
           allowUserSelect,
@@ -2434,25 +2827,27 @@ module.exports = Behavior({
           allowDesignateNext
         }
       });
+      if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== venueId) return;
       if (res.status === 'success') {
-        const flows = (this.data.approvalFlows || []).map(function(item) {
-          if (item.id !== id) return item;
-          const next = Object.assign({}, item);
-          next[field] = value ? 1 : 0;
-          return next;
-        });
-        const patch = { approvalFlows: flows };
+        const patch = { flowFlagSaving: false };
         if (id === this.data.selectedFlowId) {
+          patch.approvalFlow = next.find(item => item.id === id);
           if (field === 'allow_designate_first') patch.allowDesignateFirstFlow = value;
           if (field === 'allow_designate_next') patch.allowDesignateNextFlow = value;
           if (field === 'allow_user_select') patch.allowUserSelectFlow = value;
         }
         this.setData(patch);
-      } else throw createResultError(res, localeCopy.copy_bff49f783f);
-    } catch (err) { showShortToast(getErrorText(err, localeCopy.copy_bff49f783f)); }
+      } else throw createResultError(res);
+    } catch (err) {
+      if (!orgSession.isRequestCurrent(this, request) || this.data.rulesVenueId !== venueId) return;
+      this.setData({ approvalFlows: original, flowFlagSaving: false });
+      showShortToast(getErrorText(err));
+      await this.refreshRules();
+    }
   },
 
   deleteApprovalFlow(e) {
+    if (this.data.flowFlagSaving || this.data.rulesLoading || this.data.rulesFailed) return;
     if (!requireVenueWrite(this, 'venue.approvals', 'delete')) return;
     const id = String(e.currentTarget.dataset.id || '');
     const flow = (this.data.approvalFlows || []).find(function(item) { return item.id === id; });
@@ -2465,9 +2860,8 @@ module.exports = Behavior({
         try {
           const res = await callFunction({ name: 'deleteVenueApprovalFlow', data: { flowId: id, venueId: this.data.rulesVenueId } });
           if (res.status === 'success') {
-            showShortToast(localeCopy.approvalFlowDeleted);
             this.setData({ selectedFlowId: '' });
-            await this.loadApprovalFlow();
+            await this.refreshRules(localeCopy.approvalFlowDeleted);
           } else throw createResultError(res, localeCopy.copy_bff49f783f);
         } catch (err) { showShortToast(getErrorText(err, localeCopy.copy_bff49f783f)); }
       }
@@ -2475,6 +2869,7 @@ module.exports = Behavior({
   },
 
   openApprovalFlowStepEditor(e) {
+    if (this.data.flowFlagSaving || this.data.rulesLoading || this.data.rulesFailed) return;
     if (!requireVenueWrite(this, 'venue.approvals', 'update')) return;
     const id = String(e.currentTarget.dataset.id || '');
     const flow = (this.data.approvalFlows || []).find(function(item) { return item.id === id; });
@@ -2484,6 +2879,7 @@ module.exports = Behavior({
 
   _openApprovalFlowEditor(flow) {
     if (this.data.authorizationEnforced && (!hasFlowMetadata(flow) || flow.is_active == null || !Array.isArray(flow.steps))) return;
+    if (this.data.authorizationEnforced && ['idle', 'failed'].includes(this.data.flowIdentityState)) this.loadReferenceData();
     const steps = (flow.steps || []).map(function(s) {
       return {
         name: s.name || '',
@@ -2507,6 +2903,7 @@ module.exports = Behavior({
       allowDesignateNextFlow: Number(flow.allow_designate_next) === 1,
       ruleEditorVisible: true,
       ruleEditId: flow.id || '',
+      ruleEditorRevision: this.data.ruleEditorRevision + 1,
       ruleEditorType: 'booking',
       ruleForm: {
         name: '', cycleType: 'weekly', cycleValues: [], timeStart: '09:00', timeEnd: '18:00',
@@ -2536,68 +2933,84 @@ module.exports = Behavior({
         callFunction({ name: 'listWorkGroups', data: {} })
       ]);
       if (!orgSession.isRequestCurrent(this, request)) return;
-      this.setData({
-        allDepartments: (deptRes.status === 'success' ? deptRes.departments : []) || [],
-        allWorkGroups: (wgRes.status === 'success' ? wgRes.workGroups : []) || []
-      }, () => this._refreshRuleEditorRuleLabels());
+      const directory = workGroupScope.scopeDirectory({
+        departments: deptRes.status === 'success' ? deptRes.departments : [],
+        workGroups: wgRes.status === 'success' ? wgRes.workGroups : []
+      });
+      this.setData({ allDepartments: directory.departments, allWorkGroups: directory.workGroups },
+        () => this._refreshRuleEditorRuleLabels());
     } catch (_) {}
+  },
+
+  _updateFlowEditor(patch, target) {
+    const revision = this.data.ruleEditorRevision + 1;
+    this._clearRuleEditorRevealTimer();
+    this.setData({ ...patch, ruleEditorRevision: revision, ruleEditorScrollIntoView: '' }, () => {
+      if (target && revision === this.data.ruleEditorRevision) this._revealRuleEditorPart(target);
+    });
   },
 
   // ── Step CRUD within ruleForm._flowSteps ──
 
-  openAddRuleFlowStep() {
-    this.setData({
+  openAddRuleFlowStep(e) {
+    if (!currentFlowLayerEvent(this.data, 'flow', e)) return;
+    this._updateFlowEditor({
       'ruleForm._editingStepIdx': -1,
       'ruleForm._editingStepName': '',
       'ruleForm._editingStepRules': [],
       'ruleForm._editingConditionIdx': null,
       'ruleForm._editingCondition': null
-    }, () => {
-      this._revealRuleEditorPart('rule-flow-step-editor');
-    });
+    }, 'rule-flow-step-editor');
   },
 
   editRuleFlowStep(e) {
-    const idx = parseInt(e.currentTarget.dataset.idx);
+    if (!currentFlowLayerEvent(this.data, 'flow', e)) return;
+    const idx = flowListIndex(e.currentTarget.dataset.idx);
     const steps = this.data.ruleForm._flowSteps || [];
     const step = steps[idx];
-    if (!step) return;
-    this.setData({
+    if (!step) return showActionIssue('changed');
+    this._updateFlowEditor({
       'ruleForm._editingStepIdx': idx,
       'ruleForm._editingStepName': step.name || '',
       'ruleForm._editingStepRules': (step.rules || []).map(r => this._decorateRuleDisplay(r)),
       'ruleForm._editingConditionIdx': null,
       'ruleForm._editingCondition': null
-    }, () => {
-      this._revealRuleEditorPart('rule-flow-step-editor');
-    });
+    }, 'rule-flow-step-editor');
   },
 
   removeRuleFlowStep(e) {
-    const idx = parseInt(e.currentTarget.dataset.idx);
+    if (!currentFlowLayerEvent(this.data, 'flow', e)) return;
+    const idx = flowListIndex(e.currentTarget.dataset.idx);
     const steps = [...(this.data.ruleForm._flowSteps || [])];
+    if (!steps[idx]) return showActionIssue('changed');
+    if ((steps[idx].rules || []).length && !requireFlowIdentities(this)) return;
     steps.splice(idx, 1);
-    this.setData({ 'ruleForm._flowSteps': this._decorateFlowSteps(steps) });
+    this._updateFlowEditor({ 'ruleForm._flowSteps': this._decorateFlowSteps(steps) });
   },
 
   moveRuleFlowStepUp(e) {
-    const idx = parseInt(e.currentTarget.dataset.idx);
-    if (idx <= 0) return;
+    if (!currentFlowLayerEvent(this.data, 'flow', e)) return;
+    const idx = flowListIndex(e.currentTarget.dataset.idx);
+    if (idx <= 0) return showActionIssue('changed');
     const steps = [...(this.data.ruleForm._flowSteps || [])];
+    if (!steps[idx]) return showActionIssue('changed');
     [steps[idx - 1], steps[idx]] = [steps[idx], steps[idx - 1]];
-    this.setData({ 'ruleForm._flowSteps': this._decorateFlowSteps(steps) });
+    this._updateFlowEditor({ 'ruleForm._flowSteps': this._decorateFlowSteps(steps) });
   },
 
   moveRuleFlowStepDown(e) {
-    const idx = parseInt(e.currentTarget.dataset.idx);
+    if (!currentFlowLayerEvent(this.data, 'flow', e)) return;
+    const idx = flowListIndex(e.currentTarget.dataset.idx);
     const steps = this.data.ruleForm._flowSteps || [];
-    if (idx >= steps.length - 1) return;
+    if (!steps[idx]) return showActionIssue('changed');
+    if (idx >= steps.length - 1) return showActionIssue('changed');
     const s = [...steps];
     [s[idx], s[idx + 1]] = [s[idx + 1], s[idx]];
-    this.setData({ 'ruleForm._flowSteps': this._decorateFlowSteps(s) });
+    this._updateFlowEditor({ 'ruleForm._flowSteps': this._decorateFlowSteps(s) });
   },
 
-  saveRuleFlowStep() {
+  saveRuleFlowStep(e) {
+    if (!currentFlowLayerEvent(this.data, 'step', e)) return;
     const name = (this.data.ruleForm._editingStepName || '').trim();
     if (!name) { showShortToast(localeCopy.copy_1376e7cf03); return; }
     const steps = [...(this.data.ruleForm._flowSteps || [])];
@@ -2615,57 +3028,61 @@ module.exports = Behavior({
       }))
     };
     const idx = this.data.ruleForm._editingStepIdx;
-    if (idx >= 0 && idx < steps.length) {
+    if (idx !== -1 && !steps[idx]) return showActionIssue('changed');
+    if (idx !== -1) {
       steps[idx] = { ...steps[idx], ...stepData };
     } else {
       steps.push(stepData);
     }
-    this.setData({
+    this._updateFlowEditor({
       'ruleForm._flowSteps': this._decorateFlowSteps(steps),
       'ruleForm._editingStepIdx': null,
       'ruleForm._editingConditionIdx': null,
       'ruleForm._editingStepName': '',
       'ruleForm._editingStepRules': [],
       'ruleForm._editingCondition': null
-    });
+    }, 'rule-flow-step-' + (idx < 0 ? steps.length - 1 : idx));
   },
 
-  cancelRuleFlowStepEdit() {
-    this.setData({
+  cancelRuleFlowStepEdit(e) {
+    if (!currentFlowLayerEvent(this.data, 'step', e)) return;
+    const idx = this.data.ruleForm._editingStepIdx;
+    this._updateFlowEditor({
       'ruleForm._editingStepIdx': null,
       'ruleForm._editingConditionIdx': null,
       'ruleForm._editingStepName': '',
       'ruleForm._editingStepRules': [],
       'ruleForm._editingCondition': null
-    });
+    }, idx < 0 ? 'rule-flow-add-step' : 'rule-flow-step-' + idx);
   },
 
   onRuleFlowSubField(e) {
-    const f = e.currentTarget.dataset.field;
-    this.setData({ ['ruleForm.' + f]: e.detail.value });
+    if (!currentFlowLayerEvent(this.data, 'step', e)) return;
+    if (e.currentTarget.dataset.field !== '_editingStepName') return showActionIssue('changed');
+    this.setData({ 'ruleForm._editingStepName': e.detail.value });
   },
 
   // ── Rule/Condition CRUD within a step ──
 
-  openAddRuleFlowCondition() {
+  openAddRuleFlowCondition(e) {
+    if (!currentFlowLayerEvent(this.data, 'step', e) || !requireFlowIdentities(this)) return;
     const condition = this._decorateEditingCondition({
       natureIds: [], natureSelection: {}, legacyNature: false, deptScope: 'all', deptIds: [],
       wgScope: 'all', wgIds: [],
       identScope: 'all', identIds: []
     });
-    this.setData({
+    this._updateFlowEditor({
       'ruleForm._editingConditionIdx': -1,
       'ruleForm._editingCondition': condition
-    }, () => {
-      this._revealRuleEditorPart('rule-flow-condition-editor');
-    });
+    }, 'rule-flow-condition-editor');
   },
 
   editRuleFlowCondition(e) {
-    const idx = parseInt(e.currentTarget.dataset.idx);
+    if (!currentFlowLayerEvent(this.data, 'step', e) || !requireFlowIdentities(this)) return;
+    const idx = flowListIndex(e.currentTarget.dataset.idx);
     const rules = this.data.ruleForm._editingStepRules || [];
     const rule = rules[idx];
-    if (!rule) return;
+    if (!rule) return showActionIssue('changed');
     const deptIds = parseCsvArray(rule.specificDepartmentId);
     const wgIds = parseCsvArray(rule.specificWorkGroupId);
     const identIds = parseCsvArray(rule.specificIdentityId);
@@ -2677,33 +3094,41 @@ module.exports = Behavior({
       identScope: rule.identityScope || 'all',
       identIds
     });
-    this.setData({
+    this._updateFlowEditor({
       'ruleForm._editingConditionIdx': idx,
       'ruleForm._editingCondition': condition
-    }, () => {
-      this._revealRuleEditorPart('rule-flow-condition-editor');
-    });
+    }, 'rule-flow-condition-editor');
   },
 
   removeRuleFlowCondition(e) {
-    const idx = parseInt(e.currentTarget.dataset.idx);
+    if (!currentFlowLayerEvent(this.data, 'step', e) || !requireFlowIdentities(this)) return;
+    const idx = flowListIndex(e.currentTarget.dataset.idx);
     const rules = [...(this.data.ruleForm._editingStepRules || [])];
+    if (!rules[idx]) return showActionIssue('changed');
     rules.splice(idx, 1);
-    this.setData({ 'ruleForm._editingStepRules': rules });
+    this._updateFlowEditor({ 'ruleForm._editingStepRules': rules });
   },
 
   async toggleFlowNature(e) {
-    const form=this.data.ruleForm._editingCondition,id=e.currentTarget.dataset.id,values=form.natureIds||[];
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
+    const form = this.data.ruleForm._editingCondition;
+    const id = e.currentTarget.dataset.id;
+    if (!form || !(this.data.allNatures || []).some(item => item.id === id)) return showActionIssue('changed');
+    const values = form.natureIds || [];
     const next=values.includes(id)?values.filter(value=>value!==id):values.concat(id);
     const invalid=(this.data.allIdentities||[]).filter(item=>(form.identIds||[]).includes(item.id)&&!(item.natureIds||[]).some(value=>next.includes(value)));
-    if(invalid.length){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||this.data.ruleForm._editingCondition!==form)return;}
+    if(invalid.length){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.incompatibleSelectionTitle,content:[natureCopy.incompatibleSelectionHelp].concat(invalid.map(item=>item.name)).join('\n'),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||!currentFlowLayerEvent(this.data, 'condition', e)||this.data.ruleForm._editingCondition!==form)return;}
     this.setData({'ruleForm._editingCondition':this._decorateEditingCondition(Object.assign({},form,{natureIds:next,natureSelection:next.reduce((result,value)=>{result[value]=true;return result;},{}),identIds:(form.identIds||[]).filter(value=>!invalid.some(item=>item.id===value))}))});
   },
-  async saveRuleFlowCondition() {
+  async saveRuleFlowCondition(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e) || !requireFlowIdentities(this)) return;
     const cond = this.data.ruleForm._editingCondition;
-    if (!cond) return;
+    if (!cond) return showActionIssue('changed');
     if(!(cond.natureIds||[]).length){appToast.showModal({title:natureCopy.nature,content:natureCopy.selectNatureRequired,showCancel:false});return;}
-    if(cond.legacyNature){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.legacyScopeChangeTitle,content:natureCopy.legacyScopeChangeHelp((this.data.allNatures||[]).filter(item=>cond.natureIds.includes(item.id)).map(item=>item.name)),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||this.data.ruleForm._editingCondition!==cond)return;}
+    if (cond.identScope === 'specific' && !(cond.identIds || []).length) return showShortToast(localeCopy.copy_43c26e4c16);
+    const issue = flowGroupIssue(this.data, cond);
+    if (issue) return showShortToast(issue);
+    if(cond.legacyNature){const answer=await new Promise(resolve=>appToast.showModal({title:natureCopy.legacyScopeChangeTitle,content:natureCopy.legacyScopeChangeHelp((this.data.allNatures||[]).filter(item=>cond.natureIds.includes(item.id)).map(item=>item.name)),success:r=>resolve(r.confirm),fail:()=>resolve(false)}));if(!answer||!currentFlowLayerEvent(this.data, 'condition', e)||this.data.ruleForm._editingCondition!==cond)return;}
     const rules = [...(this.data.ruleForm._editingStepRules || [])];
     const ruleData = {
       natureIds: cond.natureIds,
@@ -2716,30 +3141,36 @@ module.exports = Behavior({
     };
     const displayRule = this._decorateRuleDisplay(ruleData);
     const idx = this.data.ruleForm._editingConditionIdx;
-    if (idx >= 0 && idx < rules.length) {
+    if (idx !== -1 && !rules[idx]) return showActionIssue('changed');
+    if (idx !== -1) {
       rules[idx] = { ...rules[idx], ...displayRule };
     } else {
       rules.push(displayRule);
     }
-    this.setData({
+    this._updateFlowEditor({
       'ruleForm._editingStepRules': rules,
       'ruleForm._editingConditionIdx': null,
       'ruleForm._editingCondition': null
-    });
+    }, 'rule-flow-condition-' + (idx < 0 ? rules.length - 1 : idx));
   },
 
-  cancelRuleFlowCondEdit() {
-    this.setData({
+  cancelRuleFlowCondEdit(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
+    const idx = this.data.ruleForm._editingConditionIdx;
+    this._updateFlowEditor({
       'ruleForm._editingConditionIdx': null,
       'ruleForm._editingCondition': null
-    });
+    }, idx < 0 ? 'rule-flow-add-condition' : 'rule-flow-condition-' + idx);
   },
 
   // ── Condition picker handlers ──
 
   onCondDeptScope(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
     const scopes = ['all', 'same', 'specific'];
-    const v = scopes[parseInt(e.detail.value)] || 'all';
+    const v = scopes[flowListIndex(e.detail && e.detail.value)];
+    if (!this.data.ruleForm._editingCondition || !v) return showActionIssue('changed');
+    if (this.data.ruleForm._editingCondition.deptScope === v) return;
     const condition = this._decorateEditingCondition({
       ...(this.data.ruleForm._editingCondition || {}),
       deptScope: v,
@@ -2748,8 +3179,11 @@ module.exports = Behavior({
     this.setData({ 'ruleForm._editingCondition': condition });
   },
   onCondWgScope(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
     const scopes = ['all', 'same', 'specific'];
-    const v = scopes[parseInt(e.detail.value)] || 'all';
+    const v = scopes[flowListIndex(e.detail && e.detail.value)];
+    if (!this.data.ruleForm._editingCondition || !v) return showActionIssue('changed');
+    if (this.data.ruleForm._editingCondition.wgScope === v) return;
     const condition = this._decorateEditingCondition({
       ...(this.data.ruleForm._editingCondition || {}),
       wgScope: v,
@@ -2758,8 +3192,11 @@ module.exports = Behavior({
     this.setData({ 'ruleForm._editingCondition': condition });
   },
   onCondIdentScope(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
     const scopes = ['all', 'same', 'specific'];
-    const v = scopes[parseInt(e.detail.value)] || 'all';
+    const v = scopes[flowListIndex(e.detail && e.detail.value)];
+    if (!this.data.ruleForm._editingCondition || !v) return showActionIssue('changed');
+    if (this.data.ruleForm._editingCondition.identScope === v) return;
     const condition = this._decorateEditingCondition({
       ...(this.data.ruleForm._editingCondition || {}),
       identScope: v,
@@ -2771,98 +3208,111 @@ module.exports = Behavior({
   // ── Condition Multi-Picker (replicates audit multi-picker pattern) ──
 
   openCondMultiPicker(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
     const target = e.currentTarget.dataset.target;
     const cond = this.data.ruleForm._editingCondition;
-    if (!cond || this.data.condMultiPickerVisible) return;
+    if (!cond) return showActionIssue('changed');
     const data = this.data;
     const groups = target === 'wg';
-    const departments = groups && cond.deptScope === 'specific' ? (cond.deptIds || []).map(String) : [];
+    const issue = groups && flowDepartmentIssue(data, cond);
+    if (issue) return showShortToast(issue);
+    const departments = groups && cond.deptScope === 'specific' ? [...new Set(cond.deptIds.map(String))] : [];
     const catalog = {
       dept: [localeCopy.copy_6ee8d85d0a, data.allDepartments, cond.deptIds],
       wg: [localeCopy.copy_eed7859498, data.allWorkGroups, cond.wgIds],
       ident: [localeCopy.copy_43c26e4c16, data.allIdentities, cond.identIds]
     };
+    if (!Object.prototype.hasOwnProperty.call(catalog, target)) return showActionIssue('changed');
     const [title, source, selected] = catalog[target];
-    const items = (source || []).filter(item => {
+    const options = groups ? availableGroups({ departments: data.allDepartments, workGroups: source }) : source;
+    const items = (options || []).filter(item => {
       if (target === 'ident') return (item.natureIds || []).some(id => (cond.natureIds || []).includes(id));
       return !departments.length || departments.includes(String(item.departmentId));
     }).map(item => ({
       id: String(item.id), name: item.name,
+      ...(groups && item.originalName ? { originalName: item.originalName } : {}),
       departmentName: groups ? item.departmentName || '' : '',
       deptId: groups ? String(item.departmentId || '') : ''
     }));
-    const tabs = departments.map(deptId => {
-      const dept = (data.allDepartments || []).find(row => String(row.id) === deptId);
-      const workGroups = items.filter(item => item.deptId === deptId);
-      return {deptId,deptName:dept && dept.name || (workGroups[0] || {}).departmentName || localeCopy.copy_de00c3e48a,workGroups};
-    });
-    const byDept = new Map((data.allDepartments || []).map(dept => [String(dept.id),dept.name]));
-    const withGroups = new Set();
-    if (groups) for (const item of items) {
-      item.departmentName = item.departmentName || byDept.get(item.deptId) || '';
-      withGroups.add(item.deptId);
+    const filters = [];
+    if (groups) {
+      const names = new Map(data.allDepartments.map(dept => [String(dept.id), dept.name]));
+      const ids = new Set(departments);
+      for (const item of items) {
+        item.departmentName = names.get(item.deptId) || item.departmentName;
+        if (!departments.length) ids.add(item.deptId);
+      }
+      filters.push({
+        key: 'deptId', label: pickerCopy.department,
+        options: Array.from(ids, id => ({ id, name: names.get(id) })),
+        showCounts: !!departments.length,
+        ...(departments.length === 1 ? { defaultId: departments[0] } : {})
+      });
     }
-    const filters = groups && !tabs.length ? [{key:'deptId',label:pickerCopy.department,
-      options:Array.from(byDept, ([id,name]) => ({id,name})).filter(item => withGroups.has(item.id))}] : [];
+    const values = [...new Set((selected || []).map(String))];
+    const available = new Set(items.map(item => item.id));
+    for (const id of values) {
+      if (!available.has(id)) items.push({id, name:selectionCopy.visibilityGroups.unavailableOption, removeOnly:true});
+    }
     this.setData({
+      ruleEditorRevision:this.data.ruleEditorRevision + 1,
       condMultiPickerVisible:true,condMultiPickerTarget:target,condMultiPickerTitle:title,
       condMultiPickerFilters:filters,
-      condMultiPickerItems:items,condMultiPickerValues:(selected || []).map(String),condMultiPickerDeptTabs:tabs
+      condMultiPickerItems:items,condMultiPickerValues:values,condMultiPickerDeptTabs:[]
     });
   },
 
-  closeCondMultiPicker() { this.setData({ condMultiPickerVisible: false }); },
+  closeCondMultiPicker(e) {
+    if (currentRuleEditorEvent(this.data, e)) this.setData(closedConditionPicker());
+  },
 
   confirmCondMultiPicker(e) {
     const target = this.data.condMultiPickerTarget;
-    const currentCondition = this.data.ruleForm._editingCondition;
-    if (!this.data.condMultiPickerVisible || !currentCondition || !Array.isArray(e.detail.ids)) return;
-    const selected = new Set(e.detail.ids);
-    const ids = this.data.condMultiPickerItems.filter(row => selected.has(row.id)).map(row => row.id);
-    if (target === 'dept') {
-      this.setData({
-        'ruleForm._editingCondition': this._decorateEditingCondition({
-          ...currentCondition,
-          deptIds: ids
-        }),
-        condMultiPickerVisible: false
-      });
-    } else if (target === 'wg') {
-      // Per-department validation when department tabs are active
-      if (this.data.condMultiPickerDeptTabs.length) {
-        for (const tab of this.data.condMultiPickerDeptTabs) {
-          if (!tab.workGroups.length) continue;
-          const hasSelection = tab.workGroups.some(wg => selected.has(wg.id));
-          if (!hasSelection) {
-            appToast.showToast({ title: localeCopy.departmentWorkGroupRequired(tab.deptName || localeCopy.copy_de00c3e48a), icon: 'none' });
-            return;
-          }
-        }
+    const current = this.data.ruleForm._editingCondition;
+    if (!this.data.condMultiPickerVisible || !currentRuleEditorEvent(this.data, e)) return;
+    if (!e.detail || !Array.isArray(e.detail.ids)) return showActionIssue('changed');
+    if (target === 'bookingGroup') {
+      const { ruleForm, ruleEditorVisible, ruleEditorType, ruleSaving, bookingReferencesLoading, bookingReferencesError } = this.data;
+      if (!ruleEditorVisible || ruleEditorType !== 'booking' || ruleForm.ruleType === 'flow' || ruleSaving ||
+          bookingReferencesLoading || bookingReferencesError) return;
+      const ids = e.detail.ids;
+      if (ids.length > 1 || (ids.length && !availableGroups(this.data.bookingRuleReferences).some(row =>
+        row.id === ids[0] && (!ruleForm.scopeDepartmentId || row.departmentId === ruleForm.scopeDepartmentId)))) {
+        return showShortToast(selectionCopy.participantScope.unavailable);
       }
-      this.setData({
-        'ruleForm._editingCondition': this._decorateEditingCondition({
-          ...currentCondition,
-          wgIds: ids
-        }),
-        condMultiPickerVisible: false
-      });
-    } else {
-      this.setData({
-        'ruleForm._editingCondition': this._decorateEditingCondition({
-          ...currentCondition,
-          identIds: ids
-        }),
-        condMultiPickerVisible: false
-      });
+      this.setData({ ...closedConditionPicker(), 'ruleForm.scopeWorkGroupId':ids[0] || '' }, () => this.refreshBookingRuleReferences());
+      return;
     }
+    if (!current) return showActionIssue('changed');
+    const selected = new Set(e.detail.ids);
+    const ids = this.data.condMultiPickerItems.filter(row => !row.removeOnly && selected.has(row.id)).map(row => row.id);
+    if (ids.length !== selected.size) return showShortToast(selectionCopy.participantScope.unavailable);
+    let next;
+    if (target === 'dept') {
+      next = flowDepartmentPatch(current, ids, availableGroups({ departments: this.data.allDepartments, workGroups: this.data.allWorkGroups }));
+      const issue = ids.length && flowDepartmentIssue(this.data, next);
+      if (issue) return showShortToast(issue);
+    } else if (target === 'wg') {
+      next = { ...current, wgIds: ids };
+      const issue = ids.length && flowGroupIssue(this.data, next);
+      if (issue) return showShortToast(issue);
+    } else if (target === 'ident') {
+      next = { ...current, identIds: ids };
+    } else {
+      return showActionIssue('changed');
+    }
+    this.setData({ ...closedConditionPicker(), 'ruleForm._editingCondition': this._decorateEditingCondition(next) });
   },
 
   onCondFieldClear(e) {
+    if (!currentFlowLayerEvent(this.data, 'condition', e)) return;
     const field = e.currentTarget.dataset.field;
-    const currentCondition = this.data.ruleForm._editingCondition || {};
+    const currentCondition = this.data.ruleForm._editingCondition;
+    if (!currentCondition || !['dept', 'wg', 'ident'].includes(field)) return showActionIssue('changed');
     if (field === 'dept') {
       this.setData({
-        'ruleForm._editingCondition': this._decorateEditingCondition({ ...currentCondition, deptIds: [] })
+        'ruleForm._editingCondition': this._decorateEditingCondition(flowDepartmentPatch(currentCondition, [],
+          availableGroups({ departments: this.data.allDepartments, workGroups: this.data.allWorkGroups })))
       });
     } else if (field === 'wg') {
       this.setData({
@@ -2877,7 +3327,8 @@ module.exports = Behavior({
 
   // ── Expandable flow ──
   toggleFlowNode(e) {
-    let key = e.currentTarget.dataset.nodeKey;
+    const key = e.currentTarget.dataset.nodeKey;
+    if (!key) return;
     this.setData({ expandedNodeKey: this.data.expandedNodeKey === key ? '' : key });
   },
 

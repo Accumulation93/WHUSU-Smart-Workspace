@@ -1,13 +1,15 @@
 import text from '@/locales/zh-CN/shared/generated/subpackages/venue/utils/venueBookingDetail.js';
 import { formatTimeRange } from './dateTime.js';
+import { parseAbsoluteTime } from '@/shared/dateTimeFormat.js';
 import factsCopy from '@/locales/zh-CN/shared/venueFacts.js';
 
 export function venueStatus(booking) {
   if (booking.status !== 'approved') return booking.status || 'pending';
-  const start = Date.parse(booking.fullTimeStart || booking.timeStart);
-  const end = Date.parse(booking.fullTimeEnd || booking.timeEnd);
+  const start = parseAbsoluteTime(booking.fullTimeStart || booking.timeStart);
+  const end = parseAbsoluteTime(booking.fullTimeEnd || booking.timeEnd);
   if (!Number.isFinite(start) || !Number.isFinite(end)) return 'approved';
-  return Date.now() < start ? 'approved' : Date.now() >= end ? 'completed' : 'inUse';
+  const now = Date.now();
+  return now < start ? 'approved' : now >= end ? 'completed' : 'inUse';
 }
 export function venueStatusLabel(booking) {
   return ({ pending: text.copy_8f73640107, approved: text.copy_ce171a2581, inUse: text.copy_ad310c8780,

@@ -1852,6 +1852,141 @@ router.post('/submitScoreRecord', async (req, res) => {
   }
 });
 
+// 任务查询与导出共享当前活动、评分岗位和目标范围。人员任务保留历史岗位归属方式。
+async function loadScorerTaskRows(activity, access, filters, scorerKey = '', detail = false) {
+  const orgId = await getCurrentOrgId();
+  const granularity = participantService.normalizeGranularity();
+  const objectActivity = activity.target_kind === 'object';
+  const [allMembers, allRules, allRecords, lookups, objects] = await Promise.all([
+    participantService.listParticipants(orgId, granularity),
+    rateRuleModel.getByActivity(activity.id),
+    scoreRecordModel.getByActivity(activity.id),
+    fetchOrgLookups(),
+    objectActivity ? targets.listTargets(orgId, activity) : null
+  ]);
+  const members = allMembers.map(m => normalizeHrPerson(m, lookups));
+  const directory = objectActivity ? objects.filter(item => item.isAvailable !== false) : members;
+  const rules = allRules.filter(rule => Number(rule.is_active) !== 0);
+  const clauses = await rateRuleClauseModel.getByRuleIds(rules.map(rule => rule.id));
+  const configs = clauses.length ? await clauseTemplateConfigModel.getByClauseIds(clauses.map(c => c.id)) : [];
+  const configsByClause = new Map();
+  configs.forEach(config => {
+    if (!configsByClause.has(config.clause_id)) configsByClause.set(config.clause_id, []);
+    configsByClause.get(config.clause_id).push(config);
+  });
+  const clausesByRule = new Map();
+  clauses.forEach(clause => {
+    if (!configsByClause.has(clause.id)) return;
+    if (!clausesByRule.has(clause.rule_id)) clausesByRule.set(clause.rule_id, []);
+    clausesByRule.get(clause.rule_id).push(normalizeClause(clause, configsByClause.get(clause.id)));
+  });
+
+  // 只计算获准查看或导出的岗位。目标是该岗的任务，不能用结果读取权限裁掉已交记录。
+  const scorers = members.filter(member => member.id && (!scorerKey || member.id === scorerKey)
+    && (!access || access.task(member)));
+  const membersByRuleKey = new Map();
+  scorers.forEach(member => {
+    const key = makeOrgRuleKey(member.departmentId, member.identityId);
+    if (!key) return;
+    if (!membersByRuleKey.has(key)) membersByRuleKey.set(key, []);
+    membersByRuleKey.get(key).push(member);
+  });
+
+  // 与完成度查询相同，对象只按已校验快照中的岗位和对象核销，不读取答案和分数。
+  const submitted = new Map();
+  const resolveId = participantService.createRecordParticipantResolver(members);
+  allRecords.forEach(record => {
+    let key, targetId;
+    if (objectActivity) {
+      const checked = scoreCalc.validateCalculationSnapshot(record, activity.id);
+      if (!checked.ok || checked.snapshot.target.targetKind !== 'object') return;
+      const { scorer, target } = checked.snapshot;
+      key = scorer.participantId;
+      targetId = target.objectId || target.participantId;
+    } else {
+      key = resolveId(record, 'scorer');
+      targetId = resolveId(record, 'target');
+    }
+    if (!key || !targetId) return;
+    if (!submitted.has(key)) submitted.set(key, new Set());
+    submitted.get(key).add(targetId);
+  });
+
+  const scorerMap = new Map();
+  rules.forEach(rule => {
+    const activeClauses = clausesByRule.get(rule.id);
+    if (!activeClauses) return;
+    const key = makeOrgRuleKey(rule.scorer_department_id, rule.scorer_identity_id);
+    const pool = ['criteria', 'assignments'].includes(rule.scorer_selection) ? scorers : (membersByRuleKey.get(key) || []);
+    pool.forEach(sc => {
+      if (!participantScope.matchesScorer(rule, sc)) return;
+      if (!scorerMap.has(sc.id)) scorerMap.set(sc.id, {
+        scorerKey: sc.id, scorerId: sc.id, scorerName: sc.name,
+        personId: sc.personId, assignmentId: sc.assignmentId, assignmentKind: sc.assignmentNature,
+        departmentId: sc.departmentId, identityId: sc.identityId, workGroupId: sc.workGroupId,
+        department: sc.department, identity: sc.identity, workGroup: sc.workGroup,
+        expectedTargets: new Map(), submittedTargetIds: new Set()
+      });
+      const row = scorerMap.get(sc.id);
+      const done = submitted.get(sc.id);
+      directory.forEach(target => {
+        if (!objectActivity && !rule.allow_self_assessment && participantService.isSameNaturalPerson(sc, target)) return;
+        if (!activeClauses.some(clause => matchesClauseTarget(clause, sc, target))) return;
+        row.expectedTargets.set(target.id, target);
+        if (done && done.has(target.id)) row.submittedTargetIds.add(target.id);
+      });
+    });
+  });
+
+  let rows = [];
+  for (const { expectedTargets, submittedTargetIds, ...row } of scorerMap.values()) {
+    const expectedCount = expectedTargets.size;
+    const submittedCount = submittedTargetIds.size;
+    const pendingCount = expectedCount - submittedCount;
+    if (!scorerKey && !pendingCount) continue;
+    rows.push({
+      ...row, expectedCount, submittedCount, pendingCount,
+      completionRate: expectedCount ? Number(((submittedCount / expectedCount) * 100).toFixed(2)) : 100
+    });
+  }
+
+  // Apply filters
+  const deptFilter = safeString(filters.department);
+  const identFilter = safeString(filters.identity);
+  const wgFilter = safeString(filters.workGroup);
+  const keyword = safeString(filters.keyword).toLowerCase();
+
+  if (deptFilter && deptFilter !== '全部' && deptFilter !== '全部部门') {
+    rows = rows.filter(r => r.department === deptFilter);
+  }
+  if (identFilter && identFilter !== '全部' && identFilter !== '全部身份') {
+    rows = rows.filter(r => r.identity === identFilter);
+  }
+  if (wgFilter && wgFilter !== '全部' && wgFilter !== '全部职能组' && wgFilter !== '全部工作分工' && wgFilter !== '全部工作分工（职能组）') {
+    rows = rows.filter(r => r.workGroup === wgFilter);
+  }
+  if (keyword) {
+    rows = rows.filter(r =>
+      [r.scorerName, r.department, r.identity, r.workGroup]
+        .join(' ').toLowerCase().includes(keyword)
+    );
+  }
+
+  rows.sort((a, b) => {
+    if (a.pendingCount !== b.pendingCount) return b.pendingCount - a.pendingCount;
+    return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
+  });
+
+  const rowCount = detail ? rows.reduce((count, row) => count + row.pendingCount, 0) : rows.length;
+  if (detail && rowCount <= TASK_EXPORT_LIMIT) {
+    for (const row of rows) {
+      const { expectedTargets, submittedTargetIds } = scorerMap.get(row.scorerKey);
+      row.pendingList = Array.from(expectedTargets.values()).filter(target => !submittedTargetIds.has(target.id));
+    }
+  }
+  return { rows, rowCount };
+}
+
 // ──────────────────── getScorerTaskStatus ────────────────────
 
 router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').authorizedResultRead('read', async (req, res) => {
@@ -1867,149 +2002,11 @@ router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').
 
     if (!activityId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_c5ed87fa11 });
 
-    const activity = await scoreActivityModel.getById(activityId);
+    const activity = await scoreActivityModel.selectedForRequest(req);
     if (!activity) return respondScoringResponse(res, { status: 'activity_not_found', message: localeCopy.copy_83aacffc9f });
-    const orgId = await getCurrentOrgId();
-    const granularity = participantService.normalizeGranularity();
-    const [allMembers, allRules, allRecords, lookups] = await Promise.all([
-      participantService.listParticipants(orgId, granularity),
-      rateRuleModel.getByActivity(activityId),
-      scoreRecordModel.getByActivity(activityId),
-      fetchOrgLookups()
-    ]);
-
-    const members = allMembers.map(m => normalizeHrPerson(m, lookups));
-
-    // Load rule clauses and configs in batch
-    const ruleIds = allRules.map(r => r.id);
-    const allClauses = await rateRuleClauseModel.getByRuleIds(ruleIds);
-    const clauseIds = allClauses.map(c => c.id);
-    const allConfigs = clauseIds.length ? await clauseTemplateConfigModel.getByClauseIds(clauseIds) : [];
-
-    const configsByClause = new Map();
-    allConfigs.forEach(c => {
-      if (!configsByClause.has(c.clause_id)) configsByClause.set(c.clause_id, []);
-      configsByClause.get(c.clause_id).push(c);
-    });
-
-    const rulesData = allRules.map(rule => {
-      const clauses = allClauses.filter(c => c.rule_id === rule.id);
-      return {
-        ...rule,
-        allowSelfAssessment: Boolean(rule.allow_self_assessment),
-        scorerKey: makeOrgRuleKey(rule.scorer_department_id, rule.scorer_identity_id),
-        clauses: clauses.map(c => ({
-          scopeType: safeString(c.scope_type),
-          natureIds: natureCondition.normalize(c.nature_ids),
-          ...participantScope.targetFields(c),
-          targetIdentityId: safeString(c.target_identity_id),
-          templateConfigs: (configsByClause.get(c.id) || []).map(tc => ({
-            templateId: tc.template_id, weight: Number(tc.weight), sortOrder: Number(tc.sort_order)
-          }))
-        }))
-      };
-    })
-
-    // Build task rows
-    const membersByRuleKey = new Map();
-    members.forEach(m => {
-      const key = makeOrgRuleKey(m.departmentId, m.identityId);
-      if (!key) return;
-      if (!membersByRuleKey.has(key)) membersByRuleKey.set(key, []);
-      membersByRuleKey.get(key).push(m);
-    });
-
-    const scorerMap = new Map();
-    rulesData.forEach(rule => {
-      const poolMembers = ['criteria','assignments'].includes(rule.scorer_selection) ? members : (membersByRuleKey.get(rule.scorerKey) || []);
-      const scorers = poolMembers.filter(member => participantScope.matchesScorer(rule, member));
-      (rule.clauses || []).forEach(clause => {
-        if (!clause.templateConfigs || !clause.templateConfigs.length) return;
-        scorers.forEach(sc => {
-          const sk = safeString(sc.id);
-          if (!sk) return;
-          if (!scorerMap.has(sk)) {
-            scorerMap.set(sk, {
-              scorerKey: sk, scorerId: sc.id, scorerName: sc.name, scorerStudentId: sc.studentId,
-              personId: sc.personId, assignmentId: sc.assignmentId, assignmentKind: sc.assignmentKind,
-              departmentId: sc.departmentId, identityId: sc.identityId, workGroupId: sc.workGroupId,
-              department: sc.department, identity: sc.identity, workGroup: sc.workGroup,
-              expectedTargets: new Map(), submittedTargetIds: new Set()
-            });
-          }
-          const sr = scorerMap.get(sk);
-          members.forEach(target => {
-            const match = participantScope.matchesTarget(clause, sc, target);
-            if (match && (rule.allowSelfAssessment || !participantService.isSameNaturalPerson(sc, target))) {
-              sr.expectedTargets.set(target.id, target);
-            }
-          });
-        });
-      });
-    });
-
-    const resolveRecordParticipantId = typeof participantService.createRecordParticipantResolver === 'function'
-      ? participantService.createRecordParticipantResolver(members)
-      : (record, side) => participantService.participantRecordId(record, side, granularity);
-
-    // Mark submitted
-    allRecords.forEach(record => {
-      const sk = resolveRecordParticipantId(record, 'scorer');
-      const targetParticipantId = resolveRecordParticipantId(record, 'target');
-      const sr = scorerMap.get(sk);
-      if (sr && sr.expectedTargets.has(targetParticipantId)) {
-        sr.submittedTargetIds.add(targetParticipantId);
-      }
-    });
-
-    let rows = Array.from(scorerMap.values()).filter(row => !access || access.task(row))
-      .map(item => {
-        const expectedCount = item.expectedTargets.size;
-        const submittedCount = Array.from(item.submittedTargetIds)
-          .filter(tid => item.expectedTargets.has(tid)).length;
-        return {
-          scorerKey: item.scorerKey, scorerId: item.scorerId, scorerName: item.scorerName,
-          scorerStudentId: item.scorerStudentId, department: item.department,
-          personId: item.personId, assignmentId: item.assignmentId, assignmentKind: item.assignmentKind,
-          departmentId: item.departmentId, identityId: item.identityId, workGroupId: item.workGroupId,
-          identity: item.identity, workGroup: item.workGroup,
-          expectedCount, submittedCount, pendingCount: Math.max(expectedCount - submittedCount, 0),
-          completionRate: expectedCount ? Number(((submittedCount / expectedCount) * 100).toFixed(2)) : 100
-        };
-      })
-      .filter(item => {
-        if (scorerKey) return item.scorerKey === scorerKey;
-        return item.pendingCount > 0;
-      });
-    const scorerPresentation = participantService.decorateAssignmentDisambiguation(rows);
-    rows = scorerPresentation.rows;
-
-    // Apply filters
-    const deptFilter = safeString(filters.department);
-    const identFilter = safeString(filters.identity);
-    const wgFilter = safeString(filters.workGroup);
-    const keyword = safeString(filters.keyword).toLowerCase();
-
-    if (deptFilter && deptFilter !== '全部' && deptFilter !== '全部部门') {
-      rows = rows.filter(r => r.department === deptFilter);
-    }
-    if (identFilter && identFilter !== '全部' && identFilter !== '全部身份') {
-      rows = rows.filter(r => r.identity === identFilter);
-    }
-    if (wgFilter && wgFilter !== '全部' && wgFilter !== '全部职能组' && wgFilter !== '全部工作分工') {
-      rows = rows.filter(r => r.workGroup === wgFilter);
-    }
-    if (keyword) {
-      rows = rows.filter(r =>
-        [r.scorerName, r.department, r.identity, r.workGroup]
-          .join(' ').toLowerCase().includes(keyword)
-      );
-    }
-
-    rows.sort((a, b) => {
-      if (a.pendingCount !== b.pendingCount) return b.pendingCount - a.pendingCount;
-      return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
-    });
+    const tasks = await loadScorerTaskRows(activity, access, filters, scorerKey);
+    const scorerPresentation = participantService.decorateAssignmentDisambiguation(tasks.rows);
+    const rows = scorerPresentation.rows;
 
     respondScoringResponse(res, {
       status: 'success',
@@ -2025,13 +2022,15 @@ router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').
       pagination: { offset, nextOffset: offset + 50, total: rows.length, hasMore: offset + 50 < rows.length, returnedCount: Math.min(50, Math.max(0, rows.length - offset)) }
     });
   } catch (e) {
+    if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
     respondScoringResponse(res, { status: 'error', message: safeString(e.message) || localeCopy.copy_36a1730e53 });
   }
 }));
 
 // ──────────────────── exportScorerTaskStatus ────────────────────
 
-const { buildWorkbookBuffer } = require('../../../utils/excelFile');
+const { buildWorkbookBuffer, LIMITS } = require('../../../utils/excelFile');
+const TASK_EXPORT_LIMIT = LIMITS.maxRows - 1; // 工作簿行数上限包含表头。
 
 function buildExportCsv(headers, rows) {
   headers = publicScoringHeaders(headers);
@@ -2049,31 +2048,33 @@ async function buildExportXlsx(sheetName, headers, rows) {
   return buffer.toString('base64');
 }
 
-function buildTaskExportReport(activityName, reportType, rows) {
+function buildTaskExportReport(activityName, reportType, rows, objectActivity) {
   if (reportType === 'detail') {
     return {
       fileName: activityName + localeCopy.copy_6edf0fb992,
       sheetName: scoringCopy.exportUnfinishedDetail,
       headers: [
         { key: 'scorerName', label: localeCopy.copy_b74f5017ad },
-        { key: 'scorerStudentId', label: localeCopy.copy_1a9dbccd72 },
         { key: 'department', label: localeCopy.copy_62f8e70200 },
         { key: 'identity', label: localeCopy.copy_474f638a6f },
         { key: 'workGroup', label: localeCopy.copy_be736f763d },
-        { key: 'targetName', label: localeCopy.copy_e33cda7435 },
-        { key: 'targetStudentId', label: localeCopy.copy_712e06f661 },
-        { key: 'targetDepartment', label: localeCopy.copy_d6c72cfd3b },
-        { key: 'targetIdentity', label: localeCopy.copy_e95e7b70bf },
-        { key: 'targetWorkGroup', label: localeCopy.copy_5956aa0bc5 }
+        ...(objectActivity ? [
+          { key: 'targetName', label: scoringExtension.objectName },
+          { key: 'targetGroupName', label: scoringExtension.objectGroup }
+        ] : [
+          { key: 'targetName', label: localeCopy.copy_e33cda7435 },
+          { key: 'targetDepartment', label: localeCopy.copy_d6c72cfd3b },
+          { key: 'targetIdentity', label: localeCopy.copy_e95e7b70bf },
+          { key: 'targetWorkGroup', label: localeCopy.copy_5956aa0bc5 }
+        ])
       ],
       rows: rows.flatMap(function (row) {
         return (row.pendingList || []).map(function (target) {
           return {
-            scorerName: row.scorerName, scorerStudentId: row.scorerStudentId,
+            scorerName: row.scorerName,
             department: row.department, identity: row.identity, workGroup: row.workGroup,
-            targetName: target.targetName, targetStudentId: target.targetStudentId,
-            targetDepartment: target.targetDepartment, targetIdentity: target.targetIdentity,
-            targetWorkGroup: target.targetWorkGroup
+            targetName: target.name, targetGroupName: target.groupName || '',
+            targetDepartment: target.department, targetIdentity: target.identity, targetWorkGroup: target.workGroup
           };
         });
       })
@@ -2085,13 +2086,12 @@ function buildTaskExportReport(activityName, reportType, rows) {
     sheetName: scoringCopy.exportUnfinishedOverview,
     headers: [
       { key: 'scorerName', label: localeCopy.copy_b74f5017ad },
-      { key: 'scorerStudentId', label: localeCopy.copy_1a9dbccd72 },
       { key: 'department', label: localeCopy.copy_62f8e70200 },
       { key: 'identity', label: localeCopy.copy_474f638a6f },
       { key: 'workGroup', label: localeCopy.copy_be736f763d },
-      { key: 'expectedCount', label: localeCopy.copy_6c33883f9b },
-      { key: 'submittedCount', label: localeCopy.copy_4430825ac4 },
-      { key: 'pendingCount', label: localeCopy.copy_41f72ed2a2 },
+      { key: 'expectedCount', label: objectActivity ? scoringExtension.objectExpectedCount : localeCopy.copy_6c33883f9b },
+      { key: 'submittedCount', label: objectActivity ? scoringExtension.objectSubmittedCount : localeCopy.copy_4430825ac4 },
+      { key: 'pendingCount', label: objectActivity ? scoringExtension.objectPendingCount : localeCopy.copy_41f72ed2a2 },
       { key: 'completionRate', label: localeCopy.copy_cc6cc6ec7f }
     ],
     rows: rows
@@ -2102,178 +2102,35 @@ router.post('/exportScorerTaskStatus', require('../services/authorizedResultRead
   try {
     const access = req.scoringAccess;
     const admin = access ? null : await ensureAdmin(req);
-    if (!access && !admin) return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
+    if (access ? !access.beginTaskExport() : !admin) return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
 
     const activityId = safeString(req.body.activityId);
     const reportType = safeString(req.body.reportType) || 'summary';
-    const format = safeString(req.body.format) || 'csv';
     const filters = req.body.filters || {};
 
     if (!activityId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_c5ed87fa11 });
 
-    const activity = await scoreActivityModel.getById(activityId);
+    const activity = await scoreActivityModel.selectedForRequest(req);
     if (!activity) return respondScoringResponse(res, { status: 'activity_not_found', message: localeCopy.copy_83aacffc9f });
-    const orgId = await getCurrentOrgId();
-    const granularity = participantService.normalizeGranularity();
-    const [allMembers, allRules, allRecords, lookups] = await Promise.all([
-      participantService.listParticipants(orgId, granularity),
-      rateRuleModel.getByActivity(activityId),
-      scoreRecordModel.getByActivity(activityId),
-      fetchOrgLookups()
-    ]);
-
-    const members = allMembers.map(m => normalizeHrPerson(m, lookups));
-
-    // Load rule clauses and configs in batch
-    const ruleIds = allRules.map(r => r.id);
-    const allClauses = await rateRuleClauseModel.getByRuleIds(ruleIds);
-    const clauseIds = allClauses.map(c => c.id);
-    const allConfigs = clauseIds.length ? await clauseTemplateConfigModel.getByClauseIds(clauseIds) : [];
-
-    const configsByClause = new Map();
-    allConfigs.forEach(c => {
-      if (!configsByClause.has(c.clause_id)) configsByClause.set(c.clause_id, []);
-      configsByClause.get(c.clause_id).push(c);
-    });
-
-    const rulesData = allRules.map(rule => {
-      const clauses = allClauses.filter(c => c.rule_id === rule.id);
-      return {
-        ...rule,
-        allowSelfAssessment: Boolean(rule.allow_self_assessment),
-        scorerKey: makeOrgRuleKey(rule.scorer_department_id, rule.scorer_identity_id),
-        clauses: clauses.map(c => ({
-          scopeType: safeString(c.scope_type),
-          natureIds: natureCondition.normalize(c.nature_ids),
-          ...participantScope.targetFields(c),
-          targetIdentityId: safeString(c.target_identity_id),
-          templateConfigs: (configsByClause.get(c.id) || []).map(tc => ({
-            templateId: tc.template_id, weight: Number(tc.weight), sortOrder: Number(tc.sort_order)
-          }))
-        }))
-      };
-    })
-
-    // Build task rows
-    const membersByRuleKey = new Map();
-    members.forEach(m => {
-      const key = makeOrgRuleKey(m.departmentId, m.identityId);
-      if (!key) return;
-      if (!membersByRuleKey.has(key)) membersByRuleKey.set(key, []);
-      membersByRuleKey.get(key).push(m);
-    });
-
-    const scorerMap = new Map();
-    rulesData.forEach(rule => {
-      const poolMembers = ['criteria','assignments'].includes(rule.scorer_selection) ? members : (membersByRuleKey.get(rule.scorerKey) || []);
-      const scorers = poolMembers.filter(member => participantScope.matchesScorer(rule, member));
-      (rule.clauses || []).forEach(clause => {
-        if (!clause.templateConfigs || !clause.templateConfigs.length) return;
-        scorers.forEach(sc => {
-          const sk = safeString(sc.id);
-          if (!sk) return;
-          if (!scorerMap.has(sk)) {
-            scorerMap.set(sk, {
-              scorerKey: sk, scorerId: sc.id, scorerName: sc.name, scorerStudentId: sc.studentId,
-              personId: sc.personId, assignmentId: sc.assignmentId, assignmentKind: sc.assignmentKind,
-              departmentId: sc.departmentId, identityId: sc.identityId, workGroupId: sc.workGroupId,
-              department: sc.department, identity: sc.identity, workGroup: sc.workGroup,
-              expectedTargets: new Map(), submittedTargetIds: new Set()
-            });
-          }
-          const sr = scorerMap.get(sk);
-          members.forEach(target => {
-            const match = participantScope.matchesTarget(clause, sc, target);
-            if (match && (rule.allowSelfAssessment || !participantService.isSameNaturalPerson(sc, target))) {
-              sr.expectedTargets.set(target.id, target);
-            }
-          });
-        });
-      });
-    });
-
-    const resolveRecordParticipantId = typeof participantService.createRecordParticipantResolver === 'function'
-      ? participantService.createRecordParticipantResolver(members)
-      : (record, side) => participantService.participantRecordId(record, side, granularity);
-    allRecords.forEach(record => {
-      const sk = resolveRecordParticipantId(record, 'scorer');
-      const targetParticipantId = resolveRecordParticipantId(record, 'target');
-      const sr = scorerMap.get(sk);
-      if (sr && sr.expectedTargets.has(targetParticipantId)) {
-        sr.submittedTargetIds.add(targetParticipantId);
-      }
-    });
-
-    let rows = Array.from(scorerMap.values()).filter(row => !access || access.task(row))
-      .map(item => {
-        const expectedCount = item.expectedTargets.size;
-        const submittedCount = Array.from(item.submittedTargetIds)
-          .filter(tid => item.expectedTargets.has(tid)).length;
-        const pendingList = Array.from(item.expectedTargets.values())
-          .filter(target => !item.submittedTargetIds.has(target.id))
-          .map(target => ({
-            targetId: target.id, targetName: target.name, targetStudentId: target.studentId,
-            targetDepartment: target.department, targetIdentity: target.identity,
-            targetWorkGroup: target.workGroup
-          }));
-        return {
-          scorerKey: item.scorerKey, scorerId: item.scorerId, scorerName: item.scorerName,
-          scorerStudentId: item.scorerStudentId, department: item.department,
-          personId: item.personId, assignmentId: item.assignmentId, assignmentKind: item.assignmentKind,
-          departmentId: item.departmentId, identityId: item.identityId, workGroupId: item.workGroupId,
-          identity: item.identity, workGroup: item.workGroup,
-          expectedCount, submittedCount, pendingCount: Math.max(expectedCount - submittedCount, 0),
-          completionRate: expectedCount ? Number(((submittedCount / expectedCount) * 100).toFixed(2)) : 100,
-          pendingList
-        };
-      })
-      .filter(item => item.pendingCount > 0);
-
-    // Apply filters
-    const deptFilter = safeString(filters.department);
-    const identFilter = safeString(filters.identity);
-    const wgFilter = safeString(filters.workGroup);
-    const keyword = safeString(filters.keyword).toLowerCase();
-
-    if (deptFilter && deptFilter !== '全部' && deptFilter !== '全部部门') {
-      rows = rows.filter(r => r.department === deptFilter);
-    }
-    if (identFilter && identFilter !== '全部' && identFilter !== '全部身份') {
-      rows = rows.filter(r => r.identity === identFilter);
-    }
-    if (wgFilter && wgFilter !== '全部' && wgFilter !== '全部职能组' && wgFilter !== '全部工作分工' && wgFilter !== '全部工作分工（职能组）') {
-      rows = rows.filter(r => r.workGroup === wgFilter);
-    }
-    if (keyword) {
-      rows = rows.filter(r =>
-        [r.scorerName, r.department, r.identity, r.workGroup]
-          .join(' ').toLowerCase().includes(keyword)
-      );
-    }
-
-    rows.sort((a, b) => {
-      if (a.pendingCount !== b.pendingCount) return b.pendingCount - a.pendingCount;
-      return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
-    });
-
-    const EXPORT_MAX_ROWS = 50000;
-    if (rows.length > EXPORT_MAX_ROWS) {
+    const { rows, rowCount } = await loadScorerTaskRows(activity, access, filters, '', reportType === 'detail');
+    if (rowCount > TASK_EXPORT_LIMIT) {
       return respondScoringResponse(res, {
         status: 'too_large',
-        message: localeFormat(localeCopy.copy_985bc885b8, [rows.length]),
-        rowCount: rows.length,
-        maxAllowed: EXPORT_MAX_ROWS
+        message: localeFormat(localeCopy.copy_985bc885b8, [rowCount]),
+        rowCount,
+        maxAllowed: TASK_EXPORT_LIMIT
       });
     }
 
     const activityName = safeString(activity.name) || localeCopy.copy_fc13a82b49;
-    const report = buildTaskExportReport(activityName, reportType, rows);
+    const report = buildTaskExportReport(activityName, reportType, rows, activity.target_kind === 'object');
     // All exports produce XLSX — wx.openDocument only supports Excel formats for save-to-path
     const fileContent = await buildExportXlsx(report.sheetName, report.headers, report.rows);
     const extension = 'xlsx';
 
     respondScoringResponse(res, { status: 'success', fileContent, fileName: report.fileName, extension });
   } catch (e) {
+    if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
     respondScoringResponse(res, { status: 'error', message: safeString(e.message) || localeCopy.copy_88f78adc7a });
   }
 }));

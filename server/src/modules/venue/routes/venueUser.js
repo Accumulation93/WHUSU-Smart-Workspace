@@ -6,7 +6,11 @@ const { safeString, generateId } = require('../../../utils/helpers');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const pool = require('../../../config/db');
 const systemConfigModel = require('../../../core/models/systemConfig');
-const { formatListTime, parseSystemDateTime, systemDateTimeToMysqlUtc, nowMysqlUtc } = require('../../../utils/dateTime');
+const {
+  formatListTime, formatDateOnly, formatAbsoluteDate, parseAbsoluteTime,
+  parseSystemDateTime, systemDateTimeToMysqlUtc, nowMysqlUtc
+} = require('../../../utils/dateTime');
+const { bookingQueryRange } = require('../services/venueBookingRange');
 const { resolveCurrentActor } = require('../../../core/services/currentActor');
 const unifiedIdentityModel = require('../../../core/models/unifiedIdentity');
 const { resolveVenueViewerScope, canViewBookingDetails, resolveVenueOrgNames } = require('../services/venueViewerScope');
@@ -39,6 +43,9 @@ const { getActivitySlots: buildActivitySlots } = require('../services/venueActiv
 const { evaluateBookingRuleWorkContexts } = require('../services/venueBookingRuleAuthorization');
 const { matchesAnyRule } = require('../utils/venueApprovalRuleMatcher');
 const directApprovalActor = require('../../audit/services/directApprovalActor');
+
+const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 async function resolveBookingUser(req, organizationId) {
   if (req.authContext?.role === 'admin' && req.authContext.adminLevel === 'super_admin') {
@@ -140,11 +147,6 @@ function fmtLocalTime(d) {
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
-/** Format a Date to "YYYY-MM-DD HH:MM" for display and MySQL DATETIME */
-function fmtDatetime(d, timezoneOffset) {
-  return formatListTime(d, timezoneOffset);
-}
-
 function getVenueDisplayStatus(booking) {
   const status = safeString(booking && booking.status);
   if (status === 'pending' || status === 'rejected' || status === 'cancelled') return status;
@@ -159,12 +161,6 @@ function getVenueDisplayStatus(booking) {
   return status;
 }
 
-/** Parse a date string "YYYY-MM-DD" as local midnight */
-function parseLocalDate(dateStr) {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(y, m - 1, d);
-}
-
 /** Parse an ISO-like datetime string "YYYY-MM-DDTHH:MM" or "YYYY-MM-DD HH:MM" */
 function parseDatetime(str) {
   if (!str) return null;
@@ -173,12 +169,6 @@ function parseDatetime(str) {
   const [y, m, d] = (datePart || '').split('-').map(Number);
   const [hh, mm] = (timePart || '00:00').split(':').map(Number);
   return new Date(y, m - 1, d, hh || 0, mm || 0, 0);
-}
-
-function daysBetweenInclusive(dateFrom, dateTo) {
-  const start = parseLocalDate(dateFrom);
-  const end = parseLocalDate(dateTo);
-  return Math.floor((end.getTime() - start.getTime()) / 86400000) + 1;
 }
 
 /**
@@ -372,15 +362,22 @@ router.post('/getVenueSchedule', async (req, res) => {
   try {
     if (!getAuthenticatedContext(req)) return res.json({ status: 'forbidden', message: localeCopy.copy_20ca49e5e7 });
     const venueId = safeString(req.body.venueId);
-    const dateFrom = safeString(req.body.dateFrom);
-    const dateTo = safeString(req.body.dateTo);
-    if (!venueId || !dateFrom) return res.json({ status: 'invalid_params', message: localeCopy.copy_334da572b2 });
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) || (dateTo && !/^\d{4}-\d{2}-\d{2}$/.test(dateTo))) {
+    const dateFrom = formatDateOnly(req.body.dateFrom);
+    const dateTo = req.body.dateTo == null || req.body.dateTo === '' ? dateFrom : formatDateOnly(req.body.dateTo);
+    if (!venueId || !req.body.dateFrom) return res.json({ status: 'invalid_params', message: localeCopy.copy_334da572b2 });
+    if (!dateFrom || !dateTo) {
       return res.json({ status: 'invalid_params', message: localeCopy.copy_ab5ebc56e8 });
     }
 
     const systemConfig = await systemConfigModel.get();
     const timezoneOffset = systemConfig ? systemConfig.timezone : 8;
+    const range = bookingQueryRange({ timeFrom: dateFrom, timeTo: dateTo }, timezoneOffset);
+    if (!range) return res.json({ status: 'invalid_params', message: localeCopy.copy_ab5ebc56e8 });
+    const rangeStart = parseAbsoluteTime(range.timeFrom);
+    const rangeEnd = parseAbsoluteTime(range.timeTo);
+    if (rangeEnd - rangeStart > 31 * DAY_MS) {
+      return res.json({ status: 'invalid_params', message: localeCopy.copy_d333186648 });
+    }
     const venue = await venueModel.getById(venueId);
     if (!venue || !venue.is_active) return res.json({ status: 'not_found', message: localeCopy.copy_04ab0b03d0 });
 
@@ -391,20 +388,9 @@ router.post('/getVenueSchedule', async (req, res) => {
 
     const openRules = await venueOpenRuleModel.getByVenueId(venueId);
     const activityRules = await venueActivityRuleModel.getByVenueId(venueId);
-    const endDate = dateTo || dateFrom;
-    if (daysBetweenInclusive(dateFrom, endDate) < 1 || daysBetweenInclusive(dateFrom, endDate) > 31) {
-      return res.json({ status: 'invalid_params', message: localeCopy.copy_d333186648 });
-    }
-
-    // Fetch ALL bookings that overlap with the week range
-    const weekStart = systemDateTimeToMysqlUtc(dateFrom + ' 00:00', timezoneOffset);
-    const weekEnd = systemDateTimeToMysqlUtc(endDate + ' 23:59', timezoneOffset);
-    const allBookings = await venueBookingModel.getByVenueId(venueId, {
-      statuses: ['approved', 'pending'],
-      timeFrom: weekStart,
-      timeTo: weekEnd
+    const activeBookings = await venueBookingModel.getByVenueId(venueId, {
+      statuses: ['approved', 'pending'], ...range
     });
-    const activeBookings = allBookings;
     const viewerScope = await resolveVenueViewerScope(req);
     const canViewDetails = (booking) => canViewBookingDetails(booking, viewerScope) && publicPermission.booking(booking);
     const detailBookings = activeBookings.filter(canViewDetails);
@@ -500,33 +486,25 @@ router.post('/getVenueSchedule', async (req, res) => {
     }
 
     const dailySchedules = [];
-    const cur = parseLocalDate(dateFrom);
-    const end = parseLocalDate(endDate);
-
-    while (cur <= end) {
-      const dateStr = fmtLocalDate(cur);
+    const periods = activeBookings.map(booking => ({
+      booking, start: parseAbsoluteTime(booking.time_start), end: parseAbsoluteTime(booking.time_end)
+    }));
+    // 系统使用固定时差。按实际时刻判断是否相交，按分钟显示，不让服务器本地时区影响日期。
+    for (let dayStart = rangeStart; dayStart < rangeEnd; dayStart += DAY_MS) {
+      const dayEnd = dayStart + DAY_MS;
+      const dateStr = formatAbsoluteDate(dayStart, timezoneOffset);
       const openSlots = getOpenSlots(dateStr, openRules);
       const activitySlots = buildActivitySlots(dateStr, activityRules, timezoneOffset);
 
-      // Filter bookings that overlap with this date
-      const dayStart = dateStr + ' 00:00';
-      const dayEnd = dateStr + ' 23:59';
-      const dayBookings = activeBookings.filter(b => {
-        const bs = fmtDatetime(new Date(b.time_start), timezoneOffset);
-        const be = fmtDatetime(new Date(b.time_end), timezoneOffset);
-        return bs < dayEnd && be > dayStart;
-      });
-
-      const bookedSlots = dayBookings.map(b => {
-        const ts = fmtDatetime(new Date(b.time_start), timezoneOffset);
-        const te = fmtDatetime(new Date(b.time_end), timezoneOffset);
-        // Extract just the time portion if the booking is on this date, otherwise clip
-        let displayStart = ts.substring(11, 16);
-        let displayEnd = te.substring(11, 16);
-        // If booking starts before this day, show 00:00
-        if (ts < dayStart) displayStart = '00:00';
-        // If booking ends after this day, show 24:00
-        if (te > dayEnd) displayEnd = '24:00';
+      const dayBookings = periods.filter(item => item.start !== null && item.end !== null
+        && item.start < dayEnd && item.end > dayStart);
+      const bookedSlots = dayBookings.map(({ booking: b, start, end }) => {
+        const ts = formatListTime(start, timezoneOffset);
+        const te = formatListTime(end, timezoneOffset);
+        const displayStart = start < dayStart ? '00:00' : ts.substring(11, 16);
+        // 选择器按整分钟判断可用性，末分钟只占一秒也不能再选。详情仍使用原始起止时刻。
+        const occupiedUntil = Math.ceil(end / MINUTE_MS) * MINUTE_MS;
+        const displayEnd = occupiedUntil >= dayEnd ? '24:00' : formatListTime(occupiedUntil, timezoneOffset).substring(11, 16);
         if (!canViewDetails(b)) {
           return {
             id: b.id,
@@ -560,6 +538,9 @@ router.post('/getVenueSchedule', async (req, res) => {
           fullTimeStart: ts,
           fullTimeEnd: te,
           type: 'booked',
+          // 旧客户端依赖上方的当地分钟值，详情判断开始和结束时保留原始精度。
+          timeStartInstant: new Date(start).toISOString(),
+          timeEndInstant: new Date(end).toISOString(),
           userId: b.user_hr_id,
           userHrId: b.user_hr_id,
           creatorType: b.creator_type || 'user',
@@ -600,7 +581,6 @@ router.post('/getVenueSchedule', async (req, res) => {
       });
 
       dailySchedules.push({ date: dateStr, openSlots, activitySlots, bookedSlots });
-      cur.setDate(cur.getDate() + 1);
     }
 
     res.json({ status: 'success', venueId, venueName: visibleVenue.name, dailySchedules });

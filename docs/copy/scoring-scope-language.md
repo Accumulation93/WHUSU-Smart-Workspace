@@ -105,3 +105,12 @@ Chrome 的 9 张截图位于 `tmp/learning-44/pickweb-final/`。手机、平板�
 | `ide-admin-picker.png` | “选择被评分人”按工作角色计数。姓名下方按顺序显示橙色工作角色性质、蓝色部门、绿色职能组、天蓝色身份类别。职能组筛选行显示组名和独立部门标签。底栏为“关闭”和“确认”。 |
 
 人员和对象筛选均复用 `personnelPicker.department` 和 `personnelPicker.all`。展开与收起复用 `personnelPicker.expandSelected` 和 `personnelPicker.collapseSelected`。Chrome 在手机、平板和桌面三档各核对了 `tmp/learning-44/objweb-roles2/` 下的 `role-tags.png`、`workgroup-filter.png`、`personnel-selected.png` 和 `audit-selection.png`，共 12 张。候选及已选区域的名称、部门标签与筛选标题一致。以上截图未覆盖实体手机或平板。
+
+### 同部门重名及失效选择（2026-12-26）
+
+| 语料 | 使用场景与定稿 | 参数与复核 |
+| --- | --- | --- |
+| `personnelPicker.groupWithDepartment` | 同一部门的原始组名去掉前缀后与另一条重名，只给原来带前缀的项加标记。示例为“宣传组（含部门名）”和“宣传组”。 | `name` 是简写。多条带前缀的原名只有空格不同，按原名排序，以从 1 开始的 `index` 区分，如“策划组（含部门名 2）”。只有一种时不传序号。名称和编号仅用于显示。 |
+| `authorization.configurationCopy.draft` | 复用“待核对”作为橙色标签。仅用于当前范围不允许保留的旧选项。 | 不用于普通筛选隐藏的项和允许保留的历史组，已有错误原因继续显示。 |
+
+前端按原始任职和范围判断状态。独立语言审核已放行这两项定稿，实施后复核了 Chrome 的 320 像素候选、展开，768 像素展开及微信开发者工具同名宣传组 4 张画面。两端仍按原始标识提交。实体手机、Pad 竖屏和横屏未完成现场验证。

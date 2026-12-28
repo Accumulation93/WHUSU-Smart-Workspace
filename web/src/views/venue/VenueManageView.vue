@@ -6,12 +6,15 @@
       <template v-else-if="permissionNotice"><p role="alert">{{ permissionNotice }}</p><button type="button" class="btn btn-secondary" @click="loadPermissions">{{ copy.common.retry }}</button></template>
       <p v-else class="muted">{{ ui.copy_0de5656de5 }}</p>
     </section>
-    <nav v-if="visibleTabs.length" class="tabs venue-admin-tabs workspace-secondary-tabs">
+    <nav v-if="visibleTabs.length > 1" class="tabs venue-admin-tabs workspace-secondary-tabs">
       <button v-for="tab in visibleTabs" :key="tab.key" type="button" class="tab" :class="{ 'tab-active': activeTab === tab.key }" :aria-pressed="activeTab === tab.key" :disabled="allBusy || permissionLoading || !!permissionNotice" @click="switchTab(tab.key)">{{ tab.label }}</button>
     </nav>
     <section v-if="allowed && activeTab === 'venue'" class="card stack">
       <div class="panel-head">
-        <div class="stack-tight"><span class="section-title">{{ ui.copy_efffdc0050 }}</span><p class="muted">{{ ui.copy_257b230e01 }}</p></div>
+        <div class="stack-tight">
+          <span class="section-title">{{ ui.copy_efffdc0050 }}</span>
+          <p v-if="canMaintainVenue" class="muted">{{ ui.copy_257b230e01 }}</p>
+        </div>
         <button type="button" v-if="can('venue.resources', 'venue.resources.create')" class="btn btn-primary venue-add" :disabled="blocked" @click="edit()">{{ ui.copy_a78ce83cab }}</button>
       </div>
       <p v-if="loadNotice" role="alert" class="notice-line">{{ loadNotice }}</p>
@@ -48,7 +51,7 @@
     </section>
     <VenueAdminBookings v-if="activeTab === 'bookings' && tabAllowed('bookings')" :key="scope()" :state="bookingState" :can-approve="can('venue.approvals', 'venue.bookings.approve')" :can-delete="can('venue.bookings_delete', 'venue.bookings.delete')" :disabled="permissionLoading || !!permissionNotice" @busy="childBusy = $event" @editing="bookingEditing = $event" />
     <VenuePurposesPanel v-if="activeTab === 'purposes' && tabAllowed('purposes')" :key="scope()" :state="purposeState" :disabled="permissionLoading || !!permissionNotice" @busy="childBusy = $event" />
-    <VenuePendingView v-if="activeTab === 'pending' && tabAllowed('pending') && !permissionLoading && !permissionNotice" :key="scope()" embedded @busy="childBusy = $event" @editing="bookingEditing = $event" />
+    <VenuePendingView v-if="activeTab === 'pending' && tabAllowed('pending') && !permissionLoading && !permissionNotice" :key="scope()" embedded :embedded-access="profile.authorizationAccess" @busy="childBusy = $event" @editing="bookingEditing = $event" />
     <footer v-if="!embedded" class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
   </div>
   <GlassDialog v-if="editing" :title="form.id ? ui.copy_1ba7eec34e : ui.copy_a78ce83cab" :busy="busy" @close="closeEditor">
@@ -123,6 +126,8 @@ const visibleTabs = computed(() => [
   ? managementTabAllowed(profile.value.authorizationAccess, tab.key)
   : hasAny(['pending', 'bookings'].includes(tab.key) ? tab.permissions : tab.permissions.concat(tab.permissions.map(key => key + '.delete')))));
 const allowed = computed(() => tabAllowed('venue'));
+const canMaintainVenue = computed(() => can('venue.resources', 'venue.resources.update')
+  && can('venue.resources', 'venue.openRules.update') && can('venue.approvals', 'venue.approvals.update'));
 const canConfigureRules = computed(() => profile.value?.authorizationAccess?.mode !== 'enforced' ||
   ['venue.openRules', 'venue.activityRules', 'venue.approvals', 'venue.bookingRules', 'venue.bookingWindows']
     .some(resource => ['read', 'create', 'update', 'delete'].some(action => can('', resource + '.' + action))));
@@ -202,11 +207,11 @@ async function save() {
   const payload = { ...form, name: form.name.trim() };
   busy.value = true; actionNotice.value = '';
   try {
-    const result = requireSuccess(await callApi('saveVenue', payload));
+    requireSuccess(await callApi('saveVenue', payload));
     if (!current()) return;
     savedAwaitingRead.value = true;
     await load();
-    if (current()) showToast(ui.venueSaved);
+    if (current() && loadNotice.value) showToast(ui.venueSaved);
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_215e3c57da); }
   finally { if (current()) busy.value = false; }
 }
@@ -221,7 +226,7 @@ async function remove(row) {
     requireSuccess(await callApi('deleteVenue', { id: target.id }));
     if (!current()) return;
     await load();
-    if (current()) showToast(ui.copy_5398fec054);
+    if (current() && loadNotice.value) showToast(ui.copy_5398fec054);
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_076bb5d383); }
   finally { if (current()) busy.value = false; }
 }

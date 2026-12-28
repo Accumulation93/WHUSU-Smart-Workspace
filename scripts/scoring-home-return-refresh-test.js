@@ -10,7 +10,7 @@ const source = fs.readFileSync(
 
 assert.match(
   source,
-  /const preserveVisibleTargets = settings\.preserveExisting && this\.data\.targetList\.length > 0;/,
+  /const preserveVisibleTargets = settings\.preserveExisting && this\.data\.targetGroups\.length > 0;/,
   '返回评分目录时必须识别已经可见的被评分人列表'
 );
 assert.match(

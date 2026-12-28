@@ -34,7 +34,7 @@ function parseCsvLine(line) {
 /**
  * Parse full CSV text content into { headers, rows }.
  */
-function parseCsvContent(text) {
+function parseCsvContent(text, options) {
   let raw = String(text || '');
   raw = raw.replace(/^﻿/, '');
   let allRows = [];
@@ -79,6 +79,8 @@ function parseCsvContent(text) {
   if (allRows.length === 0) return { headers: [], rows: [] };
   let headers = allRows[0];
   let rows = allRows.slice(1).map(function (dataRow) {
+    // 客观评分要校验超出表头的非空列，其他导入仍按原表头宽度补齐或截取。
+    if (options && options.preserveExtraColumns && dataRow.length > headers.length) return dataRow;
     let cells = [];
     for (let i = 0; i < headers.length; i++) cells.push(dataRow[i] == null ? '' : dataRow[i]);
     return cells;

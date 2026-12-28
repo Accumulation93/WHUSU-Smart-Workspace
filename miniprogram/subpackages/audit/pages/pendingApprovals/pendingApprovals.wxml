@@ -3,17 +3,17 @@
   <workspace-hero class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{localeCopy.copy_56d416c578}} · {{localeCopy.copy_5aaf844f1e}}"></workspace-hero>
 
   <view class="section-stack">
-    <view class="card pending-context-card">
+    <view class="card pending-context-card" wx:if="{{!hasActiveAssignment}}">
       <view class="pending-context-main">
         <view class="field-label">{{localeCopy.currentWorkContext}}</view>
-        <view class="pending-context-value">{{hasActiveAssignment ? activeWorkContext.assignmentLabel : localeCopy.noAssignmentTitle}}</view>
+        <view class="pending-context-value">{{localeCopy.noAssignmentTitle}}</view>
       </view>
-      <button class="secondary-btn pending-context-action ui-motion-button" wx:if="{{!hasActiveAssignment}}" bindtap="openWorkContextGuide" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.switchWorkContext}}</button>
+      <button class="secondary-btn pending-context-action ui-motion-button" bindtap="openWorkContextGuide" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.switchWorkContext}}</button>
     </view>
-    <view class="card">
+    <view class="card" wx:else>
       <view class="pending-toolbar">
         <view class="section-title">{{localeCopy.copy_109f042664}}</view>
-        <button class="secondary-btn pending-toolbar-action ui-motion-chip" disabled="{{loading || !hasActiveAssignment}}" bindtap="loadData" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">⟳ {{localeCopy.copy_545113905f}}</button>
+        <button class="secondary-btn pending-toolbar-action ui-motion-chip ui-action-compact" disabled="{{loading || !hasActiveAssignment}}" bindtap="loadData" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">⟳ {{localeCopy.copy_545113905f}}</button>
       </view>
       <text class="pending-toolbar-time" wx:if="{{lastUpdateTime}}">{{localeCopy.copy_47cd44e2ed}} {{lastUpdateTime}}</text>
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
@@ -26,7 +26,7 @@
               <view class="audit-chip audit-chip-progress">{{localeCopy.copy_36be0dfa1c}}</view>
               <view class="pending-item-step">{{item.stepSummary}}</view>
             </view>
-            <view class="pending-item-info"><text class="flow-detail-label">{{localeCopy.copy_322d34ce9c}}</text><person-link name="{{item.submitterName}}" hr-id="{{item.submittedBy}}" /> · {{item.submissionNumber}}</view>
+            <view class="pending-item-info"><text class="flow-detail-label">{{localeCopy.copy_322d34ce9c}}</text><person-link name="{{item.submitterName}}" hr-id="{{item.submittedBy}}" /><text wx:if="{{item.title && item.submissionNumber && item.title !== item.submissionNumber}}"> · {{item.submissionNumber}}</text></view>
             <view class="pending-required-context" wx:if="{{item.requiredOrganizationName || item.eligibleContextLabels.length}}">
               <view class="audit-chip audit-chip-draft" wx:if="{{item.organizationLabel}}">{{item.organizationLabel}}</view>
               <view class="eligible-context-list" wx:if="{{item.eligibleContextLabels.length}}">
@@ -36,7 +36,10 @@
           </view>
           <view class="pending-list-arrow">›</view>
         </view>
-        <view class="audit-empty-state" wx:if="{{!pending.length && !loading}}">
+        <view class="audit-empty-state" wx:if="{{loadError}}">
+          <view class="audit-empty-text">{{loadError}}</view>
+        </view>
+        <view class="audit-empty-state" wx:elif="{{!pending.length}}">
           <view class="audit-empty-icon"><ui-icon name="check" tone="primary" size="54" ariaLabel="{{localeCopy.copy_a14c4e583b}}" /></view>
           <view class="audit-empty-text">{{localeCopy.copy_a14c4e583b}}</view>
         </view>

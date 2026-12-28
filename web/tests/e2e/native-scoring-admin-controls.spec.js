@@ -16,13 +16,20 @@ test('native scoring tabs, template actions and role choices fit without orphane
   const tabs = [ui.copy_5aa4cb13ec, ui.copy_5a49161fd7, ui.copy_9ad6311419, ui.scoringResultsTab || 'Results', ui.scoringPublicationTab || 'Publication'];
   const actions = [ui.copy_9d31093860, ui.copy_47f9d64667, ui.copy_37b2d47dd4, ui.copy_7e4100d002, ui.copy_6888d59833];
   const styles = css('miniprogram/app.wxss', width) + css('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss', width);
-  await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}button{font:inherit}${styles}</style><page><view class="page"><view class="admin-workbench"><view class="tabs workspace-secondary-tabs">${tabs.map(text=>`<view class="tab">${text}</view>`).join('')}</view><view class="edit-box"><view class="button-row scoring-template-actions">${actions.map((text,index)=>`<button class="secondary-btn ${index===0?'scoring-template-add':''}">${text}</button>`).join('')}</view></view><view class="scoring-rules-section"><view class="rule-panel"><view class="selection-options-grid"><view class="selection-option-card">Staff</view><view class="selection-option-card selection-option-card-selected">Member</view></view></view></view></view></view></page>`);
+  await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}page,view{display:block}button{font:inherit}${styles}</style><page><view class="page"><view class="admin-workbench"><view class="tabs workspace-secondary-tabs scoring-tabs-expanded">${tabs.map(text=>`<view class="tab">${text}</view>`).join('')}</view><view class="edit-box"><view class="button-row scoring-template-actions">${actions.map((text,index)=>`<button class="secondary-btn ${index===0?'scoring-template-add':''}">${text}</button>`).join('')}</view></view><view class="scoring-rules-section"><view class="rule-panel"><view class="selection-options-grid"><view class="selection-option-card">Staff</view><view class="selection-option-card selection-option-card-selected">Member</view></view></view></view></view></view></page>`);
   for (const selector of ['.tab', '.scoring-template-actions button']) {
     const measures = await page.locator(selector).evaluateAll(nodes => nodes.map(node => {
       const range = document.createRange(); range.selectNodeContents(node);
       const rect = node.getBoundingClientRect(), style = getComputedStyle(node), text = range.getBoundingClientRect();
-      return { left:rect.left,right:rect.right,width:rect.width,height:rect.height,textWidth:text.width,textHeight:text.height,lineHeight:parseFloat(style.lineHeight),padding:parseFloat(style.paddingLeft)+parseFloat(style.paddingRight) };
+      return { top:rect.top,left:rect.left,right:rect.right,width:rect.width,height:rect.height,textWidth:text.width,textHeight:text.height,lineHeight:parseFloat(style.lineHeight),padding:parseFloat(style.paddingLeft)+parseFloat(style.paddingRight) };
     }));
+    if (selector === '.tab') {
+      expect(measures).toHaveLength(5);
+      for (const metric of measures) {
+        expect(Math.abs(metric.top - measures[0].top)).toBeLessThan(1);
+        expect(Math.abs(metric.width - measures[0].width)).toBeLessThan(1);
+      }
+    }
     for (const metric of measures) {
       expect(metric.left).toBeGreaterThanOrEqual(0); expect(metric.right).toBeLessThanOrEqual(width);
       expect(metric.textHeight).toBeLessThanOrEqual(metric.lineHeight+1);

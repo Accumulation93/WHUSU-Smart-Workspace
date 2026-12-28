@@ -10,11 +10,12 @@ module.exports = async function submissionVenueMatrix({ call, venueId }) {
   let definition;
   let response;
   let endpoint;
+  let requests = 0;
   definition = require('../../../scripts/lib/loadVenueManagementPage')({
     wx: { showModal(options) { options.success({ confirm: true }); } },
     require(name) {
       if (name.endsWith('/api')) return { showShortToast() {}, getErrorText: error => error.message,
-        async callFunction(options) { endpoint = options.name; response = await call(endpoint, JSON.parse(JSON.stringify(options.data))); return response; } };
+        async callFunction(options) { requests++; endpoint = options.name; response = await call(endpoint, JSON.parse(JSON.stringify(options.data))); return response; } };
       if (name.includes('/locales/')) return require(path.resolve(path.dirname(filename), name));
       if (name.endsWith('/orgSession')) return {
         beginRequest(owner) { return { owner }; },
@@ -25,24 +26,45 @@ module.exports = async function submissionVenueMatrix({ call, venueId }) {
   });
   const page = {
     // 此矩阵继续验证旧授权的时间规则提交，不赋予参会名单写入资格。
-    data: { rulesVenueId: venueId, ruleEditId: '', bookingRules: [], approvalFlows: [],
+    data: { rulesVisible: true, ruleEditorVisible: false, ruleEditorRevision: 0, ruleSaving: false,
+      rulesVenueId: venueId, ruleEditId: '', bookingRules: [], approvalFlows: [],
       authorizationEnforced: false, activityParticipantState: 'unused', activityParticipantCanEdit: false },
     setData(patch) { Object.assign(this.data, patch); },
+    refreshRules: definition.refreshRules,
     async loadOpenRules() {}, async loadActivityRules() {}, async loadApprovalFlow() {}, async loadBookingRules() {}
   };
+  async function saveInEditor() {
+    const before = requests;
+    response = undefined;
+    endpoint = '';
+    const previous = page.data.ruleEditorRevision;
+    const event = revision => ({ currentTarget: { dataset: { ruleRevision: revision } } });
+    assert.equal(page.data.ruleEditorVisible, false);
+    await definition.saveRule.call(page, event(previous));
+    assert.equal(requests, before, '关闭后不能提交');
+    page.setData({ ruleEditorVisible: true, ruleEditorRevision: previous + 1 });
+    await definition.saveRule.call(page, event(previous));
+    assert.equal(requests, before, '重新打开后忽略上一轮的保存事件');
+    await definition.saveRule.call(page, event(page.data.ruleEditorRevision));
+    assert.equal(requests, before + 1, '仅本轮编辑器可以发起一次保存');
+    assert.ok(response, endpoint + ' 未收到响应');
+    assert.equal(response.status, 'success', endpoint + ': ' + response.message);
+    assert.equal(page.data.ruleEditorVisible, false);
+    assert.equal(page.data.ruleSaving, false);
+  }
   for (const type of ['open', 'activity', 'booking']) {
     page.data.ruleEditorType = type;
     page.data.ruleEditId = '';
     page.data.ruleForm = { name: '隔离规则', cycleType: 'weekly', cycleValues: [1, 3], timeStart: '09:00', timeEnd: '18:00', ruleType: 'admin' };
-    await definition.saveRule.call(page);
-    assert.equal(response.status, 'success', endpoint + ': ' + response.message);
+    await saveInEditor();
     const id = response.id;
     const suffix = type === 'open' ? 'Open' : type === 'activity' ? 'Activity' : 'Booking';
     assert.ok((await call('listVenue' + suffix + 'Rules', { venueId })).rules.some(item => item.id === id));
     page.data.ruleEditId = id;
     page.data.ruleForm.timeStart = '10:00';
-    await definition.saveRule.call(page);
-    assert.equal(response.status, 'success', endpoint + ' 编辑: ' + response.message);
+    await saveInEditor();
+    assert.equal(response.id, id);
+    response = undefined;
     await definition.deleteRule.call(page, { currentTarget: { dataset: { type, id } } });
     assert.equal(response.status, 'success', endpoint + ': ' + response.message);
     assert.equal((await call('listVenue' + suffix + 'Rules', { venueId })).rules.length, 0);
@@ -58,15 +80,14 @@ module.exports = async function submissionVenueMatrix({ call, venueId }) {
   for (let i = 0; i < 3; i++) {
     page.data.selectedFlowId = '';
     page.data.selectedFlowName = '隔离流程' + i;
-    await definition.saveRule.call(page);
-    assert.equal(response.status, 'success', response.message);
+    await saveInEditor();
     ids.push(response.flowId);
   }
   assert.equal(new Set(ids).size, 3);
   page.data.selectedFlowId = ids[1];
   page.data.selectedFlowName = '仅编辑第二条';
-  await definition.saveRule.call(page);
-  assert.equal(response.status, 'success', response.message);
+  await saveInEditor();
+  assert.equal(response.flowId, ids[1]);
   const list = await call('listVenueApprovalFlows', { venueId });
   assert.equal(list.flows.length, 3);
   assert.equal(list.flows.find(item => item.id === ids[0]).name, '隔离流程0');

@@ -6,7 +6,7 @@
     </view>
     <view
       wx:elif="{{showBack}}"
-      class="ui-navbar-back ui-motion-chip"
+      class="ui-navbar-back ui-motion-chip ui-action-icon"
       bindtap="onBackTap"
       hover-class="ui-press-chip"
       hover-start-time="0"
@@ -18,8 +18,11 @@
       <ui-icon name="chevron-left" tone="primary" sizeRole="row-leading" ariaLabel="{{backAria}}" />
     </view>
     <view class="ui-navbar-heading" style="left: {{headingLeft}}px; right: {{capsuleInset}}px;">
-      <text class="ui-navbar-heading-text">{{headingText}}</text>
-      <text class="ui-navbar-heading-hint" wx:if="{{refreshing}}">{{refreshingText}}</text>
+      <view class="ui-navbar-heading-balance" aria-hidden="true" style="width: {{headingBalance}}px;"></view>
+      <view class="ui-navbar-heading-content">
+        <text class="ui-navbar-heading-text">{{headingText}}</text>
+        <text class="ui-navbar-heading-hint" wx:if="{{refreshing}}">{{refreshingText}}</text>
+      </view>
     </view>
     <view class="ui-navbar-capsule-space" style="width: {{capsuleInset}}px;"></view>
   </view>

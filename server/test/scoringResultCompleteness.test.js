@@ -50,7 +50,7 @@ function participant(id, overrides = {}) {
   };
 }
 
-function snapshot({ recordId, scorerId, targetId, templates, ruleId = 'rule-1', scorerContext = {} }) {
+function snapshot({ recordId, scorerId, targetId, templates, ruleId = 'rule-1', scorerContext = {}, requiredTargetIds = [] }) {
   return canonicalizeCalculationSnapshot({
     version: 7,
     capturedAt: '2026-12-17 05:00:00.000',
@@ -73,8 +73,8 @@ function snapshot({ recordId, scorerId, targetId, templates, ruleId = 'rule-1', 
       id: 'clause-1',
       scopeType: 'all_people',
       targetIdentityCategoryId: '',
-      requireAllComplete: false,
-      requiredTargets: [],
+      requireAllComplete: requiredTargetIds.length > 0,
+      requiredTargets: requiredTargetIds.map(id => participant(id)),
       natureIds: null,
       objectIds: [],
       groupNames: []
@@ -411,6 +411,51 @@ Module._load = originalLoad;
   assert.equal(versionGroups[0].contributionScore, 0);
   assert.equal(versionGroups[0].mixedQuestions, true);
   assert.equal(computed.finalScoreMap.get('target-template-version').missingComponentCount, 1);
+
+  // 仅补充题目说明，题号、题干和计分条件都保持不变。
+  const labelRecord = (recordId, scorerId, targetId, scoreLabel, requiredTargetIds) => record(recordId, snapshot({
+    recordId, scorerId, targetId, requiredTargetIds,
+    templates: [template('template-1', { questions: [{ ...question(1), scoreLabel }] })]
+  }));
+  records = [
+    labelRecord('label-old', 'scorer-old', 'target-a', '按实际情况填写'),
+    labelRecord('label-new', 'scorer-new', 'target-a', '请按实际情况填写')
+  ];
+  const labelAnswers = [
+    { record_id: 'label-old', question_index: 1, score: 10, is_unknown: 0 },
+    { record_id: 'label-new', question_index: 1, score: 8, is_unknown: 0 }
+  ];
+  answers = labelAnswers;
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.finalScoreMap.get('target-a').finalScore, 9,
+    '仅修改说明时，修改前后的 10 分和 8 分应平均为 9 分');
+  assert.equal(computed.finalScoreMap.get('target-a').missingComponentCount, 0);
+  assert.equal(computed.calculationGroups.length, 1);
+  assert.equal(computed.calculationGroups[0].mixedQuestions, false);
+  assert.equal(computed.submittedByTarget.get('target-a').size, 2);
+
+  // 同一人跨说明版本评完两个对象才计分。缺一份时仍按提交时的应评名单排除。
+  const requiredTargetIds = ['target-a', 'target-b'];
+  records = [labelRecord('label-old', 'scorer-old', 'target-a', '按实际情况填写', requiredTargetIds)];
+  answers = [labelAnswers[0]];
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.diagnostics.reasons.required_targets_incomplete, 1);
+  assert.equal(computed.acceptedTargetIds.size, 0);
+  records.push(labelRecord('label-new', 'scorer-old', 'target-b', '请按实际情况填写', requiredTargetIds));
+  answers = labelAnswers;
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.diagnostics.acceptedRecords, 2);
+  assert.equal(computed.finalScoreMap.get('target-a').finalScore, 10);
+  assert.equal(computed.finalScoreMap.get('target-b').finalScore, 8);
+  assert.equal(computed.scorerExpectedCount.get('scorer-old'), 2);
+  for (const id of requiredTargetIds) assert.equal(computed.expectedByCount.get(id), 1);
+
+  records[1] = labelRecord('label-new', 'scorer-old', 'target-b', '请按实际情况填写', [...requiredTargetIds, 'target-c']);
+  computed = await scoreCalc.computeValidScoreMap('activity-1', 'org-1', { includeCounts: true });
+  assert.equal(computed.diagnostics.reasons.required_targets_incomplete, 2,
+    '应评名单发生变化时，不得合并不同名单的回答来满足全部评完的条件');
+  assert.equal(computed.acceptedTargetIds.size, 0);
+
   // 同一模板出现在两条规则中时，必须按规则分别保存权重和分组，不能先混合平均再只乘一条规则的权重。
   participantRows = [
     { id: 'scorer-a', department_id: 'department-1', identity_id: 'identity-1', work_group_id: 'group-1', assignment_kind: 'staff', person_id: 'person-scorer-a' },

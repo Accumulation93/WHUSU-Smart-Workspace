@@ -30,7 +30,7 @@
         </div>
       </div>
 
-      <div v-if="!file.steps.length" class="crypto-note">{{ copy.noSteps }}</div>
+      <div v-if="file.platformVerified && !file.steps.length" class="crypto-note">{{ copy.noSteps }}</div>
 
       <div v-for="step in file.steps" :key="step.key" class="crypto-step">
         <div class="crypto-step-header">
@@ -109,7 +109,7 @@
         </div>
       </div>
 
-      <div v-if="report && file.platformVerified && expanded[file.key+'technical']" class="crypto-note">{{ copy.timeNotice }}</div>
+      <div v-if="report && file.platformVerified && !file.trustedTimestampVerified && expanded[file.key+'technical']" class="crypto-note">{{ copy.timeNotice }}</div>
     </div>
 
     <button v-if="!report" type="button" class="btn btn-secondary crypto-details-toggle" @click="openReport">
@@ -122,7 +122,7 @@
 import { outputFile } from '@/runtime/fileIO.js';
 import { computed, reactive } from 'vue';
 import { useRouter } from 'vue-router';
-import copy from '@/locales/zh-CN/signingEvidence.js';
+import copy from '@/locales/zh-CN/shared/signingEvidence.js';
 import signing from '@/locales/zh-CN/shared/auditSigning.js';
 const expanded=reactive({});
 import { formatDetailTime } from '@/runtime/dateTime.js';
@@ -195,10 +195,12 @@ function present(result) {
       && file.overallStatus === 'passed');
   const overall = !shapeValid || (requested === 'passed' && !complete) ? 'indeterminate' : requested;
 
+  const platformVerified = file => result.verificationVersion === 2 && Boolean(platformIdentityVerified(file));
   const files = (shapeValid ? sourceFiles : []).map((file, index) => ({
     key: String(index),
     name: file.fileName || copy.file,
-    platformVerified: result.verificationVersion === 2 && Boolean(platformIdentityVerified(file)),
+    platformVerified: platformVerified(file),
+    trustedTimestampVerified: file.trustedTimestamp && file.trustedTimestamp.status === 'passed',
     state: file.overallStatus === 'passed' && !platformIdentityVerified(file)
       ? 'indeterminate'
       : stateOf(file.overallStatus),
@@ -219,11 +221,13 @@ function present(result) {
     }),
     summary: Object.keys(copy.fileChecks).map((key) => {
       const value = (file.checks && file.checks[key]) || {};
+      const state = key === 'identityBinding' && value.status === 'passed' && !platformVerified(file)
+        ? 'indeterminate' : stateOf(value.status);
       return {
         key,
         label: copy.fileChecks[key],
-        state: stateOf(value.status),
-        text: copy.simpleResults[key][stateOf(value.status)]
+        state,
+        text: copy.simpleResults[key][state]
       };
     }),
     failures: ['platformCertificate','externalTrust'].filter(key=>file.checks?.[key]?.status==='failed')
@@ -365,6 +369,11 @@ async function copyCertificate(fileIndex, certificateIndex) {
   font-weight: 700;
 }
 
+.crypto-note,
+.crypto-check .crypto-check-label {
+  text-wrap: balance;
+}
+
 .crypto-note {
   font-size: var(--ui-type-caption);
   color: var(--ui-text-muted);
@@ -386,6 +395,10 @@ async function copyCertificate(fileIndex, certificateIndex) {
   border-radius: var(--ui-compact-radius);
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.82) 0%, rgba(246, 249, 255, 0.72) 100%);
   border: 1px solid rgba(219, 229, 241, 0.76);
+}
+
+.crypto-check > .crypto-check-label + div {
+  text-wrap: balance;
 }
 
 .crypto-check-label {

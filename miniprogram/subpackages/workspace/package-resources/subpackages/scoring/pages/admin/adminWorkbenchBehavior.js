@@ -1,11 +1,12 @@
+const{pageKeyboardBehavior}=require('../../../../../../../utils/pageKeyboard');
 const appToast=require('../../../../../../../utils/appToast');
 const generatedLocaleCopy=require('../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const personnelLocaleCopy=require('../../../../locales/zh-CN/adminPersonnel');
 const controlLayoutCopy=require('../../../../locales/zh-CN/controlLayout');
 const localeCopy=Object.freeze(Object.assign({},generatedLocaleCopy,personnelLocaleCopy));
 const{format:localeFormat}=require('../../../../locales/runtime');
-// 认证码有效期由管理员手动选择，最小 1 天（24 小时）、最大 7 天（168 小时），
-// 与服务端的取值范围一致；默认 2 天（48 小时）。
+
+
 const VERIFICATION_CODE_VALIDITY_DAYS=[1,2,3,4,5,6,7];
 const DEFAULT_VERIFICATION_CODE_VALIDITY_INDEX=1;
 const verificationCodeValidityOptions=Object.freeze(
@@ -17,6 +18,7 @@ const eventBus=require('../../../../../../../utils/eventBus');
 const orgSession=require('../../../../../../../utils/orgSession');
 const authContext=require('../../../../../../../utils/authContext');
 const adminPermissions=require('../../../../../../../utils/adminPermissions');
+const{readPersonalDirectory}=require('../../../../utils/objectiveDirectory');
 const authorizationCopy=require('../../../../../../../locales/zh-CN/authorization');
 const{readCurrentAuthorizationAccess}=require('../../../../../../../utils/authorizationAccess');
 const{navigateToTrustedRoute}=require('../../../../../../../utils/trustedNavigation');
@@ -46,6 +48,7 @@ const{dialogKeyboardBehavior}=require('../../../../../../../utils/dialogKeyboard
 
 module.exports=Behavior({
 behaviors:[
+pageKeyboardBehavior,
 sharedApi,
 dialogKeyboardBehavior,
 dictionaryFeedbackBehavior,
@@ -110,8 +113,10 @@ canManageAuthPolicy:false,
 canReadAdmins:false,
 canWriteAdmins:false,
 hrInfoMode:'profiles',
+hrInfoModes:[],
+canUseHrProfiles:false,
 activeTab:utils.TAB_LIST[0],
-visibleTabs:utils.TAB_LIST,
+visibleTabs:[],
 subAppLabel:'',
 subjectiveAvailable:false,
 objectiveEditing:false,
@@ -151,7 +156,7 @@ numberRuleOptions:utils.NUMBER_RULE_OPTIONS,
 adminLevelOptions:[localeCopy.copy_fd31650797],
 adminLevelValues:['admin'],
 activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm:emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,
-activityList:[],
+activityList:[],activityListNotice:'',
 currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId:'',
 currentActivityName:'',
 templateForm:emptyTemplateForm(),
@@ -160,14 +165,15 @@ ruleTemplateList:[],
 ruleForm:emptyRuleForm(true),rulePickingTarget:false,ruleWorkGroups:[],ruleTargetPeople:[],ruleScorerRows:[],ruleTargetRows:[],ruleTargetSummaries:[],ruleScorerPicker:false,ruleObjectPicker:false,ruleScorerValue:[],ruleObjectValue:[],ruleAssignments:[],ruleObjects:[],ruleScorerOptions:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectNames:[],ruleGroupSummary:'',
 draggingClauseTemplateIndex:-1,
 dragActive:false,
-// 弹窗标志位清单：键盘守卫在页面卸载时统一复位，避免 page-meta 的
-// overflow:hidden 被泄漏的标志位永久锁住（与 admin.wxml 的 page-style 保持一致）。
+
+
 dialogLockKeys:[
 'activityVisibilityPicker','activitySourcePicker','ruleScorerPicker','ruleObjectPicker',
 'adminCandidatePickerVisible',
 'directoryPickerVisible',
 'dragActive',
 'showTemplateCsvDialog',
+'showHrTemplateEditor',
 'hrProfileExportVisible',
 'hrTemplateSwitchVisible',
 'hrTemplateSwitchBlockVisible',
@@ -217,7 +223,7 @@ templateQuestionScrollInto:'',
 templateQuestionScrollTop:0,
 questionInputValues:{},
 questionValidationErrors:{},
-// Template CSV import
+
 showTemplateCsvDialog:false,
 templateCsvHeaders:[],
 templateCsvSamples:[],
@@ -240,7 +246,7 @@ resultFilters:emptyResultFilters(),
 resultFilterOptions:{
 departments:[localeCopy.copy_31d4595959],
 identities:[localeCopy.copy_31d4595959],
-workGroups:[localeCopy.copy_31d4595959]
+workGroups:[{label:localeCopy.copy_31d4595959,value:localeCopy.copy_31d4595959,departmentName:''}]
 },
 resultViewOptions:[
 {value:'overview',label:localeCopy.copy_a6f7e5f124},
@@ -261,7 +267,7 @@ detail:{page:0,pageSize:0,hasMore:true,total:0},
 completion:{page:0,pageSize:0,hasMore:true,total:0},
 records:{page:0,pageSize:0,hasMore:true,total:0}
 },
-// ── Overview result (loaded all at once, cached server‑side) ──
+
 
 scoreResultsRaw:{
 overviewRows:[],
@@ -365,6 +371,7 @@ detailIdentityValue:0,
 detailWorkGroupValue:0,
 detailFieldValues:{},
 detailFieldDates:{},
+detailFieldDateTexts:{},
 detailFieldDateTimes:{},
 detailHrPendingValues:{},
 detailHrAuditStatus:'',
@@ -483,7 +490,7 @@ workGroupOptions:[],
 timezoneOptions:utils.TIMEZONE_OPTIONS,
 timezoneIndex:20,
 systemConfig:{timezone:8},
-// ─── Publication management ───
+
 publicationsLoading:false,
 pubBatchRunning:false,
 publicationList:[],
@@ -495,7 +502,7 @@ publicationExportOnly:false,
 publicationCandidatesLoadFailed:false,
 expandedPublicationRuleId:'',
 
-// View rule category form (mirrors ruleForm pattern)
+
 pubViewRuleForm:{id:'',publicationId:'',granteeDepartmentId:'',granteeDepartment:'',granteeIdentityId:'',granteeIdentity:'',isClauseEditorVisible:false,clauseEditingIndex:-1,clauseScopeType:'own_results',clauseScopeLabel:localeCopy.copy_9a4a6e8793,clauseTargetIdentityId:'',clauseTargetIdentity:'',clauseDisplayMode:'score',clauseGradeBands:[],clauses:[]},
 pubViewRuleList:[],pubViewRuleListView:[],
 pubViewRuleFilters:{department:localeCopy.copy_31d4595959,identity:localeCopy.copy_31d4595959},
@@ -503,7 +510,7 @@ pubViewRuleFilterOptions:{departments:[localeCopy.copy_31d4595959],identities:[l
 pubViewRuleSelectedIds:{},
 pubViewRuleAllSelected:false,
 
-// Merit rule category form (mirrors ruleForm pattern + quota fields)
+
 pubMeritRuleForm:{id:'',publicationId:'',granteeDepartmentId:'',granteeDepartment:'',granteeIdentityId:'',granteeIdentity:'',isClauseEditorVisible:false,clauseEditingIndex:-1,clauseScopeType:'all_people',clauseScopeLabel:localeCopy.copy_9a2854d17d,clauseTargetIdentityId:'',clauseTargetIdentity:'',clauseQuotaLimit:0,clauseRequireExactQuota:false,clauses:[]},
 pubMeritRuleList:[],pubMeritRuleListView:[],
 pubMeritRuleFilters:{department:localeCopy.copy_31d4595959,identity:localeCopy.copy_31d4595959},
@@ -511,12 +518,13 @@ pubMeritRuleFilterOptions:{departments:[localeCopy.copy_31d4595959],identities:[
 pubMeritRuleSelectedIds:{},
 pubMeritRuleAllSelected:false,
 
-// Designation picker (now uses clauseId)
+
 designationList:[],
 publicationAssignmentCandidates:[],
 showDesignationPicker:false,
 designationPickerClauseId:'',
 designationPickerPubId:'',
+designationPickerQuota:'',
 designationPickerHrList:[],
 designationPickerFilteredList:[],
 designationPickerSelectedIds:[],
@@ -530,11 +538,11 @@ displayModeOptions:[
 {value:'score',label:localeCopy.copy_9f601dac32},
 {value:'grade',label:localeCopy.copy_24fb296f09}
 ],
-// Grade band expand/collapse (Feature 4)
+
 expandedGradeBandIndex:-1,
 gradeBandColorMap:{[localeCopy.copy_56cbab8f45]:'#f59e0b',[localeCopy.copy_4f5ffea945]:'#10b981',[localeCopy.copy_6de197a041]:'#3b82f6',[localeCopy.copy_c5b6490a3f]:'#ef4444'},
 
-// Merit list summary (Feature 5)
+
 meritSummaryGroups:[],
 meritSummaryFilteredGroups:[],
 meritSummaryFilterDept:localeCopy.copy_31d4595959,
@@ -542,7 +550,8 @@ meritSummaryFilterIdent:localeCopy.copy_31d4595959,
 meritSummaryFilterWg:localeCopy.copy_31d4595959,
 meritSummaryDeptOptions:[localeCopy.copy_31d4595959],
 meritSummaryIdentOptions:[localeCopy.copy_31d4595959],
-meritSummaryWgOptions:[localeCopy.copy_31d4595959],
+meritSummaryWgOptions:[{label:localeCopy.copy_31d4595959,departmentName:''}],
+meritSummaryWgIndex:0,
 meritSummaryLoading:false,
 meritSummaryLoaded:false,
 meritSummaryLoadFailed:false,
@@ -573,9 +582,12 @@ this.setData({permissionNotice:'',permissionChecked:this.data.hasPermission});
 this.bindDialogKeyboard();
 const consumed=orgSession.consume(this);
 const organizationChanged=consumed.changed;
-const preservedTab=this.data.activeTab;
 if(organizationChanged){
 orgSession.invalidateRequests(this);
+this._stampFileOwner=null;
+this._verifyFileOwner=null;
+this._stampImageData='';
+this._verificationFileBase64='';
 this._bootstrapKey='';
 this._bootstrapComplete=false;
 this._bootstrapPromise=null;
@@ -584,8 +596,8 @@ this._hrProfileFilteredRows=[];
 this._hrList=[];
 this.setData({
 authBatchOutcome:null,authActionLoadingKey:'',
-activeTab:preservedTab,
-activityList:[],
+hasPermission:false,objectivePending:false,
+activityList:[],activityListNotice:'',
 currentActivityTargetKind:'person',currentActivityObjects:[],currentActivityId:'',
 currentActivityName:'',
 activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm:emptyActivityForm(),activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activitySourcePicker:false,activitySourceObjects:[],activitySourceTypes:[],activitySourceValue:[],activitySourceLoading:false,
@@ -708,6 +720,9 @@ stampGrantValue:[],
 stampGrantSaving:false,
 stampGrantError:'',
 stampLoadError:'',
+stampForm:{id:'',name:'',imageData:''},stampFormError:'',stampImagePreview:'',stampImageReading:false,
+verificationFilePath:'',verificationFileName:'',verificationFileReading:false,verificationFileSize:0,
+verificationInputNumber:'',verificationResult:null,
 auditFlowTemplates:[],auditTemplateLoadError:'',
 auditTemplateDirectoryReady:false,auditTemplateDirectoryError:'',
 stamps:[],
@@ -717,7 +732,7 @@ loadingMap:{},deletingAuditSubmission:''
 });
 this.clearScoreResultsState();
 }
-// 组织名称必须与本轮统一会话一致，兼容 storage 可能仍在异步落盘。
+
 const activeOrgId=consumed.snapshot.orgId||'';
 const activeOrgName=consumed.snapshot.orgName||'';
 if(activeOrgId!==this.data.currentOrganizationId
@@ -727,15 +742,15 @@ currentOrganizationId:activeOrgId,
 currentOrganizationName:activeOrgName
 });
 }
-// 监听组织切换事件（匹配 portal 页模式）
+
 if(!this._boundOnOrgChanged){
 this._boundOnOrgChanged=this._onOrgChanged.bind(this);
 eventBus.on('org:changed',this._boundOnOrgChanged);
 }
 this.startPermissionCheckGuard();
 this.bootstrapPage().then(()=>{
-if(!orgSession.isCurrent(consumed.snapshot))return null;
-const activeTab=organizationChanged?preservedTab:this.data.activeTab;
+if(!this._pageVisible|| !this.data.hasPermission|| !orgSession.isCurrent(consumed.snapshot))return null;
+const activeTab=this.data.activeTab;
 if(this._subApp==='scoring'&&['results','publications'].indexOf(activeTab)>=0){
 return this._refreshActiveOrganizationTab(activeTab);
 }
@@ -743,7 +758,7 @@ return null;
 });
 },
 
-// 人事成员目录随页面自然铺开，页面滚到底时继续渲染下一批成员。
+
 workbenchReachBottom(){
 if(this.data.activeTab==='rules'){
 const panel=this.selectComponent('#objective-panel');
@@ -756,6 +771,7 @@ this.loadMoreHrProfileRows();
 },
 
 workbenchHide(){
+this._correctionTarget=null;
 this._tabRun=(this._tabRun||0)+1;
 this._identityPendingPayload=null;
 this._pageVisible=false;
@@ -766,7 +782,7 @@ this._bootstrapComplete=false;
 orgSession.invalidateRequests(this);
 this._auditPersonnelSource=[];
 this._hrList=[];
-// 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
+
 this.setData({user:null,hasPermission:false,actionCapabilities:{},isSuperAdmin:false,
 objectivePending:this.data.activeTab==='rules'&&this.data.hasPermission,
 ...(this.data.scoringWorkspace?{
@@ -776,18 +792,20 @@ activitySourceLoading:false,'loadingMap.activities':false,'loadingMap.rules':fal
 }:{}),
 identityPreview:null,identityVisibleList:[],identityNatureOptions:[],identityActionNotice:'',
 authBatchOutcome:null,authActionLoadingKey:'',
+savingDetailHr:false,personCorrectionVisible:false,personCorrectionPreview:null,
+personCorrectionConfirmed:false,personCorrectionProfileValues:{},
 auditTemplateDirectoryReady:false,auditTemplateDirectoryError:'','loadingMap.auditTemplateDirectory':false,
 auditPersonnelPickerVisible:false,auditPersonnelPickerOptions:[],auditPersonnelPickerValue:[],
 auditMultiPickerVisible:false,auditMultiPickerItems:[],auditMultiPickerValue:[],auditMultiPickerFilters:[],auditMultiPickerDeptTabs:[],
 auditAssignmentPickerVisible:false,auditAssignmentPickerOptions:[],auditAssignmentPickerValue:[],auditAssignmentPickerHint:'',
 verificationPermissions:[],verificationGrantHrId:'',verificationGrantHrName:'',verificationResult:null,
-verificationFilePath:'',verificationFileName:'',verificationFileBase64:'',verificationFileSize:0,
+'loadingMap.verifyChain':false,
 managedDepartmentList:[],managedIdentityList:[],managedWorkGroupList:[]});
 this.unbindDialogKeyboard();
 this.clearPermissionCheckGuard();
 if(this.cancelHrTemplateSaveContinuation)this.cancelHrTemplateSaveContinuation();
 if(this.clearHrInfoKeywordTimer)this.clearHrInfoKeywordTimer();
-// 页面隐藏时移除监听，避免重复注册
+
 if(this._boundOnOrgChanged){
 eventBus.off('org:changed',this._boundOnOrgChanged);
 this._boundOnOrgChanged=null;
@@ -796,6 +814,10 @@ this._boundOnOrgChanged=null;
 
 workbenchUnload(){
 this._pageVisible=false;
+this._stampFileOwner=null;
+this._verifyFileOwner=null;
+this._stampImageData='';
+this._verificationFileBase64='';
 this.unbindDialogKeyboard();
 this.releaseDialogScrollLock();
 this.clearPermissionCheckGuard();
@@ -881,6 +903,9 @@ confirmText:localeCopy.copy_b722908172
 onObjectiveCategories(event){
 const{activityId,groups,ready,assignments}=event.detail;
 if(activityId!==this.data.currentActivityId||this.data.activeTab!=='rules')return;
+
+if(!ready&& !this.data.objectiveReady&& !groups.length&& !(this.data.objectiveCategories||[]).length&&
+!Object.keys(assignments||{}).length&& !Object.keys(this.data.objectiveByRule||{}).length)return;
 this.setData({objectiveCategories:groups,objectiveByRule:assignments||{},objectiveReady:Boolean(ready)});
 },
 
@@ -899,8 +924,20 @@ if(action==='scores')return panel.openScores(event);
 if(action==='remove')return panel.remove(event);
 },
 
+onObjectiveEntryError(event){
+const{index,session}=event.detail;
+const panel=this.selectComponent('#objective-panel');
+if(!panel)return;
+const{revealScoringEditor}=require('./modules/editorNavigation');
+revealScoringEditor(this,'#objective-answer-'+index,'#objective-panel',()=>
+this.selectComponent('#objective-panel')===panel&&panel.data.manual&&
+panel.data.manual.entrySession===session&&panel.data.manual.invalidIndex===index);
+},
+
 onObjectiveStateChange(event){
 const{busy,visible,editing}=event.detail;
+if(this.data.objectiveBusy===Boolean(busy)&&this.data.objectivePickerVisible===Boolean(visible)&&
+this.data.objectiveEditing===Boolean(editing))return;
 this.setData({objectiveBusy:Boolean(busy),objectivePickerVisible:Boolean(visible),objectiveEditing:Boolean(editing)});
 if(this.data.embeddedWorkbench)this.triggerEvent('objectivechange',{busy,visible});
 },
@@ -908,9 +945,21 @@ if(this.data.embeddedWorkbench)this.triggerEvent('objectivechange',{busy,visible
 onObjectiveScoresChanged(){
 this._scoreResultsLoadedKey='';
 this._scoreResultsLoadedAt=0;
+if(this.data.embeddedWorkbench)this.triggerEvent('ruleschanged');
 },
 
-applySubAppFilter(profileOverride){
+onPersonalDirectoryChange(event){
+if(event.detail.available|| !this._pageVisible|| !this.data.hasPermission||
+this.data.activeTab!=='rules'||this.data.subjectiveAvailable)return;
+const tabs=this._visibleTabs.filter(tab=>tab!=='rules');
+this._visibleTabs=tabs;
+const activeTab=tabs[0]||'';
+this.setData({visibleTabs:tabs,activeTab,hasPermission:tabs.length>0,
+objectiveBusy:false,objectiveEditing:false,objectivePickerVisible:false});
+if(activeTab==='results'||activeTab==='publications')this._refreshActiveOrganizationTab(activeTab);
+},
+
+applySubAppFilter(profileOverride,personalAvailable=false){
 const subApp=this._subApp||'scoring';
 const SUB_APP_ADMIN_TABS={
 scoring:['activities','templates','rules','results','publications'],
@@ -921,8 +970,8 @@ audit:['auditTemplates','auditStamps','auditSubmissions','auditVerification']
 const profile=profileOverride||adminPermissions.getAdminProfile();
 this._visibleTabs=adminPermissions.filterTabs(SUB_APP_ADMIN_TABS[subApp]||SUB_APP_ADMIN_TABS.scoring,profile);
 const subjectiveAvailable=this._visibleTabs.includes('rules');
-if(subApp==='scoring'&& !subjectiveAvailable&&(this._visibleTabs.length||orgSession.getSnapshot().role==='admin')){
-// 导入资格由项目分派单独决定。仅有导入任务不开放其他管理页面。
+if(subApp==='scoring'&& !this.data.embeddedWorkbench&& !subjectiveAvailable&&personalAvailable){
+
 const trailing=this._visibleTabs.findIndex(tab=>tab==='results'||tab==='publications');
 this._visibleTabs.splice(trailing<0?this._visibleTabs.length:trailing,0,'rules');
 }
@@ -943,8 +992,8 @@ activeTab:requestedVisible
 if(requestedVisible)this._requestedTab='';
 },
 
-// 判定只关心“还是不是同一个工作角色和组织”。存储落盘先后会让版本号变化，
-// 但身份没变时不能因此中止加载，否则真机会卡在判定之前。
+
+
 sessionIdentityChanged(snapshot){
 const current=orgSession.getSnapshot();
 return!snapshot|| !current
@@ -954,8 +1003,8 @@ return!snapshot|| !current
 ||snapshot.token!==current.token;
 },
 
-// 真机上请求偶发一直 pending（服务端已返回 200，客户端仍未回调）。判定不能
-// 无限停在加载中：超时后按当前结果收尾，用户再次进入会重新判定并自愈。
+
+
 startPermissionCheckGuard(){
 this.clearPermissionCheckGuard();
 this._permissionCheckGuard=setTimeout(()=>{
@@ -972,8 +1021,8 @@ this._permissionCheckGuard=null;
 }
 },
 
-// 鸿蒙等真机上，工作角色目录与权限目录可能因为存储桥或网络时序晚一步落地。
-// 页面在判定“无权限”之前补取一次，并且只补取一次，避免异常状态下反复请求。
+
+
 async retryAdminProfile(fallbackProfile){
 if(this._adminProfileRetryUsed){
 return authContext.getRuntimeProfile('admin')||fallbackProfile||null;
@@ -985,7 +1034,7 @@ await authContext.refreshCatalog();
 }
 const restored=authContext.getRuntimeProfile('admin');
 if(restored&&(restored.adminLevel||(restored.permissionKeys||[]).length))return restored;
-// 当前会话不是管理员时不必再取权限目录，直接按补取结果返回。
+
 if(orgSession.getSnapshot().role!=='admin')return restored||fallbackProfile||null;
 try{
 return await adminPermissions.refreshMyPermissions()||restored||fallbackProfile||null;
@@ -1006,7 +1055,9 @@ access=await readCurrentAuthorizationAccess();
 }catch(error){
 if(!this._pageVisible||authorizationGeneration!==this._authorizationReadGeneration||this.sessionIdentityChanged(activeSession))return;
 this.clearPermissionCheckGuard();
-this.setData({user:null,hasPermission:false,permissionChecked:true,isSuperAdmin:false,
+this._bootstrapKey='';
+this._visibleTabs=[];
+this.setData({user:null,hasPermission:false,visibleTabs:[],permissionChecked:true,isSuperAdmin:false,
 canReadOrganizations:false,canRenameOwnOrganization:false,organizationList:[],orgFormVisible:false,
 canManageAdmins:false,canReadAdmins:false,canWriteAdmins:false,permissionNotice:authorizationCopy.operationFailed});
 return;
@@ -1019,14 +1070,14 @@ permissions:{},permissionKeys:[],adminLevel:activeRole==='admin'&&currentProfile
 }else{
 if(activeRole==='admin'){
 try{
-// 管理子应用每次新建页面都按服务端当前会话重建角色资料。不能相信
-// 其他分包留下的 profile，即使它非空，也可能仍属于切换前的组织。
+
+
 await authContext.refreshCatalog();
 }catch(error){
 }
 if(this.sessionIdentityChanged(activeSession)){
-// 刷新期间工作角色或组织确实被切换：用最新会话重跑一次；仍不稳定时按
-// 最新会话继续判定，不能把页面停在加载中。
+
+
 if(!this._bootstrapContextRetried){
 this._bootstrapContextRetried=true;
 return this.bootstrapPage();
@@ -1040,17 +1091,19 @@ adminProfile=authContext.getRuntimeProfile('admin');
 }
 
 if(!adminProfile||activeRole!=='admin'){
-// 真机上存储桥与网络时序可能让目录资料晚一步落地；先补取一次，再判定
-// 是否真的没有管理权限，避免把管理员误判成“无权限”。
+
+
 adminProfile=await this.retryAdminProfile(adminProfile);
 activeSession=orgSession.getSnapshot();
 activeRole=activeSession.role||'';
 if(!adminProfile||activeRole!=='admin'){
+this._bootstrapKey='';
 this._visibleTabs=[];
 this.clearPermissionCheckGuard();
 this.setData({
 user:null,
 hasPermission:false,
+visibleTabs:[],
 permissionChecked:true,
 isSuperAdmin:false,
 canManageAdmins:false,
@@ -1076,8 +1129,8 @@ this._bootstrapContextRetried=false;
 }
 activeSession=orgSession.getSnapshot();
 adminProfile=authContext.getRuntimeProfile('admin')||adminProfile;
-// 权限目录没有落地时资料里既没有管理级别也没有权限键，此时再补取一次，
-// 仍拿不到才按无权限处理。
+
+
 if(!adminProfile.adminLevel&& !(adminProfile.permissionKeys||[]).length){
 adminProfile=await this.retryAdminProfile(adminProfile)||adminProfile;
 }
@@ -1086,7 +1139,21 @@ if(!this._pageVisible||authorizationGeneration!==this._authorizationReadGenerati
 const isSuperAdmin= !!adminProfile&&activeRole==='admin'&&adminProfile.adminLevel==='super_admin';
 const actionCapabilities={};
 (access.grantedCapabilities||[]).forEach(capability=>{actionCapabilities[capability]=true;});
-this.applySubAppFilter(adminProfile);
+let personalAvailable=false;
+let permissionNotice='';
+if(this._subApp==='scoring'&& !this.data.embeddedWorkbench&&
+!adminPermissions.filterTabs(['rules'],adminProfile).length){
+try{
+const response=await callFunction({name:'listObjectiveScoreItems',data:{}});
+personalAvailable=readPersonalDirectory(response).items.length>0;
+}catch(error){
+if(!(error&&(error.statusCode===403||(error.data&&error.data.status==='forbidden')))){
+permissionNotice=this.data.objectiveCopy.loadFailed;
+}
+}
+if(!this._pageVisible||authorizationGeneration!==this._authorizationReadGeneration||this.sessionIdentityChanged(activeSession))return;
+}
+this.applySubAppFilter(adminProfile,personalAvailable);
 
 const allowed=(legacy,actions)=>access.mode==='enforced'
 ?actions.some(action=>actionCapabilities[action]===true):adminPermissions.hasAny(adminProfile,legacy);
@@ -1100,8 +1167,14 @@ const canReadAuthGovernance=allowed(['auth.identity.verify','auth.accounts.recov
 'auth.accounts.resetPassphrase','auth.accounts.revokePassphrase','auth.accounts.revokeSession',
 'auth.accounts.manageRecoveryCode','auth.accounts.approveRecovery'
 ]);
-const canUseHrProfiles=canReadAuthGovernance||allowed(['hr.people','hr.people.delete','hr.import','hr.profile_review','auth.policy.manage'],
-['hr.people.read','hr.people.create','hr.people.update','hr.people.delete','hr.import.read','hr.profileReview.read','auth.policy.read']);
+const canUseHrProfiles=canReadAuthGovernance||allowed(['hr.people','hr.people.delete','hr.import','hr.profile_review'],
+['hr.people.read','hr.people.create','hr.people.update','hr.people.delete','hr.import.read','hr.import.create','hr.profileReview.read',
+'hr.profileMigration.read','hr.profileMigration.request','hr.profileMigration.approve','hr.profileMigration.execute']);
+const canManageAuthPolicy=allowed(['auth.policy.manage'],['auth.policy.read','auth.policy.update']);
+const hrInfoModes=[];
+if(canUseHrProfiles)hrInfoModes.push('profiles');
+if(canManageDirectory)hrInfoModes.push('directory');
+if(canManageAuthPolicy)hrInfoModes.push('policy');
 const activeOrgId=activeSession.orgId||'';
 const bootstrapKey=[
 this._subApp||'scoring',
@@ -1112,16 +1185,21 @@ adminProfile.id||'',
 adminProfile.adminLevel||'',
 access.mode,
 access.revision,
+this._visibleTabs.join(','),
+hrInfoModes.join(','),
+personalAvailable,
 (adminProfile.permissionKeys||[]).slice().sort().join(',')
 ].join('::');
 
 if(this._bootstrapKey===bootstrapKey&&(this._bootstrapComplete||this._bootstrapPromise)){
+this.clearPermissionCheckGuard();
+this.setData({permissionChecked:true,permissionNotice});
 return this._bootstrapPromise;
 }
 this._bootstrapKey=bootstrapKey;
 this._bootstrapComplete=false;
 
-// 读取当前活跃组织名称
+
 const activeOrgName=activeSession.orgName||'';
 const canRenameOwnOrganization=access.mode==='enforced'&&actionCapabilities['system.organizations.update']===true;
 const orgFormData=this.data.orgFormData;
@@ -1135,6 +1213,7 @@ heroTone:activeRole==='admin'?'admin':'blue',
 authorizationEnforced:access.mode==='enforced',
 actionCapabilities,
 hasPermission:this._visibleTabs.length>0,
+permissionNotice,
 objectivePending:false,
 permissionChecked:true,
 isSuperAdmin,
@@ -1161,7 +1240,9 @@ canImportHr:allowed(['hr.import'],['hr.import.create']),
 canReviewHrProfile:allowed(['hr.profile_review'],['hr.profileReview.approve']),
 canBrowseHrInfo,
 canManageDirectory,
-hrInfoMode:!canUseHrProfiles&&canManageDirectory?'directory':this.data.hrInfoMode,
+canUseHrProfiles,
+hrInfoModes,
+hrInfoMode:hrInfoModes.includes(this.data.hrInfoMode)?this.data.hrInfoMode:(hrInfoModes[0]||''),
 canManageHrProfileTemplates:allowed(['hr.profile_templates.manage'],['hr.profileTemplates.create','hr.profileTemplates.update']),
 canReadHrProfileTemplates:allowed(['hr.profile_templates.manage','hr.profile_templates.select','hr.profile_templates.manage.delete'],['hr.profileTemplates.read','hr.profileSelection.read']),
 canCreateHrProfileTemplates:allowed(['hr.profile_templates.manage'],['hr.profileTemplates.create']),
@@ -1178,7 +1259,7 @@ canReadAuthGovernance,
 canEditAuthPolicy:allowed(['auth.policy.manage'],['auth.policy.update']),
 canRecoverAccounts:allowed(['auth.accounts.recover'],['auth.recovery.update']),
 canGlobalAccountManage:allowed(['auth.accounts.global_manage'],['auth.accounts.update']),
-canManageAuthPolicy:allowed(['auth.policy.manage'],['auth.policy.read','auth.policy.update']),
+canManageAuthPolicy,
 currentOrganizationId:activeOrgId,
 currentOrganizationName:activeOrgName||this.data.currentOrganizationName,
 resultViewOptions:[
@@ -1197,7 +1278,7 @@ resultSortLabel:localeCopy.copy_60c630a885,
 adminLevelOptions:isSuperAdmin?[localeCopy.copy_fd31650797,localeCopy.copy_ccd219e5f1]:[localeCopy.copy_fd31650797],
 adminLevelValues:isSuperAdmin?['admin','super_admin']:['admin']
 });
-// 本次判定已经拿到完整角色资料，补取额度重置，供后续进入或切换角色时再用。
+
 this._adminProfileRetryUsed=false;
 
 const loadSubApp=async()=>{
@@ -1333,7 +1414,8 @@ onDirectoryPickerChange(e){this.setData({directoryPickerVisible:Boolean(e.detail
 switchHrInfoMode(e){
 if(this.data.directoryBusy)return;
 const mode=String(e.currentTarget.dataset.mode||'profiles');
-if(mode===this.data.hrInfoMode)return;
+if(!this.data.hasPermission||this.data.activeTab!=='hrInfo'||mode===this.data.hrInfoMode||
+!this.data.hrInfoModes.includes(mode))return;
 this.setData({hrInfoMode:mode});
 if(mode==='directory')return;
 if(mode==='policy'){
@@ -1353,7 +1435,7 @@ if(!this._pageVisible|| !this.data.authorizationEnforced|| !this.data.actionCapa
 navigateToTrustedRoute('/subpackages/org/pages/assignmentNatures/assignmentNatures');
 },
 
-// 目录、规则及结果读取不持有导航锁。其余操作默认保护，避免切走时中断保存。
+
 scoringOperationPending(){
 const reads=['activities','templates','departments','identities','workGroups','rules','results','publications'];
 const flags=this.data.loadingMap||{};
@@ -1373,7 +1455,7 @@ return;
 if(this.data.scoringWorkspace&&this.data.activeTab===tab)return;
 const run=this._tabRun=(this._tabRun||0)+1;
 this.setData(tab==='rules'&&this.data.activeTab!==tab
-?{activeTab:tab,objectiveEditing:false,objectiveReady:false,objectiveCategories:[]}
+?{activeTab:tab,objectiveEditing:false,objectiveReady:false,objectiveCategories:[],objectiveByRule:{}}
 :{activeTab:tab});
 if(tab==='activities'||tab==='templates')this.loadActivityList();
 if(tab==='results'){
@@ -1426,7 +1508,7 @@ this.loadSystemConfig();
 if(tab==='publications'){
 this.loadPublicationActivityOptions();
 }
-// ── Audit tabs ──
+
 if(tab==='auditTemplates'){
 this.loadAuditFlowTemplates();
 if(!this.data.auditTemplateDirectoryReady)this.loadAuditEditorData();
@@ -1457,7 +1539,7 @@ setTimeout(resolve,ms);
 
 noop(){},
 
-// 管理员手动设置认证码有效期：界面按天选择，提交给服务端时换算成小时。
+
 onVerificationCodeValidityChange(e){
 const index=Math.min(
 Math.max(Number(e.detail&&e.detail.value)||0,0),

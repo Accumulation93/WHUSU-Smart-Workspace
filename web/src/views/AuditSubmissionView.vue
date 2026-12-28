@@ -1,5 +1,5 @@
 <template>
-  <div class="page stack">
+  <div ref="detailPage" class="page stack">
     <section v-if="loading" class="card">
       <div class="empty-state"><AppLoading :text="copy.common.loading" /></div>
     </section>
@@ -16,7 +16,7 @@
       <section class="hero stack-tight">
         <div class="row row-wrap">
           <span class="chip chip-sky">{{ statusLabel(submission.status) }}</span>
-          <span class="soft">{{ submission.submissionNumber }}</span>
+          <span class="hero-subtitle audit-number">{{ submission.submissionNumber }}</span>
         </div>
         <h1 class="hero-title break-all">{{ submission.title }}</h1>
         <p class="hero-subtitle break-all">
@@ -30,7 +30,11 @@
               <span v-else>{{ nativeCopy.submitterNameMissing }}</span>
             </span>
           </div>
-          <p v-if="submittedAssignmentText" class="hero-subtitle audit-submitted-at">{{ submittedAssignmentText }}</p>
+          <div v-if="submittedTags" class="row row-wrap" :aria-label="submittedAssignmentText">
+            <span class="chip chip-sky break-all">{{ nativeCopy.submittedWithAssignment(submittedTags.identityCategory) }}</span>
+            <AssignmentTags :assignment="submittedTags.scope" />
+          </div>
+          <p v-else-if="submittedAssignmentText" class="hero-subtitle audit-submitted-at">{{ submittedAssignmentText }}</p>
         </div>
         <div class="row row-wrap">
           <span v-if="submission.templateName" class="chip chip-sky">{{ submission.templateName }}</span>
@@ -38,7 +42,7 @@
         </div>
       </section>
 
-      <p v-if="loadNotice" class="notice-line">{{ loadNotice }} <button class="btn-quiet" :disabled="loading || submitting" @click="load">{{ signing.retry }}</button></p>
+      <p v-if="loadNotice" role="alert" class="notice-line audit-alert">{{ loadNotice }} <button class="btn-quiet" :disabled="loading || submitting" @click="load">{{ signing.retry }}</button></p>
 
       <section v-if="directSteps.length" class="card stack">
         <div v-if="directMaterialSteps.length" class="stack-tight">
@@ -49,6 +53,7 @@
               :disabled="submitting || readFailed" @click="selectDirectStep(step.id)">{{ stepTitle(step) }}</button>
           </div>
         </div>
+        <p v-if="actionNotice?.target === 'direct'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
         <button type="button" class="btn btn-secondary" :disabled="submitting || readFailed" @click="onDirectApprove">{{ directCopy.directApproveAction }}</button>
       </section>
 
@@ -74,30 +79,41 @@
           </div>
           <div v-if="!selectedDirectStep && nextStep?.allowApproverDesignation === true" class="stack-tight">
             <span class="field-label">{{ nativeCopy.copy_3fc6899daa }}</span>
-            <button class="btn-quiet" :disabled="submitting || readFailed || !!draft?.locked" @click="openNextPicker">{{ nativeCopy.copy_759682a69b }}</button>
-            <span v-for="item in selectedNext" :key="item.assignmentId" class="chip chip-blue">{{ item.name }} · {{ item.assignmentLabel }}</span>
+            <button class="btn-quiet next-approver-choice" :disabled="pickerLoading || submitting || readFailed || !!draft?.locked" @click="openNextPicker">{{ nativeCopy.copy_759682a69b }}</button>
+            <AppLoading v-if="pickerLoading" :text="copy.common.loading" />
+            <span v-for="item in selectedNext" :key="item.assignmentId" class="chosen-approver">
+              <strong>{{ item.name }}</strong>
+              <AssignmentTags v-if="item.department || item.departmentName || item.workGroup || item.workGroupName" :assignment="item" />
+              <span v-else>{{ item.assignmentLabel }}</span>
+            </span>
             <p v-if="pickerNotice" class="notice-line">{{ pickerNotice }}</p>
           </div>
           <label class="field">
             <span class="field-label">{{ copy.audit.approveCommentLabel }}</span>
             <textarea
               v-model="approveComment"
+              :disabled="submitting || readFailed || !!draft?.locked"
               class="field-input field-textarea"
               :placeholder="copy.audit.approveCommentPlaceholder"
             ></textarea>
           </label>
-          <p v-if="draft && draft.pendingRead" class="notice-line">{{ signing.pendingRead }} <button class="btn-quiet" @click="load">{{ signing.retry }}</button></p>
+          <p v-if="actionNotice?.target === 'approve'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
           <button v-if="!selectedDirectStep" type="button" class="btn btn-primary" :disabled="submitting || readFailed || !!(draft && draft.locked)" @click="onApprove">
             {{ copy.audit.actionApprove }}
           </button>
           <label v-if="!selectedDirectStep" class="field">
             <span class="field-label">{{ copy.audit.rejectReasonLabel }}</span>
             <textarea
+              ref="reasonField"
               v-model="rejectReason"
+              :disabled="submitting || readFailed || !!draft?.locked"
               class="field-input field-textarea"
+              :aria-invalid="actionNotice?.target === 'reason' || undefined"
+              :aria-describedby="actionNotice?.target === 'reason' ? 'audit-rejection-error' : undefined"
               :placeholder="copy.audit.rejectReasonPlaceholder"
             ></textarea>
           </label>
+          <p v-if="actionNotice?.target === 'reason' || actionNotice?.target === 'reject'" id="audit-rejection-error" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
           <button v-if="!selectedDirectStep" type="button" class="btn btn-danger" :disabled="submitting || readFailed || !!draft?.locked" @click="onReject">
             {{ copy.audit.actionReject }}
           </button>
@@ -111,26 +127,30 @@
           <button class="audit-round-heading" :aria-expanded="roundExpanded[roundGroup.round] ?? roundGroup.expanded" @click="roundExpanded[roundGroup.round] = !(roundExpanded[roundGroup.round] ?? roundGroup.expanded)">
             <span class="audit-round-title">{{ signing.roundTitle.replace('{0}', roundGroup.round) }}</span>
             <span class="chip chip-sky">{{ signing.roundStates[roundGroup.status] || signing.stopped }}</span>
-            <span aria-hidden="true">{{ (roundExpanded[roundGroup.round] ?? roundGroup.expanded) ? '⌄' : '›' }}</span>
+            <UiIcon name="chevron-right" class="audit-round-chevron" size-role="context-trailing" />
           </button>
         <div v-if="roundExpanded[roundGroup.round] ?? roundGroup.expanded" class="list">
           <div v-for="step in roundGroup.steps" :key="step.id" class="list-row">
             <div class="list-row-main stack-tight">
               <span class="list-row-title">{{ stepTitle(step) }}</span>
               <span class="row row-wrap">
-                <span class="chip" :class="stepTone(step)"><span v-if="stepPresentation(step).state === 'active'" aria-hidden="true">◷ </span>{{ stepLabel(step) }}</span>
+                <span class="chip audit-step-state" :class="stepTone(step)"><UiIcon v-if="stepPresentation(step).state === 'active'" name="clock" size-role="message-meta" />{{ stepLabel(step) }}</span>
                 <span v-if="step.comment" class="soft break-all">{{ step.comment }}</span>
                 <span v-if="step.rejectionReason" class="soft break-all">{{ step.rejectionReason }}</span>
               </span>
-              <span v-if="stepPresentation(step).hasActor" class="soft"><template v-if="stepPresentation(step).directApproval">{{ directCopy.directApprovalActor }} · </template>{{ stepPresentation(step).actorName }}</span>
-              <span v-if="stepPresentation(step).directApproval && step.originalApproverNames?.length" class="soft">{{ directCopy.audit.originalApprover }} · {{ step.originalApproverNames.join(' · ') }}</span>
-              <span v-if="stepAssignmentText(step)" class="soft break-all">{{ stepAssignmentText(step) }}</span>
+              <span v-if="stepPresentation(step).hasActor" class="soft"><template v-if="stepPresentation(step).directApproval">{{ directCopy.directApprovalActor }} · </template><strong class="audit-approver break-all">{{ stepPresentation(step).actorName }}</strong></span>
+              <span v-if="stepPresentation(step).directApproval && step.originalApproverNames?.length" class="soft">{{ directCopy.audit.originalApprover }} · <strong class="audit-approver break-all">{{ step.originalApproverNames.join(' · ') }}</strong></span>
+              <span v-if="stepTags.get(step.id)" class="row row-wrap" :aria-label="stepAssignmentText(step)">
+                <span class="chip chip-sky break-all">{{ nativeCopy.processedWithAssignment(stepTags.get(step.id).identityCategory) }}</span>
+                <AssignmentTags :assignment="stepTags.get(step.id).scope" />
+              </span>
+              <span v-else-if="stepAssignmentText(step)" class="soft break-all">{{ stepAssignmentText(step) }}</span>
             </div>
           </div>
           <div v-for="event in roundGroup.events" :key="event.id" class="list-row">
             <div class="list-row-main stack-tight">
               <span class="list-row-title">{{ eventTitle(event) }}</span>
-              <span class="soft break-all"><PersonLink v-if="event.operatorName" :name="event.operatorName" :person-id="event.operatorPersonId" /><span v-else>{{ signing.actorUnknown }}</span> · {{ detailTimeText(event.createdAt, event.createdAtReviewStatus) }}</span>
+              <span class="soft break-all"><strong v-if="event.operatorName" class="audit-approver"><PersonLink :name="event.operatorName" :person-id="event.operatorPersonId" /></strong><span v-else>{{ signing.actorUnknown }}</span> · {{ detailTimeText(event.createdAt, event.createdAtReviewStatus) }}</span>
               <span v-if="event.comment" class="muted break-all">{{ event.comment }}</span>
             </div>
           </div>
@@ -146,6 +166,7 @@
             <div class="list-row-main stack-tight">
               <span class="list-row-title break-all">{{ file.fileName }}</span>
               <span class="soft">{{ fileMeta(file) }}</span>
+              <p v-if="actionNotice?.target === 'download' && actionNotice.fileId === file.id" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
               <template v-if="submission.status !== 'withdrawn'">
                 <span v-for="label in fileSignatureLabels(file)" :key="label" class="soft break-all">{{ label }}</span>
               </template>
@@ -165,7 +186,8 @@
       <PersonnelPicker v-if="pickerVisible" :title="nativeCopy.copy_759682a69b" :options="pickerOptions" :value="selectedNext" :busy="pickerLoading" @cancel="pickerVisible=false" @confirm="confirmNextPicker"><p v-if="pickerLoading"><AppLoading :text="copy.common.loading" /></p></PersonnelPicker>
 
       <section v-if="canWithdraw" class="card stack">
-        <button type="button" class="btn btn-secondary" :disabled="submitting" @click="onWithdraw">
+        <p v-if="actionNotice?.target === 'withdraw'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
+        <button type="button" class="btn btn-secondary" :disabled="submitting || readFailed" @click="onWithdraw">
           {{ copy.audit.actionWithdraw }}
         </button>
       </section>
@@ -189,8 +211,11 @@
 import { nextTick, computed, onMounted, ref, onBeforeUnmount, reactive, watch } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
+import UiIcon from '@/components/UiIcon.vue';
 import AuditMaterialPicker from '@/components/AuditMaterialPicker.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
+import AssignmentTags from '@/components/AssignmentTags.vue';
+import requestFeedback from '@/locales/zh-CN/shared/requestFeedback.js';
 import nativeCopy from '@/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
 import { clone, nextLayerOrder, prepareSignatureWidths } from '@/shared/auditInk.js';
 import { auditRequests } from '@/runtime/auditRequests.js';
@@ -200,28 +225,33 @@ import { signingAssets } from '@/runtime/signingAssets.js';
 import { addMaterial as recordMaterial, deleteLayer } from '@/shared/auditInk.js';
 import { signingDrafts, stepDraft, setSigningHandoff } from '@/runtime/signingDrafts.js';
 import { presentAuditSubmitter, presentAuditStep, groupAuditRounds, materialsOfAuditDraft, auditMaterialInput, missingAuditMaterial } from '@/shared/auditStepView.js';
-import { auditAssignmentLabel, isAuditAdministrativeContext } from '@/runtime/auditAssignmentLabel.js';
+import { auditAssignmentLabel, auditSnapshotTags, isAuditAdministrativeContext } from '@/runtime/auditAssignmentLabel.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import {
+  auditResultUnknown,
   detailTimeText,
   downloadAuditFile,
   statusLabel,
   statusTone,
   stepStatusLabel
 } from '@/runtime/audit.js';
-import { confirmAction, showToast } from '@/runtime/notify.js';
+import { confirmAction } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 import { completeMessageReceipt, cancelMessageReceipt } from '@/runtime/messageReceipt.js';
 
 const route = useRoute();
 const router = useRouter();
 
+const detailPage = ref(null);
+const reasonField = ref(null);
+const actionNotice = ref(null);
 const detail = ref(null);
 const loading = ref(true);
 const submitting = ref(false);
 const loadNotice = ref('');
 const readFailed = ref(false);
+let pendingReadNotice = '';
 const approveComment = ref('');
 const rejectReason = ref('');
 const draft=ref(null), materialFile=ref(null), materialKind=ref(''), stampDirectory=ref(null), roundExpanded=ref({});
@@ -230,7 +260,34 @@ const pickerVisible=ref(false), pickerLoading=ref(false), pickerNotice=ref(''), 
 const requests=auditRequests();
 let alive=true,requestSequence=0;
 const draftMaterials = computed(() => materialsOfAuditDraft(draft.value));
-function signingBackRoute() { return { name: 'auditSubmission', params: { id: route.params.id }, query: { ...route.query } }; }
+function returnList() {
+  const { back, auditList } = router.options.history.state;
+  for (const path of [back, auditList]) {
+    if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//')) continue;
+    const previous = router.resolve(path);
+    if (['auditHistory', 'auditPending', 'auditMySubmissions', 'messages', 'portal'].includes(previous.name)
+      || (previous.name === 'adminConsole' && previous.query.subApp === 'audit' && previous.query.tab === 'auditSubmissions')) return path;
+  }
+  return '';
+}
+function signingBackRoute() {
+  return { name: 'auditSubmission', params: { id: route.params.id }, query: { ...route.query }, state: { auditList: returnList() } };
+}
+
+function revealNotice() {
+  nextTick(() => {
+    if (!alive) return;
+    if (actionNotice.value?.target === 'reason') {
+      reasonField.value?.focus({ preventScroll: true });
+      reasonField.value?.scrollIntoView({ block: 'nearest' });
+    }
+    detailPage.value?.querySelector('.audit-alert')?.scrollIntoView({ block: 'nearest' });
+  });
+}
+function showActionNotice(target, text, fileId = null) {
+  actionNotice.value = text ? { target, text, fileId } : null;
+  if (text) revealNotice();
+}
 function openSigning(file,mode,active,rollback){if(!draft.value || draft.value.locked || readFailed.value || submitting.value)return;setSigningHandoff({draft:draft.value,file,mode,active,rollback,submissionId:submission.value.id,stepId:activeStep.value.id,round:activeStep.value.round||1,directApproval:!!selectedDirectStep.value,back:signingBackRoute()});router.push({name:'auditSigning'});}
 function openMaterial(file,kind){if(!draft.value || draft.value.locked || readFailed.value || submitting.value)return;materialFile.value=file;materialKind.value=kind;}
 function openBlankSignature(){
@@ -268,6 +325,13 @@ function goWorkRole() {
 const submission = computed(() => (detail.value && detail.value.submission) || {});
 const events = computed(() => (detail.value && detail.value.events) || []);
 const submitter = computed(() => presentAuditSubmitter(submission.value, events.value, nativeCopy.legacySubmitterNamePlaceholder));
+const submittedTags = computed(() => {
+  const first = events.value.find(event => event.eventType === 'submit');
+  const { snapshot, personId } = submitter.value;
+  return first && first.operatorContextSnapshot === snapshot
+    ? auditSnapshotTags(snapshot, first.operatorAssignmentId, first.operatorPersonId, personId)
+    : auditSnapshotTags(snapshot, submission.value.submittedAssignmentId, submission.value.submittedPersonId, personId);
+});
 const submittedAssignmentText = computed(() => {
   const snapshot = submitter.value.snapshot;
   if (isAuditAdministrativeContext(snapshot)) return '';
@@ -275,6 +339,19 @@ const submittedAssignmentText = computed(() => {
   return label ? nativeCopy.submittedWithAssignment(label) : nativeCopy.submissionRoleMissing;
 });
 const steps = computed(() => (detail.value && detail.value.steps) || []);
+const stepTags = computed(() => new Map(steps.value.map(step => {
+  const { state, hasActor, snapshot } = stepPresentation(step);
+  if (!hasActor || !snapshot || !['approved', 'rejected'].includes(state)) return [step.id, null];
+  const event = events.value.find(item => item.eventType === (state === 'approved' ? 'approve' : 'reject')
+    && Number(item.round || 1) === Number(step.round || 1)
+    && (item.stepId ? item.stepId === step.id : Number(item.stepIndex) === Number(step.sortOrder)));
+  if (event?.operatorAssignmentId && step.processedAssignmentId
+    && event.operatorAssignmentId !== step.processedAssignmentId) return [step.id, null];
+  const tags = event?.operatorContextSnapshot
+    ? auditSnapshotTags(snapshot, event.operatorAssignmentId, event.operatorPersonId, step.processedPersonId)
+    : auditSnapshotTags(snapshot, step.processedAssignmentId, step.processedPersonId, event?.operatorPersonId);
+  return [step.id, tags];
+})));
 const files = computed(() => (detail.value && detail.value.files) || []);
 const directSteps = computed(() => detail.value?.canDirectApprove === true
   ? (detail.value.directApprovalSteps || []).map(entry => {
@@ -311,16 +388,40 @@ const actionCardTitle = computed(() => (activeStep.value ? stepTitle(activeStep.
 
 const blockedReason = computed(() => '');
 const nextStep = computed(()=>activeStep.value ? steps.value.find(step=>Number(step.round||1)===Number(activeStep.value.round||1) && Number(step.sortOrder)===Number(activeStep.value.sortOrder)+1) : null);
-async function openNextPicker(){
-  if(!nextStep.value?.allowApproverDesignation || submitting.value || draft.value?.locked)return;
-  pickerLoading.value=true;pickerNotice.value='';
-  try{const result=requireSuccess(await requests.call('listEligibleApprovers',{submissionId:submission.value.id}));if(!alive)return;
-    pickerOptions.value=(result.approvers||[]).flatMap(person=>(person.eligibleAssignments||[]).map(assignment=>({...assignment,id:person.id,name:person.name,identity:assignment.identityCategory})));
-    pickerVisible.value=true;
-  }catch(error){if(alive)pickerNotice.value=errorText(error,copy.audit.loadFailed);}
-  finally{if(alive)pickerLoading.value=false;}
+async function openNextPicker() {
+  const step = nextStep.value;
+  if (pickerLoading.value || step?.allowApproverDesignation !== true || submitting.value || readFailed.value || draft.value?.locked) return;
+  const request = requestSequence;
+  const owner = draft.value;
+  const context = session.context;
+  const current = () => alive && context === session.context && request === requestSequence && owner === draft.value
+    && nextStep.value === step && !submitting.value && !readFailed.value && !owner?.locked;
+  pickerLoading.value = true;
+  pickerNotice.value = '';
+  try {
+    const result = requireSuccess(await requests.call('listEligibleApprovers', { submissionId: submission.value.id }));
+    if (!current()) return;
+    if (!Array.isArray(result.approvers)) { pickerNotice.value = copy.audit.loadFailed; return; }
+    pickerOptions.value = result.approvers.flatMap(person => {
+      const rows = person.eligibleAssignments === undefined && person.assignmentId ? [person] : person.eligibleAssignments;
+      if (!Array.isArray(rows) || !(person.id || person.hrId)) return [];
+      return rows.filter(row => row?.assignmentId).map(row => ({
+        ...row, id: person.id || person.hrId, name: person.name, identity: row.identityCategory || row.identity
+      }));
+    });
+    pickerVisible.value = true;
+  } catch (error) {
+    if (current()) pickerNotice.value = errorText(error, copy.audit.loadFailed);
+  } finally {
+    if (alive && request === requestSequence && owner === draft.value) pickerLoading.value = false;
+  }
 }
-function confirmNextPicker(rows){selectedNext.value=rows;if(draft.value)draft.value.designatedNext=clone(rows);pickerVisible.value=false;}
+function confirmNextPicker(rows) {
+  if (!pickerVisible.value || readFailed.value || submitting.value || draft.value?.locked || nextStep.value?.allowApproverDesignation !== true) return;
+  selectedNext.value = rows;
+  if (draft.value) draft.value.designatedNext = clone(rows);
+  pickerVisible.value = false;
+}
 
 const canWithdraw = computed(() => {
   if (!detail.value || detail.value.userIsSubmitter !== true || detail.value.canWithdrawSubmission === false) return false;
@@ -395,6 +496,11 @@ function eventTitle(event) {
 }
 
 function activateStepDraft(request) {
+  pickerVisible.value = false;
+  pickerLoading.value = false;
+  pickerOptions.value = [];
+  pickerNotice.value = '';
+  selectedNext.value = [];
   stampDirectory.value = null;
   if (!activeStep.value) {
     if (draft.value) draft.value.pendingRead = false;
@@ -404,7 +510,7 @@ function activateStepDraft(request) {
   const assetDraft = reactive(stepDraft(submission.value, activeStep.value, files.value, !!selectedDirectStep.value));
   draft.value = assetDraft;
   approveComment.value = assetDraft.comment || '';
-  selectedNext.value = assetDraft.designatedNext || [];
+  selectedNext.value = nextStep.value?.allowApproverDesignation === true ? assetDraft.designatedNext || [] : [];
   assetDraft.pendingRead = false;
   const current = () => alive && request === requestSequence && draft.value === assetDraft;
   nextTick(() => { if (current()) signingAssets.warm(assetDraft, files.value, []); });
@@ -423,15 +529,13 @@ async function load() {
   loading.value = !detail.value;
   readFailed.value = true;
   loadNotice.value = '';
+  actionNotice.value = null;
   try {
     const result = await requests.call('getSubmissionDetail', { submissionId: route.params.id });
     if(!alive || request!==requestSequence)return;
-    if (result.status !== 'success') {
-      cancelMessageReceipt();
-      loadNotice.value = result.message || copy.audit.loadFailed;
-      return;
-    }
+    requireSuccess(result, copy.audit.loadFailed);
     detail.value = result;
+    pendingReadNotice = '';
     readFailed.value = false;
     activateStepDraft(request);
     await completeMessageReceipt(route);
@@ -439,10 +543,29 @@ async function load() {
       await callApi('markSubmissionRead', { submissionId: route.params.id });
     } catch (_) {}
   } catch (error) {
+    if (!alive || request !== requestSequence) return;
     cancelMessageReceipt();
-    loadNotice.value = errorText(error, copy.audit.loadFailed);
+    loadNotice.value = pendingReadNotice || errorText(error, copy.audit.loadFailed);
   } finally {
-    if(alive && request===requestSequence)loading.value = false;
+    if (alive && request === requestSequence) {
+      loading.value = false;
+      if (loadNotice.value) revealNotice();
+    }
+  }
+}
+
+async function writeAction(name, data) {
+  try {
+    requireSuccess(await callApi(name, data));
+    pendingReadNotice = signing.pendingRead;
+    return true;
+  } catch (error) {
+    if (!auditResultUnknown(error)) throw error;
+    pendingReadNotice = name === 'withdrawSubmission' ? nativeCopy.copy_14ebfed982 : nativeCopy.copy_0531ed9e78;
+    readFailed.value = true;
+    loadNotice.value = pendingReadNotice;
+    revealNotice();
+    return false;
   }
 }
 
@@ -456,7 +579,7 @@ async function onDirectApprove() {
     const missing = missingAuditMaterial(item.step.actionType, files.value, item.materials);
     if (!missing) continue;
     const requirement = missing === 'stamp' ? signing.stamp : copy.audit.actionLabels[missing] || signing.either;
-    loadNotice.value = directCopy.audit.directApproveMissing.replace('{stepTitle}', stepTitle(item.step)).replace('{requirement}', requirement);
+    showActionNotice('direct', directCopy.audit.directApproveMissing.replace('{stepTitle}', stepTitle(item.step)).replace('{requirement}', requirement));
     if (selectedDirectStep.value !== item.step.id) selectDirectStep(item.step.id);
     return;
   }
@@ -464,7 +587,7 @@ async function onDirectApprove() {
   const scope = session.context?.contextId;
   const current = () => alive && scope === session.context?.contextId;
   submitting.value = true;
-  loadNotice.value = '';
+  actionNotice.value = null;
   try {
     const confirmed = await confirmAction({ title: directCopy.directApproveAction, body: directCopy.audit.directApproveConfirm,
       confirmText: directCopy.directApproveAction, cancelText: signing.cancel });
@@ -473,16 +596,15 @@ async function onDirectApprove() {
       await prepareSignatureWidths(item.materials, files.value, (file, page) => signingAssets.preview(item.stepDraft, file, page));
     }
     if (!current()) return;
-    requireSuccess(await callApi('directApproveSubmission', { submissionId: submission.value.id, stepId,
+    if (!await writeAction('directApproveSubmission', { submissionId: submission.value.id, stepId,
       comment: approveComment.value, stampAssignmentId: selectedStampAssignment() || plans.flatMap(item => item.materials)
         .find(material => material.signatureType === 'stamp')?.stampAssignmentId,
-      stepMaterials: plans.map(item => ({ stepId: item.step.id, signatures: item.materials.map(auditMaterialInput) })) }));
+      stepMaterials: plans.map(item => ({ stepId: item.step.id, signatures: item.materials.map(auditMaterialInput) })) })) return;
     if (!current()) return;
     plans.forEach(item => { item.stepDraft.locked = true; item.stepDraft.pendingRead = true; });
     if (draft.value) draft.value.locked = true;
-    showToast(directCopy.audit.directApproveSucceeded);
     await load();
-  } catch (error) { if (current()) loadNotice.value = errorText(error, directCopy.directApproveChanged); }
+  } catch (error) { if (current()) showActionNotice('direct', errorText(error, directCopy.directApproveChanged)); }
   finally { if (current()) submitting.value = false; }
 }
 
@@ -490,17 +612,17 @@ async function onApprove() {
   const step = activeStep.value;
   if (!step || readFailed.value || submitting.value || (draft.value && draft.value.locked)) return;
   const hasSignature=draftMaterials.value.some(item=>item.signatureType==='signature'),hasStamp=draftMaterials.value.some(item=>item.signatureType==='stamp');
-  if((step.actionType==='sign' && !hasSignature)||(step.actionType==='both' && !hasSignature && hasStamp)){loadNotice.value=nativeCopy.copy_a6f8fa4809;return;}
-  if((['stamp','estamp'].includes(step.actionType) && !hasStamp)||(step.actionType==='both' && hasSignature && !hasStamp)){loadNotice.value=nativeCopy.copy_472d3dfdab;return;}
-  if(step.actionType==='either' && !hasSignature && !hasStamp){loadNotice.value=signing.eitherRequired;return;}
-  if(step.actionType==='both' && !hasSignature && !hasStamp){loadNotice.value=nativeCopy.copy_448b029911;return;}
+  if ((step.actionType === 'sign' || (step.actionType === 'both' && hasStamp)) && !hasSignature) return showActionNotice('approve', nativeCopy.copy_a6f8fa4809);
+  if ((['stamp','estamp'].includes(step.actionType) || (step.actionType === 'both' && hasSignature)) && !hasStamp) return showActionNotice('approve', nativeCopy.copy_472d3dfdab);
+  if (step.actionType === 'either' && !hasSignature && !hasStamp) return showActionNotice('approve', signing.eitherRequired);
+  if (step.actionType === 'both' && !hasSignature && !hasStamp) return showActionNotice('approve', nativeCopy.copy_448b029911);
   submitting.value = true;
-  loadNotice.value = '';
+  actionNotice.value = null;
   try {
     const target = draft.value;
     await prepareSignatureWidths(draftMaterials.value, files.value, (file, page) => signingAssets.preview(target, file, page));
     if (!alive || draft.value !== target || target?.locked) return;
-    requireSuccess(await callApi('approveStep', {
+    if (!await writeAction('approveStep', {
       submissionId: route.params.id,
       stepId: step.id,
       comment: approveComment.value,
@@ -510,13 +632,12 @@ async function onApprove() {
         positionX:material.positionX,positionY:material.positionY,size:material.size||1,rotation:material.rotation||0,page:material.page||1,
         ...(material.widthRatio==null?{}:{widthRatio:material.widthRatio}),
         ...(material.signatureType==='stamp'?{stampId:material.stampId}:{imageData:material.imageData})}))
-    }));
+    })) return;
     if(draft.value){draft.value.locked=true;draft.value.pendingRead=true;}
-    showToast(copy.audit.approveDone);
     approveComment.value = '';
     await load();
   } catch (error) {
-    loadNotice.value = errorText(error, copy.audit.actionFailed);
+    showActionNotice('approve', errorText(error, copy.audit.actionFailed));
   } finally {
     submitting.value = false;
   }
@@ -527,29 +648,29 @@ async function onReject() {
   if (!step || readFailed.value || submitting.value || draft.value?.locked) return;
   const reason = rejectReason.value.trim();
   if (!reason) {
-    loadNotice.value = copy.audit.rejectReasonRequired;
+    showActionNotice('reason', copy.audit.rejectReasonRequired);
     return;
   }
   submitting.value = true;
-  loadNotice.value = '';
+  actionNotice.value = null;
   try {
-    requireSuccess(await callApi('rejectStep', {
+    if (!await writeAction('rejectStep', {
       submissionId: route.params.id,
       stepId: step.id,
       rejectionReason: reason
-    }));
-    showToast(copy.audit.rejectDone);
+    })) return;
     if(draft.value){draft.value.locked=true;draft.value.pendingRead=true;}
     rejectReason.value = '';
     await load();
   } catch (error) {
-    loadNotice.value = errorText(error, copy.audit.actionFailed);
+    showActionNotice('reject', errorText(error, copy.audit.actionFailed));
   } finally {
     submitting.value = false;
   }
 }
 
 async function onWithdraw() {
+  if (readFailed.value || submitting.value || !canWithdraw.value) return;
   const confirmed = await confirmAction({
     title: copy.audit.withdrawConfirmTitle,
     body: copy.audit.withdrawConfirmBody,
@@ -557,34 +678,39 @@ async function onWithdraw() {
     cancelText: copy.common.cancel,
     danger: true
   });
-  if (!confirmed) return;
+  if (!confirmed || !alive || readFailed.value || submitting.value || !canWithdraw.value) return;
   submitting.value = true;
-  loadNotice.value = '';
+  actionNotice.value = null;
   try {
-    requireSuccess(await callApi('withdrawSubmission', { submissionId: route.params.id }));
-    showToast(copy.audit.withdrawDone);
+    if (!await writeAction('withdrawSubmission', { submissionId: route.params.id })) return;
     if(draft.value){draft.value.locked=true;draft.value.pendingRead=true;}
     await load();
   } catch (error) {
-    loadNotice.value = errorText(error, copy.audit.withdrawFailed);
+    showActionNotice('withdraw', errorText(error, copy.audit.withdrawFailed));
   } finally {
     submitting.value = false;
   }
 }
 
 async function download(file) {
+  if (actionNotice.value?.target === 'download') actionNotice.value = null;
   try {
     await downloadAuditFile(file.id, file.fileName);
   } catch (_) {
-    loadNotice.value = copy.audit.actionFailed;
+    showActionNotice('download', requestFeedback.downloadFailed, file.id);
   }
 }
 
 function goBack() {
-  router.push({ name: 'auditMySubmissions' });
+  const path = returnList();
+  if (path && path === router.options.history.state.back) router.back();
+  else router.replace(path || { name: 'auditMySubmissions' });
 }
 
 onMounted(load);
+watch(rejectReason, value => {
+  if (value.trim() && actionNotice.value?.target === 'reason') actionNotice.value = null;
+});
 watch(() => route.query.directStep, () => { if (detail.value && !readFailed.value) activateStepDraft(requestSequence); });
 watch(approveComment,value=>{if(draft.value)draft.value.comment=value;});
 onBeforeRouteLeave(()=>session.status!=='authenticated'||!submitting.value);
@@ -592,9 +718,17 @@ onBeforeUnmount(()=>{alive=false;requestSequence+=1;requests.dispose();});
 </script>
 
 <style scoped>
+.audit-approver { font-weight: var(--ui-weight-emphasis); }
+.audit-round-heading[aria-expanded="true"] .audit-round-chevron { transform: rotate(90deg); }
+.audit-step-state { gap: var(--ui-label-gap); }
+.next-approver-choice { min-height:var(--ui-field-control-height); }
+.chosen-approver { display:flex; flex-wrap:wrap; align-items:center; min-width:0; gap:var(--ui-inline-gap); overflow-wrap:anywhere; }
 .audit-submitter-label { gap: var(--ui-inline-gap); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .audit-submitted-at { margin-top: 0; font-size: var(--ui-type-caption); }
-.audit-round-heading { display:flex; align-items:center; gap:var(--ui-inline-gap); width:100%; min-height:var(--ui-field-control-height); padding:var(--ui-control-padding-y) 0; background:transparent; border:0; color:var(--ui-text); text-align:left; }
+.audit-number { margin-top: 0; color: var(--ui-on-primary); font-size: var(--ui-type-meta); font-weight: 600; }
+.audit-alert, .field-textarea[aria-invalid="true"] { scroll-margin-block-start: calc(var(--ui-navbar-height) + var(--ui-list-gap)); }
+.audit-alert { overflow-wrap: anywhere; scroll-margin-block-end: calc(var(--ui-control-height) + var(--ui-card-gap) + var(--ui-card-padding-y)); }
+.audit-round-heading { display:flex; align-items:center; gap:var(--ui-inline-gap); width:100%; min-height:var(--ui-field-control-height); padding:var(--ui-control-padding-y) 0; text-align:left; }
 .audit-round-title { flex:1; min-width:0; font-size:var(--ui-type-section); font-weight:700; line-height:1.4; }
 .field-textarea {
   min-height: 84px;

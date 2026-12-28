@@ -1,3 +1,4 @@
+const { pageKeyboardBehavior } = require('../../../../../utils/pageKeyboard');
 const showActionIssue = require('../../utils/actionFeedback');
 const appToast = require('../../../../../utils/appToast');
 const ui = require('../../locales/zh-CN/assignmentNatures');
@@ -5,6 +6,7 @@ const { callFunction, getErrorText } = require('../../../../../utils/api');
 const session = require('../../../../../utils/orgSession');
 const eventBus = require('../../../../../utils/eventBus');
 Component({
+  behaviors: [pageKeyboardBehavior],
   options: { styleIsolation: 'apply-shared' },
   properties: { copyId: { type: String, value: '' } },
   data: { ui, rows: [], draft: { name: '' }, canCreate: false, ready: false, loading: false, busy: false, failed: false, saved: false, notice: '' },

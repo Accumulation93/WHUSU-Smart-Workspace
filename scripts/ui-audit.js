@@ -114,12 +114,42 @@ function scanCompactVisualContract() {
   const choiceRule = choiceStyle.match(/\.ui-choice\.is-selected\s*,([^{]+)\{([^}]+)\}/);
   const choiceSelectors = choiceRule ? choiceRule[1].split(',').map(item => item.trim()) : [];
   const choiceSelected = choiceRule ? choiceRule[2] : '';
+  const baseChoice = choiceStyle.match(/\.ui-choice,\s*\.selection-options-grid\s*>[\s\S]*?\.ui-choice-mode\.secondary-btn\s*\{([^}]+)\}/);
+  const objectWeight = /font-weight:\s*var\(--ui-weight-object,\s*700\)\s*!important/;
+  if (!/--ui-weight-object:\s*700;/.test(GLOBAL_STYLE) || !baseChoice || !objectWeight.test(baseChoice[1]) ||
+      !choiceSelectors.includes('.ui-choice-mode.primary-btn')) {
+    findings.push({ file: choiceFile, message: '短选项和模式切换按钮在选择前后均须用统一的 700 字重' });
+  }
+  const actionFile = 'miniprogram/styles/actions.wxss';
+  const actions = fs.readFileSync(path.join(ROOT, actionFile), 'utf8');
+  // 仅小型操作表面保留旧版内沿高光。主操作、按压态和其他控件不得叠加阴影。
+  const actionShadowDrift = Array.from(actions.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]+)\}/g))
+    .some(([, selectors, body]) => {
+      const compactOnly = selectors.split(',').every(key => /^(?:(?:button|view|text)\.ui-action-compact|\.ui-action-compact\.ui-action-danger)$/.test(key.trim()));
+      return Array.from(body.matchAll(/box-shadow:\s*([^;]+)/g)).some(([, value]) =>
+        !/^none(?:\s*!important)?$/.test(value.trim()) && !(compactOnly && value.trim() === 'inset 0 1rpx 0 rgba(255,255,255,.72)'));
+    });
+  const primaryAction = actions.match(/\.primary-btn:not\(\.ui-choice-mode\),[^{}]*\{([^}]+)\}/);
+  if (!GLOBAL_STYLE.includes('styles/actions.wxss') || !primaryAction ||
+      !/--ui-action-primary-fill:\s*#306bec;/i.test(actions) ||
+      !/--ui-action-primary-pressed:\s*#2a61dc;/i.test(actions) ||
+      !/--ui-action-primary-text:\s*#f8faff;/i.test(actions) ||
+      !/--ui-action-paper:\s*#ffffff;/i.test(actions) ||
+      !/button\.primary-btn\[disabled\]/.test(actions) ||
+      !/color:\s*var\(--ui-action-primary-text\)/.test(primaryAction[1]) ||
+      !/background:\s*var\(--ui-action-primary-fill\)/.test(primaryAction[1]) ||
+      !/box-shadow:\s*none;/.test(primaryAction[1]) ||
+      actionShadowDrift ||
+      !/--ui-action-danger-fill:\s*#ef4444;/i.test(actions) ||
+      !/\.portal-nav-exit\.ui-action-icon\s*\{[^}]*border-radius:\s*50%;/.test(actions)) {
+    findings.push({ file: actionFile, message: '共用主按钮须用钴蓝实底、柔白文字，次操作白底，另设禁用态' });
+  }
   if (!/@import\s+['"]\.\/styles\/choices\.wxss['"]/.test(GLOBAL_STYLE) ||
       GLOBAL_STYLE.indexOf('styles/choices.wxss') < GLOBAL_STYLE.indexOf('styles/selection-rows.wxss') ||
-      !/--ui-choice-selected-fill:\s*linear-gradient\(/.test(GLOBAL_STYLE) ||
-      !/--ui-choice-selected-text:\s*#174c98;/i.test(GLOBAL_STYLE) ||
+      !/--ui-choice-selected-fill:\s*linear-gradient\(135deg, #2563eb 0%, #3b82f6 56%, #60a5fa 100%\);/i.test(GLOBAL_STYLE) ||
+      !/--ui-choice-selected-text:\s*#ffffff;/i.test(GLOBAL_STYLE) ||
       !/--ui-choice-selected-shadow:\s*inset 0 1px 0 rgba\(255,\s*255,\s*255,[^;]+,\s*0 3px 9px/.test(GLOBAL_STYLE)) {
-    findings.push({ file: 'miniprogram/app.wxss', message: '短选项缺少共享浅蓝渐变、深蓝文字、白色高光或轻投影' });
+    findings.push({ file: 'miniprogram/app.wxss', message: '短选项缺少与选择组织一致的蓝色渐变、白色文字、白色高光或轻投影' });
   }
   const selectedSurfaces = [
     '.selection-options-grid > .selection-option-card.selection-option-card-selected',
@@ -132,12 +162,12 @@ function scanCompactVisualContract() {
   ];
   if (!selectedSurfaces.every(selector => choiceSelectors.includes(selector)) ||
       !/border-color:\s*transparent\s*!important/.test(choiceSelected) ||
-      !/background:\s*var\(--ui-choice-selected-fill\)\s*!important/.test(choiceSelected) ||
+      !/background:\s*var\(--ui-choice-selected-fill\)\s+no-repeat\s+border-box\s*!important/.test(choiceSelected) ||
       !/box-shadow:\s*var\(--ui-choice-selected-shadow\)\s*!important/.test(choiceSelected) ||
       !/color:\s*var\(--ui-choice-selected-text\)\s*!important/.test(choiceSelected) ||
-      !/font-weight:\s*700/.test(choiceSelected) ||
+      !objectWeight.test(choiceSelected) ||
       /^\s*\.(?:selection-option-card|personnel-picker-card|object-picker-card|tab)\b/m.test(choiceStyle)) {
-    findings.push({ file: choiceFile, message: '短选项应统一无描边、深蓝粗体选中态，不得覆盖整卡或页签' });
+    findings.push({ file: choiceFile, message: '短选项应统一无描边、蓝底白字选中态，不得覆盖整卡或页签' });
   }
   const pageContracts = [
     [
@@ -435,7 +465,16 @@ function scanWxml(file) {
     const className = attrValue(attrs, 'class');
     const eventMatch = attrs.match(INTERACTIVE_ATTR);
     const nativeField = INPUT_TAGS.has(tag);
-    const interactive = Boolean(eventMatch || nativeField || tag === 'button');
+    // 正文只代理字段间的触摸。其他点击、长按和未完整绑定的容器仍逐项检查。
+    const fieldDelegate = eventMatch && eventMatch[1] === 'bindtap'
+      && ((tag === 'view' && className.split(/\s+/).includes('ui-dialog-scroll-content'))
+        || (tag === 'scroll-view' && className.split(/\s+/).includes('ui-dialog-body')))
+      && attrValue(attrs, 'bindtap') === 'onDialogFieldTap'
+      && attrValue(attrs, 'bindtouchstart') === 'onDialogFieldTouchStart'
+      && attrValue(attrs, 'bindtouchend') === 'onDialogFieldTouchEnd'
+      && attrValue(attrs, 'bindtouchcancel') === 'onDialogFieldTouchCancel'
+      && !/\b(catchtap|bindlongpress|catchlongpress|hover-class)\s*=/.test(attrs);
+    const interactive = Boolean((eventMatch && !fieldDelegate) || nativeField || tag === 'button');
     const ancestor = [...stack].reverse().find(item => item.interactive);
 
     if (interactive) {
@@ -512,6 +551,23 @@ function scanControlSurfaceContracts(file) {
     const parent = stack[stack.length - 1];
     const visualAncestor = [...stack].reverse().find(item => ownsVisualSurface(item.className));
     const inlineControlRow = [...stack].reverse().find(item => hasClass(item.className, 'ui-inline-control-row'));
+
+    if (tag === 'input' && hasClass(className, 'ui-inline-control')) {
+      findings.push({
+        file: relative(file),
+        line: lineAt(source, token.index),
+        message: '原生输入框不能套用横排按钮的 inline-flex 样式。居中数字框使用 field-input ui-number-field。'
+      });
+    }
+
+    if (tag === 'input' && hasClass(className, 'ui-number-field') &&
+        (!hasClass(className, 'field-input') || (attrValue(attrs, 'placeholder') && attrValue(attrs, 'placeholder-class') !== 'ui-number-placeholder'))) {
+      findings.push({
+        file: relative(file),
+        line: lineAt(source, token.index),
+        message: '居中数字输入与占位提示使用同一组样式，避免失焦时错位。'
+      });
+    }
 
     if (hasClass(className, 'section-title') && !visualAncestor) {
       findings.push({
@@ -1014,6 +1070,14 @@ function scanLayoutContracts(file) {
     const dialogAncestor = [...stack].reverse().find(item => item.dialog);
     const overlayAncestor = [...stack].reverse().find(item => item.overlay);
     const scrollAncestor = [...stack].reverse().find(item => item.tag === 'scroll-view');
+    const visualClass = attrValue(raw, 'class');
+    if (tag === 'button' && /\?\s*['"]primary-btn['"]\s*:\s*['"]secondary-btn['"]/.test(visualClass)
+      && !classes.has('ui-choice-mode')) {
+      dataLayoutIssues.push({ file: relative(file), line, message: '模式切换请使用 ui-choice 或 ui-choice-mode，避免套用主操作配色' });
+    }
+    if (classes.has('ui-static-badge') && (tag === 'button' || INTERACTIVE_ATTR.test(raw))) {
+      dataLayoutIssues.push({ file: relative(file), line, message: '静态气泡不得承担点击或切换动作' });
+    }
 
     // 正文之外只允许有界结构；业务字段、长说明和工具栏不能挤占列表高度。
     if (directParent?.dialog && directParent.dialog.classes.has('ui-dialog-shell--complex')) {
@@ -1279,7 +1343,7 @@ function scanWxss(file) {
         });
       }
     }
-    if (/\.field-input\b/.test(selector) && /display\s*:\s*flex\b/i.test(declarations)) {
+    if (/\.field-input\b/.test(selector) && /display\s*:\s*(?:inline-)?flex\b/i.test(declarations)) {
       nativeInputFlex.push({
         file: relative(file),
         line: lineAt(source, ruleMatch.index),
@@ -1796,7 +1860,9 @@ if (!/\.section-control-card\s*\{[\s\S]*?background:\s*linear-gradient/.test(hom
   });
 }
 if (!/\.card-actions\s*\{[^}]*justify-content:\s*flex-end[^}]*border-top:/s.test(homeStyle) ||
-    !/\.card-actions\s*>\s*\.link,[\s\S]*?border-radius:\s*var\(--ui-control-radius\)/.test(homeStyle)) {
+    !/\.card-actions\s*>\s*\.link,[^{]+{[^}]*border-radius:\s*var\(--ui-control-radius\)/.test(
+      fs.readFileSync(path.join(MINI_ROOT, 'styles', 'actions.wxss'), 'utf8')) ||
+    !/\.card-actions\s*>\s*\.link,[^{]+{[^}]*min-width:\s*var\(--ui-card-action-min-width\)/.test(homeStyle)) {
   controlSurfaceIssues.push({
     file: 'miniprogram/subpackages/main/styles/home.wxss',
     message: '缺少以人事成员卡片为基准的 card-actions/card action chip 统一样式'

@@ -1,9 +1,11 @@
 <template>
   <div class="page stack scoring-directory">
     <WorkspaceHero :page-name="copy.scoring.title" :person-name="displayName" :identity-name="roleLine" :organization-name="orgName" @switch="goWorkRole" />
-    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title" :blocked="objectiveBusy">
+    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="scoring" :business-label="copy.scoring.title"
+      :business-available="businessAvailable" :blocked="objectiveBusy || publicationBusy">
     <ScoringPublication :secondary="hasPrimaryTabs" :activity-id="activity?.id || ''" :objective-busy="objectiveBusy"
-      :empty-directory="!loading && !loadNotice && !activities.length" @busy="publicationBusy = $event">
+      :directory-loading="loading" :directory-error="loadNotice" :scoring-available="scoringAvailable"
+      @reload="load" @availability="businessAvailable = $event" @busy="publicationBusy = $event">
     <template #activity>
       <section class="card stack">
         <ScoringActivitySelect contained :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
@@ -15,19 +17,17 @@
         @busy="objectiveBusy = $event" @unavailable="unavailable" @changed="changed" />
     </template>
     <template #scoring>
-    <div class="scoring-stats">
+    <div v-if="!loadNotice && (!loading || targets.length)" class="scoring-stats">
       <div v-for="stat in stats" :key="stat.label" class="card scoring-stat">
         <span class="stat-value" :class="stat.tone">{{ stat.value }}</span><span class="stat-label">{{ stat.label }}</span>
       </div>
     </div>
-    <section class="card stack targets-card">
+    <section v-if="!loadNotice" class="card stack targets-card">
       <div class="info-head"><span class="section-title">{{ activity?.targetKind === 'object' ? extension.targets : home.scoreTarget }}</span>
-        <button v-if="loadNotice" type="button" class="btn-quiet" :disabled="loading" @click="load">{{ scoreCopy.retryLoad }}</button>
       </div>
-      <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
       <p v-if="activityNotice" class="notice-line">{{ activityNotice }}</p>
       <div v-if="loading && !targets.length" class="empty-state"><AppLoading :text="home.loadingTargets" /></div>
-      <div v-else-if="!loadNotice && !activityNotice && !targets.length" class="empty-state">{{ home.noVisibleTargets }}</div>
+      <div v-else-if="!activityNotice && !targets.length" class="empty-state">{{ home.noVisibleTargets }}</div>
       <div v-for="group in groups" :key="group.identity" class="stack target-group">
         <span v-if="group.identity" class="chip target-group-label">{{ group.identity }}</span>
         <div v-for="target in group.targets" :key="target.id" class="list-row target-card" role="button"
@@ -38,7 +38,8 @@
               <span class="chip" :class="isScored(target) ? 'chip-green' : 'chip-orange'">{{ isScored(target) ? copy.scoring.scoreStatusScored : copy.scoring.scoreStatusPending }}</span>
             </span>
           </div>
-          <AssignmentTags v-if="target.targetKind !== 'object'" :class="{ 'assignment-chip': target.needsAssignmentDisambiguation && target.assignmentId }" :assignment="assignmentFor(target)" />
+          <span v-if="target.targetKind !== 'object' && target.historicalAssignmentUnavailable" class="chip chip-orange">{{ scoreCopy.historicalAssignmentUnavailable }}</span>
+          <AssignmentTags v-else-if="target.targetKind !== 'object'" :class="{ 'assignment-chip': target.needsAssignmentDisambiguation && target.assignmentId }" :assignment="assignmentFor(target)" />
         </div>
       </div>
     </section>
@@ -51,6 +52,7 @@
 
 <script setup>
 import AssignmentTags from '@/components/AssignmentTags.vue';
+import { assignmentFor } from '@/runtime/scoringAssignment.js';
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
@@ -64,6 +66,7 @@ import homeCopy from '@/locales/zh-CN/shared/home.js';
 import scoreCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatAbsoluteDate } from '@/runtime/dateTime.js';
+import { showToast } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 defineOptions({ name: 'ScoringTasksView' });
@@ -79,6 +82,8 @@ const activityNotice = ref('');
 const loading = ref(true);
 const loadNotice = ref('');
 const canScore = ref(false);
+const businessAvailable = ref(true);
+const scoringAvailable = computed(() => Boolean(targets.value.length || loadNotice.value || activityNotice.value || activities.value.length > 1));
 let generation = 0;
 let active = false;
 let loadedScope = '';
@@ -96,18 +101,14 @@ const stats = computed(() => {
 const groups = computed(() => {
   const result = new Map();
   for (const target of targets.value) {
-    const identity = target.targetKind === 'object' ? target.groupName || '' : target.identity || home.unclassified;
+    const assignment = target.historicalAssignmentUnavailable ? {} : assignmentFor(target);
+    const identity = target.targetKind === 'object' ? target.groupName || ''
+      : assignment.identityCategoryName || assignment.identityCategory || assignment.identity || home.unclassified;
     if (!result.has(identity)) result.set(identity, []);
     result.get(identity).push(target);
   }
   return Array.from(result, ([identity, items]) => ({ identity, targets: items }));
 });
-function assignmentFor(target) {
-  const label = typeof target.assignmentLabel === 'object' && target.assignmentLabel ? target.assignmentLabel : {};
-  const nature = label.assignmentNature || target.assignmentNature || target.assignmentKind;
-  return { ...target, ...label, assignmentNatureLabel: label.assignmentNatureLabel || target.assignmentNatureLabel
-    || { staff: home.assignmentNatureStaff, liaison: home.assignmentNatureLiaison, other: home.assignmentNatureOther }[nature] || nature };
-}
 function goWorkRole() { router.push({ name: 'workRole' }); }
 async function changeActivity(id) {
   if (loading.value || publicationBusy.value || !activities.value.some(row => row.id === id)) return;
@@ -115,7 +116,7 @@ async function changeActivity(id) {
   targets.value = [];
   await load(id);
 }
-async function load(requestedId = '') {
+async function load(requestedId = '', submittedTarget = '') {
   const request = ++generation;
   const expected = scope();
   const current = () => active && request === generation && expected === scope();
@@ -131,8 +132,14 @@ async function load(requestedId = '') {
       || (previousId ? null : info.list.find(row => row.isCurrent) || info.list[0]) || null;
     activityNotice.value = '';
     if (!activity.value) { targets.value = []; loadNotice.value = previousId ? extension.activityUnavailable : ''; return; }
-    const result = await callApi('getRateTargets', { activityId: activity.value.id });
+    const result = await callApi('getRateTargets', { activityId: activity.value.id }).catch(error => {
+      if (error.statusCode === 403) return { status: 'forbidden' };
+      throw error;
+    });
     if (!current()) return;
+    if (['missing_rule', 'invalid_scorer', 'invalid_role', 'forbidden', 'no_permission'].includes(result.status)) {
+      targets.value = []; loadNotice.value = ''; return;
+    }
     if (['activity_paused', 'activity_not_started', 'activity_ended'].includes(result.status)) {
       activityNotice.value = ({ activity_paused: home.activityPaused, activity_not_started: home.activityNotStarted, activity_ended: home.activityEnded })[result.status];
       targets.value = []; loadNotice.value = ''; return;
@@ -151,14 +158,26 @@ async function load(requestedId = '') {
   } catch (error) {
     if (current()) { targets.value = []; loadNotice.value = errorText(error, copy.scoring.loadFailed); }
   } finally {
-    if (current()) loading.value = false;
+    if (current()) {
+      loading.value = false;
+      if (submittedTarget && !targets.value.some(row => String(row.id) === submittedTarget && isScored(row))) {
+        showToast(copy.scoring.submitDone);
+      }
+    }
   }
 }
 function openScore(target) {
   if (!canOpenScore(target)) return;
   router.push({ name: 'scoringFill', params: { id: target.id }, query: { activityId: activity.value.id } });
 }
-onActivated(() => { active = true; if (loadedScope !== scope()) { activities.value = []; activity.value = null; targets.value = []; loadedScope = scope(); } load(String(route.query.activityId || '')); });
+onActivated(() => {
+  active = true;
+  businessAvailable.value = true;
+  if (loadedScope !== scope()) { activities.value = []; activity.value = null; targets.value = []; loadedScope = scope(); }
+  const submittedTarget = window.history.state?.submittedScoreTarget;
+  if (submittedTarget) window.history.replaceState({ ...window.history.state, submittedScoreTarget: null }, '');
+  load(String(route.query.activityId || ''), submittedTarget);
+});
 onDeactivated(() => { active = false; generation++; loading.value = true; });
 onBeforeUnmount(() => { active = false; generation++; targets.value = []; activity.value = null; });
 </script>
@@ -173,12 +192,10 @@ onBeforeUnmount(() => { active = false; generation++; targets.value = []; activi
 .stat-completed { color: var(--ui-chip-orange-text); background: var(--ui-stat-completed-bg); background-clip: text; -webkit-text-fill-color: transparent; }
 .stat-pending { color: var(--ui-blue-700); }
 .target-group-label, .assignment-chip { align-self: flex-start; justify-self: start; }
-.target-group-label { background: var(--ui-target-group-bg); border: var(--ui-target-group-border); color: var(--ui-target-group-text); }
+.target-group-label { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-wrap: balance; background: var(--ui-target-group-bg); border: var(--ui-target-group-border); color: var(--ui-target-group-text); }
 .target-card { display: flex; flex-direction: column; align-items: stretch; gap: var(--ui-label-gap); cursor: pointer; }
 .target-card[aria-disabled="true"] { cursor: default; }
 .target-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-list-gap); }
-.target-name { min-width: 0; font-size: var(--ui-type-value); font-weight: 700; }
+.target-name { min-width: 0; font-size: var(--ui-type-value); font-weight: 700; text-wrap: balance; }
 .target-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-inline-gap); min-width: 0; }
-
-.target-card:focus-visible { outline: var(--ui-line-blue) solid 2px; outline-offset: 2px; }
 </style>

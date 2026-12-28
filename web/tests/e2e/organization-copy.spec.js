@@ -43,6 +43,37 @@ async function setup(page, options = {}) {
   }
   return { calls, state, record, prepared };
 }
+test('organization copy hides empty navigation during first load and denied access but restores a usable empty tab on retry', async ({ page }) => {
+  const { calls } = await setup(page);
+  const nav = page.locator('.copy-page nav'), controls = page.locator('.copy-controls');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const capabilities = [];
+  await page.route('**/api/getCurrentAuthorizationAccess', async route => {
+    await gate;
+    await route.fulfill({ json: { status:'success', mode:'enforced', organizationId:'org-1', contextId:'ctx-admin',
+      role:'admin', capabilities, grantedCapabilities:capabilities } });
+  });
+  await page.goto('/web/admin/organization-copy');
+  await expect(page.locator('.copy-page')).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await expect(controls).toHaveCount(0);
+  release();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText(ui.forbidden);
+  await expect(nav).toHaveCount(0);
+  await expect(controls).toHaveCount(0);
+  expect(calls).toHaveLength(0);
+  capabilities.push('venue.purposes.receive');
+  await page.route('**/api/getOrganizationConfigurationBatchWorkspace', route =>
+    route.fulfill({json:{status:'success', items:[], organizations:[], next:''}}));
+  await alert.getByRole('button',{name:ui.retry,exact:true}).click();
+  await expect(page.getByRole('heading', { name: text.incoming, exact: true })).toBeVisible();
+  await expect(nav).toHaveCount(0);
+  await expect(controls).toBeVisible();
+  await expect(page.getByText(text.emptyByTab.incoming,{exact:true})).toBeVisible();
+});
+
 async function tab(page, value) { await page.getByRole('navigation').getByRole('button', { name: text[value], exact: true }).click(); }
 async function receive(page) { await tab(page, 'incoming'); await page.locator('.copy-batch').getByRole('button', { name: batch.receive, exact: true }).click(); }
 async function confirm(page, label = text.confirmCopy) { await page.getByRole('dialog').getByRole('button', { name: label, exact: true }).click(); }
@@ -231,7 +262,7 @@ test('group selection preserves hidden selections and shares once to multiple re
   await page.getByLabel(batch.searchSource).fill('Department'); await page.locator('.copy-controls').getByRole('button', { name: batch.selectVisible, exact: true }).click();
   await expect(page.getByText(batch.selectedItems(3), { exact: true })).toBeVisible(); await page.getByRole('button', { name: batch.shareSelected, exact: true }).click();
   await openOrganizations(page); await page.getByLabel(batch.searchOrganizations).fill('A'); await page.getByRole('button', { name: 'Target organization A', exact: true }).click();
-  await page.getByLabel(batch.searchOrganizations).fill('B'); await page.locator('.copy-organizations').getByRole('button', { name: batch.selectVisible, exact: true }).click();
+  await page.getByLabel(batch.searchOrganizations).fill('B'); await page.locator('.copy-organizations').getByRole('button', { name: personnelText.selectResults, exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText(batch.selectedOrganizations(2)); await confirm(page, personnelText.confirm);
   await expect(page.getByRole('dialog')).toContainText(batch.itemCount(3)); await expect(page.locator('.copy-selected-organizations .copy-content-row')).toHaveCount(2);
   expect(calls.filter(call => call.name === 'share')).toHaveLength(0); await confirm(page, batch.confirmShare);
@@ -584,4 +615,190 @@ test('native copy dialogs project complete fields, selected cards and reachable 
     }
     await noOverflow(page); await page.screenshot({ path: testInfo.outputPath('native-copy-' + state + '.png'), animations: 'disabled' });
   }
+});
+
+function copyScopeFixture() {
+  const references = [{ token: 'venue', kind: 'venue', label: 'Source venue' },
+    { token: 'department', kind: 'department', label: 'Source department' },
+    { token: 'group', kind: 'workGroup', label: 'Source group' }];
+  const item = { id: 'booking', kind: 'venue.bookingRules', name: 'Booking', payload: {
+    name: 'Booking', ruleType: 'admin', sortOrder: 1, references, venueReference: 'venue',
+    departmentReference: 'department', workGroupReference: 'group'
+  } };
+  const department = [{ id: 'a', name: 'Department A' }, { id: 'b', name: 'Department B' }];
+  const workGroup = department.map(row => ({ id: 'g-' + row.id, name: 'Staff · ' + row.name,
+    workGroupName: 'Staff', departmentName: row.name, departmentId: row.id }));
+  const candidates = { references, choices: { venue: [{ id: 'target', name: 'Target venue' }], department, workGroup } };
+  return { item, candidates };
+}
+
+test('copy work group picker follows the mapped department and keeps distinct same-name groups', async ({ page }) => {
+  const { item, candidates } = copyScopeFixture();
+  const { calls } = await setup(page, { entries: [item], candidates: { [item.id]: candidates } });
+  await page.goto('/web/admin/organization-copy');
+  await receive(page);
+  await page.getByLabel('Source venue', { exact: true }).selectOption('target');
+  const dialog = page.getByRole('dialog');
+  const choices = dialog.locator('.dictionary-option');
+  const department = page.getByRole('button', { name: 'Source department', exact: true });
+  const group = page.getByRole('button', { name: 'Source group', exact: true });
+  const save = () => dialog.locator('.selection-actions .btn-primary').click();
+  await group.click();
+  await expect(choices).toHaveCount(2);
+  await expect(choices.nth(0)).toContainText('Department A');
+  await expect(choices.nth(1)).toContainText('Department B');
+  await noOverflow(page);
+  await choices.nth(1).click(); await save();
+  await department.click(); await choices.first().click(); await save();
+  await expect(group).toHaveText(text.chooseTargetOption);
+  await group.click();
+  await expect(choices).toHaveCount(1);
+  await expect(choices.first().locator('.list-row-title')).toHaveText('Staff');
+  await expect(dialog.locator('.selection-filter select')).toHaveValue('a');
+  await expect(dialog.locator('.selection-filter select option:checked')).toHaveText('Department A');
+  await choices.first().click(); await save();
+  await expect(group.locator('.chip')).toHaveText('Department A');
+  await noOverflow(page);
+  await department.click();
+  await dialog.getByRole('button', { name: personnelText.cancelSelection, exact: true }).click();
+  await group.click();
+  await expect(choices.first()).toHaveAttribute('aria-pressed', 'true');
+  await choices.first().click(); await save();
+  await expect(group).toHaveText(text.chooseTargetOption);
+  await department.click(); await choices.first().click(); await save();
+  await group.click();
+  await expect(choices).toHaveCount(2);
+  await choices.nth(1).click(); await save();
+  await department.click(); await choices.nth(1).click(); await save();
+  await apply(page);
+  await expect.poll(() => calls.filter(row => row.name === 'copy').length).toBe(1);
+  expect(calls.find(row => row.name === 'copy').data.items).toEqual([
+    { itemId: item.id, references: { venue: 'target', department: 'b', group: 'g-b' } }
+  ]);
+});
+
+test('copy inherits the mapped department in a mixed group directory without losing a legacy choice', async ({ page }, info) => {
+  const { item, candidates } = copyScopeFixture();
+  candidates.choices.department.push({ id:'c', name:'Department C' });
+  candidates.choices.workGroup.push({ id: 'old', name: 'Earlier group' });
+  const { calls } = await setup(page, { entries: [item], candidates: { [item.id]: candidates } });
+  await page.goto('/web/admin/organization-copy');
+  await receive(page);
+  await page.getByLabel('Source venue', { exact: true }).selectOption('target');
+  const dialog = page.getByRole('dialog');
+  const choices = dialog.locator('.dictionary-option');
+  const department = page.getByRole('button', { name: 'Source department', exact: true });
+  const group = page.getByRole('button', { name: 'Source group', exact: true });
+  const filter = dialog.locator('.selection-filter select');
+  const save = () => dialog.locator('.selection-actions .btn-primary').click();
+  await group.click();
+  await choices.filter({ hasText: 'Earlier group' }).click();
+  await save();
+  for (const [index, id] of [[0, 'a'], [2, 'c'], [1, 'b']]) {
+    await department.click();
+    await choices.nth(index).click();
+    await save();
+    await group.click();
+    await expect(dialog).toBeVisible();
+    await page.screenshot({ path: info.outputPath('mapped-' + id + '.png'), animations: 'disabled', scale:'css' });
+    await expect(filter).toHaveValue(id);
+    await expect(choices).toHaveCount(id === 'c' ? 0 : 1);
+    await expect(filter.locator('option:checked')).toHaveText('Department ' + id.toUpperCase());
+    if (id !== 'c') await expect(choices.locator('.list-row-title')).toHaveText('Staff');
+    await filter.selectOption('');
+    await expect(choices).toHaveCount(id === 'c' ? 1 : 2);
+    if (id !== 'c') await expect(choices.locator('.chip-blue')).toHaveText('Department ' + id.toUpperCase());
+    await expect(choices.filter({ hasText: 'Earlier group' })).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({ path: info.outputPath('cleared-' + id + '.png'), animations: 'disabled', scale:'css' });
+    await filter.selectOption(id);
+    await save();
+    await expect(group).toHaveText('Earlier group');
+  }
+  await apply(page);
+  await expect.poll(() => calls.filter(row => row.name === 'copy').length).toBe(1);
+  expect(calls.find(row => row.name === 'copy').data.items[0].references).toEqual({ venue:'target', department:'b', group:'old' });
+});
+
+test('copy keeps the selected work group from legacy combined labels without inferring department IDs', async ({ page }) => {
+  const { item, candidates } = copyScopeFixture();
+  candidates.choices.workGroup = candidates.choices.workGroup.map(({ id, name }) => ({ id, name }));
+  const { calls } = await setup(page, { entries: [item], candidates: { [item.id]: candidates } });
+  await page.goto('/web/admin/organization-copy');
+  await receive(page);
+  await page.getByLabel('Source venue', { exact: true }).selectOption('target');
+  const dialog = page.getByRole('dialog');
+  const choose = async label => {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await expect(dialog.locator('.dictionary-option')).toHaveCount(2);
+    await dialog.locator('.dictionary-option').nth(1).click();
+    await dialog.locator('.selection-actions .btn-primary').click();
+  };
+  await choose('Source group');
+  await choose('Source department');
+  await expect(page.getByRole('button', { name: 'Source group', exact: true })).toHaveText('Staff · Department B');
+  await apply(page);
+  await expect.poll(() => calls.filter(row => row.name === 'copy').length).toBe(1);
+  expect(calls.find(row => row.name === 'copy').data.items[0].references.group).toBe('g-b');
+});
+
+test('copy target roles and groups remain distinct through department changes', async ({ page }, testInfo) => {
+  const { item, candidates } = copyScopeFixture();
+  item.name = ui.resources[item.kind];
+  const dep = '学习部';
+  const group = '学生事务综合管理与教学活动组织联络组';
+  candidates.choices.department[0].name = dep;
+  const raw = dep + ' · ' + group;
+  const names = [raw, group];
+  const people = names.map((value, index) => ({ id: 'a' + index, assignmentId: 'a' + index,
+    name: '李同学', identityCategoryName: '职委', departmentId: 'a', departmentName: dep,
+    workGroupId: 'g' + index, workGroupName: value, assignmentLabel: ['职委', dep, value].join(' · ') }));
+  candidates.choices.workGroup = people.map(row => ({ id: row.workGroupId, name: row.workGroupName + ' · ' + dep,
+    departmentId: 'a', departmentName: dep, workGroupName: row.workGroupName })).concat(candidates.choices.workGroup[1]);
+  candidates.choices.department.push({ id: 'batch:c', name: '文体部', batchItemId: 'c' });
+  candidates.references.push({ kind: 'person', token: 'person', label: 'Source person' },
+    { kind: 'assignments', token: 'assignment', label: 'Source assignment' });
+  candidates.assignments = people;
+  candidates.people = [{ id: 'p', name: people[0].name, assignments: people }];
+  const { calls } = await setup(page, { entries: [item], candidates: { [item.id]: candidates } });
+  await page.goto('/web/admin/organization-copy');
+  await receive(page);
+  await expect(page.locator('.copy-detail-item .panel-head')).toHaveText(item.name);
+  await page.getByLabel('Source venue', { exact: true }).selectOption('target');
+  const dialog = page.getByRole('dialog');
+  const fields = page.locator('.copy-detail-item button');
+  const select = async (index, n = 0) => {
+    await fields.nth(index).click();
+    await dialog.locator('.personnel-option,.dictionary-option').nth(n).click();
+    await dialog.locator('.selection-actions .btn-primary').click();
+  };
+  await select(2);
+  await select(3);
+  await select(0, 2);
+  await expect(fields.first()).toContainText(batch.batchReference);
+  await page.locator('.copy-detail-item').screenshot({path:testInfo.outputPath('batch.png')});
+  await select(0);
+  await fields.nth(1).click();
+  const options = dialog.locator('.dictionary-option');
+  await expect(options).toHaveCount(2);
+  const distinct = personnelText.groupWithDepartment(group, '');
+  await expect(options.first()).toContainText(distinct);
+  await expect(options.last()).not.toContainText(distinct);
+  await expect(dialog.locator('.selection-filter select')).toHaveValue('a');
+  await dialog.screenshot({path:testInfo.outputPath('choices.png')});
+  await options.first().click();
+  await dialog.locator('.selection-actions .btn-primary').click();
+  await page.locator('.copy-detail-item').screenshot({path:testInfo.outputPath('selected.png')});
+  await expect(fields.nth(1)).toContainText(distinct);
+  await expect(fields.nth(2).locator('.assignment-tags .chip-green')).toHaveText([distinct, group]);
+  await expect(fields.nth(3).locator('.assignment-tags .chip-green')).toHaveText([distinct]);
+  await expect(fields.nth(3)).not.toContainText(raw);
+  await select(0, 1);
+  await expect(fields.nth(1)).toHaveText(text.chooseTargetOption);
+  await select(1);
+  await noOverflow(page);
+  await apply(page);
+  await expect.poll(() => calls.filter(row => row.name === 'copy').length).toBe(1);
+  expect(calls.find(row => row.name === 'copy').data.items[0].references).toEqual({
+    venue: 'target', department: 'b', group: 'g-b', person: 'p', assignment: 'a0'
+  });
 });

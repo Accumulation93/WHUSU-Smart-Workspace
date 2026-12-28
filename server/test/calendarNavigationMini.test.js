@@ -7,7 +7,7 @@ const vm = require('node:vm');
 
 function mount(relative, respond = async () => ({ status: 'success' })) {
   const filename = path.resolve(__dirname, '../../miniprogram/subpackages/workspace', relative);
-  const calls = [], events = [], routes = [];
+  const calls = [], events = [], routes = [], dialogs = [];
   let definition, revision = 0;
   const session = { consume: () => ({ changed: false }), getSnapshot: () => ({ contextId: 'context' }),
     beginRequest: () => revision, invalidateRequests: () => revision++, isRequestCurrent: (_, id) => id === revision };
@@ -15,6 +15,7 @@ function mount(relative, respond = async () => ({ status: 'success' })) {
     Page(value) { definition = value; }, Component(value) { definition = value; },
     wx: { navigateTo: input => routes.push(input.url), redirectTo: input => routes.push(input.url) },
     require(request) {
+      if (request.endsWith('/appToast')) return { showModal: options => { dialogs.push(options); return Promise.resolve(session.confirm ? session.confirm(options) : {confirm:false}); } };
       if (request.endsWith('/orgSession')) return session;
       if (request.endsWith('/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 64 }) };
       if (request.endsWith('/eventBus')) return { on() {}, off() {} };
@@ -25,8 +26,65 @@ function mount(relative, respond = async () => ({ status: 'success' })) {
   }, { filename });
   const instance = { ...(definition.methods || definition), data: JSON.parse(JSON.stringify(definition.data)), _visible: true,
     setData(values) { for (const [key, value] of Object.entries(values)) { const parts = key.split('.'); let target = this.data; while (parts.length > 1) { const part = parts.shift(); target = target[part] || (target[part] = {}); } target[parts[0]] = value; } }, triggerEvent(name, detail) { events.push({ name, detail }); } };
-  return { instance, definition, calls, events, routes, session };
+  return { instance, definition, calls, events, routes, session, dialogs };
 }
+
+test('详情重新加载时不能操作旧记录，确认后也不能切换到另一项操作', async () => {
+  const original = { id:'one', title:'Example', occurrenceDate:'2026-11-02', version:3,
+    startAt:'2026-11-02T01:00:00Z', endAt:'2026-11-02T02:00:00Z',
+    attending:true, visibility:'organization', canCancel:true, canUpdate:true, participants:[] };
+  const mounted = mount('components/calendar-detail/calendar-detail.js', async input => {
+    if (input.name === 'getCalendarConfiguration') return {status:'success', timezoneOffset:480};
+    return {status:'success', items:[{ ...original, version:4 }]};
+  });
+  const detail = mounted.instance;
+  const choice = action => ({ currentTarget:{dataset:{action}} });
+  detail.initialize({id:original.id, date:original.occurrenceDate});
+  detail.data.detail = original;
+  detail.data.participantsExpanded = true;
+  const refresh = detail.load();
+  detail.edit();
+  detail.confirm(choice('cancel'));
+  assert.equal(mounted.events.length, 0);
+  assert.equal(detail.data.confirmation, false);
+  await refresh;
+  assert.equal(detail.data.participantsExpanded, false);
+  detail.confirm(choice('leave'));
+  detail.confirm(choice('cancel'));
+  detail.edit();
+  assert.equal(mounted.events.length, 0);
+  assert.equal(detail.data.action, 'leave');
+  assert.equal(detail._target.version, 4);
+  detail.dismiss();
+  await detail.execute();
+  assert.equal(mounted.calls.some(input => input.name === 'changeCalendarParticipation'), false);
+});
+
+for (const end of ['until', 'count']) test('日程重复结束条件缺失时先纠正再保存 ' + end, async () => {
+  const recurrence = require('../src/core/services/calendarRecurrence');
+  const occurrences = require('../src/core/services/calendarOccurrences');
+  const {instance:editor,calls,dialogs} = mount('components/calendar-editor/calendar-editor.js',
+    async () => ({status:'success',timezoneOffset:480}));
+  editor.initialize({date:'2026-11-02'});
+  await editor.load();
+  editor.field({currentTarget:{dataset:{field:'title'}}, detail:{value:'Bounded event'}});
+  editor.frequency({detail:{value:'1'}});
+  editor.endMode({detail:{value:end === 'until' ? '1' : '2'}});
+  const set = value => editor.ruleField({currentTarget:{dataset:{field:end}},detail:{value}});
+  const writes = () => calls.filter(input => input.name === 'saveCalendarEvent');
+  await editor.save();
+  assert.equal(writes().length, 0);
+  set(end === 'until' ? '2026-11-01' : '0');
+  await editor.save();
+  assert.equal(writes().length, 0);
+  assert.deepEqual(dialogs.map(dialog => dialog.content), [editor.data.copy.invalidSchedule, editor.data.copy.invalidSchedule]);
+  set(end === 'until' ? '2026-11-03' : '2');
+  await editor.save();
+  assert.equal(writes().length, 1);
+  const spec = occurrences.normalizeSpec(writes()[0].data, 480);
+  const items = recurrence.expand(spec, '2026-11-01T00:00:00Z', '2026-11-30T00:00:00Z');
+  assert.deepEqual(items.map(item => item.occurrenceDate), ['2026-11-02','2026-11-03']);
+});
 
 test('calendar participant settings distinguish readonly from failure and allow retry without saving', async () => {
   let canEdit = false;
@@ -100,6 +158,35 @@ test('calendar scope switching restores separate dates, recurrence, participants
   assert.equal(editor._scopeDrafts, null);
 });
 
+test('切换日历页签后，即使入口配置迟到也不沿用直达参数', async () => {
+  for (const area of ['system', 'management', 'rules']) {
+    let release;
+    const late = new Promise(resolve => { release = resolve; });
+    const config = { status: 'success', timezoneOffset: 480, permissions: { rules: true } };
+    let first = true;
+    const { instance: page } = mount('pages/calendar/calendar.js', async ({ name }) => {
+      if (name === 'getCalendar') return { status: 'success', items: [] };
+      if (first) { first = false; return late; }
+      return config;
+    });
+    page.onLoad({ area, id: 'original' });
+    const entered = page.load();
+    if (area !== 'system') page.system();
+    page.switchTab({ currentTarget: { dataset: { tab: 'calendar' } } });
+    await new Promise(resolve => setImmediate(resolve));
+    release(config);
+    await entered;
+    assert.equal(page.data.activeTab, 'calendar');
+    assert.equal(page.data.listReady, true);
+    page.rules();
+    assert.equal(page.data.activeTab, 'rules');
+    assert.deepEqual(Object.keys(page.data.rulesOptions), []);
+    config.permissions.rules = false;
+    await page.load();
+    assert.equal(page.data.activeTab, 'calendar');
+  }
+});
+
 test('calendar top tabs stay in one page and preserve the calendar while editing', () => {
   const { instance: page, routes } = mount('pages/calendar/calendar.js');
   page.onLoad({ date: '2026-11-02', mode: 'week' });
@@ -136,6 +223,54 @@ test('legacy calendar entries replace themselves and retain source and rule copy
   }
 });
 
+test('周视图七天共用全天和小时行，重叠日程、末列点击与单日切换保留原数据', async () => {
+  const event = (id, date, start, end) => ({
+    id, sourceKind: 'manual', occurrenceDate: date, title: id, location: 'Room '.repeat(30),
+    startAt: date + 'T' + start + ':00+08:00', endAt: date + 'T' + end + ':00+08:00'
+  });
+  const items = [
+    event('one', '2030-04-01', '09:00', '10:00'),
+    event('two', '2030-04-01', '09:30', '11:00'),
+    { ...event('all-day', '2030-04-03', '00:00', '23:59'), allDay: true, endAt: '2030-04-04T00:00:00+08:00' },
+    event('last', '2030-04-07', '23:00', '23:59')
+  ];
+  const { instance: page } = mount('pages/calendar/calendar.js', async ({ name }) => name === 'getCalendarConfiguration'
+    ? { status: 'success', timezoneOffset: 480, permissions: {} } : { status: 'success', items });
+  page.onLoad({ date: '2030-04-01', mode: 'week' });
+  await page.load();
+  const { days } = page.data;
+  assert.equal(days.length, 7);
+  assert.ok(days.every(day => day.hours.length === 24));
+  assert.equal(days[0].hours[9].items.length, 2);
+  assert.ok(days[0].hours[9].items.every(row => row.conflict && row.location === items[0].location));
+  assert.equal(days[2].allDayItems[0].id, 'all-day');
+  assert.ok(days[2].hours.every(hour => !hour.items.length));
+  const last = days[6].hours[23].items[0];
+  page.open({ currentTarget: { dataset: { id: last.id, date: last.occurrenceDate } } });
+  assert.equal(page.data.detailOptions.id, 'last');
+  assert.equal(page.data.detailOptions.date, '2030-04-07');
+  page.closeDetail();
+  page.data.mode = 'day';
+  page.render();
+  assert.equal(page.data.days.length, 1);
+  assert.deepEqual(page.data.days[0].hours, days[0].hours);
+
+  const base = path.resolve(__dirname, '../../miniprogram/subpackages/workspace/pages/calendar/calendar');
+  const markup = fs.readFileSync(base + '.wxml', 'utf8');
+  const grid = markup.slice(markup.indexOf('<scroll-view class="calendar-timeline"'), markup.indexOf('</scroll-view>'));
+  const { loopFixture } = require('../../scripts/lib/wxmlLoopFixture');
+  const layout = loopFixture(grid, 'days', 'day.hours');
+  assert.ok(layout.tag('wx:for="{{days}}"').startsWith('<block '), '每天不能再套入各自独立的纵向布局');
+  assert.ok(layout.tag('calendar-week-columns-wide').includes("mode === 'week'"));
+  assert.ok(layout.tag('calendar-timeline').includes("scroll-x=\"{{mode === 'week'}}\""));
+  assert.ok(layout.tag('wx:for="{{hour.items}}"').includes('bindtap="open"'));
+  assert.ok(layout.tag('wx:for="{{day.allDayItems}}"').includes('bindtap="open"'));
+  const css = fs.readFileSync(base + '.wxss', 'utf8').split('.calendar-week-columns-wide {')[1].split('}')[0];
+  assert.match(css, /grid-auto-flow:\s*column/);
+  assert.ok(css.includes('grid-template-columns:repeat(7,minmax(0,1fr))'));
+  assert.ok(css.includes('grid-template-rows:auto repeat(24,auto)'));
+});
+
 test('calendar detail opens in place and editing keeps the selected period', () => {
   const { instance: page, routes } = mount('pages/calendar/calendar.js');
   page.onLoad({ date: '2026-11-02', mode: 'week' });
@@ -166,6 +301,28 @@ test('calendar viewing scope sends only the selected scope and restores own scop
   const count = calls.length;
   page.setManaged({ detail: { value: '1' } });
   assert.equal(calls.length, count);
+});
+
+test('calendar empty results distinguish search and source from the viewing scope', async () => {
+  const { instance: page } = mount('pages/calendar/calendar.js', async input => input.name === 'getCalendarConfiguration'
+    ? { status: 'success', timezoneOffset: 480, permissions: { manage: true } }
+    : { status: 'success', items: [] });
+  const noMatch = require('../../shared/locales/zh-CN/home').text.noMatchingResults;
+  page.onLoad({ date: '2026-11-02' });
+  page.data.managed = true;
+  await page.load();
+  assert.equal(page.data.emptyText, page.data.copy.empty);
+  page.search({ detail: { value: '  Example  ' } });
+  assert.equal(page.data.emptyText, noMatch);
+  page.search({ detail: { value: '   ' } });
+  assert.equal(page.data.emptyText, page.data.copy.empty);
+  page.setSource({ detail: { value: 1 } });
+  assert.equal(page.data.emptyText, noMatch);
+  page.setSource({ detail: { value: 0 } });
+  assert.equal(page.data.emptyText, page.data.copy.empty);
+  const markup = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/workspace/pages/calendar/calendar.wxml'), 'utf8');
+  assert.ok(markup.includes('!visibleItems.length && listReady && !notice && !loading'));
+  assert.ok(markup.includes('{{emptyText}}'));
 });
 
 test('calendar failed date changes never show the previous date under the new heading', async () => {
@@ -227,6 +384,17 @@ test('calendar confirmation fixes its target, retains failed action and prevents
   assert.equal(detail.data.confirmation, false);
 });
 
+test('日历订阅不混用单次添加的说明，详情页保留原提示', () => {
+  const folder = path.resolve(__dirname, '../../miniprogram/subpackages/workspace/components');
+  const view = name => fs.readFileSync(path.join(folder, name, name + '.wxml'), 'utf8');
+  const system = view('calendar-system');
+  assert.ok(system.includes('{{copy.subscriptionHint}}'));
+  assert.ok(!system.includes('copy.onceHint'));
+  const detail = view('calendar-detail');
+  assert.ok(detail.includes('bindtap="addPhone"'));
+  assert.ok(detail.includes('{{copy.onceHint}}'));
+});
+
 test('subscription write stays locked when hidden and never exposes a late credential', async () => {
   let resolve;
   const response = new Promise(done => { resolve = done; });
@@ -258,4 +426,128 @@ test('copied rule entry is consumed once and hidden rule drafts survive', async 
   await panel.load();
   assert.equal(panel.data.draft, null);
   assert.equal(events.filter(event => event.name === 'entryconsumed').length, 1);
+});
+
+test('calendar source confirmation cannot cross a suspension, permission refresh or changed targets', async () => {
+  let canEdit = true;
+  const original = [{ type: 'scope', departmentIds: ['a','b'], workGroupIds: ['ga','gb'], identityCategoryIds: [] }];
+  let stored = original;
+  const { instance: editor, session, calls, dialogs } = mount('components/calendar-editor/calendar-editor.js', async input => {
+    if (input.name === 'getCalendarConfiguration') return { status: 'success', timezoneOffset: 480, natures: [{ id: 'staff', name: 'Staff' }] };
+    if (input.name === 'saveCalendarParticipants') stored = JSON.parse(JSON.stringify(input.data.targets));
+    return { status: 'success', canEdit, targets: JSON.parse(JSON.stringify(stored)), version: 7 };
+  });
+  editor.initialize({ sourceKind: 'venue_activity', sourceId: 'activity' });
+  const writes = () => calls.filter(input => input.name === 'saveCalendarParticipants');
+  const setScope = async () => {
+    await editor.load();
+    editor.targets({ detail: { value: [{ ...original[0], natureIds: ['staff'] }] } });
+  };
+  const accept = () => ({ confirm: true });
+  session.confirm = accept;
+  await setScope();
+  const suspended = editor.save();
+  editor.suspend();
+  editor.resume();
+  await suspended;
+  assert.equal(writes().length, 0, 'hidden before confirmation');
+  await setScope();
+  const expired = editor.save();
+  session.invalidateRequests();
+  await expired;
+  assert.equal(writes().length, 0, 'obsolete session');
+  await setScope();
+  const revoked = editor.save();
+  canEdit = false;
+  await editor.load();
+  await revoked;
+  assert.equal(editor.data.readonly, true);
+  assert.equal(writes().length, 0, 'permission refreshed');
+  canEdit = true;
+  await setScope();
+  const changed = editor.save();
+  editor.targets({ detail: { value: [{ type: 'self' }] } });
+  await changed;
+  assert.equal(writes().length, 0, 'scope changed');
+  await setScope();
+  session.confirm = () => ({ confirm: false });
+  await editor.save();
+  assert.equal(writes().length, 0);
+  const final = [{ ...original[0], natureIds: ['staff'], departmentIds: ['b'], workGroupIds: ['gb'] }, { type: 'self' }];
+  editor.targets({ detail: { value: final } });
+  const count = dialogs.length;
+  session.confirm = accept;
+  await Promise.all([editor.save(),editor.save()]);
+  assert.equal(dialogs.length, count + 1);
+  assert.equal(writes().length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(writes()[0].data.targets)), final);
+  assert.equal(writes()[0].data.sourceId, 'activity');
+  assert.equal(writes()[0].data.version, 7);
+  await editor.load();
+  assert.deepEqual(editor.data.draft.targets, final);
+});
+
+test('calendar all-day round trips only undo an automatic exclusive end date, including after a scope switch', async () => {
+  const occurrences = require('../src/core/services/calendarOccurrences');
+  const date = '2028-02-29';
+  let detail;
+  const respond = async ({ name, data }) => {
+    if (name === 'getCalendarConfiguration') return { status: 'success', timezoneOffset: 480 };
+    if (name === 'getCalendar') return { status: 'success', items: [detail] };
+    assert.equal(name, 'saveCalendarEvent');
+    assert.equal(Object.hasOwn(data, 'autoEndDate'), false);
+    const spec = occurrences.normalizeSpec(data, 480);
+    detail = { id: 'event', version: 1, occurrenceDate: data.startDate, canUpdate: true,
+      visibility: data.visibility, targets: data.targets, form: occurrences.form(spec),
+      startAt: new Date(spec.startAt).toISOString(), endAt: new Date(spec.endAt).toISOString() };
+    return { status: 'success', id: detail.id };
+  };
+  const open = async options => {
+    const { instance: editor } = mount('components/calendar-editor/calendar-editor.js', respond);
+    editor.initialize(options);
+    await editor.load();
+    assert.equal(editor.data.failed, false);
+    return editor;
+  };
+  const set = (field, value) => ({ currentTarget: { dataset: { field } }, detail: { value } });
+  const toggle = value => ({ detail: { value } });
+  const editor = await open({ date });
+  editor.field(set('title', 'Test event'));
+  for (let index = 0; index < 2; index++) {
+    editor.allDay(toggle(true));
+    assert.equal(editor.data.draft.endDate, '2028-03-01');
+    editor.allDay(toggle(false));
+    assert.equal(editor.data.draft.endDate, date);
+  }
+  await editor.save();
+  assert.equal(editor.data.saved, true);
+  assert.equal(Date.parse(detail.endAt) - Date.parse(detail.startAt), 3600000);
+  const edit = await open({ id: detail.id, date });
+  assert.equal(edit.data.draft.endTime, '10:00');
+  edit.allDay(toggle(true));
+  edit.scope(toggle('2'));
+  edit.allDay(toggle(true));
+  edit.field(set('endDate', '2028-03-03'));
+  edit.scope(toggle('1'));
+  edit.allDay(toggle(false));
+  assert.equal(edit.data.draft.endDate, date);
+  edit.scope(toggle('2'));
+  edit.allDay(toggle(false));
+  assert.equal(edit.data.draft.endDate, '2028-03-03');
+  edit.allDay(toggle(true));
+  edit.allDay(toggle(false));
+  assert.equal(edit.data.draft.endDate, '2028-03-03');
+  await edit.save();
+  assert.equal(edit.data.saved, true);
+  const again = await open({ id: detail.id, date });
+  assert.equal(again.data.draft.endDate, '2028-03-03');
+  again.allDay(toggle(true));
+  again.allDay(toggle(false));
+  assert.equal(again.data.draft.endDate, '2028-03-03');
+  again.field(set('endDate', date));
+  again.allDay(toggle(true));
+  again.field(set('startDate', '2028-12-31'));
+  assert.equal(again.data.draft.endDate, '2029-01-01');
+  again.allDay(toggle(false));
+  assert.equal(again.data.draft.endDate, '2028-12-31');
 });

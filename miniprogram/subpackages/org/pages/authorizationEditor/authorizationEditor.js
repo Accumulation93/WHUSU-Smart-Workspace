@@ -1,16 +1,26 @@
 'use strict';
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const appToast = require('../../../../utils/appToast');
 const ui = require('../../../../locales/zh-CN/authorization');
+const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const paginationCopy = require('../../package-resources/locales/zh-CN/auditSigning');
+const { normalizeOptions, roleTags } = require('../../package-resources/components/personnel-picker/personnelPickerModel');
 const editor = require('../../utils/authorizationEditor');
 const presentation = require('../../utils/authorizationPresentation');
 const { callFunction, getErrorText, showShortToast, createResultError, createLocalError } = require('../../../../utils/api');
 const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { splitSystemDateTime, systemDateTimeToIsoUtc, formatDetailTime } = require('../../../../utils/dateTime');
-const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
+const { navigateToTrustedRoute, reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
+
+function unknownWrite(error) {
+  const rejected = (error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408)
+    || /^(authorization_|invalid_authorization_)/.test(error.code || '');
+  return !rejected;
+}
 
 Page({
+  behaviors: [pageKeyboardBehavior],
   openIdentitySettings: function() { if (!this.data.busy) navigateToTrustedRoute('/subpackages/org/pages/authorization/authorization?tab=schemes'); },
   data: { ui, paginationCopy, navTopPx: 0, heroTone: 'blue', kind: 'rule', ready: false, loading: true, busy: false, notice: '', advanced: false,
     unified: false, assignmentMode: 'fixed', selectionText: '', schemeRestrictedOperations: [], schemeNeedsGeneralCapability: false,
@@ -34,17 +44,24 @@ Page({
   onUnload: function() { this.clear(); },
   clear: function() {
     this._active = false; orgSession.invalidateRequests(this); this._state = null; this._directory = null; this._previewRequest = null;
+    this._editorRequest = null;
+    this._impactRoles = [];
     this._delegation = null;
+    this._fixedScopes = [];
     this._blockedSchemeKeys = [];
-    this.setData({ originalSections: null, delegation: null, delegationSections: null, formAvailable: false,
+    this.setData({ allocationDirectory: {}, impactText: '', impactPage: 1, impactPages: 1, impactPageText: '', originalSections: null, delegation: null, delegationSections: null, formAvailable: false,
       delegationOptions: [], inheritedPeriods: [], inheritedSubjects: false, controlledLabels: [], periods: [], previewPeriods: [],
       selectedCapabilityPage: 1, selectedCapabilityPages: 1, selectedCapabilityPageText: '', selectedCapabilityRows: [],
-      schemeRestrictedOperations: [], schemeNeedsGeneralCapability: false });
-    this.setData({ ready: false, draft: null, sections: null, capabilityBusinesses: [], capabilityKeyword: '', capabilitySearchActive: false, searchCollapsed: {}, selectedCapabilitiesOnly: false, selectedCapabilityText: '', expanded: {}, fieldOptions: [], fieldsIncompatible: false, picker: '', pickerOptions: [], pickerValue: [], preview: null, impactRows: [], busy: false, directory: {}, schemes: [], recipientNames: [] });
+      schemeRestrictedOperations: [], schemeNeedsGeneralCapability: false,
+      ready: false, draft: null, sections: null, capabilityBusinesses: [], capabilityKeyword: '', capabilitySearchActive: false, searchCollapsed: {}, selectedCapabilitiesOnly: false, selectedCapabilityText: '', expanded: {}, fieldOptions: [], fieldsIncompatible: false, picker: '', pickerOptions: [], pickerValue: [], preview: null, impactRows: [], busy: false, directory: {}, schemes: [], recipientNames: [] });
   },
   load: async function() {
+    if (!this._active || this.data.busy) return;
+    this._previewRequest = null;
+    this._impactRoles = [];
     const request = orgSession.beginRequest(this, 'authorizationEditor');
-    this.setData({ loading: true, ready: false, notice: '' });
+    this._editorRequest = request;
+    this.setData({ loading: true, ready: false, formAvailable: false, notice: '', preview: null, impactRows: [], impactText: '' });
     try {
       const management = await callFunction({ name: 'getAuthorizationManagement', data: {} });
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
@@ -76,6 +93,7 @@ Page({
       const requiresDelegation = !this._state.isSuper && (this.data.kind !== 'delegation' || unified);
       const options = this._state.delegationOptions || [];
       this._delegation = null;
+      this._fixedScopes = [];
       if (requiresDelegation) {
         const isScheme = this.data.kind === 'scheme';
         const scopedDraft = isScheme && this._blockedSchemeKeys.length ? this.withoutRestrictedSchemeKeys(draft) : draft;
@@ -118,6 +136,24 @@ Page({
     }
     const schemeRestrictedOperations = (this._blockedSchemeKeys || []).filter(key => draft.policy.capabilities.includes(key))
       .map(key => ({ key, label: presentation.capabilityLabel(key, this._state.catalog, ui) }));
+    // 仅在本次编辑中按岗位条件组保留原选择。本人、指定人员等其他范围的增删不改变组序。
+    const sections = presentation.policySections(draft.policy, this._directory, this._state.catalog, ui);
+    const previous = this._fixedScopes || [];
+    this._fixedScopes = [];
+    draft.policy.scopes.forEach((scope, index) => {
+      if (scope.kind !== 'assignmentScope') return;
+      const last = previous[this._fixedScopes.length] || {};
+      const fixed = {};
+      const hidden = {};
+      for (const [key, value] of Object.entries(scope.dimensions || {})) {
+        const ids = value === 'same' ? last[key] : value;
+        if (!Array.isArray(ids) || !ids.length) continue;
+        fixed[key] = ids;
+        if (value === 'same') hidden[key] = ids;
+      }
+      this._fixedScopes.push(fixed);
+      sections.scopes[index].fixed = hidden;
+    });
     this.setData({ draft, schemes, selectionText, hasAllocationPermissions, allocationDirectory: scopedDirectory, delegation: delegation || null, formAvailable: !this.data.requiresDelegation || !!delegation && (this.data.kind === 'scheme' || !delegation.includesOwnRole),
       delegationIndex: delegation ? this.data.delegationOptions.findIndex(item => item.id === delegation.id) : 0,
       delegationSections: delegation ? presentation.policySections(delegation.envelope, this._directory, this._state.catalog, ui) : null,
@@ -129,7 +165,7 @@ Page({
       controlledLabels: this._state.catalog.filter(item => item.systemControlled && draft.policy.capabilities.includes(item.key)).map(item => presentation.capabilityLabel(item.key, this._state.catalog, ui)),
       schemeRestrictedOperations, schemeNeedsGeneralCapability: false,
       ...this.buildSelectedCapabilities(draft, this.data.capabilityKeyword, this.data.selectedCapabilityPage),
-      sections: presentation.policySections(draft.policy, this._directory, this._state.catalog, ui), capabilityBusinesses: this.buildCapabilityBusinesses(draft), selectedCapabilityText: ui.selectedOperations(draft.policy.capabilities.length), recipientNames,
+      sections, capabilityBusinesses: this.buildCapabilityBusinesses(draft), selectedCapabilityText: ui.selectedOperations(draft.policy.capabilities.length), recipientNames,
       organizationSelected: draft.policy.scopes.some(item => item.kind === 'organization'), selfSelected: draft.policy.scopes.some(item => item.kind === 'self'),
       organizationScope: availableScopes.includes('organization'), selfScope: availableScopes.includes('self'), assignmentScope: availableScopes.includes('assignmentScope'),
       peopleScope: unified && availableScopes.includes('people'),
@@ -178,7 +214,9 @@ Page({
     this.setData({ notice: '' });
     this.updateDraft(this.withoutRestrictedSchemeKeys(this.data.draft));
   },
-  nameInput: function(event) { this.setData({ 'draft.name': event.detail.value }); },
+  nameInput: function(event) {
+    if (this.data.ready && !this.data.busy && !this.data.preview) this.setData({ 'draft.name': event.detail.value });
+  },
   selectDelegationDraft: function(draft, option, preserve) {
     const next = editor.selectDelegation(draft, option, preserve);
     return next;
@@ -192,7 +230,7 @@ Page({
       if (!result.confirm) return;
     }
     if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
-    this._delegation = option; this._previewRequest = null;
+    this._delegation = option; this._previewRequest = null; this._fixedScopes = [];
     this.setData({ advanced: this.data.kind !== 'rule', notice: '', preview: null, expanded: {} });
     const next = this.selectDelegationDraft(this.data.draft, option);
     this.setData({ assignmentMode: editor.assignmentMethod(next) });
@@ -221,6 +259,7 @@ Page({
     this.setData({ advanced: !this.data.advanced, notice: '' });
   },
   searchCapabilities: function(event) {
+    if (!this.data.ready || this.data.busy || this.data.preview) return;
     const view = { capabilityKeyword: event.detail.value, selectedCapabilitiesOnly: this.data.selectedCapabilitiesOnly };
     this.setData(Object.assign(view, this.buildSelectedCapabilities(this.data.draft, view.capabilityKeyword, 1), { capabilitySearchActive: !!view.capabilityKeyword.trim(), searchCollapsed: {},
       capabilityBusinesses: this.buildCapabilityBusinesses(this.data.draft, view) }));
@@ -259,13 +298,20 @@ Page({
     if (!['subjects', 'scopes', 'allocationSubjects'].includes(part)) return;
     const draft = editor.createDraft(this.data.draft);
     if (!draft.policy[part]) draft.policy[part] = [];
+    if (part === 'scopes') draft.policy.scopes = draft.policy.scopes.filter(scope => scope.kind !== 'organization');
     draft.policy[part].push({ kind: 'assignmentScope', dimensions: {} }); this.updateDraft(draft);
   },
   removeGroup: function(event) {
     const part = event.currentTarget.dataset.part;
     const index = Number(event.currentTarget.dataset.index);
     if (!['subjects', 'scopes', 'allocationSubjects'].includes(part) || !Number.isInteger(index) || index < 0) return;
-    const draft = editor.createDraft(this.data.draft); draft.policy[part].splice(index, 1); this.updateDraft(draft);
+    const draft = editor.createDraft(this.data.draft);
+    if (part === 'scopes' && draft.policy.scopes[index] && draft.policy.scopes[index].kind === 'assignmentScope') {
+      const slot = draft.policy.scopes.slice(0, index).filter(scope => scope.kind === 'assignmentScope').length;
+      this._fixedScopes.splice(slot, 1);
+    }
+    draft.policy[part].splice(index, 1);
+    this.updateDraft(draft);
   },
   dimensions: function(event) {
     const part = event.currentTarget.dataset.part;
@@ -361,16 +407,70 @@ Page({
     if (this._delegation) return;
     this.updateDraft(editor.toggleScope(this.data.draft, kind));
   },
+  canUseDraft: function() {
+    return this._active && !this.data.busy && this.data.ready && !this.data.loading
+      && orgSession.isRequestCurrent(this, this._editorRequest);
+  },
+  showDraftIssue: function() {
+    if (!this._active || this.data.busy || this.data.loading) return;
+    const changed = this.data.ready && !orgSession.isRequestCurrent(this, this._editorRequest);
+    const notice = changed ? feedback.roleUnavailable : this.data.notice || ui.conflict;
+    if (changed) {
+      this.clear();
+      this._active = true;
+      this.setData({ notice });
+    }
+    appToast.showModal({ title: notice === feedback.writeResultUnknown ? feedback.unknownTitle : feedback.incompleteTitle, content: notice, showCancel: false });
+  },
+  impactPageData: function(page) {
+    const size = 20;
+    const total = Math.max(1, Math.ceil(this._impactRoles.length / size));
+    const offset = (page - 1) * size;
+    const impactRows = this._impactRoles.slice(offset, offset + size).map(item => ({
+      key: item.role + ':' + item.subjectId, name: item.name,
+      assignmentLabel: item.role === 'admin' ? ui.adminGrants : '',
+      tags: item.role !== 'admin' && item.position ? roleTags(item.position) : [],
+      before: (item.before && item.before.capabilities || []).map(key => presentation.capabilityLabel(key, this._state.catalog, ui)),
+      beforeFields: item.before ? presentation.policySections(item.before, this._directory, this._state.catalog, ui).fieldLabels : [],
+      afterFields: item.after ? presentation.policySections(item.after, this._directory, this._state.catalog, ui).fieldLabels : [],
+      after: (item.after && item.after.capabilities || []).map(key => presentation.capabilityLabel(key, this._state.catalog, ui))
+    }));
+    return { impactRows, impactPage: page, impactPages: total, impactPageText: ui.unified.permissionPage(page, total) };
+  },
+  changeImpactPage: function(event) {
+    if (!this.data.preview || !this.canUseDraft()) return this.showDraftIssue();
+    const direction = Number(event.currentTarget.dataset.direction);
+    const next = this.data.impactPage + direction;
+    if (![1, -1].includes(direction) || next < 1 || next > this.data.impactPages) return;
+    const preview = this._previewRequest;
+    this.setData(this.impactPageData(next), () => {
+      if (this._active && preview === this._previewRequest && orgSession.isRequestCurrent(this, this._editorRequest)) {
+        wx.pageScrollTo({ selector: '#impact-row-0', offsetTop: -this.data.navTopPx, duration: 0 });
+      }
+    });
+  },
   review: async function() {
-    if (this.data.busy) return;
-    if (!this.data.formAvailable) { this.setData({ notice: this._delegation && this._delegation.includesOwnRole ? ui.delegationIncludesOwnRole : ui.chooseDelegation }); return; }
+    if (!this.canUseDraft()) return this.showDraftIssue();
+    if (this.data.preview || this.data.picker) return;
+    if (!this.data.formAvailable) {
+      const notice = this._delegation && this._delegation.includesOwnRole ? ui.delegationIncludesOwnRole : ui.chooseDelegation;
+      this.setData({ notice });
+      appToast.showModal({ title: feedback.incompleteTitle, content: notice, showCancel: false });
+      return;
+    }
     const request = orgSession.beginRequest(this, 'authorizationSave');
+    this._previewRequest = null;
     this.setData({ busy: true, notice: '' });
+    let writing = false;
     try {
+      if (typeof wx.hideKeyboard === 'function') {
+        try { wx.hideKeyboard({}); } catch (_) {}
+      }
       if (this.data.kind === 'scheme') {
         const draft = this.data.draft;
         if (this.data.schemeRestrictedOperations.length) throw createLocalError(ui.unified.schemePublishBlocked);
         if (!draft.name.trim()) throw createLocalError(ui.invalidPolicy);
+        writing = true;
         const result = await callFunction({ name: 'saveAuthorizationScheme', data: { identityModel: 'unified', id: draft.id, version: draft.version, delegationId: draft.delegationId, name: draft.name.trim(), capabilities: draft.policy.capabilities } });
         if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
         if (result.status !== 'success') {
@@ -378,7 +478,7 @@ Page({
           error.data = result;
           throw error;
         }
-        showShortToast(ui.saveSuccess); wx.navigateBack();
+        this.finishSave();
       } else {
         if (this.data.kind === 'rule' && this.data.roleBindingOnly
           && !this.data.draft.schemeId) throw createLocalError(ui.chooseIdentity);
@@ -395,20 +495,34 @@ Page({
         if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
         if (result.status !== 'success') throw createResultError(result, ui.operationFailed);
         if (payload.assignmentMode === 'snapshot' && !result.previewToken) throw createLocalError(ui.unified.snapshotSelectionChanged);
-        this._previewRequest = result.previewToken ? Object.assign(payload, { previewToken: result.previewToken }) : payload;
+        const impact = result.impact;
+        if (!impact || !Array.isArray(impact.roles) || impact.roles.length !== impact.roleCount
+          || !Number.isInteger(impact.peopleCount) || impact.peopleCount < 0 || impact.peopleCount > impact.roleCount
+          || (result.revision != null && result.revision !== this._state.revision)) throw createLocalError(ui.conflict);
         const previewPolicy = this.data.kind === 'delegation' ? result.delegation.envelope : result.rule.policy;
         this.updateDraft(Object.assign({}, draft, { policy: previewPolicy }));
-        this.setData({ preview: result, previewPeriods: ['startsAt', 'endsAt'].filter(key => previewPolicy[key]).map(key => ({ key, label: ui[key], value: formatDetailTime(previewPolicy[key]) })), impactText: ui.impactCount(result.impact.peopleCount, result.impact.roleCount),
-          impactRows: result.impact.roles.map(item => ({ key: item.role + ':' + item.subjectId, name: item.name,
-            assignmentLabel: item.role === 'admin' ? ui.adminGrants : presentation.assignmentLabel(item),
-            before: (item.before && item.before.capabilities || []).map(key => presentation.capabilityLabel(key, this._state.catalog, ui)),
-            beforeFields: item.before ? presentation.policySections(item.before, this._directory, this._state.catalog, ui).fieldLabels : [],
-            afterFields: item.after ? presentation.policySections(item.after, this._directory, this._state.catalog, ui).fieldLabels : [],
-            after: (item.after && item.after.capabilities || []).map(key => presentation.capabilityLabel(key, this._state.catalog, ui)) })) });
+        // 原始预览仅在逻辑层保留。切换页码不修改授权对象或确认参数。
+        const positions = normalizeOptions(impact.roles.filter(item => item.role !== 'admin')
+          .map(item => Object.assign({}, item, { assignmentId: item.subjectId })), 'assignment');
+        const byAssignment = new Map(positions.map(item => [item.assignmentId, item]));
+        this._impactRoles = impact.roles.map(item => item.role === 'admin' ? item
+          : Object.assign({}, item, { position: byAssignment.get(item.subjectId) }));
+        const firstPage = this.impactPageData(1);
+        this._previewRequest = result.previewToken ? Object.assign(payload, { previewToken: result.previewToken }) : payload;
+        this.setData({ ...firstPage, preview: true,
+          previewPeriods: ['startsAt', 'endsAt'].filter(key => previewPolicy[key]).map(key => ({ key, label: ui[key], value: formatDetailTime(previewPolicy[key]) })),
+          impactText: ui.impactCount(impact.peopleCount, impact.roleCount) });
         wx.pageScrollTo({ scrollTop: 0, duration: 0 });
       }
     } catch (error) {
       if (this._active && orgSession.isRequestCurrent(this, request)) {
+        this._previewRequest = null;
+        this._impactRoles = [];
+        if (writing && unknownWrite(error)) {
+          this.setData({ notice: feedback.writeResultUnknown });
+          if (!error.silent) appToast.showModal({ title: feedback.unknownTitle, content: feedback.writeResultUnknown, showCancel: false });
+          return;
+        }
         if (this.data.kind === 'scheme' && error.code === 'authorization_special_capabilities') {
           const keys = error.data && error.data.blockedCapabilityKeys || [];
           this._blockedSchemeKeys = Array.from(new Set(this._blockedSchemeKeys.concat(keys)));
@@ -417,14 +531,28 @@ Page({
         } else {
           this.setData({ notice: ui.unified[error.code] || ui[error.code] || getErrorText(error, ui.operationFailed) });
         }
+        if (this.data.notice && !error.silent) appToast.showModal({ title: feedback.incompleteTitle, content: this.data.notice, showCancel: false });
       }
     } finally {
       if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ busy: false });
     }
   },
-  revise: function() { if (!this.data.busy) { this._previewRequest = null; this.setData({ preview: null, impactRows: [] }); } },
+  revise: function() {
+    if (!this.data.preview || !this.canUseDraft()) return this.showDraftIssue();
+    this._previewRequest = null;
+    this._impactRoles = [];
+    this.setData({ preview: null, impactRows: [], impactText: '', previewPeriods: [] });
+  },
+  finishSave: function() {
+    this.clear();
+    const request = orgSession.beginRequest(this, 'authorizationEditorReturn');
+    showShortToast(ui.saveSuccess, 'success');
+    wx.navigateBack({ fail: () => {
+      if (orgSession.isRequestCurrent(this, request)) reLaunchTrustedRoute('/subpackages/org/pages/authorization/authorization');
+    } });
+  },
   save: async function() {
-    if (this.data.busy || !this._previewRequest) return;
+    if (!this._previewRequest || !this.data.preview || !this.canUseDraft()) return this.showDraftIssue();
     const request = orgSession.beginRequest(this, 'authorizationSave');
     this.setData({ busy: true, notice: '' });
     try {
@@ -432,9 +560,16 @@ Page({
         data: Object.assign({}, this._previewRequest, { identityModel: 'unified' }) });
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
       if (result.status !== 'success') throw createResultError(result, ui.operationFailed);
-      showShortToast(ui.saveSuccess); wx.navigateBack();
+      this.finishSave();
     } catch (error) {
-      if (this._active && orgSession.isRequestCurrent(this, request)) { this._previewRequest = null; this.setData({ notice: getErrorText(error, ui.operationFailed), preview: null, impactRows: [] }); }
+      if (this._active && orgSession.isRequestCurrent(this, request)) {
+        this._previewRequest = null;
+        this._impactRoles = [];
+        const rejected = !unknownWrite(error);
+        const notice = rejected ? getErrorText(error, feedback.writeRejected) : feedback.writeResultUnknown;
+        this.setData({ notice, preview: null, impactRows: [], impactText: '', previewPeriods: [] });
+        if (notice && !error.silent) appToast.showModal({ title: rejected ? feedback.incompleteTitle : feedback.unknownTitle, content: notice, showCancel: false });
+      }
     } finally {
       if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ busy: false });
     }

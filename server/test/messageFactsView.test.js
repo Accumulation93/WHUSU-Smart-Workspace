@@ -4,6 +4,23 @@ const assert = require('node:assert/strict');
 const { describeMessage, messageCategory } = require('../../shared/messageFactsView');
 const copy = require('../../shared/locales/zh-CN/messageFacts');
 
+test('门户和消息列表仅在有可信工作角色时显示标签，旧消息不显示空色块', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const name of ['main/pages/portal/portal','message/pages/messageCenter/messageCenter']) {
+    const markup = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages', name + '.wxml'), 'utf8');
+    const roles = markup.split('\n').filter(line => line.includes('{{item.workContextName}}<'));
+    assert.equal(roles.length, 2);
+    for (const role of roles) assert.ok(role.includes('wx:elif="{{item.workContextName}}"'));
+    assert.equal(markup.split('wx:if="{{item.workContextTags.length}}"').length - 1, 2);
+    assert.equal(markup.split('class="ui-role-tag ui-role-tag-{{tag.kind}}"').length - 1, 2);
+  }
+  for (const notification of [false, true]) {
+    assert.equal(describeMessage({identityName:'UNTRUSTED'},copy,{notification}).workContextName,'');
+    assert.equal(describeMessage({assignmentLabel:'副部长'},copy,{notification}).workContextName,'副部长');
+  }
+});
+
 test('日程提醒兼容历史系统分类，其他通知不误归类', () => {
   assert.equal(messageCategory({ type: 'calendar_reminder', category: 'system' }), 'calendar');
   assert.equal(messageCategory({ type: 'calendar_reminder', category: 'calendar' }), 'calendar');

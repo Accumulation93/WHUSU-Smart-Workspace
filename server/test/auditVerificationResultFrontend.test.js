@@ -43,6 +43,21 @@ for (const status of ['passed', 'failed', 'indeterminate', 'legacy_partial']) {
   assert.equal(component.data.view.files[0].summary.length, 4);
   if (status !== 'passed') assert.notEqual(component.data.view.files[0].steps[0].name, '同名');
 }
+for (const status of ['passed', 'legacy_partial', 'failed', 'indeterminate']) {
+  const checks = { ...verifiedChecks, platformCertificate: { status: 'indeterminate' }, identityBinding: { status } };
+  const original = { verificationVersion: 2, overallStatus: 'indeterminate',
+    files: [{ overallStatus: 'indeterminate', checks, steps: [{ name: '未确认来源', status: 'passed' }] }] };
+  component.present(original);
+  const file = component.data.view.files[0];
+  assert.equal(file.platformVerified, false);
+  assert.equal(file.steps.length, 0);
+  const summary = file.summary.find(item => item.key === 'identityBinding');
+  const expected = status === 'passed' ? 'indeterminate' : status;
+  assert.equal(summary.state, expected);
+  assert.equal(summary.text, require('../../shared/locales/zh-CN/signingEvidence').simpleResults.identityBinding[expected]);
+  assert.equal(file.checks.find(item => item.key === 'identityBinding').state, status);
+  assert.equal(original.files[0].checks.identityBinding.status, status);
+}
 for (const malformed of [null, {}, 'invalid', [null], [{ steps: {} }], [{ cms: [null] }]]) {
   definition.methods.present.call(component, { verificationVersion: 2, overallStatus: 'passed', files: malformed });
   assert.equal(component.data.view.state, 'indeterminate');
@@ -96,6 +111,10 @@ definition.methods.present.call(component, { verificationVersion: 2, overallStat
   ...verifiedChecks, platformCertificate: { status: 'failed' }, externalTrust: { status: 'failed' }
 } }] });
 assert.equal(component.data.view.files[0].failures.length, 2, '专业检查中的失败也必须在默认摘要显示');
+definition.methods.present.call(component, { verificationVersion: 2, overallStatus: 'passed', files: [{ overallStatus: 'passed',
+  checks: verifiedChecks, trustedTimestamp: { status: 'passed', reasonCode: 'timestamp_verified' } }] });
+assert.equal(component.data.view.files[0].trustedTimestampVerified, true);
+assert(fileMarkup.includes('!file.trustedTimestampVerified'), '验证到可信时间戳后不得继续显示仅平台记录时间的说明');
 for (const page of ['miniprogram/subpackages/audit/pages/verification/verification', 'miniprogram/subpackages/workspace/pages/admin/admin',
   'miniprogram/subpackages/audit/pages/verificationReport/verificationReport']) {
   const json = JSON.parse(fs.readFileSync(path.join(root, page + '.json'), 'utf8'));

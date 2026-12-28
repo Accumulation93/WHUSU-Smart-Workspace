@@ -7,7 +7,25 @@
  * 一个 action 事件交回页面处理，避免把保存、校验、排序逻辑复制到组件里。
  * 拖动排序在组件内部完成（虚影与插入位置都在组件里），松手时只上报起止位置。
  */
+const dialogFocus=require('../../../../../../../../../utils/dialogFocus');
+const editorBody='#kb-hrTemplate';
+
+function rowInsertionIndex(rects,touchY){
+const index=rects.findIndex(rect=>touchY<rect.top+rect.height/2);
+return index<0?rects.length:index;
+}
+
+function dragGhostTop(state){
+const height=state.ghostHeight||0;
+const offset=state.fingerOffset||0;
+
+const top=state.touchY-(height&&offset>height?height/2:offset);
+const viewport=state.viewport;
+return viewport?Math.max(viewport.top,Math.min(viewport.bottom-height,top)):top;
+}
+
 Component({
+behaviors:[dialogFocus.dialogFocusBehavior],
 options:{
 styleIsolation:'apply-shared',
 multipleSlots:false
@@ -38,13 +56,65 @@ ghostWidth:0,
 ghostLabel:''
 },
 
+lifetimes:{
+detached(){
+this._drag=null;
+this._revealRequest=null;
+}
+},
+
+pageLifetimes:{
+hide(){
+this._revealRequest=null;
+if(this._drag)this.endRowDrag(true);
+}
+},
+
 methods:{
+noop(){},
+
+scrollEditorTo(value){
+const top=Math.max(0,Math.round(value));
+const previous=this.data.dialogFieldScroll&&this.data.dialogFieldScroll.hrTemplate;
+this.setData({'dialogFieldScroll.hrTemplate':previous===top?top+0.1:top});
+},
+
+
+revealField(fieldId){
+const request=this._revealRequest={};
+dialogFocus.stop(this);
+wx.nextTick(()=>{
+if(request!==this._revealRequest||this._drag)return;
+if(!fieldId){
+this.scrollEditorTo(0);
+return;
+}
+const query=this.createSelectorQuery();
+query.select(editorBody).fields({rect:true,scrollOffset:true});
+query.selectAll('.hr-template-field-item').boundingClientRect();
+query.exec(([body,rows])=>{
+if(request!==this._revealRequest||this._drag|| !body|| !rows)return;
+const row=rows.find(item=>item.id==='hr-template-field-'+fieldId);
+if(row)this.scrollEditorTo((body.scrollTop||0)+row.top-body.top-6);
+});
+});
+},
+
+cancelReveal(){
+this._revealRequest=null;
+},
+
 emit(action,detail){
 this.triggerEvent('action',Object.assign({action},detail||{}));
 },
 
 onTemplateInput(e){
 this.emit('template-input',{field:String(e.currentTarget.dataset.field||''),value:e.detail.value});
+},
+
+
+onEditorLineChange(e){
+if(!this._drag)this.onDialogFieldLineChange(e);
 },
 
 onEditModeChange(e){
@@ -141,11 +211,15 @@ this.emit('cancel');
      * 手柄自己拦住触摸，所以拖动期间页面不跟手滚动；手指到边缘时再程序化翻页。
      */
 startRowDrag(config){
-if(this._drag)return;
+if(this._drag|| !Number.isFinite(config.touchY))return;
 const touchY=config.touchY;
-this._drag=Object.assign({},config,{touchY});
+this.cancelReveal();
+dialogFocus.stop(this);
+const state=this._drag=Object.assign({},config,{fields:this.data.form.fields});
 this._dragLastFrame=0;
-this._dragViewport={top:0,bottom:wx.getSystemInfoSync().windowHeight};
+this.createSelectorQuery().select(editorBody).boundingClientRect(body=>{
+if(this._drag===state)state.viewport=body;
+}).exec();
 this.setData({
 dragIndex:config.kind==='field'?config.index:-1,
 optionDragFieldIndex:config.kind==='option'?config.fieldIndex:-1,
@@ -155,22 +229,30 @@ ghostVisible:false,
 ghostLabel:String(config.label==null?'':config.label)
 });
 this.queryRects(config.selector,(rects)=>{
-this._dragRects=rects;
 const rect=rects[config.visibleIndex];
-if(!rect)return;
-this._dragFingerOffset=(touchY==null?rect.top:touchY)-rect.top;
+if(state.ending|| !rect)return;
+state.fingerOffset=Math.max(0,touchY-rect.top);
 this.setData({
 ghostVisible:true,
-ghostTop:rect.top,
+ghostTop:dragGhostTop(state),
 ghostLeft:rect.left,
 ghostWidth:rect.width
+},()=>{
+if(this._drag!==state||state.ending)return;
+this.createSelectorQuery().select('.hr-field-drag-ghost').boundingClientRect(ghost=>{
+if(this._drag!==state||state.ending|| !ghost|| !ghost.height)return;
+state.ghostHeight=ghost.height;
+const ghostTop=dragGhostTop(state);
+if(ghostTop!==this.data.ghostTop)this.setData({ghostTop});
+}).exec();
 });
 });
 },
 
 queryRects(selector,callback){
+const state=this._drag;
 this.createSelectorQuery().selectAll(selector).boundingClientRect((rects)=>{
-if(!this._drag)return;
+if(state!==this._drag)return;
 callback((rects||[]).filter((rect)=>{
 if(!this._drag.filterKey)return true;
 return String(rect.dataset&&rect.dataset[this._drag.filterKey])===String(this._drag.filterValue);
@@ -180,16 +262,16 @@ return String(rect.dataset&&rect.dataset[this._drag.filterKey])===String(this._d
 
 moveRowDrag(e){
 const state=this._drag;
-if(!state)return;
+if(!state||state.ending)return;
 const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch)return;
-const touchY=touch.clientY!=null?touch.clientY:touch.pageY;
+if(!touch|| !Number.isFinite(touch.clientY))return;
+const touchY=touch.clientY;
 state.touchY=touchY;
 const now=Date.now();
 if(this._dragLastFrame&&now-this._dragLastFrame<33)return;
 this._dragLastFrame=now;
 
-const viewport=this._dragViewport;
+const viewport=state.viewport;
 if(viewport){
 const edge=Math.min(70,(viewport.bottom-viewport.top)*0.22);
 let delta=0;
@@ -199,27 +281,19 @@ delta= -Math.round(6*Math.min((viewport.top+edge-touchY)/edge,3));
 delta=Math.round(6*Math.min((touchY-viewport.bottom+edge)/edge,3));
 }
 if(delta){
-this.createSelectorQuery().selectViewport().scrollOffset((scroll)=>{
-if(!this._drag)return;
-const nextTop=Math.max(0,Number(scroll&&scroll.scrollTop||0)+delta);
-if(typeof wx.pageScrollTo==='function')wx.pageScrollTo({scrollTop:nextTop,duration:0});
+this.createSelectorQuery().select(editorBody).scrollOffset((scroll)=>{
+if(this._drag!==state||state.ending|| !scroll)return;
+
+if(delta<0?state.touchY>=viewport.top+edge:state.touchY<=viewport.bottom-edge)return;
+this.scrollEditorTo(Number(scroll.scrollTop||0)+delta);
 }).exec();
 }
 }
 
 this.queryRects(state.selector,(rects)=>{
-this._dragRects=rects;
-let insertIndex=rects.length;
-for(let i=0;i<rects.length;i+=1){
-if(touchY<rects[i].top+rects[i].height/2){
-insertIndex=i;
-break;
-}
-}
-const offset=this._dragFingerOffset||0;
-const draggedHeight=rects[state.visibleIndex]?rects[state.visibleIndex].height:0;
-let ghostTop=touchY-offset;
-if(viewport)ghostTop=Math.max(viewport.top,Math.min(viewport.bottom-draggedHeight,ghostTop));
+if(state.ending|| !rects.length)return;
+const insertIndex=rowInsertionIndex(rects,state.touchY);
+const ghostTop=dragGhostTop(state);
 const update={};
 if(insertIndex!==this.data.dragInsertIndex)update.dragInsertIndex=insertIndex;
 if(ghostTop!==this.data.ghostTop)update.ghostTop=ghostTop;
@@ -227,13 +301,33 @@ if(Object.keys(update).length)this.setData(update);
 });
 },
 
-endRowDrag(){
+endRowDrag(cancelled,touchY){
 const state=this._drag;
+if(!state||(state.ending&& !cancelled))return;
+if(cancelled){
+this.resetRowDrag();
+return;
+}
+
+state.ending=true;
+if(Number.isFinite(touchY))state.touchY=touchY;
+this.queryRects(state.selector,rects=>{
+this.resetRowDrag();
+const fields=this.data.form&&this.data.form.fields;
+if(fields!==state.fields|| !rects[state.visibleIndex])return;
+const insertIndex=rowInsertionIndex(rects,state.touchY);
+const toIndex=insertIndex>state.visibleIndex?insertIndex-1:insertIndex;
+if(toIndex===state.visibleIndex)return;
+if(state.kind==='field'){
+this.emit('field-drop',{fromIndex:state.index,toIndex,fieldId:state.fieldId});
+}else{
+this.emit('option-drop',{index:state.fieldIndex,fromIndex:state.index,toIndex});
+}
+});
+},
+
+resetRowDrag(){
 this._drag=null;
-this._dragRects=null;
-if(!state)return;
-const insertIndex=this.data.dragInsertIndex;
-const toVisible=insertIndex>state.visibleIndex?insertIndex-1:insertIndex;
 this.setData({
 dragIndex:-1,
 optionDragFieldIndex:-1,
@@ -242,12 +336,6 @@ dragInsertIndex:-1,
 ghostVisible:false,
 ghostLabel:''
 });
-if(state.kind==='field'){
-this.emit('field-drop',{fromIndex:state.index,toIndex:toVisible,fieldId:state.fieldId});
-return;
-}
-// 选项的可见顺序就是真实顺序（排序只在展开全部时提供），直接按真实下标上报。
-this.emit('option-drop',{index:state.fieldIndex,fromIndex:state.index,toIndex:toVisible});
 },
 
 /** 资料项行：长按排序。 */
@@ -263,7 +351,7 @@ index,
 visibleIndex:index,
 fieldId:String(fields[index].id),
 label:fields[index].label,
-touchY:touch?(touch.clientY!=null?touch.clientY:touch.pageY):null
+touchY:touch&&touch.clientY
 });
 },
 
@@ -287,7 +375,7 @@ visibleIndex,
 filterKey:'fieldIndex',
 filterValue:fieldIndex,
 label:view[visibleIndex].text,
-touchY:touch?(touch.clientY!=null?touch.clientY:touch.pageY):null
+touchY:touch&&touch.clientY
 });
 },
 
@@ -295,8 +383,9 @@ onDragMove(e){
 this.moveRowDrag(e);
 },
 
-onDragEnd(){
-this.endRowDrag();
+onDragEnd(event){
+const touch=event&&event.changedTouches&&event.changedTouches[0];
+this.endRowDrag(event&&event.type==='touchcancel',touch&&touch.clientY);
 }
 }
 });

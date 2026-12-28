@@ -57,6 +57,7 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
       templateConfigs: [{ templateId: 'rule-template', weight: 1, sortOrder: 1, calculationMethod: 'weighted_average' }] }] };
   try {
     await require('./scoringObjectSubmissionCases')({ pool, post, grant, revoke, reference });
+    await require('./scoringTemplateNotesCases')({ pool, post, grant, revoke, reference });
     assert.deepEqual((await post('listRateRules', {})).configurationCandidates, { departments: [], identities: [], templates: [] });
     assert.equal((await post('unadaptedAuthorizationFixture')).status, 'forbidden', '新授权启用后，尚未接入的旧入口不得回退放行');
     await pool.query("UPDATE score_activities SET is_current=1,description='当前活动说明' WHERE id='rule-activity'");
@@ -209,13 +210,26 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
         assert.equal(beforeCorrection.meritList.length, 2);
         assert(beforeCorrection.meritList.every(row => row.clauseId === clause.id));
         const source = path.resolve(__dirname, '../../../miniprogram/subpackages/workspace/pages/home/home.js');
+        const toastSource = path.resolve(path.dirname(source), '../../../../utils/appToast.js');
+        const toastModule = { exports: {} };
+        const messages = [];
+        const host = { render(value) { if (value) messages.push(value); } };
+        const requests = [];
+        // 使用真实自定义消息模块，仅替代微信组件的渲染宿主。
+        vm.runInNewContext(fs.readFileSync(toastSource, 'utf8'), {
+          module: toastModule, require: require('node:module').createRequire(toastSource),
+          setTimeout, clearTimeout, getCurrentPages: () => [page]
+        }, { filename: toastSource });
+        const appToast = toastModule.exports;
         let pageDefinition;
         let corrected;
         vm.runInNewContext(fs.readFileSync(source, 'utf8'), {
           Page(value) { pageDefinition = value; },
-          wx: { showToast() {} },
+          wx: {},
           require(name) {
+            if (name.endsWith('/utils/appToast')) return appToast;
             if (name.endsWith('/utils/api')) return { async callFunction({ name: endpoint, data }) {
+              requests.push(endpoint);
               const result = await post(endpoint, data);
               if (endpoint === 'submitMeritListDesignations') corrected = result;
               return result;
@@ -233,7 +247,25 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
           setData(patch) { Object.assign(this.data, patch); }, rebuildUserTabs() {} };
         page.showMeritList(beforeCorrection);
         page.openUserDesignation({ currentTarget: { dataset: { groupKey: page.data.meritRuleGroups[0].key } } });
-        await page.confirmSharedUserDesignation({ detail: { keys: ['rule-second-assignment'] } });
+        appToast.registerInstance(host);
+        try {
+          await page.confirmSharedUserDesignation({ detail: { keys: [] } });
+          assert.deepEqual(requests, []);
+          assert.equal(page.data.showUserDesigPopup, true);
+          assert.equal(messages.length, 1);
+          assert.equal(messages[0].dialog.content, page.meritCopy().selectMore.replace('{missing}', '1'));
+          assert.equal(messages[0].dialog.cancel, false);
+          appToast.answerDialog(host, messages[0].dialog.id, 'confirm');
+          await page.confirmSharedUserDesignation({ detail: { keys: ['rule-second-assignment'] } });
+          assert.deepEqual(requests, ['submitMeritListDesignations', 'getPublicMeritList']);
+          assert.equal(messages.length, 2);
+          assert.equal(messages[1].state, 'success');
+          assert.equal(messages[1].text, page.meritCopy().saveSuccess);
+          assert.equal(page.data.showUserDesigPopup, false);
+          assert.equal(page.data.userDesigSaving, false);
+        } finally {
+          appToast.unregisterInstance(host);
+        }
         assert.equal(corrected.status, 'success', JSON.stringify(corrected));
         assert.deepEqual(corrected.designations.map(row => row.targetAssignmentId), ['rule-second-assignment']);
         const correctedRead = await post('getPublicMeritList', { activityId: 'rule-activity' });

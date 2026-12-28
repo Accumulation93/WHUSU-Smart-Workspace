@@ -24,11 +24,32 @@ test('我的申请列表展示状态并支持按状态筛选', async ({ page }) 
   await expect(page.locator('.chip', { hasText: copy.audit.statusLabels.in_progress })).toBeVisible();
   await expect(page.getByText('SP-2026-0001', { exact: false })).toBeVisible();
 
-  await page.getByRole('button', { name: copy.audit.statusLabels.approved }).click();
+  const all = page.getByRole('button', { name: copy.audit.statusAll, exact: true });
+  const approved = page.getByRole('button', { name: copy.audit.statusLabels.approved, exact: true });
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  const fill = await all.evaluate(el => getComputedStyle(el).backgroundImage);
+  expect(fill).toContain('linear-gradient');
+  await page.getByRole('button', { name: copy.audit.statusLabels.in_progress, exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(approved).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(all).toHaveAttribute('aria-pressed', 'false');
+  await expect(approved).toHaveAttribute('aria-pressed', 'true');
+  await expect(approved).toHaveCSS('background-image', fill);
+  await expect(approved).toHaveCSS('background-clip', 'border-box');
+  await expect(approved).toHaveCSS('background-origin', 'border-box');
+  await expect(approved).toHaveCSS('background-repeat', 'no-repeat');
+  await expect(approved).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+  await expect(approved).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(approved).toHaveCSS('outline-color', 'rgb(255, 255, 255)');
+  await expect(approved).toHaveCSS('outline-offset', '-3px');
   await expect.poll(() => {
     const calls = callsOf(api.calls, 'listMySubmissions');
     return calls.length ? calls[calls.length - 1].body.status : '';
   }).toBe('approved');
+  await all.click();
+  await expect(all).toHaveAttribute('aria-pressed', 'true');
+  await expect(approved).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('待我审批展示待处理步骤与提交人', async ({ page }) => {
@@ -333,4 +354,132 @@ test('门户的审核入口直接进入审核模块', async ({ page }) => {
 
   await page.getByRole('button', { name: copy.portal.cards.audit, exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`${WEB_BASE}/audit/my-submissions$`));
+});
+
+test('audit next approver keeps distinct assignments and rechecks availability on reopen', async ({ page }, info) => {
+  const api = await mockApi(page);
+  const detail = submissionDetail();
+  detail.steps.push({ ...detail.steps[1], id: 'step-3', sortOrder: 2, stepName: 'Next', allowApproverDesignation: true });
+  const assignments = [
+    { assignmentId: 'a', identityCategory: 'Leader', department: 'Office', workGroup: 'Group', workGroupId: 'g1', assignmentLabel: 'Leader' },
+    { assignmentId: 'b', identityCategory: 'Member', department: 'Team', workGroup: 'Group', workGroupId: 'g2', assignmentLabel: 'Member' }
+  ];
+  let refused = false;
+  await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
+  await page.route('**/api/listEligibleApprovers', route => route.fulfill({ json: refused ? { status: 'forbidden' } : {
+    status: 'success', approvers: [
+      { id: 'h', name: 'Sample', eligibleAssignments: assignments },
+      { id: 'old', name: 'Legacy', assignmentId: 'legacy', assignmentLabel: 'Legacy role' },
+      { id: 'gone', assignmentId: 'revoked', eligibleAssignments: [] }
+    ]
+  }}));
+  await login(page);
+  await page.goto(WEB_BASE + '/audit/submission/submission-1');
+  const trigger = page.getByRole('button', { name: detailCopy.copy_759682a69b, exact: true });
+  const picker = page.getByRole('dialog');
+  await trigger.click();
+  await expect(picker.locator('.personnel-option')).toHaveCount(3);
+  for (const name of ['Office', 'Team']) await picker.locator('.personnel-option').filter({ hasText: name }).click();
+  await picker.locator('.selection-actions .btn-primary').click();
+  const rows = page.locator('.chosen-approver');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('Office');
+  await expect(rows.nth(1)).toContainText('Team');
+  await expect(rows.nth(1)).toContainText('Group');
+  await rows.first().locator('..').screenshot({ path: info.outputPath('audit-chosen-assignments.png'), scale: 'css' });
+  refused = true;
+  await trigger.click();
+  await expect(rows.first().locator('..').locator('.notice-line')).toBeVisible();
+  await expect(picker).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
+  refused = false;
+  assignments.shift();
+  await trigger.click();
+  await expect(picker.locator('.selection-actions .btn-primary')).toBeDisabled();
+  await picker.locator('.selection-missing-row button').click();
+  await picker.locator('.selection-actions .btn-primary').click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('Team');
+  await page.getByRole('button', { name: copy.audit.actionApprove }).click();
+  await expect.poll(() => callsOf(api.calls, 'approveStep').length).toBe(1);
+  const body = callsOf(api.calls, 'approveStep')[0].body;
+  expect(body.designatedNextAssignmentIds).toEqual(['b']);
+  expect(body.designatedNextPersonIds).toEqual(['h']);
+});
+
+test('audit detail keeps original submitter and per-step roles distinct', async ({ page }) => {
+  await mockApi(page);
+  const detail = submissionDetail();
+  const role = { assignmentId: 'a', personId: 'p', identityCategory: '职委', department: '学习部',
+    workGroup: '文编 · 活动组', assignmentLabel: '职委 · 学习部 · 文编 · 活动组' };
+  const processed = { ...role, personId: 'q', assignmentId: 'b', identityCategory: '部长',
+    assignmentLabel: '部长 · 学习部 · 文编 · 活动组' };
+  Object.assign(detail.events[0], { operatorContextSnapshot: role, operatorAssignmentId: 'a', operatorPersonId: 'p' });
+  Object.assign(detail.events[1], { operatorContextSnapshot: processed, operatorAssignmentId: 'b', operatorPersonId: 'q' });
+  Object.assign(detail.submission, { submittedContextSnapshot: processed, submittedAssignmentId: 'b', submittedPersonId: 'q' });
+  detail.events.push({ ...detail.events[0], id: 'again', eventType: 'resubmit', operatorContextSnapshot: processed });
+  await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
+  await login(page);
+  await page.goto(`${WEB_BASE}/audit/submission/submission-1`);
+  const first = page.locator('.audit-submitter');
+  const step = page.locator('.list-row-main').filter({ hasText: detail.steps[0].stepName }).first();
+  await expect(first.getByText(detailCopy.submittedWithAssignment(role.identityCategory))).toBeVisible();
+  await expect(step.getByText(detailCopy.processedWithAssignment(processed.identityCategory))).toBeVisible();
+  for (const row of [first, step]) {
+    await expect(row.locator('.assignment-tags .chip')).toHaveText([role.department, role.workGroup]);
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBeTruthy();
+  }
+  detail.events[0].operatorAssignmentId = 'wrong';
+  detail.events[1].operatorContextSnapshot = { ...processed, assignmentLabel: '旧岗位 · 自定义标题' };
+  await page.reload();
+  await expect(first.getByText(detailCopy.submittedWithAssignment(role.assignmentLabel))).toBeVisible();
+  await expect(step.getByText(detailCopy.processedWithAssignment('旧岗位 · 自定义标题'))).toBeVisible();
+  await expect(first.locator('.assignment-tags')).toHaveCount(0);
+  await expect(step.locator('.assignment-tags')).toHaveCount(0);
+});
+
+
+test('signature library distinguishes errors from an empty list and retries without replaying a change', async ({ page }) => {
+  await mockApi(page);
+  const row = { id: 'one', name: 'sample'.repeat(12), isDefault: false };
+  const replies = [
+    { status: 'error', signatures: [] },
+    { status: 'success' },
+    { status: 'success', signatures: [null] },
+    { status: 'success', signatures: [row, row] },
+    { status: 'success', signatures: [row] },
+    { status: 'error' },
+    { status: 'success', signatures: [{ ...row, isDefault: true }] },
+    { status: 'success', signatures: [] }
+  ];
+  const writes = [];
+  await page.route('**/api/listMySignatures', route => route.fulfill({ json: replies.shift() }));
+  await page.route(/\/api\/(setDefaultSignature|deleteSignature)$/, async route => {
+    writes.push([route.request().url().split('/').pop(), route.request().postDataJSON().id]);
+    await route.fulfill({ json: { status: 'success' } });
+  });
+  await login(page);
+  await page.goto(WEB_BASE + '/audit/signatures');
+  const retry = page.getByRole('button', { name: signing.retry, exact: true });
+  for (let i = 0; i < 4; i++) {
+    await expect(retry).toBeVisible();
+    await expect(page.getByText(copy.audit.signatureEmpty, { exact: true })).toHaveCount(0);
+    await retry.click();
+  }
+  const setDefault = page.getByRole('button', { name: copy.audit.signatureSetDefault });
+  await expect(setDefault).toBeEnabled();
+  await setDefault.evaluate(button => { button.click(); button.click(); });
+  await expect(page.getByRole('alert')).toContainText(signing.pendingRead);
+  await retry.click();
+  await expect(page.getByText(copy.audit.signatureDefaultBadge, { exact: true })).toBeVisible();
+  const remove = page.locator('.list-row-actions .btn-quiet-danger');
+  await remove.click();
+  await page.getByRole('dialog').getByRole('button', { name: copy.common.cancel }).click();
+  await expect(remove).toBeEnabled();
+  expect(writes).toEqual([['setDefaultSignature', row.id]]);
+  await remove.click();
+  await page.getByRole('dialog').getByRole('button', { name: copy.audit.signatureDelete }).click();
+  await expect(page.getByText(copy.audit.signatureEmpty, { exact: true })).toBeVisible();
+  expect(writes).toEqual([['setDefaultSignature', row.id], ['deleteSignature', row.id]]);
+  expect(replies).toHaveLength(0);
 });

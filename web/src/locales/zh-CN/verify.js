@@ -11,7 +11,7 @@ export default Object.freeze({
   reportTitle: src_signingEvidence.reportTitle,
   title: src_web.verify.title,
   pageName: src_web.verify.pageName,
-  formTitle: src_verification.copy_5d41fef45a,
+  formTitle: src_verification.copy_2592864779,
   modeLabel: src_web.verify.modeLabel,
   modeNumber: src_verification.copy_1ddd4c9b39,
   modeFile: src_verification.copy_3eb9b187ef,
@@ -27,5 +27,5 @@ export default Object.freeze({
   verifying: src_web.verify.verifying,
   resultTitle: src_web.verify.resultTitle,
   verifyFailed: src_web.verify.verifyFailed,
-  forbidden: src_web.errors.permissionDenied,
+  forbidden: src_verification.copy_d1cbed9945,
 });

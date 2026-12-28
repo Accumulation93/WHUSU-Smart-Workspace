@@ -1,9 +1,9 @@
 <template>
   <section v-if="sourceId" class="calendar-participants">
     <header class="calendar-participants-head"><h3 class="calendar-participants-title">{{ result ? copy.participantsCount.replace('{count}',String(result.participants.length)) : copy.participants }}</h3></header>
-    <div v-if="result" class="card-actions"><button v-if="result.participants.length" class="btn btn-secondary calendar-participants-action" :aria-expanded="expanded" @click="expanded=!expanded">{{ expanded ? copy.participantsCollapse : copy.participantsExpand }}</button><button v-if="result.canEdit" class="btn btn-secondary calendar-participants-action" @click="edit">{{ copy.editParticipants }}</button></div>
+    <div v-if="result" class="card-actions"><button v-if="result.participants.length" class="btn btn-secondary calendar-participants-action ui-action-compact" :aria-expanded="expanded" @click="expanded=!expanded">{{ expanded ? copy.participantsCollapse : copy.participantsExpand }}</button><button v-if="result.canEdit" class="btn btn-secondary calendar-participants-action ui-action-compact" @click="edit">{{ copy.editParticipants }}</button></div>
     <AppLoading v-if="loading" :text="copy.participantsLoading" />
-    <div v-if="notice" class="calendar-participants-head"><p class="notice-line">{{ notice }}</p><button v-if="failed" class="btn btn-secondary calendar-participants-action" @click="load">{{ copy.retry }}</button></div>
+    <div v-if="notice" class="calendar-participants-head"><p class="notice-line">{{ notice }}</p><button v-if="failed" class="btn btn-secondary calendar-participants-action ui-action-compact" @click="load">{{ copy.retry }}</button></div>
     <ReadonlyPersonTable v-if="result && (expanded || !result.participants.length)" :people="result.participants" :empty-text="copy.noParticipants" :position-empty-text="copy.noPosition" />
   </section>
 </template>
@@ -26,5 +26,5 @@ document.addEventListener('visibilitychange',load);onBeforeUnmount(()=>{disposed
 .calendar-participants-head { display:flex;align-items:center;justify-content:space-between;gap:var(--ui-inline-gap); }
 .calendar-participants-title { font-size:var(--ui-type-emphasis);line-height:1.5; }
 .calendar-participants-title span { font-size:var(--ui-type-meta);color:var(--ui-text-muted);font-weight:500; }
-.calendar-participants-action { flex:none;width:auto;min-width:0;min-height:var(--ui-control-height);height:auto;margin:0;padding:var(--ui-compact-padding-y) var(--ui-compact-padding-x);font-size:var(--ui-type-meta);border-radius:var(--ui-compact-radius); }
+.calendar-participants-action { flex:none;width:auto;min-width:0;min-height:var(--ui-control-height);height:auto;margin:0;padding:var(--ui-compact-padding-y) var(--ui-compact-padding-x); }
 </style>

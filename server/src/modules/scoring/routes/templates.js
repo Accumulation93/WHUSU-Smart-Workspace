@@ -222,7 +222,15 @@ router.post('/saveScoreTemplate', async (req, res) => {
         await templateModel.update(id, orgId, {
           name, description, updatedBy: operatorId, updatedAt: nowUtc
         }, connection);
-        if (rescoreImpact.questionBasisSignature(existingQuestions) === rescoreImpact.questionBasisSignature(normalizedQs)) {
+        if (rescoreImpact.scoringBasisSignature(existingQuestions) === rescoreImpact.scoringBasisSignature(normalizedQs)) {
+          const changes = [];
+          existingQuestions.forEach((row, index) => {
+            // 旧客户端省略说明时沿用原文。只有显式传递空字符串才清空。
+            if (typeof questions[index]?.scoreLabel !== 'string') return;
+            const scoreLabel = normalizedQs[index].scoreLabel;
+            if (scoreLabel !== (row.score_label || '')) changes.push({ id: row.id, scoreLabel });
+          });
+          if (changes.length) await questionModel.updateScoreLabels(connection, orgId, id, changes);
           return { id, invalidatedRecordCount: 0 };
         }
         await rescoreImpact.resetEntries(connection, orgId, id, impact?.objectiveCount || 0);

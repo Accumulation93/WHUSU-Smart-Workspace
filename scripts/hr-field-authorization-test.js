@@ -23,9 +23,15 @@ async function run() {
   const tab = content.split('\n').find(line => line.includes('data-mode="profiles"') && line.includes('switchHrInfoMode'));
   assert(tab, '成员资料页签必须存在');
   const expression = tab.match(/wx:if="\{\{([^}]+)\}\}"/)[1];
-  const flags = { canBrowseHrInfo: false, canReadAuthGovernance: true, canImportHr: false, canVerifyIdentity: false, canRecoverAccounts: false, canGlobalAccountManage: false };
-  assert.equal(vm.runInNewContext(expression, flags), true, '仅账号治理读取权限也必须能返回成员资料页签');
-  assert.equal(vm.runInNewContext(expression, { ...flags, canReadAuthGovernance: false }), false, '没有读取和操作权限时不显示成员资料页签');
+  const { workbench } = require('./lib/adminWorkbenchFixture');
+  const state = workbench('hr', ['auth.accounts.read', 'auth.policy.read']);
+  await state.page.bootstrapPage();
+  assert.equal(vm.runInNewContext(expression, state.data), true, '仅账号治理读取权限也必须能返回成员资料页签');
+  assert.deepEqual([...state.data.hrInfoModes], ['profiles', 'policy']);
+  state.capabilities = ['auth.policy.read'];
+  await state.page.bootstrapPage();
+  assert.equal(vm.runInNewContext(expression, state.data), false, '没有读取和操作权限时不显示成员资料页签');
+  assert.equal(state.data.hrInfoMode, 'policy');
   let saved;
   const host = { data: { authorizationEnforced: true, canManageHrPeople: true, detailCanManagePeople: true,
     detailHrId: 'member', detailWritableFieldIds: ['phone'], detailHrValues: { phone: '123', private: 'hidden', _name: '', _studentId: '' },

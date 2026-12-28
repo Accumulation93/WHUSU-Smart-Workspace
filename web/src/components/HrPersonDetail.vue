@@ -3,12 +3,7 @@
     <AppLoading v-if="loading" :text="copy.common.loading" />
     <div v-else-if="notice" class="stack"><p class="notice-line">{{ notice }}</p><button class="btn btn-secondary" @click="load">{{ directory.retry }}</button></div>
     <div v-else-if="detail" class="stack">
-      <div class="detail-identity"><h2>{{ detail.profile.name }}</h2><span class="muted">{{ detail.profile.studentId }}</span><span v-if="profileStatus.statusText" class="chip">{{ profileStatus.statusText }}</span><span v-if="profileStatus.completenessText" class="chip">{{ profileStatus.completenessText }}</span></div>
-      <div v-if="assignments.length" class="stack-tight">
-        <span class="section-title">{{ copy.hr.assignmentLabel }}</span>
-        <AssignmentTags v-for="(assignment,index) in assignments" :key="assignment.assignmentId || index" :assignment="assignment" />
-      </div>
-      <p v-else class="muted">{{ directory.noPosition }}</p>
+      <div class="detail-identity break-all"><h2>{{ detail.profile.name }}</h2><span class="muted">{{ detail.profile.studentId }}</span><span v-if="profileStatus.statusText" class="chip">{{ profileStatus.statusText }}</span><span v-if="profileStatus.completenessText" class="chip">{{ profileStatus.completenessText }}</span></div>
       <form id="hr-person-profile" class="detail-fields" @submit.prevent="save">
         <label v-for="field in fields" :key="field.id" class="detail-field">
           <span class="muted">{{ field.label }}</span>
@@ -22,13 +17,12 @@
       </form>
       <p v-if="saveNotice" class="notice-line" role="alert">{{ saveNotice }}</p>
     </div>
-    <HrAssignmentEditor v-if="canReadProfile && detail" :hr-id="hrId" @busy="assignmentBusy=$event" @refresh="$emit('refresh')" />
+    <HrAssignmentEditor v-if="canReadProfile && detail" :hr-id="hrId" :summary="assignments" :person-name="detail.profile.name" @busy="assignmentBusy=$event" @refresh="$emit('refresh')" />
     <HrAccountGovernance v-if="governanceRow?.personId" :row="governanceRow" @refresh="$emit('refresh', { governanceHrId: hrId })" @busy="governanceBusy=$event" />
     <template v-if="fields.some(field => field.writable) && !notice" #footer><button form="hr-person-profile" type="submit" class="btn btn-primary" :disabled="saving || loading || governanceBusy || assignmentBusy"><AppLoading v-if="saving" compact />{{ adminUi.copy_71db23a36b }}</button></template>
   </GlassDialog>
 </template>
 <script setup>
-import AssignmentTags from '@/components/AssignmentTags.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import GlassDialog from './GlassDialog.vue';
 import HrDateField from './HrDateField.vue';

@@ -2,7 +2,7 @@
   <div class="page stack authorization-page authorization-workspace">
     <WorkspaceHero :tone="session.activeRole === 'admin' ? 'admin' : 'blue'" :page-name="ui.title" :person-name="personName" :identity-name="roleName"
       :organization-name="organizationName" @switch="router.push({ name: 'workRole' })" />
-    <nav class="tabs workspace-primary-tabs" :aria-label="ui.title">
+    <nav v-if="ready && tabs.length > 1" class="tabs workspace-primary-tabs" :aria-label="ui.title">
       <button v-for="item in tabs" :key="item" type="button" class="tab" :class="{ 'tab-active': tab === item }"
         :aria-current="tab === item ? 'page' : undefined" @click="selectTab(item)">{{ tabLabel(item) }}</button>
     </nav>
@@ -14,11 +14,12 @@
     <template v-else-if="ready">
       <section v-if="tab !== 'effective'" class="card stack">
         <div class="panel-head">
-          <h2 class="section-title">{{ tabLabel(tab) }}</h2>
+          <h2 v-if="tab === 'rules' && !showRules" class="section-title" aria-live="polite">{{ ui.allocation.resultCount(filteredAllocations.length, state.rules.length) }}</h2>
+          <h2 v-else class="section-title">{{ tabLabel(tab) }}</h2>
           <button v-if="tab === 'schemes' || !state.unifiedIdentity || hasPublishedRole" type="button" class="btn btn-primary" @click="edit(tab === 'rules' ? 'rule' : 'scheme')">{{ tab === 'rules' && state.unifiedIdentity ? ui.unified.assignPublishedRole : tab === 'rules' ? ui.createRule : ui.createScheme }}</button>
           <button v-else-if="tabs.includes('schemes')" type="button" class="btn btn-secondary" @click="selectTab('schemes')">{{ ui.identitySettingsEntry }}</button>
         </div>
-        <p class="muted">{{ !state.unifiedIdentity ? ui.tabHelp[tab] : tab === 'schemes' ? ui.unified.landingRoleHelp : hasPublishedRole ? ui.unified.landingRuleHelp : tabs.includes('schemes') ? ui.unified.landingNoPublishedRole : ui.unified.landingAskForPublishedRole }}</p>
+        <p v-if="tab !== 'rules' || showRules || (state.unifiedIdentity && !hasPublishedRole)" class="muted">{{ !state.unifiedIdentity ? ui.tabHelp[tab] : tab === 'schemes' ? ui.unified.landingRoleHelp : hasPublishedRole ? ui.unified.landingRuleHelp : tabs.includes('schemes') ? ui.unified.landingNoPublishedRole : ui.unified.landingAskForPublishedRole }}</p>
         <label class="search-bar">
           <UiIcon name="search" tone="muted" size-role="row-leading" />
           <input v-model="query" class="search-input" :placeholder="tab === 'schemes' ? ui.searchIdentities : ui.allocation.search" :aria-label="tab === 'schemes' ? ui.searchIdentities : ui.allocation.search" />
@@ -28,8 +29,14 @@
             <template v-if="!showRules">
               <label v-for="filter in visibleFilterFields" :key="filter.key" class="authorization-allocation-filter stack-tight">
                 <span class="field-label">{{ filter.label }}</span>
-                <select v-model="allocationFilters[filter.key]" class="field-input" :aria-label="filter.label"><option v-for="option in filter.options" :key="option.id" :value="option.id">{{ option.name }}</option></select>
-                <span v-if="filter.key === 'workGroupId' && activeGroupDepartment" class="chip chip-blue">{{ activeGroupDepartment }}</span>
+                <WrappingSelect :label="filter.selectedName">
+                  <select v-model="allocationFilters[filter.key]" :aria-label="filter.label"
+                    :aria-description="filter.key === 'workGroupId' ? activeGroupDepartment : undefined">
+                    <DepartmentOptions v-if="filter.key === 'workGroupId'" :options="filter.options" />
+                    <template v-else><option v-for="option in filter.options" :key="option.id" :value="option.id">{{ option.name }}</option></template>
+                  </select>
+                </WrappingSelect>
+                <span v-if="filter.key === 'workGroupId' && displayGroupDepartment" class="chip chip-blue">{{ activeGroupDepartment }}</span>
               </label>
             </template>
             <div class="row row-wrap authorization-filter-actions">
@@ -41,8 +48,7 @@
               <button v-if="state.rules.some(rule => rule.canEdit !== false)" type="button" class="btn btn-secondary btn-small" @click="toggleSelection">{{ selecting ? ui.finishSelection : ui.batchSelect }}</button>
             </div>
           </div>
-          <p v-if="!showRules" class="muted">{{ ui.allocation.filterHelp }}</p>
-          <p v-if="!showRules" class="muted" aria-live="polite">{{ ui.allocation.resultCount(filteredAllocations.length, state.rules.length) }}</p>
+          <p v-if="!showRules && (moreAllocationFilters || allocationFilters.natureId || allocationFilters.departmentId || allocationFilters.identityCategoryId || allocationFilters.workGroupId)" class="muted">{{ ui.allocation.filterHelp }}</p>
         </div>
         <div v-if="canCopy" class="authorization-tools">
           <button type="button" class="btn btn-secondary btn-small" @click="router.push({ name: 'organizationCopy' })">{{ ui.configurationCopy.title }}</button>
@@ -66,10 +72,20 @@
             <dl class="authorization-allocation-facts">
               <div class="stack-tight"><dt class="field-label">{{ ui.allocation.recipient }}</dt>
                 <dd v-for="recipient in grant.recipientRows" :key="recipient.key" class="stack-tight">
-                  <span>{{ recipient.name }}<span v-if="recipient.detail" class="muted"> · {{ recipient.detail }}</span></span>
+                  <template v-if="recipient.assignment">
+                    <span>{{ recipient.name }}</span>
+                    <AssignmentTags :assignment="recipient.assignment" />
+                  </template>
+                  <span v-else>{{ recipient.name }}<span v-if="recipient.detail" class="muted"> · {{ recipient.detail }}</span></span>
                   <template v-if="opened['allocation:' + grant.id] && recipient.lines?.length">
                     <span class="muted">{{ ui.allocation.conditionalHelp }}</span>
-                    <span v-for="line in recipient.lines" :key="line.key" class="muted">{{ ui.dimensionLabel(line.label, line.value) }}</span>
+                    <span v-for="line in recipient.lines" :key="line.key" class="muted" :class="{ 'row row-wrap': line.workGroups?.length }">
+                      <template v-if="line.workGroups?.length">
+                        <span>{{ line.label }}</span>
+                        <WorkGroupLabel v-for="group in line.workGroups" :key="group.id" :name="group.name" :department="group.departmentName" />
+                      </template>
+                      <template v-else>{{ ui.dimensionLabel(line.label, line.value) }}</template>
+                    </span>
                   </template>
                 </dd>
               </div>
@@ -114,7 +130,7 @@
       </template>
       <template v-else-if="tab === 'schemes'">
         <p class="muted">{{ ui.schemeLifecycleHelp }}</p>
-        <p v-if="!schemes.length" class="empty-state">{{ ui.noSchemes }}</p>
+        <p v-if="!schemes.length" class="empty-state">{{ query.trim() && state.schemes.length ? home.text.noMatchingResults : ui.noSchemes }}</p>
         <details v-for="scheme in schemes" :key="scheme.id" :open="!!opened['scheme:' + scheme.id]" class="card authorization-scheme" @toggle.stop="trackOpen($event, 'scheme:' + scheme.id)">
           <summary><strong class="section-title">{{ scheme.name }}</strong><span class="chip chip-blue">{{ scheme.publishedVersion ? ui.schemeVersion(scheme.publishedVersion) : ui.draft }}</span><span class="muted">{{ ui.effectiveCount((scheme.publishedVersion ? scheme.publishedCapabilities : scheme.capabilities).length) }}</span><UiIcon class="disclosure-chevron" name="chevron-right" size-role="row-leading" /></summary>
           <template v-if="opened['scheme:' + scheme.id]">
@@ -132,7 +148,8 @@
                 </div>
               </details>
               <p v-if="version.missing" class="muted">{{ ui.unavailableReference }}</p>
-              <p v-else-if="!version.modules.length" class="muted">{{ ui.noConfiguredPermissions }}</p>
+              <p v-else-if="!version.capabilities.length" class="muted">{{ ui.unified.permissionNoSelected }}</p>
+              <p v-else-if="!version.modules.length" class="muted">{{ ui.permissionUnavailable }}</p>
             </div>
           </details>
           <div class="button-row"><button v-if="scheme.canEdit !== false" type="button" class="btn btn-secondary authorization-edit" @click="edit('scheme', scheme.id)">{{ ui.edit }}</button><button v-if="scheme.canPublish !== false" type="button" class="btn btn-primary" @click="changes('publish', scheme.id)">{{ ui.publish }}</button><button v-else-if="scheme.canEdit !== false && scheme.publishedVersion && scheme.draftRestrictedCapabilities?.length" type="button" class="btn btn-secondary" @click="changes('publish', scheme.id)">{{ ui.versionHistory }}</button></div>
@@ -153,7 +170,14 @@
         <AppLoading v-if="candidateLoading" :text="ui.loading" />
         <p v-if="inspectionNotice" class="notice-line" role="alert">{{ inspectionNotice }}</p>
         <template v-if="effective">
-          <p class="muted">{{ inspectionLabel }}</p>
+          <div v-if="inspectionSubject" class="inspection-subject stack-tight">
+            <strong class="break-all">{{ inspectionSubject.name }}</strong>
+            <AssignmentTags v-if="inspectionTarget.role === 'user'" :assignment="inspectionSubject" :work-group-label="inspectionSubject.workGroupLabel">
+              <span class="muted">{{ pickerText.assignmentUnavailable }}</span>
+            </AssignmentTags>
+            <span v-else class="chip chip-blue">{{ ui.adminGrants }}</span>
+          </div>
+          <p v-else class="muted">{{ ui.ownRole }}</p>
           <div class="tabs workspace-secondary-tabs"><button type="button" class="tab" :class="{ 'tab-active': effectiveRange === 'granted' }" @click="effectiveRange = 'granted'">{{ ui.effectiveAssigned }}</button><button type="button" class="tab" :class="{ 'tab-active': effectiveRange === 'all' }" @click="effectiveRange = 'all'">{{ ui.effectiveAll }}</button></div>
           <p class="muted">{{ effectiveRange === 'all' ? ui.effectiveAllHelp : ui.effectiveAssignedHelp }}</p>
           <p class="muted">{{ ui.effectiveHelp }}</p>
@@ -161,7 +185,7 @@
           <p v-if="!effectiveGroups.length" class="muted">{{ effective.capabilities.some(item => !['granted', 'blocked', 'not_granted'].includes(item.grantState)) ? ui.permissionUnavailable : effectiveQuery ? ui.noMatchingPermissions : ui.noConfiguredPermissions }}</p>
           <details v-if="controlledEffective.length" class="glass-panel"><summary>{{ ui.systemControlledTitle }}</summary><p class="muted">{{ ui.systemControlledHelp }}</p><p v-for="item in controlledEffective" :key="item.capability">{{ capabilityText(item.capability) }}</p></details>
           <details v-for="group in effectiveGroups" :key="group.key" :open="!!opened['module:' + group.key]" class="glass-panel authorization-module" @toggle.stop="trackOpen($event, 'module:' + group.key)">
-            <summary><strong>{{ group.label }}</strong><span class="chip chip-blue">{{ ui.effectiveCount(group.items.length) }}</span><UiIcon class="disclosure-chevron" name="chevron-right" size-role="row-leading" /></summary>
+            <summary><strong>{{ group.label }}</strong><span class="chip chip-blue ui-static-badge">{{ ui.effectiveCount(group.items.length) }}</span><UiIcon class="disclosure-chevron" name="chevron-right" size-role="row-leading" /></summary>
           <template v-if="opened['module:' + group.key]">
           <details v-for="item in group.items" :key="item.capability" :open="!!opened['operation:' + item.capability]" class="authorization-resource" @toggle.stop="trackOpen($event, 'operation:' + item.capability)">
             <summary class="effective-summary"><strong>{{ item.label }}</strong><span class="chip" :class="item.grantState !== 'granted' ? 'chip-orange' : 'chip-blue'">{{ item.statusText }}</span><UiIcon v-if="item.rules?.length" class="disclosure-chevron" name="chevron-right" size-role="row-leading" /></summary>
@@ -183,9 +207,17 @@ import { useRouter, useRoute } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import UiIcon from '@/components/UiIcon.vue';
 import AppLoading from '@/components/AppLoading.vue';
+import AssignmentTags from '@/components/AssignmentTags.vue';
+import pickerText from '@/locales/zh-CN/shared/personnelPicker.js';
+import { groupLabels } from '@/shared/workGroupLabels.js';
+import WorkGroupLabel from '@/components/WorkGroupLabel.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
 import AuthorizationPolicySummary from '@/components/AuthorizationPolicySummary.vue';
 import ui from '@/locales/zh-CN/shared/authorization.js';
+import home from '@/locales/zh-CN/shared/home.js';
+import DepartmentOptions from '@/components/DepartmentOptions.vue';
+import WrappingSelect from '@/components/WrappingSelect.vue';
+import { directoryWorkGroups, workGroupsForDepartments } from '@/runtime/objectPickerFilters.js';
 import presentation from '@/shared/authorizationPresentation.js';
 import editor from '@/shared/authorizationEditor.js';
 import { callApi, requireSuccess, errorText } from '@/runtime/api.js';
@@ -216,7 +248,7 @@ function trackOpen(event, key) {
 const inspecting = ref(false);
 const inspectionNotice = ref('');
 const inspectionTarget = ref(null);
-const inspectionLabel = ref(ui.ownRole);
+const inspectionSubject = ref(null);
 const candidateLoading = ref(false);
 const picker = ref('');
 const pickerOptions = ref([]);
@@ -229,15 +261,46 @@ const moreAllocationFilters = ref(false);
 const allocationPage = ref(1);
 const filterFields = computed(() => {
   const options = presentation.allocationOptions(state.value, directory.value, ui);
+  const department = allocationFilters.value.departmentId;
+  if (department) {
+    const groups = workGroupsForDepartments(directoryWorkGroups(directory.value), [department]);
+    const eligible = new Set(groups.map(group => group.id));
+    options.workGroupId = options.workGroupId.filter(item => !item.id || eligible.has(item.id));
+  }
   const labels = { schemeId: ui.allocation.filterRole, application: ui.allocation.filterApplication, state: ui.allocation.filterState, scope: ui.allocation.filterScope, effect: ui.allocation.filterEffect, natureId: ui.nature, departmentId: ui.department, identityCategoryId: ui.identityCategory, workGroupId: ui.workGroup };
-  return Object.keys(labels).map((key, index) => ({ key, label: labels[key], options: options[key], more: index > 3 }));
+  return Object.keys(labels).map((key, index) => ({ key, label: labels[key], options: options[key], more: index > 3,
+    selectedName: options[key].find(option => option.id === allocationFilters.value[key])?.name || ui.allocation.all }));
+});
+watch(() => allocationFilters.value.departmentId, () => {
+  const id = allocationFilters.value.workGroupId;
+  const choices = filterFields.value.find(field => field.key === 'workGroupId').options;
+  if (id && !choices.some(item => item.id === id)) allocationFilters.value.workGroupId = '';
 });
 const activeGroupDepartment = computed(() => filterFields.value.find(filter => filter.key === 'workGroupId')?.options
   .find(option => option.id === allocationFilters.value.workGroupId)?.departmentName);
+const displayGroupDepartment = computed(() => {
+  const departmentId = allocationFilters.value.departmentId;
+  const label = activeGroupDepartment.value;
+  if (!label || !departmentId) return Boolean(label);
+  const department = filterFields.value.find(field => field.key === 'departmentId');
+  return department?.options.find(option => option.id === departmentId)?.name !== label;
+});
 const visibleFilterFields = computed(() => filterFields.value.filter(item => !item.more || moreAllocationFilters.value));
 const hasAllocationFilters = computed(() => Object.values(allocationFilters.value).some(Boolean));
 const filteredAllocations = computed(() => presentation.allocationCards(state.value, directory.value, ui, query.value, allocationFilters.value));
-const allocations = computed(() => presentation.allocationPage(filteredAllocations.value, allocationPage.value));
+const allocations = computed(() => {
+  const page = presentation.allocationPage(filteredAllocations.value, allocationPage.value);
+  return { ...page, rows: page.rows.map(grant => {
+    const recipients = new Map(grant.recipientRows.map(row => [row.key, row]));
+    for (const item of grant.matchedAssignments) {
+      const row = recipients.get('work:' + item.assignmentId);
+      if (!row?.detail) continue;
+      const { natureName, departmentName, workGroupName, identityCategoryName } = item;
+      recipients.set(row.key, { ...row, assignment: { natureName, departmentName, workGroupName, identityCategoryName } });
+    }
+    return { ...grant, recipientRows: [...recipients.values()] };
+  }) };
+});
 watch([query, allocationFilters], () => { allocationPage.value = 1; selectedRules.value = []; }, { deep: true });
 watch(allocationPage, () => { selectedRules.value = []; });
 function clearAllocationFilters() { allocationFilters.value = emptyAllocationFilters(); query.value = ''; }
@@ -272,11 +335,11 @@ function clear() {
   effectiveQuery.value = '';
   effectiveRange.value = 'granted';
   opened.value = {};
-  generation++; inspectionGeneration++; candidateGeneration++;
+  generation++; inspectionGeneration++;
   selecting.value = false; selectedRules.value = [];
   showRules.value = false;
   allocationFilters.value = emptyAllocationFilters(); moreAllocationFilters.value = false; allocationPage.value = 1;
-  closeInspection(); inspectionTarget.value = null; inspectionLabel.value = ui.ownRole; candidateLoading.value = false;
+  closeInspection(); inspectionTarget.value = null; inspectionSubject.value = null;
   state.value = { rules: [], schemes: [], catalog: [] }; directory.value = { assignments: [], adminGrants: [] };
   effective.value = null; ready.value = false; query.value = ''; inspecting.value = false; inspectionNotice.value = ''; notice.value = '';
 }
@@ -302,6 +365,7 @@ async function load() {
   finally { if (request === generation) loading.value = false; }
 }
 async function inspect() {
+  closeInspection();
   const request = ++inspectionGeneration;
   const current = generation;
   effective.value = null; inspectionNotice.value = ''; inspecting.value = true;
@@ -323,6 +387,15 @@ async function openInspection(role) {
     if (request !== candidateGeneration || current !== generation) return;
     requireSuccess(result);
     pickerOptions.value = presentation.personnelOptions(result, role);
+    if (role === 'user') {
+      const labels = groupLabels(pickerOptions.value.map(row => ({
+        name: row.workGroup, departmentId: row.departmentId, departmentName: row.department
+      })), pickerText.groupWithDepartment);
+      pickerOptions.value.forEach((row, index) => {
+        row.workGroupLabel = labels[index];
+        if (!row.assignmentLabel) row.assignmentLabel = result.assignments[index].assignmentLabel || '';
+      });
+    }
     const target = inspectionTarget.value;
     pickerValue.value = target?.role === role ? pickerOptions.value.filter(item =>
       (role === 'user' ? item.assignmentId : item.adminGrantId) === target.subjectId) : [];
@@ -330,21 +403,26 @@ async function openInspection(role) {
   } catch (error) { if (request === candidateGeneration && current === generation) inspectionNotice.value = errorText(error, ui.operationFailed); }
   finally { if (request === candidateGeneration && current === generation) candidateLoading.value = false; }
 }
-function closeInspection() { picker.value = ''; pickerOptions.value = []; pickerValue.value = []; }
-function ownInspection() { inspectionTarget.value = null; inspectionLabel.value = ui.ownRole; inspect(); }
+function closeInspection() {
+  candidateGeneration++;
+  candidateLoading.value = false;
+  picker.value = ''; pickerOptions.value = []; pickerValue.value = [];
+}
+function ownInspection() { inspectionTarget.value = null; inspectionSubject.value = null; inspect(); }
 function confirmInspection(selected) {
   const role = picker.value;
+  if (!role || tab.value !== 'effective') return;
   const item = selected[0];
-  closeInspection();
   if (!item) { ownInspection(); return; }
   inspectionTarget.value = { role, subjectId: role === 'user' ? item.assignmentId : item.adminGrantId };
-  inspectionLabel.value = [item.name, role === 'user' ? [item.natureName, item.assignmentLabel].filter(Boolean).join(' · ') : ui.adminGrants].filter(Boolean).join(' · ');
+  inspectionSubject.value = item;
   inspect();
 }
 function selectTab(value) {
   tab.value = value;
   selectedRules.value = [];
   if (value === 'effective' && ready.value) inspect();
+  else closeInspection();
 }
 function toggleSelection() { selecting.value = !selecting.value; selectedRules.value = []; }
 function toggleRules() { showRules.value = !showRules.value; selecting.value = false; selectedRules.value = []; }
@@ -378,6 +456,7 @@ document.addEventListener('visibilitychange', visibilityChanged);
 onBeforeUnmount(() => { disposed = true; clear(); document.removeEventListener('visibilitychange', visibilityChanged); });
 </script>
 <style scoped>
+.section-title { min-width: 0; overflow-wrap: anywhere; }
 .effective-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--ui-inline-gap); }
 .button-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
 details > summary { cursor: pointer; }
@@ -393,7 +472,7 @@ details[open] > summary { margin-bottom: var(--ui-list-gap); }
 .authorization-allocation-filter { flex: 1 1 140px; min-width: 0; }
 .authorization-filter-actions { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .authorization-workspace .authorization-filter-actions > .btn { flex: 0 0 auto; width: auto; margin: 0; }
-.authorization-allocation-filter > select { width: 100%; min-width: 0; }
+.authorization-allocation-filter > .chip { white-space: normal; overflow-wrap: anywhere; }
 .authorization-filter-row { align-items: end; }
 @media (min-width: 520px) {
   .authorization-allocation-facts { grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 1fr); }

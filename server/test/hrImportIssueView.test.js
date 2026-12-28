@@ -28,3 +28,17 @@ test('old or unknown issues offer a real recheck instead of unexplained repair o
   assert.equal(unknown.explanationAvailable,false);
   assert.deepEqual(unknown.actions,[{type:'refresh'}]);
 });
+
+test('invalid nature only uses a supplied nature name and never renders a placeholder', () => {
+  const issue = { category:'invalid', reason:'invalidNature', field:'nature', actions:[{type:'replace'}],
+    presentationFacts:{ columns:[{field:'nature',index:2,header:'Nature'}], people:[{rowNumber:2,name:'A'}] } };
+  const named = presentIssue({...issue,after:'Team duty'},copy);
+  assert.ok(named.message.includes('Team duty'));
+  assert.ok(!named.message.includes('{0}'));
+  for (const partial of [issue,{...issue,after:' '},{...issue,field:'name',after:'Other'}]) {
+    const result = presentIssue(partial,copy);
+    assert.ok(!result.message.includes('{0}'));
+    assert.equal(result.explanationAvailable,false);
+    assert.deepEqual(result.actions,[{type:'refresh'}]);
+  }
+});

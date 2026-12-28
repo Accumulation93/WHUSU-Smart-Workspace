@@ -1,10 +1,14 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/org/pages/identitySwitch/identitySwitch');
 const { getErrorText } = require('../../../../utils/api');
+const appToast = require('../../../../utils/appToast');
 const authContext = require('../../../../utils/authContext');
 const contextRouteGuard = require('../../package-resources/utils/contextRouteGuard');
 const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const portalCopy = require('../../../../locales/zh-CN/portal');
+const feedbackCopy = require('../../../../locales/zh-CN/requestFeedback');
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
 
 function normalizeText(value) {
   return String(value || '').trim();
@@ -41,7 +45,29 @@ function decorateWorkContexts(workContexts, draftOrganizationId, selection) {
   };
 }
 
+function organizationPanel(organizations, workContexts, selection, draftOrganizationId, keyword) {
+  const showOrganizationSearch = organizations.length > 6;
+  const organizationKeyword = showOrganizationSearch ? String(keyword || '') : '';
+  const filteredOrganizations = decorateOrganizations(
+    organizations, selection.organizationId, draftOrganizationId, organizationKeyword
+  );
+  const selected = filteredOrganizations.find(function(item) { return item.selected; });
+  const groups = selected ? decorateWorkContexts(workContexts, draftOrganizationId, selection)
+    : { assignments: [], admins: [] };
+  return {
+    showOrganizationSearch,
+    organizationKeyword,
+    filteredOrganizations,
+    draftOrganizationId,
+    draftOrganizationVisible: !!selected,
+    draftOrganizationName: selected ? selected.name : '',
+    assignmentContexts: groups.assignments,
+    adminContexts: groups.admins
+  };
+}
+
 Page({
+  behaviors: [pageKeyboardBehavior],
   data: {
     localeCopy,
     navigationTitle: localeCopy.navigationTitle,
@@ -60,8 +86,11 @@ Page({
     currentContextName: '',
     draftOrganizationId: '',
     draftOrganizationName: '',
+    draftOrganizationVisible: false,
     organizationKeyword: '',
     showOrganizationSearch: false,
+    retryLabel: feedbackCopy.retryAction,
+    catalogFailed: false,
     loading: true,
     switchingContextId: '',
     errorText: '',
@@ -83,9 +112,16 @@ Page({
 
   onShow() {
     const consumed = orgSession.consume(this);
-    if (consumed.changed) orgSession.invalidateRequests(this);
+    if (consumed.changed) {
+      orgSession.invalidateRequests(this);
+      this.applyCatalog({ selection: { organizationId: '', contextId: '' } });
+    }
     this.setData({ heroTone: orgSession.getSnapshot().role === 'admin' ? 'admin' : 'blue' });
     this.loadCatalog();
+  },
+
+  onHide() {
+    orgSession.invalidateRequests(this);
   },
 
   onUnload() {
@@ -111,40 +147,28 @@ Page({
     const draftOrganizationId = organizations.some(function(item) {
       return item.id === previousDraft;
     }) ? previousDraft : (selection.organizationId || (organizations[0] && organizations[0].id) || '');
-    const draftOrganization = organizations.find(function(item) {
-      return item.id === draftOrganizationId;
-    }) || null;
-    const groups = decorateWorkContexts(workContexts, draftOrganizationId, selection);
-    this.setData({
+    this.setData(Object.assign({
       organizations,
-      filteredOrganizations: decorateOrganizations(
-        organizations,
-        selection.organizationId,
-        draftOrganizationId,
-        this.data.organizationKeyword
-      ),
       workContexts,
-      assignmentContexts: groups.assignments,
-      adminContexts: groups.admins,
       selection,
       currentOrganizationName: currentOrganization ? currentOrganization.name : '',
-      currentContextName: currentContext ? currentContext.name : '',
-      draftOrganizationId,
-      draftOrganizationName: draftOrganization ? draftOrganization.name : '',
-      showOrganizationSearch: organizations.length > 6
-    });
+      currentContextName: currentContext ? currentContext.name : ''
+    }, organizationPanel(organizations, workContexts, selection, draftOrganizationId, this.data.organizationKeyword)));
   },
 
-  async loadCatalog() {
+  async loadCatalog(options) {
     const request = orgSession.beginRequest(this, 'identityCatalog');
-    this.setData({ loading: true, errorText: '' });
+    const switchError = options && options.switchError;
+    this.setData({ loading: true, errorText: switchError || '', catalogFailed: false });
     try {
       const catalog = await authContext.refreshCatalog();
       if (!orgSession.isRequestCurrent(this, request)) return;
       this.applyCatalog(catalog);
     } catch (error) {
       if (!orgSession.isRequestCurrent(this, request)) return;
-      this.setData({ errorText: getErrorText(error, localeCopy.copy_05644ca9d3) });
+      const errorText = getErrorText(error, localeCopy.copy_05644ca9d3);
+      this.setData({ errorText, catalogFailed: true });
+      if (errorText && !switchError) showActionIssue('read');
     } finally {
       if (this._active && orgSession.isRequestCurrent(this, request)) {
         this.setData({ loading: false });
@@ -152,60 +176,32 @@ Page({
     }
   },
 
+  updateOrganizationPanel(organizationId, keyword) {
+    if (this.data.switchingContextId) return;
+    this.setData(organizationPanel(
+      this.data.organizations, this.data.workContexts, this.data.selection, organizationId, keyword
+    ));
+  },
+
   onOrganizationSearch(e) {
-    const keyword = normalizeText(e.detail.value);
-    this.setData({
-      organizationKeyword: keyword,
-      filteredOrganizations: decorateOrganizations(
-        this.data.organizations,
-        this.data.selection.organizationId,
-        this.data.draftOrganizationId,
-        keyword
-      )
-    });
+    this.updateOrganizationPanel(this.data.draftOrganizationId, e.detail.value);
   },
 
   clearOrganizationSearch() {
-    this.setData({
-      organizationKeyword: '',
-      filteredOrganizations: decorateOrganizations(
-        this.data.organizations,
-        this.data.selection.organizationId,
-        this.data.draftOrganizationId,
-        ''
-      )
-    });
+    this.updateOrganizationPanel(this.data.draftOrganizationId, '');
   },
 
   onOrganizationTap(e) {
     if (this.data.switchingContextId) return;
     const organizationId = normalizeText(e.currentTarget.dataset.id);
-    const organization = this.data.organizations.find(function(item) {
-      return item.id === organizationId;
-    });
-    if (!organization) return;
-    const groups = decorateWorkContexts(
-      this.data.workContexts,
-      organizationId,
-      this.data.selection
-    );
-    this.setData({
-      draftOrganizationId: organizationId,
-      draftOrganizationName: organization.name,
-      filteredOrganizations: decorateOrganizations(
-        this.data.organizations,
-        this.data.selection.organizationId,
-        organizationId,
-        this.data.organizationKeyword
-      ),
-      assignmentContexts: groups.assignments,
-      adminContexts: groups.admins,
-      errorText: ''
-    });
+    if (!this.data.filteredOrganizations.some(function(item) { return item.id === organizationId; })) return;
+    this.setData(Object.assign({ errorText: '' }, organizationPanel(
+      this.data.organizations, this.data.workContexts, this.data.selection, organizationId, this.data.organizationKeyword
+    )));
   },
 
   async onContextTap(e) {
-    if (this.data.switchingContextId) return;
+    if (this.data.switchingContextId || !this.data.draftOrganizationVisible) return;
     const contextId = normalizeText(e.currentTarget.dataset.id);
     if (!contextId || !this.data.draftOrganizationId) return;
     const targetContext = this.data.workContexts.find(function(item) {
@@ -213,14 +209,20 @@ Page({
     });
     if (!targetContext
       || normalizeText(targetContext.organizationId) !== normalizeText(this.data.draftOrganizationId)) {
-      this.setData({ errorText: localeCopy.copy_53d5e0a0c8 });
+      this.setData({ errorText: feedbackCopy.referenceChanged });
+      showActionIssue('changed');
       return;
     }
     if (this.data.selection.organizationId === this.data.draftOrganizationId
       && this.data.selection.contextId === contextId) {
-      wx.navigateBack();
+      wx.navigateBack({
+        fail: () => {
+          if (this._active) contextRouteGuard.finishSwitch();
+        }
+      });
       return;
     }
+    const request = orgSession.beginRequest(this, 'identityActivation');
     this.setData({ switchingContextId: contextId, errorText: '' });
     try {
       await authContext.activateContext(contextId);
@@ -228,10 +230,30 @@ Page({
       this._active = false;
       contextRouteGuard.finishSwitch();
     } catch (error) {
-      const errorText = getErrorText(error, localeCopy.copy_53d5e0a0c8);
-      this.setData({ errorText });
-      if (error && ['context_forbidden', 'org_access_denied'].indexOf(error.status) >= 0) {
-        await this.loadCatalog();
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      const status = error && error.status;
+      const deniedOrg = status === 'org_access_denied';
+      const deniedRole = status === 'context_forbidden';
+      const errorText = deniedOrg ? feedbackCopy.organizationUnavailable
+        : deniedRole ? feedbackCopy.referenceChanged : getErrorText(error, feedbackCopy.writeResultUnknown);
+      if (!errorText) return;
+      appToast.showModal({
+        title: errorText === feedbackCopy.writeResultUnknown ? feedbackCopy.unknownTitle : feedbackCopy.incompleteTitle,
+        content: errorText,
+        showCancel: false
+      });
+      if (deniedOrg || deniedRole) {
+        // 即便重新读取失败，也不能继续点击服务端已明确拒绝的岗位或组织。
+        const orgId = targetContext.organizationId;
+        this.applyCatalog({
+          organizations: this.data.organizations.filter(item => !deniedOrg || item.id !== orgId),
+          workContexts: this.data.workContexts.filter(item => deniedOrg
+            ? item.organizationId !== orgId : item.contextId !== contextId),
+          selection: this.data.selection
+        });
+        await this.loadCatalog({ switchError: errorText });
+      } else {
+        this.setData({ errorText });
       }
     } finally {
       if (this._active) this.setData({ switchingContextId: '' });

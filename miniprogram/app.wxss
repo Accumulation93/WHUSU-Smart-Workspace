@@ -1,7 +1,10 @@
 @import './styles/list-filters.wxss';
 @import './styles/workspace-tabs.wxss';
 @import './styles/selection-rows.wxss';
+@import './styles/actions.wxss';
 @import './styles/choices.wxss';
+@import './styles/static-badges.wxss';
+@import './styles/content-emphasis.wxss';
 
 /*
  * WHUSU Smart Workspace 前端 UI Kit（2026-08）
@@ -18,22 +21,20 @@ page,
 .ui-sheet-overlay,
 .ui-portal-surface {
   --ui-blue-700: #2563eb;
-  --ui-blue-500: #3b82f6;
-  --ui-blue-400: #60a5fa;
+  --ui-weight-object: 700;
+  --ui-weight-body: 400;
   --ui-choice-fill: linear-gradient(135deg, rgba(255,255,255,.98), rgba(242,247,255,.94));
   --ui-choice-shadow: inset 0 1px 0 rgba(255,255,255,.94), 0 2px 6px rgba(35,73,122,.08);
-  --ui-choice-selected-fill: linear-gradient(135deg, #e0f0ff 0%, #c5e1ff 56%, #d9ecff 100%);
-  --ui-choice-selected-shadow: inset 0 1px 0 rgba(255,255,255,.96), 0 3px 9px rgba(37,99,235,.14);
-  --ui-choice-selected-text: #174c98;
+  --ui-choice-soft-fill: linear-gradient(135deg, #e0f0ff 0%, #c5e1ff 56%, #d9ecff 100%);
+  --ui-choice-soft-text: #174c98;
+  --ui-choice-selected-fill: linear-gradient(135deg, #2563eb 0%, #3b82f6 56%, #60a5fa 100%);
+  --ui-choice-selected-shadow: inset 0 1px 0 rgba(255,255,255,.22), 0 3px 9px rgba(29,78,216,.18);
+  --ui-choice-selected-text: #ffffff;
   --ui-text: #0f172a;
   --ui-secondary-text: #1e293b;
   --ui-text-body: #334155;
   --ui-text-muted: #64748b;
   --ui-text-soft: #94a3b8;
-  --ui-disabled-text: #65758b;
-  --ui-disabled-bg: linear-gradient(135deg, #f3f7fc, #e5edf6);
-  --ui-disabled-border: #d5dfeb;
-  --ui-disabled-shadow: inset 0 1rpx 0 rgba(255,255,255,0.92);
   --ui-line: rgba(226, 237, 247, 0.96);
   --ui-line-blue: rgba(147, 197, 253, 0.64);
   --ui-danger: #ef4444;
@@ -143,7 +144,9 @@ page,
   color: #0f172a;
   color: var(--ui-text, #0f172a);
   line-height: 1.55;
-  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  /* 页面和 portal 都声明同一套默认黑体，原生输入不再跟随宿主切换字体。 */
+  --ui-font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  font-family: var(--ui-font-family);
 }
 
 page {
@@ -187,9 +190,6 @@ page {
   }
 }
 
-button,
-input,
-textarea,
 picker,
 view,
 text,
@@ -201,6 +201,26 @@ button,
 input,
 textarea {
   box-sizing: border-box;
+  font-family: var(--ui-font-family);
+}
+
+/* 原生控件的编辑态与占位层必须和静态展示层共用字体及行盒。 */
+input:focus,
+textarea:focus,
+.input-placeholder,
+.textarea-placeholder,
+.field-placeholder,
+.ui-number-placeholder {
+  font-family: var(--ui-font-family);
+}
+
+.input-placeholder,
+.textarea-placeholder,
+.field-placeholder,
+.ui-number-placeholder {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
 }
 
 button {
@@ -562,69 +582,6 @@ page .picker-value {
   line-height: var(--ui-line-control, 1.35);
 }
 
-.primary-btn,
-.approve-btn,
-.profile-submit-btn,
-.page-submit-btn,
-.template-save-btn,
-.purpose-save-btn,
-.sigpad-btn-primary,
-.action-btn.primary,
-.pending-action-link.approve,
-.approval-btn-approve {
-  color: #ffffff;
-  background:
-    radial-gradient(circle at 24% 4%, rgba(255,255,255,0.26), transparent 28%),
-    linear-gradient(135deg, #2563eb 0%, #3b82f6 52%, #60a5fa 100%);
-  border-color: rgba(147,197,253,0.64);
-  box-shadow:
-    0 14rpx 28rpx rgba(37,99,235,0.18),
-    inset 0 1rpx 0 rgba(255,255,255,0.26);
-}
-
-.secondary-btn,
-.dialog-btn,
-.sigpad-btn-secondary {
-  color: var(--ui-secondary-text, #1e293b);
-  background: linear-gradient(135deg, rgba(255,255,255,0.98), rgba(239,246,255,0.86));
-  border-color: rgba(147,197,253,0.70);
-  box-shadow:
-    0 10rpx 22rpx rgba(37,99,235,0.075),
-    inset 0 1rpx 0 rgba(255,255,255,0.88);
-}
-
-.danger-btn,
-.reject-btn,
-.approval-btn-reject {
-  color: #ffffff;
-  background: linear-gradient(135deg, #ef4444 0%, #f87171 100%);
-  border-color: rgba(252,165,165,0.62);
-  box-shadow:
-    0 12rpx 24rpx rgba(239,68,68,0.15),
-    inset 0 1rpx 0 rgba(255,255,255,0.22);
-}
-
-/* 禁用只降低操作强调，不降低文字可读性；统一覆盖业务按钮和按压反馈。 */
-button[disabled],
-view.disabled,
-text.disabled,
-.button-disabled,
-.action-btn-disabled,
-.kb-nav-btn-disabled,
-.time-kb-key-gray,
-.sort-arrow-disabled,
-.order-btn-disabled,
-.hr-template-option-move.is-disabled,
-.hr-member-select.is-disabled {
-  color: var(--ui-disabled-text, #65758b) !important;
-  background: var(--ui-disabled-bg, linear-gradient(135deg, #f3f7fc, #e5edf6)) !important;
-  border-color: var(--ui-disabled-border, #d5dfeb) !important;
-  box-shadow: var(--ui-disabled-shadow, inset 0 1rpx 0 rgba(255,255,255,0.92)) !important;
-  opacity: 1 !important;
-  filter: none !important;
-  transform: none !important;
-  animation: none !important;
-}
 
 /* 小型操作与选择控件 */
 .link,
@@ -644,15 +601,9 @@ text.disabled,
   justify-content: center;
   min-height: 36rpx;
   padding: 4rpx 14rpx;
-  border-radius: var(--ui-compact-radius, 18rpx);
-  color: #2563eb;
   font-size: var(--ui-type-meta);
   font-size: var(--ui-font-sm, 22rpx);
-  font-weight: 750;
   line-height: 1.25;
-  background: linear-gradient(135deg, rgba(239,246,255,0.92), rgba(219,234,254,0.72));
-  border: 1rpx solid rgba(147,197,253,0.58);
-  box-shadow: inset 0 1rpx 0 rgba(255,255,255,0.72);
   box-sizing: border-box;
   transition:
     transform 0.22s cubic-bezier(0.16, 0.84, 0.28, 1),
@@ -661,42 +612,6 @@ text.disabled,
     background 0.20s ease;
 }
 
-/* 图标型关闭控件保持圆形，不进入文本操作圆角体系。 */
-.pill-close,
-.popup-close,
-.modal-close {
-  border-radius: 999rpx;
-}
-
-.link.danger,
-.audit-link-danger,
-.flow-action-danger,
-.step-action-danger,
-.pending-action-link.reject,
-.pill-close {
-  color: #dc2626;
-  background: linear-gradient(135deg, rgba(254,242,242,0.94), rgba(254,226,226,0.78));
-  border-color: rgba(252,165,165,0.58);
-}
-
-.popup-close,
-.modal-close {
-  min-height: 0;
-  padding: 4rpx 0 4rpx 14rpx;
-  border: 0;
-  border-radius: 0;
-  color: #475569;
-  background: transparent;
-  box-shadow: none;
-}
-
-.popup-close::after {
-  content: "×";
-  margin-left: 8rpx;
-  color: #3b82f6;
-  font-size: var(--ui-type-value);
-  font-weight: 800;
-}
 
 /* Tabs 与 Chip，持续状态和按压状态相互独立 */
 .tabs,
@@ -1019,12 +934,7 @@ text.disabled,
   min-height: 46rpx;
   height: auto;
   padding: 6rpx 14rpx;
-  border-radius: 12rpx;
-  color: var(--ui-blue-700);
   line-height: 1.35;
-  background: linear-gradient(145deg, rgba(255,255,255,0.94), rgba(239,246,255,0.84));
-  border: 1rpx solid rgba(191,219,254,0.76);
-  box-shadow: inset 0 1rpx 0 rgba(255,255,255,0.88);
   box-sizing: border-box;
 }
 
@@ -1537,12 +1447,9 @@ button:active,
 .approve-btn:active,
 .reject-btn:active {
   transform: translate3d(0, 2rpx, 0) scale(0.986);
-  opacity: 0.97;
-  filter: saturate(1.02) brightness(0.995);
-  box-shadow:
-    0 6rpx 14rpx rgba(37,99,235,0.11),
-    inset 0 3rpx 9rpx rgba(15,23,42,0.07),
-    inset 0 1rpx 0 rgba(255,255,255,0.72);
+  opacity: 1;
+  filter: none;
+  box-shadow: none;
   transition-duration: 0.12s;
 }
 
@@ -1564,7 +1471,11 @@ button:active,
 .audit-link-btn:active,
 .flow-action-btn:active,
 .step-action-link:active,
-.pending-action-link:active,
+.pending-action-link:active {
+  transform: translate3d(0, 1rpx, 0) scale(0.985);
+  transition-duration: 0.12s;
+}
+
 .tab:active,
 .feature-tab:active,
 .filter-chip:active,
@@ -2990,6 +2901,50 @@ page .role-pill {
   align-items: flex-end;
 }
 
+/* 只统一原生控件纵向排版。横向留白、数字对齐、同行紧凑高度沿用各自角色。 */
+input.field-input,
+input.authorization-input {
+  display: block !important;
+  height: var(--ui-field-control-height) !important;
+  min-height: var(--ui-field-control-height) !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  line-height: calc(var(--ui-field-control-height) - 2px) !important;
+}
+
+/* 一行居中，换行后向下自然增高。扣除两边框后按实际字号平分余量。 */
+textarea.field-textarea,
+textarea.nature-description-input,
+textarea.approval-textarea,
+textarea.activity-object-textarea {
+  /* 原生 auto-height 首行以 1.2em 起算，后续各行才使用指定行高。 */
+  --ui-editor-padding-y: calc((var(--ui-field-control-height) - 1.2em - 2px) / 2);
+  display: block !important;
+  box-sizing: border-box;
+  min-height: var(--ui-field-control-height) !important;
+  padding-top: var(--ui-editor-padding-y) !important;
+  padding-bottom: var(--ui-editor-padding-y) !important;
+  line-height: 1.5em !important;
+}
+
+/* 数字与占位文字共享居中的原生输入区，不能套用横排按钮的 flex 样式。 */
+input.field-input.ui-number-field {
+  display: block !important;
+  width: 100%;
+  min-width: 0;
+  height: var(--ui-field-control-height) !important;
+  min-height: var(--ui-field-control-height) !important;
+  padding: 0 var(--ui-control-padding-x) !important;
+  line-height: calc(var(--ui-field-control-height) - 2px) !important;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-number-placeholder {
+  color: var(--ui-text-muted);
+  text-align: center;
+}
+
 .ui-inline-control {
   display: inline-flex !important;
   align-items: center;
@@ -3028,13 +2983,7 @@ page .role-pill {
   display: block !important;
   padding-top: 0 !important;
   padding-bottom: 0 !important;
-  line-height: var(--ui-inline-control-height, 56rpx) !important;
-}
-
-@media (min-width: 520px) {
-  .ui-inline-field-row .field-input {
-    line-height: var(--ui-inline-control-height, 32px) !important;
-  }
+  line-height: calc(var(--ui-inline-control-height, 56rpx) - 2px) !important;
 }
 
 /* 标题行中的二态视图切换属于紧凑分段控件，不得套用整行主页签高度。 */
@@ -3707,6 +3656,68 @@ page .ui-overlay .ui-dialog-shell:focus-within {
   }
 }
 
+/* 矮窗下按实际导航高度避开胶囊，没有度量时仍保留 108px。
+ * 网格按真实标题和底栏分配正文，专业工作区沿用自身的弹性分配。 */
+@media (max-height: 480px) {
+  .ui-portal-surface .ui-overlay {
+    --ui-dialog-edge: 4px;
+    --ui-dialog-capsule-floor: var(--ui-navbar-height, 108px);
+  }
+  .ui-sheet-overlay {
+    --ui-dialog-top-reserve: calc(max(var(--ui-navbar-height, 108px), calc(env(safe-area-inset-top) + 44px)) + 4px);
+  }
+  .ui-sheet-overlay .ui-dialog-shell.ui-dialog-shell--compact,
+  .ui-overlay .ui-dialog-shell.ui-dialog-shell--compact,
+  .ui-overlay .ui-dialog-shell.ui-dialog-shell--complex,
+  .ui-overlay .ui-dialog-shell.ui-dialog-shell--wide,
+  .ui-overlay .ui-dialog-shell.ui-dialog-shell--viewport {
+    --ui-dialog-body-reserve: 0px;
+    --ui-dialog-body-padding: 4px;
+    --ui-dialog-section-padding: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .ui-overlay .ui-dialog-shell .scroll-tail-space {
+    height: 4px;
+  }
+  .ui-sheet-overlay .ui-dialog-shell > .ui-dialog-header,
+  .ui-overlay .ui-dialog-shell > .ui-dialog-header {
+    margin-bottom: 4px;
+    padding-top: 0;
+    padding-bottom: 2px;
+  }
+  .ui-overlay .ui-dialog-shell > .ui-dialog-footer {
+    padding-top: 4px;
+    margin-top: 0;
+    margin-bottom: 0;
+    padding-bottom: 0;
+  }
+}
+
+/* 键盘出现时仅收紧普通弹窗上下留白。标题与底栏仍按实际内容占位，
+ * 滚动正文使用网格剩余空间，避免短视口再扣一次固定的标题和底栏预留。 */
+.ui-portal-surface--typing .ui-overlay {
+  --ui-dialog-edge: 4px;
+}
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid,
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid-body,
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid-actions {
+  --ui-dialog-body-reserve: 0px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid > .ui-dialog-header,
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid-body > .ui-dialog-header {
+  margin-bottom: 4px;
+  padding-bottom: 2px;
+}
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid > .ui-dialog-footer,
+.ui-portal-surface--typing .ui-overlay .ui-dialog-shell--grid-actions > .ui-dialog-footer {
+  padding-top: 4px;
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
 /* 双列操作组：保留原生按钮事件和语义。列宽已扣除间距，禁止按钮再按父级宽度分配。 */
 .button-row.ui-action-pair {
   display: grid;
@@ -3736,4 +3747,95 @@ page .ui-overlay .ui-dialog-shell:focus-within {
   line-height: var(--ui-leading-control);
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* 仅人员和对象选择器横屏输入时合并标题与操作行。正文保持全宽独立滚动。 */
+@media (orientation: landscape) {
+  /* 极矮横屏仅收紧上下留白，保留导航、安全区、键盘和两行控件所需高度。 */
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay {
+    --ui-dialog-edge: 0px;
+  }
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: var(--ui-inline-gap);
+    padding-left: min(12px, 2.5vw);
+    padding-right: min(12px, 2.5vw);
+    --picker-typing-inset: min(4px, max(0px, calc((var(--ui-dialog-available) - 2 * var(--ui-control-height) - 2px) / 2)));
+    border-top-width: 0;
+    border-bottom-width: 0;
+    padding-top: var(--picker-typing-inset);
+    padding-bottom: var(--picker-typing-inset);
+  }
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-header {
+    margin-bottom: 0;
+    gap: var(--ui-inline-gap);
+    min-width: 0;
+  }
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-footer {
+    grid-row: 1;
+    grid-column: 2;
+    padding-top: 0;
+    border-top: 0;
+    align-self: center;
+    grid-auto-flow: column;
+    gap: var(--ui-inline-gap);
+    grid-template-columns: none;
+    width: auto;
+  }
+  .ui-portal-surface--typing .personnel-picker-header .personnel-picker-title {
+    width: max-content;
+    white-space: nowrap;
+  }
+  .ui-portal-surface--typing .personnel-picker-footer > .object-picker-feedback {
+    grid-column: auto;
+    align-self: center;
+    max-width: min(136px, max(72px, calc(100vw - 308px)));
+  }
+  .ui-portal-surface--typing .personnel-picker-shell .personnel-picker-footer.ui-action-pair > button {
+    min-width: min(68px, 15vw);
+  }
+  .ui-portal-surface--typing .personnel-picker-shell .personnel-picker-close.popup-close {
+    padding-top: 3px;
+    padding-bottom: 3px;
+    min-height: max(44px, var(--ui-control-height)) !important;
+    justify-content: center !important;
+  }
+  .ui-portal-surface--typing .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-body {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+/* 横屏输入时，给六字标题和提示保留同一行。窄窗关闭键仅展示原有图标，读屏名称不变。 */
+@media (orientation: landscape) and (max-width: 640px) {
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid {
+    width: calc(100vw - 20px) !important;
+    column-gap: 4px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-header,
+  .ui-portal-surface--typing .personnel-picker-overlay.ui-overlay .personnel-picker-shell.ui-dialog-shell--grid > .personnel-picker-footer {
+    gap: 4px;
+  }
+  .ui-portal-surface--typing .personnel-picker-shell .personnel-picker-footer.ui-action-pair > button {
+    min-width: 60px;
+    padding-left: 6px !important;
+    padding-right: 6px !important;
+  }
+  .ui-portal-surface--typing .personnel-picker-shell .personnel-picker-close.popup-close {
+    min-width: 44px;
+    padding: 3px 0 !important;
+  }
+  .ui-portal-surface--typing .personnel-picker-close.popup-close::after {
+    margin-left: 0;
+    font-size: var(--ui-type-section) !important;
+  }
+  .ui-portal-surface--typing .personnel-picker-close-label { display: none; }
+}
+@media (orientation: landscape) and (max-width: 519px) {
+  .ui-portal-surface--typing .personnel-picker-footer > .object-picker-feedback {
+    max-width: min(120px, max(72px, calc(100vw - 308px)));
+  }
 }

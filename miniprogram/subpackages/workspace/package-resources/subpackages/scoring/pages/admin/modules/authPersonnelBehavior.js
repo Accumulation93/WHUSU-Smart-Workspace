@@ -4,6 +4,7 @@ const{callFunction,showShortToast,getErrorText,createResultError,formatAuditTime
 const authContext=require('../../../../../../../../utils/authContext');
 const orgSession=require('../../../../../../../../utils/orgSession');
 const appToast=require('../../../../../../../../utils/appToast');
+const dialogFocus=require('../../../../../../../../utils/dialogFocus');
 const dateTime=require('../../../../../../../../utils/dateTime');
 const{describeProfile}=require('../../../../../utils/hrProfileStatusView');
 const homeCopy=require('../../../../../../../../locales/zh-CN/home').text;
@@ -245,7 +246,25 @@ hasActiveInvite:Boolean(auth.hasActiveInvite)
 }));
 }
 
+function cancelMemberKeyboardWait(){
+if(!this._memberKeyboardWait)return;
+clearTimeout(this._memberKeyboardWait.timer);
+this._memberKeyboardWait=null;
+}
+
+function leaveMemberPassphrase(){
+cancelMemberKeyboardWait.call(this);
+this._memberPassphraseNotice=null;
+}
+
 module.exports=Behavior({
+lifetimes:{detached:leaveMemberPassphrase},
+pageLifetimes:{
+hide(){
+leaveMemberPassphrase.call(this);
+if(this.data.memberPassphraseNoticeVisible)this.setData({memberPassphraseNoticeVisible:false});
+}
+},
 data:{
 authPersonnelTabs:[],
 activeAuthPersonnelTab:'',
@@ -303,6 +322,8 @@ detailSecurityFailureText:localeCopy.copy_e58fa637eb,
 detailSecurityRetryText:authorizationCopy.retry,
 detailResetPassphraseText:authorizationCopy.capabilityNames['auth.accounts.resetPassphrase'],
 saveMemberProfileText:governanceCopy.saveMemberProfile,
+memberPassphraseNoticeVisible:false,
+memberPassphraseSession:0,
 detailPassphraseError:'',
 detailHrPassphraseInput:'',
 showDetailPassphraseForm:false
@@ -675,14 +696,9 @@ if((isVerification&& !this.data.canVerifyIdentity)
 const targets=freezeCredentialTargets(rows);
 if(this.data.authActionLoadingKey)return;
 if(!targets.length)return showActionIssue('changed');
-this._authMemberConfirmPayload=Object.freeze({
-action:isVerification?'verification-code-revoke':'recovery-code-revoke',
-isBatch:Boolean(isBatch),
-targets
-});
-this.setData({
+this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
-authMemberConfirmAction:this._authMemberConfirmPayload.action,
+authMemberConfirmAction:isVerification?'verification-code-revoke':'recovery-code-revoke',
 authMemberConfirmActionLabel:localeCopy.credentialRevokeAction,
 authMemberConfirmTitle:isVerification
 ?(isBatch?localeCopy.verificationRevokeBatchTitle:localeCopy.verificationRevokeTitle)
@@ -697,7 +713,7 @@ authMemberConfirmName:isBatch
 :targets[0].name,
 authMemberConfirmFrozen:false,
 authMemberConfirmDeviceRowKey:''
-});
+},{targets,isBatch:Boolean(isBatch)});
 },
 
 revokeHrMemberVerificationCode(e){
@@ -1255,7 +1271,7 @@ const pending=(this._authRecoveryRequestsRaw||[]).find((item)=>item.id===id)
 const row=(this._hrProfileRawRows||[]).find((item)=>item.auth&&item.auth.pendingRecoveryId===id);
 return row?Object.assign({},row,{id}):null;
 })();
-if(pending)this.setData({showAuthRecoveryDialog:true,pendingAuthRecovery:pending});
+if(pending)this._openMemberAccountDialog({showAuthRecoveryDialog:true,pendingAuthRecovery:pending});
 },
 
 closeAuthRecoveryDialog(){
@@ -1293,7 +1309,7 @@ lastSeenText:item.lastSeenAt
 :localeCopy.copy_cb56cac0f1
 });
 });
-// 设备维度：同一台设备的多次登录合成一条；服务端未返回 devices 时退回会话维度。
+
 const deviceRows=Array.isArray(result.devices)&&result.devices.length
 ?result.devices
 :sessions.map(function(item){
@@ -1333,24 +1349,49 @@ if(current())this.setData({detailHrSecurity:null,detailHrSecurityFailed:true});
 }
 },
 
+releaseMemberDetailInput(){
+cancelMemberKeyboardWait.call(this);
+if(this._dialogFocus&&this._dialogFocus.body==='profileReject'){
+dialogFocus.stop(this);
+if(typeof wx.hideKeyboard==='function'){
+try{wx.hideKeyboard({});}catch(_){}
+}
+}else if(this._dialogFocus&&this._dialogFocus.body==='member')dialogFocus.stop(this);
+},
+
 toggleDetailPassphraseForm(){
-if(this.data.authActionLoadingKey||this.data.savingDetailHr)return;
+if(this.data.authActionLoadingKey||this.data.savingDetailHr||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible
+||this._memberKeyboardWait||this.data.memberPassphraseNoticeVisible)return;
 if(!this.data.showDetailPassphraseForm&& !this.canOperateHrAccount('resetPassphrase'))return this.showMemberPassphraseNotice(governanceCopy.passphraseForbidden);
 this.setData({
 showDetailPassphraseForm:!this.data.showDetailPassphraseForm,
+memberPassphraseSession:this.data.memberPassphraseSession+1,
 detailPassphraseError:'',
 detailHrPassphraseInput:''
 });
 },
 
 onDetailPassphraseInput(e){
-if(this.data.savingDetailHr||this.data.authActionLoadingKey|| !this.data.showDetailPassphraseForm)return;
+
+const dataset=e.currentTarget&&e.currentTarget.dataset;
+if(!dataset||Number(dataset.passphraseSession)!==this.data.memberPassphraseSession)return;
+if(this.data.savingDetailHr||this.data.authActionLoadingKey|| !this.data.showDetailPassphraseForm
+||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible||this._memberKeyboardWait||this.data.memberPassphraseNoticeVisible)return;
 if(!this.canOperateHrAccount('resetPassphrase'))return this.rejectMemberPassphrase(governanceCopy.passphraseForbidden);
 this.setData({detailHrPassphraseInput:String(e.detail.value||''),detailPassphraseError:''});
 },
 
 showMemberPassphraseNotice(content,title=governanceCopy.passphraseNotSaved){
-appToast.showModal({title,content,showCancel:false,confirmText:governanceCopy.passphraseDismiss});
+if(this.data.memberPassphraseNoticeVisible)return;
+
+const notice=this._memberPassphraseNotice={};
+this.setData({memberPassphraseNoticeVisible:true,memberPassphraseSession:this.data.memberPassphraseSession+1});
+dialogFocus.stop(this);
+appToast.showModal({title,content,showCancel:false,confirmText:governanceCopy.passphraseDismiss}).then(()=>{
+if(this._memberPassphraseNotice!==notice)return;
+this._memberPassphraseNotice=null;
+this.setData({memberPassphraseNoticeVisible:false});
+});
 },
 
 rejectMemberPassphrase(message,keepDraft=false){
@@ -1359,7 +1400,7 @@ this.setData({detailPassphraseError:message});
 }else{
 this.setData({detailHrSecurity:null,detailHrPassphraseInput:'',showDetailPassphraseForm:false,detailPassphraseError:''});
 }
-// 未知结果可能已经写入，禁止展示原始异常信息或自动重放。
+
 if(message)this.showMemberPassphraseNotice(message);
 else this.showMemberPassphraseNotice(governanceCopy.passphraseUnknownHelp,governanceCopy.passphraseResultUnknown);
 if(!keepDraft)return this.retryDetailHrSecurity();
@@ -1376,8 +1417,44 @@ return governanceCopy.passphraseReadFailed;
 return'';
 },
 
+
+_openMemberAccountDialog(fields,options={}){
+if(this._memberKeyboardWait||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible
+||this.data.savingDetailHr||this.data.memberPassphraseNoticeVisible||this.data.authActionLoadingKey)return;
+const hrId=this.data.detailHrId;
+const personId=(this.data.detailHrGovernance||{}).personId;
+const target=options.targets&&options.targets[0];
+if(!options.isBatch&&(!this.data.showHrPersonDetail
+||fields.authMemberConfirmHrId&&fields.authMemberConfirmHrId!==hrId
+||fields.authMemberConfirmPersonId&&fields.authMemberConfirmPersonId!==personId
+||target&&(target.hrId!==String(hrId||'')||target.personId!==String(personId||''))))return;
+const request=orgSession.beginRequest(this,'memberPassphraseConfirm');
+const detailId=this._hrPersonDetailRequestId;
+const waiting=this._memberKeyboardWait={};
+const open=()=>{
+if(this._memberKeyboardWait!==waiting)return;
+cancelMemberKeyboardWait.call(this);
+if(!orgSession.isRequestCurrent(this,request)||detailId!==this._hrPersonDetailRequestId
+||this.data.authMemberConfirmVisible||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible||this.data.authActionLoadingKey
+||this.data.savingDetailHr||this.data.memberPassphraseNoticeVisible
+||(!options.isBatch&&(!this.data.showHrPersonDetail||this.data.detailHrId!==hrId
+||(this.data.detailHrGovernance||{}).personId!==personId)))return;
+if(fields.authMemberConfirmVisible)this._authMemberConfirmPayload=Object.freeze({
+action:fields.authMemberConfirmAction,detailId,request,hrId,personId,
+isBatch:options.isBatch,targets:options.targets,expectedPassphraseSet:options.expectedPassphraseSet
+});
+this.setData(Object.assign({},fields,{memberPassphraseSession:this.data.memberPassphraseSession+1}));
+};
+dialogFocus.stop(this);
+if(typeof wx.hideKeyboard!=='function')return open();
+
+waiting.timer=setTimeout(open,300);
+try{wx.hideKeyboard({complete:open});}catch(_){open();}
+},
+
 saveDetailMemberPassphrase(){
-if(!this.data.showHrPersonDetail||this.data.savingDetailHr||this.data.authActionLoadingKey||this.data.authMemberConfirmVisible)return;
+if(this._memberKeyboardWait||this.data.memberPassphraseNoticeVisible)return;
+if(!this.data.showHrPersonDetail||this.data.showAuthRecoveryDialog||this.data.profileRejectVisible|| !this.data.showDetailPassphraseForm||this.data.savingDetailHr||this.data.authActionLoadingKey||this.data.authMemberConfirmVisible)return;
 const issue=this.memberPassphraseIssue();
 if(issue)return this.rejectMemberPassphrase(issue);
 const row=this.data.detailHrGovernance;
@@ -1386,10 +1463,7 @@ const value=this.data.detailHrPassphraseInput.trim();
 if(!value)return this.rejectMemberPassphrase(governanceCopy.passphraseEmpty,true);
 const length=Array.from(value).length;
 if(length<12||length>128)return this.rejectMemberPassphrase(governanceCopy.passphraseLengthInvalid,true);
-if(typeof wx.hideKeyboard==='function')wx.hideKeyboard();
-this._authMemberConfirmPayload={action:'passphrase-save',detailId:this._hrPersonDetailRequestId,
-session:orgSession.getSnapshot(),expectedPassphraseSet:reset};
-this.setData({
+this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'passphrase-save',
 authMemberConfirmActionLabel:reset?governanceCopy.resetPassphraseAction:authorizationCopy.save,
@@ -1398,7 +1472,7 @@ authMemberConfirmMessage:reset?governanceCopy.resetPassphraseConfirmation:govern
 authMemberConfirmPersonId:String(row.personId||''),
 authMemberConfirmHrId:String(this.data.detailHrId||''),
 authMemberConfirmName:String(row.name||localeCopy.copy_b04a71edad)
-});
+},{expectedPassphraseSet:reset});
 },
 
 async submitDetailMemberPassphrase(personId,expectedPassphraseSet){
@@ -1462,7 +1536,7 @@ if(this.data.authActionLoadingKey)return;
 if(!rowKey|| !security|| !row)return showActionIssue('changed');
 const device=(security.devices||[]).find(function(item){return item._rowKey===rowKey;});
 if(!device)return showActionIssue('changed');
-this.setData({
+this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'device-revoke',
 authMemberConfirmActionLabel:localeCopy.copy_c3f53dd501,
@@ -1483,7 +1557,7 @@ if(this.data.authActionLoadingKey)return;
 const security=this.data.detailHrSecurity;
 if(!row|| !security|| !row.personId||security.personId!==row.personId
 ||security.passphraseSet!==true)return showActionIssue('changed');
-this.setData({
+this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'passphrase-clear',
 authMemberConfirmActionLabel:localeCopy.copy_5cde2d7c64,
@@ -1536,9 +1610,10 @@ if(!this.canOperateHrAccount('revokePassphrase'))return showActionIssue('forbidd
 const row=this.getHrGovernanceRow(this.data.detailHrId);
 const personId=String(row&&row.personId||'');
 const detailId=this._hrPersonDetailRequestId;
-const current=()=>this._hrPersonDetailRequestId===detailId&&this.data.showHrPersonDetail
+if(this.data.authActionLoadingKey|| !this.data.showHrPersonDetail||this.data.savingDetailHr)return;
+const request=orgSession.beginRequest(this,'memberPassphraseClear');
+const current=()=>orgSession.isRequestCurrent(this,request)&&this._hrPersonDetailRequestId===detailId&&this.data.showHrPersonDetail
 &&(this.data.detailHrGovernance||{}).personId===personId;
-if(this.data.authActionLoadingKey|| !this.data.showHrPersonDetail)return;
 if(!personId|| !current()|| !this.data.detailHrSecurity||this.data.detailHrSecurity.personId!==personId
 ||this.data.detailHrSecurity.passphraseSet!==true)return showActionIssue('changed');
 this.setData({authActionLoadingKey:'member-passphrase-clear'});
@@ -1553,7 +1628,7 @@ showShortToast(localeCopy.copy_8986ce443d,'success');
 }catch(error){
 if(current())showShortToast(getErrorText(error,localeCopy.copy_bff49f783f));
 }finally{
-this.setData({authActionLoadingKey:''});
+if(orgSession.isRequestCurrent(this,request))this.setData({authActionLoadingKey:''});
 if(current())await this.loadDetailHrSecurity(personId,detailId);
 }
 },
@@ -1566,7 +1641,7 @@ const frozen=e.currentTarget.dataset.frozen===true
 if(this.data.authActionLoadingKey)return;
 if(!personId)return showActionIssue('changed');
 const row=this.getHrGovernanceRow(e.currentTarget.dataset.hrId);
-this.setData({
+this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'freeze',
 authMemberConfirmActionLabel:frozen?adminCopy.copy_b059d32042:localeCopy.copy_b88a1260e3,
@@ -1585,7 +1660,7 @@ const hrId=String(e.currentTarget.dataset.hrId||this.data.detailHrId||'');
 const row=this.getHrGovernanceRow(hrId);
 if(this.data.authActionLoadingKey)return;
 if(!row|| !row.canUnbindWechat)return showActionIssue('changed');
-this.setData({
+this._openMemberAccountDialog({
 authMemberConfirmVisible:true,
 authMemberConfirmAction:'unbind',
 authMemberConfirmActionLabel:localeCopy.copy_b86e259dd7,
@@ -1619,10 +1694,13 @@ confirmAuthMemberAction(){
 const action=this.data.authMemberConfirmAction;
 const personId=this.data.authMemberConfirmPersonId;
 const hrId=this.data.authMemberConfirmHrId;
-if(!action||this.data.authActionLoadingKey)return;
+if(!action|| !this.data.authMemberConfirmVisible||this.data.authActionLoadingKey)return;
 const payload=this._authMemberConfirmPayload;
+if(!payload||payload.action!==action||payload.detailId!==this._hrPersonDetailRequestId
+|| !orgSession.isRequestCurrent(this,payload.request)
+||(!payload.isBatch&&(!this.data.showHrPersonDetail||payload.hrId!==this.data.detailHrId
+||payload.personId!==(this.data.detailHrGovernance||{}).personId)))return this.closeAuthMemberConfirm();
 if(action==='verification-code-revoke'||action==='recovery-code-revoke'){
-if(!payload||payload.action!==action)return showActionIssue('changed');
 const allowed=action==='verification-code-revoke'?this.data.canVerifyIdentity
 :payload.isBatch?this.data.canGlobalAccountManage:this.canOperateHrAccount('manageRecoveryCode');
 if(!allowed)return showActionIssue('forbidden');
@@ -1637,10 +1715,8 @@ currentTarget:{dataset:{id:personId,hrId,frozen:this.data.authMemberConfirmFroze
 this.unbindHrWechat({currentTarget:{dataset:{hrId}}});
 }else if(action==='device-revoke'){
 this.revokeMemberDevice(this.data.authMemberConfirmDeviceRowKey);
-}else if(action==='passphrase-clear'&&this.data.detailHrId===hrId&&(this.data.detailHrGovernance||{}).personId===personId){
-return this.clearMemberPassphrase();
-}else if(action==='passphrase-save'&&this.data.detailHrId===hrId&&payload&&payload.action===action
-&&payload.detailId===this._hrPersonDetailRequestId&&orgSession.isCurrent(payload.session)){
+}else if(action==='passphrase-save'||action==='passphrase-clear'){
+if(action==='passphrase-clear')return this.clearMemberPassphrase();
 return this.submitDetailMemberPassphrase(personId,payload.expectedPassphraseSet);
 }else if(action==='verification-code-revoke'){
 this._revokeHrVerificationTargets(payload.targets,payload.isBatch);

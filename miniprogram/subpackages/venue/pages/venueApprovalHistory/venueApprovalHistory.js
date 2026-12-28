@@ -1,9 +1,10 @@
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/venueApprovalHistory/venueApprovalHistory');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
+const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
-const { prepareVenueBookingDetail } = require('../../utils/venueBookingDetail');
+const { prepareVenueBookingDetail, validBookingRows } = require('../../utils/venueBookingDetail');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const STATUS_LABELS = {
@@ -34,10 +35,15 @@ Page({
     navRefreshing: false,
     localeCopy,
     history: [],
+    retryAction: feedback.retryAction,
+    errorText: '',
     loading: false,
     historyLoaded: false,
     currentContextText: localeCopy.copy_7c80a228a6
   },
+
+  onHide() { orgSession.invalidateRequests(this); },
+  onUnload() { orgSession.invalidateRequests(this); },
 
   onShow() {
     const organizationState = orgSession.consume(this);
@@ -70,12 +76,12 @@ Page({
 
   async loadData() {
     const request = orgSession.beginRequest(this, 'venueApprovalHistory');
-    this.setData({ loading: true });
+    this.setData({ loading: true, errorText: '' });
     try {
       const res = await callFunction({ name: 'listVenueApprovalHistory', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
-        const history = (res.history || []).map(function(item) {
+      if (res && res.status === 'success' && validBookingRows(res.history)) {
+        const history = res.history.map(function(item) {
           const displayStatus = item.displayStatus || item.status || '';
           return prepareVenueBookingDetail(Object.assign({}, item, {
             _statusLabel: STATUS_LABELS[displayStatus] || displayStatus,
@@ -84,22 +90,26 @@ Page({
         });
         this.setData({ history: history, historyLoaded: true });
       } else {
-        this.setData({ historyLoaded: false });
-        showShortToast(res.message || localeCopy.copy_e52119b17e);
+        this.showHistoryError(res);
       }
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) {
-        this.setData({ historyLoaded: false });
-        showShortToast(getErrorText(error, localeCopy.copy_e52119b17e));
+        this.showHistoryError(error);
       }
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
     }
   },
 
+  showHistoryError(error) {
+    const errorText = getErrorText(error, localeCopy.copy_e52119b17e);
+    this.setData({ history: [], historyLoaded: false, errorText: errorText || localeCopy.copy_e52119b17e });
+    if (errorText) showShortToast(errorText);
+  },
+
   viewDetail(e) {
     const id = e.currentTarget.dataset.id;
-    if (!id) return;
-    navigateToTrustedRoute('/subpackages/venue/pages/venueApprovalHistoryDetail/venueApprovalHistoryDetail?id=' + id);
+    if (this.data.loading || !this.data.historyLoaded || !id) return;
+    navigateToTrustedRoute('/subpackages/venue/pages/venueApprovalHistoryDetail/venueApprovalHistoryDetail?id=' + encodeURIComponent(id));
   }
 });

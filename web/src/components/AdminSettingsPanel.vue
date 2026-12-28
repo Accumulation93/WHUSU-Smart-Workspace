@@ -98,7 +98,7 @@ async function load(){
 }
 async function run(write,fallback,success){
   if(blocked.value)return;const expected=scope();busy.value=true;actionNotice.value='';
-  try{await write(expected);if(!current(expected))return;props.state.pending=true;await load();if(current(expected))showToast(success);}
+  try{await write(expected);if(!current(expected))return;props.state.pending=true;await load();if(current(expected) && notice.value)showToast(success);}
   catch(error){if(current(expected))actionNotice.value=errorText(error,fallback);}
   finally{if(current(expected))busy.value=false;}
 }
@@ -123,7 +123,7 @@ async function saveOrganization(makeDefault){
       }
     }
     if(makeDefault){const result=await callApi('switchOrganization',{organizationId:saved.id,organizationName:saved.name});if(result.status!=='success'){if(current(expected))actionNotice.value=messages.organizationCreatedDefaultRejected(saved.name);return;}}
-    if(!current(expected))return;props.state.pending=true;props.state.closeAfterRead=true;await load();if(current(expected))showToast(makeDefault?messages.defaultOrganizationSaved(target.name):messages.copy_d41345ef29);
+    if(!current(expected))return;props.state.pending=true;props.state.closeAfterRead=true;await load();if(current(expected) && (makeDefault || notice.value))showToast(makeDefault?messages.defaultOrganizationSaved(target.name):messages.copy_d41345ef29);
   }catch(error){if(current(expected)){actionNotice.value=props.state.created?messages.organizationCreatedDefaultUnknown(props.state.created.name):errorText(error);if(props.state.created)await load();}}
   finally{if(current(expected))busy.value=false;}
 }
@@ -134,7 +134,7 @@ async function setDefault(row){
 }
 async function deleteOrganization(row){
   if(blocked.value || !canManagePlatformOrganizations.value)return;const target={id:row.id,name:row.name},expected=scope();busy.value=true;actionNotice.value='';
-  try{if(!(await confirmAction({title:messages.copy_96a69f21ff,body:target.name+'\n'+messages.copy_c1360f875d,danger:true,confirmText:messages.copy_292043f789,cancelText:messages.copy_4b213fd88a})) || !current(expected) || props.disabled)return;requireSuccess(await callApi('deleteOrganization',{organizationId:target.id}));if(!current(expected))return;props.state.pending=true;await load();if(current(expected))showToast(messages.copy_770ca6e54d);}
+  try{if(!(await confirmAction({title:messages.copy_96a69f21ff,body:target.name+'\n'+messages.copy_c1360f875d,danger:true,confirmText:messages.copy_292043f789,cancelText:messages.copy_4b213fd88a})) || !current(expected) || props.disabled)return;requireSuccess(await callApi('deleteOrganization',{organizationId:target.id}));if(!current(expected))return;props.state.pending=true;await load();if(current(expected) && notice.value)showToast(messages.copy_770ca6e54d);}
   catch(error){if(current(expected))actionNotice.value=errorText(error,messages.copy_076bb5d383);}finally{if(current(expected))busy.value=false;}
 }
 watch(busy,value=>emit('busy',value),{flush:'sync'});

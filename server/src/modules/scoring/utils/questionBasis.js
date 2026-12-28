@@ -27,4 +27,9 @@ function questionBasisSignature(questions) {
   return JSON.stringify(questionBasis(questions));
 }
 
-module.exports = { questionBasisSignature };
+// 展示说明不改变计分。完整题面仍用于表单版本、历史快照和导入预览。
+function scoringBasisSignature(questions) {
+  return JSON.stringify(questionBasis(questions).map(({ scoreLabel, ...scoring }) => scoring));
+}
+
+module.exports = { questionBasisSignature, scoringBasisSignature };

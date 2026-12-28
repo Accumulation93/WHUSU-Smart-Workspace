@@ -11,34 +11,141 @@ const utils = require('./adminUtils');
 const { emptyResultFilters, toNumber, clampNumber, formatScoreFixed3, buildProgressFillStyle, buildResultFilterOptions, getErrorText } = utils;
 const { saveAndShareFile } = require('../../../../../utils/tableFile');
 const orgSession = require('../../../../../utils/orgSession');
+const { namedGroups } = require('../../../../../utils/workGroupScope');
+const { groupLabels } = require('../../../../../utils/workGroupLabels');
+const pickerCopy = require('../../../../../locales/zh-CN/personnelPicker');
+const { roleTags } = require('../../../../../components/personnel-picker/personnelPickerModel');
 const { formatAuditTime, formatAuditDetailTime } = require('../../../../../utils/api');
+
+const isAllValue = (value) => !value
+  || value === localeCopy.copy_31d4595959
+  || value === localeCopy.copy_68f7277730
+  || value === localeCopy.copy_55780718f9
+  || value === localeCopy.copy_f54076411e
+  || value === localeCopy.copy_40fc2b38e6
+  || value === localeCopy.copy_03a3d115c7;
+
+function allWorkGroups() {
+  return { label: localeCopy.copy_31d4595959, value: localeCopy.copy_31d4595959, departmentName: '' };
+}
+
+// 与筛选行共用完整目录区分同名组。历史结果可能有已不在目录里的名称，只补充本批显示。
+function resultGroupLabels(page, groups) {
+  if (!groups.some(row => row.departmentName && String(row.name || '').includes('·'))) {
+    return groups.map(row => row.name || '');
+  }
+  const directory = page.buildWorkGroupFilterOptions(localeCopy.copy_31d4595959).slice(1)
+    .map(row => ({ name: row.label, departmentName: row.departmentName }));
+  return groupLabels(groups.concat(directory), pickerCopy.groupWithDepartment).slice(0, groups.length);
+}
+
+// 个人记录和部门名单都在原列表之后展开。只移动外层页面，保留列表内部滚动位置。
+function resultDrillCurrent(page, visit) {
+  return page._resultDrillVisit === visit && page._pageVisible !== false
+    && page.data.activeTab === 'results' && page.data.currentActivityId === visit.activityId
+    && page._pageVisibilityGeneration === visit.generation && page._tabRun === visit.tabRun;
+}
+
+function revealResultDrill(page) {
+  if (typeof wx === 'undefined' || !wx.pageScrollTo || !wx.nextTick || !page.createSelectorQuery) return;
+  const visit = { activityId: page.data.currentActivityId, generation: page._pageVisibilityGeneration, tabRun: page._tabRun };
+  page._resultDrillVisit = visit;
+  positionResultDrill(page, visit);
+  return visit;
+}
+
+// 慢请求返回前只滚到页面当时的底部。名单出现后再检查一次，保留进入前的位置。
+function positionResultDrill(page, visit, loaded = false) {
+  if (!visit || (loaded && !visit.needsRoom)) return;
+  wx.nextTick(() => {
+    if (!resultDrillCurrent(page, visit) || visit.closing) return;
+    const query = page.createSelectorQuery();
+    query.select('.result-drill-header').boundingClientRect();
+    query.selectViewport().scrollOffset();
+    query.exec(results => {
+      if (!resultDrillCurrent(page, visit) || visit.closing || !results || !results[0] || !results[1]) return;
+      const header = results[0], scrollTop = Number(results[1].scrollTop);
+      if (!Number.isFinite(header.top) || !Number.isFinite(scrollTop)) return;
+      const inset = Number(page.data.navTopPx) || 0;
+      const info = wx.getWindowInfo && wx.getWindowInfo() || {};
+      const bottom = Math.min(info.windowHeight, info.safeArea && info.safeArea.bottom || info.windowHeight);
+      // 名单最大高度与 .large-scroll 的 44vh 保持一致，不能只给标题下留一行文字。
+      const listHeight = Math.min(info.windowHeight * 0.44, bottom - inset - (header.bottom - header.top));
+      if (loaded) {
+        if (scrollTop < visit.scrollTop - 1 || scrollTop >= visit.destination - 1) return;
+        visit.needsRoom = false;
+      } else {
+        visit.scrollTop = scrollTop;
+      }
+      if (header.top >= inset && header.bottom + listHeight <= bottom) return;
+      visit.destination = Math.max(0, header.top + scrollTop - inset);
+      visit.needsRoom = !loaded && visit.destination > scrollTop &&
+        (page.data.targetRecordLoading || page.data.departmentScorerLoading);
+      wx.pageScrollTo({ scrollTop: visit.destination, duration: 0 });
+    });
+  });
+}
+
+function returnFromResultDrill(page) {
+  const visit = page._resultDrillVisit;
+  if (!visit) return;
+  visit.closing = true;
+  if (!resultDrillCurrent(page, visit) || !Number.isFinite(visit.scrollTop)) {
+    page._resultDrillVisit = null;
+    return;
+  }
+  wx.nextTick(() => {
+    if (!resultDrillCurrent(page, visit)) return;
+    page._resultDrillVisit = null;
+    wx.pageScrollTo({ scrollTop: visit.scrollTop, duration: 0 });
+  });
+}
 
 module.exports = Behavior({
   methods: {
     updateObjectResultOptions(result) {
       const rows = result.overviewRows || [];
+      const options = result.filterOptions || {};
+      const filters = this.data.resultFilters;
       const targetKind = result.activity && result.activity.targetKind || this.data.currentActivityTargetKind || 'person';
+      const object = targetKind === 'object' && filters.viewMode !== 'completion';
       this._personResultSortOptions = this._personResultSortOptions || this.data.resultSortOptions || [];
-      const sortOptions = targetKind === 'object' && this.data.resultFilters.viewMode !== 'completion' ? this._personResultSortOptions.slice(0, 2) : this._personResultSortOptions;
-      this.setData({ resultSortOptions: sortOptions });
-      if (!sortOptions.some(item => item.value === this.data.resultFilters.sortMode)) this.setData({ 'resultFilters.sortMode': 'score_desc', resultSortLabel: localeCopy.copy_60c630a885 });
-      this.setData({ resultTargetKind: result.activity && result.activity.targetKind || this.data.currentActivityTargetKind || 'person',
-        resultObjectGroupOptions: buildResultFilterOptions(result.filterOptions && result.filterOptions.objectGroups || rows.map(row => row.groupName)),
-        resultObjectSourceOptions: [localeCopy.copy_31d4595959].concat((result.filterOptions && result.filterOptions.sourceTypes || [...new Set(rows.map(row => row.sourceType || 'custom'))]).filter(Boolean)),
-        resultObjectSourceLabels: [localeCopy.copy_31d4595959].concat((result.filterOptions && result.filterOptions.sourceTypes || [...new Set(rows.map(row => row.sourceType || 'custom'))]).filter(Boolean).map(type => scoringExtension.sourceTypes[type] || scoringExtension.customObjects)) });
+      const sortOptions = object ? this._personResultSortOptions.slice(0, 2) : this._personResultSortOptions;
+      const groups = buildResultFilterOptions(options.objectGroups || Array.from(new Set(rows.map(row => row.groupName))));
+      const sources = (options.sourceTypes || Array.from(new Set(rows.map(row => row.sourceType || 'custom')))).filter(Boolean);
+      const patch = {
+        resultSortOptions: sortOptions, resultTargetKind: targetKind,
+        resultObjectGroupOptions: groups,
+        resultObjectSourceOptions: buildResultFilterOptions(sources),
+        resultObjectSourceLabels: buildResultFilterOptions(sources.map(type => scoringExtension.sourceTypes[type] || scoringExtension.customObjects))
+      };
+      if (!sortOptions.some(item => item.value === filters.sortMode)) {
+        patch['resultFilters.sortMode'] = 'score_desc';
+        patch.resultSortLabel = localeCopy.copy_60c630a885;
+      }
+      // 只有接口明确返回的完整目录才能用于判定失效，不能用当前筛选后的空列表推断。
+      const clearGroup = object && Array.isArray(options.objectGroups) && !isAllValue(filters.groupName) && !groups.includes(filters.groupName);
+      const clearSource = object && Array.isArray(options.sourceTypes) && !isAllValue(filters.sourceType) && !sources.includes(filters.sourceType);
+      if (clearGroup) patch['resultFilters.groupName'] = localeCopy.copy_31d4595959;
+      if (clearSource) patch['resultFilters.sourceType'] = localeCopy.copy_31d4595959;
+      this.setData(patch);
+      return clearGroup || clearSource;
     },
     invalidateScoreResultsCache() {
+      this._resultChoices = null;
       this._scoreResultsLoadedKey = '';
       this._scoreResultsLoadedAt = 0;
     },
 
     clearScoreResultsState(extraState) {
+      this._resultDrillVisit = null;
       this._resultLoadSeq = Number(this._resultLoadSeq || 0) + 1;
       this.resultLoadToken = this._resultLoadSeq;
       this._scoreResultsLoadedKey = '';
       this._scoreResultsLoadedAt = 0;
       this._overviewVisibleCount = 50;
       this._overviewFilterSignature = '';
+      this._resultChoices = null;
       this.targetRecordLoadToken = '';
       this.recordDetailLoadToken = '';
       this.departmentScorerToken = '';
@@ -46,6 +153,9 @@ module.exports = Behavior({
       this.setData({
         loadingMap: { ...this.data.loadingMap, results: false },
         resultTargetKind: this.data.currentActivityTargetKind || 'person', resultObjectGroupOptions: [localeCopy.copy_31d4595959], resultObjectSourceOptions: [localeCopy.copy_31d4595959], resultObjectSourceLabels: [localeCopy.copy_31d4595959],
+        'resultFilters.department': localeCopy.copy_31d4595959,
+        'resultFilters.identity': localeCopy.copy_31d4595959,
+        'resultFilters.workGroup': localeCopy.copy_31d4595959,
         'resultFilters.groupName': localeCopy.copy_31d4595959, 'resultFilters.sourceType': localeCopy.copy_31d4595959,
         scoreResultsRaw: {
           overviewRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
@@ -56,7 +166,7 @@ module.exports = Behavior({
           overviewRows: [], overviewVisibleRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
           completionBoards: { departments: [], identities: [], workGroups: [] }
         },
-        resultFilterOptions: { departments: [localeCopy.copy_31d4595959], identities: [localeCopy.copy_31d4595959], workGroups: [localeCopy.copy_31d4595959] },
+        resultFilterOptions: { departments: [localeCopy.copy_31d4595959], identities: [localeCopy.copy_31d4595959], workGroups: [allWorkGroups()] },
         resultPagination: {
           overview: { page: 0, pageSize: 0, hasMore: true, total: 0 },
           calculation: { page: 0, pageSize: 0, hasMore: true, total: 0 },
@@ -99,7 +209,27 @@ module.exports = Behavior({
       this.resultLoadToken = loadToken;
       const activityId = this.data.currentActivityId;
       const requestSnapshot = orgSession.getSnapshot();
+      const generation = this._pageVisibilityGeneration;
+      const choicesKey = JSON.stringify([requestSnapshot.orgId, requestSnapshot.contextId, activityId, viewMode, generation]);
+      if (this._resultChoices && this._resultChoices.key !== choicesKey) this._resultChoices = null;
+      const filters = this.data.resultFilters;
+      // 其他页签可能已刷新目录。先核对筛选值再判断是否复用结果，避免界面显示全部却仍按旧条件查询或导出。
+      if (![filters.department, filters.identity, filters.workGroup].every(isAllValue)) {
+        const available = this.resultPeopleOptions();
+        const reset = {};
+        if (!isAllValue(filters.department) && !available.departments.includes(filters.department)) reset.department = localeCopy.copy_31d4595959;
+        if (!isAllValue(filters.identity) && !available.identities.includes(filters.identity)) reset.identity = localeCopy.copy_31d4595959;
+        if (!isAllValue(filters.workGroup) && (reset.department || isAllValue(filters.department)
+          || !available.workGroups.some(item => item.departmentName === filters.department && item.label === filters.workGroup))) {
+          reset.workGroup = localeCopy.copy_31d4595959;
+        }
+        if (Object.keys(reset).length) {
+          if (reset.department) available.workGroups = this.buildWorkGroupFilterOptions(reset.department);
+          this.setData({ resultFilters: { ...filters, ...reset }, resultFilterOptions: available });
+        }
+      }
       const resultRequestKey = JSON.stringify([
+        generation,
         requestSnapshot.orgId || '',
         requestSnapshot.contextId || '',
         activityId || '',
@@ -112,11 +242,13 @@ module.exports = Behavior({
       const loadedRecently = hasMatchingResult
         && Date.now() - Number(this._scoreResultsLoadedAt || 0) < 60000;
       if (options.reuseExisting === true && loadedRecently) {
+        this.setData({ resultFilterOptions: this.resultPeopleOptions() });
         this.setLoading('results', false);
         return;
       }
       const preserveExistingResult = options.reuseExisting === true && hasMatchingResult;
       const requestIsCurrent = () => this.resultLoadToken === loadToken
+        && this._pageVisibilityGeneration === generation
         && this.data.currentActivityId === activityId
         && orgSession.isCurrent(requestSnapshot);
 
@@ -169,16 +301,15 @@ module.exports = Behavior({
             return;
           }
 
-          this.updateObjectResultOptions(result);
+          if (this.updateObjectResultOptions(result)) {
+            // 旧筛选的回包不对应已恢复的控件。只针对失效项重读，沿用现有请求序号保护。
+            return this.loadScoreResults({ nocache: true });
+          }
           const overviewRows = result.overviewRows || [];
           this.setData({
             'scoreResultsRaw.stats': result.stats || {},
             'scoreResultsRaw.overviewRows': overviewRows,
-            resultFilterOptions: {
-              departments: buildResultFilterOptions((this.data.departmentList || []).map(function (item) { return item.name; })),
-              identities: buildResultFilterOptions((this.data.identityList || []).map(function (item) { return item.name; })),
-              workGroups: this.buildWorkGroupFilterOptions()
-            }
+            resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
           });
           this._overviewVisibleCount = 50;
           this.applyScoreResultFilters();
@@ -218,11 +349,7 @@ module.exports = Behavior({
             'scoreResultsRaw.stats': result.stats || {},
             'scoreResultsRaw.completionBoards': result.completionBoards || { departments: [] },
             'scoreResultsRaw.scorerCompletionRows': [],
-            resultFilterOptions: {
-              departments: buildResultFilterOptions((this.data.departmentList || []).map((item) => item.name)),
-              identities: buildResultFilterOptions((this.data.identityList || []).map((item) => item.name)),
-              workGroups: this.buildWorkGroupFilterOptions()
-            }
+            resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
           });
           this.applyScoreResultFilters();
           this._scoreResultsLoadedKey = resultRequestKey;
@@ -256,8 +383,12 @@ module.exports = Behavior({
             return;
           }
 
+          // 每一批都带筛选前的对象目录。中途失效时，旧 offset 和已合并的行不能继续使用。
+          if (this.updateObjectResultOptions(result)) {
+            this.resetCurrentResultRows();
+            return this.loadScoreResults({ nocache: true });
+          }
           latestResult = result;
-          this.updateObjectResultOptions(result);
 
           const batchMap = {
             overview: result.overviewRows || [],
@@ -283,11 +414,7 @@ module.exports = Behavior({
 
           const setDataObj = {
             'scoreResultsRaw.stats': result.stats || {},
-            resultFilterOptions: {
-              departments: buildResultFilterOptions((this.data.departmentList || []).map(function (item) { return item.name; })),
-              identities: buildResultFilterOptions((this.data.identityList || []).map(function (item) { return item.name; })),
-              workGroups: this.buildWorkGroupFilterOptions()
-            }
+            resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
           };
 
           if (viewMode === 'overview') {
@@ -359,13 +486,17 @@ module.exports = Behavior({
     },
 
     async openTargetScoreRecords(e) {
+      if (this.data.authorizationEnforced && !this.data.canReadScoreResults) return showActionIssue('forbidden');
       const targetId = String(e.currentTarget.dataset.targetId || '').trim();
       const target = (this.data.scoreResultsView.overviewRows || []).find((item) => String(item.targetId || item.id) === targetId);
       if (!target || !this.data.currentActivityId) {
         return;
       }
 
-      await this.loadTargetScoreRecords(targetId, target);
+      const pending = this.loadTargetScoreRecords(targetId, target);
+      const visit = revealResultDrill(this);
+      await pending;
+      if (this.data.targetRecordRows.length) positionResultDrill(this, visit, true);
     },
 
     retryTargetScoreRecords() {
@@ -414,7 +545,11 @@ module.exports = Behavior({
         if (!current()) return;
         if (!result || result.status !== 'success' || !Array.isArray(result.targetRecordRows)) return fail();
 
-        const targetRows = result.targetRecordRows.map((item) => {
+        const groupNames = resultGroupLabels(this, result.targetRecordRows.map(item =>
+          item.scorerHistoricalAssignmentUnavailable ? {} : {
+            name: item.scorerWorkGroup || item.workGroup, departmentName: item.scorerDepartment
+          }));
+        const targetRows = result.targetRecordRows.map((item, index) => {
           const forcePending = revokedRecordId && String(item.recordId || '') === revokedRecordId;
           const normalizedItem = forcePending ? {
             ...item,
@@ -438,9 +573,7 @@ module.exports = Behavior({
             identityText: normalizedItem.scorerHistoricalAssignmentUnavailable
               ? ''
               : (normalizedItem.scorerIdentityCategory || normalizedItem.scorerIdentity || localeCopy.copy_ad183b164d),
-            workGroupText: normalizedItem.scorerHistoricalAssignmentUnavailable
-              ? ''
-              : (normalizedItem.scorerWorkGroup || normalizedItem.workGroup || ''),
+            workGroupText: groupNames[index] || '',
             statusClass: recordStatus === 'completed'
               ? 'status-completed'
               : (recordStatus === 'inactive' ? 'status-inactive' : 'status-pending'),
@@ -468,6 +601,7 @@ module.exports = Behavior({
         targetRecordError: '',
         targetRecordRows: []
       });
+      returnFromResultDrill(this);
     },
 
     async openScoreRecordDetail(e) {
@@ -479,13 +613,19 @@ module.exports = Behavior({
 
       const organizationSnapshot = orgSession.getSnapshot();
       const activityId = this.data.currentActivityId;
-      const requestToken = `${recordId}_${Date.now()}`;
+      // 明细读取由弹窗自身展示进度。关闭时作废请求即可，不能占用写操作的切页锁。
+      const requestToken = {};
       this.recordDetailLoadToken = requestToken;
+      const current = () => this.recordDetailLoadToken === requestToken && this.data.recordDetailPopupVisible
+        && orgSession.isCurrent(organizationSnapshot) && this.data.currentActivityId === activityId;
+      const showRecordDetailLoadError = () => {
+        this.closeScoreRecordDetail();
+        appToast.showToast({ title: localeCopy.copy_0dce54533e, icon: 'none' });
+      };
       this.setData({
         recordDetailPopupVisible: true,
         recordDetail: null
       });
-      this.setLoading(`recordDetail_${recordId}`, true);
       try {
         const result = await this.callCloud('getScoreResults', {
           activityId,
@@ -494,47 +634,42 @@ module.exports = Behavior({
           recordId
         });
 
-        if (this.recordDetailLoadToken !== requestToken || !orgSession.isCurrent(organizationSnapshot)
-          || this.data.currentActivityId !== activityId) return;
-        if (result.status !== 'success') {
-          appToast.showToast({
-            title: result.message || localeCopy.copy_0dce54533e,
-            icon: 'none'
-          });
-          this.setData({ recordDetailPopupVisible: false });
-          return;
+        if (!current()) return;
+        const detail = result && result.status === 'success' && result.recordDetail;
+        if (!detail || String(detail.recordId || '') !== recordId || !detail.scorer || !detail.target
+          || !Array.isArray(detail.templates) || !detail.templates.length
+          || detail.templates.some(template => !template || !Array.isArray(template.questions) || !template.questions.length)) {
+          return showRecordDetailLoadError();
         }
 
-        const recordDetail = result.recordDetail ? {
-          ...result.recordDetail,
-          submittedAtText: formatAuditDetailTime(
-            result.recordDetail.submittedAt,
-            result.recordDetail.submittedAtReviewStatus
-          ),
-          templates: (result.recordDetail.templates || []).map((template) => ({
+        // 只有同名时才补上岗位。按记录定位提交时的标签，不用姓名关联历史资料。
+        const rows = this.data.targetRecordRows || [];
+        const row = rows.find(item => item.recordId === recordId);
+        const showRole = row && row.scorerName && rows.some(other =>
+          other.scorerKey !== row.scorerKey && other.scorerName === row.scorerName);
+        const recordDetail = {
+          ...detail,
+          scorerRole: showRole ? { department: row.departmentText, identity: row.identityText, workGroup: row.workGroupText } : null,
+          submittedAtText: formatAuditDetailTime(detail.submittedAt, detail.submittedAtReviewStatus),
+          templates: detail.templates.map((template) => ({
             ...template,
-            questions: (template.questions || []).map((question) => ({
+            allUnknown: template.unknownCount === template.questions.length
+              && template.questions.every(question => question.isUnknown === true),
+            questions: template.questions.map((question) => ({
               ...question,
               expandKey: `${template.templateId}_${question.questionIndex}`,
               hasScoreLabel: !!question.scoreLabel,
               scoreLabelExpanded: false
             }))
           }))
-        } : null;
+        };
 
         this.setData({
           recordDetail,
           expandedScoreLabelMap: {}
         });
       } catch (error) {
-        if (this.recordDetailLoadToken !== requestToken || !orgSession.isCurrent(organizationSnapshot)) return;
-        this.setData({ recordDetailPopupVisible: false });
-        appToast.showToast({
-          title: localeCopy.copy_0dce54533e,
-          icon: 'none'
-        });
-      } finally {
-        if (this.recordDetailLoadToken === requestToken) this.setLoading(`recordDetail_${recordId}`, false);
+        if (current()) showRecordDetailLoadError();
       }
     },
 
@@ -584,10 +719,12 @@ module.exports = Behavior({
     },
 
     resetCurrentResultRows() {
+      this._resultDrillVisit = null;
       const viewMode = this.data.resultFilters.viewMode || 'overview';
 
       const nextRaw = {
-        ...this.data.scoreResultsRaw
+        ...this.data.scoreResultsRaw,
+        stats: {}
       };
 
       if (viewMode === 'overview') {
@@ -635,29 +772,53 @@ module.exports = Behavior({
       });
     },
 
-    buildWorkGroupFilterOptions(department) {
-      let dept = department;
-      if (dept === undefined) {
-        dept = this.data.resultFilters.department;
+    resultPeopleOptions(result, key) {
+      const filters = this.data.resultFilters;
+      const full = [filters.department, filters.identity, filters.workGroup].every(isAllValue);
+      // 筛选后的响应只含子集。缺少字典时仅使用本活动、本视图的授权结果，不拼接独立维度。
+      if (result && (full || !this._resultChoices)) {
+        const rows = (filters.viewMode === 'completion' ? result.scorerCompletionRows : result.overviewRows) || [];
+        const options = result.filterOptions || {};
+        const values = (names, field) => Array.from(new Set((names || []).concat(rows.map(row => row[field]))
+          .filter(name => typeof name === 'string' && !isAllValue(name))));
+        this._resultChoices = {
+          key,
+          departments: values(options.departments, 'department'),
+          identities: values(options.identities, 'identity'),
+          groups: namedGroups(rows.filter(row => !isAllValue(row.department) && !isAllValue(row.workGroup)))
+        };
       }
-      let workGroupList = this.data.workGroupList || [];
-      if (!dept || dept === localeCopy.copy_31d4595959) {
-        return [localeCopy.copy_5327cd39d0];
-      }
-      let deptId = '';
-      let deptList = this.data.departmentList || [];
-      for (let i = 0; i < deptList.length; i++) {
-        if (deptList[i].name === dept) {
-          deptId = deptList[i].id || deptList[i]._id || '';
-          break;
+      const available = this._resultChoices || {};
+      const names = (list, alternate) => buildResultFilterOptions(list && list.length ? list.map(item => item.name) : alternate);
+      return {
+        departments: names(this.data.departmentList, available.departments),
+        identities: names(this.data.identityList, available.identities),
+        workGroups: this.buildWorkGroupFilterOptions()
+      };
+    },
+
+    buildWorkGroupFilterOptions(department = this.data.resultFilters.department) {
+      // 结果接口按部门名和组名筛选，先用授权目录还原归属，避免同名组串选。
+      const departments = this.data.departmentList || [];
+      const byId = new Map(departments.map(item => [item.id || item._id, item.name]));
+      const byCode = new Map(departments.map(item => [item.code, item.name]));
+      const names = new Set(departments.map(item => item.name));
+      const rows = [];
+      if (!departments.length || !(this.data.workGroupList || []).length) {
+        for (const group of (this._resultChoices || {}).groups || []) {
+          if (departments.length && !names.has(group.departmentName)) continue;
+          if (!isAllValue(department) && group.departmentName !== department) continue;
+          rows.push({ department: group.departmentName, workGroup: group.label });
         }
       }
-      let filtered = workGroupList
-        .filter(function (item) {
-          return item.departmentId === deptId || item.departmentName === dept;
-        })
-        .map(function (item) { return item.name; });
-      return [localeCopy.copy_31d4595959].concat(filtered);
+      for (const item of this.data.workGroupList || []) {
+        const name = item.departmentId ? byId.get(item.departmentId)
+          : item.departmentCode ? byCode.get(item.departmentCode) : item.departmentName;
+        if (!names.has(name) || isAllValue(name) || isAllValue(item.name)) continue;
+        if (!isAllValue(department) && name !== department) continue;
+        rows.push({ department: name, workGroup: item.name });
+      }
+      return [allWorkGroups(), ...namedGroups(rows).map(({ label, departmentName }) => ({ label, departmentName, value: label }))];
     },
 
     applyScoreResultFilters() {
@@ -670,13 +831,6 @@ module.exports = Behavior({
       if (!Number.isInteger(this._overviewVisibleCount) || this._overviewVisibleCount < 50) {
         this._overviewVisibleCount = 50;
       }
-      const isAllValue = (value) => !value
-        || value === localeCopy.copy_31d4595959
-        || value === localeCopy.copy_68f7277730
-        || value === localeCopy.copy_55780718f9
-        || value === localeCopy.copy_f54076411e
-        || value === localeCopy.copy_40fc2b38e6
-        || value === localeCopy.copy_03a3d115c7;
       const matches = (row) => {
         if (this.data.resultTargetKind === 'object' && filters.viewMode !== 'completion') return (isAllValue(filters.groupName) || row.groupName === filters.groupName) && (isAllValue(filters.sourceType) || (row.sourceType || 'custom') === filters.sourceType);
         if (!isAllValue(filters.department) && row.department !== filters.department) {
@@ -721,7 +875,10 @@ module.exports = Behavior({
       };
 
       let scoredRank = 0;
-      const overviewRows = sortRows((this.data.scoreResultsRaw.overviewRows || []).filter(matches), 'finalScore').map((row) => {
+      const rankedRows = sortRows((this.data.scoreResultsRaw.overviewRows || []).filter(matches), 'finalScore');
+      const groupNames = this.data.resultTargetKind === 'object' ? [] : resultGroupLabels(this,
+        rankedRows.map(row => ({ name: row.workGroup, departmentName: row.department })));
+      const overviewRows = rankedRows.map((row, index) => {
         const expected = Math.max(0, Math.floor(toNumber(row.expectedScorerCount, 0)));
         const submitted = Math.max(0, Math.floor(toNumber(row.submittedScorerCount, 0)));
         const safeSubmitted = expected ? Math.min(expected, submitted) : submitted;
@@ -741,6 +898,7 @@ module.exports = Behavior({
         }
         return {
           ...row,
+          workGroupLabel: groupNames[index] || '',
           targetKind: row.targetKind || this.data.resultTargetKind,
           sourceTypeLabel: scoringExtension.sourceTypes[row.sourceType] || scoringExtension.customObjects,
           hasFinalScore,
@@ -818,12 +976,15 @@ module.exports = Behavior({
 
       const activityId = this.data.currentActivityId;
       const request = orgSession.beginRequest(this, 'departmentScorers');
+      const current = () => this.data.selectedCompletionDepartment === groupName
+        && this.data.currentActivityId === activityId && orgSession.isRequestCurrent(this, request);
 
       this.setData({
         selectedCompletionDepartment: groupName,
         departmentScorerLoading: true,
         departmentScorerRows: []
       });
+      const visit = revealResultDrill(this);
 
       try {
         const result = await this.callCloud('getScoreResults', {
@@ -839,8 +1000,7 @@ module.exports = Behavior({
           }
         });
 
-        if (!orgSession.isRequestCurrent(this, request)
-          || this.data.currentActivityId !== activityId) return;
+        if (!current()) return;
 
         if (result.status !== 'success') {
           appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
@@ -848,7 +1008,10 @@ module.exports = Behavior({
           return;
         }
 
-        const rows = (result.scorerCompletionRows || []).map((item) => {
+        const scorers = result.scorerCompletionRows || [];
+        const groupNames = resultGroupLabels(this, scorers.map(item => item.scorerHistoricalAssignmentUnavailable
+          ? {} : { name: item.workGroup, departmentName: item.department || groupName }));
+        const rows = scorers.map((item, index) => {
           const expectedCount = Math.max(0, Math.floor(toNumber(item.expectedCount, 0)));
           const submittedCount = Math.max(0, Math.floor(toNumber(item.submittedCount, 0)));
           const pendingCount = Math.max(expectedCount - submittedCount, 0);
@@ -857,7 +1020,10 @@ module.exports = Behavior({
             expectedCount,
             submittedCount,
             pendingCount,
-            detailText: [item.identity, item.workGroup].filter(Boolean).join(' / ') || localeCopy.copy_2b4df49497,
+            resultTags: item.scorerHistoricalAssignmentUnavailable ? [] : roleTags({
+              identityCategoryName: item.identity, workGroupName: groupNames[index]
+            }),
+            detailText: item.scorerHistoricalAssignmentUnavailable ? localeCopy.historicalAssignmentUnavailable : localeCopy.copy_2b4df49497,
             completionText: `${submittedCount}/${expectedCount}`,
             progressPercentText: `${expectedCount ? Math.round((submittedCount / expectedCount) * 100) : 100}%`,
             progressFillStyle: buildProgressFillStyle(expectedCount ? (submittedCount / expectedCount) * 100 : 100),
@@ -870,8 +1036,9 @@ module.exports = Behavior({
           departmentScorerRows: rows,
           departmentScorerLoading: false
         });
+        if (rows.length) positionResultDrill(this, visit, true);
       } catch (error) {
-        if (!orgSession.isRequestCurrent(this, request)) return;
+        if (!current()) return;
         appToast.showToast({ title: localeCopy.copy_5b26233f5a, icon: 'none' });
         this.setData({ departmentScorerLoading: false });
       }
@@ -884,6 +1051,7 @@ module.exports = Behavior({
         departmentScorerLoading: false,
         departmentScorerRows: []
       });
+      returnFromResultDrill(this);
     },
 
     async openScorerTargetPopup(e) {
@@ -892,6 +1060,8 @@ module.exports = Behavior({
 
       const activityId = this.data.currentActivityId;
       const request = orgSession.beginRequest(this, 'scorerTargetPopup');
+      const current = () => this.data.scorerTargetPopupVisible
+        && this.data.currentActivityId === activityId && orgSession.isRequestCurrent(this, request);
 
       const scorerRow = (this.data.departmentScorerRows || []).find((item) => item.scorerKey === scorerKey);
       const scorerName = scorerRow ? scorerRow.scorerName : scorerKey;
@@ -911,8 +1081,7 @@ module.exports = Behavior({
           scorerKey
         });
 
-        if (!orgSession.isRequestCurrent(this, request)
-          || this.data.currentActivityId !== activityId) return;
+        if (!current()) return;
 
         if (result.status !== 'success') {
           appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
@@ -920,11 +1089,19 @@ module.exports = Behavior({
           return;
         }
 
-        const rows = (result.scorerTargetRows || []).map((item) => ({
+        const targets = result.scorerTargetRows || [];
+        const groupNames = this.data.resultTargetKind === 'object' ? [] : resultGroupLabels(this,
+          targets.map(item => item.targetHistoricalAssignmentUnavailable
+            ? {} : { name: item.targetWorkGroup, departmentName: item.targetDepartment }));
+        const rows = targets.map((item, index) => ({
           ...item,
+          resultTags: this.data.resultTargetKind === 'object' || item.targetHistoricalAssignmentUnavailable ? [] : roleTags({
+            departmentName: item.targetDepartment, identityCategoryName: item.targetIdentityCategory || item.targetIdentity,
+            workGroupName: item.targetWorkGroup
+          }).map(tag => tag.kind === 'workGroup' ? { ...tag, text: groupNames[index] } : tag),
           detailText: this.data.resultTargetKind === 'object' ? [item.targetGroupName || item.groupName, scoringExtension.sourceTypes[item.targetSourceType || item.sourceType] || scoringExtension.customObjects].filter(Boolean).join(' / ') : item.targetHistoricalAssignmentUnavailable
             ? localeCopy.historicalAssignmentUnavailable
-            : ([item.targetDepartment, item.targetIdentityCategory || item.targetIdentity, item.targetWorkGroup].filter(Boolean).join(' / ') || localeCopy.copy_2b4df49497)
+            : localeCopy.copy_2b4df49497
         }));
 
         this.setData({
@@ -932,7 +1109,7 @@ module.exports = Behavior({
           scorerTargetPopupLoading: false
         });
       } catch (error) {
-        if (!orgSession.isRequestCurrent(this, request)) return;
+        if (!current()) return;
         appToast.showToast({ title: localeCopy.copy_f6a9d3621a, icon: 'none' });
         this.setData({ scorerTargetPopupLoading: false });
       }
@@ -968,11 +1145,16 @@ module.exports = Behavior({
       const rawOptions = optionsMap[field] || [];
       const pickedLabel = rawOptions[Number(value)] || localeCopy.copy_31d4595959;
 
-      if (field === 'workGroup' && pickedLabel === localeCopy.copy_5327cd39d0) {
-        return;
-      }
-
       let nextValue = pickedLabel;
+      if (field === 'workGroup') {
+        const department = e.currentTarget.dataset.department;
+        if (department !== undefined && department !== this.data.resultFilters.department) return;
+        const current = this.buildWorkGroupFilterOptions()[Number(value)];
+        if (!current || current.label !== pickedLabel.label || current.departmentName !== pickedLabel.departmentName) {
+          return showActionIssue('changed');
+        }
+        nextValue = pickedLabel.label;
+      }
       if (field === 'viewMode') {
         nextValue = (this.data.resultViewOptions[Number(value)] || {}).value || 'overview';
         this.setData({
@@ -991,8 +1173,19 @@ module.exports = Behavior({
         [field]: nextValue
       };
 
-      if (field === 'department') {
+      if (field === 'viewMode' && this.data.resultTargetKind === 'object') {
+        // 对象分组和来源属于被评对象，部门、身份、职能组属于完成情况中的评分人。
+        if (nextValue === 'completion') {
+          nextFilters.groupName = nextFilters.sourceType = localeCopy.copy_31d4595959;
+        } else {
+          nextFilters.department = nextFilters.identity = nextFilters.workGroup = localeCopy.copy_31d4595959;
+        }
+      }
+      if (field === 'department' && nextValue !== this.data.resultFilters.department) {
         nextFilters.workGroup = localeCopy.copy_31d4595959;
+      }
+      if (field === 'workGroup' && pickedLabel.departmentName) {
+        nextFilters.department = pickedLabel.departmentName;
       }
 
       this.setData({

@@ -8,6 +8,8 @@ import controls from '../../src/locales/zh-CN/shared/controlLayout.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import calendarCopy from '../../src/locales/zh-CN/shared/calendar.js';
 import personnelCopy from '../../src/locales/zh-CN/shared/personnelPicker.js';
+import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
+import responses from '../../src/locales/zh-CN/shared/responseMessages.js';
 
 async function setup(page, canApprove = true) {
   await mockApi(page, { activeContextId: 'ctx-admin' });
@@ -30,7 +32,7 @@ async function setup(page, canApprove = true) {
     identities: [{ id: 'i1', name: 'Identity category' }], departments: [{ id: 'd1', name: 'Department' }],
     workGroups: [{ id: 'w1', name: 'Working group', departmentId: 'd1' }],
     assignments: [{ assignmentId: 'assignment', hrId: 'member', name: 'Reviewer', assignmentLabel: 'Identity category · Department', department: 'Department', identity: 'Identity category' },
-      { assignmentId: 'second-assignment', hrId: 'second-member', name: 'Second reviewer', assignmentLabel: 'Second position', department: 'Department', identity: 'Identity category' }] } }));
+      { assignmentId: 'second-assignment', hrId: 'second-member', name: 'Second reviewer', assignmentLabel: 'Second position', assignmentNatureName: 'Staff', department: 'Department', workGroup: 'Working group', identity: 'Identity category' }] } }));
   await page.goto('/web/portal'); await page.getByRole('button', { name: copy.portal.venueManage, exact: true }).click(); await page.getByRole('button', { name: ui.copy_f10a13b6e1, exact: true }).click();
   return state;
 }
@@ -231,6 +233,194 @@ for (const type of ['identity', 'person']) {
   });
 }
 
+test('booking rule retains the correct prefixed group through a department change prompt and reload', async ({ page }, info) => {
+  const state = await setup(page);
+  const departments = [{ id: 'd1', name: 'North' }, { id: 'd2', name: 'South' }];
+  const workGroups = [{ id: 'w1', name: 'North · Planning', departmentId: 'd1' },
+    { id: 'w2', name: 'Planning', departmentId: 'd1' }, { id: 'w3', name: 'South · Planning', departmentId: 'd2' }];
+  const rule = { id: 'specific', rule_type: 'admin', is_active: 1, scope_department_id: 'd1', scope_work_group_id: 'w1' };
+  state.rules = [rule];
+  const writes = [];
+  await page.route('**/api/getVenueRuleCandidates', route => route.fulfill({ json: {
+    status: 'success', assignments: [], identities: [], departments, workGroups
+  } }));
+  await page.route('**/api/saveVenueBookingRule', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await ruleTab(page, ui.rulesTabApproval).click();
+  const edit = page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true });
+  const top = page.getByRole('dialog').last();
+  const button = name => top.getByRole('button', { name, exact: true });
+  const group = button(flowCopy.workGroup), department = button(flowCopy.department);
+  const label = personnelCopy.groupWithDepartment('Planning', '');
+  await edit.click();
+  await expect(group.locator('.chip')).toHaveText('North');
+  await page.screenshot({ path: info.outputPath('venue-department-prefix.png') });
+  await expect(group.locator('strong')).toHaveText(label);
+  await group.click();
+  const options = top.locator('.dictionary-option');
+  await expect(top.getByLabel(personnelCopy.department, { exact: true })).toHaveValue('d1');
+  await expect(options.locator('.list-row-title')).toHaveText([label, 'Planning']);
+  const search = top.locator('.selection-tools input');
+  for (const term of ['North · Planning', label]) {
+    await search.fill(term);
+    await expect(options).toHaveCount(1);
+    await expect(options).toHaveAttribute('aria-pressed', 'true');
+  }
+  await button(personnelCopy.expandSelected).click();
+  await expect(top.locator('.selection-chosen strong')).toHaveText(label);
+  await page.keyboard.press('Escape');
+  await department.click();
+  await top.locator('.dictionary-option').filter({ hasText: 'South' }).click();
+  await button(controls.confirmSelection).click();
+  await expect(top).toContainText(authorization.dimensionLabel(personnelCopy.workGroup, label));
+  await button(personnelCopy.cancelSelection).click();
+  await expect(department).toHaveText('North');
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ scopeDepartmentId: 'd1', scopeWorkGroupId: 'w1' });
+  workGroups[0].departmentId = 'd2';
+  await edit.click();
+  await expect(group).toHaveText(flowCopy.unavailableReference);
+  await save(page).click();
+  await expect(top.getByRole('alert')).toHaveText(flowCopy.unavailableReference);
+  expect(writes).toHaveLength(1);
+});
+
+test('booking rule scope preserves compatible choices and confirms changes across same-name groups', async ({ page }, info) => {
+  const state = await setup(page);
+  state.rules = [{ id: 'specific', rule_type: 'admin', is_active: 1, scope_department_id: 'd1', scope_work_group_id: 'w1' }];
+  const departments = [{ id: 'd1', name: 'Department A' }, { id: 'd2', name: 'Department B' }];
+  const workGroups = [{ id: 'w1', departmentId: 'd1', name: 'Planning' }, { id: 'w2', departmentId: 'd2', name: 'Planning' }];
+  await page.route('**/api/getVenueRuleCandidates', route => route.fulfill({ json: {
+    status: 'success', assignments: [], identities: [], departments, workGroups
+  } }));
+  const writes = [];
+  await page.route('**/api/saveVenueBookingRule', route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    state.rules[0].scope_department_id = body.scopeDepartmentId;
+    state.rules[0].scope_work_group_id = body.scopeWorkGroupId;
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await ruleTab(page, ui.rulesTabApproval).click();
+  const edit = page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true });
+  const dialog = page.getByRole('dialog').last();
+  const action = name => dialog.getByRole('button', { name, exact: true });
+  const department = action(flowCopy.department), group = action(flowCopy.workGroup);
+  const confirm = action(controls.confirmSelection), cancel = action(personnelCopy.cancelSelection);
+  const clear = action(authorization.configurationCopy.batch.clearSelection);
+  const rows = dialog.locator('.dictionary-option');
+  async function checkFilteredGroup(name) {
+    await expect(dialog.locator('.selection-filter .wrapping-select-value')).toHaveText(name);
+    await expect(rows.locator('strong')).toHaveText('Planning');
+    await expect(rows.locator('.chip-blue')).toHaveCount(0);
+  }
+  await edit.click();
+  await expect(group).toContainText('Department A');
+  await group.click();
+  const filter = dialog.getByLabel(personnelCopy.department, { exact: true });
+  await expect(filter).toHaveValue('d1');
+  await filter.selectOption('');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toHaveAttribute('aria-pressed', 'true');
+  await cancel.click();
+  await group.click();
+  await expect(filter).toHaveValue('d1');
+  await confirm.click();
+  await expect(department).toHaveText('Department A');
+  await department.click();
+  await clear.click();
+  await confirm.click();
+  await expect(department).toHaveText(flowCopy.allDepartments);
+  await expect(group).toContainText('Department A');
+  await group.click();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(action(authorization.configurationCopy.batch.selectVisible)).toHaveCount(0);
+  const singleAction = await clear.evaluate(el => [el.getBoundingClientRect().width, el.parentElement.getBoundingClientRect().width]);
+  expect(Math.abs(singleAction[0] - singleAction[1])).toBeLessThan(1);
+  await rows.last().click();
+  await expect(rows.first()).toHaveAttribute('aria-pressed', 'false');
+  await expect(rows.last()).toHaveAttribute('aria-pressed', 'true');
+  await page.screenshot({ path: info.outputPath('booking-groups.png') });
+  await cancel.click();
+  await expect(group).toContainText('Department A');
+  await group.click();
+  await dialog.getByLabel(personnelCopy.department, { exact: true }).selectOption('d2');
+  await expect(rows).toHaveCount(1);
+  await checkFilteredGroup('Department B');
+  await confirm.click();
+  await expect(group).toContainText('Department A');
+  await department.click();
+  await rows.first().click();
+  await confirm.click();
+  await expect(group).toContainText('Department A');
+  await group.click();
+  await expect(rows).toHaveCount(1);
+  await checkFilteredGroup('Department A');
+  await rows.click();
+  await expect(rows).toHaveAttribute('aria-pressed', 'false');
+  await cancel.click();
+  for (const accept of [false, true]) {
+    await department.click();
+    await rows.last().click();
+    await confirm.click();
+    await expect(dialog).toContainText(authorization.dimensionLabel(personnelCopy.workGroup, 'Planning'));
+    await expect(dialog).toContainText(authorization.dimensionLabel(authorization.fieldLabels.departmentId, 'Department A'));
+    await expect(dialog).not.toContainText('Department B');
+    await action(accept ? relations.clearIncompatibleSelection : personnelCopy.cancelSelection).click();
+    await expect(department).toHaveText(accept ? 'Department B' : 'Department A');
+    await expect(group).toContainText(accept ? flowCopy.allWorkGroups : 'Department A');
+  }
+  await group.click();
+  await expect(rows).toHaveCount(1);
+  await checkFilteredGroup('Department B');
+  await rows.click();
+  await confirm.click();
+  await expect(group.locator('.work-group-label strong')).toHaveText('Planning');
+  await expect(group.locator('.chip')).toHaveText('Department B');
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ id: 'specific', scopeDepartmentId: 'd2', scopeWorkGroupId: 'w2' });
+  await edit.click();
+  await expect(group).toContainText('Department B');
+  await expect(group).toBeEnabled();
+  await page.screenshot({ path: info.outputPath('booking-reopened.png') });
+  await group.click();
+  await clear.click();
+  await confirm.click();
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1]).toMatchObject({ scopeDepartmentId: 'd2', scopeWorkGroupId: '' });
+});
+
+test('booking rule with unavailable scope cannot silently save broader access', async ({ page }) => {
+  const state = await setup(page);
+  state.rules = [{ id: 'stale', rule_type: 'admin', is_active: 1, scope_department_id: 'd1', scope_work_group_id: 'gone' }];
+  const writes = [];
+  await page.route('**/api/saveVenueBookingRule', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await ruleTab(page, ui.rulesTabApproval).click();
+  await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
+  const dialog = page.getByRole('dialog').last();
+  const group = dialog.getByRole('button', { name: flowCopy.workGroup, exact: true });
+  await expect(group).toHaveText(flowCopy.unavailableReference);
+  await save(page).click();
+  await expect(dialog.getByRole('alert')).toHaveText(flowCopy.unavailableReference);
+  expect(writes).toHaveLength(0);
+  await group.click();
+  await expect(dialog.getByRole('button', { name: controls.confirmSelection })).toBeDisabled();
+  await dialog.locator('.dictionary-option').click();
+  await dialog.getByRole('button', { name: controls.confirmSelection }).click();
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ scopeDepartmentId: 'd1', scopeWorkGroupId: 'w1' });
+});
+
 test('inactive copied flow stays editable without confirming a change to the live approval method', async ({ page }) => {
   const state = await setup(page); let writes = 0;
   state.rules = [{ id: 'live', rule_type: 'direct', is_active: 1 }];
@@ -260,6 +450,53 @@ test('inactive copied flow stays editable without confirming a change to the liv
   await expect(page.getByRole('dialog').last()).toContainText('Review');
 });
 
+test('unavailable approver survives cancel and cannot save without replacement', async ({ page }) => {
+  const state = await setup(page);
+  state.rules = [{ id: 'rule', rule_type: 'person', is_active: 0, approver_hr_id: 'old', approver_assignment_id: 'gone' }];
+  const writes = [];
+  await page.route('**/api/getVenueRuleCandidates', route => route.fulfill({ json: { status: 'error', message: 'Directory failed' } }), { times: 1 });
+  await page.route('**/api/saveVenueBookingRule', route => {
+    const data = route.request().postDataJSON();
+    writes.push(data);
+    state.rules[0].approver_assignment_id = data.approverAssignmentId;
+    state.rules[0].approver_hr_id = data.approverHrId;
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await ruleTab(page, ui.rulesTabApproval).click();
+  const edit = page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true });
+  const top = page.getByRole('dialog').last();
+  const chosen = page.locator('.rule-approver');
+  const confirm = top.locator('.selection-footer .btn-primary');
+  await edit.click();
+  await expect(top.getByRole('alert')).toHaveText(feedback.readFailed);
+  await expect(save(page)).toBeDisabled();
+  await expect(top).not.toContainText(flowCopy.unavailableReference);
+  await top.getByRole('button', { name: copy.common.retry, exact: true }).click();
+  await expect(chosen).toHaveText(flowCopy.unavailableReference);
+  await save(page).click();
+  await expect(top.getByRole('alert')).toHaveText(flowCopy.unavailableReference);
+  await chosen.click();
+  await expect(confirm).toBeDisabled();
+  await top.locator('.selection-missing-row button').click();
+  await expect(confirm).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await chosen.click();
+  await expect(confirm).toBeDisabled();
+  await top.locator('.selection-missing-row button').click();
+  await confirm.click();
+  await save(page).click();
+  await expect(top.getByRole('alert')).toHaveText(flowCopy.chooseApprover);
+  expect(writes).toHaveLength(0);
+  await chosen.click();
+  await top.locator('.personnel-option').first().click();
+  await confirm.click();
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ approverAssignmentId: 'assignment', approverHrId: 'member' });
+  await edit.click();
+  await expect(chosen.locator('strong')).toHaveText('Reviewer');
+});
+
 test('specified approver picker saves the chosen assignment and reopens the saved selection', async ({ page }) => {
   const state = await setup(page); let writes = 0;
   state.rules = [{ id: 'person-rule', rule_type: 'person', is_active: 0,
@@ -275,7 +512,11 @@ test('specified approver picker saves the chosen assignment and reopens the save
   });
   await ruleTab(page, ui.rulesTabApproval).click();
   await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
-  await page.getByRole('button', { name: 'Reviewer · Identity category · Department', exact: true }).click();
+  const chosen = page.locator('.rule-approver');
+  await expect(chosen.locator('strong')).toHaveText('Reviewer');
+  await expect(chosen.locator('.chip-blue')).toHaveText('Department');
+  await expect(chosen.locator('.chip-sky')).toHaveText('Identity category');
+  await chosen.click();
   const picker = page.getByRole('dialog').last();
   const reviewer = picker.locator('.personnel-option').filter({ has: page.getByText('Second reviewer', { exact: true }) });
   await expect(reviewer.locator('.chip-blue')).toHaveText('Department');
@@ -283,11 +524,19 @@ test('specified approver picker saves the chosen assignment and reopens the save
   await reviewer.click();
   await expect(reviewer).toHaveAttribute('aria-pressed', 'true');
   await picker.locator('.dialog-footer').getByRole('button').last().click();
-  await expect(page.getByRole('button', { name: 'Second reviewer · Second position', exact: true })).toBeVisible();
+  async function expectSavedRole() {
+    await expect(chosen.locator('strong')).toHaveText('Second reviewer');
+    await expect(chosen.locator('.chip-orange')).toHaveText('Staff');
+    await expect(chosen.locator('.chip-blue')).toHaveText('Department');
+    await expect(chosen.locator('.chip-green')).toHaveText('Working group');
+    await expect(chosen.locator('.chip-sky')).toHaveText('Identity category');
+    expect(await chosen.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await expectSavedRole();
   await save(page).click();
   await expect.poll(() => writes).toBe(1);
   await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Second reviewer · Second position', exact: true })).toBeVisible();
+  await expectSavedRole();
 });
 
 test('open rules use native cycle fields and preserve rejection before save and reread', async ({ page }) => {
@@ -438,9 +687,192 @@ test('dictionary choices cancel their draft and work groups follow selected depa
   await page.route('**/api/listWorkGroups', route => route.fulfill({ json: { status: 'success', workGroups: [{ id: 'w1', name: 'Group one', departmentId: 'd1', departmentName: 'Department one' }, { id: 'w2', name: 'Group two', departmentId: 'd2', departmentName: 'Department two' }] } }));
   await ruleTab(page, ui.rulesTabApproval).click(); await page.getByRole('button', { name: '+ ' + ui.copy_1aba371667, exact: true }).click(); await page.getByRole('button', { name: '+ ' + ui.copy_7963fb24a5, exact: true }).click(); await page.getByLabel(ui.copy_c5dd070c37).fill('Draft step'); await page.getByRole('button', { name: '+ ' + ui.copy_e36c6c6875, exact: true }).click();
   await page.getByLabel(ui.copy_02419589be, { exact: true }).selectOption('specific'); await page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true }).click(); await page.getByRole('button', { name: 'Department two', exact: true }).click(); await page.getByRole('dialog').last().getByRole('button', { name: ui.copy_06dbb49961, exact: true }).click(); await expect(page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true })).toBeVisible();
-  await page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true }).click(); await page.getByLabel(ui.copy_cea1da7603, { exact: true }).fill('one'); await page.getByRole('button', { name: ui.copy_00c8a8f256, exact: true }).click(); await page.getByRole('dialog').last().getByRole('button', { name: controls.confirmSelection, exact: true }).click();
+  await page.getByRole('button', { name: ui.copy_42c145fb7a, exact: true }).click();
+  const choices = page.getByRole('dialog').last().locator('.dictionary-option');
+  await choices.first().click();
+  await choices.last().click();
+  await expect(page.getByRole('dialog').last().locator('.dictionary-option[aria-pressed="true"]')).toHaveCount(2);
+  await page.getByRole('button', { name: authorization.configurationCopy.batch.clearVisible, exact: true }).click();
+  const search = page.getByLabel(ui.copy_cea1da7603, { exact:true });
+  const selectAll = page.getByRole('dialog').last().getByRole('button', { name:ui.copy_00c8a8f256, exact:true });
+  await search.fill('Department');
+  await expect(selectAll).toBeEnabled();
+  await search.fill('absent');
+  await expect(selectAll).toBeDisabled();
+  await search.fill('one');
+  await page.getByRole('button', { name: personnelCopy.selectResults, exact: true }).click();
+  await page.getByRole('dialog').last().getByRole('button', { name: controls.confirmSelection, exact: true }).click();
   await page.getByLabel(ui.copy_303b7a8611, { exact: true }).selectOption('specific'); await page.getByRole('button', { name: ui.copy_e5b5701d94, exact: true }).click(); const dialog = page.getByRole('dialog').last(); await expect(dialog).toContainText('Group one'); await expect(dialog).not.toContainText('Group two');
   await dialog.getByRole('button', { name: ui.copy_00c8a8f256, exact: true }).click(); await expect(dialog.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'true'); await dialog.getByRole('button', { name: authorization.configurationCopy.batch.clearVisible, exact: true }).click(); await expect(dialog.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'false'); await dialog.getByRole('button', { name: controls.confirmSelection, exact: true }).click(); await expect(page.getByRole('button', { name: ui.copy_e5b5701d94, exact: true })).toBeVisible();
+});
+
+test('venue flow keeps raw group ids while hiding redundant department prefixes', async ({ page }) => {
+  const state = await setup(page);
+  const departments = [{ id: 'd1', name: 'North' }, { id: 'd2', name: 'South' }];
+  const workGroups = [{ id: 'g1', departmentId: 'd1', name: 'North · Planning' }, { id: 'g2', departmentId: 'd2', name: 'Planning' }];
+  await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'success', departments } }));
+  await page.route('**/api/listWorkGroups', route => route.fulfill({ json: { status: 'success', workGroups } }));
+  const rule = { natureIds: ['staff'], department_scope: 'specific', specific_department_id: 'd1',
+    work_group_scope: 'specific', specific_work_group_id: 'g1', identity_scope: 'all' };
+  state.flows = [{ id: 'flow', name: 'Flow', steps: [{ name: 'Review', approval_mode: 'hr_rule', rules: [rule] }] }];
+  const writes = [];
+  await page.route('**/api/saveVenueApprovalWholeFlow', route => {
+    writes.push(route.request().postDataJSON().steps[0].rules[0]);
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await ruleTab(page,ui.rulesTabApproval).click();
+  await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
+  const top = page.getByRole('dialog').last();
+  const first = top.locator('.step-card').first(), last = top.locator('.step-card').last();
+  await expect(first.locator('.work-group-label .chip')).toHaveText('North');
+  await expect(first.locator('.work-group-label strong')).toHaveText('Planning');
+  await first.locator('.btn-quiet').first().click();
+  await last.locator('.condition-summary .btn-quiet').first().click();
+  const group = top.locator('.scope-picker').last();
+  await expect(group.locator('.work-group-label strong')).toHaveText('Planning');
+  await group.click();
+  await expect(top.getByLabel(personnelCopy.department, { exact: true })).toHaveValue('d1');
+  await expect(top.locator('.dictionary-option')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await last.locator('.editor-actions .btn-primary').click();
+  await last.locator('.editor-actions .btn-primary').click();
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ specificDepartmentId: 'd1', specificWorkGroupId: 'g1' });
+});
+
+test('venue flow retains a missing group across department confirmation until explicit removal', async ({ page }) => {
+  const state = await setup(page);
+  const rule = { natureIds: ['staff'], department_scope: 'specific', specific_department_id: 'd1',
+    work_group_scope: 'specific', specific_work_group_id: 'w1,gone', identity_scope: 'all' };
+  state.flows = [{ id: 'f1', name: 'Flow', steps: [{ name: 'Review', approval_mode: 'hr_rule', rules: [rule] }] }];
+  await page.route('**/api/listWorkGroups', route => route.fulfill({ json: {
+    status: 'success', workGroups: [{ id: 'w1', departmentId: 'd1', name: 'Group' }]
+  } }));
+  await ruleTab(page, ui.rulesTabApproval).click();
+  await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
+  const top = page.getByRole('dialog').last();
+  const last = top.locator('.step-card').last();
+  const group = top.locator('.scope-picker').last();
+  const confirm = top.locator('.selection-footer .btn-primary');
+  await top.locator('.step-card').first().locator('.btn-quiet').first().click();
+  await last.locator('.condition-summary .btn-quiet').first().click();
+  await top.locator('.scope-picker').first().click();
+  await confirm.click();
+  await expect(group.locator('.work-group-label')).toHaveCount(2);
+  await group.click();
+  await expect(confirm).toBeDisabled();
+  await top.locator('.selection-missing-row button').click();
+  await page.keyboard.press('Escape');
+  await group.click();
+  await expect(confirm).toBeDisabled();
+  await top.locator('.selection-missing-row button').click();
+  await confirm.click();
+  await expect(group.locator('.work-group-label')).toHaveCount(1);
+  await last.locator('.editor-actions .btn-primary').click();
+  await last.locator('.condition-summary .btn-quiet').first().click();
+  await group.click();
+  await expect(confirm).toBeEnabled();
+  await expect(top.locator('.dictionary-option')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('existing flow keeps each same-name group with its department through clear, cancel, validation and reopen', async ({ page }, info) => {
+  const state = await setup(page);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', line => { if (line.type() === 'error' && line.text().includes('TypeError')) errors.push(line.text()); });
+  const departments = [{ id: 'd1', name: 'North' }, { id: 'd2', name: 'South' }, { id: 'd3', name: 'Empty' }];
+  const workGroups = [{ id: 'g1', departmentId: 'd1', name: 'Planning' }, { id: 'g2', departmentId: 'd2', name: 'Planning' }];
+  await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'success', departments } }));
+  await page.route('**/api/listWorkGroups', route => route.fulfill({ json: { status: 'success', workGroups } }));
+  const rule = { natureIds: ['staff'], department_scope: 'specific', specific_department_id: 'd1,d2',
+    work_group_scope: 'specific', specific_work_group_id: 'g1,g2', identity_scope: 'all' };
+  state.flows = [{ id: 'f1', name: 'Flow', steps: [{ name: 'Review', approval_mode: 'hr_rule', rules: [rule] }] }];
+  const writes = [];
+  await page.route('**/api/saveVenueApprovalWholeFlow', route => {
+    const saved = route.request().postDataJSON().steps[0].rules[0];
+    writes.push(saved);
+    rule.specific_department_id = saved.specificDepartmentId;
+    rule.specific_work_group_id = saved.specificWorkGroupId;
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await ruleTab(page, ui.rulesTabApproval).click();
+  const edit = page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true });
+  const top = page.getByRole('dialog').last();
+  const first = top.locator('.step-card').first(), last = top.locator('.step-card').last();
+  const condition = last.locator('.condition-summary .btn-quiet').first();
+  const department = top.locator('.scope-picker').first(), group = top.locator('.scope-picker').last();
+  const rows = top.locator('.dictionary-option');
+  const confirm = top.getByRole('button', { name: controls.confirmSelection, exact: true });
+  const chips = root => root.locator('.work-group-label .chip');
+  await edit.click();
+  await expect(chips(first)).toHaveText(['North', 'South']);
+  await page.screenshot({ path: info.outputPath('venue-same-name-flow.png') });
+  await first.locator('.btn-quiet').first().click();
+  await expect(chips(last)).toHaveText(['North', 'South']);
+  await condition.click();
+  await department.click();
+  await rows.first().click();
+  await top.getByRole('button', { name: personnelCopy.cancelSelection, exact: true }).click();
+  await expect(chips(group)).toHaveText(['North', 'South']);
+  await department.locator('..').locator('.btn-quiet').click();
+  await expect(group).toHaveText(ui.copy_e5b5701d94);
+  await group.click();
+  await expect(rows).toHaveCount(0);
+  await expect(top.getByRole('alert')).toHaveText(responses.work_group_department_required);
+  await last.locator('.editor-actions .btn-secondary').click();
+  await condition.click();
+  await department.click();
+  await top.getByRole('button', { name: authorization.configurationCopy.batch.clearVisible, exact: true }).click();
+  await confirm.click();
+  await expect(group).toHaveText(ui.copy_e5b5701d94);
+  await last.locator('.editor-actions .btn-secondary').click();
+  await condition.click();
+  await group.click();
+  await rows.first().click();
+  await confirm.click();
+  await last.locator('.editor-actions .btn-primary').click();
+  await expect(top.getByRole('alert')).toHaveText(ui.departmentWorkGroupRequired('North'));
+  expect(writes).toHaveLength(0);
+  await department.click();
+  await rows.first().click();
+  await rows.last().click();
+  await confirm.click();
+  await group.click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('South');
+  await expect(rows).toHaveAttribute('aria-pressed', 'true');
+  await confirm.click();
+  await last.locator('.editor-actions .btn-primary').click();
+  await expect(chips(last)).toHaveText(['South']);
+  await last.locator('.editor-actions .btn-primary').click();
+  await save(page).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ specificDepartmentId: 'd2,d3', specificWorkGroupId: 'g2' });
+  await edit.click();
+  await expect(chips(first)).toHaveText(['South']);
+  expect(errors).toEqual([]);
+});
+
+test('a temporary directory failure does not mark a saved venue role invalid before retry', async ({ page }) => {
+  const state = await setup(page);
+  state.flows = [{ id: 'f1', name: 'Flow', steps: [{ name: 'Review', approval_mode: 'hr_rule', rules: [{
+    natureIds: ['staff'], department_scope: 'all', work_group_scope: 'all', identity_scope: 'all'
+  }] }] }];
+  let failed = true;
+  await page.route('**/api/listIdentities', route => route.fulfill({ json: failed ? { status: 'error' } : {
+    status: 'success', natureOptions: [{ id: 'staff', name: 'Staff' }], identities: []
+  } }));
+  await ruleTab(page, ui.rulesTabApproval).click();
+  await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
+  const dialog = page.getByRole('dialog').last();
+  await expect(dialog.getByRole('alert')).toHaveText(feedback.readFailed);
+  await expect(dialog).not.toContainText(relations.mappingInvalid);
+  await expect(save(page)).toBeDisabled();
+  failed = false;
+  await dialog.getByRole('button', { name: copy.common.retry, exact: true }).click();
+  await expect(dialog.locator('.condition-summary')).toContainText('Staff');
+  await expect(save(page)).toBeEnabled();
 });
 
 test('malformed flow conditions fail closed and reference failures retain the draft with a working retry', async ({ page }) => {

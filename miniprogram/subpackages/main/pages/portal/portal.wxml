@@ -1,6 +1,6 @@
 <page-meta page-orientation="portrait" page-style="{{(showMessageSwitchDialog ? 'overflow: hidden;' : '') + ' --ui-navbar-height: ' + navTopPx + 'px;'}}"></page-meta>
 <ui-navbar title="{{navTitle}}" left-mode="slot" back-mode="never">
-  <view slot="left" class="portal-nav-exit ui-motion-chip" bindtap="onPortalAuthButtonTap" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" aria-role="button" aria-label="{{hasUser ? copy.logout : copy.navLoginAction}}">
+  <view slot="left" class="portal-nav-exit ui-motion-chip ui-action-icon" bindtap="onPortalAuthButtonTap" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" aria-role="button" aria-label="{{hasUser ? copy.logout : copy.navLoginAction}}">
     <ui-icon name="logout" tone="primary" sizeRole="row-leading" ariaLabel="{{hasUser ? copy.logout : copy.navLoginAction}}" />
   </view>
 </ui-navbar>
@@ -11,8 +11,8 @@
     <ui-icon name="shield" tone="primary" sizeRole="context-leading" ariaLabel="{{copy.authUnavailable}}" />
     <text class="portal-auth-text">{{portalAuthFrozen ? copy.authFrozen : copy.authUnavailable}}</text>
     <view class="portal-auth-actions">
-      <view class="link ui-text-action ui-motion-chip" bindtap="onRetryPortalAuth" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.authRetryAction}}</view>
-      <view class="link ui-text-action ui-motion-chip" bindtap="logout" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.authLoginAction}}</view>
+      <view class="link ui-text-action ui-motion-chip ui-action-link" bindtap="onRetryPortalAuth" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.authRetryAction}}</view>
+      <view class="link ui-text-action ui-motion-chip ui-action-link" bindtap="logout" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.authLoginAction}}</view>
     </view>
   </view>
 
@@ -26,13 +26,14 @@
     <view class="info-head">
       <view class="section-title">{{copy.todoTitle}}</view>
       <view class="message-head-actions">
-        <view class="todo-count" wx:if="{{todoCount > 0}}">{{todoCountText}}</view>
-        <view class="message-text-action ui-motion-chip" data-tab="todos" bindtap="openMessageCenter" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.viewAll}}</view>
+        <view class="todo-count ui-static-badge" wx:if="{{todoCount > 0}}">{{todoCountText}}</view>
+        <view class="message-text-action ui-motion-chip ui-action-link" wx:if="{{todos.length || todoCount || todoPartial}}" data-tab="todos" bindtap="openMessageCenter" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.viewAll}}</view>
       </view>
     </view>
     <scroll-view class="notification-list message-preview-scroll" scroll-y="{{true}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{false}}">
-      <view class="message-text-action ui-motion-chip" wx:if="{{todoError}}" bindtap="retryMessageOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
-      <view class="notification-empty" wx:if="{{!todos.length && !todoLoading && !todoError}}">
+      <view class="notification-empty" wx:if="{{todoLoading}}"><app-loading /></view>
+      <view class="message-text-action ui-motion-chip ui-action-link" wx:elif="{{todoError}}" bindtap="retryMessageOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
+      <view class="notification-empty" wx:if="{{!todos.length && !todoLoading && !todoError && !todoPartial}}">
         <text class="notification-empty-text">{{copy.noTodos}}</text>
       </view>
       <view class="portal-message-row" wx:for="{{todos}}" wx:key="id">
@@ -42,8 +43,13 @@
         <view class="notification-body">
           <view class="portal-message-metadata">
             <view class="portal-message-context-line">
-              <text class="notification-tag notification-tag-{{item.category}}">{{item.categoryLabel}}</text>
-              <text class="portal-identity-meta {{item.isCurrentContext ? 'portal-identity-meta-current' : ''}}">{{item.workContextName}}</text>
+              <view class="ui-role-tags">
+                <text class="ui-role-tag ui-role-tag-role">{{item.categoryLabel}}</text>
+                <block wx:if="{{item.workContextTags.length}}">
+                  <text wx:for="{{item.workContextTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                </block>
+                <text wx:elif="{{item.workContextName}}" class="portal-identity-meta {{item.isCurrentContext ? 'portal-identity-meta-current' : ''}}">{{item.workContextName}}</text>
+              </view>
             </view>
             <view class="portal-organization-meta {{item.isCurrentOrganization ? 'portal-organization-meta-current' : ''}}">
               <ui-icon name="home" tone="primary" sizeRole="message-meta" ariaLabel="{{copy.organization}}" />
@@ -69,14 +75,15 @@
     <view class="info-head">
       <view class="section-title">{{copy.notificationTitle}}</view>
       <view class="message-head-actions">
-        <view class="message-text-action ui-motion-chip" wx:if="{{notificationCount > 0}}" bindtap="markAllNotificationsRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.markAllRead}}</view>
-        <view class="notification-badge" wx:if="{{notificationCount > 0}}">{{notificationCount > 99 ? '99+' : notificationCount}}</view>
-        <view class="message-text-action ui-motion-chip" data-tab="notifications" bindtap="openMessageCenter" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.viewAll}}</view>
+        <view class="message-text-action ui-motion-chip ui-action-link" wx:if="{{notificationCount > 0 && !notificationLoading && !notificationError && !notificationPartial}}" aria-disabled="{{notificationRefreshing || notificationLoadingMore}}" bindtap="markAllNotificationsRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.markAllRead}}</view>
+        <view class="notification-badge ui-static-badge ui-static-badge--danger" wx:if="{{notificationCount > 0 && !notificationError && !notificationPartial}}">{{notificationCount > 99 ? '99+' : notificationCount}}</view>
+        <view class="message-text-action ui-motion-chip ui-action-link" wx:if="{{notifications.length || notificationCount || notificationPartial}}" data-tab="notifications" bindtap="openMessageCenter" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.viewAll}}</view>
       </view>
     </view>
     <scroll-view class="notification-list message-preview-scroll" scroll-y="{{true}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{false}}">
-      <view class="message-text-action ui-motion-chip" wx:if="{{notificationError}}" bindtap="retryMessageOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
-      <view class="notification-empty" wx:if="{{!notifications.length && !notificationLoading && !notificationError}}">
+      <view class="notification-empty" wx:if="{{notificationLoading}}"><app-loading /></view>
+      <view class="message-text-action ui-motion-chip ui-action-link" wx:elif="{{notificationError}}" bindtap="retryMessageOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
+      <view class="notification-empty" wx:if="{{!notifications.length && !notificationLoading && !notificationError && !notificationPartial}}">
         <text class="notification-empty-text">{{copy.noNotifications}}</text>
       </view>
       <view class="portal-message-row notification-swipe-row" wx:for="{{notifications}}" wx:key="id">
@@ -92,8 +99,13 @@
           <view class="notification-body">
             <view class="portal-message-metadata">
               <view class="portal-message-context-line">
-                <text class="notification-tag notification-tag-{{item.category}}">{{item.categoryLabel}}</text>
-                <text class="portal-identity-meta {{item.isCurrentContext ? 'portal-identity-meta-current' : ''}}">{{item.workContextName}}</text>
+                <view class="ui-role-tags">
+                  <text class="ui-role-tag ui-role-tag-role">{{item.categoryLabel}}</text>
+                  <block wx:if="{{item.workContextTags.length}}">
+                    <text wx:for="{{item.workContextTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                  </block>
+                  <text wx:elif="{{item.workContextName}}" class="portal-identity-meta {{item.isCurrentContext ? 'portal-identity-meta-current' : ''}}">{{item.workContextName}}</text>
+                </view>
               </view>
               <view class="portal-organization-meta {{item.isCurrentOrganization ? 'portal-organization-meta-current' : ''}}">
                 <ui-icon name="home" tone="primary" sizeRole="message-meta" ariaLabel="{{copy.organization}}" />
@@ -110,21 +122,21 @@
           </view>
           <ui-icon wx:if="{{item.canOpen}}" name="chevron-right" tone="muted" sizeRole="message-trailing" ariaLabel="{{copy.enter}}" />
         </view>
-        <view class="notification-delete ui-motion-chip" wx:if="{{item._showDelete}}" data-id="{{item.id}}" catchtap="deleteNotification" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.delete}}</view>
+        <view class="notification-delete ui-motion-chip ui-action-swipe" wx:if="{{item._showDelete && !notificationLoading && !notificationError && !notificationPartial}}" aria-disabled="{{notificationRefreshing || notificationLoadingMore}}" data-id="{{item.id}}" catchtap="deleteNotification" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.delete}}</view>
       </view>
       <view class="message-loading-more" wx:if="{{notificationLoadingMore}}"><app-loading text="{{copy.loadingMore}}" /></view>
     </scroll-view>
   </view>
 
-  <view class="card portal-services-card">
+  <view class="card portal-services-card" wx:if="{{portalAuthState !== 'unavailable'}}">
     <view class="info-head">
       <view class="section-title">{{copy.servicesTitle}}</view>
       <view class="app-head-actions">
-        <view class="app-scan-btn ui-motion-chip" bindtap="onScanQuickTap" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+        <view class="app-scan-btn ui-motion-chip ui-action-quiet" bindtap="onScanQuickTap" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <ui-icon name="scan" tone="primary" sizeRole="message-trailing" ariaLabel="{{copy.scan}}" />
           <text class="app-scan-label">{{copy.scan}}</text>
         </view>
-        <view class="app-view-tabs ui-compact-segmented">
+        <view class="app-view-tabs ui-compact-segmented" wx:if="{{filteredPortalCards.length}}">
         <view class="app-view-tab ui-compact-segmented-item {{appViewMode === 'grid' ? 'app-view-tab-active' : ''}} ui-motion-chip"
               data-mode="grid" bindtap="switchAppView" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.grid}}</view>
         <view class="app-view-tab ui-compact-segmented-item {{appViewMode === 'list' ? 'app-view-tab-active' : ''}} ui-motion-chip"
@@ -136,12 +148,12 @@
     <!-- 应用搜索栏 -->
     <view class="ui-list-filter-search ui-list-filter-search--results">
       <view class="app-search-icon"><ui-icon name="search" tone="muted" sizeRole="row-leading" ariaLabel="{{copy.search}}" /></view>
-      <input class="ui-list-filter-input"
+      <input bindtouchstart="onPageFieldTouch" class="ui-list-filter-input"
              placeholder="{{copy.searchPlaceholder}}"
              value="{{appSearchKeyword}}"
              bindinput="onAppSearchInput"
-             confirm-type="search"/>
-      <view class="app-search-clear ui-motion-chip" wx:if="{{appSearchKeyword}}" bindtap="clearAppSearch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><ui-icon name="x" tone="muted" sizeRole="message-trailing" ariaLabel="{{copy.clearSearch}}" /></view>
+             confirm-type="search" id="page-app-search" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard"/>
+      <view class="app-search-clear ui-motion-chip ui-action-icon" wx:if="{{appSearchKeyword}}" bindtap="clearAppSearch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><ui-icon name="x" tone="muted" sizeRole="message-trailing" ariaLabel="{{copy.clearSearch}}" /></view>
     </view>
 
     <!-- 无搜索结果 -->
@@ -191,7 +203,7 @@
   </view>
 
   <view class="portal-session-footer">
-    <view class="actions">
+    <view class="actions" wx:if="{{portalAuthState !== 'unavailable'}}">
       <button class="secondary-btn ui-motion-button" bindtap="goLogin" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.workContextSwitch}}</button>
       <button class="danger-btn ui-motion-button" wx:if="{{hasUser}}" bindtap="logout" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{copy.logout}}</button>
     </view>
@@ -208,10 +220,14 @@
     <view class="dialog-panel message-switch-dialog ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid-actions">
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
         <view class="ui-dialog-scroll-content">
-        <view class="dialog-badge message-switch-badge">{{copy.crossOrganization}}</view>
+        <view wx:if="{{switchAcrossOrganizations}}" class="message-switch-badge ui-static-badge ui-static-badge--wrap">{{copy.crossOrganization}}</view>
         <view class="dialog-title">{{messageSwitchTitle}}</view>
-        <view class="dialog-desc">{{copy.switchDescription}}</view>
-        <view class="message-switch-org-name">{{messageSwitchOrganizationName}}</view>
+        <view class="message-switch-org-name">
+          <view>{{messageSwitchOrganizationName}}</view>
+          <view wx:if="{{switchRoleTags.length}}" class="ui-role-tags">
+            <text wx:for="{{switchRoleTags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+          </view>
+        </view>
         </view>
       </scroll-view>
       <view class="button-row ui-action-pair ui-dialog-footer">
@@ -226,3 +242,4 @@
 
 <!-- 统一状态提示：承接全部 wx.showToast / wx.showLoading -->
 <app-toast />
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />

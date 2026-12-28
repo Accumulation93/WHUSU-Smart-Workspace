@@ -49,9 +49,11 @@ const requested=result.verificationVersion===2?status(result.overallStatus):'leg
 const complete=shapeValid&&sourceFiles.length>0&&sourceFiles.every(file=>platformIdentityVerified(file)
 &&file.checks.receiptChain.status==='passed'&&file.overallStatus==='passed');
 const overall= !shapeValid||(requested==='passed'&& !complete)?'indeterminate':requested;
+const platformVerified=file=>result.verificationVersion===2&&Boolean(platformIdentityVerified(file));
 const files=(shapeValid?sourceFiles:[]).map((file,index)=>({
 key:String(index),name:file.fileName||copy.file,
-platformVerified:result.verificationVersion===2&&Boolean(platformIdentityVerified(file)),
+platformVerified:platformVerified(file),
+trustedTimestampVerified:file.trustedTimestamp&&file.trustedTimestamp.status==='passed',
 state:file.overallStatus==='passed'&& !platformIdentityVerified(file)?'indeterminate':status(file.overallStatus),
 stateText:copy.statuses[file.overallStatus==='passed'&& !platformIdentityVerified(file)?'indeterminate':status(file.overallStatus)],fileDigest:file.currentHash||'',
 checks:Object.keys(copy.checks).map(key=>{
@@ -61,7 +63,9 @@ reasonCode:value.reasonCode||'',reasonText:copy.reasons[value.reasonCode]||copy.
 }),
 summary:Object.keys(copy.fileChecks).map(key=>{
 const value=file.checks&&file.checks[key]||{};
-return{key,label:copy.fileChecks[key],state:status(value.status),text:copy.simpleResults[key][status(value.status)]};
+const state=key==='identityBinding'&&value.status==='passed'&& !platformVerified(file)
+?'indeterminate':status(value.status);
+return{key,label:copy.fileChecks[key],state,text:copy.simpleResults[key][state]};
 }),
 failures:['platformCertificate','externalTrust'].filter(key=>file.checks&&file.checks[key]&&file.checks[key].status==='failed')
 .map(key=>({key,text:key==='platformCertificate'?signing.sourceFailure:signing.externalFailure})),
@@ -138,7 +142,7 @@ success:()=>attempt(0),fail:()=>fail(copy.exportWriteFailed)});
 copyCertificate:function(event){
 const file=this.data.view&&this.data.view.files[Number(event.currentTarget.dataset.file)];
 const certificate=file&&file.certificates[Number(event.currentTarget.dataset.certificate)];
-// PEM 只重新编码已验证的公开 DER 证书，不生成或更换签署身份。
+
 const lines=certificate&&certificate.derBase64&&certificate.derBase64.match(/.{1,64}/g);
 if(!lines||typeof wx.setClipboardData!=='function'){
 return appToast.showModal({title:copy.certificateTitle,content:copy.certificateCopyFailed,showCancel:false});

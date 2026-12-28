@@ -1,6 +1,7 @@
 const appToast=require('../../../../../../../../utils/appToast');
 const groupPickerCopy=require('../../../../../../../../locales/zh-CN/personnelPicker');
 const extension=require('../../../../../locales/zh-CN/scoringExtension');
+const ruleCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminUtils');
 const{format:localeFormat}=require('../../../../../locales/runtime');
 const fieldMatching=require('../../../../../utils/hrFieldMatching');
@@ -13,9 +14,9 @@ normalizeDateLiteral,
 normalizeDateTimeInstant,
 detectColumnDateType
 }=require('../../../../../utils/hrProfileDate');
-// Auto-extracted pure utilities and constants from admin.js
-// These functions have NO Page 'this' context — they are pure data transforms.
-// All constants and factories used by admin.js and behaviors are here.
+
+
+
 
 const TAB_LIST=['activities','templates','rules','results','hrInfo','hrTemplates','departments','workGroups','assignmentNatures','identities','admins','settings','publications','auditTemplates','auditStamps','auditSubmissions','auditVerification'];
 const TIMEZONE_OPTIONS=[
@@ -118,20 +119,20 @@ function clampNumber(value,min,max){
 return Math.max(min,Math.min(max,value));
 }
 
-// ── Progress bar colour: 0–100 HSL lookup (red → orange → yellow → green, always bright) ──
+
 function getProgressColor(ratePercent){
 const t=clampNumber(toNumber(ratePercent,0),0,100)/100;
 
-// Hue: 0° red → 30° orange → 55° golden-yellow → 140° green
+
 let hue;
 if(t<0.35)hue=(t/0.35)*30;// 0–35%  red → orange
 else if(t<0.65)hue=30+((t-0.35)/0.30)*25;// 35–65% orange → yellow
 else hue=55+((t-0.65)/0.35)*85;// 65–100% yellow → green
 
-// Saturation: high throughout (80–95%), peaking in the middle
+
 const sat=85+Math.sin(t*Math.PI)*10;
 
-// Lightness: bright range (48–58%), peaking at golden-yellow
+
 const light=50+Math.sin(t*Math.PI)*8;
 
 return`hsl(${Math.round(hue)}, ${Math.round(sat)}%, ${Math.round(light)}%)`;
@@ -462,13 +463,15 @@ sortOrder:String(index+1)
 }));
 }
 
-// 分组名可为空，也可能与“未分组”的展示名同名。选择键仅用于弹窗。
+
 function objectGroupChoices(names,selected){
 const active=new Set(names);
 const original=[...new Set(selected||[])];
 const options=[...new Set([...active,...original])].map(group=>({
 id:'g:'+group,name:group||extension.noGroup,group,
-removeOnly:!active.has(group),extra:active.has(group)?'':extension.visibilityGroups.unavailableOption
+
+removeOnly:!active.has(group),keepOnConfirm:!active.has(group),
+extra:active.has(group)?'':extension.visibilityGroups.unavailableOption
 }));
 return{options,value:original.map(group=>'g:'+group)};
 }
@@ -538,6 +541,22 @@ sortOrder:String(sortOrderValue),
 };
 }
 
+
+function templatePolicyPatch(form,nextConfigs){
+const active=new Set(nextConfigs.filter(row=>row.mode!=='objective').map(row=>row.templateId));
+const removed=new Set((form.clauseTemplateConfigs||[])
+.filter(row=>row.mode!=='objective'&& !active.has(row.templateId)).map(row=>row.templateId));
+if(!removed.size)return{};
+if(!active.size)return{clauseUnknownRatioMaxPercent:'',clauseUnknownRatioSubsetPolicies:[]};
+const policies=[];
+for(const policy of form.clauseUnknownRatioSubsetPolicies||[]){
+const before=policy.templateIds||[];
+const templateIds=before.filter(id=> !removed.has(id));
+if(!before.length||templateIds.length)policies.push({...policy,templateIds});
+}
+return{clauseUnknownRatioSubsetPolicies:policies};
+}
+
 function mergePendingTemplateConfig(form={}){
 const templateConfigs=[...(form.clauseTemplateConfigs||[])];
 const pending=buildPendingTemplateConfigForSave(form);
@@ -550,15 +569,14 @@ templateConfigs:normalizeTemplateConfigsForSave(templateConfigs)
 }
 
 const editingIndex=Number(form.clauseTemplateConfigEditingIndex);
+if(templateConfigs.some((item,index)=>index!==editingIndex
+&&String(item.templateId||'').trim()===pending.config.templateId)){
+return{ok:false,message:ruleCopy.copy_6a36edd369};
+}
 if(editingIndex>=0&&templateConfigs[editingIndex]){
 templateConfigs[editingIndex]=pending.config;
 }else{
-const exists=templateConfigs.some((item)=>(
-String(item.templateId||'')===pending.config.templateId
-));
-if(!exists){
 templateConfigs.push(pending.config);
-}
 }
 
 return{
@@ -627,7 +645,8 @@ unknownRatioPolicies:[],
 templateConfigs:mergedConfigResult.templateConfigs
 };
 const allTemplateIds=nextClause.templateConfigs.filter(config=>config.mode!=='objective').map(config=>config.templateId).sort();
-const allPercentText=String(form.clauseUnknownRatioMaxPercent==null?'':form.clauseUnknownRatioMaxPercent).trim();
+const policyDraft={...form,...templatePolicyPatch(form,nextClause.templateConfigs)};
+const allPercentText=String(policyDraft.clauseUnknownRatioMaxPercent==null?'':policyDraft.clauseUnknownRatioMaxPercent).trim();
 if(allPercentText&&allTemplateIds.length){
 const allPercent=Number(allPercentText);
 if(!/^\d+(\.\d{1,2})?$/.test(allPercentText)
@@ -641,7 +660,7 @@ maxPercent:Math.round(allPercent*100)/100
 });
 }
 const seenPolicyKeys=new Set(nextClause.unknownRatioPolicies.map(policy=>policy.scopeType+'::'+policy.templateIds.slice().sort().join('|')));
-for(const sourcePolicy of allTemplateIds.length&&Array.isArray(form.clauseUnknownRatioSubsetPolicies)?form.clauseUnknownRatioSubsetPolicies:[]){
+for(const sourcePolicy of allTemplateIds.length&&Array.isArray(policyDraft.clauseUnknownRatioSubsetPolicies)?policyDraft.clauseUnknownRatioSubsetPolicies:[]){
 const percentText=String(sourcePolicy.maxPercent==null?'':sourcePolicy.maxPercent).trim();
 const selectedIds=[...new Set(Array.isArray(sourcePolicy.templateIds)?sourcePolicy.templateIds:[])].sort();
 if(!percentText&& !selectedIds.length)continue;
@@ -695,7 +714,12 @@ message:''
 };
 }
 
-function buildScorerUnknownRatioPolicy(maxPercentValue){
+function hasSubjectiveRuleClause(clauses){
+return clauses.some(clause=>(clause.templateConfigs||[]).some(config=>config.mode!=='objective'));
+}
+
+function buildScorerUnknownRatioPolicy(maxPercentValue,clauses){
+if(clauses&& !hasSubjectiveRuleClause(clauses))return{ok:true,policy:null};
 const raw=String(maxPercentValue==null?'':maxPercentValue).trim();
 if(!raw)return{ok:true,policy:null};
 const maxPercent=Number(raw);
@@ -732,7 +756,7 @@ return[scopeText,identityText,completeText,questionText].filter(Boolean).join('�
 function buildRuleListItem(rule={}){
 const clauses=(rule.clauses||[]).map((item)=>normalizeClauseForEdit(item));
 const unknownRatioSummaries=[];
-if(rule.scorerUnknownRatioPolicy){
+if(rule.scorerUnknownRatioPolicy&&hasSubjectiveRuleClause(clauses)){
 unknownRatioSummaries.push(extension.unknownRatio.policy.summary.scorerTotal({
 maxPercent:rule.scorerUnknownRatioPolicy.maxPercent
 }));
@@ -985,7 +1009,7 @@ addFilterOption(departments,tuple.departmentValue,tuple.department);
 addFilterOption(identities,tuple.identityValue,tuple.identity);
 if(tuple.workGroupValue&&tuple.workGroup&& !workGroups.has(tuple.workGroupValue)){
 workGroups.set(tuple.workGroupValue,{
-value:tuple.workGroupValue,label:tuple.workGroup,departmentName:tuple.department
+value:tuple.workGroupValue,label:tuple.workGroup,departmentName:tuple.department,departmentId:tuple.departmentValue
 });
 }
 });
@@ -1528,7 +1552,7 @@ let occupiedTargets={};
 for(let i=0;i<headers.length;i++){
 let header=headers[i];
 let sampleValues=[];
-// samples[0] = header row, samples[1..N] = data rows, aligned by index
+
 for(let r=1;r<Math.min(samples.length,6);r++){
 let dr=samples[r]||[];
 sampleValues.push(dr[i]||'');
@@ -1595,10 +1619,12 @@ refreshTemplateConfigSortOrder,
 getScopeLabel,
 normalizeTemplateConfigsForSave,
 buildPendingTemplateConfigForSave,
+templatePolicyPatch,
 mergePendingTemplateConfig,
 hasPendingRuleClauseDraft,
 buildRuleClausesForSave,
 buildRuleClausesForBatchApply,
+hasSubjectiveRuleClause,
 buildScorerUnknownRatioPolicy,
 buildRuleClauseText,
 buildRuleListItem,

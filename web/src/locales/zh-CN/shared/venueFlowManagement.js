@@ -3,8 +3,8 @@
 
 const sharedModule = Object.freeze({
   switchTitle: '确认切换审批方式',
-  directToFlow: '保存审批流程后，当前生效的「直接通过」规则会停用，原配置会保留。',
-  flowToDirect: '保存『直接通过』后，本组织在该场地其他已启用的预约规则和审批流程会停用，原配置会保留。',
+  directToFlow: '保存后，本组织在这个场地的新申请将按流程审批。原来的“直接通过”规则会停用，设置会保留。',
+  flowToDirect: '保存后，本组织在这个场地的新申请将直接通过。其他借用规则和审批流程会停用，设置会保留。',
   enabled: '已启用',
   disabled: '未启用',
   approver: '审批工作角色',
@@ -26,7 +26,7 @@ const sharedModule = Object.freeze({
   intervalWeek: '按周计算',
   intervalInvalid: '间隔数量须为 1 至 366 的整数，重复次数须为 1 至 1000 的整数。',
   unavailableReference: '原选项已失效，请重新选择',
-  incomplete: '操作未完成，请刷新查看结果'
+  incomplete: '请核对场地规则中的日期、时段和重复方式，再保存。'
 });
 
 export default sharedModule;

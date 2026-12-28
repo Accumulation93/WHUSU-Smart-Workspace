@@ -18,8 +18,8 @@ test('nature read permission exposes the personnel dictionary entry and reaches 
     status: 'success', list: [{ id: 'staff', name: 'Current nature', canUpdate: false, canDelete: false }], canCreate: false
   } }); });
   await page.goto('/web/admin?subApp=hr');
-  await expect(page.getByRole('tab', { name: ui.nature, exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: ui.nature, exact: true }).click();
+  await expect(page.getByRole('heading', { name: nature.title, exact: true })).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page).toHaveURL(/\/admin\?subApp=hr/);
   await expect(page.getByText('Current nature', { exact: true })).toBeVisible();
   expect(reads).toBe(1);

@@ -172,6 +172,27 @@ page {
   margin-bottom: 20rpx;
 }
 
+.panel-head.organization-heading {
+  display: block;
+}
+
+.organization-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-inline-gap);
+}
+
+.catalog-retry {
+  width: 100%;
+  margin: 0;
+}
+
+.catalog-retry + .ui-list-filter-search,
+.catalog-retry + .organization-scroll {
+  margin-top: var(--ui-card-gap);
+}
+
 .section-title {
   position: relative;
   padding-left: var(--ui-section-title-inset, 20rpx);
@@ -250,13 +271,6 @@ page {
   justify-content: center;
   width: 44rpx;
   height: 44rpx;
-  border-radius: 15rpx;
-  background: linear-gradient(135deg, rgba(241, 245, 249, 0.94), rgba(226, 232, 240, 0.72));
-}
-
-.context-search-clear-pressing {
-  transform: translateY(1rpx);
-  opacity: 0.84;
 }
 
 .organization-scroll {
@@ -295,7 +309,7 @@ page {
 .organization-item-selected {
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.30);
-  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 56%, #60a5fa 100%);
+  background: var(--ui-choice-selected-fill) no-repeat border-box;
   box-shadow: 0 15rpx 28rpx rgba(29, 78, 216, 0.20), inset 0 1rpx 0 rgba(255, 255, 255, 0.22);
 }
 
@@ -490,6 +504,11 @@ page {
 }
 
 @media (min-width: 520px) {
+  .catalog-retry {
+    max-width: 320px;
+    margin: 0 auto;
+  }
+
   .page {
     max-width: 780px;
     margin: 0 auto;
@@ -542,7 +561,6 @@ page {
   .organization-search-clear {
     width: 34px;
     height: 34px;
-    border-radius: 11px;
   }
 
   .organization-scroll {

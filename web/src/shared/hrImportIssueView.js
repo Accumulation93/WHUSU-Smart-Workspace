@@ -2,7 +2,7 @@
 'use strict';
 const LABEL_KEYS = { name_difference: 'identity_conflict', legacy_unavailable: 'unavailable', assignment_incomplete: 'incomplete', invalid_content: 'invalid' };
 const CATEGORIES = new Set(['name_difference','row_name_difference','member_departed','person_inactive','assignment_unavailable','legacy_unavailable','ambiguous','intent','assignment_incomplete','new_assignment','department_unregistered','identity_unregistered','work_group_unregistered','value_conflict','row_conflict','required_missing','invalid_content','duplicate','stale']);
-const REASONS = new Set(['unavailableAssignment','ambiguousAssignment','wrongGroup','invalidValue','requiredValue','numberValue','sequenceValue','dateValue','datetimeValue','lengthValue','phoneValue','emailValue','staleAssignment','stalePreview','invalidNature']);
+const REASONS = new Set(['unavailableAssignment','ambiguousAssignment','wrongGroup','invalidValue','requiredValue','numberValue','sequenceValue','dateValue','datetimeValue','lengthValue','phoneValue','emailValue','staleAssignment','stalePreview']);
 function format(value, args) { return String(value || '').replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)] == null ? '' : args[Number(index)])); }
 function categoryKey(item) {
   if (item.category === 'identity_conflict') return item.field ? 'name_difference' : 'row_name_difference';
@@ -31,6 +31,9 @@ function presentIssue(item, copy) {
   const columns = (facts.columns || []).map(column => column.index == null ? format(copy.unmappedColumn,[fieldName(column.field)]) : format(copy.issueColumn,[column.index,column.header]));
   const label = fieldName(item.field);
   let detail = REASONS.has(item.reason) ? copy[item.reason] : copy.issueDetailsUnavailable;
+  if (item.reason === 'invalidNature' && item.field === 'nature' && typeof item.after === 'string' && item.after.trim()) {
+    detail = format(copy.invalidNature, [item.after.trim()]);
+  }
   if (item.reason === 'confirmNewAssignment') detail = copy.newAssignmentDetails;
   if (item.reason === 'missingAssignment') detail = format(copy.missingAssignmentFields, [(facts.missingFields || []).map(field => field.unmapped ? format(copy.missingColumn,[fieldName(field.field)]) : fieldName(field.field)).join(copy.listSeparator)]);
   if (item.reason === 'differentValue') detail = format(copy.fieldValueDifference,[label]);

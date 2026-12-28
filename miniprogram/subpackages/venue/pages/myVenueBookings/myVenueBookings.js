@@ -4,7 +4,8 @@ const venueDetailCopy = require('../../package-resources/locales/zh-CN/generated
 const { callFunction, createResultError, getErrorText, showShortToast } = require('../../../../utils/api');
 const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
-const { prepareVenueBookingDetail } = require('../../utils/venueBookingDetail');
+const feedback = require('../../../../locales/zh-CN/requestFeedback');
+const { prepareVenueBookingDetail, validBookingRows } = require('../../utils/venueBookingDetail');
 const { parseAbsoluteTime } = require('../../../../utils/dateTime');
 
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
@@ -47,6 +48,7 @@ Page({
   onLoad(options) {
     const query = options || {};
     this._pendingBookingId = String(query.bookingId || query.id || '').trim();
+    this._notificationBookingId = this._pendingBookingId;
     this.applyNavigationBarMetrics();
   },
   data: {
@@ -54,8 +56,12 @@ Page({
     navTopPx: 0,
     localeCopy,
     borrowerLabel: venueDetailCopy.copy_ce30bda5a2,
+    retryAction: feedback.retryAction,
+    errorText: '',
+    bookingsLoaded: false,
     bookings: [],
     loading: false,
+    actionPending: false,
     bookingDetailVisible: false,
     bookingDetail: null
   },
@@ -66,7 +72,7 @@ Page({
     if (organizationState.changed) {
       orgSession.invalidateRequests(this);
       this._clearStatusRefreshTimer();
-      this.setData({ bookings: [], loading: false, bookingDetailVisible: false, bookingDetail: null });
+      this.setData({ bookings: [], loading: false, errorText: '', bookingsLoaded: false, bookingDetailVisible: false, bookingDetail: null });
     }
     this.loadBookings();
     if (!this._boundVenueChanged) {
@@ -77,8 +83,9 @@ Page({
 
   onHide() {
     this._isPageVisible = false;
+    this._bookingAction = null;
     orgSession.invalidateRequests(this);
-    if (this.data.loading) this.setData({ loading: false });
+    if (this.data.loading || this.data.actionPending) this.setData({ loading: false, actionPending: false });
     this._clearStatusRefreshTimer();
     if (this._boundVenueChanged) {
       eventBus.off('venue:changed', this._boundVenueChanged);
@@ -88,6 +95,7 @@ Page({
 
   onUnload() {
     this._isPageVisible = false;
+    this._bookingAction = null;
     orgSession.invalidateRequests(this);
     this._clearStatusRefreshTimer();
     if (this._boundVenueChanged) {
@@ -98,12 +106,12 @@ Page({
 
   async loadBookings() {
     const request = orgSession.beginRequest(this, 'myVenueBookings');
-    this.setData({ loading: true });
+    this.setData({ loading: true, errorText: '' });
     try {
       const res = await callFunction({ name: 'listMyVenueBookings', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res.status === 'success') {
-        const bookings = (res.bookings || []).map(decorateBooking);
+      if (res && res.status === 'success' && validBookingRows(res.bookings)) {
+        const bookings = res.bookings.map(decorateBooking);
         const openedDetailId = this.data.bookingDetailVisible && this.data.bookingDetail
           ? this.data.bookingDetail.id
           : '';
@@ -112,20 +120,35 @@ Page({
           : null;
         this.setData({
           bookings,
+          bookingsLoaded: true,
           bookingDetail: openedDetailId ? refreshedDetail : this.data.bookingDetail,
           bookingDetailVisible: openedDetailId ? Boolean(refreshedDetail) : this.data.bookingDetailVisible
         }, () => {
+          if (!orgSession.isRequestCurrent(this, request)) return;
           this._scheduleStatusRefresh();
           this._openPendingBooking(bookings);
         });
       } else {
-        showShortToast(localeCopy.copy_e52119b17e);
+        this.showBookingsError(res);
       }
     } catch (e) {
-      showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
+      if (orgSession.isRequestCurrent(this, request)) this.showBookingsError(e);
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
     }
+  },
+
+  showBookingsError(error) {
+    const errorText = getErrorText(error, localeCopy.copy_e52119b17e);
+    this._clearStatusRefreshTimer();
+    this.setData({
+      errorText: errorText || localeCopy.copy_e52119b17e,
+      bookingsLoaded: false,
+      bookings: [],
+      bookingDetailVisible: false,
+      bookingDetail: null
+    });
+    if (errorText) showShortToast(errorText);
   },
 
   _clearStatusRefreshTimer() {
@@ -155,19 +178,34 @@ Page({
   _openPendingBooking(bookings) {
     if (!this._isPageVisible) return;
     const bookingId = this._pendingBookingId;
-    if (!bookingId) return;
+    if (!bookingId) {
+      if (!this._notificationBookingId) this._signalBookingOpened();
+      return;
+    }
     this._pendingBookingId = '';
     const booking = (bookings || []).find(function(item) { return item.id === bookingId; });
     if (!booking) {
       showShortToast(localeCopy.bookingNotFound);
       return;
     }
-    this._showBookingDetail(booking);
+    this._showBookingDetail(booking, () => {
+      const detail = this.data.bookingDetail;
+      if (this.data.bookingDetailVisible && detail && detail.id === bookingId) this._signalBookingOpened();
+    });
   },
 
-  _showBookingDetail(booking) {
+  _signalBookingOpened() {
+    if (!this._isPageVisible || this._bookingOpened || typeof this.getOpenerEventChannel !== 'function') return;
+    const channel = this.getOpenerEventChannel();
+    if (channel && typeof channel.emit === 'function') {
+      this._bookingOpened = true;
+      channel.emit('venueBookingOpened', this._notificationBookingId || '');
+    }
+  },
+
+  _showBookingDetail(booking, done) {
     if (!booking) return;
-    this.setData({ bookingDetailVisible: true, bookingDetail: decorateBooking(booking) });
+    this.setData({ bookingDetailVisible: true, bookingDetail: decorateBooking(booking) }, done);
   },
 
   openBookingDetail(e) {
@@ -193,27 +231,7 @@ Page({
       this._scheduleStatusRefresh();
       return;
     }
-    const that = this;
-    appToast.showModal({
-      title: localeCopy.copy_10bd4c9a19, content: localeCopy.copy_589d645596,
-      success: async (r) => {
-        if (!r.confirm) return;
-        try {
-          const res = await callFunction({ name: 'cancelVenueBooking', data: { id } });
-          if (res.status === 'success') {
-            showShortToast(localeCopy.copy_fd4601c1f9);
-            let bookings = that.data.bookings.map(function(b) {
-              return b.id === id ? decorateBooking(Object.assign({}, b, { status: 'cancelled' })) : b;
-            });
-            that.setData({ bookings: bookings });
-            that.loadBookings();
-            eventBus.emit('venue:changed', { reason: 'cancel', bookingId: id });
-            eventBus.emit('approval:done');
-          }
-          else showShortToast(getErrorText(createResultError(res, localeCopy.copy_301f0250ef)));
-        } catch (e) { showShortToast(getErrorText(e, localeCopy.copy_301f0250ef)); }
-      }
-    });
+    return this._changeBooking(current, 'cancel');
   },
 
   async endBooking(e) {
@@ -229,27 +247,47 @@ Page({
       this._scheduleStatusRefresh();
       return;
     }
-    const that = this;
-    appToast.showModal({
-      title: localeCopy.confirmEndTitle,
-      content: localeCopy.confirmEndContent,
-      success: async function(result) {
-        if (!result.confirm) return;
-        try {
-          const res = await callFunction({ name: 'endVenueBooking', data: { id } });
-          if (res.status === 'success') {
-            showShortToast(localeCopy.endSuccess);
-            await that.loadBookings();
-            eventBus.emit('venue:changed', { reason: 'end', bookingId: id });
-            eventBus.emit('approval:done');
-          } else {
-            showShortToast(getErrorText(createResultError(res, localeCopy.operationFailed)));
-          }
-        } catch (error) {
-          showShortToast(getErrorText(error, localeCopy.operationFailed));
-        }
+    return this._changeBooking(current, 'end');
+  },
+
+  async _changeBooking(booking, reason) {
+    if (!this._isPageVisible || this._bookingAction) return;
+    const id = booking.id;
+    const cancel = reason === 'cancel';
+    const failure = cancel ? localeCopy.copy_301f0250ef : localeCopy.operationFailed;
+    const request = orgSession.beginRequest(this, 'myVenueBookingAction');
+    const current = () => this._isPageVisible && this._bookingAction === request && orgSession.isRequestCurrent(this, request);
+    this._bookingAction = request;
+    try {
+      const answer = await appToast.showModal({
+        title: cancel ? localeCopy.copy_10bd4c9a19 : localeCopy.confirmEndTitle,
+        content: cancel ? localeCopy.copy_589d645596 : localeCopy.confirmEndContent
+      });
+      if (!answer.confirm || !current()) return;
+      const latest = this.data.bookings.find(row => row.id === id);
+      if (this.data.loading || latest !== booking || !decorateBooking(latest)[cancel ? '_canCancel' : '_canEnd']) {
+        return showShortToast(feedback.referenceChanged);
       }
-    });
+      this.setData({ actionPending: true });
+      const result = cancel
+        ? await callFunction({ name: 'cancelVenueBooking', data: { id } })
+        : await callFunction({ name: 'endVenueBooking', data: { id } });
+      if (!current()) return;
+      if (!result || result.status !== 'success') {
+        if (!result || !result.silent) showShortToast(getErrorText(createResultError(result, failure)));
+        return;
+      }
+      // 本页已订阅此事件，由订阅者统一回读，避免同次操作重复发起请求。
+      eventBus.emit('venue:changed', { reason, bookingId: id });
+      eventBus.emit('approval:done');
+    } catch (error) {
+      if (current()) showShortToast(getErrorText(error, failure));
+    } finally {
+      if (this._bookingAction === request) {
+        this._bookingAction = null;
+        if (this.data.actionPending) this.setData({ actionPending: false });
+      }
+    }
   },
 
   goVenueBooking() {

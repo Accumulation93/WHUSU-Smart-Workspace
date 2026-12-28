@@ -120,8 +120,16 @@ page {
   background: rgba(255,255,255,0.78);
 }
 
+.field-picker-value {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .field-picker-arrow {
-  margin-left: 18rpx;
+  flex: none;
+  margin-left: var(--ui-inline-gap);
   color: #64748b;
   font-size: var(--ui-type-dialog);
 }
@@ -166,10 +174,7 @@ page {
   max-width: 100%;
   margin: 18rpx auto 0;
   padding: 8rpx 12rpx;
-  border-radius: var(--ui-compact-radius, 18rpx);
-  color: #2563eb;
   font-size: var(--ui-type-label);
-  font-weight: 700;
   line-height: 1.55;
   text-align: center;
 }
@@ -205,6 +210,24 @@ page {
 
 .sheet-show {
   pointer-events: auto;
+}
+
+/* 登录抽屉不经过 viewport-portal，键盘出现时按相同规则给标题与正文让位。 */
+.sheet-typing.ui-sheet-overlay {
+  --ui-dialog-edge: 4px;
+  --ui-dialog-top-reserve: calc(max(var(--ui-navbar-height, 108px), calc(env(safe-area-inset-top) + 44px)) + var(--ui-dialog-edge));
+}
+
+.sheet-typing .sheet-panel {
+  --ui-dialog-body-reserve: 0px;
+  bottom: var(--ui-dialog-bottom-reserve);
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.sheet-typing .sheet-header {
+  margin-bottom: 4px;
+  padding-bottom: 2px;
 }
 
 .sheet-mask {
@@ -258,7 +281,6 @@ page {
   max-width: 100%;
   min-height: var(--ui-compact-height);
   padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  color: #2563eb;
   font-size: var(--ui-type-label);
   line-height: 1.4;
 }
@@ -290,9 +312,7 @@ page {
   gap: var(--ui-inline-gap);
   flex-shrink: 0;
   padding: 6rpx 0 6rpx 14rpx;
-  color: #475569;
   font-size: var(--ui-type-label);
-  font-weight: 700;
 }
 
 .field {

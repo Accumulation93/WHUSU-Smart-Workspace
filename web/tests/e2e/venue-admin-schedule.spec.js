@@ -64,7 +64,8 @@ test('admin schedule without booking permission has no create targets but shows 
 
 test('approved-booking-only role can open scheduling without venue management details', async ({ page }) => {
   const state = await setup(page, true, true);
-  await expect(page.locator('.venue-admin-tabs button')).toHaveText([ui.copy_ceffdfcdd7]);
+  await expect(page.getByText(ui.copy_efffdc0050, { exact: true })).toBeVisible();
+  await expect(page.locator('.venue-admin-tabs')).toHaveCount(0);
   await expect(page.getByText('Public catalog description', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: ui.copy_f10a13b6e1, exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: ui.copy_a78ce83cab, exact: true })).toHaveCount(0);

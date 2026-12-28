@@ -101,6 +101,17 @@ try {
   assert.equal(read('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js'), body);
   const generated = read('miniprogram/subpackages/workspace/' + workbench);
   assert.equal(generated, ['function example(){', comment, 'return' + literal + ';', '}'].join('\n'));
+  const annotated = [
+    '// Copyright 2026', '// @preserve', 'function note() {', '  // 开发说明',
+    '  const raw = "https://test/"; // 行尾说明', '  return', '  // 保留自动分号边界', '  raw;', '}'
+  ].join('\n');
+  put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js', annotated);
+  sync(root, true);
+  const annotatedScript = read('miniprogram/subpackages/workspace/' + workbench);
+  assert.equal(read('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js'), annotated);
+  assert.equal(annotatedScript.split('\n').length, annotated.split('\n').length);
+  assert.doesNotMatch(annotatedScript, /开发说明|保留自动分号边界/);
+  for (const part of ['// Copyright 2026', '// @preserve', 'https://test/', '// 行尾说明']) assert.ok(annotatedScript.includes(part));
   put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js',
     'function example(a, b) { const n = a + +b; return n / /a b/.test("a b") - -2; }');
   sync(root, true);
@@ -115,6 +126,36 @@ try {
 
 // 微信手动扫描按开发包检查。按实际上传清单逐包预警，正式大小仍以微信预览为准。
 const project = graph(path.resolve(__dirname, '../..'), true);
+// 静态布局由主包提供，脚本与组件注册留在各使用分包。带本地模板的日程组件只共享样式。
+function checkSharedLayout(picker, suffix, dir, packages) {
+  const shared = 'subpackages/main/' + dir + '/package-resources/' + picker + suffix;
+  const uploaded = file => fs.readFileSync(path.join(project.mini, file), 'utf8').replace(/\r\n/g, '\n');
+  assert.equal(uploaded(shared), uploaded(picker + suffix));
+  for (const pkg of packages) {
+    const base = pkg + '/package-resources/' + picker;
+    const host = base + suffix;
+    const link = path.posix.relative(path.posix.dirname(host), shared);
+    assert.equal(uploaded(host).trim(), suffix === '.wxml' ? '<include src="' + link + '" />' : '@import "' + link + '";');
+    assert(project.owners.get(shared).has(pkg));
+    assert(project.owners.get(base + '.js').has(pkg));
+  }
+}
+const workspaces = ['subpackages/workspace', 'subpackages/venue'];
+for (const [suffix, dir] of [['.wxml', 'templates'], ['.wxss', 'styles']]) {
+  checkSharedLayout('components/personnel-picker/personnel-picker', suffix, dir, [...workspaces, 'subpackages/org']);
+  checkSharedLayout('components/audit-verification-matches/audit-verification-matches', suffix, dir, ['subpackages/workspace', 'subpackages/audit']);
+  checkSharedLayout('components/assignment-nature-editor/assignment-nature-editor', suffix, dir, ['subpackages/workspace', 'subpackages/org']);
+  checkSharedLayout('components/readonly-person-table/readonly-person-table', suffix, dir, [...workspaces, 'subpackages/org', 'subpackages/scoring']);
+  for (const name of ['unknownRatioSummary', 'unknownRatioRuleEditor', 'hrProfileApplicability', 'hrPermanentDeletionDialog',
+    'auditConditionChips', 'publicationRuleDetails']) {
+    checkSharedLayout('subpackages/scoring/pages/admin/components/' + name + '/' + name, suffix, dir, ['subpackages/workspace']);
+  }
+}
+checkSharedLayout('components/calendar-conditions/calendar-conditions', '.wxss', 'styles', workspaces);
+for (const pkg of workspaces) {
+  const template = path.join(project.mini, pkg, 'package-resources/components/calendar-conditions/calendar-conditions.wxml');
+  assert.ok(fs.readFileSync(template, 'utf8').includes('<template name="selected-work-groups">'));
+}
 for (const file of project.files) {
   if (project.owner(file) === 'main') {
     assert.ok(project.owners.get(file)?.has('main'), '主包入口没有使用 ' + file);

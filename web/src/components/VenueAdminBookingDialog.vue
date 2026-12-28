@@ -130,11 +130,10 @@ onBeforeUnmount(() => { disposed = true; generation++; cancelDrag(); emit('busy'
 .booked { background: var(--ui-chip-orange-bg); }
 .activity { background: var(--ui-chip-blue-bg); }
 .admin-selection { border: 2px solid var(--ui-blue-700); box-sizing: border-box; }
-.admin-handle { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; transform: translateX(-50%); border: 0; padding: 0; font: inherit; font-size: var(--ui-type-caption); background: transparent; color: var(--ui-blue-700); touch-action: none; white-space: nowrap; }
-.admin-handle-label { border-radius: var(--ui-compact-radius); padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); background: var(--ui-chip-blue-bg); font-weight: 700; pointer-events: none; }
-.admin-handle.end .admin-handle-label { background: var(--ui-chip-green-bg); }
+.admin-handle { position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; transform: translateX(-50%); padding: 0; touch-action: none; white-space: nowrap; }
+.admin-handle-label { padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); pointer-events: none; }
 .admin-handle.start { bottom: 100%; }
-.admin-handle.end { top: 100%; color: var(--ui-chip-green-text); }
+.admin-handle.end { top: 100%; }
 .admin-ticks { display: flex; justify-content: space-between; font-size: var(--ui-type-caption); }
 .admin-time-inputs { display: flex; align-items: center; gap: var(--ui-inline-gap); }
 .admin-time-inputs > select { flex: none; width: auto; min-width: var(--ui-control-height); text-align: center; font-size: var(--ui-type-emphasis); font-weight: 700; }

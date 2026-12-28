@@ -2,8 +2,8 @@
 
 const{getNavigationBarMetrics}=require('../../../../../../../../utils/navigationBarMetrics');
 
-// 编辑器可能位于内嵌工作台或子组件中，必须在所属组件内测量，不能用页面选择器跨组件查找。
-function revealScoringEditor(page,selector,componentSelector){
+
+function revealScoringEditor(page,selector,componentSelector,shouldScroll){
 if(typeof wx==='undefined'||typeof wx.pageScrollTo!=='function')return;
 const revision=(page._scoringEditorNavigationRevision||0)+1;
 page._scoringEditorNavigationRevision=revision;
@@ -21,8 +21,10 @@ query.exec(result=>{
 if(!current()|| !result|| !result[0]|| !result[1])return;
 const top=Number(result[0].top),scrollTop=Number(result[1].scrollTop);
 if(!Number.isFinite(top)|| !Number.isFinite(scrollTop))return;
+const inset=getNavigationBarMetrics().totalHeight;
+if(shouldScroll&& !shouldScroll(result[0],inset))return;
 wx.pageScrollTo({
-scrollTop:Math.max(0,top+scrollTop-getNavigationBarMetrics().totalHeight),
+scrollTop:Math.max(0,top+scrollTop-inset),
 duration:200
 });
 });

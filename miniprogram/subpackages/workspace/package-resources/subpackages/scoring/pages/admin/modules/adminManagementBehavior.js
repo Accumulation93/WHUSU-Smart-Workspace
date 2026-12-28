@@ -1,8 +1,8 @@
 const appToast=require('../../../../../../../../utils/appToast');
 const showActionIssue=require('../../../../../utils/actionFeedback');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminManagementBehavior');
-// Behavior: adminManagement tab — auto-extracted from admin.js
-// Zero functional changes. All methods preserved exactly.
+
+
 const utils=require('./adminUtils');
 const{emptyAdminForm}=utils;
 const{writeAndOpen}=require('../../../../../utils/filePreview');
@@ -267,6 +267,6 @@ appToast.showToast({title:localeCopy.copy_076bb5d383,icon:'none'});
 }
 },
 
-// ─── Publication Management (类别-条款层级架构) ───
+
 }
 });

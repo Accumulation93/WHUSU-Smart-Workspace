@@ -135,6 +135,8 @@ test('rule-only work role selects scoring assignments and object scope and rerea
   await page.locator('.template-editor').getByLabel(ui.copy_5a49161fd7,{exact:true}).selectOption('template-1');
   await page.getByRole('button',{name:ui.saveScorerCategory,exact:true}).click();
   await expect(page.locator('article[role="checkbox"]')).toHaveCount(1);
+  await expect(page.locator('.category-list .category-role')).toHaveText([ui.copy_b9b9929aee, extension.targets]);
+  await expect(page.locator('.category-list .scope-chip')).toHaveText(extension.specifiedObjects);
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]).toMatchObject({activityId:'activity-1',scorerSelection:'assignments',scorerAssignmentIds:['assignment-1'],clauses:[{scopeType:'specific_objects',objectIds:['object-1'],templateConfigs:[{templateId:'template-1'}]}]});
   await page.locator('article[role="checkbox"]').getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
@@ -204,4 +206,194 @@ test('object group selection keeps the ungrouped key in a saved scoring rule',as
   await expect(page.locator('article[role="checkbox"]')).toHaveCount(1);
   expect(state.writes[0].clauses[0]).toMatchObject({scopeType:'object_groups',groupNames:['']});
   expect(state.reads).toBeGreaterThan(1);
+});
+
+
+test('retired objects remain individually removable without losing live selections', async ({page}) => {
+  const state = await setup(page,'rules');
+  state.rules = [{ id:'rule-1',scorerSelection:'assignments',scorerAssignmentIds:['assignment-1'],
+    clauses:[{scopeType:'specific_objects',objectIds:['retired-object','object-1'],templateConfigs:[{templateId:'template-1',templateName:'Template',weight:1}]}] }];
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  const edit = page.getByRole('button',{name:ui.copy_e040ae3016,exact:true});
+  await edit.last().click();
+  await edit.first().click();
+  await page.getByRole('button',{name:extension.chooseObjects,exact:true}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toHaveText(extension.participantScope.unavailable);
+  await expect(dialog).not.toContainText('retired-object');
+  const confirm = dialog.getByRole('button',{name:picker.confirm,exact:true});
+  await expect(confirm).toBeDisabled();
+  await dialog.getByRole('textbox').fill('no matches');
+  await dialog.getByRole('button',{name:extension.visibilityGroups.remove,exact:true}).click();
+  await expect(confirm).toBeEnabled();
+  await dialog.getByRole('textbox').clear();
+  await expect(dialog.locator('.object-option')).toHaveAttribute('aria-pressed','true');
+  await confirm.click();
+  await expect(page.getByRole('button',{name:extension.chooseObjects,exact:true}).locator('..').locator('.rule-scroll .chip')).toHaveText(['Custom exhibit']);
+  await page.getByRole('button',{name:extension.saveObjectScope,exact:true}).click();
+  await page.getByRole('button',{name:ui.saveScorerCategory,exact:true}).click();
+  await expect.poll(() => state.writes[0]?.clauses[0]?.objectIds).toEqual(['object-1']);
+  await expect(page.locator('.rule-scroll').getByText(extension.targetUnavailable,{exact:true})).toHaveCount(0);
+});
+
+const sourceDepartments = [{id:'d',name:'East'},{id:'e',name:'West'},{id:'f',name:'North'}];
+const sourceGroups = sourceDepartments.map(row=>({id:'g-'+row.id,name:'Team',departmentId:row.id}));
+const groupSources = sourceGroups.slice(0,2).map(group=>({sourceType:'hr.workGroups',sourceId:group.id,name:group.name}));
+
+test('system groups from a newer source list remain visible without a department constraint',async({page})=>{
+  const state=await setup(page,'activity');
+  state.saved={id:'activity-1',name:'Object activity',targetKind:'object',objects:[
+    {...groupSources[0],id:'a',description:'',groupName:'Exhibits'}
+  ]};
+  await page.route('**/api/getScoreActivityCandidates',route=>route.fulfill({json:{status:'success',assignments:[],
+    dictionaries:{departments:sourceDepartments,workGroups:sourceGroups.slice(0,1)}}}));
+  await page.route('**/api/getScoreObjectCandidates',route=>route.fulfill({json:{status:'success',
+    types:['hr.workGroups'],items:route.request().postDataJSON().sourceType?groupSources:[],hasMore:false}}));
+  await page.goto('/web/admin?subApp=scoring');
+  await page.getByRole('button',{name:extension.activityActions.edit,exact:true}).click();
+  await expect(page.locator('.activity-object-card').first()).toContainText('East');
+  await page.getByRole('button',{name:extension.chooseSystemObjects,exact:true}).click();
+  const source=page.getByRole('combobox',{name:extension.chooseSourceType,exact:true});
+  const dialog=page.getByRole('dialog');
+  const filter=dialog.locator('.selection-filter select');
+  const cards=dialog.locator('.object-option');
+  for (let i=0;i<2;i++) {
+    await source.selectOption('hr.workGroups');
+    await expect(filter).toHaveValue('');
+    await expect(cards).toHaveCount(2);
+    await filter.selectOption('d');
+    await expect(cards).toHaveCount(1);
+    await expect(dialog.locator('.selection-filter .wrapping-select-value')).toHaveText('East');
+    await expect(cards.locator('.list-row-title')).toHaveText('Team');
+    await expect(cards.locator('.chip-blue')).toHaveCount(0);
+    await dialog.locator('.dialog-footer .btn-secondary').click();
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
+test('activity work group sources retain their department without changing the saved object group',async({page})=>{
+  const state=await setup(page,'activity');
+  const workGroups=[{...sourceGroups[0],name:'East · Team'}, {...sourceGroups[0],id:'plain'}, {...sourceGroups[1],name:'West · Team'}];
+  const sources=workGroups.map(row=>({sourceType:'hr.workGroups',sourceId:row.id,name:row.name}));
+  const qualified=picker.groupWithDepartment('Team','');
+  state.saved={id:'activity-1',name:'Object activity',targetKind:'object',objects:[
+    {...sources[0],id:'a',description:'',groupName:'Exhibits'}
+  ]};
+  await page.route('**/api/getScoreActivityCandidates',route=>route.fulfill({json:{status:'success',assignments:[],
+    dictionaries:{departments:sourceDepartments,workGroups}}}));
+  await page.route('**/api/getScoreObjectCandidates',route=>route.fulfill({json:{status:'success',
+    types:['hr.workGroups'],items:route.request().postDataJSON().sourceType?sources:[],hasMore:false}}));
+  await page.goto('/web/admin?subApp=scoring');
+  await page.getByRole('button',{name:extension.activityActions.edit,exact:true}).click();
+  const draft=page.locator('.activity-object-card');
+  await expect(draft.first()).toContainText('East');
+  await expect(draft.first().locator('.list-row-title')).toHaveText(qualified);
+  await page.getByRole('button',{name:extension.chooseSystemObjects,exact:true}).click();
+  const source=page.getByRole('combobox',{name:extension.chooseSourceType,exact:true});
+  await source.selectOption('hr.workGroups');
+  const dialog=page.getByRole('dialog');
+  const filter=dialog.locator('.selection-filter select');
+  await expect(filter.locator('option')).toHaveCount(3);
+  await filter.selectOption('e');
+  const cards=dialog.locator('.object-option');
+  await expect(cards).toHaveCount(1);
+  await expect(dialog.locator('.selection-filter .wrapping-select-value')).toHaveText('West');
+  await expect(cards.locator('.list-row-title')).toHaveText('Team');
+  await expect(cards.locator('.chip-blue')).toHaveCount(0);
+  await cards.click();
+  await dialog.locator('.dialog-footer .btn-secondary').click();
+  await expect(draft).toHaveCount(1);
+  await source.selectOption('hr.workGroups');
+  await expect(cards.locator('.list-row-title')).toHaveText([qualified,'Team','Team']);
+  await dialog.getByRole('textbox').fill(sources[2].name);
+  await expect(cards).toHaveCount(1);
+  await expect(cards.last()).toHaveAttribute('aria-pressed','false');
+  await cards.last().click();
+  await dialog.getByRole('button',{name:picker.expandSelected,exact:true}).click();
+  await expect(dialog.locator('.selection-chosen strong')).toHaveText('Team');
+  await expect(dialog.locator('.selection-chosen .selection-group.chip-blue')).toHaveText('West');
+  await dialog.getByRole('button',{name:picker.confirm,exact:true}).click();
+  await expect(draft).toHaveCount(2);
+  await expect(draft.first()).toContainText('Exhibits');
+  await expect(draft.last()).toContainText('West');
+  await expect(draft.last().locator('.list-row-title')).toHaveText('Team');
+  await page.locator('form button[type=submit]').click();
+  await expect.poll(()=>state.writes.length).toBe(1);
+  expect(state.writes[0].objects[0].groupName).toBe('Exhibits');
+  expect(state.writes[0].objects[0].name).toBe(sources[0].name);
+  expect(state.writes[0].objects[1]).toEqual({...sources[2],description:'',groupName:''});
+});
+
+test('long department and group filters keep the first object visible on a narrow screen', async ({ page }) => {
+  await setup(page, 'rules');
+  const department = 'PlanningAndPublicityCommunicationsAndEventsDepartment';
+  const choices = groupSources.map((row, i) => ({ ...row, id: 'o' + i, objectId: 'o' + i, groupName: i ? 'B' : 'A' }));
+  await page.route('**/api/listRateRules', route => route.fulfill({ json: { status: 'success', rules: [], configurationCandidates: {
+    departments: [{ id: 'd', name: department }, sourceDepartments[1]], workGroups: sourceGroups, identities: [], assignmentNatures: [], assignments,
+    templates: [{ id: 'template-1', name: 'Template' }], objects: [...choices, ...objects] } } }));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await page.getByRole('button', { name: extension.addObjectScopeRule, exact: true }).click();
+  await page.getByLabel(extension.objectScopeField, { exact: true }).selectOption('specific_objects');
+  const open = page.getByRole('button', { name: extension.chooseObjects, exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog');
+  const filters = dialog.locator('.selection-filter select');
+  const cards = dialog.locator('.object-option');
+  await filters.first().selectOption('d');
+  await filters.last().selectOption('A');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.locator('.chip-blue')).toHaveText(department);
+  await expect(cards).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('textbox').fill('Team');
+  const buttons = dialog.locator('.selection-bar .selection-actions button');
+  await buttons.first().focus();
+  await page.keyboard.press('Enter');
+  await expect(cards).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Tab');
+  await expect(buttons.last()).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(cards).toHaveAttribute('aria-pressed', 'false');
+  await expect(buttons.first()).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(cards).toBeFocused();
+  await cards.click();
+  await dialog.locator('.selection-footer .btn-primary').click();
+  await open.click();
+  await expect(dialog.getByRole('textbox')).toHaveValue('');
+  await expect(filters.first()).toHaveValue('');
+  await expect(filters.last()).toHaveValue('');
+  await expect(cards.first()).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('specific objects keep independent department and activity group filters for same-name sources',async({page})=>{
+  await setup(page,'rules');
+  const choices=groupSources.map((row,index)=>({...row,name:sourceDepartments[index].name+' · Team',id:'o'+index,objectId:'o'+index,groupName:index?'B':'A'}));
+  await page.route('**/api/listRateRules',route=>route.fulfill({json:{status:'success',rules:[],configurationCandidates:{
+    departments:sourceDepartments,workGroups:sourceGroups,identities:[],assignmentNatures:[],assignments,
+    templates:[{id:'template-1',name:'Template'}],objects:[...choices,...objects]}}}));
+  await page.goto('/web/admin?subApp=scoring&tab=rules');
+  await page.getByRole('button',{name:extension.addObjectScopeRule,exact:true}).click();
+  await page.getByLabel(extension.objectScopeField,{exact:true}).selectOption('specific_objects');
+  const open=page.getByRole('button',{name:extension.chooseObjects,exact:true});
+  await open.click();
+  const dialog=page.getByRole('dialog');
+  const filters=dialog.locator('.selection-filter select');
+  const cards=dialog.locator('.object-option');
+  await expect(filters).toHaveCount(2);
+  await expect(filters.first().locator('option')).toHaveCount(3);
+  await filters.first().selectOption('e');
+  await filters.last().selectOption('A');
+  await expect(cards).toHaveCount(0);
+  await filters.last().selectOption('B');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('West');
+  await cards.click();
+  await dialog.getByRole('button',{name:picker.confirm,exact:true}).click();
+  await expect(open.locator('..')).toContainText('West');
+  await expect(open.locator('..').locator('.work-group-label strong')).toHaveText('Team');
+  await open.click();
+  await expect(cards).toHaveCount(3);
+  await expect(cards.nth(1)).toHaveAttribute('aria-pressed','true');
+  await dialog.locator('.dialog-footer .btn-secondary').click();
 });

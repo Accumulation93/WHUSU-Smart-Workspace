@@ -47,6 +47,12 @@ page {
   font-weight: 720;
 }
 
+.redirect-retry {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--ui-field-gap);
+}
+
 .redirect-desc {
   margin-top: 10rpx;
   color: #64748b;

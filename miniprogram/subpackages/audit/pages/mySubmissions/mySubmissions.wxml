@@ -7,12 +7,15 @@
       <view class="submission-context-row">
         <view class="submission-context-copy">
           <view class="field-label">{{localeCopy.currentWorkContext}}</view>
-          <view class="submission-context-value">{{hasActiveAssignment ? activeWorkContext.assignmentLabel : localeCopy.noAssignmentTitle}}</view>
+          <view class="ui-role-tags" wx:if="{{hasActiveAssignment && activeWorkContext.tags.length}}" aria-label="{{activeWorkContext.assignmentLabel}}">
+            <text wx:for="{{activeWorkContext.tags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+          </view>
+          <view class="submission-context-value" wx:else>{{hasActiveAssignment ? activeWorkContext.assignmentLabel : localeCopy.noAssignmentTitle}}</view>
         </view>
         <view class="audit-chip {{hasActiveAssignment ? 'audit-chip-approved' : 'audit-chip-draft'}}">{{hasActiveAssignment ? localeCopy.positionAvailable : localeCopy.positionUnavailable}}</view>
       </view>
-      <view class="ui-list-filter">
-        <list-filter-row label="{{localeCopy.copy_bff094c480}}" range="{{statusOptions}}" value="{{statusFilterIndex}}" bindchange="onStatusFilterChange" />
+      <view class="ui-list-filter" wx:if="{{hasActiveAssignment}}">
+        <list-filter-row id="submission-status-filter" label="{{localeCopy.copy_bff094c480}}" range="{{statusOptions}}" value="{{statusFilterIndex}}" bindchange="onStatusFilterChange" />
       </view>
       <view class="audit-btn-bar">
         <button class="primary-btn ui-motion-button" wx:if="{{hasActiveAssignment}}" bindtap="goCreate" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c64e979552}}</button>
@@ -20,18 +23,14 @@
       </view>
     </view>
 
-    <view class="card">
+    <view class="card" wx:if="{{hasActiveAssignment}}">
       <view class="section-title-row">
         <view class="section-title">{{localeCopy.copy_8ad4a40192}}</view>
-        <text class="mark-all-read ui-motion-chip" bindtap="markAllRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6830671a51}}</text>
+        <text class="mark-all-read ui-motion-chip ui-action-compact" wx:if="{{hasUnread && !loading && !loadError}}" bindtap="markAllRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_6830671a51}}</text>
       </view>
-      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
+      <view>
         <view class="card-loading-overlay" wx:if="{{loading && !submissions.length}}"><app-loading compact="{{true}}" /></view>
         <block wx:else>
-        <view class="audit-empty-state" wx:if="{{loadError}}">
-          <view class="audit-empty-text">{{loadError}}</view>
-          <button class="secondary-btn ui-motion-button" bindtap="loadData"  disabled="{{loading}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.retry}}</button>
-        </view>
         <view class="audit-submission-item {{item.isUnread ? 'audit-submission-unread' : ''}} ui-motion-card" wx:for="{{submissions}}" wx:key="id" data-id="{{item.id}}" bindtap="viewDetail" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <view class="audit-submission-main">
             <view class="audit-submission-name">
@@ -43,18 +42,23 @@
               <view class="audit-chip {{item.status === 'approved' ? 'audit-chip-approved' : (item.status === 'rejected' ? 'audit-chip-rejected' : (item.status === 'in_progress' ? 'audit-chip-progress' : (item.status === 'draft' ? 'audit-chip-draft' : (item.status === 'withdrawn' ? 'audit-chip-withdrawn' : 'audit-chip-pending'))))}}">
                 {{item.status === 'draft' ? localeCopy.copy_f6afc42806 : (item.status === 'pending' ? localeCopy.copy_57b008f8c7 : (item.status === 'in_progress' ? localeCopy.copy_0dc99cac16 : (item.status === 'rejected' ? localeCopy.copy_5d5af942c5 : (item.status === 'approved' ? localeCopy.copy_2220286f1c : localeCopy.copy_282e15e226))))}}
               </view>
-              <text class="audit-submission-id">{{item.submissionNumber}}</text>
+              <text class="audit-submission-id" wx:if="{{item.title && item.submissionNumber && item.title !== item.submissionNumber}}">{{item.submissionNumber}}</text>
             </view>
             <view class="audit-submission-date">{{item.createdAtText}}</view>
           </view>
           <view class="audit-list-arrow">›</view>
         </view>
-        <view class="audit-empty-state" wx:if="{{!submissions.length && !loadError}}">
+        <view class="card-loading-overlay" wx:if="{{loadingMore}}"><app-loading compact="{{true}}" /></view>
+        <view class="audit-empty-state" wx:elif="{{loadError}}">
+          <view class="audit-empty-text">{{loadError}}</view>
+          <button class="secondary-btn ui-motion-button" bindtap="retryList" disabled="{{loading}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.retry}}</button>
+        </view>
+        <view class="audit-empty-state" wx:elif="{{!submissions.length}}">
           <view class="audit-empty-icon"><ui-icon name="file" tone="muted" size="54" ariaLabel="{{localeCopy.copy_a7f09dc2db}}" /></view>
           <view class="audit-empty-text">{{localeCopy.copy_a7f09dc2db}}</view>
         </view>
         </block>
-      </scroll-view>
+      </view>
     </view>
   </view>
 

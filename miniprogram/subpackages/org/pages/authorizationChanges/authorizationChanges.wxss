@@ -1,1 +1,39 @@
 @import "../authorization/authorization.wxss";
+
+.permission-page .authorization-recovery {
+  margin: 0;
+  gap: var(--ui-page-action-gap);
+}
+.authorization-recovery > button:only-child {
+  grid-column: 1 / -1;
+}
+.permission-page .authorization-footer {
+  gap: var(--ui-page-action-gap);
+}
+.authorization-comparison > .authorization-change-side {
+  overflow-wrap: anywhere;
+  line-height: var(--ui-leading-body);
+}
+.authorization-comparison > .authorization-label,
+.authorization-change-side > .authorization-label:first-child {
+  margin-top: 0;
+}
+.authorization-change-side .authorization-chips {
+  margin: var(--ui-label-gap) 0 0;
+}
+.authorization-change-side .authorization-group-name {
+  display: flex;
+  min-width: 0;
+  margin: var(--ui-label-gap) 0 0;
+}
+.authorization-change-side .authorization-group-name + .authorization-group-name {
+  margin-left: 0;
+}
+.authorization-change-side .authorization-group-name > text,
+.authorization-toolbar .authorization-status {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

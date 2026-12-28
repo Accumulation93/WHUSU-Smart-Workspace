@@ -1,4 +1,7 @@
 'use strict';
+const pickerList=require('../../utils/pickerList');
+const{groupLabels,shortGroupName,buildAssignmentLabelSearch}=require('../../utils/workGroupLabels');
+const personnelPicker=require('../../../../../locales/zh-CN/personnelPicker');
 
 function text(value){
 return String(value===undefined||value===null?'':value).trim();
@@ -29,7 +32,7 @@ assignmentLabel:text(source.assignmentLabel||source.assignment_label||source._el
 departmentId:text(source.departmentId||source.department_id||snapshot.departmentId),
 departmentName:text(source.departmentName||source.department_name||source.department||snapshot.departmentName),
 identityCategoryId:text(source.identityCategoryId||source.identity_category_id||snapshot.identityCategoryId),
-identityCategoryName:text(source.identityCategoryName||source.identity_category_name||source.identity||snapshot.identityCategoryName),
+identityCategoryName:text(source.identityCategoryName||source.identity_category_name||source.identityCategory||source.identity||snapshot.identityCategoryName),
 workGroupId:text(source.workGroupId||source.work_group_id||snapshot.workGroupId),
 workGroupName:text(source.workGroupName||source.work_group_name||source.workGroup||snapshot.workGroupName),
 isCurrent:Boolean(source.isCurrent)
@@ -39,13 +42,11 @@ isCurrent:Boolean(source.isCurrent)
 function flattenAssignmentOptions(options){
 const flattened=[];
 for(const person of(Array.isArray(options)?options:[])){
-const nestedAssignments=Array.isArray(person.eligibleAssignments)&&person.eligibleAssignments.length
-?person.eligibleAssignments
-:person.assignments;
-const assignments=Array.isArray(nestedAssignments)&&nestedAssignments.length
-?nestedAssignments
-:[person];
+
+const nested=person.eligibleAssignments==null?person.assignments:person.eligibleAssignments;
+const assignments=nested==null?[person]:pickerList(nested);
 for(const assignment of assignments){
+if(!assignment)continue;
 const option=assignmentFields(person,assignment);
 if(!option.assignmentId)continue;
 option.selectionKey=option.assignmentId;
@@ -77,11 +78,18 @@ workGroupName:'',
 assignments:[]
 });
 const normalized=byPerson.get(personId);
-const nested=Array.isArray(person.assignments)&&person.assignments.length
-?person.assignments:person.eligibleAssignments;
-const assignments=Array.isArray(nested)&&nested.length?nested:[person];
+const roles=pickerList(person.assignments);
+const assignments=roles.length||person.eligibleAssignments==null
+?(person.assignments==null?[person]:roles)
+:pickerList(person.eligibleAssignments);
 for(const assignment of assignments){
+if(!assignment)continue;
 const fields=assignmentFields(person,assignment);
+
+if(assignment===person&& !person.assignmentId&& !person.assignment_id&&
+!fields.assignmentNature&& !fields.assignmentNatureLabel&& !fields.assignmentLabel&&
+!fields.departmentId&& !fields.departmentName&& !fields.identityCategoryId&&
+!fields.identityCategoryName&& !fields.workGroupId&& !fields.workGroupName)continue;
 if(fields.assignmentId)normalized.assignments.push(fields);
 }
 }
@@ -92,25 +100,41 @@ return item;
 }
 
 function normalizeOptions(options,selectionLevel){
-return selectionLevel==='person'
+const normalized=selectionLevel==='person'
 ?normalizePersonOptions(options)
 :flattenAssignmentOptions(options);
+retainDistinctGroupNames(normalized);
+return normalized;
 }
 
 function tupleList(item){
 return Array.isArray(item.assignments)&&item.assignments.length?item.assignments:[item];
 }
 
-// 仅剥离明确匹配该岗位部门的前缀，保留组名自身的间隔号和原始搜索字段。
-function groupLabel(tuple){
-const group=text(tuple.workGroupName);
-const department=text(tuple.departmentName);
-if(!department|| !group.startsWith(department))return group;
-const suffix=group.slice(department.length).trim();
-return suffix.startsWith('·')?text(suffix.slice(1))||group:group;
+
+const distinctGroupLabels=new WeakMap();
+function retainDistinctGroupNames(options){
+const tuples=[];
+for(const item of options){
+for(const tuple of tupleList(item))if(tuple.workGroupName)tuples.push(tuple);
+}
+const labels=groupLabels(tuples.map(tuple=>({
+name:tuple.workGroupName,departmentName:tuple.departmentName,departmentId:tuple.departmentId
+})),personnelPicker.groupWithDepartment);
+tuples.forEach((tuple,index)=>{
+if(labels[index]!==shortGroupLabel(tuple))distinctGroupLabels.set(tuple,labels[index]);
+});
 }
 
-// 旧摘要可能已拼接姓名和多个岗位维度。只删除完整已知字段，保留组名内部的间隔号。
+function shortGroupLabel(tuple){
+return shortGroupName(tuple.workGroupName,tuple.departmentName);
+}
+
+function groupLabel(tuple){
+return distinctGroupLabels.get(tuple)||shortGroupLabel(tuple);
+}
+
+
 function extraRole(label,seen){
 const parts=text(label).split(/\s*·\s*/);
 const known=Array.from(seen).filter(Boolean).map(value=>value.split(/\s*·\s*/))
@@ -126,18 +150,22 @@ return extra.length===parts.length?label:uniqueBy(extra,part=>part).join(' · ')
 
 function roleTags(tuple,name,missingNature,unavailableRole){
 const tags=[];
-const seen=new Set([text(name),text(tuple.name)]);
+const known=new Set([text(name),text(tuple.name)]);
 function add(kind,value){
 const label=text(value);
-if(!label||seen.has(label))return;
+if(!label||tags.some(tag=>tag.kind===kind&&tag.text===label))return;
 tags.push({kind,text:label});
-seen.add(label);
+known.add(label);
 }
 add('nature',tuple.assignmentNatureLabel||missingNature);
 add('department',tuple.departmentName);
 add('workGroup',groupLabel(tuple));
+if(distinctGroupLabels.has(tuple)){
+known.add(text(tuple.workGroupName));
+known.add(shortGroupLabel(tuple));
+}
 add('identity',tuple.identityCategoryName);
-add('role',extraRole(text(tuple.assignmentLabel),seen));
+add('role',extraRole(text(tuple.assignmentLabel),known));
 if(!tags.some(tag=>tag.kind!=='nature'))add('role',unavailableRole);
 return tags;
 }
@@ -146,6 +174,40 @@ function roleRows(item,missingNature,unavailableRole){
 return tupleList(item).filter(tuple=>tuple.assignmentId).map(function(tuple){
 return{key:tuple.assignmentId,tags:roleTags(tuple,item.name,missingNature,unavailableRole)};
 });
+}
+
+
+
+function uniqueDepartmentId(options,department){
+if(!department)return'';
+let id='';
+for(const item of options||[]){
+for(const tuple of tupleList(item)){
+if(tuple.departmentName!==department)continue;
+if(!tuple.departmentId||(id&&tuple.departmentId!==id))return'';
+id=tuple.departmentId;
+}
+}
+return id;
+}
+
+function knownGroupDepartment(options,department){
+return uniqueDepartmentId(options,department)?department:'';
+}
+
+
+function restoredDepartment(previous,options,department){
+const id=uniqueDepartmentId(previous,department);
+if(!id)return department;
+let name='';
+for(const item of options){
+for(const tuple of tupleList(item)){
+if(tuple.departmentId!==id)continue;
+if(!tuple.departmentName||(name&&name!==tuple.departmentName))return'';
+name=tuple.departmentName;
+}
+}
+return uniqueDepartmentId(options,name)===id?name:'';
 }
 
 function workGroupOptions(options,allLabel,department){
@@ -159,9 +221,15 @@ const label=groupLabel(tuple);
 if(!label)continue;
 if(!groups.has(departmentName))groups.set(departmentName,new Set());
 const labels=groups.get(departmentName);
-if(labels.has(label))continue;
-labels.add(label);
-rows.push({label,departmentName});
+
+const workGroupId=text(tuple.workGroupId);
+const key=workGroupId?'id:'+workGroupId:'name:'+tuple.workGroupName;
+if(labels.has(key))continue;
+labels.add(key);
+const row={label,departmentName};
+if(workGroupId)row.workGroupId=workGroupId;
+if(label!==tuple.workGroupName)row.originalName=tuple.workGroupName;
+rows.push(row);
 }
 }
 return rows;
@@ -173,32 +241,29 @@ return(!filters.nature||tuple.assignmentNatureLabel===filters.nature)
 &&(!filters.identity||tuple.identityCategoryName===filters.identity)
 &&(!filters.workGroup||(typeof filters.workGroup==='string'
 ?tuple.workGroupName===filters.workGroup||groupLabel(tuple)===filters.workGroup
-:tuple.departmentName===filters.workGroup.departmentName&&groupLabel(tuple)===filters.workGroup.label));
+:tuple.departmentName===filters.workGroup.departmentName&&
+(filters.workGroup.workGroupId?tuple.workGroupId===filters.workGroup.workGroupId
+:!tuple.workGroupId&&tuple.workGroupName===(filters.workGroup.originalName||filters.workGroup.label))));
 }
 
 function filterOptions(options,filters){
 const query=text(filters&&filters.keyword).toLowerCase();
+const searchLabel=buildAssignmentLabelSearch(query.includes('·')?(options||[]).flatMap(tupleList):[],query);
 return(options||[]).filter(function(item){
-const tuples=tupleList(item);
-if(!tuples.some(function(tuple){return tupleMatches(tuple,filters||{});}))return false;
+return tupleList(item).some(function(tuple){
+if(!tupleMatches(tuple,filters||{}))return false;
 if(!query)return true;
-const haystack=[item.name].concat(tuples.reduce(function(parts,tuple){
-return parts.concat([
-tuple.assignmentLabel,
-tuple.assignmentNatureLabel,
-tuple.departmentName,
-tuple.identityCategoryName,
-tuple.workGroupName
-]);
-},[])).join(' ').toLowerCase();
-return haystack.indexOf(query)>=0;
+return[item.name,searchLabel(tuple),tuple.assignmentNatureLabel,tuple.departmentName,
+tuple.identityCategoryName,tuple.workGroupName,distinctGroupLabels.get(tuple)].join(' ').toLowerCase().indexOf(query)>=0;
+});
 });
 }
 
-function optionNames(options,field){
+function optionNames(options,field,nature){
 const names=[];
 for(const item of(options||[])){
 for(const tuple of tupleList(item)){
+if(nature&&tuple.assignmentNatureLabel!==nature)continue;
 const value=field==='workGroupName'?groupLabel(tuple):text(tuple[field]);
 if(value)names.push(value);
 }
@@ -241,6 +306,8 @@ normalizeOptions,
 optionNames,
 roleRows,
 roleTags,
+knownGroupDepartment,
+restoredDepartment,
 workGroupOptions,
 selectedKeys,
 toggleSelection,

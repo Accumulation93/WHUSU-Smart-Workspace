@@ -102,4 +102,49 @@ legacyPage.openManagement();
 assert.strictEqual(legacyPage.data.failed, false);
 assert.strictEqual(redirectAttempts[1].url, redirectAttempts[0].url);
 
+require('../miniprogram/subpackages/venue/pages/venueBookings/venueBookings');
+legacyPage.setData = patch => Object.assign(legacyPage.data, patch);
+const venueTarget = '/subpackages/venue/pages/venueManage/venueManage?tab=bookings';
+const firstAttempt = redirectAttempts.length;
+let pendingTimer;
+const timers = new Set();
+global.setTimeout = callback => { timers.add(callback); pendingTimer = callback; return callback; };
+global.clearTimeout = callback => timers.delete(callback);
+try {
+  legacyPage.onLoad({ tab: 'purposes', next: '/untrusted' });
+  legacyPage.openManagement();
+  assert.strictEqual(redirectAttempts.length, firstAttempt + 1);
+  const failed = redirectAttempts[firstAttempt];
+  assert.strictEqual(failed.url, venueTarget);
+  failed.fail();
+  assert.strictEqual(legacyPage.data.failed, true);
+  assert.strictEqual(toasts.at(-1).title, legacyPage.data.failure);
+  assert.strictEqual(timers.size, 0);
+  legacyPage.openManagement();
+  failed.fail();
+  assert.strictEqual(legacyPage.data.failed, false);
+  pendingTimer();
+  assert.strictEqual(legacyPage.data.failed, true);
+  assert.strictEqual(redirectAttempts.length, firstAttempt + 2, '超时不自动重试');
+  legacyPage.openManagement();
+  assert.strictEqual(redirectAttempts.at(-1).url, venueTarget);
+  const seen = toasts.length;
+  if (legacyPage.onHide) legacyPage.onHide();
+  pendingTimer();
+  assert.equal(legacyPage.data.failed, true);
+  assert.equal(toasts.length, seen, '场地旧入口隐藏时不能向其他页面提示');
+  legacyPage.onShow();
+  legacyPage.onShow();
+  assert.equal(toasts.length, seen + 1, '回到原入口只提示一次');
+  legacyPage.openManagement();
+  assert.equal(redirectAttempts.length, firstAttempt + 4);
+  legacyPage.onUnload();
+  redirectAttempts.at(-1).fail();
+  assert.strictEqual(legacyPage.data.failed, false);
+  assert.strictEqual(timers.size, 0);
+} finally {
+  global.setTimeout = nativeSetTimeout;
+  global.clearTimeout = nativeClearTimeout;
+}
+
 console.log('小程序页面单航道跳转兼容测试通过');

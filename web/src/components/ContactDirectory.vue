@@ -6,16 +6,16 @@
         <span class="directory-search-icon"><UiIcon name="search" size-role="context-leading" /></span>
         <input v-model="query" class="field-input" type="search" :placeholder="copy.search" :aria-label="copy.search" />
       </div>
-      <div v-if="tagGroups.length" class="tag-filter" role="group" :aria-label="copy.filterByTags">
+      <div v-if="tagGroups.length" ref="tagFilter" class="tag-filter" role="group" :aria-label="copy.filterByTags">
         <div v-for="category in tagGroups" :key="category.key" class="tag-filter-row">
           <span class="tag-filter-label">{{ category.label }}</span>
-          <div class="tag-options" role="group" :aria-label="category.label">
+          <CompactChoiceStrip class="tag-options" role="group" :filtered="category.selectedCount > 0" :data-category="category.key" :aria-label="category.label">
             <button type="button" class="tag-option compact-choice" :class="{ 'tag-option-active': !category.selectedCount }" :aria-pressed="!category.selectedCount" @click="clearTagGroup(category)">{{ pickerCopy.all }}</button>
             <button v-for="option in category.options" :key="option.key" type="button" class="tag-option compact-choice" :class="{ 'tag-option-active': option.selected }" :aria-pressed="option.selected" @click="toggleTag(option.key)">
               <WorkGroupLabel v-if="option.departmentName" :name="option.label" :department="option.departmentName" />
               <template v-else>{{ option.label }}</template>
             </button>
-          </div>
+          </CompactChoiceStrip>
         </div>
         <button v-if="tagsSelected" type="button" class="tag-option tag-clear" @click="clearTags">{{ copy.clearTagFilters }}</button>
       </div>
@@ -26,20 +26,20 @@
     </div>
     <template v-if="!detailKey">
       <section v-for="group in filtered" :key="group.key" class="stack">
-        <div><span class="chip chip-blue">{{ group.name }}</span></div>
+        <div><span class="chip chip-blue directory-group-label">{{ group.name }}</span></div>
         <div class="directory-grid">
           <article v-for="item in group.items" :id="'contact-' + item.key" :key="item.key" class="list-row person-summary-row directory-position" role="button" tabindex="0" @click="openContact(item.key)" @keydown.enter.prevent="openContact(item.key)" @keydown.space.prevent="openContact(item.key)">
             <div class="info-head">
               <strong>{{ item.name }}</strong>
 
             </div>
-            <AssignmentTags v-if="item.hasAssignment !== false" :assignment="item" />
+            <AssignmentTags v-if="item.hasAssignment !== false" :assignment="item" :work-group-label="item.workGroupLabel" />
           </article>
         </div>
       </section>
     </template>
     <section v-else ref="detailPanel" class="stack">
-      <div class="card directory-identity"><div class="stack-tight"><span class="muted">{{ copy.details }}</span><h2 class="section-title">{{ contact?.name }}</h2><AssignmentTags v-if="contact" class="directory-tags" :assignment="contact" /></div><button v-if="!detailLoading && !detailNotice" class="btn btn-secondary directory-icon-action" :aria-label="copy.copyContact" :title="copy.copyContact" @click="copyValue(contact.copyText)"><UiIcon name="copy" size-role="context-leading" /></button></div>
+      <div class="card directory-identity"><div class="stack-tight"><span class="muted">{{ copy.details }}</span><h2 class="section-title">{{ contact?.name }}</h2><span v-if="contact?.hasAssignment === false" class="muted">{{ copy.noPosition }}</span><AssignmentTags v-else-if="contact" class="directory-tags" :assignment="contact" :work-group-label="contact.workGroupLabel" /></div><button v-if="!detailLoading && !detailNotice" class="btn btn-secondary directory-icon-action" :aria-label="copy.copyContact" :title="copy.copyContact" @click="copyValue(contact.copyText)"><UiIcon name="copy" size-role="context-leading" /></button></div>
       <AppLoading v-if="detailLoading" :text="copy.loadingDetail" />
       <p v-if="copyNotice" class="notice-line" role="status">{{ copyNotice }}</p>
       <p v-if="detailNotice" class="notice-line" role="alert">{{ detailNotice }}</p>
@@ -56,7 +56,10 @@
         </div>
         <details v-if="contact.related.length" class="stack-tight">
           <summary>{{ copy.otherPositions }}</summary>
-          <button v-for="related in contact.related" :key="related.key" class="btn btn-secondary" @click="locate(related.key)">{{ related.label }}</button>
+          <button v-for="related in contact.related" :key="related.key" class="btn btn-secondary related-position" :aria-label="related.label" @click="locate(related.key)">
+            <AssignmentTags v-if="related.assignment" :assignment="related.assignment" :work-group-label="related.assignment.workGroupLabel" :person-name="contact.name">{{ related.label }}</AssignmentTags>
+            <span v-else>{{ related.label }}</span>
+          </button>
         </details>
       </template>
     </section>
@@ -64,7 +67,9 @@
 </template>
 <script setup>
 import AssignmentTags from '@/components/AssignmentTags.vue';
+import { workGroupsForDepartments } from '@/runtime/objectPickerFilters.js';
 import WorkGroupLabel from '@/components/WorkGroupLabel.vue';
+import CompactChoiceStrip from '@/components/CompactChoiceStrip.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import copy from '@/locales/zh-CN/shared/contactDirectory.js';
 import pickerCopy from '@/locales/zh-CN/shared/personnelPicker.js';
@@ -76,9 +81,47 @@ import UiIcon from './UiIcon.vue';
 const props = defineProps({ initialKey: { type: String, default: '' } });
 const groups = ref([]), query = ref(''), selectedTags = ref([]), loading = ref(false), notice = ref('');
 const contact = ref(null), detailKey = ref(''), detailLoading = ref(false), detailNotice = ref(''), detailPanel = ref(null);
-const copyNotice = ref('');
+const copyNotice = ref(''), tagFilter = ref(null);
 let detailGeneration = 0;
-const tagGroups = computed(() => view.tagGroups(groups.value, copy, selectedTags.value));
+const groupDepartments = computed(() => {
+  const directory = new Map();
+  for (const group of groups.value) {
+    for (const item of group.items || []) {
+      if (item.workGroupId) directory.set(String(item.workGroupId), item.departmentId);
+    }
+  }
+  return directory;
+});
+const tagGroups = computed(() => {
+  const categories = view.tagGroups(groups.value, copy, selectedTags.value);
+  const active = categories.find(category => category.key === 'department')?.options.filter(item => item.selected) || [];
+  if (!active.length) return categories;
+  return categories.map(category => {
+    if (category.key !== 'workGroup') return category;
+    const available = category.options.map(item => ({ ...item, departmentId: groupDepartments.value.get(item.id) }));
+    const options = workGroupsForDepartments(available, active.map(item => item.id));
+    return { ...category, options, selectedCount: options.filter(item => item.selected).length };
+  }).filter(category => category.options.length);
+});
+watch(tagGroups, categories => {
+  const available = new Set(categories.flatMap(category => category.options.map(item => item.key)));
+  const next = selectedTags.value.filter(key => available.has(key));
+  if (next.length !== selectedTags.value.length) selectedTags.value = next;
+});
+watch([tagGroups, detailKey], ([rows, detail], [before, previousDetail]) => {
+  if (detail) return;
+  const current = rows.find(row => row.key === 'workGroup');
+  if (!current?.selectedCount) return;
+  const previous = before.find(row => row.key === 'workGroup');
+  if (!previousDetail && previous?.options.length === current.options.length
+    && current.options.every((option, index) => previous.options[index].key === option.key)) return;
+  const strip = tagFilter.value?.querySelector('[data-category="workGroup"]');
+  if (!strip) return;
+  const bounds = strip.getBoundingClientRect();
+  const selected = [...strip.querySelectorAll('.tag-option-active')].map(option => option.getBoundingClientRect());
+  if (!selected.length || selected.some(box => box.left >= bounds.left - 1 && box.right <= bounds.right + 1)) return;
+  strip.scrollLeft += selected[0].left - bounds.left - (bounds.width - selected[0].width) / 2;
+}, { flush: 'post' });
 const tagsSelected = computed(() => selectedTags.value.length > 0);
 const filtered = computed(() => view.filterGroups(groups.value, query.value, selectedTags.value));
 let generation = 0, disposed = false;
@@ -90,7 +133,7 @@ async function load() {
   try {
     const result = requireSuccess(await callApi('getContactDirectory', { summaryOnly: true }));
     if (current()) {
-      groups.value = view.decorateGroups(result.groups, dateFormatter, copy);
+      groups.value = view.decorateGroups(result.groups, dateFormatter, copy, pickerCopy.groupWithDepartment);
       const available = view.availableTagKeys(groups.value);
       selectedTags.value = selectedTags.value.filter(key => available.has(key));
     }
@@ -104,7 +147,8 @@ async function copyValue(value) {
   catch { if (!disposed && expected === scope() && request === detailGeneration) copyNotice.value = copy.copyFailed; }
 }
 async function openContact(key) {
-  const basic = groups.value.flatMap(group => group.items).find(item => item.key === key) || (key === props.initialKey || contact.value?.related?.some(item => item.key === key) ? { key, name: '', related: [] } : null);
+  const retry = detailNotice.value && key === detailKey.value;
+  const basic = groups.value.flatMap(group => group.items).find(item => item.key === key) || (retry || key === props.initialKey || contact.value?.related?.some(item => item.key === key) ? { key, name: '', related: [] } : null);
   if (!basic) return;
   const request = ++detailGeneration, expected = scope();
   detailKey.value = key; contact.value = basic; detailLoading.value = true; detailNotice.value = ''; copyNotice.value = '';
@@ -114,7 +158,7 @@ async function openContact(key) {
     const result = requireSuccess(await callApi('getContactDirectory', { key }));
     if (current()) {
       if (!result.contact) throw createLocalError(copy.contactUnavailable);
-      contact.value = view.decorateContact(result.contact, dateFormatter, copy);
+      contact.value = view.decorateContact(result.contact, dateFormatter, copy, pickerCopy.groupWithDepartment, groups.value);
     }
   } catch (error) { if (current()) detailNotice.value = errorText(error, copy.loadFailed); }
   finally { if (current()) detailLoading.value = false; }
@@ -131,7 +175,9 @@ function clearTagGroup(category) {
   selectedTags.value = selectedTags.value.filter(key => !keys.has(key));
 }
 async function locate(key) {
-  if (!groups.value.some(group => group.items.some(item => item.key === key))) return openContact(key);
+  const target = groups.value.flatMap(group => group.items).find(item => item.key === key);
+  if (!target) return openContact(key);
+  selectedTags.value = view.tagsForPosition(target, selectedTags.value);
   clearDetail(); query.value = ''; await nextTick(); document.getElementById('contact-' + key)?.scrollIntoView({ block: 'center' });
 }
 function activate() { if (/^[a-f0-9]{96}$/.test(props.initialKey)) openContact(props.initialKey); else load(); }
@@ -145,17 +191,20 @@ onBeforeUnmount(() => { disposed = true; generation++; clearDetail(); groups.val
 .directory-search-icon { position: absolute; left: var(--ui-field-gap); top: 0; bottom: 0; display: flex; align-items: center; pointer-events: none; }
 .directory-search .field-input { padding-left: calc(var(--ui-field-gap) * 5); }
 .tag-filter { display: grid; gap: var(--ui-label-gap); min-width: 0; }
-.tag-filter-row { display: grid; grid-template-columns: 5em minmax(0,1fr); align-items: center; gap: var(--ui-label-gap); }
+.tag-filter-row { display: grid; grid-template-columns: calc(6 * var(--ui-type-label) + var(--ui-label-gap)) minmax(0,1fr); align-items: center; gap: var(--ui-label-gap); }
 .tag-filter-label { color: var(--ui-text-muted); font-size: var(--ui-type-label); font-weight: 700; }
-.tag-options { display: flex; align-items: center; gap: var(--ui-label-gap); min-width: 0; overflow-x: auto; }
-.tag-option { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: var(--ui-compact-height); padding-inline: var(--ui-inline-gap); border: 1px solid var(--ui-line-blue); border-radius: var(--ui-compact-radius); background: var(--ui-field-bg); color: var(--ui-text-body); font-size: var(--ui-type-label); line-height: var(--ui-leading-control); white-space: nowrap; cursor: pointer; }
+.tag-options { gap: var(--ui-label-gap); }
+.tag-options .tag-option { padding-block: var(--ui-compact-padding-y); }
+.directory-group-label { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+.tag-option { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 0; max-width: 100%; box-sizing: border-box; min-height: var(--ui-compact-height); padding-inline: var(--ui-inline-gap); line-height: var(--ui-leading-control); white-space: normal; overflow-wrap: anywhere; text-align: center; cursor: pointer; }
 
 .tag-clear { justify-self: start; }
 .directory-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-field-gap); }
 .directory-position { cursor: pointer; }
-.directory-position:focus-visible { outline: 2px solid var(--ui-blue-700); outline-offset: 2px; }
 .directory-identity, .directory-field { display: flex; justify-content: space-between; align-items: center; gap: var(--ui-field-gap); margin: 0; }
 .directory-identity > div, .directory-field-content { min-width: 0; flex: 1; }
+.directory-identity .section-title { overflow-wrap: anywhere; }
+.related-position { margin-top: var(--ui-inline-gap); }
 .directory-tags, .directory-field-actions { display: flex; flex-wrap: wrap; gap: var(--ui-field-gap); }
 .directory-fields { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-card-gap); }
 .directory-field-content { display: grid; gap: var(--ui-label-gap); }
@@ -163,6 +212,6 @@ onBeforeUnmount(() => { disposed = true; generation++; clearDetail(); groups.val
 .directory-field-value { font-size: var(--ui-type-body); font-weight: 400; line-height: var(--ui-leading-body); overflow-wrap: anywhere; white-space: pre-wrap; }
 .directory-field-phone { background: var(--ui-option-selected-bg); }
 .directory-field-actions { flex: none; }
-.directory-icon-action.btn { flex: none; width: var(--ui-control-height); min-width: var(--ui-control-height); min-height: var(--ui-control-height); padding: 0; border-radius: var(--ui-compact-radius); }
+.directory-icon-action.btn { flex: none; width: var(--ui-control-height); min-width: var(--ui-control-height); min-height: var(--ui-control-height); padding: 0; }
 @media (min-width: 520px) { .directory-fields { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 </style>

@@ -1,6 +1,7 @@
 {
   "component": true,
   "usingComponents": {
+    "scoring-object-picker": "/components/scoring-object-picker/scoring-object-picker",
     "personnel-picker": "/components/personnel-picker/personnel-picker",
     "readonly-person-table": "/components/readonly-person-table/readonly-person-table"
   }

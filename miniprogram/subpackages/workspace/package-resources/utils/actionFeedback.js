@@ -3,7 +3,7 @@
 const appToast=require('../../../../utils/appToast');
 const copy=require('../../../../locales/zh-CN/requestFeedback');
 
-// 仅接受预先审定的原因，不把输入、异常或接口返回的原文传给弹框。
+
 const reasons={
 forbidden:copy.forbidden,
 changed:copy.referenceChanged,

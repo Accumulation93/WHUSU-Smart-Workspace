@@ -1,5 +1,5 @@
 <template>
-  <div class="notification-item" :class="rowClass">
+  <div class="notification-item" :class="rowClass" @click="$emit('open', item)">
     <span v-if="unread" class="notification-dot" aria-hidden="true"></span>
     <span class="notification-icon" aria-hidden="true">
       <UiIcon :name="iconName" tone="primary" size-role="message-leading" />
@@ -26,14 +26,14 @@
           </span>
         </div>
       </div>
-      <button type="button" class="message-open" @click="$emit('open', item)">
+      <button type="button" class="message-open">
         <span class="notification-title">{{ presentation.title }}</span>
         <span v-if="presentation.description" class="notification-desc">{{ presentation.description }}</span>
         <span v-for="line in presentation.detailLines" :key="line.label" class="notification-desc">{{ line.label }}: {{ line.value }}</span>
         <span class="notification-time">{{ timeText }}</span>
       </button>
     </div>
-    <div class="list-row-actions">
+    <div class="list-row-actions" @click.stop>
       <slot name="actions" :item="item"></slot>
     </div>
   </div>
@@ -97,6 +97,14 @@ const iconName = computed(() => {
 </script>
 
 <style scoped>
+.notification-item {
+  cursor: pointer;
+}
+
+.list-row-actions {
+  cursor: auto;
+}
+
 /*
  * 整行点击区使用块级按钮：文字左对齐、自然增高，长内容换行后仍可点。
  * 尾部操作放在独立区域，避免与打开动作互相触发。
@@ -107,10 +115,6 @@ const iconName = computed(() => {
   gap: 1px;
   width: 100%;
   padding: 0;
-  border: 0;
-  background: transparent;
-  font-family: inherit;
-  font-size: inherit;
   text-align: left;
   cursor: pointer;
 }

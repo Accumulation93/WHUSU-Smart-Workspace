@@ -524,11 +524,17 @@ async function run() {
         VALUES (?,'venue','较新的无权记录','2026-10-10 08:00:00','2026-10-10 09:00:00','approved','org','org')`, ['paging-' + index]);
     }
     assert.deepEqual((await call('listAllVenueBookings')).bookings.map(item => item.id), ['visible-booking']);
+    const filteredPage = await call('listAllVenueBookings', {
+      timeFrom: '2026-10-01 00:00', timeTo: '2026-10-10 23:59', status: 'approved', venueId: 'venue'
+    });
+    assert.deepEqual(filteredPage.bookings.map(item => item.id), ['visible-booking'], '带日期条件仍须越过 201 条较新的无权记录');
+    assert.equal(filteredPage.bookings[0].adminCanDelete, true);
     await db.query("DELETE FROM venue_bookings WHERE id LIKE 'paging-%'");
     await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='booking-read'", [JSON.stringify({ ...bookingPolicy,
       capabilities: ['venue.bookings.read'], scopes: [{ kind: 'organization' }] })]);
     assert.deepEqual((await call('listAllVenueBookings')).bookings.map(item => item.id), ['hidden-booking', 'visible-booking']);
     assert.equal((await call('listAllVenueBookings')).bookings[0].adminCanDelete, false);
+    await require('./helpers/venueBookingRangeCases')(db, call);
     await db.query("UPDATE venue_bookings SET status='pending',approval_flow_id='missing-flow',approval_total_steps=1 WHERE id='visible-booking'");
     const pendingBooking = (await call('listAllVenueBookings')).bookings.find(item => item.id === 'visible-booking');
     assert.equal(pendingBooking.userCanApprove, false);

@@ -1,3 +1,4 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const { inputFile } = require('../../package-resources/utils/fileIO');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/verification/verification');
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
@@ -7,10 +8,12 @@ const {
   buildMatchVerificationParams
 } = require('../../package-resources/utils/auditVerification');
 const orgSession = require('../../../../utils/orgSession');
+const { reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
 const signingCopy = require('../../package-resources/locales/zh-CN/signingEvidence');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 Page({
+  behaviors: [pageKeyboardBehavior],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
@@ -32,7 +35,6 @@ Page({
     submissionNumber: '',
     fileName: '',
     filePath: '',
-    fileBase64: '',
     fileSize: 0,
     readingFile: false,
     loading: false,
@@ -40,24 +42,30 @@ Page({
   },
 
   onShow() {
-    if (!orgSession.consume(this).changed) return;
+    const state = orgSession.consume(this);
+    this._hidden = !state.snapshot.token;
+    if (!this._hidden && !state.changed) return;
     orgSession.invalidateRequests(this);
-    this.setData({ result: null, submissionNumber: '', fileName: '', filePath: '', fileBase64: '', fileSize: 0, loading: false, readingFile: false });
+    this._fileBase64 = '';
+    this.setData({ result: null, submissionNumber: '', fileName: '', filePath: '', fileSize: 0, loading: false, readingFile: false });
+    if (this._hidden) return reLaunchTrustedRoute('/subpackages/main/pages/login/login');
   },
 
   // 原生选文件会临时隐藏页面；只作废验签请求，保留受组织及卸载保护的文件选择回调。
   onHide() {
+    this._hidden = true;
     orgSession.beginRequest(this, 'auditVerification');
     if (this.data.loading) this.setData({ loading: false });
   },
-  onUnload() { orgSession.invalidateRequests(this); },
+  onUnload() { this._hidden = true; orgSession.invalidateRequests(this); this._fileBase64 = ''; },
 
   onVerifyModeChange(e) {
     const modes = ['number', 'file'];
     const verifyMode = modes[e.detail.value] || 'number';
     if (verifyMode === this.data.verifyMode) return;
     orgSession.beginRequest(this, 'auditVerification');
-    this.setData({ verifyMode, result: null, loading: false });
+    orgSession.beginRequest(this, 'verificationFileRead');
+    this.setData({ verifyMode, result: null, loading: false, readingFile: false });
   },
 
   onInputNumber(e) {
@@ -71,6 +79,7 @@ Page({
   },
 
   chooseVerifyFile() {
+    if (this._hidden || !orgSession.getSnapshot().token) return;
     if (this.data.readingFile) return;
     const that = this;
     const request = orgSession.beginRequest(this, 'verificationFileRead');
@@ -83,32 +92,34 @@ Page({
         if (!file) return;
         const tooLarge = file.size > 10 * 1024 * 1024;
         orgSession.beginRequest(that, 'auditVerification');
-        that.setData({ filePath: '', fileName: '', fileBase64: '', fileSize: 0, result: null, loading: false, readingFile: !tooLarge });
+        that._fileBase64 = '';
+        that.setData({ filePath: '', fileName: '', fileSize: 0, result: null, loading: false, readingFile: !tooLarge });
         if (tooLarge) { showShortToast(signingCopy.fileTooLarge); return; }
-        wx.getFileSystemManager().readFile({
-          filePath: file.path,
-          encoding: 'base64',
-          success: function(readRes) {
-            if (!orgSession.isRequestCurrent(that, request)) return;
-            that.setData({
-              filePath: file.path,
-              fileName: file.name,
-              fileBase64: readRes.data,
-              fileSize: file.size,
-              readingFile: false
-            });
-          },
-          fail: function() {
-            if (!orgSession.isRequestCurrent(that, request)) return;
-            that.setData({ readingFile: false });
-            showShortToast(localeCopy.copy_03d69a9d28);
-          }
-        });
+        const fail = () => {
+          if (!orgSession.isRequestCurrent(that, request)) return;
+          that.setData({ readingFile: false });
+          showShortToast(localeCopy.copy_03d69a9d28);
+        };
+        try {
+          wx.getFileSystemManager().readFile({
+            filePath: file.path,
+            encoding: 'base64',
+            success(readRes) {
+              if (!orgSession.isRequestCurrent(that, request)) return;
+              if (!readRes || typeof readRes.data !== 'string' || !readRes.data) return fail();
+              // 视图只显示文件名。原始内容留在本页内存，切换匹配记录时仍提交同一份文件。
+              that._fileBase64 = readRes.data;
+              that.setData({ filePath: file.path, fileName: file.name, fileSize: file.size, readingFile: false });
+            },
+            fail
+          });
+        } catch (_) { fail(); }
       }
     });
   },
 
   async verify() {
+    if (this._hidden || !orgSession.getSnapshot().token) return;
     if (this.data.loading || this.data.readingFile) return;
     const request = orgSession.beginRequest(this, 'auditVerification');
     let params = {};
@@ -119,7 +130,7 @@ Page({
       if (!number) { showShortToast(localeCopy.copy_93eb240494); return; }
       params.submissionNumber = number;
     } else if (mode === 'file') {
-      let fileB64 = this.data.fileBase64;
+      const fileB64 = this._fileBase64;
       if (!fileB64) { showShortToast(localeCopy.copy_cbf65b3559); return; }
       params.fileBase64 = fileB64;
     }
@@ -133,7 +144,7 @@ Page({
       } else if (res.status === 'forbidden') {
         showShortToast(localeCopy.copy_d1cbed9945);
       } else {
-        showShortToast(res.message || localeCopy.copy_b791913c7a);
+        showShortToast(getErrorText(res, localeCopy.copy_b791913c7a));
       }
     } catch (e) {
       if (!orgSession.isRequestCurrent(this, request)) return;
@@ -144,11 +155,12 @@ Page({
   },
 
   async selectVerificationMatch(e) {
+    if (this._hidden || !orgSession.getSnapshot().token) return;
     if (this.data.loading || this.data.readingFile) return;
     const submissionId = e.detail && e.detail.submissionId
       ? e.detail.submissionId
       : e.currentTarget.dataset.submissionId;
-    const params = buildMatchVerificationParams(this.data.result, submissionId, this.data.fileBase64);
+    const params = buildMatchVerificationParams(this.data.result, submissionId, this.data.verifyMode === 'file' ? this._fileBase64 : '');
     if (!params || params.submissionId === String(this.data.result && this.data.result.submissionId || '')) return;
     const request = orgSession.beginRequest(this, 'auditVerification');
     this.setData({ loading: true });
@@ -158,10 +170,12 @@ Page({
       if (res.status === 'success') {
         this.setData({ result: presentVerificationResponse(res) });
       } else {
-        showShortToast(res.message || localeCopy.copy_b791913c7a);
+        if (res.status === 'forbidden') this.setData({ result: null });
+        showShortToast(res.status === 'forbidden' ? localeCopy.copy_d1cbed9945 : getErrorText(res, localeCopy.copy_b791913c7a));
       }
     } catch (error) {
       if (!orgSession.isRequestCurrent(this, request)) return;
+      if (error && (error.status === 'forbidden' || error.statusCode === 403)) this.setData({ result: null });
       showShortToast(getErrorText(error, localeCopy.copy_b791913c7a));
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });

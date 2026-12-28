@@ -9,7 +9,7 @@
     <form v-if="canWriteRecord" ref="editor" class="card stack" @submit.prevent="save">
       <span class="section-title">{{ form.id ? ui.copy_f6c2ad6b33 : ui.copy_1d3038647e }}</span>
       <label class="field"><span class="field-label">{{ ui.copy_a782814703 }}</span><input v-model="form.name" class="field-input" :placeholder="ui.copy_d6c7d5f681" :disabled="blocked" /></label>
-      <label class="field"><span class="field-label">{{ ui.copy_cbdd390194 }}</span><textarea v-model="form.description" class="field-input" :placeholder="ui.copy_220954fc7a" :disabled="blocked" /></label>
+      <label class="field"><span class="field-label">{{ ui.copy_cbdd390194 }}</span><textarea v-model="form.description" class="field-input activity-description-input" :placeholder="ui.copy_220954fc7a" :disabled="blocked" /></label>
       <div class="activity-dates">
         <label class="field"><span class="field-label">{{ ui.copy_296051824f }}</span><input v-model="form.startDate" class="field-input" type="date" :disabled="blocked" /></label>
         <label class="field"><span class="field-label">{{ ui.copy_932ce40cfb }}</span><input v-model="form.endDate" class="field-input" type="date" :disabled="blocked" /></label>
@@ -21,9 +21,15 @@
         <button type="button" class="btn btn-secondary" :disabled="blocked || sourcesLoading" @click="loadSourceTypes">{{ extension.chooseSystemObjects }}</button>
         <label v-if="sourceTypes.length" class="field"><span class="field-label">{{ extension.chooseSourceType }}</span><select class="field-input" :value="sourceType" :disabled="blocked || sourcesLoading" @change="loadSourceObjects($event.target.value)"><option value="">{{ extension.chooseSourceType }}</option><option v-for="type in sourceTypes" :key="type" :value="type">{{ extension.sourceTypes[type] }}</option></select></label><ScoringGuidance>{{ extension.objectDraftHelp }}</ScoringGuidance>
         <article v-for="(object,index) in form.objects" :key="object.id || index" class="list-row stack activity-row activity-object-card">
-          <div class="stack-tight"><strong class="list-row-title">{{ object.name || extension.objectNameRequired }}</strong><div v-if="object.groupName" class="row row-wrap"><span class="chip chip-blue">{{ object.groupName }}</span></div></div>
+          <div class="stack-tight">
+            <strong class="list-row-title">{{ draftObjects[index].name || extension.objectNameRequired }}</strong>
+            <div v-if="object.groupName || draftObjects[index].departmentName" class="row row-wrap">
+              <span v-if="draftObjects[index].departmentName" class="chip chip-blue">{{ draftObjects[index].departmentName }}</span>
+              <span v-if="object.groupName" class="chip chip-blue">{{ object.groupName }}</span>
+            </div>
+          </div>
           <div v-if="expandedObjectIndexes.includes(index)" class="stack activity-object-fields">
-          <label class="field"><span class="field-label">{{ extension.objectName }}</span><input v-model="object.name" class="field-input" :disabled="blocked || (object.sourceType && object.sourceType !== 'custom')" /></label>
+          <label class="field"><span class="field-label">{{ extension.objectName }}</span><input v-if="object.sourceType && object.sourceType !== 'custom'" :value="draftObjects[index].name" class="field-input" disabled /><input v-else v-model="object.name" class="field-input" :disabled="blocked" /></label>
           <label class="field"><span class="field-label">{{ extension.objectGroupOptional }}</span><input v-model="object.groupName" class="field-input" :disabled="blocked" /></label>
           <label class="field"><span class="field-label">{{ extension.objectDescription }}</span><textarea v-model="object.description" v-object-description class="field-input object-description-input" :disabled="blocked" /></label>
           </div>
@@ -51,7 +57,7 @@
         <button class="btn btn-secondary" type="button" :disabled="blocked" @click="reset">{{ ui.copy_336944985b }}</button>
       </div>
     </form>
-    <ScoringObjectPicker v-if="sourcePicker" :title="extension.chooseSystemObjects" :empty-text="extension.noSourceObjects" :options="sourceObjects" :value="[]" :busy="sourcesLoading" @cancel="sourcePicker=false" @confirm="addSystemObjects" />
+    <ScoringObjectPicker v-if="sourcePicker" :title="extension.chooseSystemObjects" :empty-text="extension.noSourceObjects" :options="sourceChoices" :filters="sourceFilters" :value="[]" :busy="sourcesLoading" @cancel="closeSourcePicker" @confirm="addSystemObjects" />
     <PersonnelPicker v-if="visibilityPicker" :title="extension.visibility" :options="candidates" :value="visiblePeople" :busy="busy" @cancel="visibilityPicker=false" @confirm="confirmVisibility" />
     <section class="card stack">
       <span class="section-title">{{ ui.copy_01e16cdd90 }}</span>
@@ -92,6 +98,7 @@ import messages from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
+import { scoringObjectChoices, workGroupFilters, workGroupIndex } from '@/runtime/objectPickerFilters.js';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import copy from '@/locales/zh-CN/index.js';
@@ -123,11 +130,62 @@ const vObjectDescription = {
   unmounted(element) { element.removeEventListener('input',fitObjectDescriptionEvent);descriptionObservers.get(element)?.disconnect();descriptionObservers.delete(element); }
 };
 function fitObjectDescriptionEvent(event) { fitObjectDescription(event.target); }
-const visibilityGuidance = ['activity', 'scoring', 'results'].map(key => ({ label: extension.visibilityRules[key], value: extension.visibilityRules[key + 'Value'] }));
+const visibilityGuidance = ['scoring', 'results'].map(key => ({ label: extension.visibilityRules[key], value: extension.visibilityRules[key + 'Value'] }));
 const sourcesLoading=ref(false),sourcePicker=ref(false),sourceTypes=ref([]),sourceType=ref(''),sourceObjects=ref([]);
 async function loadSourceTypes(){if(blocked.value||sourcesLoading.value)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;try{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id || undefined}));if(disposed||expected!==scope()||id!==form.value.id)return;sourceTypes.value=result.types || [];if(!sourceTypes.value.length)actionNotice.value=extension.noSourceTypes;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}
-async function loadSourceObjects(type){if(blocked.value||sourcesLoading.value||!type)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;sourceType.value=type;try{let after='',rows=[];do{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id||undefined,sourceType:type,after}));if(disposed||expected!==scope()||id!==form.value.id)return;rows.push(...(result.items||[]));if(result.hasMore&&(!result.nextAfter||result.nextAfter===after))throw new Error();after=result.hasMore?result.nextAfter:'';}while(after);sourceObjects.value=rows.map(row=>({...row,id:row.sourceId}));sourcePicker.value=true;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}
-function addSystemObjects(ids){if(blocked.value)return;const existing=form.value.objects||[];form.value.objects=existing.concat(sourceObjects.value.filter(row=>ids.includes(row.id)&&!existing.some(old=>old.sourceType===row.sourceType&&old.sourceId===row.sourceId)).map(({sourceType,sourceId,name})=>({sourceType,sourceId,name,description:'',groupName:''})));sourcePicker.value=false;}
+const sourceGroups = computed(() => workGroupIndex(visibilityDictionaries.value));
+const sourceChoices = computed(() => scoringObjectChoices(sourceObjects.value, sourceGroups.value));
+const draftObjects = computed(() => scoringObjectChoices(form.value.objects || [], sourceGroups.value));
+const sourceFilters = computed(() => {
+  if (sourceType.value !== 'hr.workGroups') return undefined;
+  const available = new Set(sourceChoices.value.map(row => row.departmentId).filter(Boolean).map(String));
+  return workGroupFilters((visibilityDictionaries.value.departments || []).filter(item => available.has(String(item.id))));
+});
+function closeSourcePicker() {
+  sourcePicker.value = false;
+  sourceType.value = '';
+  sourceObjects.value = [];
+}
+async function loadSourceObjects(type) {
+  if (blocked.value || !type) return;
+  const expected = scope(), id = form.value.id;
+  const current = () => !disposed && expected === scope() && id === form.value.id;
+  sourcesLoading.value = true;
+  sourceType.value = type;
+  try {
+    let after = '';
+    const rows = [];
+    do {
+      const result = requireSuccess(await callApi('getScoreObjectCandidates', {activityId:id || undefined, sourceType:type, after}));
+      if (!current()) return;
+      rows.push(...(result.items || []));
+      if (result.hasMore && (!result.nextAfter || result.nextAfter === after)) throw new Error();
+      after = result.hasMore ? result.nextAfter : '';
+    } while (after);
+    if (type === 'hr.workGroups' && rows.length && !visibilityDictionaries.value.workGroups) {
+      const result = requireSuccess(await callApi('getScoreActivityCandidates', {activityId:id || undefined}));
+      if (!current()) return;
+      visibilityDictionaries.value = result.dictionaries || {};
+    }
+    sourceObjects.value = rows.map(row => ({ ...row, id:row.sourceId }));
+    sourcePicker.value = true;
+  } catch (error) {
+    if (current()) {
+      sourceType.value = '';
+      actionNotice.value = errorText(error, extension.sourceLoadFailed);
+    }
+  } finally {
+    if (!disposed && expected === scope()) sourcesLoading.value = false;
+  }
+}
+function addSystemObjects(ids) {
+  if (blocked.value) return;
+  const existing = form.value.objects || [];
+  form.value.objects = existing.concat(sourceObjects.value
+    .filter(row => ids.includes(row.id) && !existing.some(old => old.sourceType === row.sourceType && old.sourceId === row.sourceId))
+    .map(({sourceType,sourceId,name}) => ({sourceType,sourceId,name,description:'',groupName:''})));
+  closeSourcePicker();
+}
 const candidates = ref([]);
 const candidatesLoading = ref(false);
 const visibilityPicker = ref(false);
@@ -153,7 +211,7 @@ async function loadVisibilityCandidates(openPicker = false) {
   if (blocked.value || candidatesLoading.value) return;
   const expected=scope(), id=form.value.id;
   candidatesLoading.value=true;
-  try { const result=requireSuccess(await callApi('getScoreActivityCandidates',{activityId:id || undefined})); if(disposed || expected!==scope() || id!==form.value.id)return; candidates.value=(result.assignments || []).concat((form.value.visibility?.assignmentIds || []).filter(id=>!(result.assignments || []).some(row=>row.assignmentId===id)).map(id=>({assignmentId:id,name:extension.unavailableAssignment})));visibilityDictionaries.value=result.dictionaries || {};candidateNotice.value='';visibilityPicker.value=openPicker; }
+  try { const result=requireSuccess(await callApi('getScoreActivityCandidates',{activityId:id || undefined})); if(disposed || expected!==scope() || id!==form.value.id)return; candidates.value=result.assignments || [];visibilityDictionaries.value=result.dictionaries || {};candidateNotice.value='';visibilityPicker.value=openPicker; }
   catch(error) { if(!disposed && expected===scope() && id===form.value.id) candidateNotice.value=errorText(error,extension.visibilityLoadFailed); }
   finally { if(!disposed && expected===scope())candidatesLoading.value=false; }
 }
@@ -185,7 +243,9 @@ async function edit(row) {
   candidates.value = [];
   await nextTick(); editor.value?.scrollIntoView({ block: 'start' });
   if (disposed || expected !== scope() || form.value.id !== row.id) return;
-  if (form.value.visibility?.mode === 'specified') await loadVisibilityCandidates();
+  if (form.value.visibility?.mode === 'specified' || form.value.objects.some(row => row.sourceType === 'hr.workGroups')) {
+    await loadVisibilityCandidates();
+  }
 }
 async function load() {
   const request = ++generation;
@@ -220,7 +280,7 @@ async function save() {
     if (disposed || expected !== scope()) return;
     props.state.resetAfterRead = true;
     await load();
-    if (!disposed && expected === scope()) showToast(messages.copy_111cdb08d2);
+    if (!disposed && expected === scope() && loadNotice.value) showToast(messages.copy_111cdb08d2);
   } catch (error) { if (!disposed && expected === scope()) actionNotice.value = errorText(error, messages.copy_215e3c57da); }
   finally { if (!disposed && expected === scope()) busy.value = false; }
 }
@@ -242,7 +302,7 @@ async function act(row, action) {
     if (!current()) return;
     if (action === 'delete' && form.value.id === target.id) reset();
     await load();
-    if (current()) showToast(result.message || (action === 'delete' ? messages.copy_2e234dd2db : messages.copy_2220286f1c));
+    if (current() && loadNotice.value) showToast(result.message || (action === 'delete' ? messages.copy_2e234dd2db : messages.copy_2220286f1c));
   } catch (error) { if (current()) actionNotice.value = errorText(error, messages.copy_0531ed9e78); }
   finally { if (current()) busy.value = false; }
 }
@@ -265,5 +325,13 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 form { scroll-margin-top: var(--ui-navbar-height); }
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); }
 .switch-row > .stack-tight { min-width: 0; }
+@supports (field-sizing: content) {
+  .activity-description-input {
+    field-sizing: content;
+    min-height: calc(2lh + var(--ui-control-padding-y) * 2 + 2px);
+    max-height: calc(6lh + var(--ui-control-padding-y) * 2 + 2px);
+    resize: vertical;
+  }
+}
 .object-description-input { overflow-y: hidden; resize: none; }
 </style>

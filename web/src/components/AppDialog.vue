@@ -26,3 +26,7 @@ function settle(confirmed) {
   settleDialog(confirmed);
 }
 </script>
+
+<style scoped>
+.dialog-desc { white-space: pre-line; }
+</style>

@@ -71,4 +71,62 @@ if(fact.conditionType==='person'&&fact.personKind==='assignment'&&names(fact.per
 if(view.groups.length===1&& !view.groups[0].rows.length)view.summary=view.groups[0].text;
 return view;
 }
-module.exports={buildConditions,buildStarterConditions};
+
+function savedAuditConditions(templates,id,starter){
+if(!id)return[];
+const template=(templates||[]).find(item=>item.id===id);
+if(!template)return null;
+if(starter)return template.starterConditions||[];
+const conditions=[];
+for(const step of template.steps||[])conditions.push(...(step.conditions||[]));
+return conditions;
+}
+
+function conditionNature(form,original,saved,jobs,natures,submitterNatures,copy){
+if(form.conditionType==='identity_scope')return{natureIds:form.natureIds};
+if(!saved)return{missing:true};
+const restricted=saved.some(item=>item.natureIds!=null);
+const locked=original&& !original._draftNature&&original.natureIds&&original.natureIds.length;
+const person=form.conditionType==='person';
+const same=item=>item.conditionType===form.conditionType&&(!person||
+(item.assignmentIds===form.assignmentIds&&item.personHrIds===form.personHrIds));
+let natureIds=locked?original.natureIds:null;
+if(!locked&&restricted){
+
+let matches=saved.filter(same);
+const reordered=person&& !matches.length;
+if(reordered){
+const key=value=>[...new Set(String(value||'').split(',').map(id=>id.trim()).filter(Boolean))].sort().join(',');
+const assignments=key(form.assignmentIds),people=key(form.personHrIds);
+matches=saved.filter(item=>item.conditionType==='person'&&
+key(item.assignmentIds)===assignments&&key(item.personHrIds)===people);
+}
+const values=new Set(matches.map(item=>
+JSON.stringify(item.natureIds==null?null:[...new Set(item.natureIds)].sort())));
+if(values.size===1){
+natureIds=JSON.parse([...values][0]);
+if(reordered&&natureIds==null)natureIds=[];
+}
+else if(!person){
+const chosen=submitterNatures||[];
+const available=new Set((natures||[]).map(item=>item.id));
+return{choose:true,natureIds:chosen.length&&chosen.every(id=>available.has(id))?chosen:null};
+}else if(values.size)return{error:copy.assignmentNatureConflict};
+else natureIds=[];
+}
+if(!person||natureIds==null)return{natureIds};
+const ids=String(form.assignmentIds||'').split(',').map(id=>id.trim()).filter(Boolean);
+const kinds=ids.map(id=>jobs.get(id)).map(item=>item&&item.assignmentNature);
+const unchanged=locked&&same(original)&&saved.some(same);
+if(kinds.some(id=> !id)&& !unchanged)return{error:copy.assignmentNatureUnknown};
+if(natureIds.length){
+if(kinds.some(id=>id&& !natureIds.includes(id))&&(!unchanged|| !kinds.some(id=>natureIds.includes(id)))){
+return{error:copy.assignmentNatureMismatch};
+}
+return{natureIds};
+}
+const available=new Set((natures||[]).map(item=>item.id));
+if(kinds.some(id=> !available.has(id)))return{error:copy.assignmentNatureUnknown};
+return{natureIds:[...new Set(kinds)].sort(),derived:true};
+}
+module.exports={buildConditions,buildStarterConditions,savedAuditConditions,conditionNature};

@@ -55,4 +55,27 @@ function take(targetUrl, snapshot) {
   return receipt;
 }
 
-module.exports = { stage, clear, take };
+// 借用通知须等列表或指定详情真正可读。通道只属于本次导航，同一页面重试最多回执一次。
+function whenOpened(item, result, confirm) {
+  if (!item || item.isRead) return;
+  if (String(item.targetUrl || '').split('?')[0] !== '/subpackages/venue/pages/myVenueBookings/myVenueBookings') {
+    confirm(item);
+    return;
+  }
+  const channel = result && result.eventChannel;
+  if (!channel || typeof channel.once !== 'function') return;
+  const session = require('./orgSession');
+  const snapshot = session.getSnapshot();
+  if ((item.contextId && item.contextId !== snapshot.contextId)
+    || (item.organizationId && item.organizationId !== snapshot.orgId)) return;
+  const started = Date.now();
+  const match = String(item.targetUrl).match(/[?&](?:bookingId|id)=([^&]*)/);
+  let expected = '';
+  try { if (match) expected = decodeURIComponent(match[1]); } catch (_) { return; }
+  channel.once('venueBookingOpened', function(bookingId) {
+    if (expected !== bookingId) return;
+    if (Date.now() - started <= RECEIPT_TTL_MS && session.isCurrent(snapshot)) confirm(item);
+  });
+}
+
+module.exports = { stage, clear, take, whenOpened };

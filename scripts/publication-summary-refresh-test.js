@@ -1,4 +1,6 @@
 const assert = require('assert');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const storage = new Map([
   ['activeOrgId', 'org-b'],
@@ -38,6 +40,19 @@ function applyPatch(target, patch) {
 }
 
 async function run() {
+  const markup = fs.readFileSync(path.join(__dirname, '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
+  assert.ok(!markup.includes('publication-editor-status'));
+  assert.ok(markup.includes('pubViewRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_9e2afcd01b : localeCopy.copy_247f66ca71'));
+  assert.ok(markup.includes('pubMeritRuleForm.clauseEditingIndex >= 0 ? localeCopy.copy_efa712e243 : localeCopy.copy_7844b14771'));
+  assert.strictEqual(markup.split("publicationTargetKind === 'object' && c.targetIdentity && c.targetIdentity !== scoringExtension.targets").length - 1, 2);
+  const empty = markup.split('wx:elif="{{meritSummaryLoaded && !meritSummaryGroups.length}}"')[1].split('class="merit-group-card"')[0];
+  assert.ok(empty.includes("publicationTargetKind === 'object' ? scoringExtension.noAwardedObjects : localeCopy.copy_9d6febb814"));
+  assert.ok(empty.includes("meritSummaryLoaded && publicationTargetKind !== 'object' && meritSummaryGroups.length && !meritSummaryFilteredGroups.length"));
+  assert.ok(empty.includes('localeCopy.copy_e1c977eb9b'));
+  assert.ok(!empty.includes('empty-desc'));
+  assert.ok(markup.includes('empty-text="{{localeCopy.copy_9d6febb814}}"'));
+  assert.ok(markup.includes('wx:if="{{!group.members.length}}" class="scoring-object-table-empty">{{scoringExtension.noAwardedObjects}}'));
+
   const calls = [];
   const page = {
     data: {
@@ -97,6 +112,16 @@ async function run() {
   assert.strictEqual(page.data.meritSummaryLoading, false, '汇总完成后必须结束加载状态');
   assert.strictEqual(page.data.meritSummaryLoaded, true, '只有成功返回后才能展示真实空状态');
   assert.strictEqual(page.data.meritSummaryLoadFailed, false, '成功返回不得显示加载失败');
+
+  const all = page.data.meritSummaryFilterDept;
+  page.setData({ meritSummaryFilterDept: '其他部门' });
+  page.applyMeritSummaryFilters();
+  assert.strictEqual(page.data.meritSummaryGroups.length, 1);
+  assert.strictEqual(page.data.meritSummaryFilteredGroups.length, 0);
+  page.setData({ meritSummaryFilterDept: all, meritSummaryGroups: [{ clauseId: 'empty', members: [] }] });
+  page.applyMeritSummaryFilters();
+  assert.strictEqual(page.data.meritSummaryFilteredGroups.length, 1);
+  assert.strictEqual(page.data.meritSummaryFilteredGroups[0].members.length, 0);
 
   await page.loadPublicationData('');
   assert.strictEqual(page.data.meritSummaryGroups.length, 0, '无活动时必须清空评优汇总');

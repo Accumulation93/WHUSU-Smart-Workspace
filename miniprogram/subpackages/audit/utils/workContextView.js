@@ -1,3 +1,5 @@
+const { roleTags } = require('../package-resources/components/personnel-picker/personnelPickerModel');
+
 function safeString(value) {
   return value === undefined || value === null ? '' : String(value);
 }
@@ -19,11 +21,13 @@ function normalizeAssignment(source, activeAssignmentId) {
   return {
     assignmentId,
     assignmentNature: safeString(item.assignmentNature || item.assignmentKind),
+    assignmentNatureLabel: safeString(item.assignmentNatureLabel || item.assignmentNatureName || item.natureName),
     assignmentLabel: buildAssignmentLabel(item),
     departmentId: safeString(item.departmentId),
     department: safeString(item.departmentName || item.department),
     identityCategoryId: safeString(item.identityCategoryId || item.identityId),
     identityCategory: safeString(item.identityCategoryName || item.identityCategory || item.identity),
+    identityCategoryName: safeString(item.identityCategoryName || item.identityCategory || item.identity),
     workGroupId: safeString(item.workGroupId),
     workGroup: safeString(item.workGroupName || item.workGroup),
     isCurrent: Boolean(assignmentId && assignmentId === safeString(activeAssignmentId))
@@ -32,10 +36,8 @@ function normalizeAssignment(source, activeAssignmentId) {
 
 function legacyCandidateAssignment(candidate, activeAssignmentId) {
   const item = candidate || {};
-  const hasAssignmentData = item.assignmentId || item.departmentId || item.identityCategoryId
-    || item.identityId || item.workGroupId || item.assignmentLabel || item.department
-    || item.identityCategory || item.identity || item.workGroup;
-  return hasAssignmentData ? normalizeAssignment(item, activeAssignmentId) : null;
+  // 旧接口的单岗记录必须有岗位编号。人员编号和摘要不能代替岗位授权。
+  return item.assignmentId ? normalizeAssignment(item, activeAssignmentId) : null;
 }
 
 function normalizeCandidate(candidate, activeAssignmentId) {
@@ -45,7 +47,7 @@ function normalizeCandidate(candidate, activeAssignmentId) {
       return normalizeAssignment(assignment, activeAssignmentId);
     })
     : [];
-  if (!assignments.length) {
+  if (item.eligibleAssignments === undefined) {
     const legacy = legacyCandidateAssignment(item, activeAssignmentId);
     if (legacy) assignments = [legacy];
   }
@@ -186,6 +188,26 @@ function normalizeSnapshot(snapshot) {
   };
 }
 
+// 只标注同一份当前任职。只有摘要、任职不完整或原文另有含义时保留原文。
+function currentRoleTags(current, context, profile) {
+  if (!current.assignmentId || !current.contextId) return [];
+  for (const source of [context, profile]) {
+    if (!source || source.assignmentId !== current.assignmentId
+      || (source.contextId && source.contextId !== current.contextId)
+      || (source.organizationId && source.organizationId !== current.organizationId)) continue;
+    const role = normalizeAssignment(source);
+    if ((source.department && source.department !== role.department)
+      || (source.workGroup && source.workGroup !== role.workGroup)
+      || (source.identityCategory && source.identityCategory !== role.identityCategory)
+      || (source.identity && source.identity !== role.identityCategory)) return [];
+    const parts = [role.identityCategoryName, role.department, role.workGroup];
+    if (parts.some(part => !part || part.trim() !== part) || parts.join(' · ') !== current.assignmentLabel) continue;
+    return roleTags({ assignmentNatureLabel: role.assignmentNatureLabel, identityCategoryName: role.identityCategoryName,
+      departmentName: role.department, workGroupName: role.workGroup });
+  }
+  return [];
+}
+
 function normalizeCurrentWorkContext(workContexts, selection, profile) {
   const selected = selection || {};
   const rows = Array.isArray(workContexts) ? workContexts : [];
@@ -194,7 +216,7 @@ function normalizeCurrentWorkContext(workContexts, selection, profile) {
     return safeString(item && item.contextId) === contextId;
   }) || {};
   const merged = Object.assign({}, profile || {}, context);
-  return {
+  const current = {
     contextId,
     organizationId: safeString(context.organizationId || selected.organizationId),
     organizationName: safeString(context.organizationName),
@@ -202,6 +224,9 @@ function normalizeCurrentWorkContext(workContexts, selection, profile) {
     assignmentLabel: buildAssignmentLabel(merged),
     hasAssignment: Boolean(context.assignmentId || (profile && profile.assignmentId))
   };
+  current.tags = selected.organizationId && selected.organizationId !== current.organizationId
+    ? [] : currentRoleTags(current, context, profile);
+  return current;
 }
 
 function contextLabels(source) {

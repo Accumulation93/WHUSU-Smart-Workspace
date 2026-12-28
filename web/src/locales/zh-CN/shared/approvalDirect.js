@@ -7,7 +7,7 @@ const sharedModule = Object.freeze({
   directApprovalActor: '实际经办人',
   directApprovalEvent: '超管直接通过',
   audit: {
-    directApproveConfirm: '确认以你的名义通过这项申请吗？已完成的审批和签章会保留，系统会记录你的决定。',
+    directApproveConfirm: '确认以你的名义通过这项申请吗？系统会记录你的决定，保留已完成的审批和签章。',
     directApproveSucceeded: '申请已通过',
     directApproveMissing: '请先补齐「{stepTitle}」要求的{requirement}。',
     directApprovePendingMaterials: '补齐必需签章',

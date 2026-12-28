@@ -1,6 +1,5 @@
 // 由 scripts/locale-align.js 从共享语言库生成，请勿直接修改。
 // 唯一来源：shared/locales/zh-CN/**；改文案请改共享语言库后重新运行本脚本。
-import src_adminPersonnel from './shared/adminPersonnel.js';
 import src_auditSigning from './shared/auditSigning.js';
 import src_authorization from './shared/authorization.js';
 import src_calendar from './shared/calendar.js';
@@ -23,11 +22,11 @@ export default Object.freeze({
   detailTitle: src_myVenueBookings.bookingDetailTitle,
   emptyBookings: src_myVenueBookings.copy_28981b382e,
   bookingAssignment: src_myVenueBookings.bookingAssignment,
-  statusPending: src_adminPersonnel.hrTemplateSwitchIncompatiblePending,
+  statusPending: src_myVenueBookings.copy_8f73640107,
   statusApproved: src_auditSigning.roundStates.approved,
   statusRejected: src_auditSigning.roundStates.rejected,
   statusCancelled: src_myVenueBookings.copy_fd4601c1f9,
-  statusInUse: src_venueBooking.copy_1c5bbf664c,
+  statusInUse: src_venueBooking.copy_ad310c8780,
   cancelAction: src_myVenueBookings.copy_059dd7bc2c,
   cancelConfirm: src_myVenueBookings.copy_589d645596,
   cancelConfirmAction: src_calendar.confirmedCancel,

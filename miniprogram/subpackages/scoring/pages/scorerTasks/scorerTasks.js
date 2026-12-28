@@ -1,4 +1,7 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const appToast = require('../../../../utils/appToast');
+const showActionIssue = require('../../package-resources/utils/actionFeedback');
+const workGroupScope = require('../../package-resources/utils/workGroupScope');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/scoring/pages/scorerTasks/scorerTasks');
 const { format: localeFormat } = require('../../package-resources/locales/runtime');
 const { callFunction, showShortToast, getErrorText } = require('../../../../utils/api');
@@ -9,6 +12,66 @@ const scoringExtension = require('../../package-resources/locales/zh-CN/scoringE
 
 function buildOptions(values = []) {
   return [localeCopy.copy_31d4595959, ...values.filter(Boolean)];
+}
+
+const all = localeCopy.copy_31d4595959;
+
+function emptyFilterOptions() {
+  return { departments: [all], identities: [all], workGroups: [{ label: all, departmentName: '' }] };
+}
+
+function resetTaskSelection(page) {
+  page._taskWorkGroups = [];
+  return {
+    filterOptions: emptyFilterOptions(), workGroupIndex: 0, keyword: '',
+    filters: { department: all, identity: all, workGroup: all },
+    stats: { totalPendingScorers: 0 }, scorerRows: [], pendingPopupList: []
+  };
+}
+
+function requestFilters(data) {
+  const selected = data.filterOptions.workGroups[data.workGroupIndex];
+  return { ...data.filters, department: data.filters.department === all && selected.departmentName || data.filters.department, keyword: data.keyword };
+}
+
+function reportReadFailure(error) {
+  const denied = error && (error.status === 'forbidden' || error.statusCode === 403);
+  showActionIssue(denied ? 'forbidden' : 'read');
+}
+
+// 人员任务接口只在人员目录中计算待评对象。对象活动复用考核结果的任务授权和完成情况。
+function objectTaskBatch(result, activityId, keyword) {
+  if (result.status !== 'success') return result;
+  if (!result.activity || result.activity.id !== activityId || result.activity.targetKind !== 'object'
+    || !Array.isArray(result.scorerCompletionRows) || result.partial || (result.pagination && result.pagination.hasMore)) throw new Error();
+  const query = keyword.toLowerCase();
+  const scorers = result.scorerCompletionRows.filter(row => row.pendingCount > 0
+    && (!query || [row.scorerName, row.department, row.identity, row.workGroup].join(' ').toLowerCase().includes(query)));
+  return {
+    status: 'success', activityName: result.activity.name, scorers,
+    stats: { totalPendingScorers: scorers.length },
+    filterOptions: {
+      departments: Array.from(new Set(scorers.map(row => row.department))).sort(),
+      identities: Array.from(new Set(scorers.map(row => row.identity))).sort()
+    }
+  };
+}
+
+function readPendingTargets(result, activityId, targetKind) {
+  if (result.status !== 'success') throw result;
+  const rows = result.scorerTargetRows;
+  if (!result.activity || result.activity.id !== activityId || result.activity.targetKind !== targetKind
+    || result.partial || (result.pagination && result.pagination.hasMore) || !Array.isArray(rows) || !rows.length) throw new Error();
+  const pending = [];
+  for (const item of rows) {
+    if (item.status === 'submitted' || item.status === 'inactive') continue;
+    if (item.status !== 'pending' || item.targetKind !== targetKind || !item.targetId || !item.targetName) throw new Error();
+    pending.push(targetKind === 'object'
+      ? { id: item.targetId, name: item.targetName, groupName: item.targetGroupName || '' }
+      : { name: item.targetName, targetAssignmentId: item.targetId, department: item.targetDepartment,
+        identity: item.targetIdentity, workGroup: item.targetWorkGroup });
+  }
+  return pending;
 }
 
 function formatActivityName(name) {
@@ -24,24 +87,7 @@ function clampNumber(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function assignmentNatureText(value) {
-  if (value === 'staff') return localeCopy.assignmentNatureStaff;
-  if (value === 'liaison') return localeCopy.assignmentNatureLiaison;
-  if (value === 'other') return localeCopy.assignmentNatureOther;
-  return String(value || '').trim();
-}
-
-function buildAssignmentChip(row) {
-  const item = row || {};
-  if (item.historicalAssignmentUnavailable) return localeCopy.historicalAssignmentUnavailable;
-  const assignmentLabel = typeof item.assignmentLabel === 'string'
-    ? item.assignmentLabel.trim()
-    : '';
-  return [
-    assignmentNatureText(item.assignmentNature),
-    assignmentLabel
-  ].filter(Boolean).join(' · ');
-}
+const participantTags = require('../participantTags');
 
 // ── Progress bar colour: 0–100 HSL lookup (red → orange → yellow → green, always bright) ──
 function getProgressColor(ratePercent) {
@@ -80,10 +126,7 @@ function normalizeScorerRows(rows = []) {
     return {
       ...row,
       assignmentId: row.assignmentId || '',
-      _showAssignmentChip: Boolean(row.historicalAssignmentUnavailable || (row.needsAssignmentDisambiguation && row.assignmentId)),
-      _assignmentChipText: row.historicalAssignmentUnavailable || (row.needsAssignmentDisambiguation && row.assignmentId)
-        ? buildAssignmentChip(row)
-        : '',
+      roleTags: participantTags(row, localeCopy),
       expectedCount: expected,
       submittedCount: safeSubmitted,
       progressText: `${safeSubmitted}/${expected}`,
@@ -94,6 +137,7 @@ function normalizeScorerRows(rows = []) {
 }
 
 Page({
+  behaviors: [pageKeyboardBehavior],
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
     this.setData({ navTopPx: getNavigationBarMetrics().totalHeight });
@@ -116,12 +160,10 @@ Page({
     activityId: '',
     activityName: '',
     loading: false,
+    tasksReady: false,
     keyword: '',
-    filterOptions: {
-      departments: [localeCopy.copy_31d4595959],
-      identities: [localeCopy.copy_31d4595959],
-      workGroups: [localeCopy.copy_31d4595959]
-    },
+    filterOptions: emptyFilterOptions(),
+    workGroupIndex: 0,
     filters: {
       department: localeCopy.copy_31d4595959,
       identity: localeCopy.copy_31d4595959,
@@ -151,16 +193,25 @@ Page({
 
   async loadActivities() {
     const request = orgSession.beginRequest(this, 'taskActivities');
-    this.setData({ activityLoading: true, activityError: '' });
+    this.setData({ activityLoading: true, activityError: '', tasksReady: false });
     try {
       const result = await this.callCloud('listAccessibleScoreActivities', { purpose: 'tasks' });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (result.status !== 'success' || !Array.isArray(result.list)) throw new Error();
       const selected = this.data.activityId ? result.list.find(item => item.id === this.data.activityId) : result.list.find(item => item.isCurrent) || result.list[0];
-      this.setData({ activities: result.list, activityId: selected ? selected.id : '', activityName: selected ? selected.name : '', targetKind: selected ? selected.targetKind || 'person' : 'person', scorerRows: [], activityError: !selected && this.data.activityId ? scoringExtension.activityUnavailable : '' });
+      const targetKind = selected && selected.targetKind || 'person';
+      const changed = !selected || this.data.activityId !== selected.id || this.data.targetKind !== targetKind;
+      this.setData({
+        ...(changed ? resetTaskSelection(this) : { scorerRows: [] }),
+        activities: result.list, activityId: selected ? selected.id : '', activityName: selected ? selected.name : '',
+        targetKind, activityError: !selected && this.data.activityId ? scoringExtension.activityUnavailable : ''
+      });
       if (selected) await this.loadData();
     } catch (_) {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ activities: [], scorerRows: [], activityId: '', activityError: scoringExtension.activityLoadFailed });
+      if (orgSession.isRequestCurrent(this, request)) this.setData({
+        ...resetTaskSelection(this), activities: [], activityId: '', activityName: '',
+        targetKind: 'person', activityError: scoringExtension.activityLoadFailed
+      });
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ activityLoading: false });
     }
@@ -171,18 +222,36 @@ Page({
     const selected = this.data.activities.find(item => item.id === e.detail.activityId);
     if (!selected || selected.id === this.data.activityId) return;
     orgSession.invalidateRequests(this);
-    this.setData({ activityId: selected.id, activityName: selected.name, targetKind: selected.targetKind || 'person', scorerRows: [], pendingPopupList: [], stats: { totalPendingScorers: 0 }, keyword: '', filters: { department: localeCopy.copy_31d4595959, identity: localeCopy.copy_31d4595959, workGroup: localeCopy.copy_31d4595959 } });
+    this.setData({ ...resetTaskSelection(this), activityId: selected.id,
+      activityName: selected.name, targetKind: selected.targetKind || 'person', activityError: '' });
     this.loadData();
   },
 
   onShow() {
     const organizationState = orgSession.consume(this);
-    if (!this.data.activityId || !organizationState.changed) return;
+    if (!organizationState.changed) {
+      const resume = this._resumeTasks;
+      this._resumeTasks = '';
+      if (resume === 'activities') this.loadActivities();
+      else if (resume === 'list') this.loadData();
+      return;
+    }
     orgSession.invalidateRequests(this);
     showShortToast(localeCopy.copy_7f63d5ff75);
     wx.navigateBack({
       fail: () => wx.reLaunch({ url: '/subpackages/main/pages/portal/portal' })
     });
+  },
+
+  onHide() {
+    this._resumeTasks = this.data.activityLoading ? 'activities' : this.data.loading ? 'list' : '';
+    orgSession.invalidateRequests(this);
+    this.setData({ loading: false, activityLoading: false, pendingPopupVisible: false,
+      pendingPopupLoading: false, pendingPopupList: [], pendingPopupTitle: '', activityBusy: false, exportLoadingMap: {} });
+  },
+
+  onUnload() {
+    orgSession.invalidateRequests(this);
   },
 
   callCloud(name, data = {}) {
@@ -211,9 +280,12 @@ Page({
   
     const request = orgSession.beginRequest(this, 'scorerTasks');
     const activityId = this.data.activityId;
+    const filters = requestFilters(this.data);
+    const unfiltered = filters.department === all && filters.identity === all && filters.workGroup === all && !filters.keyword;
   
     this.setData({
       loading: true,
+      tasksReady: false,
       scorerRows: []
     });
   
@@ -226,84 +298,77 @@ Page({
       let latestResult = null;
   
       while (hasMore && requestCount < maxRequests) {
-        const result = await this.callCloud('getScorerTaskStatus', {
-          activityId,
-          offset,
-          filters: {
-            department: this.data.filters.department,
-            identity: this.data.filters.identity,
-            workGroup: this.data.filters.workGroup,
-            keyword: this.data.keyword
-          }
-        });
+        const result = this.data.targetKind === 'object'
+          ? objectTaskBatch(await this.callCloud('getScoreResults', { activityId, dataType: 'completion', filters }), activityId, filters.keyword)
+          : await this.callCloud('getScorerTaskStatus', { activityId, offset, filters });
   
         if (!orgSession.isRequestCurrent(this, request)) {
           return;
         }
   
-        if (result.status !== 'success') {
-          appToast.showToast({
-            title: result.message || localeCopy.copy_e52119b17e,
-            icon: 'none'
-          });
-          return;
-        }
+        if (result.status !== 'success') throw result;
+        if (result.partial || !Array.isArray(result.scorers)) throw new Error();
   
         latestResult = result;
   
-        const batchRows = result.scorers || [];
+        const batchRows = result.scorers;
         mergedRows.push(...batchRows);
-  
-        this.setData({
-          activityName: formatActivityName(result.activityName) || this.data.activityName,
-          stats: result.stats || { totalPendingScorers: 0 },
-          scorerRows: normalizeScorerRows(mergedRows),
-          filterOptions: {
-            departments: buildOptions((result.filterOptions && result.filterOptions.departments) || []),
-            identities: buildOptions((result.filterOptions && result.filterOptions.identities) || []),
-            workGroups: buildOptions((result.filterOptions && result.filterOptions.workGroups) || [])
-          }
-        });
   
         hasMore = !!(result.pagination && result.pagination.hasMore);
   
         const nextOffset = result.pagination ? Number(result.pagination.nextOffset || 0) : 0;
   
-        if (!batchRows.length || nextOffset <= offset) {
-          hasMore = false;
-        } else {
-          offset = nextOffset;
-        }
+        if (hasMore && (!batchRows.length || nextOffset !== mergedRows.length)) throw new Error();
+        offset = nextOffset;
   
         requestCount += 1;
   
       }
+      const total = latestResult.pagination && latestResult.pagination.total;
+      if (hasMore || (total != null && Number(total) !== mergedRows.length)) throw new Error();
+      const patch = {
+        tasksReady: true,
+        loading: false,
+        activityName: formatActivityName(latestResult.activityName) || this.data.activityName,
+        stats: latestResult.stats || { totalPendingScorers: mergedRows.length },
+        scorerRows: normalizeScorerRows(mergedRows)
+      };
+      // 接口返回当前条件的子集，仅无筛选请求可重建完整候选。
+      if (unfiltered) {
+        const available = latestResult.filterOptions || {};
+        this._taskWorkGroups = workGroupScope.namedGroups(mergedRows);
+        patch.filterOptions = { departments: buildOptions(available.departments), identities: buildOptions(available.identities),
+          workGroups: workGroupScope.scopedFilter(this._taskWorkGroups, all, null, all).options };
+      }
+      this.setData(patch);
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) {
-        showShortToast(getErrorText(error, localeCopy.copy_e52119b17e));
-      }
-    } finally {
-      if (orgSession.isRequestCurrent(this, request)) {
         this.setData({ loading: false });
+        reportReadFailure(error);
       }
     }
   },
 
   onFilterChange(e) {
-    const { field } = e.currentTarget.dataset;
+    const { field, department } = e.currentTarget.dataset;
+    if (field === 'workGroup' && department !== undefined && department !== this.data.filters.department) return;
     const valueIndex = Number(e.detail.value);
     const optionMap = {
       department: this.data.filterOptions.departments,
       identity: this.data.filterOptions.identities,
       workGroup: this.data.filterOptions.workGroups
     };
-    const picked = (optionMap[field] || [])[valueIndex] || localeCopy.copy_31d4595959;
-    this.setData({
-      filters: {
-        ...this.data.filters,
-        [field]: picked
-      }
-    });
+    const picked = (optionMap[field] || [])[valueIndex];
+    if (!picked) return;
+    if (field === 'department') {
+      const selected = this.data.filterOptions.workGroups[this.data.workGroupIndex];
+      const filter = workGroupScope.scopedFilter(this._taskWorkGroups || [], picked, selected, all);
+      this.setData({ 'filters.department': picked, 'filters.workGroup': filter.selected.label,
+        workGroupIndex: filter.index, 'filterOptions.workGroups': filter.options });
+    } else if (field === 'workGroup') {
+      if (!picked.label) return;
+      this.setData({ 'filters.workGroup': picked.label, workGroupIndex: valueIndex });
+    } else this.setData({ 'filters.identity': picked });
     this.loadData();
   },
 
@@ -320,9 +385,9 @@ Page({
   async openPendingPopup(e) {
     const index = Number(e.currentTarget.dataset.index);
     const row = this.data.scorerRows[index];
-    if (!row) {
-      return;
-    }
+    const activityId = this.data.activityId;
+    const scorerKey = e.currentTarget.dataset.scorerKey;
+    if (!activityId || !row || !row.scorerKey || (scorerKey && row.scorerKey !== scorerKey)) return;
 
     const request = orgSession.beginRequest(this, 'scorerTaskPopup');
 
@@ -334,30 +399,17 @@ Page({
     });
 
     try {
-      const result = await this.callCloud('getScorerTaskStatus', {
-        activityId: this.data.activityId,
-        scorerKey: row.assignmentId || row.scorerKey,
-        assignmentId: row.assignmentId || ''
+      const result = await this.callCloud('getScoreResults', {
+        activityId, dataType: 'scorerTargets', scorerKey: row.scorerKey
       });
 
-      if (!orgSession.isRequestCurrent(this, request)) {
-        return;
-      }
-
-      if (result.status === 'success' && result.scorer) {
-        this.setData({
-          pendingPopupList: result.scorer.pendingList || [],
-          pendingPopupLoading: false
-        });
-      } else {
-        appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
-        this.setData({ pendingPopupLoading: false });
-      }
+      if (!orgSession.isRequestCurrent(this, request) || this.data.activityId !== activityId) return;
+      const pendingPopupList = readPendingTargets(result, activityId, this.data.targetKind);
+      this.setData({ pendingPopupList, pendingPopupLoading: false });
     } catch (error) {
-      if (orgSession.isRequestCurrent(this, request)) {
-        showShortToast(getErrorText(error, localeCopy.copy_e52119b17e));
-        this.setData({ pendingPopupLoading: false });
-      }
+      if (!orgSession.isRequestCurrent(this, request) || this.data.activityId !== activityId) return;
+      this.closePendingPopup();
+      reportReadFailure(error);
     }
   },
 
@@ -396,12 +448,7 @@ Page({
     try {
       const result = await this.callCloud('exportScorerTaskStatus', {
         activityId: this.data.activityId,
-        filters: {
-          department: this.data.filters.department,
-          identity: this.data.filters.identity,
-          workGroup: this.data.filters.workGroup,
-          keyword: this.data.keyword
-        },
+        filters: requestFilters(this.data),
         reportType,
         format
       });

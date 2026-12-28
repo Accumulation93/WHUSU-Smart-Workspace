@@ -1,0 +1,36 @@
+<view class="audit-condition-row {{preview ? 'audit-resolved-condition-row' : ''}}" wx:for="{{conditions}}" wx:for-item="cond" wx:for-index="ci" wx:key="ci">
+  <view wx:if="{{cond.conditionType === 'submitter'}}" class="audit-cond-chip audit-cond-person">{{submitter}}</view>
+  <block wx:elif="{{cond.conditionType === 'person'}}">
+    <block wx:if="{{cond._personNames && cond._personNames.length}}">
+      <view wx:for="{{cond._personNames}}" wx:for-item="pname" wx:key="index" class="audit-cond-chip audit-cond-person">{{pname}}</view>
+    </block>
+    <view wx:else class="audit-cond-chip audit-cond-none">{{missingPerson}}</view>
+  </block>
+  <view wx:elif="{{cond._directoryUnavailable}}" class="audit-cond-chip audit-cond-unlimited">{{auditDimensionUnavailable}}</view>
+  <block wx:else>
+    <view class="ui-role-tag ui-role-tag-nature" wx:for="{{cond._natureLabels}}" wx:for-item="label" wx:key="index">{{label}}</view>
+    <view wx:if="{{cond.departmentScope === 'own'}}" class="audit-cond-chip audit-cond-dept">{{ownDepartment}}</view>
+    <block wx:elif="{{cond.departmentScope === 'specific'}}">
+      <view wx:for="{{cond._deptNames}}" wx:for-item="dname" wx:key="index" class="audit-cond-chip audit-cond-dept">{{dname}}</view>
+      <view wx:if="{{!cond._deptNames || !cond._deptNames.length}}" class="audit-cond-chip audit-cond-dept">{{specificDepartment}}</view>
+    </block>
+    <view wx:if="{{cond.workGroupScope === 'own'}}" class="audit-cond-chip audit-cond-wg">{{ownGroup}}</view>
+    <block wx:elif="{{cond.workGroupScope === 'specific'}}">
+      <view wx:for="{{cond._groupRows}}" wx:for-item="group" wx:key="index" class="audit-cond-chip audit-cond-wg audit-group-label">
+        <text class="audit-group-text">{{group.name}}</text>
+        <text wx:if="{{group.departmentName}}" class="audit-group-text ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+      </view>
+      <view wx:if="{{!cond._groupRows.length}}" class="audit-cond-chip audit-cond-wg audit-group-label">
+        <text class="audit-group-text">{{specificGroup}}</text>
+        <text class="audit-group-text">{{auditDimensionUnavailable}}</text>
+      </view>
+    </block>
+    <view wx:if="{{cond.identityScope === 'own'}}" class="ui-role-tag ui-role-tag-identity">{{ownIdentity}}</view>
+    <block wx:elif="{{cond.identityScope === 'specific'}}">
+      <view wx:for="{{cond._identNames}}" wx:for-item="iname" wx:key="index" class="ui-role-tag ui-role-tag-identity">{{iname}}</view>
+      <view wx:if="{{!cond._identNames || !cond._identNames.length}}" class="ui-role-tag ui-role-tag-identity">{{specificIdentity}}</view>
+    </block>
+    <view wx:if="{{cond.departmentScope === 'all' && cond.workGroupScope === 'all' && cond.identityScope === 'all'}}" class="audit-cond-chip audit-cond-unlimited">{{!preview || cond._natureLabels.length ? noDimensions : unrestricted}}</view>
+  </block>
+  <text wx:if="{{ci < conditions.length - 1}}" class="audit-or-sep">{{alternative}}</text>
+</view>

@@ -224,7 +224,10 @@ const homeSource = fs.readFileSync(
   path.resolve(__dirname, '../../miniprogram/subpackages/workspace/pages/home/home.js'),
   'utf8'
 );
-assert.match(homeSource, /const designationAssignmentIds = \[\.\.\.new Set\(objectMode \? e\.detail\.ids \|\| \[\] : e\.detail\.keys \|\| \[\]\)/);
+assert.match(homeSource, /const keys = e\.detail && \(objectMode \? e\.detail\.ids : e\.detail\.keys\)/);
+assert.match(homeSource, /userDesigHrList\.map\(row => objectMode \? row\.id : row\.assignmentId\)/);
+assert.match(homeSource, /keys\.some\(id => !id \|\| !allowed\.has\(id\)\)/);
+assert.match(homeSource, /const designationAssignmentIds = \[\.\.\.new Set\(keys\)\]/);
 assert.match(homeSource, /name: 'submitMeritListDesignations',[\s\S]*?publicationId: editor\.publicationId,[\s\S]*?objectMode \? \{ designationObjectIds: designationAssignmentIds \} : \{ designationAssignmentIds \}/);
 assert.doesNotMatch(homeSource, /designationHrIds/, '用户端指定名单不得把岗位 ID 伪装成人员 ID');
 
@@ -233,7 +236,9 @@ const publicationBehaviorSource = fs.readFileSync(
   'utf8'
 );
 assert.match(publicationBehaviorSource, /designationAssignmentIds:\s*assignmentIds/);
-assert.match(publicationBehaviorSource, /dataset\.assignmentId/);
+assert.match(publicationBehaviorSource, /this\.saveDesignations\(\[\.\.\.new Set\(e\.detail\.keys\)\]\)/);
+assert.match(publicationBehaviorSource, /designationPickerHrList\.map\(row => row\.assignmentId\)/);
+assert.match(publicationBehaviorSource, /designationObjectIds: assignmentIds/);
 assert.doesNotMatch(publicationBehaviorSource, /designationHrIds/, '管理端指定名单必须按岗位提交');
 
 console.log('评分公示与评优活动岗位授权测试通过');

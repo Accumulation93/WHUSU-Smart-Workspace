@@ -76,6 +76,7 @@ test('dictionary saves actual parameters, retains a rejected draft and reads bac
   await expect.poll(() => reads).toBe(2);
   expect(writes[1]).toEqual({ id: 'd1', name: 'Renamed department', description: 'Changed description' });
   await expect(page.locator('article')).toContainText('Renamed department');
+  await expect(page.locator('.toast')).toHaveCount(0);
   await expect(page.getByLabel(ui.copy_ff6a3c2862)).toHaveValue('');
 });
 
@@ -114,7 +115,8 @@ test('work group requires a department and preserves data when reread fails', as
   });
   await page.route('**/api/saveWorkGroup', route => { saved = route.request().postDataJSON(); return route.fulfill({ json: { status: 'success' } }); });
   await page.goto('/web/admin?subApp=hr&tab=workGroups');
-  await expect(page.getByRole('tab')).toHaveCount(1);
+  await expect(page.getByLabel(ui.copy_7a4ac1ad99)).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(0);
   await page.getByLabel(ui.copy_7a4ac1ad99).fill('Group');
   await page.getByRole('button', { name: ui.copy_397a0808d4 }).click();
   expect(saved).toBeUndefined();
@@ -201,8 +203,8 @@ test('permission read failure remains retryable and does not request an unauthor
   expect(directoryReads).toBe(0);
   await expect(page.getByRole('tab')).toHaveCount(0);
   await page.getByRole('button', { name: personnel.dictionaryRetry }).click();
-  await expect(page.getByRole('tab')).toHaveText([ui.copy_38f7aca35c]);
   await expect(page.getByLabel(ui.copy_827d50f428)).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(0);
   expect(directoryReads).toBe(1);
 });
 
@@ -262,4 +264,30 @@ test('successful dictionary save survives failed rereads across tabs without a d
   await expect(page.getByLabel(ui.copy_ff6a3c2862)).toHaveValue('');
   expect(writes).toBe(1);
   expect(saved).toEqual({ id: '', name: 'Saved department', description: '' });
+});
+
+test('the selected department remains readable when only the last character differs', async ({ page }) => {
+  await setup(page, { 'hr.work_groups': true });
+  await page.setViewportSize({ width: 320, height: 680 });
+  const departments = ['A', 'B'].map(id => ({ id, code: 'code-' + id, name: 'Student affairs and international community programs department ' + id }));
+  let saved;
+  await page.route('**/api/listDepartments', route => route.fulfill({ json: { status: 'success', departments } }));
+  await page.route('**/api/listWorkGroups', route => route.fulfill({ json: { status: 'success',
+    workGroups: saved ? [{ ...saved, id: 'g1', departmentName: departments[1].name }] : [] } }));
+  await page.route('**/api/saveWorkGroup', route => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=workGroups');
+  const field = page.getByLabel(ui.copy_7ee1272d5b);
+  await page.getByLabel(ui.copy_7a4ac1ad99).fill('Office');
+  const label = field.locator('..').locator('.wrapping-select-value');
+  for (const department of departments) {
+    await field.selectOption(department.id);
+    await expect(label).toHaveText(department.name);
+    expect(await label.evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight > parseFloat(getComputedStyle(el).lineHeight))).toBe(true);
+  }
+  await page.getByRole('button', { name: ui.copy_397a0808d4 }).click();
+  await expect(page.locator('article')).toContainText(departments[1].name);
+  expect(saved).toEqual({ id: '', name: 'Office', description: '', departmentId: 'B', departmentCode: 'code-B' });
 });

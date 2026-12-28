@@ -1,5 +1,7 @@
 'use strict';
+const{pageKeyboardBehavior}=require('../../../../../../../../../utils/pageKeyboard');
 Component({
+behaviors:[pageKeyboardBehavior],
 options:{styleIsolation:'apply-shared'},
 properties:{
 activeTab:{type:String,value:''},

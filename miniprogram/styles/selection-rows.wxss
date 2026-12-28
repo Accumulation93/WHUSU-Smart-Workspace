@@ -51,6 +51,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.ui-role-tag-warning,
 .ui-role-tag-nature {
   color: #9a3412;
   border-color: rgba(251,146,60,.42);

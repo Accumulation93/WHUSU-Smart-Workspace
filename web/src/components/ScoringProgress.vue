@@ -20,7 +20,7 @@ const color = computed(() => {
 .scoring-progress { display: flex; flex-direction: column; gap: var(--ui-label-gap); min-width: 0; width: 100%; }
 .progress-track { display: block; flex: none; min-width: 0; height: var(--ui-result-progress-height); border-radius: var(--ui-compact-radius); overflow: hidden; background: var(--ui-result-progress-bg); box-shadow: var(--ui-result-progress-shadow); }
 .progress-fill { display: block; height: 100%; background: linear-gradient(90deg, var(--ui-result-progress-highlight), var(--ui-progress-color)); box-shadow: var(--ui-result-progress-glow); }
-.progress-count { font-size: var(--ui-type-caption); color: var(--ui-text-soft); overflow-wrap: anywhere; }
+.progress-count { font-size: var(--ui-type-caption); color: var(--ui-text-muted); overflow-wrap: anywhere; }
 .inline { flex-direction: row; align-items: center; flex-wrap: wrap; }
 .inline .progress-track { flex: 1 1 var(--ui-result-progress-inline-height); max-width: var(--ui-result-progress-inline-width); height: var(--ui-result-progress-inline-height); }
 </style>

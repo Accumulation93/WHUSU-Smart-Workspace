@@ -14,7 +14,7 @@ return Math.round((value+Number.EPSILON)*100)/100;
 function buildViewModel(summary){
 const source=summary&&typeof summary==='object'?summary:{};
 const rowsByTemplate=new Map();
-const templateLevelScopes=new Set(['record','scorer_category','all_scorers']);
+const templateLevelScopes=['record','scorer_category','all_scorers'];
 for(const group of Array.isArray(source.templates)?source.templates:[]){
 const templateId=String(group.templateId||'').trim();
 if(!templateId)continue;
@@ -26,7 +26,7 @@ recordCount:0,
 unknownCount:0,
 unknownEligibleCount:0,
 recordsAboveRecordLimit:0,
-limits:new Set(),
+limits:new Map(),
 violated:false
 });
 }
@@ -36,9 +36,10 @@ row.unknownCount+=toNumber(group.unknownCount);
 row.unknownEligibleCount+=toNumber(group.unknownEligibleCount);
 row.recordsAboveRecordLimit+=toNumber(group.recordsAboveRecordLimit);
 for(const scope of Array.isArray(group.scopes)?group.scopes:[]){
-if(!templateLevelScopes.has(String(scope&&scope.scopeType||'')))continue;
+const scopeType=String(scope&&scope.scopeType||'');
+if(!templateLevelScopes.includes(scopeType))continue;
 const limit=toNumber(scope.maxPercent);
-if(limit>0)row.limits.add(limit);
+if(limit>0)row.limits.set(scopeType+':'+limit,{scopeType,maxPercent:limit});
 }
 if(row.recordsAboveRecordLimit>0)row.violated=true;
 }
@@ -51,8 +52,9 @@ const rows=Array.from(rowsByTemplate.values())
 const percent=row.unknownEligibleCount
 ?round2(row.unknownCount/row.unknownEligibleCount*100)
 :0;
-const limits=Array.from(row.limits).sort((left,right)=>left-right);
-const minimumLimit=limits.length?limits[0]:0;
+const limits=Array.from(row.limits.values()).sort((left,right)=>
+left.maxPercent-right.maxPercent||templateLevelScopes.indexOf(left.scopeType)-templateLevelScopes.indexOf(right.scopeType));
+const minimumLimit=limits.length?limits[0].maxPercent:0;
 const overLimit=row.violated||(minimumLimit>0&&percent>minimumLimit);
 const nearLimit= !overLimit&&minimumLimit>0&&percent>=minimumLimit*0.8;
 const progressPercent=minimumLimit>0
@@ -67,10 +69,8 @@ unknownEligibleCount:row.unknownEligibleCount,
 unknownPercent:percent,
 progressPercent:round2(progressPercent),
 progressTone:overLimit?'danger':(nearLimit?'warning':'normal'),
-limitText:limits.length
-?limits.map(maxPercent=>scoringExtension.unknownRatio.policy.summary.scorerTotal({maxPercent}))
-.join(' / ')
-:''
+limitText:limits.map(({scopeType,maxPercent})=>
+scoringExtension.unknownRatio.scopes[scopeType]+' ≤ '+maxPercent+'%').join(' / ')
 };
 })
 .sort((left,right)=>left.templateName.localeCompare(right.templateName,'zh-CN'));
@@ -100,7 +100,7 @@ const limit=toNumber(item.maxPercent);
 const violating=Number(item.violatingScorerCount||0);
 return{
 policyId:String(item.policyId||'scorer_activity_total'),
-label:scoringExtension.unknownRatio.scopes.scorer_activity_total,
+label:scoringExtension.unknownRatio.scopes.all_scorers,
 unknownCount:toNumber(item.unknownCount),
 unknownEligibleCount:toNumber(item.unknownEligibleCount),
 unknownPercent:round2(percent),

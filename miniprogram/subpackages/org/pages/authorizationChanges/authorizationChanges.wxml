@@ -1,52 +1,76 @@
 <page-meta page-style="--ui-navbar-height: {{navTopPx}}px;"></page-meta>
 <import src="../authorization/authorizationLine.wxml" />
 <ui-navbar title="{{ui.previewChanges}}" />
+<template name="changePolicy">
+  <view class="authorization-change-side">
+    <view class="authorization-label">{{title}} · {{grant.effectText}} · {{grant.enabledText}}</view>
+    <view class="authorization-chips"><text wx:for="{{grant.capabilityLabels}}" wx:key="*this" class="authorization-chip ui-static-badge ui-static-badge--wrap">{{item}}</text></view>
+    <block wx:if="{{delegation && grant.delegates.length}}">
+      <view class="authorization-label">{{ui.delegateRecipients}}</view>
+      <block wx:for="{{grant.delegates}}" wx:for-item="delegate" wx:key="key">
+        <view wx:for="{{delegate.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
+      </block>
+    </block>
+    <block wx:if="{{grant.subjects.length}}">
+      <view class="authorization-label">{{delegation ? ui.delegationSubjects : ui.subjects}}</view>
+      <block wx:for="{{grant.subjects}}" wx:for-item="subject" wx:key="key">
+        <view>{{subject.label}}</view>
+        <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
+      </block>
+    </block>
+    <block wx:if="{{grant.allocationSubjects.length}}">
+      <view class="authorization-label">{{grant.allocationSubjectsTitle}}</view>
+      <block wx:for="{{grant.allocationSubjects}}" wx:for-item="subject" wx:key="key">
+        <view>{{subject.label}}</view>
+        <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
+      </block>
+    </block>
+    <view class="authorization-label">{{delegation ? ui.delegationScopeTitle : ui.scopes}}</view>
+    <block wx:for="{{grant.scopes}}" wx:for-item="scope" wx:key="key">
+      <view>{{scope.label}}</view>
+      <view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
+    </block>
+    <block wx:if="{{grant.fieldLabels.length}}">
+      <view class="authorization-label">{{delegation ? ui.delegationFieldsTitle : ui.fields}}</view>
+      <view wx:for="{{grant.fieldLabels}}" wx:key="*this" class="permission-admin-meta">{{item}}</view>
+    </block>
+    <view class="authorization-label">{{ui.conditions}}</view>
+    <view wx:if="{{!grant.startsAtText && !grant.endsAtText}}" class="permission-admin-meta">{{ui.noConditions}}</view>
+    <view wx:if="{{grant.startsAtText}}" class="permission-admin-meta">{{ui.startsAt}} · {{grant.startsAtText}}</view>
+    <view wx:if="{{grant.endsAtText}}" class="permission-admin-meta">{{ui.endsAt}} · {{grant.endsAtText}}</view>
+  </view>
+</template>
 <view class="page permission-page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{ui.appName}}" page-name="{{ui.previewChanges}}" tone="{{heroTone}}" />
   <app-loading wx:if="{{loading}}" text="{{ui.loading}}" />
   <view wx:if="{{schemeBlocked}}" class="permission-card authorization-toolbar">
     <view class="permission-section-title">{{targetName}}</view>
     <view role="alert">{{notice}}</view>
-    <view wx:if="{{blockedOperations.length}}" class="authorization-chips"><text wx:for="{{blockedOperations}}" wx:key="key" class="authorization-status authorization-status-warning">{{item.label}}</text></view>
-    <button wx:if="{{canEditScheme}}" class="secondary-btn ui-motion-button authorization-compact" disabled="{{busy}}" bindtap="editBlockedScheme" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.editSchemeTitle}}</button>
+    <view wx:if="{{blockedOperations.length}}" class="authorization-chips"><text wx:for="{{blockedOperations}}" wx:key="key" class="authorization-status ui-static-badge ui-static-badge--wrap ui-static-badge--warning">{{item.label}}</text></view>
+    <button wx:if="{{canEditScheme}}" class="secondary-btn ui-motion-button authorization-compact ui-action-compact" disabled="{{busy}}" bindtap="editBlockedScheme" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.editSchemeTitle}}</button>
   </view>
-  <view wx:elif="{{notice}}" class="permission-card authorization-toolbar"><view>{{notice}}</view><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="load" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.refresh}}</button></view>
+  <view wx:elif="{{notice}}" class="permission-card authorization-toolbar">
+    <view role="alert">{{notice}}</view>
+    <view class="authorization-actions authorization-recovery">
+      <button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{missingTarget ? ui.title : ui.cancel}}</button>
+      <button wx:if="{{!missingTarget}}" class="primary-btn ui-motion-button" disabled="{{busy || loading}}" bindtap="load" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.refresh}}</button>
+    </view>
+  </view>
   <block wx:if="{{ready}}">
     <view wx:if="{{previewOnly}}" class="permission-empty">{{ui.previewOnly}}</view>
     <view class="permission-card authorization-section">
       <view class="permission-section-title">{{targetName}}</view>
+      <view wx:if="{{restoreTitle}}" class="authorization-chips"><text class="authorization-chip ui-static-badge ui-static-badge--wrap">{{restoreTitle}}</text></view>
       <view class="authorization-label">{{impactText}}</view>
       <view class="permission-admin-meta">{{deletingDelegation ? (unified ? ui.unified.revokeDelegationCascadeNotice : ui.deleteDelegationNotice) : deleting ? ui.deleteRuleNotice : ui.publishSchemeNotice}}</view>
-      <view class="authorization-chips"><text wx:for="{{labels}}" wx:key="*this" class="authorization-chip">{{item}}</text></view>
+      <view wx:if="{{labels.length}}" class="authorization-chips"><text wx:for="{{labels}}" wx:key="*this" class="authorization-chip ui-static-badge ui-static-badge--wrap">{{item}}</text></view>
     </view>
     <view wx:for="{{cards}}" wx:key="id" class="permission-card authorization-section">
       <view class="permission-section-title">{{item.name}}</view>
       <view class="authorization-comparison">
-      <view wx:if="{{item.before}}">
-        <view class="authorization-label">{{ui.beforeChange}} · {{item.before.effectText}}</view>
-        <view class="authorization-chips"><text wx:for="{{item.before.capabilityLabels}}" wx:for-item="label" wx:key="*this" class="authorization-chip">{{label}}</text></view>
-        <view wx:if="{{item.before.allocationSubjects.length}}" class="authorization-details">
-          <view class="authorization-label">{{item.before.allocationSubjectsTitle}}</view>
-          <view wx:for="{{item.before.allocationSubjects}}" wx:for-item="subject" wx:key="key">
-            <view>{{subject.label}}</view>
-            <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
-          </view>
-        </view>
-        <block wx:for="{{item.before.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
-      </view>
-      <view wx:if="{{item.after}}">
-        <view class="authorization-label">{{ui.afterChange}} · {{item.after.effectText}}</view>
-        <view class="authorization-chips"><text wx:for="{{item.after.capabilityLabels}}" wx:for-item="label" wx:key="*this" class="authorization-chip">{{label}}</text></view>
-        <view wx:if="{{item.after.allocationSubjects.length}}" class="authorization-details">
-          <view class="authorization-label">{{item.after.allocationSubjectsTitle}}</view>
-          <view wx:for="{{item.after.allocationSubjects}}" wx:for-item="subject" wx:key="key">
-            <view>{{subject.label}}</view>
-            <view wx:for="{{subject.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view>
-          </view>
-        </view>
-        <block wx:for="{{item.after.scopes}}" wx:for-item="scope" wx:key="key"><view>{{scope.label}}</view><view wx:for="{{scope.lines}}" wx:for-item="line" wx:key="key" class="permission-admin-meta"><template is="authorizationLine" data="{{line}}" /></view></block>
-      </view>
-      <view wx:else class="authorization-label">{{deletingDelegation ? ui.delegationWillBeRemoved : ui.ruleWillBeRemoved}}</view>
+        <template is="changePolicy" data="{{grant: item.before, title: ui.beforeChange, delegation: deletingDelegation, ui}}" />
+        <template wx:if="{{item.after}}" is="changePolicy" data="{{grant: item.after, title: ui.afterChange, delegation: false, ui}}" />
+        <view wx:else class="authorization-label">{{deletingDelegation ? ui.delegationWillBeRemoved : ui.ruleWillBeRemoved}}</view>
       </view>
       <readonly-person-table wx:if="{{item.roles.length}}" people="{{item.roles}}" />
     </view>
@@ -55,12 +79,12 @@
     <view class="permission-section-title">{{ui.versionHistory}}</view>
     <view wx:for="{{versions}}" wx:key="version" class="authorization-details">
       <view class="authorization-label">{{item.title}}</view><view class="permission-admin-meta">{{item.publishedAtText}}</view>
-      <view class="authorization-chips"><text wx:for="{{item.labels}}" wx:for-item="label" wx:key="*this" class="authorization-chip">{{label}}</text></view>
+      <view class="authorization-chips"><text wx:for="{{item.labels}}" wx:for-item="label" wx:key="*this" class="authorization-chip ui-static-badge ui-static-badge--wrap">{{label}}</text></view>
       <view wx:if="{{item.blocked}}" class="permission-admin-meta">{{ui.unified.schemeRestoreBlocked}}</view>
-      <view wx:else class="inline-actions list-actions-below card-actions"><button class="secondary-btn link ui-motion-chip authorization-compact" data-version="{{item.version}}" disabled="{{busy || restoreVersion === item.version}}" bindtap="previewVersion" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ui.previewRestore}}</button></view>
+      <view wx:else class="inline-actions list-actions-below card-actions"><button class="secondary-btn link ui-motion-chip authorization-compact ui-action-compact" data-version="{{item.version}}" disabled="{{busy || restoreVersion === item.version}}" bindtap="previewVersion" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ui.previewRestore}}</button></view>
     </view>
   </view>
   <view wx:if="{{ready}}" class="authorization-footer"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="cancel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.cancel}}</button><button class="{{deleting ? 'danger-btn' : 'primary-btn'}} ui-motion-button" disabled="{{busy}}" bindtap="confirm" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{deletingDelegation ? ui.revokeDelegation : deleting ? ui.remove : restoreVersion ? ui.confirmRestore : ui.confirmPublish}}</button></view>
-  <app-loading wx:if="{{busy}}" text="{{ui.saving}}" />
+  <app-loading wx:if="{{busy}}" text="{{restoring ? ui.loading : ui.saving}}" />
   <app-toast />
 </view>

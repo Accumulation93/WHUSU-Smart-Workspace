@@ -79,9 +79,58 @@ module.exports = async function assignmentAuthorizationCases(db) {
     await db.query("DELETE FROM authorization_rules WHERE id='assignment-nature-inline'");
     assert.equal((await call('saveAssignmentNature', { name: '已撤权性质' })).status, 'authorization_forbidden');
     assert.equal((await db.query("SELECT COUNT(*) AS total FROM assignment_natures WHERE org_id='dir-auth' AND name='已撤权性质'"))[0][0].total, 0);
-    await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='assignment-maintenance'", [JSON.stringify({ ...policy, fields: ['workGroupId'] })]);
+    // 删除操作没有可授权字段，逐字段规则仅授予更新，保留独立的岗位读取授权。
+    await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='assignment-maintenance'", [JSON.stringify({
+      ...policy, capabilities: ['hr.assignments.update'], fields: ['workGroupId']
+    })]);
+    // 仅允许改职能组。列表应按编号返回已配置的关系，改名字不能让原岗位失去可选身份。
+    await db.query('INSERT INTO identity_nature_links(org_id,identity_id,nature_id) VALUES (?,?,?)',
+      [input.organizationId, input.identityCategoryId, nature.nature.id]);
+    await db.query('UPDATE assignment_natures SET name=? WHERE org_id=? AND id=?',
+      ['专项岗位改名', input.organizationId, nature.nature.id]);
+    await db.query('INSERT INTO work_groups(id,name,department_id,org_id) VALUES (?,?,?,?)',
+      ['job-readback-group', '岗位回读组', input.departmentId, input.organizationId]);
+    const readJob = async () => {
+      const response = await call('listPersonIdentities', { hrId: input.hrId });
+      assert.equal(response.status, 'success', JSON.stringify(response));
+      const organization = response.organizations.find(item => item.organizationId === input.organizationId);
+      assert.ok(organization);
+      const job = organization.assignments.find(item => item.id === id);
+      assert.ok(job);
+      return { organization, job };
+    };
+    const { organization, job } = await readJob();
+    assert.equal(job.canEdit, true);
+    assert.equal(job.canDelete, false);
+    assert.equal(organization.canAddAssignment, false);
+    assert.deepEqual(job.writableFields, ['workGroupId']);
+    const dictionaries = organization.dictionaries;
+    const candidates = dictionaries.identities.filter(item => item.natureIds.includes(job.assignmentKind));
+    assert.deepEqual(candidates.map(item => item.id), [input.identityCategoryId]);
+    assert.equal(job.assignmentNatureLabel, '专项岗位改名');
+    const group = dictionaries.workGroups.find(item => item.id === 'job-readback-group' && item.departmentId === job.departmentId);
+    assert.ok(group);
+    // 使用小程序实际请求的 assignmentKind、identityId 字段，不提交显示名称。
+    const edited = await call('saveMembershipAssignment', {
+      id: job.id, assignmentKind: job.assignmentKind, departmentId: job.departmentId,
+      identityId: candidates[0].id, workGroupId: group.id, hrId: organization.hrId, organizationId: organization.organizationId
+    });
+    assert.equal(edited.status, 'success', JSON.stringify(edited));
+    const { job: savedJob } = await readJob();
+    assert.equal(savedJob.workGroupId, group.id);
+    assert.equal(savedJob.identityCategoryId, input.identityCategoryId);
+    assert.equal(savedJob.assignmentKind, nature.nature.id);
+    assert.equal(savedJob.departmentId, input.departmentId);
     assert.equal((await call('saveMembershipAssignment', { ...input, id })).status, 'forbidden');
+    const { job: unchanged } = await readJob();
+    assert.equal(unchanged.assignmentKind, nature.nature.id);
+    assert.equal(unchanged.workGroupId, group.id);
     await db.query("DELETE FROM authorization_rules WHERE id IN ('assignment-maintenance','assignment-nature-inline')");
+    const { organization: readOnlyOrg, job: readOnlyJob } = await readJob();
+    assert.equal(readOnlyJob.canEdit, false);
+    assert.equal(readOnlyJob.canDelete, false);
+    assert.deepEqual(readOnlyJob.writableFields, []);
+    assert.deepEqual(readOnlyOrg.dictionaries.identities, []);
     assert.equal((await call('deleteMembershipAssignment', { id, organizationId: 'dir-auth' })).status, 'forbidden');
     assert.equal((await db.query('SELECT status FROM membership_assignments WHERE id=?', [id]))[0][0].status, 'active');
     await db.query("INSERT INTO authorization_rules(id,org_id,name,policy_json) VALUES ('assignment-maintenance','dir-auth','指定部门岗位维护',?)", [JSON.stringify(policy)]);

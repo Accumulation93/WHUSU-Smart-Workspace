@@ -1,9 +1,12 @@
+const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const copy = require('../../package-resources/locales/zh-CN/hrImport');
 const { format } = require('../../package-resources/locales/runtime');
 const { callFunction, createResultError, createLocalError, getErrorText } = require('../../../../utils/api');
 const issueView = require('../../package-resources/utils/hrImportIssueView');
 const { chooseTableFile, saveAndShareFile } = require('../../package-resources/utils/tableFile');
 const orgSession = require('../../../../utils/orgSession');
+const appToast = require('../../../../utils/appToast');
+const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const eventBus = require('../../../../utils/eventBus');
 const messageQueries = require('../../../../utils/messageQueries');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
@@ -11,6 +14,13 @@ const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetr
 const BASIC = ['name', 'studentId', 'nature', 'department', 'identity', 'workGroup', 'assignmentId', 'assignmentVersion'];
 const clone = value => JSON.parse(JSON.stringify(value));
 const normalizedHeader = value => String(value || '').trim().replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')');
+function currentDictionary(data, event) {
+  const dataset = event.currentTarget && event.currentTarget.dataset;
+  return !dataset || dataset.dictionaryVersion == null || Number(dataset.dictionaryVersion) === data.dictionaryVersion;
+}
+function existingImportGroup(metadata, department, name) {
+  return department && ((metadata && metadata.workGroups) || []).find(row => row.department === department && row.name === name);
+}
 function actionLabel(action) {
   if (action.type === 'refresh') return copy.refresh;
   if (action.type === 'source') return format(copy.useSourceRow, [action.value]);
@@ -23,11 +33,35 @@ function readable(value) {
   if (Array.isArray(value)) return value.map(item => format(copy.rowLabel, [item.rowNumber]) + ' ' + (item.value || copy.empty)).join('\n');
   return copy.empty;
 }
+function presentDetailRow(row, item, view) {
+  // 变更、按人和排除列表返回的是来源行，没有问题说明。旧问题缺少解释时仍只允许重新检查。
+  if (!item.category && item.issueRef === '' && !row.category && ['rows', 'changes', 'excluded'].includes(view)) {
+    return { rowNumber: row.rowNumber, name: row.name, selected: Boolean(row.selected), message: '', actions: (row.actions || []).filter(action =>
+      action.type === 'exclude' ? action.rowNumbers && action.rowNumbers.length === 1 && action.rowNumbers[0] === row.rowNumber
+        : ['edit', 'undo'].includes(action.type) && action.rowNumber === row.rowNumber) };
+  }
+  return issueView.presentIssue(row, copy);
+}
+function resetFieldPolicy(decision, field, clear) {
+  const policies = decision.policies || (decision.policies = {});
+  Object.keys(policies).forEach(key => { if (key === field || key.endsWith(':' + field)) delete policies[key]; });
+  if (clear) policies[field] = 'clear';
+}
+function normalizedIdentity(key, value) {
+  const text = String(value == null ? '' : value).trim();
+  return key === 'studentId' ? text.toLowerCase() : text;
+}
+function categoryCounts(categories, view) {
+  return categories.map(item => Object.assign({}, item, { title: issueView.categoryTitle(item.key, copy),
+    summaryText: format(copy.categoryCount, [view === 'resolved' ? item.resolved || 0 : item.count]) }));
+}
 
 Page({
+  behaviors: [pageKeyboardBehavior],
   data: {
-    copy, navigationTitle: copy.navigationTitle, navTopPx: 0, busy: false, metadataLoading: false, busyText: '', error: '', stage: 'file', fileSummary: '',
-    mappings: [], mappingOptions: [], natureOptions: [copy.chooseNature], natureValues: [''], natureIndex: 0,
+    copy, navigationTitle: copy.navigationTitle, navTopPx: 0, busy: false, metadataLoading: false, metadataError: '', busyText: '', error: '', stage: 'file', fileSummary: '',
+    mappings: [], mappingOptions: [], natureOptions: [copy.chooseNature], rowNatureOptions: [copy.choose],
+    natureValues: [''], natureIndex: 0, dictionaryVersion: 0,
     fields: [], categories: [], category: '', view: 'open', items: [], hasMore: false, total: 0,
     summaryText: '', executionText: '', canExecute: false, selectedCount: 0, selectedText: '', batchOptions: [],
     pickerVisible: false, pickerOptions: [], pickerValue: [], pickerContext: '', contextSwitchGuardVisible: false,
@@ -57,34 +91,66 @@ Page({
     this._file = null; this._sourceRows = null; this._previewId = ''; this._decisions = { rows: {}, dictionaries: [], sources: {} }; this._selected.clear(); this._views = {}; this._completeIssueRows = new Map(); this._offsets = {};
     this._metadata = null; this._mappingOptions = null;
     this._pendingActions = null; this._pendingScope = null; this._editingRow = null; this._editorClears = {};
-    this.setData({ stage: 'file', items: [], categories: [], fields: [], mappings: [], natureOptions: [copy.chooseNature], natureValues: [''], natureIndex: 0, fileSummary: '', editor: null, editorOptions: [], confirmAction: null, requestId: '', completed: false, pickerVisible: false, contextSwitchGuardVisible: false, error: '', canExecute: false });
+    this.setData({ stage: 'file', metadataError: '', items: [], categories: [], fields: [], mappings: [], natureOptions: [copy.chooseNature], rowNatureOptions: [copy.choose], natureValues: [''], natureIndex: 0, fileSummary: '', editor: null, editorOptions: [], confirmAction: null, requestId: '', completed: false, pickerVisible: false, contextSwitchGuardVisible: false, error: '', canExecute: false });
   },
   restart() { if (this.data.completed) this.resetSession(); },
-  async api(name, data) {
+  async api(name, data, fallback = copy.errorDetails) {
     const result = await callFunction({ name, data: data || {} });
-    if (result.status !== 'success') { const error = createResultError(result, copy.errorDetails); error.code = result.code || result.status; error.issues = result.issues; throw error; }
+    if (result.status !== 'success') { const error = createResultError(result, fallback); error.code = result.code || result.status; error.issues = result.issues; throw error; }
     return result;
   },
   async loadMetadata() {
     const request = orgSession.beginRequest(this, 'metadata');
-    this.setData({ metadataLoading: !this._metadata });
+    const fallback = this.data.stage === 'file' && !this._file ? copy.initialLoadFailed : copy.errorDetails;
+    this.setData({ metadataLoading: !this._metadata || !!this.data.metadataError || !!this.data.editor });
     try {
-      const result = await this.api('getHrImportMetadata');
+      const result = await this.api('getHrImportMetadata', {}, fallback);
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
-      this._metadata = result;
-      this._mappingOptions = [{ key: '', label: copy.ignore }].concat(BASIC.map(key => ({ key, label: copy[key] })), result.fields.map(field => ({ key: 'profile:' + field.id, label: field.label })));
+      // 基础字段读取失败时不能把半份目录用于下一次选表，也不能覆盖已有导入草稿。
+      if (!Array.isArray(result.fields) || result.fields.some(field => !field || !field.id || !field.label)
+        || ['departments', 'identities', 'workGroups'].some(key => result[key] != null
+          && (!Array.isArray(result[key]) || result[key].some(row => !row || !row.name)))
+        || (result.natures != null && (!Array.isArray(result.natures) || result.natures.some(item => !item || !item.id || !item.name)))) {
+        throw createLocalError(fallback);
+      }
+      const options = [{ key: '', label: copy.ignore }].concat(BASIC.map(key => ({ key, label: copy[key] })), result.fields.map(field => ({ key: 'profile:' + field.id, label: field.label })));
       const selectedNature = this.data.natureValues[this.data.natureIndex];
       const natures = result.natures || [];
       const natureValues = [''].concat(natures.map(item => item.id));
-      this.setData({ mappingOptions: this._mappingOptions, fields: result.fields,
-        natureValues, natureOptions: [copy.chooseNature].concat(natures.map(item => item.name)),
+      const natureNames = natures.map(item => item.name);
+      this._metadata = result;
+      this._mappingOptions = options;
+      // 返回纠错页时目录可能已重排。逐行按标识还原，不让旧序号指向另一项。
+      const editor = this.data.editor;
+      const patch = editor ? this.editorChoiceState(editor) : {};
+      if (editor && !editor.group) {
+        const index = natureValues.indexOf(editor.values.nature);
+        const previous = editor.missingNature || (editor.natureIndex > 0 && this.data.natureOptions[editor.natureIndex]) || '';
+        const missing = index < 0 && previous || '';
+        patch['editor.natureIndex'] = Math.max(0, index);
+        patch['editor.missingNature'] = missing;
+        patch['editor.natureError'] = !missing ? '' : natures.some(item => item.name === missing)
+          ? feedback.referenceChanged : format(copy.invalidNature, [missing]);
+      }
+      this.setData({ ...patch, mappingOptions: options, fields: result.fields, metadataError: '', dictionaryVersion: this.data.dictionaryVersion + 1,
+        natureValues, natureOptions: [copy.chooseNature].concat(natureNames), rowNatureOptions: [copy.choose].concat(natureNames),
         natureIndex: Math.max(0, natureValues.indexOf(selectedNature)) });
-    } catch (error) { if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ error: getErrorText(error) }); }
-    finally { if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ metadataLoading: false }); }
+      return true;
+    } catch (error) {
+      if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
+      const message = getErrorText(error, fallback);
+      if (!message) return;
+      this.setData({ metadataError: message });
+      if (!this._metadata || !this.data.busy) appToast.showModal({ title: copy.title, content: message, showCancel: false });
+    } finally {
+      if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ metadataLoading: false });
+    }
   },
   async chooseFile() {
-    if (this.data.busy || this.data.requestId) return;
-    if (!this._mappingOptions) { await this.loadMetadata(); if (!this._mappingOptions) return; }
+    if (this.data.busy || this.data.requestId || this.data.metadataLoading) return;
+    if (!this._mappingOptions || this.data.metadataError) {
+      if (!await this.loadMetadata() || !this._active || this._destroyed) return;
+    }
     const request = orgSession.beginRequest(this, 'file');
     this.setData({ busy: true, busyText: copy.loading, error: '' });
     try {
@@ -118,7 +184,12 @@ Page({
     const choice = this._mappingOptions[selectedIndex];
     this.setData({ ['mappings[' + index + '].selectedIndex']: selectedIndex, ['mappings[' + index + '].target']: choice.key, ['mappings[' + index + '].targetLabel']: choice.label });
   },
-  onNatureChange(event) { this.setData({ natureIndex: Number(event.detail.value) }); },
+  onNatureChange(event) {
+    const index = Number(event.detail.value);
+    if (currentDictionary(this.data, event) && Number.isInteger(index) && index >= 0 && index < this.data.natureValues.length) {
+      this.setData({ natureIndex: index });
+    }
+  },
   onIncludeProfile(event) { this.setData({ includeProfile: Boolean(event.detail.value) }); },
   payload() {
     const basicMapping = {}; const extensionMapping = [];
@@ -145,7 +216,7 @@ Page({
       this._views = {}; this._completeIssueRows = new Map();
       this._summary = result.summary;
       this._selected.clear();
-      const categories = result.categories.map(item => Object.assign({}, item, { title: issueView.categoryTitle(item.key, copy), summaryText: format(copy.categoryCount, [item.count]) }));
+      const categories = categoryCounts(result.categories, this.data.view);
       const current = categories.find(item => item.key === this.data.category);
       const category = current ? current.key : (categories.find(item => item.count) || categories[0] || {}).key || '';
       const summary = result.summary;
@@ -184,6 +255,7 @@ Page({
   },
   switchList(patch) {
     if (this.data.busy || this._staleIssue) return;
+    if (patch.view && patch.view !== this.data.view) patch.categories = categoryCounts(this.data.categories, patch.view);
     const oldKey = this.data.view + ':' + this.data.category;
     this._offsets[oldKey] = this._scrollTop || 0;
     this._views[oldKey] = { items: this.data.items.map(item => Object.assign({}, item, { selected: false })), total: this.data.total, hasMore: this.data.hasMore, listTitle: this.data.listTitle };
@@ -206,7 +278,10 @@ Page({
       wx.pageScrollTo({ scrollTop: Math.max(0, results[1].scrollTop + results[0].top - this.data.navTopPx), duration: 200 });
     });
   },
-  changeCategory(event) { this.switchList({ category: event.currentTarget.dataset.key }); },
+  changeCategory(event) {
+    const data = event.currentTarget.dataset;
+    this.switchList({ category: data.key, view: data.view || this.data.view });
+  },
   changeView(event) { this.switchList({ view: event.currentTarget.dataset.key }); },
   toggleProblem(event) {
     if (this.data.busy) return;
@@ -253,7 +328,7 @@ Page({
       const result = complete ? { items: complete.slice(offset, offset + 40), hasMore: offset + 40 < complete.length }
         : await this.api('getHrImportPreview', { previewId: this._previewId, issueId: item.issueRef == null ? item.id : item.issueRef, rowNumbers: item.rowNumbers, offset });
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
-      const rows = result.items.map(row => issueView.presentIssue(row, copy)).map(row => Object.assign({}, row, { content:row.message, title: format(copy.issuePerson, [row.rowNumber, row.name]),
+      const rows = result.items.map(row => presentDetailRow(row, item, this.data.view)).map(row => Object.assign({}, row, { content:row.message, title: format(copy.issuePerson, [row.rowNumber, row.name]),
         actions: row.actions.map(action => Object.assign({}, action, { label: actionLabel(action) })) }));
       const patch = { ['items[' + index + '].expanded']: true, ['items[' + index + '].rowsMore']: result.hasMore };
       if (offset) rows.forEach((row, rowIndex) => { patch['items[' + index + '].rows[' + (offset + rowIndex) + ']'] = row; });
@@ -290,8 +365,8 @@ Page({
     if (this._file && mapping) this._file.rows.forEach((cells, position) => {
       const number = this._file.rowNumbers ? this._file.rowNumbers[position] : position + 2;
       const decision = this._decisions.rows[number];
-      const value = String(decision && decision.values && decision.values.studentId != null ? decision.values.studentId : cells[mapping.index] || '').trim().toLowerCase();
-      identities.set(number, value && value.length <= 32 && !/^#(?:n\/a|value!|ref!|div\/0!|num!|name\?|null!|spill!|calc!)$/i.test(value) ? 'person:' + value : 'row:' + number);
+      const value = normalizedIdentity('studentId', decision && decision.values && decision.values.studentId != null ? decision.values.studentId : cells[mapping.index]);
+      identities.set(number, value && Array.from(value).length <= 32 && !/^#(?:n\/a|value!|ref!|div\/0!|num!|name\?|null!|spill!|calc!)$/i.test(value) ? 'person:' + value : 'row:' + number);
     });
     return identities;
   },
@@ -329,7 +404,7 @@ Page({
         const result = await this.api('getHrImportPreview', { previewId: this._previewId, issueId: item.issueRef == null ? item.id : item.issueRef, rowNumbers: item.rowNumbers, offset: rows.length });
         if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
         if (!result.items || !result.items.length) throw createLocalError(copy.errorDetails);
-        rows.push(...result.items.map(row => issueView.presentIssue(row, copy)));
+        rows.push(...result.items.map(row => presentDetailRow(row, item, this.data.view)));
       }
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
       const expected = new Set(item.rowNumbers);
@@ -351,11 +426,12 @@ Page({
         .concat(this.data.fields.filter(field => this.data.mappings.some(mapping => mapping.target === 'profile:' + field.id)).map(field => ({ key: field.id, label: field.label, profile: true })));
       const fieldIndex = Math.max(0, fields.findIndex(field => field.key === item.field));
       const field = fields[fieldIndex];
-      const values = { department: item.dictionaryDepartment || '', [field.key]: typeof item.after === 'string' ? item.after : '' };
+      const values = { [field.key]: item.field === field.key && typeof item.after === 'string' ? item.after : '' };
+      const scopeDepartment = item.dictionaryDepartment || item.scopeDepartment || '';
       this._editingRow = null;
       this.setData({ editor: { group: true, rowNumbers: rows.map(row => row.rowNumber), field: field.key, fieldLabel: field.label, profileField: Boolean(field.profile),
-        values, fieldOptions: fields, fieldIndex, name: format(copy.groupRows, [rows.length]) },
-        editorOptions: this.editorOptions(values).filter(option => option.key === field.key) }, () => this.scrollToSection('#import-row-editor'));
+        values, scopeDepartment, fieldOptions: fields, fieldIndex, name: format(copy.groupRows, [rows.length]) },
+        editorOptions: this.editorOptions(values, scopeDepartment).filter(option => option.key === field.key) }, () => this.scrollToSection('#import-row-editor'));
       return;
     }
     const actions = rows.map(row => row.actions.find(action => !action.sourceKey && !action.affectedRows && ((type === 'keep' || type === 'replace')
@@ -367,8 +443,9 @@ Page({
     const index = Number(event.detail.value); const editor = this.data.editor;
     const field = editor && editor.fieldOptions && editor.fieldOptions[index];
     if (!field) return;
+    const values = Object.assign({ [field.key]: '' }, editor.values);
     this.setData({ 'editor.fieldIndex': index, 'editor.field': field.key, 'editor.fieldLabel': field.label, 'editor.profileField': Boolean(field.profile), 'editor.error': '',
-      ['editor.values.' + field.key]: '', editorOptions: this.editorOptions(Object.assign({}, editor.values, { [field.key]: '' })).filter(option => option.key === field.key) });
+      'editor.values': values, ...this.editorChoiceState({ ...editor, field: field.key, values }) });
   },
   batchAction(event) {
     if (this.data.busy) return;
@@ -422,9 +499,7 @@ Page({
       const decision = this._decisions.rows[number] || (this._decisions.rows[number] = {});
       const target = action.profileField ? 'profileValues' : 'values';
       decision[target] = Object.assign({}, decision[target], { [action.field]: action.value });
-      const policies = decision.policies || (decision.policies = {});
-      Object.keys(policies).forEach(key => { if (key === action.field || key.endsWith(':' + action.field)) delete policies[key]; });
-      if (action.clear) policies[action.field] = 'clear';
+      resetFieldPolicy(decision, action.field, action.clear);
     });
     if (action.type === 'policy') { if (!row.policies) row.policies = {}; row.policies[action.field] = action.value; }
     if (action.type === 'dictionary') rows.forEach(number => {
@@ -473,7 +548,8 @@ Page({
           editor.profile.push({ id, label: field.label, required: field.required, value: (result.row.decision.profileValues || {})[id] == null ? this._file.rows[sourceIndex][item.index] : result.row.decision.profileValues[id] });
         });
         this._editorClears = {};
-        this.setData({ editor, editorOptions: this.editorOptions(editor.values) }, () => this.scrollToSection('#import-row-editor'));
+        editor.workGroupCleared = (result.row.decision.policies || {}).workGroup === 'clear';
+        this.setData({ editor, editorOptions: this.editorOptions(editor.values, null, editor.workGroupCleared) }, () => this.scrollToSection('#import-row-editor'));
       }
     } catch (error) { if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ error: getErrorText(error) }); }
     finally { if (this._active && orgSession.isRequestCurrent(this, request)) this.setData({ busy: false }); }
@@ -486,41 +562,94 @@ Page({
     this._decisions.rows[number] = row;
     this.setData({ pickerVisible: false }); this.preview();
   },
-  editorOptions(values) {
+  editorOptions(values, scopeDepartment, workGroupCleared = false) {
     const metadata = this._metadata || {};
     const row = this._editingRow || {};
     const selected = (row.decision || {}).assignmentIds || [];
     const candidates = (row.candidates || []).filter(item => !selected.length || selected.includes(item.assignmentId));
-    const department = values.department || (candidates.length === 1 ? candidates[0].departmentName : '');
+    // 批量只提交当前列，另一列尚未提交的部门草稿不能改变这次选组范围。
+    const department = scopeDepartment == null ? String(values.department || '').trim() || (candidates.length === 1 ? candidates[0].departmentName : '') : scopeDepartment;
     return ['department', 'identity', 'workGroup'].map(key => {
       const options = (metadata[{ department: 'departments', identity: 'identities', workGroup: 'workGroups' }[key]] || [])
         .filter(item => key !== 'workGroup' || item.department === department).map(item => item.name);
       options.unshift(copy.chooseExisting);
-      return { key, label: copy[key], options, selectedIndex: Math.max(0, options.indexOf(values[key])) };
+      // 撤销清空只移除字段决定，原名必须保留在提交值中。输入框和已有名称同时显示为空。
+      const inputValue = key === 'workGroup' && workGroupCleared ? '' : values[key] || '';
+      return { key, label: copy[key], options, hasChoices: options.length > 1, inputValue, department: key === 'workGroup' ? department : '', selectedIndex: Math.max(0, options.indexOf(inputValue)) };
     });
   },
-  editValue(event) { const field = event.currentTarget.dataset.field; if (this._editorClears) delete this._editorClears[field];
+  editorChoiceState(editor) {
+    const editorOptions = this.editorOptions(editor.values, editor.scopeDepartment, editor.workGroupCleared)
+      .filter(item => !editor.group || item.key === editor.field);
+    const group = editorOptions.find(item => item.key === 'workGroup');
+    const picked = group && editor.pickedDepartment && existingImportGroup(this._metadata, group.department, editor.values.workGroup);
+    const mismatch = !!(group && editor.pickedDepartment && (editor.pickedDepartment !== group.department
+      || !picked || (editor.pickedGroupId && picked.id !== editor.pickedGroupId)));
+    if (mismatch) group.selectedIndex = 0;
+    const replaced = mismatch && picked && editor.pickedDepartment === group.department;
+    return { editorOptions, 'editor.workGroupMismatch': mismatch,
+      'editor.groupWarning': mismatch && (editor.group || replaced) ? feedback.referenceChanged : '' };
+  },
+  markEditorField(field, clear) {
+    this._editorClears = Object.assign({}, this._editorClears, { [field]: clear });
+    const labels = Object.keys(this._editorClears).filter(key => this._editorClears[key])
+      .map(key => copy[key] || (this.data.fields.find(item => item.id === key) || {}).label);
+    return labels.length ? copy.clear + ' ' + labels.join(copy.listSeparator) : '';
+  },
+  editValue(event, selectedDepartment = '') {
+    const field = event.currentTarget.dataset.field;
+    const editor = this.data.editor;
+    if (!editor || (editor.group && editor.field !== field)) return;
     const values = Object.assign({}, this.data.editor.values, { [field]: event.detail.value });
-    const options = this.editorOptions(values).filter(item => !this.data.editor.group || item.key === this.data.editor.field);
-    this.setData({ 'editor.values': values, 'editor.error': '', editorOptions: options }); },
+    const workGroupCleared = field !== 'workGroup' && !!editor.workGroupCleared;
+    // 只跟踪用户明确选过的已有组。原表和手填名称要留给预览核对或创建。
+    const pickedDepartment = field === 'workGroup' ? selectedDepartment : editor.pickedDepartment;
+    const pickedGroupId = field === 'workGroup'
+      ? (existingImportGroup(this._metadata, selectedDepartment, values.workGroup) || {}).id : editor.pickedGroupId;
+    this.setData({ 'editor.values': values, 'editor.error': '', 'editor.workGroupCleared': workGroupCleared, 'editor.pickedDepartment': pickedDepartment || '',
+      'editor.pickedGroupId': pickedGroupId || '', 'editor.clearNotice': editor.group ? '' : this.markEditorField(field, false),
+      ...this.editorChoiceState({ ...editor, values, pickedDepartment, pickedGroupId, workGroupCleared }) });
+  },
   chooseExisting(event) {
-    if (Number(event.detail.value) === 0) return;
+    if (!currentDictionary(this.data, event) || Number(event.detail.value) === 0) return;
     const field = event.currentTarget.dataset.field;
     const options = this.data.editorOptions.find(item => item.key === field);
+    const department = event.currentTarget.dataset.department;
+    if (field === 'workGroup' && department != null && (!options || options.department !== department)) return;
     const value = options && options.options[Number(event.detail.value)];
-    if (value != null) this.editValue({ currentTarget: { dataset: { field } }, detail: { value } });
+    if (value != null) this.editValue({ currentTarget: { dataset: { field } }, detail: { value } }, options.department);
   },
-  editProfile(event) { const index = Number(event.currentTarget.dataset.index); if (this._editorClears) delete this._editorClears[this.data.editor.profile[index].id]; this.setData({ ['editor.profile[' + index + '].value']: event.detail.value }); },
+  editProfile(event) {
+    const index = Number(event.currentTarget.dataset.index);
+    const editor = this.data.editor;
+    if (!editor || editor.group || !editor.profile[index]) return;
+    this.setData({ ['editor.profile[' + index + '].value']: event.detail.value, 'editor.clearNotice': this.markEditorField(editor.profile[index].id, false) });
+  },
   editNature(event) { const index = Number(event.detail.value); if (!Number.isInteger(index) || index < 0 || index >= this.data.natureValues.length) return;
-    this.setData({ 'editor.natureIndex': index, 'editor.values.nature': this.data.natureValues[index] }); },
+    if (!currentDictionary(this.data, event) || !this.data.editor || this.data.editor.group) return;
+    this.setData({ 'editor.natureIndex': index, 'editor.values.nature': this.data.natureValues[index],
+      'editor.natureError': '', 'editor.missingNature': '', 'editor.clearNotice': this.markEditorField('nature', false) }); },
   clearValue(event) {
     const field = event.currentTarget.dataset.field;
-    this._editorClears = Object.assign({}, this._editorClears, { [field]: true });
-    this.setData({ 'editor.clearNotice': copy.clear + ' ' + (copy[field] || (this.data.fields.find(item => item.id === field) || {}).label) });
+    if (!this.data.editor || this.data.editor.group) return;
+    const patch = { 'editor.clearNotice': this.markEditorField(field, true) };
+    if (field === 'workGroup') {
+      patch['editor.workGroupCleared'] = true;
+      patch['editor.pickedDepartment'] = '';
+      patch['editor.pickedGroupId'] = '';
+      patch['editor.workGroupMismatch'] = false;
+      patch['editor.groupWarning'] = '';
+      patch.editorOptions = this.editorOptions(this.data.editor.values, null, true);
+    }
+    this.setData(patch);
   },
   closeEditor() { this._editorClears = {}; this.setData({ editor: null }); },
   saveEditor() {
-    const editor = this.data.editor; if (!editor || this.data.busy) return;
+    const editor = this.data.editor;
+    if (!editor || this.data.busy || this.data.metadataLoading || editor.workGroupMismatch || editor.natureError) return;
+    if (this.data.metadataError) return this.loadMetadata().then(loaded => {
+      if (loaded && this._active && this.data.editor === editor) return this.saveEditor();
+    });
     if (editor.group) {
       const value = String(editor.values[editor.field] || '').trim();
       const profile = this.data.fields.find(field => field.id === editor.field);
@@ -535,7 +664,8 @@ Page({
     let identityChanged = false;
     ['name', 'studentId'].forEach(key => {
       const mapping = this.data.mappings.find(item => item.target === key);
-      if (mapping && this._file.rows[sourceIndex][mapping.index] !== editor.values[key]) {
+      // 服务端去除两端空白并将学号转为小写。只改其他字段时保留原表的身份、岗位识别码及版本。
+      if (mapping && normalizedIdentity(key, this._file.rows[sourceIndex][mapping.index]) !== normalizedIdentity(key, editor.values[key])) {
         this._file.rows[sourceIndex][mapping.index] = editor.values[key] || ''; identityChanged = true;
       }
     });
@@ -555,7 +685,7 @@ Page({
     row.values = Object.fromEntries(['nature', 'department', 'identity', 'workGroup'].map(key => [key, editor.values[key] || '']));
     row.profileValues = Object.fromEntries(editor.profile.map(item => [item.id, item.value]));
     row.policies = row.policies || {};
-    Object.keys(this._editorClears || {}).forEach(key => { row.policies[key] = 'clear'; });
+    Object.keys(this._editorClears || {}).forEach(key => resetFieldPolicy(row, key, this._editorClears[key]));
     this._decisions.rows[editor.rowNumber] = row;
     this.closeEditor(); return this.preview(copy.processing);
   },

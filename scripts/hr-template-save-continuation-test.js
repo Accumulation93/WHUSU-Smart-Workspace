@@ -32,7 +32,7 @@ function fixture(options = {}) {
       hideLoading() {},
       showToast() {},
       showModal(value) { modals.push(value); },
-      pageScrollTo(value) { scrolls.push(value); },
+      pageScrollTo() { throw new Error('模板字段不得滚动根页面'); },
       getSystemInfoSync() { return { windowHeight: 700 }; }
     },
     require(name) {
@@ -53,6 +53,10 @@ function fixture(options = {}) {
   }, { filename: file });
   const page = Object.assign({
     _pageVisible: true,
+    selectComponent(selector) {
+      assert.equal(selector, '#hr-template-editor');
+      return { revealField(fieldId) { scrolls.push({ fieldId }); } };
+    },
     data: { loadingMap: {}, canManageHrProfileTemplates: true, canSelectHrProfileTemplate: options.mayApply !== false,
       showHrTemplateEditor: true,
       hrProfileTemplateForm: { id: 'template-a', name: 'fixture', description: '', editMode: 'direct',
@@ -231,7 +235,7 @@ async function main() {
     ] };
   f.page.moveHrProfileField({ currentTarget: { dataset: { index: 2, dir: -1 } } });
   assert.deepEqual(plain(f.page.data.hrProfileTemplateForm.fields).map(item => item.label), ['第一个', '第三个', '第二个']);
-  assert.equal(f.scrolls[f.scrolls.length - 1].selector, '#hr-template-field-f3', '调整后要停在同一个字段上');
+  assert.equal(f.scrolls[f.scrolls.length - 1].fieldId, 'f3', '调整后要停在同一个字段上');
   f.page.applyHrFieldDrop({ fromIndex: 0, toIndex: 2, fieldId: 'f1' });
   assert.deepEqual(plain(f.page.data.hrProfileTemplateForm.fields).map(item => item.id), ['f3', 'f2', 'f1']);
   f.page.moveHrProfileField({ currentTarget: { dataset: { index: 0, dir: -1 } } });
@@ -254,7 +258,7 @@ async function main() {
   f.page.onHrProfileTemplateInput({ currentTarget: { dataset: { field: 'name' } }, detail: { value: '改过的名字' } });
   assert.equal(f.page.data.hrTemplateDirty, true);
   assert.ok(fs.readFileSync(path.join(__dirname, '../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8')
-    .includes('<draft-leave-guard wx:if="{{showHrTemplateEditor && hrTemplateDirty}}"'), '有改动时离开要提醒');
+    .includes('<draft-leave-guard active="{{showHrTemplateEditor && hrTemplateDirty}}" wx:if="{{activeTab === \'hrTemplates\'}}"'), '有改动时离开要提醒');
   f.page.cancelHrProfileTemplateEditor();
   assert.equal(f.modals[0].content, '有未保存的修改，放弃后无法恢复。确定放弃吗？');
   assert.equal(f.page.data.showHrTemplateEditor, true, '未确认前不能关掉编辑器');
@@ -320,6 +324,88 @@ async function main() {
   f.page.toggleHrProfileOptionsExpand({ index: 2 });
   assert.equal(f.page.data.hrProfileTemplateForm.fields[2].optionsHiddenCount, 1);
 
+  // 添加新行后文字框要为光标保留一行。空行只影响编辑高度，不写入选项。
+  f = fixture();
+  f.page.data.hrProfileTemplateForm.fields = [optionField('a', 'A1\nA2'), { ...optionField('b', ''), label: 'B' }];
+  const act = detail => f.page.onHrTemplateEditorAction({ detail });
+  const input = value => act({ action: 'field-input', index: 1, field: 'optionsText', value });
+  const second = () => f.page.data.hrProfileTemplateForm.fields[1];
+  input('B1\n\nB2\n');
+  assert.equal(second().optionsRows, 4);
+  assert.deepEqual(plain(second().optionsList), ['B1', 'B2']);
+  assert.equal(second().optionsCount, 2);
+  input('B1\nB2\nB3\nB4\nB5\nB6\nB7');
+  act({ action: 'option-toggle-expand', index: 1 });
+  act({ action: 'remove-option', index: 1, optionIndex: 3 });
+  assert.equal(second().optionsCount, 6);
+  assert.equal(second().optionsExpanded, false, '短列表无需收起按钮');
+  assert.deepEqual(plain(f.page.data.hrTemplateExpandedOptionsIds), []);
+  input(second().optionsText + '\nB8');
+  assert.equal(second().optionsHiddenCount, 1);
+  act({ action: 'option-toggle-expand', index: 1 });
+  act({ action: 'remove-field', index: 1 });
+  f.modals[0].success({ confirm: false });
+  assert.equal(second().optionsExpanded, true, '取消删除应保留编辑和展开状态');
+  assert.deepEqual(plain(second().optionsList), ['B1', 'B2', 'B3', 'B5', 'B6', 'B7', 'B8']);
+  act({ action: 'remove-field', index: 1 });
+  act({ action: 'move-field', index: 1, dir: -1 });
+  f.modals[1].success({ confirm: true });
+  assert.deepEqual(plain(f.page.data.hrProfileTemplateForm.fields).map(field => field.id), ['b', 'a'],
+    '旧确认回调不能按已变化的下标删除另一资料项');
+  act({ action: 'remove-field', index: 0 });
+  f.modals[2].success({ confirm: true });
+  assert.deepEqual(plain(f.page.data.hrTemplateExpandedOptionsIds), []);
+  assert.equal(f.page.data.hrProfileTemplateForm.fields[0].optionsText, 'A1\nA2');
+  assert.equal(f.calls.length, 0);
+
+  // 旧的放弃确认不能关掉重新打开的编辑器。删除错误资料项后也要清除其错误状态。
+  f.page.cancelHrProfileTemplateEditor();
+  const discard = f.modals[3];
+  f.page.closeHrProfileTemplateEditor();
+  f.page.startCreateHrProfileTemplate();
+  discard.success({ confirm: true });
+  assert.equal(f.page.data.showHrTemplateEditor, true);
+  f.page.data.hrProfileTemplateForm = { name: 'fixture', fields: [
+    optionField('a', 'A1'), { ...optionField('b', ''), label: 'B' }
+  ] };
+  await f.page.saveHrProfileTemplate();
+  assert.equal(f.page.data.hrTemplateErrorCount, 1);
+  act({ action: 'toggle-field', fieldId: 'b' });
+  assert.equal(second().errorText, templateCopy.fieldOptionsRequired);
+  act({ action: 'remove-field', index: 1 });
+  f.modals[f.modals.length - 1].success({ confirm: true });
+  assert.equal(f.page.data.hrTemplateErrorCount, 0);
+  assert.equal(f.page.data.hrTemplateFormError, '');
+  assert.equal(f.calls.length, 0);
+
+  f = fixture();
+  const updates = [];
+  const update = f.page.setData.bind(f.page);
+  f.page.setData = (patch, done) => {
+    update(patch);
+    if (done) updates.push(done);
+  };
+  act({ action: 'add-field' });
+  act({ action: 'add-field' });
+  while (updates.length) updates.shift()();
+  assert.equal(f.page.data.hrProfileTemplateForm.fields.length, 3, '连续新增不能被先前的渲染回调覆盖');
+  assert.equal(f.page._setDataCount, 2);
+
+  // 序列值按保存和成员选择时的原文匹配。大小写不同的两项应能分别保留。
+  f = fixture();
+  f.page.data.hrProfileTemplateForm.fields = [optionField('a', 'A1\nA1'), { ...optionField('b', ''), label: 'B' }];
+  input('B1\nb1');
+  assert.equal(second().optionsDuplicateText, '');
+  input('B1\nb1\n B1 \nB1');
+  assert.equal(second().optionsDuplicateText, templateCopy.fieldOptionsDuplicate.replace('{0}', 'B1'));
+  act({ action: 'dedupe-options', index: 1 });
+  assert.equal(second().optionsText, 'B1\nb1');
+  assert.equal(second().optionsDuplicateText, '');
+  assert.equal(f.page.data.hrProfileTemplateForm.fields[0].optionsText, 'A1\nA1');
+  assert.equal(f.page.data.hrProfileTemplateForm.fields[0].optionsDuplicateText, templateCopy.fieldOptionsDuplicate.replace('{0}', 'A1'));
+  await f.page.saveHrProfileTemplate();
+  assert.deepEqual(plain(f.calls[0].data.fields[1].options), ['B1', 'b1']);
+
   // 选项顺序：按钮与拖动都只改行顺序，算改动，并决定保存顺序。
   f = fixture();
   f.page.data.hrProfileTemplateForm = { id: '', name: 'fixture', description: '', editMode: 'direct', fields: [
@@ -338,6 +424,20 @@ async function main() {
   assert.equal(f.page.data.hrProfileTemplateForm.fields[0].optionsText, '丙\n乙\n甲');
   await f.page.saveHrProfileTemplate();
   assert.equal(f.calls[0].data.fields[0].options.join(','), '丙,乙,甲', '保存顺序就是界面上的顺序');
+
+  f = fixture();
+  f.page.data.hrProfileTemplateForm = { id: '', name: 'fixture', description: '', editMode: 'direct', fields: [
+    optionField('o1', 'A1\nA2'), { ...optionField('o2', 'B1\nB2\nB3'), label: '序列项二' }
+  ] };
+  f.page.applyHrTemplateFields(f.page.data.hrProfileTemplateForm.fields);
+  f.page.markHrTemplateBaseline();
+  f.page.onHrTemplateEditorAction({ detail: { action: 'option-move', index: 1, optionIndex: 0, dir: 1 } });
+  f.page.onHrTemplateEditorAction({ detail: { action: 'option-drop', index: 1, fromIndex: 0, toIndex: 2 } });
+  f.page.onHrTemplateEditorAction({ detail: { action: 'remove-option', index: 1, optionIndex: 0 } });
+  assert.equal(f.page.data.hrTemplateDirty, true);
+  await f.page.saveHrProfileTemplate();
+  assert.deepEqual(plain(f.calls[0].data.fields).map(field => field.options), [['A1', 'A2'], ['B3', 'B2']],
+    '编辑第二组首个选项不能改写第一组，且保存顺序与最后一次操作一致');
 
   // 表格导入：按列名认类型，标识类按文本，号码/日期/数字都要认出来。
   f = fixture({ tableFile: {
@@ -365,13 +465,13 @@ async function main() {
   await f.page.saveHrProfileTemplate();
   assert.equal(f.calls.length, 0, '本地就能发现的问题不应该打扰服务端');
   assert.equal(f.page.data.hrTemplateFormError, templateCopy.template_name_required);
-  assert.equal(f.scrolls[f.scrolls.length - 1].selector, '.hr-template-editor', '模板名出错要回到编辑器顶部');
+  assert.equal(f.scrolls[f.scrolls.length - 1].fieldId, '', '模板名出错要回到编辑器顶部');
   f.page.data.hrProfileTemplateForm.name = 'fixture';
   await f.page.saveHrProfileTemplate();
   assert.equal(f.page.data.hrTemplateFormError, '有 1 处需要修改，已定位到第一处');
   assert.equal(f.page.data.hrTemplateErrorCount, 1);
   assert.equal(f.page.data.hrProfileTemplateForm.fields[0].errorText, templateCopy.field_name_required);
-  assert.equal(f.scrolls[f.scrolls.length - 1].selector, '#hr-template-field-v1');
+  assert.equal(f.scrolls[f.scrolls.length - 1].fieldId, 'v1');
 
   f = fixture();
   f.page.data.hrProfileTemplateForm = { id: '', name: 'fixture', description: '', editMode: 'direct', fields: [
@@ -388,7 +488,7 @@ async function main() {
   assert.equal(f.page.data.hrProfileTemplateForm.fields[2].errorText, '最小长度不能大于最大长度');
   assert.equal(f.page.data.hrProfileTemplateForm.fields[3].errorText, templateCopy.fieldNumberInvalid);
   assert.equal(f.page.data.hrProfileTemplateForm.fields[4].errorText, '序列资料项至少需要一个选项');
-  assert.equal(f.scrolls[f.scrolls.length - 1].selector, '#hr-template-field-v2', '滚到第一处问题');
+  assert.equal(f.scrolls[f.scrolls.length - 1].fieldId, 'v2', '滚到第一处问题');
 
   // —— 字段「填写说明」：多行可存、只改说明也算未保存、超长就地拦下 ——
   f = fixture();

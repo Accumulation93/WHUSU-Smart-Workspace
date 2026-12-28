@@ -23,11 +23,22 @@ body {
   background: var(--ui-page-background);
   background-attachment: fixed;
   color: var(--ui-text);
-  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--ui-font-family);
   font-size: var(--ui-type-body);
+  font-weight: var(--ui-weight-body);
   line-height: var(--ui-leading-body);
   -webkit-font-smoothing: antialiased;
   -webkit-text-size-adjust: 100%;
+}
+
+:where(button, input, select, textarea, option, optgroup) {
+  font-family: inherit;
+}
+
+input::placeholder,
+textarea::placeholder,
+input::file-selector-button {
+  font: inherit;
 }
 
 h1,
@@ -100,19 +111,21 @@ a {
 .card-title {
   color: var(--ui-text);
   font-size: var(--ui-type-section);
-  font-weight: 800;
+  font-weight: var(--ui-weight-heading);
   line-height: var(--ui-leading-heading);
 }
 
 .muted {
   color: var(--ui-text-muted);
   font-size: var(--ui-type-meta);
+  font-weight: var(--ui-weight-body);
   line-height: var(--ui-leading-body);
 }
 
 .soft {
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-caption);
+  font-weight: var(--ui-weight-body);
   line-height: var(--ui-leading-body);
 }
 
@@ -134,7 +147,7 @@ a {
   padding-left: var(--ui-section-title-inset);
   color: var(--ui-text);
   font-size: var(--ui-type-section);
-  font-weight: 800;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-heading);
 }
 
@@ -204,6 +217,49 @@ a {
   color: var(--ui-chip-sky-text);
 }
 
+.ui-static-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ui-static-badge-height);
+  max-width: 100%;
+  padding: var(--ui-static-badge-y) var(--ui-static-badge-x);
+  border-radius: var(--ui-compact-radius);
+  font-size: var(--ui-type-meta);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  vertical-align: middle;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ui-static-badge:not(.chip-green, .chip-sky, .chip-orange) {
+  border: 1px solid var(--ui-line-blue);
+  background: var(--ui-static-badge-bg);
+  color: var(--ui-blue-700);
+}
+.ui-static-badge--index {
+  min-width: var(--ui-static-badge-height);
+  padding-inline: calc(var(--ui-static-badge-x) - 2px);
+}
+.ui-question-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-inline-gap);
+}
+.ui-question-title {
+  flex: 1 1 5em;
+  min-width: 0;
+  font-weight: var(--ui-weight-emphasis);
+  overflow-wrap: anywhere;
+}
+.ui-question-heading > .ui-static-badge--score {
+  margin-inline-start: auto;
+  word-break: keep-all;
+}
+
 /* ---------- 按钮 ---------- */
 
 /*
@@ -227,7 +283,14 @@ a {
   text-align: center;
   overflow-wrap: anywhere;
   cursor: pointer;
-  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  transition: transform 0.16s ease;
+}
+
+:where(.btn, .btn-quiet, .ui-action-compact, .shell-back, .app-search-clear, .search-clear, .message-text-action) {
+  box-shadow: none;
+  text-shadow: none;
+  filter: none;
+  backdrop-filter: none;
 }
 
 button:disabled,
@@ -247,39 +310,34 @@ button:disabled,
   transform: translateY(0.5px);
 }
 
-.btn-primary {
-  border-color: rgba(255, 255, 255, 0.24);
-  background: linear-gradient(135deg, var(--ui-blue-700) 0%, var(--ui-blue-800) 100%);
-  color: #ffffff;
-  box-shadow: 0 6px 14px rgba(37, 99, 235, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-
-.btn-secondary {
-  border-color: rgba(191, 219, 254, 0.86);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.88) 100%);
+.btn-secondary,
+.btn-quiet {
+  border: 1px solid var(--ui-action-secondary-border);
+  background: var(--ui-action-secondary-bg);
   color: var(--ui-secondary-text);
-  box-shadow: 0 4px 9px rgba(15, 23, 42, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.84);
+  box-shadow: var(--ui-action-secondary-shadow);
+}
+:where(.btn-secondary, .btn-quiet):where(:not(:disabled, .btn-quiet-primary, .btn-quiet-danger, .btn-revoke, [aria-pressed], [aria-expanded], [aria-selected], .compact-choice)):active {
+  background: var(--ui-action-secondary-pressed);
+  box-shadow: var(--ui-action-pressed-shadow);
 }
 
 .btn-danger {
-  border-color: rgba(255, 255, 255, 0.2);
-  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%);
-  color: #ffffff;
-  box-shadow: 0 6px 14px rgba(239, 68, 68, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border-color: transparent;
+  background: var(--ui-danger);
+  color: var(--ui-on-primary);
 }
 
 /* 文字按钮是紧凑圆角矩形，不是胖胶囊。 */
-.btn-quiet {
+.btn-quiet,
+.ui-action-compact:where(:not(.btn)) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--ui-label-gap);
   min-height: var(--ui-compact-height);
   padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x);
-  border: 1px solid rgba(191, 219, 254, 0.76);
   border-radius: var(--ui-compact-radius);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(239, 246, 255, 0.78));
-  color: var(--ui-secondary-text);
   font-family: inherit;
   font-size: var(--ui-type-caption);
   font-weight: 700;
@@ -288,11 +346,27 @@ button:disabled,
   cursor: pointer;
 }
 
-.btn-quiet-primary {
+/* An expanded tool or active filter is a selection, even when it uses the compact primary class. */
+.btn-quiet-primary:is([aria-pressed], [aria-expanded]) {
   color: var(--ui-on-primary);
   background: var(--ui-compact-primary-bg);
   border-color: transparent;
   box-shadow: var(--ui-compact-primary-shadow);
+}
+
+:is(.btn-primary, .btn-quiet-primary):not([aria-pressed], [aria-expanded], [aria-selected], .compact-choice, .tab) {
+  color: var(--ui-action-primary-text);
+  border-color: transparent;
+  background: var(--ui-action-primary-bg);
+  background-origin: border-box;
+  background-clip: border-box;
+  background-repeat: no-repeat;
+  box-shadow: var(--ui-action-primary-shadow);
+}
+
+:is(.btn-primary, .btn-quiet-primary):not(:disabled, [aria-disabled="true"], [aria-pressed], [aria-expanded], [aria-selected], .compact-choice, .tab):active {
+  background-color: var(--ui-action-primary-pressed);
+  box-shadow: var(--ui-action-pressed-shadow);
 }
 
 /* Compact options use aria-pressed or a real checkbox. Full rows retain their own selected border. */
@@ -301,24 +375,41 @@ button:disabled,
   overflow-wrap: anywhere;
   white-space: normal;
 }
+/* Keep labels stable across selection and scoped font resets. Full cards emphasize only the title. */
+:root :is(button, label).compact-choice,
+button.btn-quiet[aria-pressed],
+button.selection-option-card:where(:not(:has(> *))),
+.selection-identity > strong,
+.work-group-label > strong {
+  font-weight: var(--ui-weight-emphasis);
+}
 :root button.compact-choice[aria-pressed="true"],
 :root button.btn-quiet[aria-pressed="true"],
 :root label.compact-choice:has(input:checked),
 .authorization-workspace .choice-grid .selected,
 .authorization-picker-tools .selected {
   border-color: transparent;
-  color: var(--ui-blue-800);
-  background: var(--ui-option-selected-bg);
-  box-shadow: var(--ui-field-shadow);
-  font-weight: 700;
+  color: var(--ui-on-primary);
+  background: var(--ui-choice-selected-fill) no-repeat border-box;
+  box-shadow: var(--ui-choice-selected-shadow);
+  font-weight: var(--ui-weight-emphasis);
 }
-button.compact-choice[aria-pressed="true"] .list-row-title { color: inherit; }
+button.compact-choice[aria-pressed="true"] .list-row-title,
+button.btn-quiet[aria-pressed="true"] > .soft,
+button.compact-choice[aria-pressed="true"] > .muted,
+label.compact-choice:has(input:checked) > .muted { color: inherit; }
 button.compact-choice:focus-visible,
 button.btn-quiet[aria-pressed]:focus-visible,
 button.selection-option-card:focus-visible,
 label.compact-choice:has(input:focus-visible) {
   outline: 2px solid var(--ui-blue-700);
   outline-offset: -2px;
+}
+button.compact-choice[aria-pressed="true"]:focus-visible,
+button.btn-quiet[aria-pressed="true"]:focus-visible,
+label.compact-choice:has(input:checked:focus-visible) {
+  outline-color: var(--ui-on-primary);
+  outline-offset: -3px;
 }
 
 .selection-actions {
@@ -334,11 +425,181 @@ label.compact-choice:has(input:focus-visible) {
   white-space: normal;
 }
 
-.btn-quiet-danger {
-  border-color: rgba(254, 202, 202, 0.9);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(254, 242, 242, 0.84));
-  color: #b91c1c;
+/* Shared button shapes. Pages own placement, wrapping and available width. */
+.btn.btn-revoke {
+  border-radius: var(--ui-compact-radius);
 }
+
+/* Compact commands share one surface. Choices, field values and tools keep their own states. */
+:is(.btn-quiet, .btn-small, .btn-sm, .ui-action-compact):not(
+  .btn-quiet-primary, .btn-primary, [aria-pressed], [aria-selected], .compact-choice,
+  .drag-handle, .condition-choice, .next-approver-choice, .scope-summary, .usability-head,
+  .signing-panel-close, .signing-custom-color, .signing-actions > button,
+  .signing-pages > button, .signing-footer-tools > [aria-expanded], .time-display > button
+) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--ui-action-compact-text);
+  background: var(--ui-action-compact-bg) no-repeat border-box;
+  border: 1px solid var(--ui-action-compact-border);
+  box-shadow: var(--ui-action-compact-shadow);
+}
+.btn-quiet-danger,
+:is(.btn-quiet, .btn-small, .btn-sm, .ui-action-compact).btn-danger,
+.ui-action-danger {
+  --ui-action-compact-text: var(--ui-action-compact-danger-text);
+  --ui-action-compact-bg: var(--ui-action-compact-danger-bg);
+  --ui-action-compact-border: var(--ui-action-compact-danger-border);
+}
+:is(.btn-quiet, .btn-small, .btn-sm, .ui-action-compact):active {
+  --ui-action-compact-shadow: var(--ui-action-pressed-shadow);
+}
+.btn.btn-revoke,
+.btn.directory-small-action,
+.directory-small-actions .btn,
+.keyboard-row .btn,
+.signing-workspace .tab,
+.signing-workspace .btn-quiet,
+.signing-footer .btn,
+.btn.calendar-condition-action,
+.btn.calendar-participants-action {
+  font-size: var(--ui-type-meta);
+}
+.btn.directory-icon-action,
+.authorization-tools > button,
+.signing-workspace .tab,
+.signing-workspace .btn-quiet,
+.signing-footer .btn,
+.btn.calendar-condition-action,
+.btn.calendar-participants-action {
+  border-radius: var(--ui-compact-radius);
+}
+.keyboard-numpad .btn { font-size: var(--ui-type-value); }
+@media (max-width: 519px) {
+  .tabs.objective-tabs > .tab { font-size: var(--ui-admin-tab-font-size); }
+}
+
+/* Text actions, disclosure controls, navigation and active rows. */
+.audit-row-open,
+.message-open,
+button.search-clear,
+button.question-preview,
+button.copy-source-choice,
+button.copy-disclosure,
+button.authorization-disclosure,
+button.audit-round-heading,
+button.publication-group-head {
+  background: transparent;
+  border: 0;
+  color: var(--ui-text);
+  font: inherit;
+}
+button.search-clear { border-radius: var(--ui-compact-radius); }
+button.copy-disclosure { border-radius: var(--ui-list-radius); }
+button.publication-group-head { border-radius: var(--ui-card-radius); }
+button.authorization-disclosure { color: inherit; }
+.person-name { color: inherit; text-decoration: none; }
+.person-link { cursor: pointer; }
+.person-link:active { opacity: .72; }
+.person-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+button:is(.list-row, .selection-option-card, .calendar-event),
+.result-rank-card[role="button"] {
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+button:is(.nature-option, .audit-submission, .copy-selection, .calendar-event) {
+  color: var(--ui-text);
+}
+button:is(.template-row, .role-row),
+.result-rank-card {
+  border: var(--ui-list-border);
+  border-radius: var(--ui-list-radius);
+  background: var(--ui-list-bg);
+  color: var(--ui-text);
+  font-size: var(--ui-type-body);
+}
+button:is(.template-row-active, .role-row-current) {
+  background: var(--ui-option-selected-bg);
+  border-color: var(--ui-line-blue);
+}
+button.result-record {
+  border-color: var(--ui-line-blue);
+  background: var(--ui-card-bg);
+}
+button.result-board.selected { border-color: var(--ui-line-blue); background: var(--ui-filter-bg); }
+.result-rank-card {
+  box-shadow: var(--ui-list-shadow);
+  backdrop-filter: var(--ui-surface-blur);
+}
+.result-rank-card.rank-gold { background: var(--ui-rank-gold-bg); border-color: var(--ui-rank-gold-border); }
+.result-rank-card.rank-silver { background: var(--ui-rank-silver-bg); border-color: var(--ui-rank-silver-border); }
+.result-rank-card.rank-bronze { background: var(--ui-rank-bronze-bg); border-color: var(--ui-rank-bronze-border); }
+button:is(.directory-position, .target-card):focus-visible,
+.selection-chosen > button:focus-visible {
+  outline: 2px solid var(--ui-blue-700);
+  outline-offset: 2px;
+}
+.selection-chosen > button:focus-visible { outline-offset: -2px; }
+.score-question-current { border-color: var(--ui-blue-500); }
+
+/* Selection controls keep the existing state treatment. */
+button:is(.dimension-option, .choice-card, .tag-option, .directory-nature-any, .signing-width-option) {
+  background: var(--ui-action-secondary-bg);
+  border: 1px solid var(--ui-action-secondary-border);
+  border-radius: var(--ui-compact-radius);
+  color: var(--ui-text);
+  font-size: inherit;
+}
+button.tag-option { color: var(--ui-text-body); font-size: var(--ui-type-label); }
+button.signing-width-option { color: var(--ui-text-muted); font-size: var(--ui-type-micro); }
+.scope-actions button { font-size: var(--ui-type-control); }
+button.period-choice.selected {
+  color: var(--ui-blue-800);
+  border-color: var(--ui-blue-700);
+  background: var(--ui-chip-blue-bg);
+}
+.signing-layer-item {
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-compact-radius);
+  background: var(--ui-card-bg);
+}
+.signing-layer-item[aria-selected="true"] { border-color: var(--ui-blue-700); background: var(--ui-option-selected-bg); }
+
+/* Calendar dates, time handles and schedule cells. */
+button.calendar-date {
+  font-size: var(--ui-type-body);
+  border: var(--ui-result-label-border);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-result-label-bg);
+  color: var(--ui-text);
+}
+button.calendar-selected { background: var(--ui-option-selected-bg); }
+button.calendar-outside { color: var(--ui-text-muted); }
+button.calendar-event { font-size: var(--ui-type-body); }
+.field-input.date-surface { font-size: var(--ui-type-caption); }
+button:is(.admin-handle, .booking-handle) {
+  border: 0;
+  font-size: var(--ui-type-caption);
+  background: transparent;
+  color: var(--ui-blue-700);
+}
+button:is(.admin-handle, .booking-handle).end { color: var(--ui-chip-green-text); }
+:is(.admin-handle-label, .booking-handle-label) {
+  border-radius: var(--ui-compact-radius);
+  background: var(--ui-action-secondary-bg);
+  box-shadow: var(--ui-action-secondary-shadow);
+  font-weight: var(--ui-weight-emphasis);
+}
+.schedule-block, .schedule-target { border: 0; }
+.schedule-target { background: transparent; }
+.schedule-target:focus-visible { outline: 2px solid var(--ui-blue-700); }
+.schedule-block.open { background: var(--ui-chip-green-bg); }
+.schedule-block.event { font-size: var(--ui-type-micro); color: var(--ui-text); }
+.schedule-block.booked { background: var(--ui-chip-orange-bg); }
+.schedule-block.pending { background: var(--ui-chip-sky-bg); }
+.schedule-block.activity { background: var(--ui-chip-blue-bg); }
 
 /* ---------- 表单 ---------- */
 
@@ -351,8 +612,18 @@ label.compact-choice:has(input:focus-visible) {
 .field-label {
   color: var(--ui-text);
   font-size: var(--ui-type-label);
-  font-weight: 700;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-control);
+}
+
+/* Empty options and free text retain body weight. */
+select.field-input,
+.wrapping-select-value {
+  font-weight: var(--ui-weight-emphasis);
+}
+select.field-input:has(option[value=""]:checked),
+.wrapping-select:has(> select option[value=""]:checked) > .wrapping-select-value {
+  font-weight: var(--ui-weight-body);
 }
 
 /*
@@ -372,6 +643,12 @@ label.compact-choice:has(input:focus-visible) {
   font-family: inherit;
   font-size: var(--ui-type-body);
   line-height: var(--ui-leading-body);
+}
+
+.field-input::placeholder { color: var(--ui-text-muted); opacity: 1; }
+
+textarea.field-input {
+  align-content: safe center;
 }
 
 .field-input:focus {
@@ -432,13 +709,13 @@ label.compact-choice:has(input:focus-visible) {
 .list-row-title {
   color: var(--ui-text);
   font-size: var(--ui-type-emphasis);
-  font-weight: 700;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-heading);
   overflow-wrap: anywhere;
 }
 
 .list-row-time {
-  color: var(--ui-text-soft);
+  color: var(--ui-text-muted);
   font-size: var(--ui-type-caption);
   line-height: var(--ui-leading-body);
 }
@@ -492,6 +769,8 @@ label.compact-choice:has(input:focus-visible) {
 
 .app-loading { display: inline-flex; align-items: center; justify-content: center; gap: var(--ui-inline-gap); color: var(--ui-blue-700); min-width: 0; }
 .app-loading .spinner { flex: none; }
+:is(.btn-primary, .btn-quiet-primary) .app-loading { color: inherit; }
+:is(.btn-primary, .btn-quiet-primary) .spinner { border-top-color: currentColor; }
 
 @keyframes sharedSpin {
   to {
@@ -521,7 +800,7 @@ label.compact-choice:has(input:focus-visible) {
   color: #49627f;
   font-family: inherit;
   font-size: var(--ui-type-label);
-  font-weight: 700;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-control);
   text-align: center;
   overflow-wrap: anywhere;
@@ -603,7 +882,7 @@ label.compact-choice:has(input:focus-visible) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
   color: rgba(255, 255, 255, 0.94);
   font-size: var(--ui-type-caption);
-  font-weight: 700;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-control);
   text-align: right;
   overflow-wrap: anywhere;
@@ -615,7 +894,7 @@ label.compact-choice:has(input:focus-visible) {
   margin-top: 10px;
   color: #ffffff;
   font-size: var(--ui-type-page);
-  font-weight: 800;
+  font-weight: var(--ui-weight-heading);
   line-height: 1.3;
   letter-spacing: 0.5px;
   text-shadow: 0 3px 8px rgba(0, 0, 0, 0.08);
@@ -635,7 +914,7 @@ label.compact-choice:has(input:focus-visible) {
 .workspace-identity {
   color: rgba(255, 255, 255, 0.92);
   font-size: var(--ui-type-label);
-  font-weight: 700;
+  font-weight: var(--ui-weight-emphasis);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -688,7 +967,7 @@ label.compact-choice:has(input:focus-visible) {
   margin-top: 1.5px;
   color: #ffffff;
   font-size: var(--ui-type-value);
-  font-weight: 800;
+  font-weight: var(--ui-weight-heading);
   line-height: var(--ui-leading-heading);
   overflow-wrap: anywhere;
 }
@@ -698,7 +977,7 @@ label.compact-choice:has(input:focus-visible) {
   margin-top: 1.5px;
   color: rgba(239, 246, 255, 0.88);
   font-size: var(--ui-type-caption);
-  font-weight: 700;
+  font-weight: var(--ui-weight-emphasis);
   line-height: var(--ui-leading-body);
   overflow-wrap: anywhere;
 }

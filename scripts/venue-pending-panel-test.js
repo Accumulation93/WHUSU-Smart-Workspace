@@ -14,6 +14,107 @@ const deferred = () => {
   return { promise, resolve };
 };
 
+async function verifyPendingAccess() {
+  const { getErrorText, createResultError } = require('../miniprogram/utils/api');
+  const feedback = require('../miniprogram/locales/zh-CN/requestFeedback');
+  const calls = [], replies = [], notices = [];
+  const session = {
+    beginRequest(host, key) {
+      host.seq = host.seq || {};
+      host.seq[key] = (host.seq[key] || 0) + 1;
+      return { key, seq: host.seq[key] };
+    },
+    isRequestCurrent(host, request) { return host.seq[request.key] === request.seq; }
+  };
+
+  const report = [];
+  for (const [file, load, detail, failure] of [
+    [filename, 'loadData', 'viewDetail', 'loadFailed'],
+    [path.join(root, 'miniprogram/subpackages/venue/pages/venueBooking/venueBooking.js'), 'loadPendingData', 'viewApprovalDetail', 'pendingLoadFailed']
+  ]) {
+    const localRequire = createRequire(file);
+    let host;
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+      Component(value) { host = { ...value.methods, data: value.data }; },
+      Page(value) { host = value; },
+      require(request) {
+        if (request.endsWith('/utils/api')) return {
+          getErrorText, createResultError, showShortToast(message) { notices.push(message); },
+          async callFunction(options) {
+            calls.push(options.name);
+            const value = replies.shift();
+            if (value instanceof Error) throw value;
+            return value;
+          }
+        };
+        if (request.endsWith('/utils/orgSession')) return session;
+        if (request.endsWith('/utils/dialogFocus') || request.endsWith('/utils/dialogKeyboard')) return {};
+        return localRequire(request);
+      }
+    }, { filename: file });
+    host._isPageVisible = true;
+    host.setData = patch => Object.assign(host.data, patch);
+    host.data.activeTab = 'approvals';
+    const success = { status: 'success', pending: [{ id: 'b1', status: 'pending', canProcessInCurrentContext: true,
+      currentFlowId: 'f1', approvalFlowId: 'f1', approvalTotalSteps: 2, approvalCurrentStep: 0,
+      flowSummary: [{ flowId: 'f1', stepIndex: 0, totalSteps: 2, allowDesignateNext: true }] }] };
+    const event = { currentTarget: { dataset: { id: 'b1' } } };
+    const row = { load };
+    replies.push(success, new Error('offline'));
+    await host[load]();
+    await host[load]();
+    row.retained = host.data.pending.length;
+    host.openApprove(event);
+    row.networkBlocked = !host.data.approvalVisible;
+    host.closeApproval();
+
+    replies.push(success, { status: 'forbidden' });
+    await host[load]();
+    await host[load]();
+    host[detail](event);
+    row.manualRows = host.data.pending.length;
+    row.detailVisible = host.data.approvalVisible;
+    host.closeApproval();
+
+    const late = deferred();
+    replies.push(success, late.promise, Object.assign(new Error('denied'), { statusCode: 403 }));
+    await host[load]();
+    host.openApprove(event);
+    const opening = host.openNextApproverPicker();
+    await host.checkForUpdates();
+    late.resolve({ status: 'success', candidates: [{ assignmentId: 'late' }] });
+    await opening;
+    row.pollBlocked = host.data[failure];
+    row.pollRows = host.data.pending.length;
+    row.approvalVisible = host.data.approvalVisible;
+    row.pickerVisible = host.data.nextApproverPickerVisible;
+    row.reason = host.data.pendingErrorText;
+    const before = calls.length;
+    if (host.data[failure]) await host.submitApproval();
+    assert.equal(calls.length, before);
+    const oldPoll = deferred();
+    replies.push(oldPoll.promise, success);
+    const polling = host.checkForUpdates();
+    await host[load]();
+    oldPoll.resolve({ status: 'forbidden' });
+    await polling;
+    row.recovered = !host.data[failure] && host.data.pending.length === 1;
+    report.push(row);
+  }
+  for (const row of report) {
+    assert.equal(row.retained, 1);
+    assert.ok(row.networkBlocked);
+    assert.equal(row.manualRows, 0);
+    assert.equal(row.detailVisible, false);
+    assert.ok(row.pollBlocked);
+    assert.equal(row.pollRows, 0);
+    assert.equal(row.approvalVisible, false);
+    assert.equal(row.pickerVisible, false);
+    assert.equal(row.reason, feedback.forbidden);
+    assert.ok(row.recovered);
+  }
+}
+
 function harness() {
   let definition;
   const calls = [], timers = new Set(), listeners = new Set(), events = [], replies = [];
@@ -66,7 +167,99 @@ function harness() {
   return { host, definition, calls, timers, listeners, events, replies, changeScope() { scope++; } };
 }
 
+async function verifyApprovalHistory() {
+  const feedback = require('../miniprogram/locales/zh-CN/requestFeedback');
+  const { getErrorText } = require('../miniprogram/utils/api');
+  const replies = [], calls = [], routes = [], notices = [];
+  function openPage(name) {
+    const file = path.join(root, 'miniprogram/subpackages/venue/pages', name, name + '.js');
+    const localRequire = createRequire(file);
+    let page;
+    const session = {
+      consume() { return { changed: false }; },
+      beginRequest(owner) { return owner.version = (owner.version || 0) + 1; },
+      isRequestCurrent(owner, version) { return owner.version === version; },
+      invalidateRequests(owner) { owner.version = (owner.version || 0) + 1; }
+    };
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
+      Page(value) { page = value; },
+      require(request) {
+        if (request.endsWith('/utils/api')) return {
+          getErrorText, showShortToast(message) { notices.push(message); },
+          async callFunction(options) {
+            calls.push(options);
+            const result = replies.shift();
+            if (result instanceof Error) throw result;
+            return result;
+          }
+        };
+        if (request.endsWith('/utils/orgSession')) return session;
+        if (request.endsWith('/utils/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 64 }) };
+        if (request.endsWith('/utils/trustedNavigation')) return { navigateToTrustedRoute(url) { routes.push(url); } };
+        return localRequire(request);
+      }
+    }, { filename: file });
+    page.setData = patch => Object.assign(page.data, patch);
+    return page;
+  }
+
+  const history = openPage('venueApprovalHistory');
+  const event = { currentTarget: { dataset: { id: 'b1' } } };
+  const success = { status: 'success', history: [{ id: 'b1', status: 'approved' }] };
+  replies.push(success, { status: 'forbidden' }, new Error('offline'), { status: 'success' }, { status: 'success', history: [] });
+  await history.loadData();
+  history.viewDetail(event);
+  assert.equal(routes.length, 1);
+  assert.ok(routes[0].endsWith('/venueApprovalHistoryDetail?id=b1'));
+  await history.loadData();
+  assert.equal(history.data.errorText, feedback.forbidden);
+  assert.equal(history.data.history.length, 0);
+  history.viewDetail(event);
+  assert.equal(routes.length, 1, '刷新被拒后旧卡片不得再打开详情');
+  for (let index = 0; index < 2; index++) {
+    await history.loadData();
+    assert.equal(history.data.historyLoaded, false);
+    assert.ok(history.data.errorText && history.data.retryAction);
+  }
+  await history.loadData();
+  assert.equal(history.data.historyLoaded, true);
+  assert.equal(history.data.history.length, 0);
+  assert.equal(history.data.errorText, '');
+  const late = deferred();
+  replies.push(late.promise);
+  const pending = history.loadData();
+  history.onHide();
+  late.resolve(success);
+  await pending;
+  assert.equal(history.data.history.length, 0);
+
+  const detail = openPage('venueApprovalHistoryDetail');
+  const before = calls.length;
+  detail.onLoad({});
+  detail.onShow();
+  assert.equal(detail.data.errorText, feedback.resourceUnavailable);
+  assert.equal(calls.length, before);
+  detail.onLoad({ id: 'b1' });
+  const comment = 'W'.repeat(260);
+  replies.push({ status: 'forbidden' }, { status: 'success', detail: {
+    id: 'b1', status: 'pending', myAction: 'approved', approvalProgress: {
+      flowId: 'f1', currentStep: 1, totalSteps: 2, snapshots: [{ flowId: 'f1', stepIndex: 0, comment }]
+    }
+  } });
+  await detail.loadDetail();
+  assert.equal(detail.data.detail, null);
+  assert.equal(notices.at(-1), feedback.forbidden);
+  await detail.loadDetail();
+  assert.equal(calls.at(-1).data.id, 'b1');
+  assert.equal(detail.data.errorText, '');
+  const steps = detail.data.detail._flowTimeline;
+  assert.deepEqual(steps.map(item => item.state), ['done', 'active']);
+  assert.equal(steps[0].comment, comment);
+}
+
 async function run() {
+  await verifyApprovalHistory();
+  await verifyPendingAccess();
   const h = harness();
   const delayed = deferred();
   h.replies.push(delayed.promise);

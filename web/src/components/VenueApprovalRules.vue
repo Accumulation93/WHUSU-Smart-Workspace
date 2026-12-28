@@ -19,13 +19,35 @@
     <AppLoading v-if="referencesLoading" :text="copy.common.loading" />
     <template v-if="referencesError"><p role="alert" class="notice-line">{{ referencesError }}</p><button type="button" class="btn-quiet" @click="loadRuleReferences">{{ copy.common.retry }}</button></template>
     <label v-if="editor.ruleType === 'identity'" class="field"><span class="field-label">{{ flowCopy.identity }}</span><select v-model="editor.approverIdentityId" class="field-input" :disabled="blocked || referencesLoading"><option value="">{{ flowCopy.chooseIdentity }}</option><option v-for="item in ruleReferences.identities" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-    <div v-if="editor.ruleType === 'person'" class="field"><span class="field-label">{{ flowCopy.approver }}</span><button type="button" class="field-input" :disabled="blocked || referencesLoading || !!referencesError" @click="approverPicker = true">{{ selectedApprover ? selectedApprover.name + ' · ' + selectedApprover.assignmentLabel : flowCopy.chooseApprover }}</button></div>
-    <label class="field"><span class="field-label">{{ flowCopy.department }}</span><select v-model="editor.scopeDepartmentId" class="field-input" :disabled="blocked || referencesLoading" @change="editor.scopeWorkGroupId = ''"><option value="">{{ flowCopy.allDepartments }}</option><option v-for="item in ruleReferences.departments" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
-    <label class="field"><span class="field-label">{{ flowCopy.workGroup }}</span><select v-model="editor.scopeWorkGroupId" class="field-input" :disabled="blocked || referencesLoading"><option value="">{{ flowCopy.allWorkGroups }}</option><option v-for="item in ruleReferences.workGroups.filter(item => !editor.scopeDepartmentId || item.departmentId === editor.scopeDepartmentId)" :key="item.id" :value="item.id">{{ item.name }}</option></select></label>
+    <div v-if="editor.ruleType === 'person' && !referencesLoading && !referencesError" class="field">
+      <span class="field-label">{{ flowCopy.approver }}</span>
+      <button type="button" class="field-input rule-approver" :disabled="blocked || referencesLoading || !!referencesError" @click="approverPicker = true">
+        <template v-if="selectedApprover">
+          <strong class="break-all">{{ selectedApprover.name }}</strong>
+          <AssignmentTags :assignment="selectedApprover" show-missing />
+        </template>
+        <template v-else>{{ editor.approverAssignmentId ? flowCopy.unavailableReference : flowCopy.chooseApprover }}</template>
+      </button>
+    </div>
+    <label class="field"><span class="field-label">{{ flowCopy.department }}</span>
+      <button type="button" class="field-input" :aria-label="flowCopy.department" :disabled="scopeBlocked" @click="scopePicker = 'department'">
+        {{ editor.scopeDepartmentId ? departmentNames.get(editor.scopeDepartmentId) || flowCopy.unavailableReference : flowCopy.allDepartments }}
+      </button>
+    </label>
+    <label class="field"><span class="field-label">{{ flowCopy.workGroup }}</span>
+      <button type="button" class="field-input" :aria-label="flowCopy.workGroup" :disabled="scopeBlocked" @click="scopePicker = 'workGroup'">
+        <WorkGroupLabel v-if="selectedGroup" :name="selectedGroup.displayName" :department="selectedGroup.departmentName" />
+        <template v-else>{{ editor.scopeWorkGroupId ? flowCopy.unavailableReference : flowCopy.allWorkGroups }}</template>
+      </button>
+    </label>
     <p v-if="notice" role="alert" class="notice-line">{{ notice }}</p><template v-if="loadNotice"><p role="alert" class="notice-line">{{ loadNotice }}</p><button type="button" class="btn-quiet" :disabled="loading || busy" @click="load">{{ copy.common.retry }}</button></template>
     <template #footer><button type="button" class="btn btn-primary" :disabled="blocked || referencesLoading || !!referencesError" @click="saveRule">{{ ui.copy_f7597cecf5 }}</button></template>
   </GlassDialog>
-  <PersonnelPicker v-if="approverPicker && editor?.type === 'rule'" :title="flowCopy.chooseApprover" :multiple="false" :options="ruleReferences.assignments" :value="selectedApprover ? [selectedApprover] : []" @cancel="approverPicker = false" @confirm="chooseRuleApprover" />
+  <PersonnelPicker v-if="approverPicker && editor?.type === 'rule'" :title="flowCopy.chooseApprover" :multiple="false" :options="ruleReferences.assignments" :value="editor.approverAssignmentId ? [{ assignmentId: editor.approverAssignmentId }] : []" @cancel="approverPicker = false" @confirm="chooseRuleApprover" />
+  <DictionaryPicker v-if="scopePicker && editor?.type === 'rule'" single :busy="scopeBlocked"
+    :title="flowCopy[scopePicker]" :options="scopePicker === 'department' ? ruleReferences.departments : eligibleGroups"
+    :filters="scopePicker === 'workGroup' ? workGroupFilters(ruleReferences.departments, [editor.scopeDepartmentId]) : []"
+    :value="scopeSelection ? [scopeSelection] : []" @cancel="scopePicker = ''" @confirm="chooseScope" />
 </template>
 <script setup>
 import { useAdminCapability, useAdminAuthorizationAccess } from '@/runtime/adminCapabilities.js';
@@ -42,6 +64,11 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import GlassDialog from '@/components/GlassDialog.vue';
 import UiSwitch from '@/components/UiSwitch.vue';
 import PersonnelPicker from '@/components/PersonnelPicker.vue';
+import AssignmentTags from '@/components/AssignmentTags.vue';
+import DictionaryPicker from '@/components/DictionaryPicker.vue';
+import WorkGroupLabel from '@/components/WorkGroupLabel.vue';
+import { workGroupFilters, workGroupIndex, workGroupsForDepartments } from '@/runtime/objectPickerFilters.js';
+import { confirmDepartmentChange } from '@/runtime/workGroupSelection.js';
 import VenueFlowEditor from '@/components/VenueFlowEditor.vue';
 import copy from '@/locales/zh-CN/index.js';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
@@ -59,6 +86,13 @@ const referencesLoading = ref(false), referencesError = ref(''), approverPicker 
 const selectedApprover = computed(() => ruleReferences.value.assignments.find(item => item.assignmentId === editor.value?.approverAssignmentId));
 let referencesGeneration = 0;
 const blocked = computed(() => busy.value || loading.value || !!loadNotice.value || awaitingRead.value);
+const scopePicker = ref('');
+const scopeBlocked = computed(() => blocked.value || referencesLoading.value || !!referencesError.value);
+const scopeSelection = computed(() => scopePicker.value === 'department' ? editor.value?.scopeDepartmentId : editor.value?.scopeWorkGroupId);
+const departmentNames = computed(() => new Map(ruleReferences.value.departments.map(item => [item.id, item.name])));
+const groups = computed(() => [...workGroupIndex(ruleReferences.value).values()]);
+const eligibleGroups = computed(() => workGroupsForDepartments(groups.value, [editor.value?.scopeDepartmentId]));
+const selectedGroup = computed(() => eligibleGroups.value.find(item => item.id === editor.value?.scopeWorkGroupId));
 const flags = [{ key: 'allow_user_select', label: ui.copy_6f806672e2 }, { key: 'allow_designate_first', label: ui.allowDesignateFirstApprover }, { key: 'allow_designate_next', label: ui.allowDesignateNextApprover }];
 const ruleLabels = { direct: ui.copy_4f15bb9939, admin: ui.copy_af20193574, identity: ui.copy_fa045c9cde, person: ui.copy_777a6a2574 };
 const scope = () => [session.context?.organizationId, session.context?.contextId].join('|'); const originalScope = scope(); let disposed = false, generation = 0;
@@ -84,7 +118,7 @@ async function load() {
   } catch (error) { if (current() && request === generation) loadNotice.value = errorText(error, ui.copy_e52119b17e); }
   finally { if (current() && request === generation) loading.value = false; }
 }
-function closeEditor() { if (!busy.value && !awaitingRead.value) { editor.value = null; approverPicker.value = false; referencesGeneration++; } }
+function closeEditor() { if (!busy.value && !awaitingRead.value) { editor.value = null; approverPicker.value = false; scopePicker.value = ''; referencesGeneration++; } }
 async function loadRuleReferences() {
   const request = ++referencesGeneration; referencesLoading.value = true; referencesError.value = '';
   try {
@@ -96,10 +130,33 @@ async function loadRuleReferences() {
     if (current() && request === referencesGeneration) referencesError.value = errorText(error, ui.copy_e52119b17e);
   } finally { if (current() && request === referencesGeneration) referencesLoading.value = false; }
 }
+async function chooseScope(selected) {
+  const draft = editor.value;
+  const key = scopePicker.value;
+  if (scopeBlocked.value || !current() || draft?.type !== 'rule' || !key) return;
+  scopePicker.value = '';
+  const id = selected[0] || '';
+  const department = key === 'department';
+  const options = department ? ruleReferences.value.departments : eligibleGroups.value;
+  if (selected.length > 1 || (id && !options.some(item => item.id === id))) {
+    notice.value = flowCopy.unavailableReference;
+    return;
+  }
+  if (department) {
+    const retained = await confirmDepartmentChange(groups.value, [id], draft.scopeWorkGroupId ? [draft.scopeWorkGroupId] : []);
+    if (!retained || !current() || draft !== editor.value || scopeBlocked.value) return;
+    draft.scopeDepartmentId = id;
+    draft.scopeWorkGroupId = retained[0] || '';
+  } else {
+    draft.scopeWorkGroupId = id;
+  }
+  notice.value = '';
+}
 function chooseRuleApprover(items) {
   if (!editor.value || blocked.value) return;
   editor.value.approverAssignmentId = items[0]?.assignmentId || '';
   editor.value.approverHrId = items[0]?.hrId || '';
+  notice.value = '';
   approverPicker.value = false;
 }
 function editRule(rule = {}) {
@@ -144,7 +201,7 @@ async function write(name, data, confirmation) {
     awaitingRead.value = true; await load();
     const successText = { saveVenueApprovalWholeFlow: ui.approvalFlowSaved, saveVenueApprovalFlowMeta: ui.approvalFlowSaved,
       saveVenueBookingRule: ui.bookingRuleSaved, deleteVenueApprovalFlow: ui.approvalFlowDeleted, deleteVenueBookingRule: ui.bookingRuleDeleted }[name];
-    if (current() && successText) showToast(successText);
+    if (current() && loadNotice.value && successText) showToast(successText);
   } catch (error) { if (current()) notice.value = errorText(error, ui.copy_215e3c57da); }
   finally { if (current()) busy.value = false; }
 }
@@ -157,8 +214,17 @@ function saveFlow() {
     value.isActive && rules.value.some(rule => rule.rule_type === 'direct' && Number(rule.is_active) !== 0) ? { title: flowCopy.switchTitle, body: flowCopy.directToFlow } : null);
 }
 function saveRule() {
-  if (referencesLoading.value || referencesError.value) return;
+  if (scopeBlocked.value || scopePicker.value || approverPicker.value) return;
   const value = clone(editor.value);
+  if (value.ruleType === 'person' && !selectedApprover.value) {
+    notice.value = value.approverAssignmentId ? flowCopy.unavailableReference : flowCopy.chooseApprover;
+    return;
+  }
+  if ((value.scopeDepartmentId && !departmentNames.value.has(value.scopeDepartmentId)) ||
+      (value.scopeWorkGroupId && !selectedGroup.value)) {
+    notice.value = flowCopy.unavailableReference;
+    return;
+  }
   const disablesOtherConfiguration = value.isActive && value.ruleType === 'direct'
     && (flows.value.some(flow => Number(flow.is_active) !== 0)
       || rules.value.some(rule => rule.id !== value.id && Number(rule.is_active) !== 0));
@@ -186,4 +252,7 @@ load(); onBeforeUnmount(() => { disposed = true; generation++; emit('busy', fals
 </script>
 <style scoped>
 .approval-row { flex-direction: column; align-items: stretch; gap: var(--ui-field-gap); }
+.rule-approver { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--ui-inline-gap); text-align: center; }
+.rule-approver > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.rule-approver .assignment-tags { justify-content: center; }
 </style>

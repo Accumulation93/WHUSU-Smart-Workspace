@@ -3,6 +3,25 @@ const factsCopy = require('../../../locales/zh-CN/venueFacts');
 const directCopy = require('../package-resources/locales/zh-CN/approvalDirect');
 const { formatAssignmentLabel } = require('./workContextPresentation');
 const { formatDetailTime } = require('../../../utils/dateTime');
+const { roleTags } = require('../package-resources/components/personnel-picker/personnelPickerModel');
+
+// 仅对能由历史字段无损还原的原文使用标签，不拆解旧文字，也不查询现任岗位。
+function historicalRoleTags(snapshot, label) {
+  const role = snapshot.approverAssignmentSnapshot;
+  if (snapshot.approverAssignmentId && snapshot.approverAssignmentId !== role.assignmentId) return [];
+  const { identityCategoryName, departmentName, workGroupName } = role;
+  if (!identityCategoryName || !departmentName || (role.workGroupId && !workGroupName)) return [];
+  const fields = [identityCategoryName, departmentName, workGroupName].filter(Boolean);
+  if (fields.some(value => typeof value !== 'string' || !value.trim() || value !== value.trim())) return [];
+  if (role.assignmentLabel) {
+    if (role.assignmentLabel !== label || label !== fields.join(' · ')) return [];
+  } else if (label !== [departmentName, identityCategoryName, workGroupName].filter(Boolean).join(' · ')) {
+    return [];
+  }
+  const tags = roleTags({ identityCategoryName, departmentName, workGroupName });
+  return tags.some(tag => tag.kind === 'workGroup' && tag.text !== workGroupName) ? [] : tags;
+}
+
 /**
  * Shared utility: builds a full flow timeline array for rendering in WXML.
  * Pre-computes all state classes, icons, labels, expandable detail fields
@@ -53,23 +72,16 @@ function buildFlowTimeline(prog) {
     if (state === 'done' && snap && snap.automatic) label = localeCopy.automaticApproved;
     if (state === 'done' && snap && snap.directApproval) label = directCopy.directApprovalEvent;
 
-    // Description line for collapsed view
-    let meta = '';
-    if (state === 'done' && snap && snap.approvedAt) {
-      meta = formatDetailTime(snap.approvedAt, { reviewStatus: snap.approvedAtReviewStatus });
-    } else if (state === 'active') {
-      meta = localeCopy.copy_1d12af72f6;
-    } else if (state === 'rejected') {
-      meta = localeCopy.copy_5d5af942c5;
-    }
-
     let comment = (snap && snap.comment) || '';
     const isAutomatic = Boolean(snap && snap.automatic);
     const approverName = !isAutomatic && snap ? snap.approverName || '' : '';
-    let approvedAtText = formatDetailTime(snap && snap.approvedAt, {
+    const approvedAtText = formatDetailTime(snap && snap.approvedAt, {
       reviewStatus: snap && snap.approvedAtReviewStatus
     });
+    // 状态只放标签，副行仅补充本步骤已记录的处理时间。
+    const meta = state === 'done' || state === 'rejected' ? approvedAtText : '';
     let approverAssignmentText = '';
+    let approverAssignmentTags = [];
     if (snap && !isAutomatic) {
       const assignmentSnapshot = snap.approverAssignmentSnapshot || null;
       const hasImmutableSnapshot = Boolean(
@@ -85,10 +97,14 @@ function buildFlowTimeline(prog) {
       } else if (snap.approverIdentityType === 'user' || snap.approverAssignmentId) {
         approverAssignmentText = localeCopy.historyAssignmentMissing;
       }
+      if (hasImmutableSnapshot) approverAssignmentTags = historicalRoleTags(snap, approverAssignmentText);
     }
 
+    const hasDetails = (state === 'done' || state === 'rejected')
+      && [approverName, approverAssignmentText, approvedAtText, comment].some(value => typeof value === 'string' && value.trim());
     timeline.push({
       _key: 'step-' + (flowId || 'legacy') + '-' + si,
+      hasDetails,
       state: state,
       nodeClass: 'flow-node flow-node-' + state,
       dotClass: 'flow-dot flow-dot-' + state,
@@ -102,6 +118,7 @@ function buildFlowTimeline(prog) {
       approverPersonId: snap && snap.approverPersonId || '',
       approverAssignmentId: snap && snap.approverAssignmentId || '',
       approverAssignmentText: approverAssignmentText,
+      approverAssignmentTags: approverAssignmentTags,
       approvedAtText: approvedAtText,
       isAutomatic: isAutomatic,
       isLast: si === totalSteps - 1

@@ -5,9 +5,21 @@ const path = require('path');
 const vm = require('vm');
 
 async function run() {
-  const source = fs.readFileSync(path.resolve(__dirname, '../miniprogram/subpackages/message/pages/messageCenter/messageCenter.js'), 'utf8');
+  const base = path.resolve(__dirname, '../miniprogram/subpackages/message/pages/messageCenter/messageCenter');
+  const source = fs.readFileSync(base + '.js', 'utf8');
+  const template = fs.readFileSync(base + '.wxml', 'utf8');
+  const style = fs.readFileSync(base + '.wxss', 'utf8');
+  assert(template.includes('style="min-height: calc(100vh - {{navTopPx}}px)"'));
+  assert(!template.includes('bindscrolltolower="loadMore"'), '消息列表由页面滚动，避免短屏把列表挤到零高度');
+  assert(!/\.message-card\s*\{[^}]*flex:\s*1\b/.test(style), '空状态卡片不得撑满页面');
+  assert(!/\.message-row-read\s*\{[^}]*opacity:/.test(style), '已读状态不得降低整张卡片的对比度');
+  assert(template.includes('class="unread-dot" wx:if="{{!item.isRead}}"'));
+  assert(template.includes("{{unreadCount > 99 ? '99+' : unreadCount}}"));
+  assert(JSON.parse(fs.readFileSync(base + '.json', 'utf8')).onReachBottomDistance > 0);
   let definition, completeTodo;
   let calls = 0, generation = 0;
+  const channels = new Map();
+  const pages = [];
   const todo = new Promise(resolve => { completeTodo = resolve; });
   const success = items => ({ status: 'success', items, total: items.length, unreadCount: 1, organizations: [], nextCursor: '' });
   vm.runInNewContext(source, {
@@ -19,13 +31,23 @@ async function run() {
       if (id.endsWith('/main')) return require('../miniprogram/locales/zh-CN/main');
       if (id.endsWith('/messagePerformance')) return require('../miniprogram/locales/zh-CN/messagePerformance');
       if (id.endsWith('/orgSession')) return {
-        beginRequest: () => generation, isRequestCurrent: (page, request) => request === generation
+        beginRequest(page, channel) {
+          const request = { channel, generation };
+          channels.set(channel, request);
+          return request;
+        },
+        isRequestCurrent: (page, request) => request.generation === generation && channels.get(request.channel) === request,
+        consume: () => ({ changed: false, snapshot: { role: 'user' } }),
+        invalidateRequests() { generation += 1; }
       };
       if (id.endsWith('/messageQueries')) return {
         load: name => { calls += 1; return name === 'listTodos' ? todo : Promise.resolve(success([{ id: 'notice' }])); }, invalidate() {}
       };
       if (id.endsWith('/messageScope')) return { setScope() {}, resetScope() {} };
-      if (id.endsWith('/api')) return { formatAuditTime: value => value || '' };
+      if (id.endsWith('/api')) return {
+        formatAuditTime: value => value || '',
+        callFunction: request => new Promise(resolve => pages.push({ request, resolve }))
+      };
       return {};
     }, setTimeout, clearTimeout
   });
@@ -40,11 +62,67 @@ async function run() {
   assert.strictEqual(calls, 2, '重复显示只应合并为两条独立请求');
   assert.strictEqual(page.data.notifications.length, 1, '待办未返回时通知必须已经显示');
   assert.strictEqual(page.data.todoLoading, true);
+  const switchTo = tab => page.switchTab({ currentTarget: { dataset: { tab } } });
+  switchTo('notifications');
+  page.data.notificationCursor = 'n2';
+  const next = page.onReachBottom();
+  assert.equal(pages.length, 1, '待办尚未返回时通知仍可翻页');
+  assert.equal(pages[0].request.data.cursor, 'n2');
+  pages.shift().resolve(success([{ id: 'notice2' }]));
+  await next;
+  assert.equal(page.data.notifications.length, 2);
   completeTodo(success([{ id: 'todo' }])); await loading;
   assert.strictEqual(page.data.todos.length, 1);
   const previousCount = patches.filter(patch => patch.todos || patch.notifications).length;
   await page.loadOverview(true);
   assert.strictEqual(patches.filter(patch => patch.todos || patch.notifications).length, previousCount, '无变化不得重传列表');
+  assert.equal(page.data.notifications.length, 2, '刷新未改变首屏时保留后续页');
+  page.data.notificationCursor = 'n3';
+  page.data.todoCursor = 't2';
+  const previousTab = page.onReachBottom();
+  switchTo('todos');
+  assert.equal(page.data.loadingMore, false, '切换页签不能带入另一列表的加载状态');
+  const activeTab = page.onReachBottom();
+  await page.onReachBottom();
+  assert.equal(pages.length, 2, '重复滚动到底部不得重复追加同一页');
+  assert.equal(pages[1].request.name, 'listTodos');
+  pages.shift().resolve(success([{ id: 'stale' }]));
+  await previousTab;
+  assert.equal(page.data.loadingMore, true);
+  assert.equal(page.data.notifications.length, 2);
+  assert.equal(page.data.notificationCursor, 'n3');
+  pages.shift().resolve(success([{ id: 'todo2' }]));
+  await activeTab;
+  assert.equal(page.data.todos[1].id, 'todo2');
+  assert.equal(page.data.loadingMore, false);
+  switchTo('notifications');
+  page.data.organizationPickerVisible = true;
+  await page.onReachBottom();
+  assert.equal(pages.length, 0);
+  page.data.organizationPickerVisible = false;
+  const interrupted = page.onReachBottom();
+  page.onHide();
+  page.startPolling = () => {};
+  page.retryPendingNotificationReads = () => {};
+  page.onShow();
+  await page._overviewPromise;
+  assert.equal(page.data.loadingMore, false, '离开后返回不应卡在加载中');
+  assert.equal(page.data.notifications.length, 2);
+  assert.equal(page.data.notificationCursor, 'n3');
+  pages.shift().resolve(success([{ id: 'stale' }]));
+  await interrupted;
+  const resumed = page.onReachBottom();
+  assert.equal(pages[0].request.data.cursor, 'n3');
+  pages.shift().resolve(success([{ id: 'notice3' }]));
+  await resumed;
+  assert.equal(page.data.notifications[2].id, 'notice3');
+  page.data.unreadCount = 2;
+  const opening = page.confirmNotificationOpened(page.data.notifications[0]);
+  const repeated = page.confirmNotificationOpened(page.data.notifications[0]);
+  for (const reply of pages.splice(0)) reply.resolve({ status: 'success' });
+  await Promise.all([opening, repeated]);
+  assert.equal(page.data.unreadCount, 1, '重复的已读回执只扣减一次');
+  assert.equal(page.data.notifications[0].isRead, true);
   const hiddenLoad = page.loadOverview(true);
   generation += 1; page._isPageVisible = false;
   const beforeHidden = patches.length;
@@ -75,13 +153,13 @@ async function run() {
   assert.strictEqual(queryCalls, 3, '失效前迟到响应不能重新缓存');
   completeQuery(success([])); await afterInvalidation;
 
-  const componentSource = fs.readFileSync(path.resolve(__dirname, '../miniprogram/components/personnel-picker/personnel-picker.js'), 'utf8');
+  const componentFile = path.resolve(__dirname, '../miniprogram/components/personnel-picker/personnel-picker.js');
+  const componentSource = fs.readFileSync(componentFile, 'utf8');
+  const componentRequire = require('module').createRequire(componentFile);
   let component;
   vm.runInNewContext(componentSource, {
     Component: value => { component = value; }, setTimeout, clearTimeout,
-    require: id => id.endsWith('personnelPickerModel')
-      ? require('../miniprogram/components/personnel-picker/personnelPickerModel')
-      : require('../miniprogram/locales/zh-CN/personnelPicker')
+    require: id => id.endsWith('/dialogFocus') ? { dialogFocusBehavior: {} } : componentRequire(id)
   });
   for (const count of [1000, 2000, 4000]) {
     let lastPatch;

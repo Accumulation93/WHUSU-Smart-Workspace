@@ -18,11 +18,11 @@
         <view class="field"><view class="field-label">{{relationCopy.applicableNatures}}</view><view class="selection-options-grid"><view wx:for="{{identityNatureOptions}}" wx:key="id" class="selection-option-card {{identityNatureSelection[item.id] ? 'selection-option-card-selected' : ''}}" aria-checked="{{!!identityNatureSelection[item.id]}}" data-id="{{item.id}}" catchtap="toggleIdentityNature">{{item.name}}</view></view></view>
         <view class="field">
           <view class="field-label">{{localeCopy.copy_827d50f428}}</view>
-          <input class="field-input" data-field="name" bindinput="onIdentityFieldInput" value="{{identityForm.name}}" placeholder="{{localeCopy.copy_5056ad7eb7}}" adjust-position="{{false}}" cursor-spacing="24" />
+          <input bindtouchstart="onPageFieldTouch" class="field-input" data-field="name" bindinput="onIdentityFieldInput" value="{{identityForm.name}}" placeholder="{{localeCopy.copy_5056ad7eb7}}" adjust-position="{{false}}" cursor-spacing="24" id="page-identity-name" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
         </view>
         <view class="field">
           <view class="field-label">{{localeCopy.copy_07d8551536}}</view>
-          <textarea class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onIdentityFieldInput" value="{{identityForm.description}}" placeholder="{{localeCopy.copy_14671f2231}}" adjust-position="{{false}}" cursor-spacing="24" />
+          <textarea bindtouchstart="onPageFieldTouch" class="field-textarea" auto-height maxlength="-1" data-field="description" bindinput="onIdentityFieldInput" value="{{identityForm.description}}" placeholder="{{localeCopy.copy_14671f2231}}" adjust-position="{{false}}" cursor-spacing="24" id="page-identity-description" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" bindlinechange="onPageFieldGrow" />
         </view>
         <view class="button-row">
           <button class="primary-btn ui-motion-button" disabled="{{loadingMap.saveIdentity}}" bindtap="saveIdentity" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loadingMap.saveIdentity}}" />{{localeCopy.copy_637d8a9907}}</button>
@@ -51,8 +51,8 @@
               <view class="list-name">{{item.name}}</view>
               <view class="list-desc">{{item.description}}</view>
               <view class="inline-actions list-actions-below card-actions">
-                <text class="link ui-motion-chip" data-index="{{item.sourceIndex}}" wx:if="{{authorizationEnforced ? item.canUpdate : (isSuperAdmin || user.permissions['hr.identities'])}}" bindtap="editIdentity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? item.canDelete : (isSuperAdmin || user.permissions['hr.identities.delete'])}}" bindtap="deleteIdentity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                <text class="link ui-motion-chip ui-action-link ui-action-compact" data-index="{{item.sourceIndex}}" wx:if="{{authorizationEnforced ? item.canUpdate : (isSuperAdmin || user.permissions['hr.identities'])}}" bindtap="editIdentity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                <text class="link danger ui-motion-chip ui-action-danger ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? item.canDelete : (isSuperAdmin || user.permissions['hr.identities.delete'])}}" bindtap="deleteIdentity" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
               </view>
             </view>
           </view>

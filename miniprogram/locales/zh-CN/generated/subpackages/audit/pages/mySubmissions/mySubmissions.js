@@ -3,7 +3,7 @@ const common = require('../../../../../common');
 
 module.exports = Object.freeze({
   copy_00a471585c: '处理中…',
-  copy_0531ed9e78: '操作未完成，请刷新查看结果',
+  copy_0531ed9e78: '暂时无法确认是否已全部标为已读，请刷新申请列表查看。',
   copy_0dc99cac16: '审核中',
   copy_2220286f1c: '已完成',
   copy_282e15e226: '已撤回',
@@ -13,7 +13,6 @@ module.exports = Object.freeze({
   copy_5d5af942c5: '已驳回',
   copy_638da8ae60: common.organizationName,
   copy_6830671a51: "全部标为已读",
-  copy_6a9352d30a: '已全部设为已读',
   copy_8ad4a40192: "申请列表",
   copy_a7f09dc2db: "暂无申请",
   copy_aa4f0ed6cd: common.brandName,
@@ -22,8 +21,8 @@ module.exports = Object.freeze({
   copy_f6afc42806: '草稿',
   copy_fb0dc97a1d: "我的申请",
   currentWorkContext: '当前工作角色',
-  noAssignmentTitle: '当前组织没有可用的工作角色',
-  noAssignmentActionDescription: '你仍可查看有权访问的申请记录。若要发起申请，请先切换工作角色。',
+  noAssignmentTitle: '当前工作角色没有关联有效岗位',
+  noAssignmentActionDescription: '你仍可查看有权访问的申请。要发起申请，请先切换到有发起权限的岗位。',
   switchWorkContext: '切换工作角色',
   cancel: '取消',
   loadFailed: '申请加载失败，请重试',

@@ -11,6 +11,8 @@
   border-radius: var(--ui-compact-radius);
 }
 
-.calendar-rule-selection .calendar-name { min-width: 0; }
-.calendar-rule-selection .chip { flex: none; }
-.calendar-panel .calendar-actions-disabled > .link { opacity: .55; }
+.calendar-actions.calendar-rule-actions-single { grid-template-columns: minmax(0, 1fr); }
+.calendar-rule-selection .calendar-name, .calendar-panel .calendar-between > .calendar-name { min-width: 0; flex: 1; }
+.calendar-rule-selection .chip, .calendar-panel .calendar-between > .chip { flex: none; align-self: center; }
+.calendar-rule-delete-name { min-width: 0; overflow-wrap: anywhere; }
+.calendar-rule-delete-name + .calendar-rule-delete-name { margin-top: var(--ui-label-gap); }

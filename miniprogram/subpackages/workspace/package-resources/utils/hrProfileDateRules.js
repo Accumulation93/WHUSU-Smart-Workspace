@@ -1,11 +1,11 @@
 'use strict';
 
-// 人事日期规则由两端共用；调用方提供系统时区读取函数，不依赖设备时区。
+
 function createHrProfileDate(getSystemTimezoneConfig){
 const DEFAULT_SYSTEM_TIMEZONE_OFFSET=8;
 const MIN_TIMEZONE_OFFSET= -12;
 const MAX_TIMEZONE_OFFSET=14;
-// 中文数字用码点书写，避免把数据常量误当成用户可见文案。
+
 const CJK_DIGITS={
 '\u3007':0,'\u96f6':0,'\u4e00':1,'\u4e8c':2,'\u4e24':2,
 '\u4e09':3,'\u56db':4,'\u4e94':5,'\u516d':6,'\u4e03':7,'\u516b':8,'\u4e5d':9
@@ -159,7 +159,7 @@ if(month)return{year:Number(match[3]),month,day:Number(match[1])};
 return null;
 }
 
-// 解析任意受支持的日期写法；失败返回 null。
+
 function parseDateValue(value){
 const cleaned=stripWeekday(value);
 if(!cleaned)return null;
@@ -169,7 +169,7 @@ const parts=extractNumericDateParts(head)||extractChineseDateParts(head)||extrac
 if(!parts|| !isValidCalendarDate(parts.year,parts.month,parts.day))return null;
 const time=split.timePart?parseTimeParts(split.timePart):(parts.compactTime?Object.assign({hasTime:true},parts.compactTime):parseTimeParts(''));
 if(time===null)return null;
-// 偏移只可能出现在时间之后的尾巴里；绝不能拿整串去匹配，否则年月日里的 “-” 会被当成时区符号。
+
 const offsetMinutes=parseTimezoneOffsetMinutes(split.tail);
 return{
 year:parts.year,
@@ -183,7 +183,7 @@ offsetMinutes
 };
 }
 
-// 日期字段：按字面取年月日，忽略时间与时区偏移。
+
 function normalizeDateLiteral(value){
 const parsed=parseDateValue(value);
 if(!parsed)return'';
@@ -198,7 +198,7 @@ return isValidCalendarDate(Number(match[1]),Number(match[2]),Number(match[3]))
 &&Number(match[4])<=23&&Number(match[5])<=59&&Number(match[6]||0)<=59;
 }
 
-// 日期时间字段：带偏移按偏移还原，无偏移按 UTC，只有日期按当天 00:00:00Z。
+
 function normalizeDateTimeInstant(value){
 const parsed=parseDateValue(value);
 if(!parsed)return'';
@@ -240,7 +240,7 @@ if(!parts)return'';
 return padDatePart(parts.hour)+':'+padDatePart(parts.minute);
 }
 
-// 选择器结果（系统时区墙上时间）→ 绝对时刻 ISO。
+
 function pickerToUtcIso(dateText,timeText,timezoneOffset){
 const dateMatch=String(dateText==null?'':dateText).trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
 if(!dateMatch)return'';
@@ -256,8 +256,8 @@ const epoch=Date.UTC(year,month-1,day,hour,minute,second)-systemTimezoneOffset(t
 return new Date(epoch).toISOString().replace(/\.\d{3}Z$/,'Z');
 }
 
-// 导入列类型推断：全部可解析且都没有时间/偏移 → date；全部可解析且至少一条带时间或偏移 → datetime。
-// 列类型推断入口在管理端 adminUtils.detectFieldTypeFromValues，判定完全依赖本函数。
+
+
 function detectColumnDateType(values){
 const rows=(values||[]).filter((value)=>String(value==null?'':value).trim()!=='');
 if(!rows.length)return'';
@@ -270,7 +270,7 @@ if(parsed.hasTime||parsed.offsetMinutes!=null)sawDateTime=true;
 return sawDateTime?'datetime':'date';
 }
 
-// 兼容旧调用：返回补零后的字符串年月日。
+
 function extractDateParts(value){
 const parsed=parseDateValue(value);
 if(!parsed)return null;
@@ -281,14 +281,14 @@ day:padDatePart(parsed.day)
 };
 }
 
-// 展示用简略格式：2004.08.31，不显示时间，也不显示时区。
+
 function formatDateTextOnly(value){
 const parts=extractDateParts(value);
 if(!parts)return value;
 return parts.year+'.'+parts.month+'.'+parts.day;
 }
 
-// 原生 date picker 的 value 只接受 YYYY-MM-DD，无法解析时返回空串回落到今天。
+
 function toDatePickerValue(value){
 const parts=extractDateParts(value);
 if(!parts)return'';

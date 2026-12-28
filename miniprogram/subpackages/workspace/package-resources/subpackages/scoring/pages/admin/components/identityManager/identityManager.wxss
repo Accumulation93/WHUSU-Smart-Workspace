@@ -1,1 +1,1 @@
-:host { display: block; }
+@import "../../../../../../../../main/styles/package-resources/subpackages/scoring/pages/admin/components/identityManager/identityManager.wxss";

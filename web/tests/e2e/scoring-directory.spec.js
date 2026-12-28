@@ -1,6 +1,7 @@
 import { mockScoringActivities, expectScoringLocation } from './scoring-fixtures.js';
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
+import scoreCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 
 const activity = { id: 'activity', name: 'Current activity', description: 'Activity instructions', isPaused: false };
@@ -15,6 +16,36 @@ async function setup(page) {
   await page.route('**/api/getCurrentScoreActivity', route => route.fulfill({ json: { status: 'success', activity } }));
   await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', currentActivity: activity, targets } }));
 }
+test('long activity and identity labels fit the personal task directory', async ({ page }, info) => {
+  if (info.project.name === 'phone') await page.setViewportSize({ width: 320, height: 700 });
+  await setup(page);
+  const name = 'CommunityOutreachAndCollaboration'.repeat(3);
+  await mockScoringActivities(page, { ...activity, name });
+  await page.route('**/api/getRateTargets', route => route.fulfill({ json: { status: 'success', currentActivity: { ...activity, name },
+    targets: [{ ...targets[0], identity: name }] } }));
+  await page.goto('/web/scoring/tasks?activityId=activity');
+  await expect(page.locator('.scoring-activity-select .wrapping-select-value')).toHaveText(name);
+  await expect(page.locator('.target-group-label')).toHaveText(name);
+  expect(await page.locator('.target-group-label, .wrapping-select-value').evaluateAll(nodes =>
+    nodes.every(n => n.scrollWidth <= n.clientWidth + 1 && n.getBoundingClientRect().right <= innerWidth))).toBe(true);
+});
+
+test('directory keeps snapshots and shows unavailable history without current role tags', async ({page}) => {
+  await setup(page);
+  await page.route('**/api/getRateTargets', route => route.fulfill({json:{status:'success', currentActivity:activity, targets:[
+    {id:'old',name:'Previous',scoreStatus:'scored',historicalAssignmentUnavailable:true,department:'Today',identity:'Current'},
+    {id:'snapshot',name:'Snapshot',scoreStatus:'scored',assignmentLabel:{department:'A',workGroup:'A',identityCategory:'Lead'}},
+    {id:'label',name:'Old label',scoreStatus:'scored',assignmentLabel:'Former role'}
+  ]}}));
+  await page.goto('/web/scoring/tasks?activityId=activity');
+  const previous = page.locator('.target-card').filter({hasText:'Previous'});
+  await expect(previous).toContainText(scoreCopy.historicalAssignmentUnavailable);
+  await expect(previous.locator('.assignment-tags')).toHaveCount(0);
+  await expect(page.locator('.target-group-label')).toHaveText([homeCopy.text.unclassified, 'Lead']);
+  await expect(page.locator('.target-card').filter({hasText:'Snapshot'}).locator('.assignment-tags .chip')).toHaveText(['A','A','Lead']);
+  await expect(page.locator('.target-card').filter({hasText:'Old label'}).locator('.chip-role')).toHaveText('Former role');
+});
+
 test('directory uses grouped whole cards, three counts and only necessary assignment labels', async ({ page }) => {
   await setup(page);
   await page.goto('/web/scoring/tasks?activityId=activity');
@@ -130,4 +161,31 @@ test('retained directory does not reload management permissions while a scoring 
   await page.locator('.shell-back').click();
   await expectScoringLocation(page, '/web/scoring/tasks', activity.id);
   await expect.poll(() => accessReads).toBe(2);
+});
+
+test('management opens directly when participation is permitted but the workspace is empty', async ({ page }, info) => {
+  await mockApi(page);
+  const capabilities = ['scoring.participation.read', 'scoring.activities.read', 'scoring.activities.create'];
+  await page.route('**/api/getCurrentAuthorizationAccess', route => route.fulfill({ json: {
+    status: 'success', mode: 'enforced', revision: 1, organizationId: 'org-1', contextId: 'ctx-assignment', role: 'user',
+    capabilities, grantedCapabilities: ['scoring.activities.read', 'scoring.activities.create']
+  } }));
+  await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.route('**/api/listScoreActivities', route => route.fulfill({ json: { status: 'success', list: [] } }));
+  await page.goto('/web/scoring/tasks');
+  await expect(page.locator('.activity-description-input')).toBeVisible();
+  await expect(page.locator('.workspace-primary-tabs, .targets-card, .objective-panel')).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('management-only.png'), animations: 'disabled' });
+});
+
+test('missing subjective rules and denied participation keep only available publication content', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/getPublicResults', route => route.fulfill({ json: { status: 'success', results: [
+    { id: 'existing', name: 'Published', finalScore: '60.0' }] } }));
+  for (const status of ['missing_rule', 'invalid_scorer', 'invalid_role', 'forbidden']) {
+    await page.route('**/api/getRateTargets', route => route.fulfill({ status: status === 'forbidden' ? 403 : 200, json: { status } }));
+    await page.goto('/web/scoring/tasks?activityId=activity');
+    await expect(page.locator('.result-member')).toContainText('Published');
+    await expect(page.locator('.targets-card, [role="alert"], [role="tablist"]')).toHaveCount(0);
+  }
 });

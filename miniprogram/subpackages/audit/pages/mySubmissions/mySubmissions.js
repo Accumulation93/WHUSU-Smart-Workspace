@@ -5,9 +5,10 @@ const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
 const workContextView = require('../../utils/workContextView');
 
-const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
+const { navigateToTrustedRoute, reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
+
 Page({
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
   applyNavigationBarMetrics() {
@@ -27,6 +28,8 @@ Page({
     navTopPx: 0,
     localeCopy,
     submissions: [],
+    hasUnread: false,
+    loadingMore: false,
     statusFilter: '',
     statusFilterIndex: 0,
     loading: false,
@@ -40,13 +43,14 @@ Page({
   onShow() {
     this._visible = true;
     const organizationState = orgSession.consume(this);
+    if (!organizationState.snapshot.token) return reLaunchTrustedRoute('/subpackages/main/pages/login/login');
     if (organizationState.changed) {
       orgSession.invalidateRequests(this);
-      this.setData({ submissions: [], statusFilter: '', statusFilterIndex: 0, loading: false });
+      this.setData({ submissions: [], hasUnread: false, statusFilter: '', statusFilterIndex: 0, loading: false, loadError: '' });
     }
     this.refreshActiveWorkContext();
     if (!this.data.hasActiveAssignment) {
-      this.setData({ submissions: [], loading: false });
+      this.setData({ submissions: [], hasUnread: false, loading: false, loadError: '' });
       return;
     }
     this.loadData();
@@ -87,11 +91,23 @@ Page({
     })) });
   },
 
-  async loadData() {
+  onReachBottom() {
+    if (this._visible && this.data.hasActiveAssignment && this._nextOffset && !this.data.loading && !this.data.loadError) return this.loadData(true);
+  },
+
+  retryList() {
+    if (!this.data.loading) return this.loadData(!!this._nextOffset);
+  },
+
+  async loadData(more) {
     this.cancelListLoad();
+    const offset = more === true ? this._nextOffset : 0;
+    const limit = 50;
+    this._nextOffset = offset;
     const request = orgSession.beginRequest(this, 'mySubmissions');
     this._listRequest = request;
-    this.setData({ loading: true, loadError: '' });
+    this.setData({ loading: true, loadingMore: !!offset, loadError: '' });
+    let changes = {};
     try {
       const deadline = new Promise((resolve, reject) => {
         this._cancelListWait = () => reject({ silent: true });
@@ -99,31 +115,46 @@ Page({
       });
       const res = await Promise.race([callFunction({
         name: 'listMySubmissions',
-        data: { status: this.data.statusFilter, limit: 50, offset: 0 }
+        data: { status: this.data.statusFilter, limit, offset }
       }), deadline]);
       if (orgSession.isRequestCurrent(this, request)) {
-        if (!res || res.status !== 'success') throw new Error((res && res.message) || localeCopy.loadFailed);
-        this.setData({ submissions: (res.submissions || []).map((item) => Object.assign({}, item, {
+        if (!res || res.status !== 'success' || !Array.isArray(res.submissions)) throw res;
+        const submissions = res.submissions.map(item => Object.assign({}, item, {
           createdAtText: formatAuditTime(item.createdAt, item.createdAtReviewStatus)
-        })) });
+        }));
+        this._nextOffset = submissions.length === limit ? offset + limit : 0;
+        if (offset) {
+          const known = new Set(this.data.submissions.map(item => item.id));
+          let index = this.data.submissions.length;
+          for (const item of submissions) {
+            if (!known.has(item.id)) changes['submissions[' + index++ + ']'] = item;
+          }
+        } else {
+          changes.submissions = submissions;
+        }
+        changes.hasUnread = (!!offset && this.data.hasUnread) || submissions.some(item => item.isUnread);
       }
     } catch (e) {
       if (this._visible !== false && orgSession.isRequestCurrent(this, request) && !(e && e.silent)) {
-        this.setData({ loadError: getErrorText(e, localeCopy.loadFailed) });
+        const loadError = getErrorText(e, localeCopy.loadFailed) || localeCopy.loadFailed;
+        const denied = workContextView.isContextFailure(e) || (e && e.statusCode === 403);
+        if (denied) this._nextOffset = 0;
+        changes = denied ? { loadError, submissions: [], hasUnread: false } : { loadError };
+        showShortToast(loadError);
       }
     } finally {
       // 会话变化使响应失效时也要结束本请求的转圈，不能解除更新请求的加载状态。
       if (this._listRequest === request) {
         this.cancelListLoad();
         this._listRequest = null;
-        if (this._visible !== false) this.setData({ loading: false });
+        if (this._visible !== false) this.setData(Object.assign(changes, { loading: false, loadingMore: false }));
       }
     }
   },
 
   onStatusFilterChange(e) {
     const idx = parseInt(e.detail.value);
-    this.setData({ statusFilter: this.data.statusValues[idx] || '', statusFilterIndex: idx, submissions: [] });
+    this.setData({ statusFilter: this.data.statusValues[idx] || '', statusFilterIndex: idx, submissions: [], hasUnread: false });
     this.loadData();
   },
 
@@ -149,19 +180,20 @@ Page({
   },
 
   async markAllRead() {
-    if (!this.data.hasActiveAssignment) return;
+    if (!this.data.hasActiveAssignment || !this.data.hasUnread || this.data.loadError || this.data.loading || this._markingRead) return;
+    this._markingRead = true;
     appToast.showLoading({ title: localeCopy.copy_00a471585c });
     try {
       const res = await callFunction({ name: 'markAllSubmissionsRead', data: {} });
       if (res.status === 'success') {
-        showShortToast(localeCopy.copy_6a9352d30a, 'success');
-        this.loadData();
+        await this.loadData();
       } else {
         showShortToast(res.message || localeCopy.copy_0531ed9e78);
       }
     } catch (e) {
       showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
     } finally {
+      this._markingRead = false;
       appToast.hideLoading();
     }
   }

@@ -215,6 +215,13 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     await refused(save, { ...entry, questions: [] }, 'invalidTemplate');
     await refused(save, { ...entry, importers: [...entry.importers, entry.importers[0]] }, 'invalidImporter');
     const primary = await success(save, entry);
+    const managed = (await success('listObjectiveScoreItems', {})).items.find(item => item.id === primary.itemId);
+    assert(managed.canManage);
+    const [job, adminEntry] = managed.importers;
+    assert.deepEqual(Object.keys(job).sort(), ['assignmentNatureLabel', 'department', 'id', 'identity', 'kind', 'label', 'name', 'workGroup']);
+    assert.deepEqual(Object.keys(adminEntry).sort(), ['id', 'kind', 'label', 'name']);
+    assert.equal(job.name, directory.members.find(row => row.assignmentId === second).name);
+    assert.equal(adminEntry.name, directory.admins.find(row => row.id === 'grant').name);
     const ref = { itemId: primary.itemId, revision: primary.revision };
     await refused(save, { ...entry, name: 'entry-other' }, 'duplicateCategory');
     const next = { name: 'entry-rule2', categoryId: primary.categoryId, categoryItemId: ref.itemId,
@@ -229,6 +236,7 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     const tasks = (await success('listObjectiveScoreItems', {})).items;
     assert.equal(tasks.length, 2);
     assert(tasks.every(task => task.categoryId === primary.categoryId && task.canImport && task.templateSignature === choice.signature));
+    for (const row of tasks[0].importers) assert.deepEqual(Object.keys(row).sort(), ['id', 'kind', 'label']);
     const targets = (await success(load, ref)).targets;
     const sheetRows = buildRows([first, second].map(id => targets.find(t => t.id === id)), copy, choice.questions);
     sheetRows[1].splice(2, 2, '38', '8');
@@ -326,6 +334,8 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     assert.equal(shared.id, item.id);
     assert.equal((await success(upload, { ...entry, revision: shared.revision, rows: [value(first, 18)] })).overwrittenCount, 1);
     const targets = (await success(load, entry)).targets;
+    assert.doesNotMatch(JSON.stringify(targets), /student_?id|legacy_hr_id|membership_id|person_id/i);
+    assert(targets.every(row => row.name && row.label.includes(row.name) && row.assignmentId === row.id));
     assert.equal(targets.find(t => t.id === first).score, 22);
     assert.equal(targets.find(t => t.id === second).score, 20);
     await asRole('grant');
@@ -336,6 +346,34 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     assert.equal(plan[0].name, choice.name);
     assert.equal(plan[0].scores.get(first) * plan[0].weight, 44);
     assert(plan[0].targetIds.has(first));
+    // 两个角色属于同一账号。仅第一个岗位同时满足身份和岗位性质要求。
+    const [[prior]] = await admin.query('SELECT visibility_json FROM score_activities WHERE org_id=? AND id=?', [orgId, activityId]);
+    const setVisibility = policy => admin.query('UPDATE score_activities SET visibility_json=? WHERE org_id=? AND id=?',
+      [policy == null || typeof policy === 'string' ? policy : JSON.stringify(policy), orgId, activityId]);
+    try {
+      await setVisibility({ mode: 'specified', assignmentIds: [], conditionGroups: [
+        { identityCategoryIds: ['identity'], natureIds: ['staff'], departmentIds: ['department'] }
+      ] });
+      await asRole(first);
+      const current = await task();
+      assert(current && current.canImport);
+      const input = { ...entry, revision: current.revision, rows: [value(first, 17)] };
+      assert.equal((await success(upload, { ...input, confirm: false })).overwrittenCount, 1);
+      const imported = await success(upload, input);
+      assert.equal((await success(load, entry)).targets.find(t => t.id === first).score, 21);
+      await asRole(second);
+      assert.equal(await task(), undefined);
+      await refused(load, entry, 'forbidden');
+      await refused(upload, { ...input, revision: imported.revision, rows: [value(first, 10)] }, 'forbidden');
+      const filtered = await require('../../src/modules/scoring/models/objectiveScorePlan').load(admin, orgId, activityId);
+      assert(filtered[0].targetIds.has(first));
+      assert.equal(filtered[0].scores.get(first) * filtered[0].weight, 42);
+      // 此条款同时要求主观评分，只有客观分不能生成完整总分。
+      assert.deepEqual((await publishedScores()).get(first), { finalScore: null, hasFinalScore: false });
+    } finally {
+      await setVisibility(prior.visibility_json);
+      await asRole('grant');
+    }
     await refused('deleteRateRule', { id: saved.id });
     configs[1].mode = 'unknown';
     await refused('saveRateRule', form);

@@ -27,7 +27,7 @@
 .crypto-details { margin-top: var(--ui-field-gap,16rpx); }
 .crypto-detail-row + .crypto-detail-row { margin-top: var(--ui-label-gap,8rpx); }
 .crypto-code { display: block; font-family: monospace; font-size: var(--ui-type-caption); color: #475569; line-height: 1.65; overflow-wrap: anywhere; word-break: break-all; }
-.crypto-details-toggle { flex: none; width: 100%; box-sizing: border-box; min-width: 100%; max-width: 100%; min-height: var(--ui-control-height,82rpx); height: auto; padding: var(--ui-control-padding-y,14rpx) var(--ui-control-padding-x,20rpx); font-size: var(--ui-type-control); line-height: 1.4; border-radius: var(--ui-control-radius,28rpx); }
+.crypto-details-toggle { flex: none; width: 100%; box-sizing: border-box; min-width: 100%; max-width: 100%; min-height: var(--ui-control-height,82rpx); height: auto; padding: var(--ui-control-padding-y,14rpx) var(--ui-control-padding-x,20rpx); font-size: var(--ui-type-control); line-height: 1.4; }
 .crypto-details > .crypto-details-toggle { margin-top: var(--ui-action-gap); }
 .crypto-report-guide { margin-top: var(--ui-field-gap,16rpx); }
 .crypto-certificate-actions { display: flex; flex-direction: column; gap: var(--ui-action-gap); margin-top: var(--ui-action-gap); }

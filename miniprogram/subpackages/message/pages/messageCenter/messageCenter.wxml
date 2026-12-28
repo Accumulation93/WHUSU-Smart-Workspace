@@ -1,9 +1,9 @@
 <page-meta page-style="{{(showSwitchDialog || organizationPickerVisible ? 'overflow: hidden;' : '') + ' --ui-navbar-height: ' + navTopPx + 'px;'}}"></page-meta>
 <ui-navbar title="{{navigationTitle}}" />
-<view class="page message-page" style="height: calc(100vh - {{navTopPx}}px)">
+<view class="page message-page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="workspace-hero-host" app-name="{{copy.appName}}" page-name="{{copy.pageName}}" tone="{{isAdminRole ? 'admin' : 'blue'}}"></workspace-hero>
 
-  <view class="tabs-card workspace-primary-tabs message-workspace-tabs">
+  <view wx:if="{{showMessageTabs}}" class="tabs-card workspace-primary-tabs message-workspace-tabs">
     <view class="feature-tab {{activeTab === 'todos' ? 'feature-tab-active' : ''}} ui-motion-chip" data-tab="todos" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">
       {{copy.todos}} <text class="message-tab-count" wx:if="{{todoTotal}}">{{todoTotal}}</text>
     </view>
@@ -16,12 +16,12 @@
     <view class="ui-list-filter-label">{{copy.organizationScope}}</view>
     <view class="ui-list-filter-chip is-active ui-list-filter-opener ui-motion-chip" role="button" bindtap="openOrganizationPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
       <text>{{selectedOrganizationName}}</text>
-      <ui-icon name="chevron-right" tone="muted" size="26" ariaLabel="{{copy.selectOrganization}}" />
+      <ui-icon name="chevron-right" tone="white" sizeRole="message-trailing" ariaLabel="{{copy.selectOrganization}}" />
     </view>
   </view>
 
   <view class="partial-notice" wx:if="{{partial}}">
-    <ui-icon name="bell" tone="primary" size="28" ariaLabel="{{copy.loadingHint}}" />
+    <ui-icon name="bell" tone="primary" sizeRole="context-leading" ariaLabel="{{copy.loadingHint}}" />
     <text>{{copy.partialOrganizationLoading}}</text>
     <button class="secondary-btn" bindtap="retryOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</button>
   </view>
@@ -29,15 +29,15 @@
   <view class="card message-card">
     <view class="message-card-head">
       <view class="section-title">{{activeTab === 'todos' ? copy.currentTodos : copy.allNotifications}}</view>
-      <view class="message-actions" wx:if="{{activeTab === 'notifications' && notificationTotal}}">
-        <view class="message-action ui-motion-chip" wx:if="{{unreadCount > 0}}" bindtap="markAllRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.markAllRead}}</view>
-        <view class="message-action message-action-danger ui-motion-chip" bindtap="deleteAllNotifications" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.clearAll}}</view>
+      <view class="message-actions" wx:if="{{activeTab === 'notifications' && notificationTotal && !notificationLoading && !notificationError && !notificationPartial}}">
+        <view class="message-action ui-motion-chip ui-action-quiet" wx:if="{{unreadCount > 0}}" aria-disabled="{{notificationRefreshing || loadingMore}}" bindtap="markAllRead" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.markAllRead}}</view>
+        <view class="message-action message-action-danger ui-motion-chip ui-action-danger" aria-disabled="{{notificationRefreshing || loadingMore}}" bindtap="deleteAllNotifications" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.clearAll}}</view>
       </view>
     </view>
-    <scroll-view class="message-scroll" scroll-y="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}" bindscrolltolower="loadMore" lower-threshold="100">
-      <view class="message-action ui-motion-chip" wx:if="{{activeTab === 'todos' ? todoError : notificationError}}" bindtap="retryOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
-      <view class="message-empty" wx:if="{{!todoLoading && !todoError && activeTab === 'todos' && !todos.length}}">{{copy.noTodos}}</view>
-      <view class="message-empty" wx:if="{{!notificationLoading && !notificationError && activeTab === 'notifications' && !notifications.length}}">{{copy.noNotifications}}</view>
+    <view class="message-body">
+      <view class="message-action ui-motion-chip ui-action-link" wx:if="{{activeTab === 'todos' ? todoError : notificationError}}" bindtap="retryOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
+      <view class="message-empty" wx:if="{{!partial && !todoLoading && !todoError && activeTab === 'todos' && !todos.length}}">{{copy.noTodos}}</view>
+      <view class="message-empty" wx:if="{{!partial && !notificationLoading && !notificationError && activeTab === 'notifications' && !notifications.length}}">{{copy.noNotifications}}</view>
 
       <view wx:if="{{activeTab === 'todos'}}" class="message-list">
         <view class="message-row ui-motion-card" wx:for="{{todos}}" wx:key="id" data-id="{{item.id}}" bindtap="onTodoTap" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160">
@@ -45,8 +45,13 @@
           <view class="message-copy">
             <view class="message-metadata">
               <view class="message-context-line">
-                <text class="message-category">{{item.categoryLabel}}</text>
-                <text class="identity-meta {{item.isCurrentContext ? 'identity-meta-current' : ''}}">{{item.workContextName}}</text>
+                <view class="ui-role-tags">
+                  <text class="message-category">{{item.categoryLabel}}</text>
+                  <block wx:if="{{item.workContextTags.length}}">
+                    <text wx:for="{{item.workContextTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                  </block>
+                  <text wx:elif="{{item.workContextName}}" class="identity-meta {{item.isCurrentContext ? 'identity-meta-current' : ''}}">{{item.workContextName}}</text>
+                </view>
               </view>
               <view class="organization-meta {{item.isCurrentOrganization ? 'organization-meta-current' : ''}}">
                 <ui-icon name="home" tone="primary" sizeRole="message-meta" ariaLabel="{{copy.organization}}" />
@@ -71,8 +76,13 @@
             <view class="message-copy">
               <view class="message-metadata">
                 <view class="message-context-line">
-                  <text class="message-category">{{item.categoryLabel}}</text>
-                  <text class="identity-meta {{item.isCurrentContext ? 'identity-meta-current' : ''}}">{{item.workContextName}}</text>
+                  <view class="ui-role-tags">
+                    <text class="message-category">{{item.categoryLabel}}</text>
+                    <block wx:if="{{item.workContextTags.length}}">
+                      <text wx:for="{{item.workContextTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                    </block>
+                    <text wx:elif="{{item.workContextName}}" class="identity-meta {{item.isCurrentContext ? 'identity-meta-current' : ''}}">{{item.workContextName}}</text>
+                  </view>
                 </view>
                 <view class="organization-meta {{item.isCurrentOrganization ? 'organization-meta-current' : ''}}">
                   <ui-icon name="home" tone="primary" sizeRole="message-meta" ariaLabel="{{copy.organization}}" />
@@ -86,11 +96,11 @@
               <view class="message-time">{{item.createdAtText}}</view>
             </view>
           </view>
-          <view class="message-delete ui-motion-chip" data-id="{{item.id}}" catchtap="deleteNotification" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160"><ui-icon name="trash" tone="danger" size="28" ariaLabel="{{copy.deleteNotification}}" /></view>
+          <view class="message-delete ui-motion-chip ui-action-danger" wx:if="{{!notificationLoading && !notificationError && !notificationPartial}}" aria-disabled="{{notificationRefreshing || loadingMore}}" data-id="{{item.id}}" catchtap="deleteNotification" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160"><ui-icon name="trash" tone="danger" sizeRole="context-leading" ariaLabel="{{copy.deleteNotification}}" /></view>
         </view>
       </view>
       <view class="message-loading" wx:if="{{loadingMore || (activeTab === 'todos' ? todoLoading : notificationLoading)}}"><app-loading text="{{copy.loading}}" /></view>
-    </scroll-view>
+    </view>
   </view>
 
   <viewport-portal wx:if="{{showSwitchDialog}}">
@@ -99,10 +109,14 @@
     <view class="message-switch-dialog ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid-actions">
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural">
         <view class="ui-dialog-scroll-content">
-        <view class="message-switch-badge">{{copy.crossOrganizationItem}}</view>
+        <view wx:if="{{switchAcrossOrganizations}}" class="message-switch-badge ui-static-badge ui-static-badge--wrap">{{copy.crossOrganizationItem}}</view>
         <view class="message-switch-title">{{switchDialogTitle}}</view>
-        <view class="message-switch-desc">{{copy.switchDescription}}</view>
-        <view class="message-switch-org">{{switchOrganizationName}}</view>
+        <view class="message-switch-org">
+          <view>{{switchOrganizationName}}</view>
+          <view wx:if="{{switchRoleTags.length}}" class="ui-role-tags">
+            <text wx:for="{{switchRoleTags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text>
+          </view>
+        </view>
         </view>
       </scroll-view>
       <view class="button-row ui-action-pair ui-dialog-footer">
@@ -119,15 +133,14 @@
     <view class="organization-picker-dialog hit-area ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid" catchtap="noop">
       <view class="organization-picker-header ui-dialog-header">
         <view class="organization-picker-title">{{copy.selectOrganizationScope}}</view>
-        <text class="organization-picker-close ui-motion-chip" catchtap="closeOrganizationPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.close}}</text>
+        <text class="organization-picker-close ui-motion-chip ui-action-link" catchtap="closeOrganizationPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.close}}</text>
       </view>
       <scroll-view class="ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-stack-scroll ui-dialog-scroll--natural" scroll-y enhanced="{{true}}" show-scrollbar="{{true}}" nested-scroll-enabled="{{true}}">
         <view class="ui-dialog-scroll-content">
-        <view class="ui-choice-row organization-picker-item {{pendingOrganizationIndex === index ? 'is-selected' : ''}} ui-motion-card" wx:for="{{organizationOptions}}" wx:key="id" data-index="{{index}}" aria-role="radio" aria-checked="{{pendingOrganizationIndex === index}}" catchtap="selectOrganizationOption" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+        <view class="ui-choice-row organization-picker-item {{pendingOrganizationIndex === index ? 'is-selected' : ''}} ui-motion-card" wx:for="{{organizationOptions}}" wx:key="id" data-organization-id="{{item.id}}" aria-role="radio" aria-checked="{{pendingOrganizationIndex === index}}" catchtap="selectOrganizationOption" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <text class="organization-picker-option-name">{{item.name}}</text>
           <ui-icon wx:if="{{pendingOrganizationIndex === index}}" name="check" tone="primary" sizeRole="context-trailing" ariaLabel="{{copy.selected}}" />
         </view>
-        <view class="scroll-tail-space"></view>
         </view>
       </scroll-view>
       <view class="button-row ui-action-pair ui-dialog-footer">

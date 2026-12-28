@@ -30,6 +30,8 @@ global.wx = {
 };
 
 let pageDefinition = null;
+let meritOverride;
+let pendingDesignation;
 global.Page = function(definition) { pageDefinition = definition; };
 
 const root = path.resolve(__dirname, '..');
@@ -81,6 +83,7 @@ require.cache[apiPath] = {
         return respond(options, { status: 'success', groups: [], results: [] });
       }
       if (options.name === 'getPublicMeritList') {
+        if (meritOverride) return respond(options, meritOverride);
         if (failPublication) {
           if (typeof options.fail === 'function') options.fail(new Error('temporary'));
           return undefined;
@@ -97,6 +100,7 @@ require.cache[apiPath] = {
       }
       if (options.name === 'submitMeritListDesignations') {
         designationWrites.push(options.data);
+        if (pendingDesignation) return pendingDesignation;
         if (rejectedDesignation) return Promise.reject(rejectedDesignation);
         designatedRows = designatedRows.filter(row => options.data.designationAssignmentIds.includes(row.assignmentId));
         return respond(options, { status: 'success' });
@@ -189,10 +193,241 @@ function createPage() {
   return page;
 }
 
+{
+  const markup = require('node:fs').readFileSync(path.resolve(root, 'miniprogram/subpackages/workspace/pages/home/home.wxml'), 'utf8')
+    .split(/\s+/).join(' ');
+  assert.equal(markup.split('<view class="ui-list-filter-viewport"> <scroll-view class="ui-list-filter-scroll ui-dialog-scroll--x" scroll-x').length - 1, 5);
+
+  const readMini = file => require('node:fs').readFileSync(path.join(root, 'miniprogram', file), 'utf8');
+  const pickerTemplate = readMini('components/personnel-picker/personnel-picker.wxml');
+  // 两个入口共用底栏，不能再让人员名额提示随正文滚出，或仅在对象模式下显示。
+  const footer = pickerTemplate.slice(pickerTemplate.indexOf('<view class="personnel-picker-footer'));
+  assert.ok(footer.includes('<view class="object-picker-feedback"><slot name="footerFeedback"></slot></view>'));
+  assert.ok(pickerTemplate.includes('{{filteredResults ? localeCopy.selectResults : selection.selectVisible}}'));
+  const horizontal = readMini('subpackages/workspace/pages/home/home.wxss')
+    .split('@media (orientation: landscape)')[1];
+  const noticeStyle = horizontal.split('.ui-portal-surface--typing .merit-quota-notice')[1].split('}')[0];
+  assert.ok(noticeStyle.includes('line-height: var(--ui-leading-control);'));
+  assert.ok(noticeStyle.includes('max-width: 7em'));
+  for (const [tag, id] of [['personnel-picker','merit-person-draft'],['scoring-object-picker','merit-object-draft']]) {
+    const picker = markup.split('<' + tag + ' id="' + id + '"')[1].split('</' + tag + '>')[0];
+    assert.ok(picker.includes('slot="footerFeedback" class="merit-quota-notice"'));
+    assert.ok(picker.includes('{{!userDesigError && userDesigNotice}}'));
+  }
+  assert.ok(markup.includes('item.objectCountText : fmt.one(copy.peopleCount, item.count)'));
+  assert.ok(markup.includes("publicationTargetKind === 'object' ? scoringExtension.objectResult : copy.scoringResults"));
+  assert.ok(markup.includes('class="ui-static-badge" wx:if="{{filteredStatsData.count !== publicationMemberCount}}"'));
+  assert.ok(markup.includes("filteredStatsData.count !== publicationMemberCount ? copy.publicationFilteredCount : publicationTargetKind === 'object' ? scoringExtension.objectTotal : copy.publicationCount"));
+  const homeStyles = readMini('subpackages/workspace/pages/home/home.wxss');
+  for (const selector of ['.targets-card .target-group-label', '.results-panel-card .member-detail .result-group-mode-chip']) {
+    const group = homeStyles.split(selector)[1].split('}')[0];
+    assert.ok(group.includes('max-width: 100%') && group.includes('overflow-wrap: anywhere'), selector);
+  }
+  assert.ok(markup.includes('data-value="{{item.label}}" data-department="{{item.departmentName}}"'));
+  for (const anchor of ['grade', 'identity', 'department', 'object', 'work']) {
+    assert.equal(markup.split("'result-" + anchor + "-selected'").length - 1, 2);
+  }
+  const page = createPage();
+  const workGroups = ['D', 'E'].map(departmentName => ({ label: 'M', departmentName }));
+  page._publicationRows = { flat: [], groups: [], workGroups };
+  page.setData({ displayMode: 'grade', gradeDistribution: [{ grade: 'A', count: 2 }], resultWorkGroups: workGroups });
+  for (const [key, value] of [['Grade', 'A'], ['ObjectGroup', 'G'], ['Identity', 'I'], ['Department', 'D'], ['WorkGroup', 'M']]) {
+    const tap = () => page['onResultFilter' + key]({ currentTarget: { dataset: { value, department: 'E' } } });
+    tap();
+    assert.equal(page.data['resultFilter' + key], value);
+    if (key === 'WorkGroup') assert.equal(page.data.resultWorkGroupDepartment, 'E');
+    tap();
+    assert.equal(page.data['resultFilter' + key], '');
+  }
+  assert.equal(page.data.resultWorkGroupDepartment, '');
+}
+
+{
+  const page = createPage();
+  const resultCopy = require('../miniprogram/subpackages/workspace/package-resources/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
+  page.processRateTargetsResult({ status: 'success', targets: [
+    { id:'a', name:'林', department:'宣传', identity:'委员', workGroup:'宣传', assignmentLabel:'委员 · 宣传 · 宣传' },
+    { id:'b', name:'林', assignmentLabel:{ department:'活动', workGroup:'筹备组', identityCategory:'联络员' } },
+    { id:'c', name:'林', historicalAssignmentUnavailable:true, department:'现部门', identity:'现身份', scoreStatus:'scored' },
+    { id:'d', targetKind:'object', name:'场地', groupName:'教室', description:'说明' },
+    { id:'e', name:'余', assignmentLabel:'历史岗位' }
+  ] });
+  const rows = page.data.targetGroups.flatMap(group => group.targets);
+  assert.equal(rows.length, 5);
+  const [first, second, stale, object, legacy] = ['a', 'b', 'c', 'd', 'e'].map(id => rows.find(row => row.id === id));
+  assert.equal('targetList' in page.data, false, '评分对象只按分组传输一次');
+  assert.deepEqual(first._roleTags.map(tag => tag.kind), ['department','workGroup','identity']);
+  assert.deepEqual(second._roleTags.map(tag => tag.text), ['活动','筹备组','联络员']);
+  assert.deepEqual(stale._roleTags, [{kind:'role',text:resultCopy.historicalAssignmentUnavailable}]);
+  assert.ok(!page.data.targetGroups.some(group => group.identity === '现身份'));
+  assert.equal(object._roleTags, undefined);
+  assert.equal(object.description, '说明');
+  assert.deepEqual(legacy._roleTags, [{kind:'role',text:'历史岗位'}]);
+}
+
 async function flush() {
   await Promise.resolve();
   await Promise.resolve();
   await new Promise(resolve => setImmediate(resolve));
+}
+
+async function checkResultReturn() {
+  const page = createPage();
+  page._isPageVisible = true;
+  page.setData({ activeTab: 'results', publicationActivity: { id: 'activity-1' } });
+  const label = 'W'.repeat(50);
+  const members = Array.from({ length: 100 }, (_, i) => ({
+    id: String(i), name: 'P' + (i + 1), groupName: i >= 98 ? label : 'X',
+    displayFacts: { gradeName: 'A', identityCategoryName: 'I', departmentName: i === 99 ? 'E' : 'D', workGroupName: i >= 98 ? label : 'Y' }
+  }));
+  let targetKind = 'person';
+  const tap = dataset => ({ currentTarget: { dataset } });
+  publicationResponse = async ({ cursor }) => ({
+    status: 'success', targetKind,
+    groups: [{ clauseId: 'C', displayMode: 'grade', memberCount: members.length, members: cursor ? members.slice(50) : members.slice(0, 50) }],
+    page: { offset: cursor ? 50 : 0, next: !cursor && members.length > 50 ? 'next' : '', total: members.length, stats: { count: members.length } }
+  });
+  try {
+    await page.checkPublication();
+    for (let i = 0; i < 6; i++) page.changeResultGroupPage(tap({ clauseId: 'C', step: 1 }));
+    page.onHide();
+    page._isPageVisible = true;
+    members[99].name = 'P100-new';
+    await page.checkPublication();
+    assert.deepEqual(page.data.filteredGroups[0].members.map(row => row.name), ['P97', 'P98', 'P99', 'P100-new']);
+    page.onResultFilterWorkGroup(tap({ value: label, department: 'E' }));
+    await page.checkPublication();
+    assert.equal(page.data.resultWorkGroupDepartment, 'E');
+    assert.equal(page.data.filteredStatsData.count, 1);
+    assert.equal(page.data.publicationMemberCount, 100);
+    assert.equal(page.data.filteredGroups[0].members[0].name, 'P100-new');
+    members.pop();
+    await page.checkPublication();
+    assert.equal(page.data.resultFilterWorkGroup, '');
+    assert.equal(page.data.filteredStatsData.count, 99);
+    page.onResultFilterGrade(tap({ value: 'A' }));
+    targetKind = 'object';
+    await page.checkPublication();
+    assert.equal(page.data.resultFilterGrade, '');
+    const objectCount = count => page.data.copy.publicationObjectCountValue.replace('{count}', count);
+    assert.equal(page.data.publicationCountText, page.data.copy.publicationObjectCount.replace('{count}', 99));
+    assert.equal(page.data.filteredGroups[0].objectCountText, objectCount(99));
+    assert.equal(page.data.gradeDistribution[0].objectCountText, objectCount(99));
+    page.onResultFilterObjectGroup(tap({ value: label }));
+    await page.checkPublication();
+    assert.equal(page.data.filteredStatsData.count, 1);
+    assert.equal(page.data.filteredGroups[0].objectCountText, objectCount(1));
+    assert.equal(page.data.publicationMemberCount, 99);
+    page.onResultSearchInput({ detail: { value: 'missing' } });
+    assert.equal(page.data.filteredStatsData.count, 0);
+    assert.equal(page.data.publicationMemberCount, 99);
+    page.setData({ publicationActivity: { id: 'activity-2' } });
+    await page.checkPublication();
+    assert.equal(page.data.resultFilterObjectGroup, '');
+    assert.equal(page.data.filteredStatsData.count, 99);
+    for (let i = 0; i < 6; i++) page.changeResultGroupPage(tap({ clauseId: 'C', step: 1 }));
+    members.length = 20;
+    await page.checkPublication();
+    assert.equal(page.data.filteredGroups[0].page, 1);
+    page.onResultSearchInput({ detail: { value: 'P20' } });
+    await page.checkPublication();
+    assert.equal(page.data.filteredStatsData.count, 1);
+    publicationResponse = async () => ({ status: 'no_permission' });
+    await page.checkPublication();
+    assert.equal(page.data.hasViewPerm, false);
+    assert.equal(page.data.filteredGroups.length, 0);
+    assert.equal(page._publicationRows, null);
+  } finally {
+    publicationResponse = null;
+  }
+}
+
+async function checkPublicationBoundary(scenario) {
+  const page = createPage();
+  page._isPageVisible = true;
+  page.setData({ activeTab: 'results', publicationActivity: { id: 'activity-1' } });
+  const tap = dataset => ({ currentTarget: { dataset } });
+  const members = Array.from({ length: 100 }, (_, i) => ({
+    assignmentId: String(i), name: 'P' + (i + 1),
+    displayFacts: {
+      gradeName: 'A', identityCategoryName: i >= 96 ? 'I2' : 'I1',
+      departmentName: i >= 98 ? 'E' : 'D', workGroupName: 'W'
+    }
+  }));
+  let limit = 100;
+  const batch = async ({ cursor = 0 }) => {
+    const end = Math.min(limit, cursor + (cursor ? 64 : 32));
+    return { status: 'success', targetKind: 'person',
+      groups: [{ clauseId: 'C', displayMode: 'grade', memberCount: limit, members: members.slice(cursor, end) }],
+      page: { offset: cursor, next: end < limit ? end : null, total: limit, stats: { count: limit } } };
+  };
+  publicationResponse = batch;
+  const assertCleared = () => {
+    assert.equal(page.data.hasViewPerm, false);
+    assert.equal(page.data.publicationMemberCount, 0);
+    assert.equal(page._publicationRows, null);
+    assert.deepEqual(page._publicationGroupPages, {});
+    for (const key of ['filteredGroups', 'filteredResults', 'resultIdentities', 'resultDepartments',
+      'resultWorkGroups', 'resultObjectGroups', 'gradeDistribution']) assert.deepEqual(page.data[key], [], key);
+    for (const key of ['resultFilterDepartment', 'resultFilterIdentity', 'resultFilterWorkGroup',
+      'resultWorkGroupDepartment', 'resultFilterGrade', 'resultSearchText', 'resultFilterObjectGroup',
+      'expandedResultGroupClauseId', 'publicationCountText']) assert.equal(page.data[key], '', key);
+    assert.equal(page.data.filteredStatsData.count, 0);
+  };
+  try {
+    await page.checkPublication();
+    if (scenario === 'pages') {
+      for (let i = 0; i < 6; i++) page.changeResultGroupPage(tap({ clauseId: 'C', step: 1 }));
+      limit = 20;
+      await page.checkPublication();
+      assert.equal(page.data.filteredGroups[0].page, 1);
+      limit = 100;
+      await page.checkPublication();
+      assert.equal(page.data.filteredGroups[0].page, 1, '人数增加不能跳回已失效的页码');
+      return;
+    }
+    page.onResultFilterIdentity(tap({ value: 'I2' }));
+    page.onResultFilterDepartment(tap({ value: 'E' }));
+    page.onResultFilterWorkGroup(tap({ value: 'W', department: 'E' }));
+    page.onResultFilterGrade(tap({ value: 'A' }));
+    page.onResultSearchInput({ detail: { value: 'P100' } });
+    page.toggleResultGroup(tap({ clauseId: 'C' }));
+    if (scenario === 'lastBatch' || scenario === 'interrupted') {
+      if (scenario === 'interrupted') {
+        let release;
+        publicationResponse = data => data.cursor ? new Promise(resolve => { release = resolve; }) : batch(data);
+        const pending = page.checkPublication();
+        await flush();
+        page.onHide();
+        release(await batch({ cursor: 32 }));
+        await pending;
+        page._isPageVisible = true;
+        publicationResponse = batch;
+      }
+      await page.checkPublication();
+      assert.equal(page.data.resultFilterIdentity, 'I2');
+      assert.equal(page.data.resultFilterDepartment, 'E');
+      assert.equal(page.data.resultWorkGroupDepartment, 'E');
+      assert.equal(page.data.resultSearchText, 'P100');
+      assert.equal(page.data.filteredStatsData.count, 1);
+      assert.equal(page.data.filteredGroups[0].members[0].name, 'P100');
+      return;
+    }
+    if (scenario === 'switch') {
+      page.setData({ publicationActivity: { id: 'activity-2' } });
+      publicationResponse = async () => { throw new Error('offline'); };
+      await page.checkPublication();
+      assertCleared();
+      assert.equal(page.data.publicationResultsFailed, true);
+      return;
+    }
+    publicationResponse = async () => ({ status: scenario });
+    await page.checkPublication();
+    assertCleared();
+    assert.equal(page.data.hasMeritPerm, true, '公示结果失去权限不能同时清空独立的评优名单');
+  } finally {
+    publicationResponse = null;
+  }
 }
 
 async function checkBatchWorkStopsOffPage() {
@@ -235,6 +470,10 @@ async function checkBatchWorkStopsOffPage() {
 }
 
 (async function run() {
+  await checkResultReturn();
+  for (const scenario of ['lastBatch', 'interrupted', 'pages', 'switch', 'not_bound', 'activity_not_found', 'no_permission', 'not_published']) {
+    await checkPublicationBoundary(scenario);
+  }
   await checkBatchWorkStopsOffPage();
   const page = createPage();
   page.onLoad({ subApp: 'scoring' });
@@ -242,7 +481,7 @@ async function checkBatchWorkStopsOffPage() {
   await flush();
 
   assert.equal(consumed, true);
-  assert.equal(page.data.targetList.length, 1, '首次进入应加载被评分人');
+  assert.equal(page.data.targetGroups.flatMap(group => group.targets).length, 1, '首次进入应加载被评分人');
   assert.equal(page.data.hasViewPerm, true, '首次权限加载后应显示结果公示');
   assert.equal(page.data.hasMeritPerm, true, '首次权限加载后应显示评优名单');
   const firstActivityCalls = calls.filter((name) => name === 'listAccessibleScoreActivities').length;
@@ -251,7 +490,7 @@ async function checkBatchWorkStopsOffPage() {
 
   pendingTargets = {};
   page.onShow();
-  assert.equal(page.data.targetList.length, 1, '从评分页返回时必须保留已有名单');
+  assert.equal(page.data.targetGroups.flatMap(group => group.targets).length, 1, '从评分页返回时必须保留已有名单');
   assert.equal(page.data.targetsLoading, false, '返回后后台刷新不得用加载态遮住已有名单');
   await flush();
   assert.equal(calls.filter((name) => name === 'listAccessibleScoreActivities').length, firstActivityCalls + 1,
@@ -282,6 +521,11 @@ async function checkBatchWorkStopsOffPage() {
   page.openUserDesignation({ currentTarget: { dataset: { groupKey: 'merit-clause' } } });
   assert.equal(page.data.showUserDesigPopup, true);
   assert.equal(page.data.userDesigSelectedList.length, 3);
+  assert.equal(page.data.userDesigNotice, award.selectFewer.replace('{extra}', '1'));
+  page.onUserDesignationChange({detail:{count:2}});
+  assert.equal(page.data.userDesigNotice, '');
+  page.onUserDesignationChange({detail:{count:1}});
+  assert.equal(page.data.userDesigNotice, award.selectMore.replace('{missing}', '1'));
   await page.confirmSharedUserDesignation({ detail: { keys: designationOptions.map(option => option.id) } });
   await page.confirmSharedUserDesignation({ detail: { keys: designationOptions.map(option => option.id) } });
   assert.deepEqual(toasts.slice(-2), Array(2).fill(award.selectFewer.replace('{extra}', '1')));
@@ -310,6 +554,79 @@ async function checkBatchWorkStopsOffPage() {
   assert.equal(designationWrites.length, 2);
   assert.equal(toasts.at(-1), award.saveSuccess);
 
+  rejectedDesignation = null;
+  const open = () => page.openUserDesignation({ currentTarget: { dataset: { groupKey: 'merit-clause' } } });
+  const resume = async () => { page.onHide(); page.onShow(); await flush(); };
+  page.data.activeTab = 'meritList';
+  let selected = ['assignment-1', 'assignment-3'];
+  page.selectComponent = id => id === '#merit-person-draft' ? { data: { draftKeys: selected } }
+    : id === '#merit-object-draft' ? { data: { selected } } : null;
+  open();
+  await resume();
+  assert.equal(page.data.showUserDesigPopup, true);
+  assert.deepEqual(page.data.userDesigSelectedList, selected);
+  selected = [];
+  await resume();
+  assert.deepEqual(page.data.userDesigSelectedList, []);
+  assert.equal(page.data.showUserDesigPopup, true);
+  selected = ['assignment-1', 'assignment-3'];
+  let release;
+  pendingDesignation = new Promise(resolve => { release = resolve; });
+  const submitting = page.confirmSharedUserDesignation({ detail: { keys: selected } });
+  assert.equal(page.data.userDesigSaving, true);
+  await resume();
+  assert.equal(page.data.userDesigSaving, false);
+  assert.equal(page.data.userDesigError, award.savedListDiffers);
+  release({ status: 'success' });
+  await submitting;
+  assert.equal(page.data.showUserDesigPopup, true);
+  assert.deepEqual(page.data.userDesigSelectedList, selected);
+  assert.equal(designationWrites.length, 3);
+  pendingDesignation = null;
+  rejectedDesignation = new Error('network');
+  await page.confirmSharedUserDesignation({ detail: { keys: selected } });
+  designatedRows = designationOptions.filter(row => selected.includes(row.id)).map(row => ({ ...row, clauseId: 'merit-clause' }));
+  await resume();
+  assert.equal(page.data.showUserDesigPopup, false);
+  assert.equal(designationWrites.length, 4);
+  assert.equal(toasts.at(-1), award.saveSuccess);
+
+  open();
+  await page.confirmSharedUserDesignation({ detail: { keys: selected } });
+  assert.equal(page.data.userDesigSaveUnknown, true);
+  selected = ['assignment-2'];
+  await page.refreshMeritAfterSave();
+  assert.equal(page.data.showUserDesigPopup, true);
+  assert.equal(page.data.userDesigSaveUnknown, false);
+  assert.deepEqual(page.data.userDesigSelectedList, selected);
+  page.closeUserDesignation();
+  assert.equal(designationWrites.length, 5);
+
+  meritOverride = { status: 'success', canDesignate: true, targetKind: 'object', publicationId: 'objects',
+    clauses: [{ id: 'merit-clause', scopeType: 'all_objects' }], meritList: [],
+    designationCandidates: [{ id: 'object-A', objectId: 'object-A', name: 'A', clauseIds: ['merit-clause'] }] };
+  await page.checkPublication();
+  open();
+  selected = ['object-A'];
+  await resume();
+  assert.equal(page.data.showUserDesigPopup, true);
+  assert.deepEqual(page.data.userDesigObjectIds, selected);
+  meritOverride = { status: 'no_permission' };
+  await resume();
+  assert.equal(page.data.showUserDesigPopup, false);
+  assert.deepEqual(page.data.userDesigObjectIds, []);
+  assert.equal(page.data.canEditMerit, false);
+  assert.equal(designationWrites.length, 5);
+  meritOverride = null;
+  await page.checkPublication();
+  page.data.activeTab = 'meritList';
+  open();
+  page.onHide();
+  snapshot.contextId = 'different-assignment';
+  page.onShow();
+  await flush();
+  assert.equal(page.data.showUserDesigPopup, false);
+  assert.equal(designationWrites.length, 5);
   console.log('评分工作台返回加载与页签稳定性、评优名额及保存核对测试通过');
 })().catch((error) => {
   console.error(error);

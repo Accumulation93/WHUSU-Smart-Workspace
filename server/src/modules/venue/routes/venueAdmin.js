@@ -1,4 +1,5 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/venue/routes/venueAdmin');
+const venueUserCopy = require('../../../locales/zh-CN/generated/modules/venue/routes/venueUser');
 const authorizationCopy = require('../../../locales/zh-CN/authorization');
 const express = require('express');
 const router = express.Router();
@@ -40,6 +41,7 @@ const { normalizeBookingWindow, fromRow } = require('../services/venueBookingWin
 const { getActivitySlots: buildActivitySlots, ruleValidationError } = require('../services/venueActivitySchedule');
 const { evaluateBookingRules } = require('../services/venueBookingRuleAuthorization');
 const { effectiveBookingStart } = require('../services/venueEffectiveBookingTime');
+const { bookingQueryRange } = require('../services/venueBookingRange');
 const {
   toRuleProfile,
   resolveCurrentActorAssignment,
@@ -705,11 +707,12 @@ router.post('/listAllVenueBookings', async (req, res) => {
       status: safeString(req.body.status),
       userHrId: safeString(req.body.userHrId)
     };
-    // Datetime range filters
-    const timeFrom = safeString(req.body.timeFrom);
-    const timeTo = safeString(req.body.timeTo);
-    if (timeFrom) filters.timeFrom = timeFrom;
-    if (timeTo) filters.timeTo = timeTo;
+    if (req.body.timeFrom != null || req.body.timeTo != null) {
+      const config = await systemConfigModel.get();
+      const range = bookingQueryRange(req.body, config?.timezone);
+      if (!range) return res.json({ status: 'invalid_params', message: venueUserCopy.copy_ab5ebc56e8 });
+      Object.assign(filters, range);
+    }
     const orgId = await getCurrentOrgId();
     const bookings = await require('../models/venueBookingAuthorization').list(orgId, reference, filters);
     const directActor = reference && bookings.some(booking => booking.status === 'pending' && booking.approval_org_id === orgId)

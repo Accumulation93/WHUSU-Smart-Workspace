@@ -25,16 +25,16 @@ const sharedModule = Object.freeze({
   templateWeightHelp: '权重可大于 1，填 0.4 表示 40%。',
   templateWeightInvalid: '请输入大于 0 的模板权重，例如 2。',
   templateWeightToast: '权重必须大于 0',
-  exportTooLarge: (facts = {}) => '当前筛选结果有 ' + facts.rowCount + ' 行，超过每次最多导出 ' + facts.maxAllowed + ' 行的上限。请继续缩小筛选范围后再导出。',
+  exportTooLarge: (facts = {}) => '筛选结果有 ' + facts.rowCount + ' 行，每次最多导出 ' + facts.maxAllowed + ' 行。请缩小筛选范围后再导出。',
   rescoreRequiredTitle: '保存后评分记录将作废',
   rescoreRequiredBody: (facts = {}) => {
     if (facts.objectiveCount > 0) {
       const action = facts.recordCount > facts.objectiveCount
-        ? '请重新完成主观评分并重新录入客观分数。'
-        : '请重新录入客观分数。';
-      return '本次修改涉及 ' + facts.ruleCount + ' 条规则和 ' + facts.targetCount + ' 个评分对象，共有 ' + facts.scorerCount + ' 人提交过相关分数。保存后，共有 ' + facts.recordCount + ' 条记录将作废，其中 ' + facts.objectiveCount + ' 条是客观分数记录。' + action + '是否继续保存？';
+        ? '主观评分需重评，客观分数需重新录入。'
+        : '客观分数需重新录入。';
+      return '本次修改涉及 ' + facts.ruleCount + ' 条规则、' + facts.targetCount + ' 个评分对象，已有 ' + facts.scorerCount + ' 人提交分数。保存后，' + facts.recordCount + ' 条记录将作废，其中 ' + facts.objectiveCount + ' 条为客观分数记录。' + action + '确认保存吗？';
     }
-    return '本次修改涉及 ' + facts.ruleCount + ' 条规则、' + facts.scorerCount + ' 名评分人和 ' + facts.targetCount + ' 个评分对象。保存后，' + facts.recordCount + ' 条已提交的评分记录将作废，全部需要重新评分。是否继续保存？';
+    return '本次修改涉及 ' + facts.ruleCount + ' 条规则、' + facts.scorerCount + ' 名评分人和 ' + facts.targetCount + ' 个评分对象。保存后，' + facts.recordCount + ' 条已提交的评分记录将作废，均需重新评分。确认保存吗？';
   },
   rescoreRequiredConfirm: '确认保存',
   person: '人员',
@@ -86,12 +86,15 @@ const sharedModule = Object.freeze({
   emptyObjects: '尚未添加评分对象',
   noMatchingObjects: '没有符合当前条件的评分对象',
   objectNameRequired: '请填写对象名称',
-  objectDeleteConfirm: '确认从本次编辑中移除这个对象？保存活动后才会生效；已被引用的对象不能移除。',
+  objectDeleteConfirm: '确认移除这个评分对象吗？保存活动后才会生效。已被引用的对象不能移除。',
   objectDraftHelp: '对象随活动一起保存。',
   objectCount: '共 {count} 项对象',
   objectCountValue: '{count} 项对象',
   objectTotal: '对象总数',
   objectScored: '已有评分的对象',
+  objectExpectedCount: '应评对象数',
+  objectSubmittedCount: '已评对象数',
+  objectPendingCount: '未评对象数',
   objectGroupCount: '对象分组数',
   noAwardedObjects: '尚未指定入选对象',
   unlimitedObjects: '不限对象数量',
@@ -167,8 +170,8 @@ const sharedModule = Object.freeze({
   visibilityAssignments: '指定工作角色',
   visibilityConditions: '按工作角色条件',
   visibilityGroups: Object.freeze({
-    unionHelp: '符合任一组条件或被指定的工作角色可见。',
-    groupHelp: '组内各项须同时满足，每项匹配一个值即可。',
+    unionHelp: '被指定或符合任一组条件的工作角色可见。',
+    groupHelp: '同一工作角色须满足组内各项条件。同一项多选时，符合一个即可。',
     title: '条件组 {index}',
     add: '添加条件组',
     remove: '移除',
@@ -177,8 +180,8 @@ const sharedModule = Object.freeze({
     noAssignments: '尚未指定工作角色',
     unavailableOption: '暂未查到的选项',
     chooseAssignments: '选择工作角色',
-    emptyGroupError: '第 {index} 组尚未选择条件。请至少选择一项条件，或移除这组。',
-    nobodyHelp: '未设置可见范围，保存后普通用户无法查看活动。',
+    emptyGroupError: '请为第 {index} 组至少选择一项条件，或移除这一组。',
+    nobodyHelp: '没有设置条件或指定工作角色。保存后，普通用户将看不到这项活动。',
     invalidSelection: '部分条件或工作角色已不可用，请重新选择活动可见范围。'
   }),
   visibilityNobody: '暂无工作角色可查看',
@@ -219,12 +222,12 @@ const sharedModule = Object.freeze({
     saveCandidateChanged: '部分所选对象已不符合入选条件，请重新选择。',
     saveRulesChanged: '指定规则已更新，请重新加载后再选择。',
     savePublicationClosed: '入选对象已停止指定，暂时无法修改。',
-    saveNoPermission: '当前工作角色无权修改入选对象。',
+    saveNoPermission: '当前工作角色无权修改入选对象。请切换到有权限的工作角色或联系管理员。',
     saveSuccess: '入选对象已保存',
     saveFailed: '入选对象未能保存，请重试。',
-    saveResultUnknown: '无法确认入选对象是否已保存，请先重新加载。',
+    saveResultUnknown: '暂时无法确认入选对象是否已保存。请先重新加载名单，核对后再操作。',
     savedListDiffers: '重新加载的入选对象与本次选择不同，请核对后再保存。',
-    savedNotRefreshed: '入选对象已保存，暂未刷新，请重新加载。'
+    savedNotRefreshed: '入选对象已保存，但列表未能刷新。请重新加载名单。'
   }),
   targetUnavailable: '这个评分对象已不存在，或你已无权对它评分。请重新加载对象列表。',
   location: Object.freeze({
@@ -281,10 +284,10 @@ const sharedModule = Object.freeze({
       record: '单次评分表',
       scorer_category: '同类别累计',
       all_scorers: '全体累计',
-      clause_all: '单个评分人对单个被评分人',
-      clause_templates: '部分模板单次',
-      scorer_total: '单个评分人累计',
-      scorer_activity_total: '跨全部评分规则累计'
+      clause_all: '当前对象全部主观模板',
+      clause_templates: '指定模板单次合计',
+      scorer_total: '每人按规则累计',
+      scorer_activity_total: '每人按活动累计'
     }),
     template: Object.freeze({
       questionWeight: '题目权重',
@@ -307,16 +310,16 @@ const sharedModule = Object.freeze({
       title: '主观评分的“不了解”上限',
       help: '仅统计可选“不了解”的题目。',
       activityTotal: Object.freeze({
-        label: '每人活动累计上限（%）',
+        label: '每人本活动“不了解”累计上限（%）',
         help: '本活动内按评分人累计，留空不限。',
         save: '保存上限'
       }),
       scorerTotal: Object.freeze({
-        label: '每人本规则累计上限（%）',
+        label: '每人本规则“不了解”累计上限（%）',
         help: '本规则内按评分人累计，留空不限。'
       }),
       clauseAll: Object.freeze({
-        label: '每人单份评分表上限（%）',
+        label: '每人对同一对象的上限（%）',
         help: '按本范围的主观评分模板合计，留空不限。'
       }),
       partial: Object.freeze({
@@ -331,17 +334,17 @@ const sharedModule = Object.freeze({
       noClauseTemplates: '请先添加主观评分模板。',
       percentPlaceholder: '0 至 100%',
       validation: Object.freeze({
-        invalidPercent: '“不了解”比例应为 0 到 100 之间、最多两位小数的数字。',
-        templateRequired: '请至少选择一个模板。',
-        duplicate: '相同的模板集合已经设置过上限，请修改或删除其中一项。',
-        removeTemplateBlocked: '部分模板限制中的模板已不在当前条款内。请重新选择模板，或删除这条限制后再保存。',
-        tooMany: (facts = {}) => '每条被评分人范围条款最多可以设置 ' + facts.maxCount + ' 条部分模板限制。'
+        invalidPercent: '“不了解”上限请填 0 至 100，最多保留两位小数。',
+        templateRequired: '请至少选择一份适用此上限的主观评分模板。',
+        duplicate: '这组模板已设过“不了解”上限。请修改或删除重复的限制。',
+        removeTemplateBlocked: '有模板已移出当前评分范围。请为“不了解”上限重新选择模板，或删除这条限制后再保存。',
+        tooMany: (facts = {}) => '每个评分范围最多可为 ' + facts.maxCount + ' 组模板设置“不了解”上限。请减少限制后再保存。'
       }),
       summary: Object.freeze({
-        clauseAll: (facts = {}) => '单个评分人对单个被评分人 ≤ ' + facts.maxPercent + '%',
-        partial: (facts = {}) => '部分模板（' + facts.templateNames + '）单次 ≤ ' + facts.maxPercent + '%',
-        scorerTotal: (facts = {}) => '单个评分人累计 ≤ ' + facts.maxPercent + '%',
-        scorerActivityTotal: (facts = {}) => '跨全部评分规则累计 ≤ ' + facts.maxPercent + '%'
+        clauseAll: (facts = {}) => '每人对同一对象的“不了解”比例 ≤ ' + facts.maxPercent + '%',
+        partial: (facts = {}) => '“不了解”单次合计（' + facts.templateNames + '）≤ ' + facts.maxPercent + '%',
+        scorerTotal: (facts = {}) => '每人本规则累计“不了解”比例 ≤ ' + facts.maxPercent + '%',
+        scorerActivityTotal: (facts = {}) => '每人本活动累计 ≤ ' + facts.maxPercent + '%'
       })
     }),
     fill: Object.freeze({
@@ -351,17 +354,17 @@ const sharedModule = Object.freeze({
       notScored: '不计分',
       scoreHelp: '选择“不了解”只计入“不了解”比例，不参与本题平均分的计算。如果所有评分人都选了“不了解”，该对象的这道题就不计分，也不会用其他对象的分数补算。',
       questionWeight: '题目权重',
-      ratio: '本表“不了解”比例',
+      ratio: '本模板“不了解”比例',
       limit: '上限',
-      recordExceeded: '本次评分表选择了“不了解”，超过单次评分表上限。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
+      recordExceeded: '本表中“不了解”的比例超过单次上限，评分未保存。请给能判断的题打分后再提交。',
       exceeded: Object.freeze({
-        record: (facts = {}) => '本次评分表有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过“' + facts.templateName + '”的单次评分表上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        scorer_category: (facts = {}) => '本次提交后，“' + facts.templateName + '”在部门和身份类别相同的评分中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过同类别累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        all_scorers: (facts = {}) => '本次提交后，“' + facts.templateName + '”由全体评分人累计产生 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过全体累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        clause_all: (facts = {}) => '本次评分表在该条款的全部模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过单个评分人对单个被评分人的上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        clause_templates: (facts = {}) => '本次评分表在所选模板中有 ' + facts.unknownCount + ' 道题选择了“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过部分模板单次上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        scorer_total: (facts = {}) => '本次提交后，该评分人在本条评分规则内的全部评分记录中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过单个评分人累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。',
-        scorer_activity_total: (facts = {}) => '本次提交后，该评分人在本活动全部评分规则中累计有 ' + facts.unknownCount + ' 道“不了解”，占 ' + facts.eligibleCount + ' 道可选题的 ' + facts.actualPercent + '%，超过跨全部评分规则累计上限 ' + facts.limitPercent + '%。本次评分尚未保存，请取消部分“不了解”选择后再提交。'
+        record: (facts = {}) => '本次评分未保存。“' + facts.templateName + '”有 ' + facts.eligibleCount + ' 题可选“不了解”，你选了 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过单次上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
+        scorer_category: (facts = {}) => '本次评分未保存。计入本次后，与你同部门、同身份类别的评分人在“' + facts.templateName + '”中累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
+        all_scorers: (facts = {}) => '本次评分未保存。计入本次后，全体评分人在“' + facts.templateName + '”中累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
+        clause_all: (facts = {}) => '本次评分未保存。当前对象的主观模板共 ' + facts.eligibleCount + ' 题可选“不了解”，你选了 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
+        clause_templates: (facts = {}) => '本次评分未保存。指定模板合计有 ' + facts.eligibleCount + ' 题可选“不了解”，你选了 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过单次上限 ' + facts.limitPercent + '%。请给这些模板中能判断的题打分后再提交。',
+        scorer_total: (facts = {}) => '本次评分未保存。计入本次后，你在这条规则下累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
+        scorer_activity_total: (facts = {}) => '本次评分未保存。计入本次后，你在整个活动中累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。'
       })
     }),
     results: Object.freeze({
@@ -371,7 +374,7 @@ const sharedModule = Object.freeze({
       unknownSelected: '不了解',
       noFinalScore: '暂无有效成绩',
       evaluationsIncomplete: (facts = {}) => '还有 ' + facts.evaluationCount + ' 份评价缺少有效评分。',
-      excludedRecordNotice: '这份评分未完成全部应评对象，记录保留但不计入最终成绩。',
+      excludedRecordNotice: '评分人还没评完所有应评对象。这条记录会保留，但不计入最终成绩。',
       noUnknownOption: '这份评分提交时没有提供“不了解”选项。',
       unknownCount: '不了解题数',
       eligibleCount: '可选“不了解”题数',
@@ -383,17 +386,21 @@ const sharedModule = Object.freeze({
       knownScore: '已评分',
       unknownAnswer: '是否选择“不了解”',
       recordLimit: '单次评分表上限',
-      applicableLimitsTitle: '本次评分适用的“不了解”比例限制'
+      applicableLimitsTitle: '本次评分的“不了解”比例上限'
     }),
     messages: Object.freeze({
-      exceeded: '本次评分尚未保存，填写内容超过“不了解”比例限制。请调整后重试。'
+      exceeded: '“不了解”的比例超过上限，本次评分未保存。请给能判断的题打分后再提交。'
     })
+  }),
+  scoreKeyboard: Object.freeze({
+    signKey: '±',
+    toggleSign: '切换正负号'
   }),
   scoreOptions: Object.freeze({
     template: Object.freeze({
       help: '填一个正数作为间隔，或用逗号分隔可选分数。',
       placeholder: '例如 1 或 0,2,3,5,8',
-      invalid: '分值间隔设置不正确。请填写大于 0 的数字，或填写 2 到 50 个不同分数并用逗号分隔；每个分数最多保留两位小数。',
+      invalid: '分值间隔请填正数。也可用逗号分隔 2 至 50 个不同的分数，每个分数最多保留两位小数。',
       importHelp: '“分值间隔”可填正数或可选分数列表，如 0,2,3,5,8。',
       legacyColumnAlias: '分数间隔',
       preview: (facts = {}) => '可选分数：' + facts.scores

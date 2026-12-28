@@ -11,7 +11,7 @@ const sharedModule = Object.freeze({
   copy_12b44cbb96: "已完成／应完成",
   copy_12cd162fda: "被评分人",
   copy_1d6224cd18: "查看",
-  copy_2b61466286: '导出失败，请重试',
+  copy_2b61466286: '评分任务未能导出，请重新导出。',
   copy_303b7a8611: "职能组",
   copy_31d4595959: '全部',
   copy_3a550fe14c: "评分任务",
@@ -39,7 +39,6 @@ const sharedModule = Object.freeze({
   copy_d0de4ea38f: "评分已全部完成",
   copy_d6b32891ae: "搜索评分人",
   copy_e47f95e658: "导出明细",
-  copy_e52119b17e: '请稍后重试',
   historicalAssignmentUnavailable: '未记录评分时的工作角色',
   navigationTitle: "考核评分 - WHUSU智慧工作台"
 });

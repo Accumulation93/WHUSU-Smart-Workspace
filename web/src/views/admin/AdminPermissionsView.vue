@@ -15,7 +15,7 @@
         <span class="panel-title-group">
           <span class="section-title">{{ copy.admin.permissionsListTitle }}</span>
         </span>
-        <span class="chip chip-blue">{{ legacyCopy.directoryPeopleCount(filteredAdmins.length) }}</span>
+        <span class="chip chip-blue ui-static-badge">{{ legacyCopy.directoryPeopleCount(filteredAdmins.length) }}</span>
       </div>
 
       <div class="search-bar">
@@ -379,9 +379,6 @@ onBeforeUnmount(() => { generation++; });
   min-width: var(--ui-compact-height);
   min-height: var(--ui-compact-height);
   padding: 0;
-  border: 0;
-  border-radius: var(--ui-compact-radius);
-  background: transparent;
   cursor: pointer;
 }
 
@@ -389,7 +386,6 @@ onBeforeUnmount(() => { generation++; });
   width: 100%;
   align-items: center;
   gap: var(--ui-list-gap);
-  font-family: inherit;
   text-align: left;
   cursor: pointer;
 }

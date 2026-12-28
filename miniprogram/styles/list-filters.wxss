@@ -55,6 +55,7 @@
 }
 
 .ui-list-filter-track {
+  width: max-content;
   display: inline-flex;
   align-items: center;
   gap: var(--ui-label-gap);
@@ -72,7 +73,7 @@
   padding: var(--ui-compact-padding-y, 3px) var(--ui-compact-padding-x, 7px);
   border: 1rpx solid transparent;
   border-radius: var(--ui-compact-radius, 9px);
-  background: var(--ui-choice-fill);
+  background: var(--ui-choice-fill) no-repeat border-box;
   box-shadow: var(--ui-choice-shadow);
   color: var(--ui-text-muted, #64748b);
   font-size: var(--ui-type-caption, var(--ui-dialog-meta-size));
@@ -81,9 +82,27 @@
   text-align: center;
 }
 
+/* 只限制横滑中的每个选项，保留整条轨道的自然宽度。 */
+.ui-list-filter-track > .ui-list-filter-chip {
+  flex-wrap: wrap;
+  max-width: 44vw;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.ui-list-filter-track > .ui-list-filter-chip > text {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 520px) {
+  .ui-list-filter-track > .ui-list-filter-chip { max-width: min(44vw, 16em); }
+}
+
 .ui-list-filter-chip.is-active {
   color: var(--ui-choice-selected-text);
-  background: var(--ui-choice-selected-fill);
+  background: var(--ui-choice-selected-fill) no-repeat border-box;
   box-shadow: var(--ui-choice-selected-shadow);
   font-weight: 700;
 }
@@ -117,6 +136,7 @@
   display: block;
   min-width: 0;
   width: 0;
+  height: var(--ui-compact-height);
   min-height: var(--ui-compact-height);
   padding: 0;
   background: transparent;
@@ -124,7 +144,7 @@
   box-shadow: none;
   color: var(--ui-text);
   font-size: var(--ui-type-control);
-  line-height: 1.4;
+  line-height: var(--ui-compact-height);
 }
 
 /* 独立搜索与结果区的间距由搜索行承担；已有 stack 的筛选组不叠加。 */

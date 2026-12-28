@@ -6,6 +6,7 @@ const ink = require('../../../../utils/auditInk');
 const drafts = require('../../../../utils/auditSigningDrafts');
 const { signatureGeometry } = require('../../utils/auditSignatureGeometry');
 const previewFiles = require('../../../../utils/auditPreviewFiles');
+const dialogFocus = require('../../../../utils/dialogFocus');
 
 function removePanelFrame(path) {
   if (path) wx.getFileSystemManager().unlink({ filePath: path, fail() {} });
@@ -13,7 +14,7 @@ function removePanelFrame(path) {
 
 // 连续画布只用于普通布局工作区，禁止放入 Portal 或祖先变换弹窗。
 Component({
-  behaviors: [require('../../../../utils/dialogFocus').dialogFocusBehavior],
+  behaviors: [dialogFocus.dialogFocusBehavior],
   properties: {
     initialImage: { type: String, value: '' },
     fileImage: { type: String, value: '', observer(next, previous) {
@@ -35,6 +36,10 @@ Component({
       { value: 0.3, label: copy.widthFine, height: 2 }, { value: 0.5, label: copy.widthMedium, height: 3 },
       { value: 0.8, label: copy.widthBold, height: 5 }, { value: 1.2, label: copy.widthHeavy, height: 7 }],
     red: 0, green: 0, blue: 0, colorInput: '#000000', ready: false, notice: '', undoable: false, redoable: false },
+  observers: {
+    // 颜色工具只缩短浮层，画布和签名坐标保持不变。
+    'dialogBodyInset.ink'(height) { this.updateColorKeyboard(height); }
+  },
   lifetimes: {
     attached() {
       this._alive = true; this._queue = []; this._images = {}; this._imagePending = {}; this._imagePaths = []; this._zoom = 1; this._panX = 0; this._panY = 0;
@@ -76,13 +81,13 @@ Component({
     closeTools() {
       if (!this.data.toolsExpanded) return;
       if (this.data.keyboardPanelMax) wx.hideKeyboard();
-      this.setData({ toolsExpanded: false, keyboardPanelMax: 0 }, () => this._syncPanelPreview());
+      dialogFocus.stop(this);
+      this.setData({ toolsExpanded: false }, () => this._syncPanelPreview());
     },
-    updateColorKeyboard(event) {
-      const height = Number(event.detail.height) || 0;
+    updateColorKeyboard(height) {
       const info = wx.getWindowInfo ? wx.getWindowInfo() : wx.getSystemInfoSync();
       const keyboardPanelMax = height && this._rect ? Math.max(80, Math.floor(info.windowHeight - height - this._rect.top - 12)) : 0;
-      this.setData({ keyboardPanelMax });
+      if (keyboardPanelMax !== this.data.keyboardPanelMax) this.setData({ keyboardPanelMax });
     },
     _initialize() {
       const query = wx.createSelectorQuery().in(this);
@@ -198,6 +203,7 @@ Component({
       }
       // CSS 视口、像素缓冲与文件相机必须在同一次测量中同步，禁止拉伸旧缓冲。
       this._rect = rect;
+      if (this.data.dialogBodyInset && this.data.dialogBodyInset.ink) this.updateColorKeyboard(this.data.dialogBodyInset.ink);
       this._resizeSurface();
       const handoff = drafts.getHandoff();
       if (handoff && handoff.pad && this.properties && handoff.file.id === this.properties.fileId) {

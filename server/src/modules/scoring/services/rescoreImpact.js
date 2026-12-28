@@ -4,7 +4,7 @@ const participantScope = require('../utils/participantScope');
 
 const crypto = require('crypto');
 const { safeString } = require('../../../utils/helpers');
-const { questionBasisSignature } = require('../utils/questionBasis');
+const { questionBasisSignature, scoringBasisSignature } = require('../utils/questionBasis');
 const impactModel = require('../models/rescoreImpact');
 
 function parseJson(value, fallback) {
@@ -179,9 +179,10 @@ function confirmationToken(kind, entityId, beforeSignature, afterSignature, reco
 }
 
 async function inspectTemplateEdit(connection, orgId, templateId, beforeQuestions, afterQuestions) {
+  if (scoringBasisSignature(beforeQuestions) === scoringBasisSignature(afterQuestions)) return null;
+  // 真正改题时仍将说明绑定到二次确认，避免在确认期间覆盖另一位管理员的修改。
   const beforeSignature = questionBasisSignature(beforeQuestions);
   const afterSignature = questionBasisSignature(afterQuestions);
-  if (beforeSignature === afterSignature) return null;
   const rows = await impactModel.lockTemplateRecords(connection, orgId, templateId);
   const affected = rows.filter(record => recordUsesTemplate(record, templateId));
   const entries = await impactModel.lockEntries(connection, orgId, templateId);
@@ -261,7 +262,7 @@ function confirmedRescore(body, impact) {
 }
 
 module.exports = {
-  questionBasisSignature,
+  questionBasisSignature, scoringBasisSignature,
   ruleBasisFromInput,
   inspectTemplateEdit,
   inspectRuleEdit,

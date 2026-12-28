@@ -7,7 +7,7 @@ const extension = require('../../../../../locales/zh-CN/scoringExtension');
 const commonCopy = require('../../../../../locales/zh-CN/common');
 const { revealScoringEditor } = require('./editorNavigation');
 const { TEMPLATE_CSV_FIELDS, emptyTemplateForm, createEmptyQuestion, normalizeTemplateQuestionForForm,
-  applyTemplateQuestionScoreInput, moveItem, refreshTemplateConfigSortOrder } = utils;
+  applyTemplateQuestionScoreInput, moveItem } = utils;
 const { chooseTableFile, buildCsv, saveAndShareFile } = require('../../../../../utils/tableFile');
 const orgSession = require('../../../../../utils/orgSession');
 
@@ -66,6 +66,7 @@ module.exports = Behavior({
     },
 
     onTemplateQuestionBlur(e) {
+      if (this.onPageFieldBlur) this.onPageFieldBlur(e);
       const { index, field } = e.currentTarget.dataset;
       const questionIndex = Number(index);
       let inputValues = this.data.questionInputValues;
@@ -353,7 +354,8 @@ module.exports = Behavior({
       this.setData(updates);
     },
 
-    onQuestionContentFocus() {
+    onQuestionContentFocus(e) {
+      if (e && this.onPageFieldFocus) this.onPageFieldFocus(e);
       if (this.data.questionFocusIndex >= 0) {
         this.setData({ questionFocusIndex: -1 });
       }
@@ -900,15 +902,15 @@ module.exports = Behavior({
     startTemplateConfigDrag(e) {
       const index = Number(e.currentTarget.dataset.index);
       const touch = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
-      if (!touch || Number.isNaN(index)) return;
-      let touchY = touch.clientY != null ? touch.clientY : touch.pageY;
+      if (!touch || touch.clientY == null || !this.data.ruleForm.clauseTemplateConfigs[index]) return;
+      const touchY = touch.clientY;
       this._templateConfigDragStartY = touchY;
-      this._templateConfigDragState = { currentIndex: index };
+      const state = this._templateConfigDragState = { currentIndex: index };
       this._templateConfigEffectiveScrollTop = this.data.templateConfigScrollTop || 0;
       this.setData({ dragActive: true, draggingClauseTemplateIndex: index, dragTemplateInsertIndex: index, dragTemplateGhostVisible: false });
       let self = this;
       wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(rects) {
-        if (rects && rects.length) {
+        if (self._templateConfigDragState === state && rects && rects.length) {
           self._templateConfigCardRects = rects;
           let cardRect = rects[index];
           if (cardRect) {
@@ -926,15 +928,16 @@ module.exports = Behavior({
         }
       }).exec();
       wx.createSelectorQuery().in(this).select('.template-config-scroll').boundingClientRect(function(rect) {
-        if (rect) self._templateConfigDragScrollRect = rect;
+        if (self._templateConfigDragState === state && rect) self._templateConfigDragScrollRect = rect;
       }).exec();
     },
 
     onTemplateConfigDragMove(e) {
-      if (!this._templateConfigDragState || this.data.draggingClauseTemplateIndex < 0) return;
+      const state = this._templateConfigDragState;
+      if (!state || this.data.draggingClauseTemplateIndex < 0) return;
       let touch = (e.touches && e.touches[0]) || (e.changedTouches && e.changedTouches[0]);
-      if (!touch) return;
-      let touchY = touch.clientY != null ? touch.clientY : touch.pageY;
+      if (!touch || touch.clientY == null) return;
+      const touchY = touch.clientY;
       this._templateConfigDragLastY = touchY;
       let self = this;
       let now = Date.now();
@@ -964,7 +967,7 @@ module.exports = Behavior({
       self._templateConfigLastUpdateTime = now;
 
       wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(rects) {
-        if (!rects || !rects.length || !self._templateConfigDragState) return;
+        if (!rects || !rects.length || self._templateConfigDragState !== state) return;
         self._templateConfigCardRects = rects;
         let y = self._templateConfigDragLastY;
         if (y == null) return;
@@ -998,18 +1001,15 @@ module.exports = Behavior({
       }).exec();
     },
 
-    endTemplateConfigDrag() {
-      let state = this._templateConfigDragState;
+    endTemplateConfigDrag(e) {
+      const state = this._templateConfigDragState;
       if (!state) return;
-      let fromIndex = state.currentIndex;
-      let insertIndex = this.data.dragTemplateInsertIndex;
-      let toIndex = insertIndex > fromIndex ? insertIndex - 1 : insertIndex;
-      if (toIndex !== fromIndex && toIndex >= 0 && toIndex <= this.data.ruleForm.clauseTemplateConfigs.length - 1) {
-        let configs = refreshTemplateConfigSortOrder(moveItem(this.data.ruleForm.clauseTemplateConfigs, fromIndex, toIndex));
-        this.setData({
-          ruleForm: { ...this.data.ruleForm, clauseTemplateConfigs: configs }
-        });
-      }
+      const from = state.currentIndex;
+      const insert = this.data.dragTemplateInsertIndex;
+      const to = insert > from ? insert - 1 : insert;
+      const configs = this.data.ruleForm.clauseTemplateConfigs;
+      const patch = (!e || e.type !== 'touchcancel') && to !== from && configs[from] && configs[to]
+        ? this.buildClauseTemplateListPatch(moveItem(configs, from, to)) : {};
       this._templateConfigDragState = null;
       this._templateConfigCardRects = null;
       this._templateConfigDragScrollRect = null;
@@ -1021,11 +1021,11 @@ module.exports = Behavior({
       this._templateConfigEffectiveScrollTop = null;
       this._templateConfigFingerOffsetInCard = null;
       this._templateConfigLastUpdateTime = null;
-      this.setData({ dragActive: false, draggingClauseTemplateIndex: -1, dragTemplateInsertIndex: -1, dragTemplateGhostVisible: false });
+      this.setData({ ...patch, dragActive: false, draggingClauseTemplateIndex: -1, dragTemplateInsertIndex: -1, dragTemplateGhostVisible: false });
     },
 
     onTemplateConfigDragCancel() {
-      this.endTemplateConfigDrag();
+      this.endTemplateConfigDrag({type:'touchcancel'});
     },
 
     deleteTemplate(e) {

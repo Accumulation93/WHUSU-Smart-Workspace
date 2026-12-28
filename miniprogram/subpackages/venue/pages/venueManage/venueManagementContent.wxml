@@ -2,11 +2,15 @@
   <workspace-hero wx:if="{{!embedded}}" class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{localeCopy.copy_9ba3b8c8a9}} · {{localeCopy.copy_02719d6557}}" tone="{{heroTone}}"></workspace-hero>
 
   <!-- Main Tabs -->
-  <view class="empty-card" wx:if="{{!hasPermission}}">
+  <view class="empty-card" wx:if="{{permissionLoadFailed}}">
+    <button class="secondary-btn ui-motion-button" bindtap="preparePermissionsAndLoad" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{flowManagementCopy.retry}}</button>
+  </view>
+  <app-loading wx:elif="{{!pendingPermissionReady}}" compact="{{true}}" />
+  <view class="empty-card" wx:if="{{pendingPermissionReady && !hasPermission}}">
     <view class="empty-title">{{localeCopy.copy_bd8dff5ca7}}</view>
     <view class="empty-desc">{{localeCopy.copy_0de5656de5}}</view>
   </view>
-  <view class="tabs workspace-secondary-tabs" wx:if="{{hasPermission}}">
+  <view class="tabs workspace-secondary-tabs" wx:if="{{hasPermission && visibleTabs.length > 1}}">
     <view class="tab {{activeTab === item.key ? 'tab-active' : ''}} ui-motion-chip" wx:for="{{visibleTabs}}" wx:key="key" data-tab="{{item.key}}" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</view>
   </view>
 
@@ -18,35 +22,36 @@
       <view class="panel-head">
         <view class="panel-title-group">
           <view class="section-title">{{localeCopy.copy_efffdc0050}}</view>
-          <view class="panel-note">{{localeCopy.copy_257b230e01}}</view>
+          <view class="panel-note" wx:if="{{canEditVenueResources && (authorizationEnforced ? actionCapabilities['venue.openRules.update'] && actionCapabilities['venue.approvals.update'] : canApproveVenue)}}">{{localeCopy.copy_257b230e01}}</view>
         </view>
-        <button class="primary-btn panel-add-btn ui-motion-button" wx:if="{{canCreateVenueResources}}" bindtap="startAdd" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_a78ce83cab}}</button>
+        <button class="primary-btn panel-add-btn ui-motion-button" wx:if="{{canCreateVenueResources}}" disabled="{{loading || venueSaving || !!deletingVenue}}" bindtap="startAdd" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_a78ce83cab}}</button>
       </view>
       <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
         <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
-        <view class="empty-inline" wx:if="{{!loading && !venues.length && !additionalVenues.length}}">{{localeCopy.copy_5e9f82c1cf}}</view>
-        <view class="list-item list-item-stacked" wx:for="{{additionalVenues}}" wx:key="id">
+        <button wx:if="{{venueLoadFailed}}" class="secondary-btn ui-motion-button" bindtap="loadVenues" disabled="{{loading}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{flowManagementCopy.retry}}</button>
+        <view class="empty-inline" wx:if="{{!loading && !venueLoadFailed && !venues.length && !additionalVenues.length}}">{{localeCopy.copy_5e9f82c1cf}}</view>
+        <view class="list-item list-item-stacked" wx:if="{{!venueLoadFailed}}" wx:for="{{additionalVenues}}" wx:key="id">
           <view class="list-main">
             <view class="list-name">{{item.name}}</view>
             <view class="card-actions">
-              <button wx:if="{{item.configuration}}" class="secondary-btn ui-motion-button" data-id="{{item.id}}" bindtap="openRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f10a13b6e1}}</button>
+              <button wx:if="{{item.configuration && ruleTabs.length}}" class="secondary-btn ui-motion-button" data-id="{{item.id}}" bindtap="openRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f10a13b6e1}}</button>
               <button wx:if="{{item.schedule}}" class="secondary-btn ui-motion-button" data-id="{{item.id}}" bindtap="openVenueSchedule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_391b522838}}</button>
               <button wx:if="{{item.schedule && canCreateApprovedBooking}}" class="primary-btn ui-motion-button" data-id="{{item.id}}" bindtap="openVenueSchedule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{authorizationCopy.actions.createApproved}}</button>
             </view>
           </view>
         </view>
-        <block wx:if="{{venues.length}}">
+        <block wx:if="{{!venueLoadFailed && venues.length}}">
           <view class="list-item list-item-stacked" wx:for="{{venues}}" wx:key="id">
             <view class="list-main">
               <view class="list-name">{{item.name}}</view>
               <view class="list-desc" wx:if="{{item.location}}">{{item.location}}</view>
               <view class="list-desc" wx:if="{{item.description}}">{{item.description}}</view>
               <view class="inline-actions list-actions-below card-actions">
-                <text class="link ui-motion-chip" data-id="{{item.id}}" bindtap="openRules" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f10a13b6e1}}</text>
-                <text class="link ui-motion-chip" data-id="{{item.id}}" bindtap="openVenueSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_391b522838}}</text>
-                <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{canCreateApprovedBooking}}" bindtap="openVenueSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{authorizationCopy.actions.createApproved}}</text>
-                <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{canEditVenueResources}}" bindtap="startEdit" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{canDeleteVenueResources}}" bindtap="deleteVenue" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                <text wx:if="{{item.configuration && ruleTabs.length}}" class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" bindtap="openRules" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f10a13b6e1}}</text>
+                <text class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" bindtap="openVenueSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_391b522838}}</text>
+                <text class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" wx:if="{{canCreateApprovedBooking}}" bindtap="openVenueSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{authorizationCopy.actions.createApproved}}</text>
+                <text class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" wx:if="{{canEditVenueResources && item.complete}}" bindtap="startEdit" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" wx:if="{{canDeleteVenueResources && item.name}}" bindtap="deleteVenue" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
               </view>
             </view>
           </view>
@@ -56,7 +61,7 @@
   </view>
 
   <!-- Venue editor popup -->
-  <viewport-portal wx:if="{{editing}}">
+  <viewport-portal wx:if="{{editing}}" keyboard-height="{{dialogBodyInset.venue || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{editing}}" bindtap="cancelEdit">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card venue-edit-popup ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
@@ -64,18 +69,18 @@
         <view>
           <view class="popup-title">{{editId ? localeCopy.copy_1ba7eec34e : localeCopy.copy_a78ce83cab}}</view>
         </view>
-        <text class="popup-close ui-motion-chip" catchtap="cancelEdit" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
+        <text wx:if="{{!venueSaving}}" class="popup-close ui-motion-chip" catchtap="cancelEdit" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <scroll-view id="kb-venue" scroll-top="{{dialogFieldScroll.venue}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll venue-edit-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
-        <view class="form-body ui-dialog-stack ui-dialog-scroll-content">
-          <view class="field"><view class="field-label">{{localeCopy.copy_70ae057f15}}</view><input id="field-venue-0" data-kb="venue" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{editName}}" data-field="editName" bindinput="onFieldInput" placeholder="{{localeCopy.copy_8ed5dab532}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
-          <view class="field"><view class="field-label">{{localeCopy.copy_b9966da09b}}</view><input id="field-venue-1" data-kb="venue" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{editLocation}}" data-field="editLocation" bindinput="onFieldInput" placeholder="{{localeCopy.copy_2cae5f609b}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
-          <view class="field"><view class="field-label">{{localeCopy.copy_25e1199dc3}}</view><textarea id="field-venue-2" data-kb="venue" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{editDesc}}" data-field="editDesc" bindinput="onFieldInput" placeholder="{{localeCopy.copy_8516d4b714}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
+        <view class="form-body ui-dialog-stack ui-dialog-scroll-content" bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel" bindtap="onDialogFieldTap">
+          <view class="field"><view class="field-label">{{localeCopy.copy_70ae057f15}}</view><input id="field-venue-0" data-kb="venue" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{editName}}" maxlength="{{venueNameLimit}}" disabled="{{venueSaving}}" data-field="editName" bindinput="onFieldInput" placeholder="{{localeCopy.copy_8ed5dab532}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-venue-0'}}" data-kb-disabled="{{venueSaving}}" /></view>
+          <view class="field"><view class="field-label">{{localeCopy.copy_b9966da09b}}</view><input id="field-venue-1" data-kb="venue" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{editLocation}}" maxlength="{{venueLocationLimit}}" disabled="{{venueSaving}}" data-field="editLocation" bindinput="onFieldInput" placeholder="{{localeCopy.copy_2cae5f609b}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-venue-1'}}" data-kb-disabled="{{venueSaving}}" /></view>
+          <view class="field"><view class="field-label">{{localeCopy.copy_25e1199dc3}}</view><textarea id="field-venue-2" data-kb="venue" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{editDesc}}" disabled="{{venueSaving}}" data-field="editDesc" bindinput="onFieldInput" placeholder="{{localeCopy.copy_8516d4b714}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-venue-2'}}" data-kb-disabled="{{venueSaving}}" /></view>
         </view>
       </scroll-view>
       <view class="button-row ui-action-pair ui-dialog-footer">
-        <button class="secondary-btn ui-motion-button" catchtap="cancelEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-        <button class="primary-btn ui-motion-button" disabled="{{loading}}" catchtap="saveVenue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_c701dd2fcc}}</button>
+        <button class="secondary-btn ui-motion-button" disabled="{{venueSaving}}" catchtap="cancelEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{venueSaving}}" catchtap="saveVenue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{venueSaving}}" />{{localeCopy.copy_c701dd2fcc}}</button>
       </view>
     </view>
   </view>
@@ -87,7 +92,7 @@
       <view class="panel-head">
         <view class="panel-title-group">
           <view class="section-title">{{localeCopy.copy_6f2d641ad8}}</view>
-          <view class="panel-note">{{localeCopy.copy_644b2a280c}}</view>
+          <view class="panel-note" wx:if="{{canApproveVenue}}">{{localeCopy.copy_644b2a280c}}</view>
         </view>
       </view>
       <view class="card-loading-overlay" wx:if="{{bookingsLoading}}"><app-loading compact="{{true}}" /></view>
@@ -97,14 +102,14 @@
       <view class="ui-list-filter-stack">
         <view class="ui-list-filter-title">{{localeCopy.copy_c18d8cf657}}</view>
         <view class="time-filter-row ui-inline-control-row">
-          <picker mode="date" aria-label="{{localeCopy.copy_31b34bfc08}}" value="{{timeFrom}}" bindchange="onTimeFromChange">
+          <picker mode="date" aria-label="{{localeCopy.copy_31b34bfc08}}" value="{{timeFrom}}" end="{{timeTo}}" bindchange="onTimeFromChange">
             <view class="time-pick ui-inline-control">{{timeFromDisplay || localeCopy.copy_31b34bfc08}}</view>
           </picker>
           <text class="time-to" aria-hidden="{{true}}">{{localeCopy.dateFilterSeparator}}</text>
-          <picker mode="date" aria-label="{{localeCopy.copy_9bec99c980}}" value="{{timeTo}}" bindchange="onTimeToChange">
+          <picker mode="date" aria-label="{{localeCopy.copy_9bec99c980}}" value="{{timeTo}}" start="{{timeFrom}}" bindchange="onTimeToChange">
             <view class="time-pick ui-inline-control">{{timeToDisplay || localeCopy.copy_9bec99c980}}</view>
           </picker>
-          <text class="filter-clear ui-inline-control ui-motion-chip" wx:if="{{timeFrom || timeTo}}" bindtap="onClearTime" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+          <text class="filter-clear ui-action-quiet ui-inline-control ui-motion-chip" wx:if="{{timeFrom || timeTo}}" bindtap="onClearTime" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
         </view>
       </view>
 
@@ -130,33 +135,36 @@
         <scroll-view scroll-x enhanced show-scrollbar="{{false}}" class="ui-list-filter-scroll">
           <view class="ui-list-filter-track">
             <view class="ui-list-filter-chip {{filterVenueId === '' ? 'is-active' : ''}} ui-motion-chip" data-id="" bindtap="onFilterVenue" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_835048fcaf}}</view>
-            <view class="ui-list-filter-chip {{filterVenueId === item.id ? 'is-active' : ''}} ui-motion-chip" wx:for="{{venues}}" wx:key="id" data-id="{{item.id}}" bindtap="onFilterVenue" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}</view>
+            <view class="ui-list-filter-chip {{filterVenueId === item.id ? 'is-active' : ''}} ui-motion-chip" wx:for="{{venues}}" wx:key="id" data-id="{{item.id}}" bindtap="onFilterVenue" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.name}}<text wx:if="{{item.showFilterLocation}}"> · {{item.location}}</text></view>
           </view>
         </scroll-view>
       </view>
 
       <!-- Booking list -->
       </view>
-      <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
-        <view class="empty-inline" wx:if="{{!bookings.length}}">{{localeCopy.copy_28981b382e}}</view>
-        <view class="booking-item ui-motion-card" wx:for="{{bookings}}" wx:key="id" bindtap="viewBookingDetail" data-id="{{item.id}}" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+      <view wx:if="{{bookingsLoadFailed && !bookingsLoading}}" class="card-actions">
+        <button class="secondary-btn ui-motion-button" bindtap="loadBookingsData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{flowManagementCopy.retry}}</button>
+      </view>
+      <scroll-view wx:if="{{bookingsLoaded}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
+        <view class="empty-inline" wx:if="{{!bookings.length && !bookingsLoadFailed && !bookingsLoading}}">{{localeCopy.copy_28981b382e}}</view>
+        <view class="booking-item ui-motion-card" wx:for="{{bookings}}" wx:key="id" bindtap="viewBookingDetail" data-id="{{item.id}}" hover-class="{{bookingsLoading || bookingsLoadFailed ? 'none' : 'ui-press-card'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
           <view class="booking-item-head">
             <view class="booking-item-title">{{item.title || localeCopy.copy_9639901862}}</view>
-            <text class="booking-status {{item.displayStatus}}">{{statusLabels[item.displayStatus] || item.status}}</text>
+            <text class="ui-static-badge ui-static-badge--status-{{item.displayStatus}}">{{statusLabels[item.displayStatus] || item.status}}</text>
           </view>
           <view class="booking-item-meta">{{item.venueName}}<text wx:if="{{item.venueLocation}}"> · {{item.venueLocation}}</text></view>
-          <view class="booking-item-meta"><person-link name="{{item.creatorName || item.userName}}" person-id="{{item.creatorPersonId}}" assignment-id="{{item.creatorAssignmentId}}" hr-id="{{item.userHrId}}" /> · {{item.creatorLabel || localeCopy.copy_8b191a40d9}}<text wx:if="{{item.userDept}}"> · {{item.userDept}}</text></view>
+          <view class="booking-item-meta"><text wx:if="{{bookingsLoading || bookingsLoadFailed}}">{{item.creatorName || item.userName}}</text><person-link wx:else name="{{item.creatorName || item.userName}}" person-id="{{item.creatorPersonId}}" assignment-id="{{item.creatorAssignmentId}}" hr-id="{{item.userHrId}}" /> · {{item.creatorLabel || localeCopy.copy_8b191a40d9}}<text wx:if="{{item.userDept}}"> · {{item.userDept}}</text></view>
           <view class="booking-assignment-chip" wx:if="{{item.creatorSubmissionText}}">{{item.creatorSubmissionText}}</view>
           <view class="booking-item-meta">{{item.timeRangeText}}</view>
           <view class="booking-item-meta" wx:if="{{item.description}}">{{item.description}}</view>
           <view class="booking-item-meta" wx:if="{{item.approvalComment}}"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{item.approvalComment}}</view>
           <view class="button-row ui-action-pair" wx:if="{{canApproveVenue && item.status === 'pending' && item.userCanApprove}}">
-            <button class="primary-btn approve-btn ui-motion-button" data-id="{{item.id}}" catchtap="openApprovePopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1bb7eb3e1a}}</button>
-            <button class="danger-btn reject-btn ui-motion-button" data-id="{{item.id}}" catchtap="openRejectPopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0c90eb0204}}</button>
+            <button class="primary-btn approve-btn ui-motion-button" data-id="{{item.id}}" catchtap="openApprovePopup" disabled="{{bookingsLoading || bookingsLoadFailed || !!directApprovingBooking || !!deletingVenueBooking}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_1bb7eb3e1a}}</button>
+            <button class="danger-btn reject-btn ui-motion-button" data-id="{{item.id}}" catchtap="openRejectPopup" disabled="{{bookingsLoading || bookingsLoadFailed || !!directApprovingBooking || !!deletingVenueBooking}}" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_0c90eb0204}}</button>
           </view>
           <view class="inline-actions list-actions-below card-actions booking-secondary-actions" wx:if="{{item.canDirectApprove || (canDeleteVenueBookings && item.adminCanDelete)}}">
-            <button wx:if="{{item.canDirectApprove}}" class="secondary-btn link ui-motion-chip" data-id="{{item.id}}" catchtap="directApproveBooking" disabled="{{!!directApprovingBooking || !!deletingVenueBooking}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{directApprovingBooking === item.id}}" />{{directApprovalCopy.directApproveAction}}</button>
-            <button wx:if="{{canDeleteVenueBookings && item.adminCanDelete}}" class="danger-btn link danger ui-motion-chip" data-id="{{item.id}}" catchtap="deleteVenueBooking" disabled="{{!!deletingVenueBooking || !!directApprovingBooking}}"  hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{deletingVenueBooking === item.id}}" />{{governanceCopy.deleteConfirm}}</button>
+            <button wx:if="{{item.canDirectApprove}}" class="secondary-btn ui-motion-chip ui-action-compact" data-id="{{item.id}}" catchtap="directApproveBooking" disabled="{{bookingsLoading || bookingsLoadFailed || !!directApprovingBooking || !!deletingVenueBooking}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{directApprovingBooking === item.id}}" />{{directApprovalCopy.directApproveAction}}</button>
+            <button wx:if="{{canDeleteVenueBookings && item.adminCanDelete}}" class="danger-btn ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" catchtap="deleteVenueBooking" disabled="{{bookingsLoading || bookingsLoadFailed || !!deletingVenueBooking || !!directApprovingBooking}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{deletingVenueBooking === item.id}}" />{{governanceCopy.deleteConfirm}}</button>
           </view>
         </view>
       </scroll-view>
@@ -175,7 +183,7 @@
       <view class="field" wx:if="{{purposeEditId ? canEditVenuePurposes : canCreateVenuePurposes}}">
         <view class="field-label">{{localeCopy.copy_a97eb08acb}}</view>
         <view class="purpose-editor">
-          <input class="field-input" maxlength="200" value="{{purposeEditText}}" data-field="purposeEditText" bindinput="onPurposeFieldInput" placeholder="{{localeCopy.copy_d4475123b9}}" adjust-position="{{false}}" cursor-spacing="24" />
+          <input bindtouchstart="onPageFieldTouch" class="field-input" maxlength="200" value="{{purposeEditText}}" data-field="purposeEditText" bindinput="onPurposeFieldInput" placeholder="{{localeCopy.copy_d4475123b9}}" adjust-position="{{false}}" cursor-spacing="24" id="page-venue-purpose" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
           <view class="purpose-editor-actions">
           <button class="primary-btn purpose-save-btn ui-motion-button" bindtap="savePurpose" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{purposeEditId ? localeCopy.copy_27e5395986 : localeCopy.copy_4f9ebda03b}}</button>
           <button wx:if="{{purposeEditId}}" class="secondary-btn purpose-cancel-btn ui-motion-button" bindtap="cancelPurposeEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
@@ -188,8 +196,8 @@
           <view class="list-main">
             <view class="list-name">{{item.text}}</view>
             <view class="inline-actions list-actions-below card-actions">
-              <text wx:if="{{canEditVenuePurposes}}" class="link ui-motion-chip" data-id="{{item.id}}" bindtap="startEditPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-              <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{canDeleteVenuePurposes}}" bindtap="deletePurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+              <text wx:if="{{canEditVenuePurposes}}" class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" bindtap="startEditPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+              <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" wx:if="{{canDeleteVenuePurposes}}" bindtap="deletePurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
             </view>
           </view>
         </view>
@@ -198,31 +206,36 @@
   </view>
 
   <!-- ═══ Rules Popup ═══ -->
-  <viewport-portal wx:if="{{rulesVisible}}">
+  <viewport-portal wx:if="{{rulesVisible}}" keyboard-height="{{dialogBodyInset.window || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{rulesVisible}}" bindtap="closeRules">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
       <view class="ui-dialog-header">
-      <view class="popup-header"><view class="popup-title">{{localeCopy.copy_ea512602ff}} · {{rulesVenueName}}</view><text class="popup-close ui-motion-chip" catchtap="closeRules" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <view class="tabs workspace-secondary-tabs">
+      <view class="popup-header"><view class="popup-title">{{localeCopy.copy_ea512602ff}}</view><text class="popup-close ui-motion-chip" catchtap="closeRules" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
+      <view class="tabs workspace-secondary-tabs" wx:if="{{ruleTabs.length > 1}}">
         <view wx:for="{{ruleTabs}}" wx:key="key" class="tab {{rulesTab === item.key ? 'tab-active' : ''}} ui-motion-chip" data-tab="{{item.key}}" catchtap="switchRulesTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.label}}</view>
       </view>
       </view>
       <scroll-view id="kb-window" scroll-top="{{dialogFieldScroll.window}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
-        <view class="ui-dialog-scroll-content">
+        <view class="ui-dialog-scroll-content" bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel" bindtap="onDialogFieldTap">
+        <view class="list-name rules-venue-name">{{rulesVenueName}}</view>
         <block wx:for="{{ruleTabs}}" wx:key="key"><view wx:if="{{rulesTab === item.key}}" class="section-title venue-rule-section-title">{{item.title}}</view></block>
+        <app-loading wx:if="{{rulesLoading}}" />
+        <button wx:elif="{{rulesFailed}}" class="secondary-btn ui-motion-button" catchtap="refreshRules" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{flowManagementCopy.retry}}</button>
+        <block wx:else>
         <block wx:if="{{rulesTab === 'open'}}">
           <button class="primary-btn rule-add-btn ui-motion-button" wx:if="{{authorizationEnforced ? actionCapabilities['venue.openRules.create'] : canEditVenueResources}}" data-type="open" catchtap="openRuleEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_61960b0ff3}}</button>
-          <view wx:if="{{!openRules.length}}" class="empty-inline">{{localeCopy.copy_5e2a277742}}</view>
+          <view wx:if="{{(!authorizationEnforced || actionCapabilities['venue.openRules.read']) && !openRules.length}}" class="empty-inline">{{localeCopy.copy_5e2a277742}}</view>
           <block wx:if="{{openRules.length}}">
             <view class="list-item list-item-stacked" wx:for="{{openRules}}" wx:key="id">
               <view class="list-main">
                 <view class="list-name">{{item.name || localeCopy.copy_6e6ee2b747}}</view>
-                <view class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
-                <view class="list-desc">{{item._activitySummary || item._cycleLabel}}</view>
+                <view wx:if="{{item.is_active === 0 || item.is_active === 1}}" class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
+                <view class="list-desc">{{item._cycleLabel}}</view>
+                <view wx:if="{{item._timeLabel}}" class="list-desc">{{item._timeLabel}}</view>
                 <view class="inline-actions list-actions-below card-actions">
-                  <text class="link ui-motion-chip" wx:if="{{authorizationEnforced ? actionCapabilities['venue.openRules.update'] : canEditVenueResources}}" data-type="open" data-id="{{item.id}}" catchtap="openRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                  <text class="link danger ui-motion-chip" wx:if="{{authorizationEnforced ? actionCapabilities['venue.openRules.delete'] : canDeleteVenueResources}}" data-type="open" data-id="{{item.id}}" catchtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                  <text class="link ui-motion-chip ui-action-compact" wx:if="{{authorizationEnforced ? actionCapabilities['venue.openRules.update'] : canEditVenueResources}}" data-type="open" data-id="{{item.id}}" catchtap="openRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                  <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" wx:if="{{authorizationEnforced ? actionCapabilities['venue.openRules.delete'] : canDeleteVenueResources}}" data-type="open" data-id="{{item.id}}" catchtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
                 </view>
               </view>
             </view>
@@ -230,16 +243,17 @@
         </block>
         <block wx:if="{{rulesTab === 'activity'}}">
           <button class="primary-btn rule-add-btn ui-motion-button" wx:if="{{authorizationEnforced ? actionCapabilities['venue.activityRules.create'] : canEditVenueResources}}" data-type="activity" catchtap="openRuleEditor" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c38d25de0f}}</button>
-          <view wx:if="{{!activityRules.length}}" class="empty-inline">{{localeCopy.copy_06426d6c41}}</view>
+          <view wx:if="{{(!authorizationEnforced || actionCapabilities['venue.activityRules.read']) && !activityRules.length}}" class="empty-inline">{{localeCopy.copy_06426d6c41}}</view>
           <block wx:if="{{activityRules.length}}">
             <view class="list-item list-item-stacked ui-motion-card" wx:for="{{activityRules}}" wx:key="id" data-id="{{item.id}}" bindtap="viewActivityRuleDetail" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
               <view class="list-main">
                 <view class="list-name">{{item.activity_name || localeCopy.copy_acd4c5c171}}</view>
-                <view class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
-                <view class="list-desc">{{item._cycleLabel}} · {{item.time_start || '09:00'}} - {{item.time_end || '18:00'}}</view>
+                <view wx:if="{{item.is_active === 0 || item.is_active === 1}}" class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
+                <view class="list-desc">{{item._cycleLabel}}</view>
+                <view wx:if="{{item._timeLabel}}" class="list-desc">{{item._timeLabel}}</view>
                 <view class="inline-actions list-actions-below card-actions">
-                  <text class="link ui-motion-chip" wx:if="{{authorizationEnforced ? actionCapabilities['venue.activityRules.update'] : canEditVenueResources}}" data-type="activity" data-id="{{item.id}}" catchtap="openRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                  <text class="link danger ui-motion-chip" wx:if="{{authorizationEnforced ? actionCapabilities['venue.activityRules.delete'] : canDeleteVenueResources}}" data-type="activity" data-id="{{item.id}}" catchtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                  <text class="link ui-motion-chip ui-action-compact" wx:if="{{authorizationEnforced ? actionCapabilities['venue.activityRules.update'] : canEditVenueResources}}" data-type="activity" data-id="{{item.id}}" catchtap="openRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                  <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" wx:if="{{authorizationEnforced ? actionCapabilities['venue.activityRules.delete'] : canDeleteVenueResources}}" data-type="activity" data-id="{{item.id}}" catchtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
                 </view>
               </view>
             </view>
@@ -257,17 +271,17 @@
             <view class="list-item list-item-stacked flow-meta-card ui-motion-card" wx:for="{{approvalFlows}}" wx:key="id">
               <view class="list-main">
                 <view class="list-name">{{item.name || localeCopy.copy_890d7f4874}}</view>
-                <view wx:if="{{item.is_active != null}}" class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
+                <view wx:if="{{item.is_active === 0 || item.is_active === 1}}" class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
                 <view wx:if="{{item.readableSteps}}" class="list-desc">{{item.steps.length}} {{localeCopy.copy_310413445b}} <text class="info-chip" wx:if="{{!item.steps.length}}">{{flowManagementCopy.incomplete}}</text></view>
                 <view class="flow-switch-row" catchtap="noop">
-                  <view wx:if="{{!authorizationEnforced || item.allow_user_select != null}}" class="flow-switch-item"><text class="flow-switch-label">{{localeCopy.copy_6f806672e2}}</text><switch checked="{{item.allow_user_select === 1}}" data-id="{{item.id}}" data-field="allow_user_select" disabled="{{authorizationEnforced ? (!actionCapabilities['venue.approvals.update'] || !item.completeMetadata) : !canApproveVenue}}" bindchange="toggleApprovalFlowFlag" color="#3b82f6" /></view>
-                  <view wx:if="{{!authorizationEnforced || item.allow_designate_first != null}}" class="flow-switch-item"><text class="flow-switch-label">{{localeCopy.allowDesignateFirstApprover}}</text><switch checked="{{item.allow_designate_first === 1}}" data-id="{{item.id}}" data-field="allow_designate_first" disabled="{{authorizationEnforced ? (!actionCapabilities['venue.approvals.update'] || !item.completeMetadata) : !canApproveVenue}}" bindchange="toggleApprovalFlowFlag" color="#3b82f6" /></view>
-                  <view wx:if="{{!authorizationEnforced || item.allow_designate_next != null}}" class="flow-switch-item"><text class="flow-switch-label">{{localeCopy.allowDesignateNextApprover}}</text><switch checked="{{item.allow_designate_next === 1}}" data-id="{{item.id}}" data-field="allow_designate_next" disabled="{{authorizationEnforced ? (!actionCapabilities['venue.approvals.update'] || !item.completeMetadata) : !canApproveVenue}}" bindchange="toggleApprovalFlowFlag" color="#3b82f6" /></view>
+                  <view wx:if="{{!authorizationEnforced || item.allow_user_select != null}}" class="flow-switch-item"><text class="flow-switch-label">{{localeCopy.copy_6f806672e2}}</text><switch checked="{{item.allow_user_select === 1}}" data-id="{{item.id}}" data-field="allow_user_select" disabled="{{flowFlagSaving || !item.completeMetadata || (authorizationEnforced ? !actionCapabilities['venue.approvals.update'] : !canApproveVenue)}}" bindchange="toggleApprovalFlowFlag" color="#3b82f6" /></view>
+                  <view wx:if="{{!authorizationEnforced || item.allow_designate_first != null}}" class="flow-switch-item"><text class="flow-switch-label">{{localeCopy.allowDesignateFirstApprover}}</text><switch checked="{{item.allow_designate_first === 1}}" data-id="{{item.id}}" data-field="allow_designate_first" disabled="{{flowFlagSaving || !item.completeMetadata || (authorizationEnforced ? !actionCapabilities['venue.approvals.update'] : !canApproveVenue)}}" bindchange="toggleApprovalFlowFlag" color="#3b82f6" /></view>
+                  <view wx:if="{{!authorizationEnforced || item.allow_designate_next != null}}" class="flow-switch-item"><text class="flow-switch-label">{{localeCopy.allowDesignateNextApprover}}</text><switch checked="{{item.allow_designate_next === 1}}" data-id="{{item.id}}" data-field="allow_designate_next" disabled="{{flowFlagSaving || !item.completeMetadata || (authorizationEnforced ? !actionCapabilities['venue.approvals.update'] : !canApproveVenue)}}" bindchange="toggleApprovalFlowFlag" color="#3b82f6" /></view>
                 </view>
               </view>
               <view class="inline-actions list-actions-below card-actions">
-                <text class="link ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? (actionCapabilities['venue.approvals.update'] && item.readableSteps && item.completeMetadata && item.is_active != null) : canApproveVenue}}" catchtap="openApprovalFlowStepEditor">{{localeCopy.copy_e040ae3016}}</text>
-                <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['venue.approvals.delete'] : canDeleteVenueRules}}" catchtap="deleteApprovalFlow">{{localeCopy.copy_acc985cabc}}</text>
+                <text class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? (actionCapabilities['venue.approvals.update'] && item.readableSteps && item.completeMetadata && item.is_active != null) : canApproveVenue}}" catchtap="openApprovalFlowStepEditor">{{localeCopy.copy_e040ae3016}}</text>
+                <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" wx:if="{{authorizationEnforced ? actionCapabilities['venue.approvals.delete'] : canDeleteVenueRules}}" catchtap="deleteApprovalFlow">{{localeCopy.copy_acc985cabc}}</text>
               </view>
             </view>
           </block>
@@ -277,10 +291,10 @@
             <view class="list-item list-item-stacked" wx:for="{{bookingRules}}" wx:key="id">
               <view class="list-main">
                 <view class="list-name">{{item._ruleTypeLabel}}</view>
-                <view class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
+                <view wx:if="{{item.is_active === 0 || item.is_active === 1}}" class="info-chip">{{item.is_active === 0 ? flowManagementCopy.disabled : flowManagementCopy.enabled}}</view>
                 <view class="inline-actions list-actions-below card-actions">
-                  <text class="link ui-motion-chip" wx:if="{{authorizationEnforced ? actionCapabilities['venue.bookingRules.update'] : canApproveVenue}}" data-type="booking" data-id="{{item.id}}" catchtap="openRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                  <text class="link danger ui-motion-chip" wx:if="{{canDeleteVenueRules}}" data-type="booking" data-id="{{item.id}}" catchtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                  <text class="link ui-motion-chip ui-action-compact" wx:if="{{authorizationEnforced ? actionCapabilities['venue.bookingRules.update'] : canApproveVenue}}" data-type="booking" data-id="{{item.id}}" catchtap="openRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                  <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" wx:if="{{canDeleteVenueRules}}" data-type="booking" data-id="{{item.id}}" catchtap="deleteRule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
                 </view>
               </view>
             </view>
@@ -296,7 +310,7 @@
               </picker>
               <view wx:if="{{bookingWindowForm.open.mode === 'days'}}" class="booking-window-value-row">
                 <text class="booking-window-unit">{{localeCopy.advanceDaysLabel}}</text>
-                <input id="field-window-3" data-kb="window" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input booking-window-number" type="number" aria-label="{{localeCopy.openAdvanceDays}}" value="{{bookingWindowForm.open.days}}" data-side="open" bindinput="onBookingWindowSettingDays" placeholder="{{localeCopy.numericZeroPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
+                <input id="field-window-3" data-kb="window" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input booking-window-number" type="number" aria-label="{{localeCopy.openAdvanceDays}}" value="{{bookingWindowForm.open.days}}" data-side="open" bindinput="onBookingWindowSettingDays" placeholder="{{localeCopy.numericZeroPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-window-3'}}" />
               </view>
               <view wx:if="{{bookingWindowForm.open.mode === 'duration'}}" class="booking-window-value-row">
                 <picker range="{{advanceHourOptions}}" aria-label="{{localeCopy.openAdvanceHours}}" value="{{bookingWindowForm.open.hours}}" data-side="open" bindchange="onBookingWindowSettingHours"><view class="picker-sm">{{bookingWindowForm.open.hours}}{{localeCopy.copy_5f360abfe1}}</view></picker>
@@ -313,7 +327,7 @@
               </picker>
               <view wx:if="{{bookingWindowForm.deadline.mode === 'days'}}" class="booking-window-value-row">
                 <text class="booking-window-unit">{{localeCopy.advanceDaysLabel}}</text>
-                <input id="field-window-4" data-kb="window" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input booking-window-number" type="number" aria-label="{{localeCopy.deadlineAdvanceDays}}" value="{{bookingWindowForm.deadline.days}}" data-side="deadline" bindinput="onBookingWindowSettingDays" placeholder="{{localeCopy.numericZeroPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" />
+                <input id="field-window-4" data-kb="window" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input booking-window-number" type="number" aria-label="{{localeCopy.deadlineAdvanceDays}}" value="{{bookingWindowForm.deadline.days}}" data-side="deadline" bindinput="onBookingWindowSettingDays" placeholder="{{localeCopy.numericZeroPlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-window-4'}}" />
               </view>
               <view wx:if="{{bookingWindowForm.deadline.mode === 'duration'}}" class="booking-window-value-row">
                 <picker range="{{advanceHourOptions}}" aria-label="{{localeCopy.deadlineAdvanceHours}}" value="{{bookingWindowForm.deadline.hours}}" data-side="deadline" bindchange="onBookingWindowSettingHours"><view class="picker-sm">{{bookingWindowForm.deadline.hours}}{{localeCopy.copy_5f360abfe1}}</view></picker>
@@ -322,9 +336,10 @@
             </view>
           </view>
         </block>
+        </block>
         </view>
       </scroll-view>
-      <view class="button-row booking-setting-footer ui-dialog-footer" wx:if="{{rulesTab === 'bookingWindow'}}">
+      <view class="button-row booking-setting-footer ui-dialog-footer" wx:if="{{rulesTab === 'bookingWindow' && !rulesLoading && !rulesFailed && (!authorizationEnforced || actionCapabilities['venue.bookingWindows.create'])}}">
         <button wx:if="{{!authorizationEnforced || actionCapabilities['venue.bookingWindows.create']}}" class="primary-btn ui-motion-button" catchtap="saveBookingWindowSettings" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_ac9827b75d}}</button>
       </view>
     </view>
@@ -332,9 +347,9 @@
   </viewport-portal>
 
   <!-- ═══ Rule Editor ═══ -->
-  <personnel-picker visible="{{bookingApproverPickerVisible}}" title="{{flowManagementCopy.chooseApprover}}" options="{{bookingApproverOptions}}" value="{{bookingApproverValue}}" multiple="{{false}}" selection-level="assignment" bindcancel="closeBookingApproverPicker" bindconfirm="confirmBookingApprover" />
-  <viewport-portal wx:if="{{ruleEditorVisible && !bookingApproverPickerVisible}}">
-  <view class="popup-mask ui-overlay" wx:if="{{ruleEditorVisible}}" bindtap="closeRuleEditor">
+  <personnel-picker data-rule-revision="{{ruleEditorRevision}}" visible="{{bookingApproverPickerVisible}}" title="{{flowManagementCopy.chooseApprover}}" options="{{bookingApproverOptions}}" value="{{bookingApproverValue}}" multiple="{{false}}" selection-level="assignment" bindcancel="closeBookingApproverPicker" bindconfirm="confirmBookingApprover" />
+  <viewport-portal wx:if="{{ruleEditorVisible && !bookingApproverPickerVisible}}" keyboard-height="{{dialogBodyInset.rule || 0}}">
+  <view class="popup-mask ui-overlay" wx:if="{{ruleEditorVisible}}" data-rule-revision="{{ruleEditorRevision}}" bindtap="closeRuleEditor">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card rule-editor-popup ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header rule-editor-popup-header ui-dialog-header">
@@ -342,28 +357,28 @@
           <view class="popup-title">{{ruleEditId ? localeCopy.copy_20f94d2c18 : localeCopy.copy_766176221d}}{{ruleEditorType === 'open' ? localeCopy.copy_6e6ee2b747 : (ruleEditorType === 'activity' ? localeCopy.copy_acd4c5c171 : localeCopy.copy_a9a18dd6e8)}}</view>
           <view wx:if="{{ruleEditorType === 'booking'}}" class="rule-editor-header-note">{{localeCopy.copy_9c9358d025}}</view>
         </view>
-        <text class="popup-close ui-motion-chip" catchtap="closeRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
+        <text class="popup-close ui-motion-chip" data-rule-revision="{{ruleEditorRevision}}" catchtap="closeRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
       <scroll-view id="kb-rule" scroll-top="{{dialogFieldScroll.rule}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-with-animation="{{true}}" scroll-into-view="{{ruleEditorScrollIntoView}}" class="popup-scroll rule-editor-scroll ui-dialog-body ui-dialog-content ui-dialog-content--stack ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
-        <view class="form-body rule-editor-stack ui-dialog-stack ui-dialog-scroll-content">
+        <view class="form-body rule-editor-stack ui-dialog-stack ui-dialog-scroll-content" bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel" bindtap="onDialogFieldTap">
           <block wx:if="{{ruleEditorType === 'open' || ruleEditorType === 'activity'}}">
-            <view class="field"><view class="field-label">{{localeCopy.copy_70ae057f15}}</view><input id="field-rule-5" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{ruleForm.name}}" data-field="name" disabled="{{ruleSaving}}" bindinput="onRuleFormField" placeholder="{{ruleEditorType === 'open' ? localeCopy.copy_50b84a6406 : localeCopy.copy_57ce9ac750}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
+            <view class="field"><view class="field-label">{{localeCopy.copy_70ae057f15}}</view><input id="field-rule-5" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{ruleForm.name}}" data-field="name" disabled="{{ruleSaving}}" bindinput="onRuleFormField" placeholder="{{ruleEditorType === 'open' ? localeCopy.copy_50b84a6406 : localeCopy.copy_57ce9ac750}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-5'}}" data-kb-disabled="{{ruleSaving}}" /></view>
             <view wx:if="{{!ruleForm._legacyInterval}}" class="field"><view class="field-label">{{localeCopy.copy_5c507fbab7}}</view>
               <picker range="{{ruleEditorType === 'activity' ? activityCycleTypeOptions : openCycleTypeOptions}}" value="{{ruleForm._cycleTypeIndex}}" disabled="{{ruleSaving}}" bindchange="onCycleTypeChange">
                 <view class="picker-display">{{ruleForm.cycleType === 'daily' ? localeCopy.copy_13293d504a : (ruleForm.cycleType === 'weekly' ? localeCopy.copy_1a6678cddf : (ruleForm.cycleType === 'monthly' ? localeCopy.copy_06a9527bac : (ruleForm.cycleType === 'yearly' ? localeCopy.copy_9084e6bc76 : localeCopy.copy_652116de6d)))}}</view></picker></view>
 
             <view wx:if="{{ruleForm.cycleType === 'weekly'}}" class="chip-section">
               <view class="field-label">{{localeCopy.copy_8aeb2085ee}}</view>
-              <view class="chip-row">
+              <view class="chip-row venue-cycle-grid">
                 <text wx:for="{{[localeCopy.copy_92af9d9017,localeCopy.copy_e3233a4b58,localeCopy.copy_2f48862253,localeCopy.copy_017e3df1a1,localeCopy.copy_41a9548e60,localeCopy.copy_f2c74088c9,localeCopy.copy_a814b25100]}}" wx:key="*this"
                       class="chip {{weeklyChecked[index] ? 'active' : ''}} ui-motion-chip" data-idx="{{index}}" catchtap="onToggleWeekDay" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item}}</text>
               </view>
             </view>
             <view wx:if="{{ruleForm.cycleType === 'monthly'}}" class="chip-section">
               <view class="field-label">{{localeCopy.copy_8134da5aa0}}</view>
-              <view class="chip-row small">
+              <view class="chip-row venue-cycle-grid">
                 <text wx:for="{{31}}" wx:key="*this"
-                      class="chip sm {{monthlyChecked[index] ? 'active' : ''}} ui-motion-chip" data-idx="{{index}}" catchtap="onToggleMonthDay" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{index + 1}}</text>
+                      class="chip {{monthlyChecked[index] ? 'active' : ''}} ui-motion-chip" data-idx="{{index}}" catchtap="onToggleMonthDay" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{index + 1}}</text>
               </view>
             </view>
             <view wx:if="{{ruleForm.cycleType === 'yearly'}}" class="chip-section">
@@ -375,10 +390,10 @@
               <view class="range-row ui-inline-control-row"><text class="range-label">{{localeCopy.rangeEnd}}</text>
                 <picker range="{{yearlyMonths}}" aria-label="{{localeCopy.endMonthLabel}}" value="{{yearlyRangeEndMonth - 1}}" disabled="{{ruleSaving}}" bindchange="onYearlyRangeEndMonthChange"><view class="picker-sm">{{yearlyMonths[yearlyRangeEndMonth - 1]}}</view></picker>
                 <picker range="{{yearlyDays}}" aria-label="{{localeCopy.endDayLabel}}" value="{{yearlyRangeEndDay - 1}}" disabled="{{ruleSaving}}" bindchange="onYearlyRangeEndDayChange"><view class="picker-sm">{{yearlyDays[yearlyRangeEndDay - 1]}}</view></picker>
-                <text class="add-range-btn ui-motion-chip" catchtap="onAddYearlyRange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9aa3c3673c}}</text>
+                <text class="add-range-btn ui-action-primary ui-motion-chip" catchtap="onAddYearlyRange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_9aa3c3673c}}</text>
               </view>
               <view wx:if="{{ruleEditorType === 'activity' ? ruleForm.cycleValues.values.length : ruleForm.cycleValues.length}}" class="chip-row">
-                <view wx:for="{{yearlyRangeLabels}}" wx:key="index" class="year-chip"><text>{{item}}</text><text class="year-chip-remove ui-motion-chip" data-idx="{{index}}" catchtap="onRemoveYearlyRange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">x</text></view>
+                <view wx:for="{{yearlyRangeLabels}}" wx:key="index" class="year-chip"><text>{{item}}</text><text class="year-chip-remove ui-action-danger ui-motion-chip" data-idx="{{index}}" catchtap="onRemoveYearlyRange" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">x</text></view>
               </view>
               <view wx:else class="field-hint">{{localeCopy.copy_a7c33c8fee}}</view>
             </view>
@@ -415,9 +430,9 @@
                 </view>
               </view>
               <block wx:if="{{ruleForm.cycleType === 'repeat'}}">
-                <view class="field"><view class="field-label">{{flowManagementCopy.intervalValue}}</view><input id="field-rule-6" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" type="number" value="{{ruleForm.cycleValues.intervalValue}}" data-field="intervalValue" disabled="{{ruleSaving}}" bindinput="onActivityRepeatField" adjust-position="{{false}}" cursor-spacing="24" /></view>
+                <view class="field"><view class="field-label">{{flowManagementCopy.intervalValue}}</view><input id="field-rule-6" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" type="number" value="{{ruleForm.cycleValues.intervalValue}}" data-field="intervalValue" disabled="{{ruleSaving}}" bindinput="onActivityRepeatField" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-6'}}" data-kb-disabled="{{ruleSaving}}" /></view>
                 <view class="field"><view class="field-label">{{flowManagementCopy.intervalUnit}}</view><picker range="{{[flowManagementCopy.intervalDay, flowManagementCopy.intervalWeek]}}" value="{{ruleForm.cycleValues.intervalUnit === 'week' ? 1 : 0}}" disabled="{{ruleSaving}}" bindchange="onActivityIntervalUnitChange"><view class="picker-display">{{ruleForm.cycleValues.intervalUnit === 'week' ? flowManagementCopy.intervalWeek : flowManagementCopy.intervalDay}}</view></picker></view>
-                <view class="field"><view class="field-label">{{localeCopy.copy_eb5f7de0a2}}</view><input id="field-rule-7" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" type="number" value="{{ruleForm.cycleValues.repeatCount}}" data-field="repeatCount" disabled="{{ruleSaving}}" bindinput="onActivityRepeatField" adjust-position="{{false}}" cursor-spacing="24" /></view>
+                <view class="field"><view class="field-label">{{localeCopy.copy_eb5f7de0a2}}</view><input id="field-rule-7" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" type="number" value="{{ruleForm.cycleValues.repeatCount}}" data-field="repeatCount" disabled="{{ruleSaving}}" bindinput="onActivityRepeatField" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-7'}}" data-kb-disabled="{{ruleSaving}}" /></view>
               </block>
             </block>
             <block wx:if="{{ruleEditorType === 'activity' && !ruleForm._legacyInterval}}">
@@ -455,15 +470,15 @@
               </block>
               <block wx:if="{{ruleForm.cycleValues.periodMode === 'count'}}">
                 <view class="field"><view class="field-label">{{localeCopy.copy_eb5f7de0a2}}</view>
-                  <input id="field-rule-8" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" type="number" value="{{ruleForm.cycleValues.repeatCount || ''}}" data-field="repeatCount" disabled="{{ruleSaving}}" bindinput="onActivityRepeatField" placeholder="{{localeCopy.copy_bc3fac7db2}}" adjust-position="{{false}}" cursor-spacing="24" />
+                  <input id="field-rule-8" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" type="number" value="{{ruleForm.cycleValues.repeatCount || ''}}" data-field="repeatCount" disabled="{{ruleSaving}}" bindinput="onActivityRepeatField" placeholder="{{localeCopy.copy_bc3fac7db2}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-8'}}" data-kb-disabled="{{ruleSaving}}" />
                   <view class="field-hint">{{localeCopy.copy_915ca9ad86}}</view>
                 </view>
               </block>
             </block>
 
             <block wx:if="{{(ruleEditorType === 'open' || ruleEditorType === 'activity') && !ruleForm._legacyInterval}}">
-              <view class="field"><view class="field-label">{{ruleEditorType === 'activity' ? localeCopy.copy_ab2fdb5e0e : localeCopy.copy_2b4cce7bb9}}</view><input id="field-rule-9" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{ruleForm.timeStart}}" data-field="timeStart" disabled="{{ruleSaving}}" bindinput="onRuleFormField" placeholder="{{localeCopy.venueStartTimePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
-              <view class="field"><view class="field-label">{{ruleEditorType === 'activity' ? localeCopy.copy_0b739125af : localeCopy.copy_4aaadf87a1}}</view><input id="field-rule-10" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{ruleForm.timeEnd}}" data-field="timeEnd" disabled="{{ruleSaving}}" bindinput="onRuleFormField" placeholder="{{localeCopy.venueEndTimePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
+              <view class="field"><view class="field-label">{{ruleEditorType === 'activity' ? localeCopy.copy_ab2fdb5e0e : localeCopy.copy_2b4cce7bb9}}</view><input id="field-rule-9" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{ruleForm.timeStart}}" data-field="timeStart" disabled="{{ruleSaving}}" bindinput="onRuleFormField" placeholder="{{localeCopy.venueStartTimePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-9'}}" data-kb-disabled="{{ruleSaving}}" /></view>
+              <view class="field"><view class="field-label">{{ruleEditorType === 'activity' ? localeCopy.copy_0b739125af : localeCopy.copy_4aaadf87a1}}</view><input id="field-rule-10" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{ruleForm.timeEnd}}" data-field="timeEnd" disabled="{{ruleSaving}}" bindinput="onRuleFormField" placeholder="{{localeCopy.venueEndTimePlaceholder}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-10'}}" data-kb-disabled="{{ruleSaving}}" /></view>
             </block>
           </block>
           <view wx:if="{{ruleEditorType === 'activity'}}" class="field" id="activity-participant-settings">
@@ -478,31 +493,50 @@
           </view>
           <block wx:if="{{ruleEditorType === 'booking'}}">
             <view class="field" wx:if="{{ruleForm.ruleType !== 'flow'}}"><view class="field-label">{{localeCopy.copy_c5ec30e07d}}</view>
-              <picker range="{{ruleForm._ruleTypeLabels}}" value="{{ruleForm._ruleTypeIndex}}" bindchange="onBookingRuleTypeChange">
+              <picker range="{{ruleForm._ruleTypeLabels}}" value="{{ruleForm._ruleTypeIndex}}" data-rule-revision="{{ruleEditorRevision}}" bindchange="onBookingRuleTypeChange">
                 <view class="picker-display">{{ruleForm._ruleTypeLabels[ruleForm._ruleTypeIndex]}}</view></picker></view>
             <block wx:if="{{ruleForm.ruleType !== 'flow'}}">
               <app-loading wx:if="{{bookingReferencesLoading}}" />
               <view wx:if="{{bookingReferencesError}}" class="field"><text>{{bookingReferencesError}}</text><button class="secondary-btn ui-motion-button" catchtap="loadBookingRuleReferences" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{flowManagementCopy.retry}}</button></view>
-              <view class="field" wx:if="{{ruleForm.ruleType === 'identity'}}"><view class="field-label">{{flowManagementCopy.identity}}</view><picker range="{{ruleForm._identityOptions}}" range-key="name" value="{{ruleForm._identityIndex}}" data-kind="identity" bindchange="onBookingReferenceChange" disabled="{{bookingReferencesLoading || bookingReferencesError}}"><view class="picker-display">{{ruleForm._identityIndex >= 0 ? ruleForm._identityOptions[ruleForm._identityIndex].name : flowManagementCopy.unavailableReference}}</view></picker></view>
-              <view class="field" wx:if="{{ruleForm.ruleType === 'person'}}"><view class="field-label">{{flowManagementCopy.approver}}</view><view class="picker-display ui-motion-chip" catchtap="openBookingApproverPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ruleForm._approverLabel || flowManagementCopy.chooseApprover}}</view></view>
-              <view class="field"><view class="field-label">{{flowManagementCopy.department}}</view><picker range="{{ruleForm._departmentOptions}}" range-key="name" value="{{ruleForm._departmentIndex}}" data-kind="department" bindchange="onBookingReferenceChange" disabled="{{bookingReferencesLoading || bookingReferencesError}}"><view class="picker-display">{{ruleForm._departmentIndex >= 0 ? ruleForm._departmentOptions[ruleForm._departmentIndex].name : flowManagementCopy.unavailableReference}}</view></picker></view>
-              <view class="field"><view class="field-label">{{flowManagementCopy.workGroup}}</view><picker range="{{ruleForm._groupOptions}}" range-key="name" value="{{ruleForm._groupIndex}}" data-kind="group" bindchange="onBookingReferenceChange" disabled="{{bookingReferencesLoading || bookingReferencesError}}"><view class="picker-display">{{ruleForm._groupIndex >= 0 ? ruleForm._groupOptions[ruleForm._groupIndex].name : flowManagementCopy.unavailableReference}}</view></picker></view>
+            </block>
+            <block wx:if="{{ruleForm.ruleType !== 'flow' && !bookingReferencesLoading && !bookingReferencesError && ruleForm._identityOptions}}">
+              <view class="field" wx:if="{{ruleForm.ruleType === 'identity'}}"><view class="field-label">{{flowManagementCopy.identity}}</view><picker range="{{ruleForm._identityOptions}}" range-key="name" value="{{ruleForm._identityIndex}}" data-rule-revision="{{ruleEditorRevision}}" data-kind="identity" bindchange="onBookingReferenceChange" disabled="{{bookingReferencesLoading || bookingReferencesError}}"><view class="picker-display">{{ruleForm._identityIndex >= 0 ? ruleForm._identityOptions[ruleForm._identityIndex].name : flowManagementCopy.unavailableReference}}</view></picker></view>
+              <view class="field" wx:if="{{ruleForm.ruleType === 'person'}}">
+                <view class="field-label">{{flowManagementCopy.approver}}</view>
+                <view class="picker-display rule-approver ui-motion-chip" data-rule-revision="{{ruleEditorRevision}}" catchtap="openBookingApproverPicker" aria-role="button" aria-disabled="{{!!(bookingReferencesLoading || bookingReferencesError || ruleSaving)}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                  <block wx:if="{{!bookingReferencesLoading && !bookingReferencesError && bookingApproverValue.length && ruleForm._approverTags.length}}">
+                    <text class="rule-approver-name">{{bookingApproverValue[0].name}}</text>
+                    <view class="ui-role-tags"><text wx:for="{{ruleForm._approverTags}}" wx:key="kind" class="ui-role-tag ui-role-tag-{{item.kind}}">{{item.text}}</text></view>
+                  </block>
+                  <text wx:else>{{(ruleForm.approverAssignmentId || ruleForm.approverHrId) && !bookingReferencesLoading ? flowManagementCopy.unavailableReference : flowManagementCopy.chooseApprover}}</text>
+                </view>
+              </view>
+              <view class="field"><view class="field-label">{{flowManagementCopy.department}}</view><picker range="{{ruleForm._departmentOptions}}" range-key="name" value="{{ruleForm._departmentIndex}}" data-rule-revision="{{ruleEditorRevision}}" data-kind="department" bindchange="onBookingReferenceChange" disabled="{{bookingReferencesLoading || bookingReferencesError}}"><view class="picker-display">{{ruleForm._departmentIndex >= 0 ? ruleForm._departmentOptions[ruleForm._departmentIndex].name : flowManagementCopy.unavailableReference}}</view></picker></view>
+              <view class="field">
+                <view class="field-label">{{flowManagementCopy.workGroup}}</view>
+                <view class="picker-display ui-motion-chip" data-rule-revision="{{ruleEditorRevision}}" catchtap="openBookingGroupPicker" aria-role="button" aria-disabled="{{!!(bookingReferencesLoading || bookingReferencesError || ruleSaving)}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                  <view class="ui-role-tags">
+                    <text>{{ruleForm._groupIndex >= 0 ? ruleForm._groupOptions[ruleForm._groupIndex].name : flowManagementCopy.unavailableReference}}</text>
+                    <text wx:if="{{ruleForm._groupIndex > 0 && ruleForm._groupOptions[ruleForm._groupIndex].departmentName}}" class="ui-role-tag ui-role-tag-department">{{ruleForm._groupOptions[ruleForm._groupIndex].departmentName}}</text>
+                  </view>
+                </view>
+              </view>
             </block>
 
             <!-- Flow editor — only shown when 用户审核 is selected -->
             <block wx:if="{{ruleForm.ruleType === 'flow'}}">
 
               <!-- Step list -->
-              <view wx:if="{{ruleForm._flowSteps && ruleForm._flowSteps.length}}" class="flow-step-list">
-                <view class="flow-step-card flow-step-card--editor" wx:for="{{ruleForm._flowSteps}}" wx:key="index" wx:for-index="si">
+              <view wx:if="{{ruleForm._editingStepIdx === null && ruleForm._flowSteps && ruleForm._flowSteps.length}}" class="flow-step-list">
+                <view id="rule-flow-step-{{si}}" class="flow-step-card flow-step-card--editor" wx:for="{{ruleForm._flowSteps}}" wx:key="index" wx:for-index="si">
                   <view class="flow-step-head">
-                    <view class="flow-step-badge">{{item._stepNumberText}}</view>
+                    <view class="flow-step-badge ui-static-badge ui-static-badge--index">{{item._stepNumberText}}</view>
                     <view class="flow-step-name">{{item.name || localeCopy.copy_ef53c6fd58}}</view>
                     <view class="flow-step-actions">
-                      <text class="link sm ui-motion-chip" wx:if="{{si > 0}}" data-idx="{{si}}" catchtap="moveRuleFlowStepUp" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_79b93c0b36}}</text>
-                      <text class="link sm ui-motion-chip" wx:if="{{si < ruleForm._flowSteps.length - 1}}" data-idx="{{si}}" catchtap="moveRuleFlowStepDown" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_7df1ffb06a}}</text>
-                      <text class="link ui-motion-chip" data-idx="{{si}}" catchtap="editRuleFlowStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                      <text class="link danger ui-motion-chip" data-idx="{{si}}" catchtap="removeRuleFlowStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                      <text class="link sm ui-motion-chip ui-action-compact" wx:if="{{si > 0}}" data-idx="{{si}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="moveRuleFlowStepUp" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_79b93c0b36}}</text>
+                      <text class="link sm ui-motion-chip ui-action-compact" wx:if="{{si < ruleForm._flowSteps.length - 1}}" data-idx="{{si}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="moveRuleFlowStepDown" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_7df1ffb06a}}</text>
+                      <text class="link ui-motion-chip ui-action-compact" data-idx="{{si}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="editRuleFlowStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                      <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-idx="{{si}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="removeRuleFlowStep" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
                     </view>
                   </view>
                   <view class="flow-step-rules-summary">
@@ -513,7 +547,16 @@
                         <view class="flow-condition-preview-values">
                           <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{natureCopy.nature}}</text><text class="flow-condition-preview-value">{{rule._natureValue}}</text></view>
                           <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{localeCopy.copy_02419589be}}</text><text class="flow-condition-preview-value">{{rule._departmentValue}}</text></view>
-                          <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{localeCopy.copy_303b7a8611}}</text><text class="flow-condition-preview-value">{{rule._workGroupValue}}</text></view>
+                          <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{localeCopy.copy_303b7a8611}}</text>
+                            <view class="flow-condition-preview-value condition-group-value">
+                              <block wx:if="{{rule._workGroupRows.length}}">
+                                <view class="condition-group-label" wx:for="{{rule._workGroupRows}}" wx:key="id" wx:for-item="group">
+                                  <text>{{group.name}}</text><text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+                                </view>
+                              </block>
+                              <block wx:else>{{rule._workGroupValue}}</block>
+                            </view>
+                          </view>
                           <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{localeCopy.copy_c1965e0690}}</text><text class="flow-condition-preview-value">{{rule._identityValue}}</text></view>
                           </view>
                       </view>
@@ -522,7 +565,7 @@
                 </view>
               </view>
 
-              <button class="secondary-btn sm flow-add-step-btn ui-motion-button" catchtap="openAddRuleFlowStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">+ {{localeCopy.copy_7963fb24a5}}</button>
+              <button id="rule-flow-add-step" wx:if="{{ruleForm._editingStepIdx === null}}" class="secondary-btn sm flow-add-step-btn ui-motion-button" data-rule-revision="{{ruleEditorRevision}}" catchtap="openAddRuleFlowStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">+ {{localeCopy.copy_7963fb24a5}}</button>
 
               <!-- Inline step+rule editor (within the rule editor!) -->
               <block wx:if="{{ruleForm._editingStepIdx !== null && ruleForm._editingConditionIdx === null}}">
@@ -530,33 +573,38 @@
                   <view class="rule-editor-section-head"><view class="section-title-sm">{{ruleForm._editingStepIdx >= 0 ? localeCopy.copy_16fc906860 : localeCopy.copy_904f6072c4}}</view><text class="rule-editor-section-note">{{localeCopy.copy_391bf52121}}</text></view>
                   <view class="field">
                     <view class="field-label">{{localeCopy.copy_c5dd070c37}}</view>
-                    <input id="field-rule-11" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{ruleForm._editingStepName}}" data-field="_editingStepName" bindinput="onRuleFlowSubField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" />
+                    <input id="field-rule-11" data-kb="rule" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{ruleForm._editingStepName}}" data-field="_editingStepName" data-rule-revision="{{ruleEditorRevision}}" bindinput="onRuleFlowSubField" placeholder="{{localeCopy.copy_ac4d7a45e0}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-rule-11'}}" />
                   </view>
                   <view class="field">
                     <view class="field-label">{{localeCopy.copy_97d10704ef}}</view>
                     <view wx:if="{{ruleForm._editingStepRules && ruleForm._editingStepRules.length}}">
-                      <view class="flow-rule-card" wx:for="{{ruleForm._editingStepRules}}" wx:key="index" wx:for-index="ri">
+                      <view id="rule-flow-condition-{{ri}}" class="flow-rule-card" wx:for="{{ruleForm._editingStepRules}}" wx:key="index" wx:for-index="ri">
                         <view class="flow-rule-summary">
                           <view class="flow-rule-card-label">{{localeCopy.copy_7de8083e58}}</view>
                           <view class="flow-rule-card-lines">
                             <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{natureCopy.nature}}</text><text class="flow-rule-card-value">{{item._natureValue}}</text></view>
                             <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_02419589be}}</text><text class="flow-rule-card-value">{{item._departmentValue}}</text></view>
-                            <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_303b7a8611}}</text><text class="flow-rule-card-value">{{item._workGroupValue}}</text></view>
+                            <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_303b7a8611}}</text>
+                              <view class="flow-rule-card-value condition-group-value">
+                                <block wx:if="{{item._workGroupRows.length}}">
+                                  <view class="condition-group-label" wx:for="{{item._workGroupRows}}" wx:key="id" wx:for-item="group">
+                                    <text>{{group.name}}</text><text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+                                  </view>
+                                </block>
+                                <block wx:else>{{item._workGroupValue}}</block>
+                              </view>
+                            </view>
                             <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_c1965e0690}}</text><text class="flow-rule-card-value">{{item._identityValue}}</text></view>
                           </view>
                         </view>
                         <view class="inline-actions">
-                           <text class="link ui-motion-chip" data-idx="{{ri}}" catchtap="editRuleFlowCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                           <text class="link danger ui-motion-chip" data-idx="{{ri}}" catchtap="removeRuleFlowCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                           <text class="link ui-motion-chip ui-action-compact" data-idx="{{ri}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="editRuleFlowCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                           <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-idx="{{ri}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="removeRuleFlowCondition" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
                         </view>
                       </view>
                     </view>
                     <view wx:else class="field-hint">{{localeCopy.copy_7ae01e1929}}</view>
-                    <button class="secondary-btn sm flow-add-rule-btn ui-motion-button" catchtap="openAddRuleFlowCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">+ {{localeCopy.copy_e36c6c6875}}</button>
-                  </view>
-                  <view class="button-row ui-action-pair">
-                    <button class="secondary-btn ui-motion-button" catchtap="cancelRuleFlowStepEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-                    <button class="primary-btn ui-motion-button" catchtap="saveRuleFlowStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2fda3d6579}}</button>
+                    <button id="rule-flow-add-condition" class="secondary-btn sm flow-add-rule-btn ui-motion-button" data-rule-revision="{{ruleEditorRevision}}" catchtap="openAddRuleFlowCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">+ {{localeCopy.copy_e36c6c6875}}</button>
                   </view>
                 </view>
               </block>
@@ -566,14 +614,23 @@
                 <view id="rule-flow-condition-editor" class="rule-edit-box rule-edit-box--condition ui-dialog-section">
                   <view class="rule-editor-section-head"><view class="section-title-sm">{{ruleForm._editingConditionIdx >= 0 ? localeCopy.copy_49c0b6fb34 : localeCopy.copy_64af7c9964}}</view><text class="rule-editor-section-note">{{ruleForm._editingStepName || localeCopy.copy_c3aaf70869}}</text></view>
                   <view wx:if="{{ruleForm._editingCondition.legacyNature}}" class="hint-text">{{natureCopy.legacyScopeHelp}}</view>
-                  <view class="field"><view class="field-label">{{natureCopy.nature}}</view><view class="nature-choice-grid"><view wx:for="{{allNatures}}" wx:key="id" class="selection-option-card nature-choice {{ruleForm._editingCondition.natureSelection[item.id] ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" aria-checked="{{!!ruleForm._editingCondition.natureSelection[item.id]}}" catchtap="toggleFlowNature">{{item.name}}</view></view></view>
+                  <view class="field"><view class="field-label">{{natureCopy.nature}}</view><view class="nature-choice-grid"><view wx:for="{{allNatures}}" wx:key="id" class="ui-choice ui-motion-chip {{ruleForm._editingCondition.natureSelection[item.id] ? 'is-selected' : ''}}" aria-role="checkbox" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" data-id="{{item.id}}" aria-checked="{{!!ruleForm._editingCondition.natureSelection[item.id]}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="toggleFlowNature">{{item.name}}</view></view></view>
 
                   <view class="flow-rule-detail">
                     <view class="flow-rule-detail-title">{{localeCopy.copy_faae685bfa}}</view>
                     <view class="flow-rule-card-lines">
                       <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{natureCopy.nature}}</text><text class="flow-rule-card-value">{{ruleForm._editingCondition._natureValue}}</text></view>
                       <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_02419589be}}</text><text class="flow-rule-card-value">{{ruleForm._editingCondition._departmentValue}}</text></view>
-                      <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_303b7a8611}}</text><text class="flow-rule-card-value">{{ruleForm._editingCondition._workGroupValue}}</text></view>
+                      <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_303b7a8611}}</text>
+                        <view class="flow-rule-card-value condition-group-value">
+                          <block wx:if="{{ruleForm._editingCondition._workGroupRows.length}}">
+                            <view class="condition-group-label" wx:for="{{ruleForm._editingCondition._workGroupRows}}" wx:key="id" wx:for-item="group">
+                              <text>{{group.name}}</text><text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+                            </view>
+                          </block>
+                          <block wx:else>{{ruleForm._editingCondition._workGroupValue}}</block>
+                        </view>
+                      </view>
                       <view class="flow-rule-card-line"><text class="flow-rule-card-key">{{localeCopy.copy_c1965e0690}}</text><text class="flow-rule-card-value">{{ruleForm._editingCondition._identityValue}}</text></view>
                     </view>
                   </view>
@@ -581,33 +638,35 @@
                   <view class="rule-condition-list">
                     <view class="condition-option-row">
                       <view class="condition-option-copy"><view class="condition-option-title">{{localeCopy.copy_02419589be}}</view><view class="condition-option-hint">{{localeCopy.copy_1557dfea5c}}</view></view>
-                      <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_37ad645951,localeCopy.copy_b3604f443f]}}" value="{{ruleForm._editingCondition.deptScope === 'specific' ? 2 : (ruleForm._editingCondition.deptScope === 'same' ? 1 : 0)}}" bindchange="onCondDeptScope"><view class="condition-option-picker">{{ruleForm._editingCondition.deptScope === 'specific' ? localeCopy.copy_b3604f443f : (ruleForm._editingCondition.deptScope === 'same' ? localeCopy.copy_bb2dcb8a98 : localeCopy.copy_62676bc383)}}</view></picker>
+                      <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_37ad645951,localeCopy.copy_b3604f443f]}}" value="{{ruleForm._editingCondition.deptScope === 'specific' ? 2 : (ruleForm._editingCondition.deptScope === 'same' ? 1 : 0)}}" data-rule-revision="{{ruleEditorRevision}}" bindchange="onCondDeptScope"><view class="condition-option-picker">{{ruleForm._editingCondition.deptScope === 'specific' ? localeCopy.copy_b3604f443f : (ruleForm._editingCondition.deptScope === 'same' ? localeCopy.copy_bb2dcb8a98 : localeCopy.copy_62676bc383)}}</view></picker>
                     </view>
                     <view class="condition-selected-row" wx:if="{{ruleForm._editingCondition.deptScope === 'specific'}}">
-                      <view class="picker-value ui-motion-chip" data-target="dept" catchtap="openCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ruleForm._editingCondition._deptNames || localeCopy.copy_42c145fb7a}}</view>
-                      <text class="link danger-clear-link ui-motion-chip" wx:if="{{ruleForm._editingCondition._deptNames}}" catchtap="onCondFieldClear" data-field="dept" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+                      <view class="picker-value ui-motion-chip" data-target="dept" data-rule-revision="{{ruleEditorRevision}}" catchtap="openCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ruleForm._editingCondition._deptNames || localeCopy.copy_42c145fb7a}}</view>
+                      <text class="danger-clear-link ui-action-danger ui-motion-chip ui-action-compact" wx:if="{{ruleForm._editingCondition._deptNames}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="onCondFieldClear" data-field="dept" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
                     </view>
                     <view class="condition-option-row">
                       <view class="condition-option-copy"><view class="condition-option-title">{{localeCopy.copy_303b7a8611}}</view><view class="condition-option-hint">{{localeCopy.copy_89a1221d70}}</view></view>
-                      <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2c67faf1c7,localeCopy.copy_258347beac]}}" value="{{ruleForm._editingCondition.wgScope === 'specific' ? 2 : (ruleForm._editingCondition.wgScope === 'same' ? 1 : 0)}}" bindchange="onCondWgScope"><view class="condition-option-picker">{{ruleForm._editingCondition.wgScope === 'specific' ? localeCopy.copy_258347beac : (ruleForm._editingCondition.wgScope === 'same' ? localeCopy.copy_9384e056f9 : localeCopy.copy_62676bc383)}}</view></picker>
+                      <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_2c67faf1c7,localeCopy.copy_258347beac]}}" value="{{ruleForm._editingCondition.wgScope === 'specific' ? 2 : (ruleForm._editingCondition.wgScope === 'same' ? 1 : 0)}}" data-rule-revision="{{ruleEditorRevision}}" bindchange="onCondWgScope"><view class="condition-option-picker">{{ruleForm._editingCondition.wgScope === 'specific' ? localeCopy.copy_258347beac : (ruleForm._editingCondition.wgScope === 'same' ? localeCopy.copy_9384e056f9 : localeCopy.copy_62676bc383)}}</view></picker>
                     </view>
                     <view class="condition-selected-row" wx:if="{{ruleForm._editingCondition.wgScope === 'specific'}}">
-                      <view class="picker-value ui-motion-chip" data-target="wg" catchtap="openCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ruleForm._editingCondition._wgNames || localeCopy.copy_e5b5701d94}}</view>
-                      <text class="link danger-clear-link ui-motion-chip" wx:if="{{ruleForm._editingCondition._wgNames}}" catchtap="onCondFieldClear" data-field="wg" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+                      <view class="picker-value ui-motion-chip condition-group-value" data-target="wg" data-rule-revision="{{ruleEditorRevision}}" catchtap="openCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+                        <block wx:if="{{ruleForm._editingCondition._workGroupRows.length}}">
+                          <view class="condition-group-label" wx:for="{{ruleForm._editingCondition._workGroupRows}}" wx:key="id" wx:for-item="group">
+                            <text>{{group.name}}</text><text wx:if="{{group.departmentName}}" class="ui-role-tag ui-role-tag-department">{{group.departmentName}}</text>
+                          </view>
+                        </block>
+                        <block wx:else>{{ruleForm._editingCondition._wgNames || localeCopy.copy_e5b5701d94}}</block>
+                      </view>
+                      <text class="danger-clear-link ui-action-danger ui-motion-chip ui-action-compact" wx:if="{{ruleForm._editingCondition._workGroupRows.length}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="onCondFieldClear" data-field="wg" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
                     </view>
                     <view class="condition-option-row">
                       <view class="condition-option-copy"><view class="condition-option-title">{{localeCopy.copy_c1965e0690}}</view><view class="condition-option-hint">{{localeCopy.copy_af50edfca3}}</view></view>
-                      <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_c84650778a,localeCopy.copy_640342a015]}}" value="{{ruleForm._editingCondition.identScope === 'specific' ? 2 : (ruleForm._editingCondition.identScope === 'same' ? 1 : 0)}}" bindchange="onCondIdentScope"><view class="condition-option-picker">{{ruleForm._editingCondition.identScope === 'specific' ? localeCopy.copy_640342a015 : (ruleForm._editingCondition.identScope === 'same' ? localeCopy.copy_1deb0dba7e : localeCopy.copy_62676bc383)}}</view></picker>
+                      <picker range="{{[localeCopy.copy_31d4595959,localeCopy.copy_c84650778a,localeCopy.copy_640342a015]}}" value="{{ruleForm._editingCondition.identScope === 'specific' ? 2 : (ruleForm._editingCondition.identScope === 'same' ? 1 : 0)}}" data-rule-revision="{{ruleEditorRevision}}" bindchange="onCondIdentScope"><view class="condition-option-picker">{{ruleForm._editingCondition.identScope === 'specific' ? localeCopy.copy_640342a015 : (ruleForm._editingCondition.identScope === 'same' ? localeCopy.copy_1deb0dba7e : localeCopy.copy_62676bc383)}}</view></picker>
                     </view>
                     <view class="condition-selected-row" wx:if="{{ruleForm._editingCondition.identScope === 'specific'}}">
-                      <view class="picker-value ui-motion-chip" data-target="ident" catchtap="openCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ruleForm._editingCondition._identNames || localeCopy.copy_0cedad90e4}}</view>
-                      <text class="link danger-clear-link ui-motion-chip" wx:if="{{ruleForm._editingCondition._identNames}}" catchtap="onCondFieldClear" data-field="ident" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
+                      <view class="picker-value ui-motion-chip" data-target="ident" data-rule-revision="{{ruleEditorRevision}}" catchtap="openCondMultiPicker" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ruleForm._editingCondition._identNames || localeCopy.copy_0cedad90e4}}</view>
+                      <text class="danger-clear-link ui-action-danger ui-motion-chip ui-action-compact" wx:if="{{ruleForm._editingCondition._identNames}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="onCondFieldClear" data-field="ident" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2a0e50c5f6}}</text>
                     </view>
-                  </view>
-
-                  <view class="button-row ui-action-pair">
-                    <button class="secondary-btn ui-motion-button" catchtap="cancelRuleFlowCondEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
-                    <button class="primary-btn ui-motion-button" catchtap="saveRuleFlowCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f7597cecf5}}</button>
                   </view>
                 </view>
               </block>
@@ -615,7 +674,17 @@
           </block>
         </view>
       </scroll-view>
-      <view class="rule-save-bar rule-editor-popup-footer ui-dialog-footer"><button class="primary-btn ui-motion-button" disabled="{{ruleSaving || (ruleEditorType === 'activity' && activityParticipantState === 'loading') || (ruleEditorType === 'booking' && ruleForm.ruleType !== 'flow' && (bookingReferencesLoading || bookingReferencesError))}}" catchtap="saveRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f7597cecf5}}</button></view>
+      <view class="rule-save-bar rule-editor-popup-footer ui-dialog-footer {{ruleForm.ruleType === 'flow' && ruleForm._editingStepIdx !== null ? 'button-row ui-action-pair' : ''}}">
+        <block wx:if="{{ruleForm.ruleType === 'flow' && ruleForm._editingConditionIdx !== null}}">
+          <button class="secondary-btn ui-motion-button" data-rule-revision="{{ruleEditorRevision}}" catchtap="cancelRuleFlowCondEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
+          <button class="primary-btn ui-motion-button" data-rule-revision="{{ruleEditorRevision}}" catchtap="saveRuleFlowCondition" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f7597cecf5}}</button>
+        </block>
+        <block wx:elif="{{ruleForm.ruleType === 'flow' && ruleForm._editingStepIdx !== null}}">
+          <button class="secondary-btn ui-motion-button" data-rule-revision="{{ruleEditorRevision}}" catchtap="cancelRuleFlowStepEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
+          <button class="primary-btn ui-motion-button" data-rule-revision="{{ruleEditorRevision}}" catchtap="saveRuleFlowStep" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_2fda3d6579}}</button>
+        </block>
+        <button wx:else class="primary-btn ui-motion-button" disabled="{{ruleSaving || (ruleEditorType === 'activity' && activityParticipantState === 'loading') || (ruleEditorType === 'booking' && ruleForm.ruleType !== 'flow' && (bookingReferencesLoading || bookingReferencesError))}}" data-rule-revision="{{ruleEditorRevision}}" catchtap="saveRule" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_f7597cecf5}}</button>
+      </view>
     </view>
   </view>
   </viewport-portal>
@@ -625,13 +694,14 @@
   <view class="popup-mask ui-overlay" wx:if="{{scheduleVisible}}" bindtap="closeVenueSchedule">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card timetable-popup ui-dialog-shell ui-dialog-shell--wide ui-data-grid--specialized" catchtap="noop">
-      <view class="popup-header ui-dialog-header"><view class="popup-title">{{scheduleVenueName}}</view><text class="popup-close ui-motion-chip" catchtap="closeVenueSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
+      <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_391b522838}}</view><text class="popup-close ui-motion-chip" catchtap="closeVenueSchedule" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
       <view class="schedule-nav">
-        <text class="nav-arrow ui-motion-card" catchtap="onTimetablePrevWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'‹'}}</text>
-        <text class="nav-label">{{scheduleWeekStart}} {{localeCopy.copy_59799547cb}}</text>
-        <text class="nav-arrow ui-motion-card" catchtap="onTimetableNextWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'›'}}</text>
+        <text class="nav-arrow ui-action-icon ui-motion-card" catchtap="onTimetablePrevWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'‹'}}</text>
+        <text class="nav-label">{{scheduleWeekLabel}}</text>
+        <text class="nav-arrow ui-action-icon ui-motion-card" catchtap="onTimetableNextWeek" hover-class="ui-press-card" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{'›'}}</text>
       </view>
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-x scroll-y class="timetable-scroll ui-dialog-body ui-dialog-content ui-dialog-content--workspace ui-dialog-scroll--both ui-data-grid--specialized" bindscroll="onTimetableScroll">
+        <view class="schedule-venue-name">{{scheduleVenueName}}</view>
         <view class="timetable-body">
           <view class="tt-time-col">
             <view class="tt-time-header">{{localeCopy.copy_4202a27ca6}}</view>
@@ -666,12 +736,14 @@
   <viewport-portal wx:if="{{occupiedPopupVisible}}">
   <view class="popup-mask ui-overlay" wx:if="{{occupiedPopupVisible}}" bindtap="closeOccupiedPopup">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card ui-dialog-shell ui-dialog-shell--compact" catchtap="noop">
+    <view class="popup-card ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid" catchtap="noop">
       <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_a1f843d887}}</view><text class="popup-close ui-motion-chip" catchtap="closeOccupiedPopup" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
-      <view class="ui-dialog-compact-content">
-        <view class="detail-row" wx:if="{{occupiedPopupTime}}"><text class="detail-key">{{localeCopy.copy_789e05b4e1}}</text><text class="detail-val">{{occupiedPopupTime}}</text></view>
-        <view class="detail-row"><text class="detail-val">{{localeCopy.copy_c46b04a9c5}}</text></view>
-      </view>
+      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-compact-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+        <view class="ui-dialog-scroll-content">
+          <view class="detail-row" wx:if="{{occupiedPopupTime}}"><text class="detail-key">{{localeCopy.copy_789e05b4e1}}</text><text class="detail-val">{{occupiedPopupTime}}</text></view>
+          <view class="detail-row"><text class="detail-val">{{localeCopy.copy_c46b04a9c5}}</text></view>
+        </view>
+      </scroll-view>
       <view class="button-row ui-dialog-footer">
         <button class="primary-btn ui-motion-button" catchtap="closeOccupiedPopup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e75039f02b}}</button>
       </view>
@@ -702,7 +774,7 @@
       <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
       <view class="detail-body ui-dialog-stack ui-dialog-scroll-content">
         <view class="detail-title">{{bookingDetail.title || localeCopy.copy_56feddb4d3}}</view>
-        <view class="detail-row" wx:if="{{bookingDetail.venueName}}"><text class="detail-key">{{localeCopy.copy_bbbebc1abf}}</text><text class="detail-val">{{bookingDetail.venueName}}</text></view>
+        <view class="detail-row" wx:if="{{bookingDetail.venueName}}"><text class="detail-key">{{localeCopy.copy_bbbebc1abf}}</text><text class="detail-val">{{bookingDetail.venueName}}<text wx:if="{{bookingDetail.venueLocation}}"> · {{bookingDetail.venueLocation}}</text></text></view>
         <view class="detail-row" wx:if="{{bookingDetail.orgName}}"><text class="detail-key">{{localeCopy.copy_34e2d1f8a0}}</text><text class="detail-val">{{bookingDetail.orgName}}</text></view>
         <view class="detail-row" wx:if="{{bookingDetail.userName}}"><text class="detail-key">{{localeCopy.copy_ce30bda5a2}}</text><text class="detail-val">{{bookingDetail.userName}}</text></view>
         <view class="detail-row" wx:if="{{bookingDetail._creatorAssignmentText}}"><text class="detail-key">{{localeCopy.bookingAssignment}}</text><text class="detail-val"><text class="booking-assignment-chip">{{bookingDetail._creatorAssignmentText}}</text></text></view>
@@ -711,7 +783,7 @@
         <view class="detail-row" wx:if="{{bookingDetail.timeRangeText}}"><text class="detail-key">{{localeCopy.copy_4202a27ca6}}</text><text class="detail-val">{{bookingDetail.timeRangeText}}</text></view>
         <view class="detail-row" wx:if="{{bookingDetail.description}}"><text class="detail-key">{{localeCopy.copy_c5d9511809}}</text><text class="detail-val">{{bookingDetail.description}}</text></view>
         <view class="detail-row" wx:if="{{bookingDetail.approvalComment}}"><text class="detail-key">{{localeCopy.copy_41c20cc066}}</text><text class="detail-val">{{bookingDetail.approvalComment}}</text></view>
-        <view class="detail-row"><text class="detail-key">{{localeCopy.copy_8aee737e64}}</text><text class="status-tag {{bookingDetail.displayStatus || bookingDetail.status}}">{{statusLabels[bookingDetail.displayStatus || bookingDetail.status] || (bookingDetail.status === 'approved' ? localeCopy.copy_ce171a2581 : (bookingDetail.status === 'pending' ? localeCopy.copy_8f73640107 : bookingDetail.status))}}</text></view>
+        <view class="detail-row"><text class="detail-key">{{localeCopy.copy_8aee737e64}}</text><text class="ui-static-badge ui-static-badge--status-{{bookingDetail.displayStatus || bookingDetail.status}}">{{statusLabels[bookingDetail.displayStatus || bookingDetail.status] || (bookingDetail.status === 'approved' ? localeCopy.copy_ce171a2581 : (bookingDetail.status === 'pending' ? localeCopy.copy_8f73640107 : bookingDetail.status))}}</text></view>
         <!-- Flow progress bar -->
         <view wx:if="{{bookingDetail.approvalProgress}}" class="audit-flow-summary audit-flow-summary--spaced">
           <view class="audit-flow-progress-bar">
@@ -720,19 +792,25 @@
           <text class="audit-flow-progress-text">{{bookingDetail.approvalProgress.isRejected ? localeCopy.copy_5d5af942c5 : (bookingDetail.approvalProgress.isApproved ? localeCopy.copy_2220286f1c : (bookingDetail.approvalProgress.currentStep + '/' + bookingDetail.approvalProgress.totalSteps))}}</text>
         </view>
         <view wx:if="{{bookingDetail._flowTimeline && bookingDetail._flowTimeline.length}}" class="audit-flow audit-flow--spaced">
-          <view class="{{node.nodeClass}} {{expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{bookingDetail._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node._key}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+          <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{bookingDetail._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
             <view class="flow-left-col">
               <view class="{{node.dotClass}}">{{node.icon}}</view>
               <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
             </view>
             <view class="flow-right-col">
-              <view class="flow-info {{expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                <view class="flow-info-title">{{node.stepName}}<text class="flow-step-status-tag flow-step-status-tag--inline flow-tag-{{node.state}}">{{node.label}}</text></view>
+              <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
+                <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
                 <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                <view wx:if="{{node.state === 'done' || node.state === 'rejected'}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                <view wx:if="{{expandedNodeKey === node._key && (node.state === 'done' || node.state === 'rejected')}}" class="flow-expand-detail">
+                <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
+                <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
                   <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                  <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>{{node.approverAssignmentText}}</view>
+                  <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
+                    <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
+                    <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
+                      <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                    </view>
+                    <text wx:else>{{node.approverAssignmentText}}</text>
+                  </view>
                   <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
                   <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
                 </view>
@@ -747,15 +825,16 @@
   </viewport-portal>
 
   <!-- ═══ Admin Booking Popup ═══ -->
-  <viewport-portal wx:if="{{adminBookingVisible}}">
+  <viewport-portal wx:if="{{adminBookingVisible}}" keyboard-height="{{dialogBodyInset.adminBooking || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{adminBookingVisible}}" bindtap="closeAdminBooking">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
-      <view class="popup-header ui-dialog-header"><view class="popup-title">{{scheduleVenueName}} · {{localeCopy.copy_05c1604f42}}</view><text class="popup-close ui-motion-chip" catchtap="closeAdminBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
+      <view class="popup-header ui-dialog-header"><view class="popup-title">{{localeCopy.copy_05c1604f42}}</view><text class="popup-close ui-motion-chip" catchtap="closeAdminBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text></view>
       <scroll-view id="kb-adminBooking" scroll-top="{{dialogFieldScroll.adminBooking}}" enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" class="popup-scroll ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural" scroll-y>
-        <view class="form-body ui-dialog-stack ui-dialog-scroll-content">
+        <view class="form-body ui-dialog-stack ui-dialog-scroll-content" bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel" bindtap="onDialogFieldTap">
+          <view class="schedule-venue-name">{{adminBookingVenueName}}</view>
           <view class="field"><view class="field-label">{{localeCopy.copy_bbb0cc00c9}} <text class="required">*</text></view>
-            <input id="field-adminBooking-12" data-kb="adminBooking" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" value="{{adminBookingTitle}}" data-field="adminBookingTitle" bindinput="onAdminFieldInput" placeholder="{{localeCopy.copy_cb696a9796}}" adjust-position="{{false}}" cursor-spacing="24" />
+            <input id="field-adminBooking-12" data-kb="adminBooking" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" value="{{adminBookingTitle}}" disabled="{{adminBookingSaving}}" data-field="adminBookingTitle" bindinput="onAdminFieldInput" placeholder="{{purposes.length ? localeCopy.copy_cb696a9796 : localeCopy.copy_7db68605c6}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-adminBooking-12'}}" data-kb-disabled="{{adminBookingSaving}}" />
             <view class="chip-row" wx:if="{{purposes.length}}">
               <text wx:for="{{purposes}}" wx:key="id" class="chip {{adminBookingTitle === item.text ? 'active' : ''}} ui-motion-chip" data-text="{{item.text}}" catchtap="onAdminSelectPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{item.text}}</text>
             </view>
@@ -781,35 +860,35 @@
           </view>
           <view class="field"><view class="field-label">{{localeCopy.copy_deb776d2af}}</view>
             <view wx:if="{{adminStartHours.length}}" class="time-picker-row">
-              <picker range="{{adminStartHours}}" range-key="label" value="{{adminStartHourIdx}}" bindchange="onAdminStartHourChange"><view class="time-val">{{adminStartHours[adminStartHourIdx] ? adminStartHours[adminStartHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
+              <picker range="{{adminStartHours}}" range-key="label" value="{{adminStartHourIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminStartHourChange"><view class="time-val">{{adminStartHours[adminStartHourIdx] ? adminStartHours[adminStartHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
               <text class="time-sep">:</text>
-              <picker range="{{ALL_MINUTES}}" range-key="label" value="{{adminStartMinIdx}}" bindchange="onAdminStartMinChange"><view class="time-val">{{ALL_MINUTES[adminStartMinIdx] ? ALL_MINUTES[adminStartMinIdx].label : localeCopy.minutePlaceholder}}</view></picker>
+              <picker range="{{ALL_MINUTES}}" range-key="label" value="{{adminStartMinIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminStartMinChange"><view class="time-val">{{ALL_MINUTES[adminStartMinIdx] ? ALL_MINUTES[adminStartMinIdx].label : localeCopy.minutePlaceholder}}</view></picker>
               <text wx:if="{{adminBookingTimeStart}}" class="time-result">{{adminBookingTimeStart}}</text>
             </view>
             <view wx:else class="field-hint">{{adminBookingStartDate ? localeCopy.copy_824768a506 : localeCopy.copy_6ce770a0a6}}</view>
           </view>
           <view class="field"><view class="field-label">{{localeCopy.copy_2bd6adcbb9}}</view>
             <view wx:if="{{adminEndHours.length}}" class="time-picker-row">
-              <picker range="{{adminEndHours}}" range-key="label" value="{{adminEndHourIdx}}" bindchange="onAdminEndHourChange"><view class="time-val">{{adminEndHours[adminEndHourIdx] ? adminEndHours[adminEndHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
+              <picker range="{{adminEndHours}}" range-key="label" value="{{adminEndHourIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminEndHourChange"><view class="time-val">{{adminEndHours[adminEndHourIdx] ? adminEndHours[adminEndHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
               <text class="time-sep">:</text>
-              <picker range="{{ALL_MINUTES}}" range-key="label" value="{{adminEndMinIdx}}" bindchange="onAdminEndMinChange"><view class="time-val">{{ALL_MINUTES[adminEndMinIdx] ? ALL_MINUTES[adminEndMinIdx].label : localeCopy.minutePlaceholder}}</view></picker>
+              <picker range="{{ALL_MINUTES}}" range-key="label" value="{{adminEndMinIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminEndMinChange"><view class="time-val">{{ALL_MINUTES[adminEndMinIdx] ? ALL_MINUTES[adminEndMinIdx].label : localeCopy.minutePlaceholder}}</view></picker>
               <text wx:if="{{adminBookingTimeEnd}}" class="time-result">{{adminBookingTimeEnd}}</text>
             </view>
             <view wx:else class="field-hint">{{adminBookingEndDate ? localeCopy.copy_560bd817fb : localeCopy.copy_9dfd1d5a78}}</view>
           </view>
-          <view class="field"><view class="field-label">{{localeCopy.copy_90f94d6263}}</view><textarea id="field-adminBooking-13" data-kb="adminBooking" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{adminBookingDesc}}" data-field="adminBookingDesc" bindinput="onAdminFieldInput" placeholder="{{localeCopy.copy_188a745e76}}" adjust-position="{{false}}" cursor-spacing="24" /></view>
+          <view class="field"><view class="field-label">{{localeCopy.copy_90f94d6263}}</view><textarea id="field-adminBooking-13" data-kb="adminBooking" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{adminBookingDesc}}" disabled="{{adminBookingSaving}}" data-field="adminBookingDesc" bindinput="onAdminFieldInput" placeholder="{{localeCopy.copy_188a745e76}}" adjust-position="{{false}}" cursor-spacing="24" focus="{{dialogTouchFocusId === 'field-adminBooking-13'}}" data-kb-disabled="{{adminBookingSaving}}" /></view>
           <view class="field-hint">{{localeCopy.copy_b439065096}}</view>
         </view>
       </scroll-view>
       <view class="button-row admin-booking-actions ui-dialog-footer">
-        <button class="primary-btn ui-motion-button" disabled="{{loading}}" catchtap="submitAdminBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_df031d471b}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{adminBookingSaving}}" catchtap="submitAdminBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{adminBookingSaving}}" />{{localeCopy.copy_df031d471b}}</button>
       </view>
     </view>
   </view>
   </viewport-portal>
 
   <!-- ═══ Purpose Management Popup (kept for backward compat from old links) ═══ -->
-  <viewport-portal wx:if="{{purposeVisible}}">
+  <viewport-portal wx:if="{{purposeVisible}}" keyboard-height="{{dialogBodyInset.purpose || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{purposeVisible}}" bindtap="closePurposeManager">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid-body" catchtap="noop">
@@ -818,7 +897,7 @@
         <view class="form-body ui-dialog-stack ui-dialog-scroll-content">
           <view class="field"><view class="field-label">{{purposeEditId ? localeCopy.copy_259bd6c893 : localeCopy.copy_c312b03c06}}</view>
             <view class="purpose-editor">
-              <input id="field-purpose-14" data-kb="purpose" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-input" maxlength="200" value="{{purposeEditText}}" data-field="purposeEditText" bindinput="onPurposeFieldInput" placeholder="{{localeCopy.copy_d4475123b9}}" adjust-position="{{false}}" cursor-spacing="24" />
+              <input id="field-purpose-14" data-kb="purpose" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" class="field-input" maxlength="200" value="{{purposeEditText}}" data-field="purposeEditText" bindinput="onPurposeFieldInput" placeholder="{{localeCopy.copy_d4475123b9}}" adjust-position="{{false}}" cursor-spacing="24" />
               <view class="purpose-editor-actions">
                 <button class="primary-btn purpose-save-btn ui-motion-button" catchtap="savePurpose" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{purposeEditId ? localeCopy.copy_27e5395986 : localeCopy.copy_4f9ebda03b}}</button>
                 <button wx:if="{{purposeEditId}}" class="secondary-btn purpose-cancel-btn ui-motion-button" catchtap="cancelPurposeEdit" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_06dbb49961}}</button>
@@ -831,8 +910,8 @@
               <view class="list-main">
                 <view class="list-name">{{item.text}}</view>
                 <view class="inline-actions list-actions-below card-actions">
-                  <text class="link ui-motion-chip" data-id="{{item.id}}" catchtap="startEditPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
-                  <text class="link danger ui-motion-chip" data-id="{{item.id}}" wx:if="{{canDeleteVenuePurposes}}" catchtap="deletePurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
+                  <text class="link ui-motion-chip ui-action-compact" data-id="{{item.id}}" catchtap="startEditPurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_e040ae3016}}</text>
+                  <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" wx:if="{{canDeleteVenuePurposes}}" catchtap="deletePurpose" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_acc985cabc}}</text>
                 </view>
               </view>
             </view>
@@ -843,14 +922,15 @@
   </view>
   </viewport-portal>
 
-  <scoring-object-picker visible="{{condMultiPickerVisible}}" criterion="{{true}}" filtered-bulk="{{true}}"
+  <scoring-object-picker id="venue-condition-picker" data-rule-revision="{{ruleEditorRevision}}" visible="{{condMultiPickerVisible}}" criterion="{{true}}" filtered-bulk="{{condMultiPickerTarget !== 'bookingGroup'}}"
+    single="{{condMultiPickerTarget === 'bookingGroup'}}" allow-clear-all="{{condMultiPickerTarget === 'bookingGroup'}}"
     title="{{condMultiPickerTitle}}" departments="{{condMultiPickerDeptTabs}}" filters="{{condMultiPickerFilters}}"
     options="{{condMultiPickerItems}}" value="{{condMultiPickerValues}}"
     keyword-placeholder="{{localeCopy.copy_d71ef091dd}}" no-match-text="{{localeCopy.copy_cbbf92860a}}"
     bindcancel="closeCondMultiPicker" bindconfirm="confirmCondMultiPicker" />
 
   <!-- ═══ Approval Popup (step-aware approve/reject with comment) ═══ -->
-  <viewport-portal wx:if="{{approvalPopupVisible}}">
+  <viewport-portal wx:if="{{approvalPopupVisible}}" keyboard-height="{{dialogBodyInset.approval || 0}}">
   <view class="popup-mask ui-overlay" wx:if="{{approvalPopupVisible}}" bindtap="closeApprovalPopup">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
     <view class="popup-card ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid" catchtap="noop">
@@ -875,19 +955,25 @@
               <text class="audit-flow-progress-text">{{approvalPopupTarget.approvalProgress.isRejected ? localeCopy.copy_5d5af942c5 : (approvalPopupTarget.approvalProgress.isApproved ? localeCopy.copy_2220286f1c : (approvalPopupTarget.approvalProgress.currentStep + '/' + approvalPopupTarget.approvalProgress.totalSteps))}}</text>
             </view>
             <view wx:if="{{approvalPopupTarget._flowTimeline && approvalPopupTarget._flowTimeline.length}}" class="audit-flow audit-flow--spaced">
-              <view class="{{node.nodeClass}} {{expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalPopupTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node._key}}" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+              <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalPopupTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
                 <view class="flow-left-col">
                   <view class="{{node.dotClass}}">{{node.icon}}</view>
                   <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
                 </view>
                 <view class="flow-right-col">
-                  <view class="flow-info {{expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                    <view class="flow-info-title">{{node.stepName}}<text class="flow-step-status-tag flow-step-status-tag--inline flow-tag-{{node.state}}">{{node.label}}</text></view>
+                  <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
+                    <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
                     <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                    <view wx:if="{{node.state === 'done' || node.state === 'rejected'}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                    <view wx:if="{{expandedNodeKey === node._key && (node.state === 'done' || node.state === 'rejected')}}" class="flow-expand-detail">
+                    <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
+                    <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
                       <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                      <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>{{node.approverAssignmentText}}</view>
+                      <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
+                        <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
+                        <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
+                          <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+                        </view>
+                        <text wx:else>{{node.approverAssignmentText}}</text>
+                      </view>
                       <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
                       <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
                     </view>
@@ -898,7 +984,7 @@
           </view>
           <view class="field field--approval-comment">
             <view class="field-label">{{localeCopy.copy_bddb855314}}</view>
-            <textarea id="field-approval-16" data-kb="approval" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" class="field-textarea" auto-height maxlength="-1" value="{{approvalPopupComment}}" bindinput="onApprovalCommentInput" placeholder="{{approvalPopupAction === 'approve' ? localeCopy.copy_bef4bbef62 : localeCopy.copy_a93266a8d4}}" adjust-position="{{false}}" cursor-spacing="24" />
+            <textarea id="field-approval-16" data-kb="approval" fixed="{{true}}" bindfocus="onDialogFieldFocus" bindblur="onDialogFieldBlur" bindkeyboardheightchange="onDialogKeyboardHeightChange" bindlinechange="onDialogFieldLineChange" class="field-textarea" auto-height maxlength="-1" value="{{approvalPopupComment}}" bindinput="onApprovalCommentInput" placeholder="{{approvalPopupAction === 'approve' ? localeCopy.copy_bef4bbef62 : localeCopy.copy_a93266a8d4}}" adjust-position="{{false}}" cursor-spacing="24" />
           </view>
         </view>
       </scroll-view>
@@ -915,12 +1001,14 @@
   <viewport-portal wx:if="{{contextSwitchGuardVisible}}">
   <view class="popup-mask ui-overlay" wx:if="{{contextSwitchGuardVisible}}" bindtap="closeContextSwitchGuard">
     <view class="ui-overlay-blocker" catchtouchmove="noop"></view>
-    <view class="popup-card context-switch-guard-card ui-dialog-shell ui-dialog-shell--compact" catchtap="noop">
-      <view class="ui-dialog-compact-content">
-        <view class="context-switch-guard-icon"><ui-icon name="edit" tone="primary" size="34" ariaLabel="{{localeCopy.copy_40859eeee7}}" /></view>
-        <view class="context-switch-guard-title">{{localeCopy.copy_f81bcf5295}}</view>
-        <view class="context-switch-guard-desc">{{localeCopy.copy_2406186d54}}</view>
-      </view>
+    <view class="popup-card context-switch-guard-card ui-dialog-shell ui-dialog-shell--compact ui-dialog-shell--grid-actions" catchtap="noop">
+      <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" nested-scroll-enabled="{{true}}" scroll-y class="ui-dialog-body ui-dialog-content ui-dialog-compact-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+        <view class="ui-dialog-scroll-content">
+          <view class="context-switch-guard-icon"><ui-icon name="edit" tone="primary" size="34" ariaLabel="{{localeCopy.copy_40859eeee7}}" /></view>
+          <view class="context-switch-guard-title">{{localeCopy.copy_40859eeee7}}</view>
+          <view class="context-switch-guard-desc">{{localeCopy.copy_2406186d54}}</view>
+        </view>
+      </scroll-view>
       <view class="context-switch-guard-actions ui-dialog-footer">
         <button class="primary-btn ui-motion-button" bindtap="closeContextSwitchGuard" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_c1961a2760}}</button>
       </view>

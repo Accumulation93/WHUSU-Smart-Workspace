@@ -66,6 +66,11 @@ test('解冻确认标题与按钮完整，口令清除时账号变化必须提�
   assert.equal(notices[0].content, require('../../../../../locales/zh-CN/requestFeedback').referenceChanged);
 });
 
+function passphraseInput(page, value) {
+  const dataset = { passphraseSession: page.data.memberPassphraseSession };
+  return { currentTarget: { id: 'member-passphrase', dataset }, detail: { value } };
+}
+
 function editMember(value) {
   const page = memberPage();
   Object.assign(page.data, {
@@ -73,7 +78,7 @@ function editMember(value) {
     detailWritableFieldIds: ['phone'], detailHrSecurity: { personId: 'person', passphraseSet: false }
   });
   page.toggleDetailPassphraseForm();
-  page.onDetailPassphraseInput({ detail: { value } });
+  page.onDetailPassphraseInput(passphraseInput(page, value));
   return page;
 }
 
@@ -102,7 +107,7 @@ test('未绑定微信的成员初设、重置和清除按同一人回读，过�
   await page.loadDetailHrSecurity('person');
   function prepare() {
     if (!page.data.showDetailPassphraseForm) page.toggleDetailPassphraseForm();
-    page.onDetailPassphraseInput({ detail: { value: 'test-fixture-only' } });
+    page.onDetailPassphraseInput(passphraseInput(page, 'test-fixture-only'));
     page.saveDetailMemberPassphrase();
   }
   prepare();
@@ -267,7 +272,7 @@ test('不将缺失状态当作未设置，旧请求不能覆盖重读或切人�
   pending[0](false);
   await older;
   assert.equal(page.data.detailHrSecurity.passphraseSet, true);
-  page.onDetailPassphraseInput({ detail: { value: 'test-fixture-only' } });
+  page.onDetailPassphraseInput(passphraseInput(page, 'test-fixture-only'));
   page.saveDetailMemberPassphrase();
   page._hrPersonDetailRequestId++;
   page.data.detailHrGovernance = { personId: 'other' };
@@ -294,7 +299,7 @@ test('只授权重置的岗位可确认并回读，撤销权限后不能继续�
     assert.equal(page.canOperateHrAccount(other), false);
   }
   page.toggleDetailPassphraseForm();
-  page.onDetailPassphraseInput({ detail: { value: 'isolated-reset-only' } });
+  page.onDetailPassphraseInput(passphraseInput(page, 'isolated-reset-only'));
   page.saveDetailMemberPassphrase();
   assert.equal(page.data.authMemberConfirmMessage, messages.resetPassphraseConfirmation);
   await page.confirmAuthMemberAction();
@@ -304,4 +309,110 @@ test('只授权重置的岗位可确认并回读，撤销权限后不能继续�
   page.toggleDetailPassphraseForm();
   assert.equal(page.data.showDetailPassphraseForm, false);
   assert.equal(page.canOperateHrAccount('resetPassphrase'), false);
+});
+
+test('口令初设、重置和停用等待收键盘，取消及离页不发请求', () => {
+  const original = wx.hideKeyboard;
+  wx.request = () => assert.fail('未确认时不能发请求');
+  try {
+    for (const action of ['set', 'reset', 'clear']) {
+      const page = editMember('local-fixture-value');
+      page.data.detailHrSecurity.passphraseSet = action !== 'set';
+      if (action === 'clear') page.toggleDetailPassphraseForm();
+      page.data.dialogKeyboardHeight = 260;
+      let finish;
+      wx.hideKeyboard = (options = {}) => { finish = options.complete; };
+      const open = () => action === 'clear' ? page.requestMemberPassphraseClear() : page.saveDetailMemberPassphrase();
+      open();
+      assert.equal(page.data.authMemberConfirmVisible, false, action);
+      assert.equal(typeof finish, 'function', action);
+      const first = finish;
+      open();
+      assert.equal(finish, first);
+      if (action !== 'clear') {
+        page.onDetailPassphraseInput(passphraseInput(page, 'late-fixture-value'));
+        assert.equal(page.data.detailHrPassphraseInput, 'local-fixture-value');
+      }
+      finish();
+      assert.equal(page.data.authMemberConfirmVisible, true);
+      page.closeAuthMemberConfirm();
+      finish();
+      assert.equal(page.data.authMemberConfirmVisible, false);
+      open();
+      orgSession.invalidateRequests(page);
+      finish();
+      assert.equal(page.data.authMemberConfirmVisible, false);
+    }
+  } finally {
+    wx.hideKeyboard = original;
+  }
+});
+
+test('确认期间迟到的输入事件不能更改已检查的口令，取消后仍能编辑', () => {
+  const page = editMember('local-fixture-value');
+  page.saveDetailMemberPassphrase();
+  assert.equal(page.data.authMemberConfirmVisible, true);
+  page.onDetailPassphraseInput(passphraseInput(page, 'x'));
+  assert.equal(page.data.detailHrPassphraseInput, 'local-fixture-value');
+  page.closeAuthMemberConfirm();
+  page.onDetailPassphraseInput(passphraseInput(page, 'edited-fixture-value'));
+  assert.equal(page.data.detailHrPassphraseInput, 'edited-fixture-value');
+});
+
+test('保存和停用口令的旧确认不能跨页面隐藏或同人重开继续提交', async () => {
+  for (const action of ['clear', 'save']) {
+    for (const leave of [page => orgSession.invalidateRequests(page), page => page._hrPersonDetailRequestId++]) {
+      const page = action === 'save' ? editMember('local-fixture-value') : memberPage();
+      page.data.detailHrSecurity = { personId: 'person', passphraseSet: true };
+      let requests = 0;
+      wx.request = ({ fail }) => { requests++; fail({ errMsg: 'request:fail timeout' }); };
+      if (action === 'save') page.saveDetailMemberPassphrase();
+      else page.requestMemberPassphraseClear();
+      assert.equal(page.data.authMemberConfirmVisible, true);
+      leave(page);
+      await page.confirmAuthMemberAction();
+      assert.equal(requests, 0);
+    }
+  }
+});
+
+test('停用超时后迟到的确认事件不会重发，只有一次写入和一次回读', async () => {
+  const page = memberPage();
+  page.data.detailHrSecurity = { personId: 'person', passphraseSet: true };
+  const calls = [];
+  wx.request = ({ url, fail, success }) => {
+    if (url.endsWith('/security')) {
+      calls.push('read');
+      return success({ statusCode: 200, data: { status: 'success', passphraseSet: true } });
+    }
+    calls.push('clear');
+    fail({ errMsg: 'request:fail timeout' });
+  };
+  page.requestMemberPassphraseClear();
+  await page.confirmAuthMemberAction();
+  await page.confirmAuthMemberAction();
+  assert.deepEqual(calls, ['clear', 'read']);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].content, require('../../../../../locales/zh-CN/requestFeedback').writeResultUnknown);
+});
+
+test('离页后停用口令的迟到失败不弹框、不回读、不解除新操作的忙碌状态', async () => {
+  const page = memberPage();
+  page.data.detailHrSecurity = { personId: 'person', passphraseSet: true };
+  let finish;
+  let reads = 0;
+  wx.request = ({ url, fail, success }) => {
+    if (url.endsWith('/security')) {
+      reads++;
+      return success({ statusCode: 200, data: { status: 'success', passphraseSet: true } });
+    }
+    finish = () => fail({ errMsg: 'request:fail timeout' });
+  };
+  page.requestMemberPassphraseClear();
+  const pending = page.confirmAuthMemberAction();
+  orgSession.invalidateRequests(page);
+  page.data.authActionLoadingKey = 'fixture-new-action';
+  finish();
+  await pending;
+  assert.deepEqual([notices.length, reads, page.data.authActionLoadingKey], [0, 0, 'fixture-new-action']);
 });

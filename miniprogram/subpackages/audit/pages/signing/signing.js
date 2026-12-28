@@ -1,6 +1,8 @@
 const copy = require('../../package-resources/locales/zh-CN/auditSigning');
 const appToast = require('../../../../utils/appToast');
 const common = require('../../../../locales/zh-CN/common');
+const navigationCopy = require('../../../../locales/zh-CN/generated/utils/trustedNavigation');
+const { reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { signatureGeometry } = require('../../utils/auditSignatureGeometry');
 const assets = require('../../../../utils/auditSigningAssets');
 const ink = require('../../../../utils/auditInk');
@@ -14,7 +16,7 @@ const previewFiles = require('../../../../utils/auditPreviewFiles');
 Page({
   data: { copy, common, navigationTitle: copy.title, navTopPx: 0, workspaceOrientation: 'auto', fileName: '', fileImage: '', fileId: '',
     page: 1, totalPages: 1, width: 800, height: 400, pdf: false, mode: 'browse', materials: [], activeId: '', layersExpanded: false,
-    loading: true, ready: false, notice: '', saving: false, materialSize: 100, materialRotation: 0,
+    loading: true, ready: false, notice: '', canRetry: false, saving: false, materialSize: 100, materialRotation: 0,
     materialX: 50, materialY: 50, activeMaterialId: '', layers: [], layerIndex: -1 },
   onLoad() {
     this._alive = true; this._scope = orgSession.getSnapshot(); this._cache = {}; this._previewPaths = [];
@@ -102,7 +104,7 @@ Page({
   },
   async validateStep() {
     if (!this._handoff || this._handoff !== drafts.getHandoff() || this._handoff.draft.locked) return;
-    this.setData({ loading: true, notice: '' });
+    this.setData({ loading: true, notice: '', canRetry: false });
     try {
       if (!this._handoff.pad || this._handoff.submissionId) {
         const detail = await callFunction({ name: 'getSubmissionDetail', data: { submissionId: this._handoff.submissionId } });
@@ -111,13 +113,13 @@ Page({
         if (!signingStepCurrent(detail, Object.assign({}, this._handoff, { file: this._handoff.sourceFile || this._handoff.file }))) { this._handoff.draft.locked = true; this.setData({ loading: false, notice: copy.stale }); return; }
       }
       this._validated = true; await this.loadPage(this._fileDraft.currentPage);
-    } catch (error) { console.warn('[audit:signing:detail]', error && error.status || 'detail_failed'); if (this._alive) this.setData({ loading: false, ready: false, notice: copy.failed }); }
+    } catch (error) { console.warn('[audit:signing:detail]', error && error.status || 'detail_failed'); if (this._alive) this.setData({ loading: false, ready: false, notice: copy.failed, canRetry: true }); }
   },
   async loadPage(page) {
     if (!this._alive || !this._handoff || !this._validated || this._handoff.draft.locked) return;
     this._requestedPage = page;
     const request = (this._request || 0) + 1; this._request = request;
-    this.setData({ loading: true, ready: false, notice: '' });
+    this.setData({ loading: true, ready: false, notice: '', canRetry: false });
     let phase = 'preview_request';
     try {
       if (!this._alive || request !== this._request) return;
@@ -142,7 +144,7 @@ Page({
       });
       this.upgradePreview(page, request);
       return shown;
-    } catch (error) { console.warn('[audit:signing:load]', phase, error && (error.errMsg || error.message) || 'load_failed'); if (this._alive && request === this._request) this.setData({ loading: false, ready: false, notice: copy.failed }); }
+    } catch (error) { console.warn('[audit:signing:load]', phase, error && (error.errMsg || error.message) || 'load_failed'); if (this._alive && request === this._request) this.setData({ loading: false, ready: false, notice: copy.failed, canRetry: true }); }
   },
   async upgradePreview(page, request) {
     if (this._handoff.pad || !this._alive) return;
@@ -170,9 +172,21 @@ Page({
   onCanvasError() {
     if (this._readyTimer) clearTimeout(this._readyTimer); this._readyTimer = null;
     if (this._waiter) { this._waiter.reject(new Error('canvas_failed')); this._waiter = null; }
-    this.setData({ ready: false, notice: copy.failed });
+    this.setData({ ready: false, notice: copy.failed, canRetry: true });
   },
-  retry() { if (!this._validated) this.validateStep(); else this.loadPage(this._requestedPage); },
+  retry() {
+    if (!this._alive || this._hidden || this.data.loading || !orgSession.isCurrent(this._scope)) return;
+    if (!this.data.canRetry) {
+      // 上一次点击结束时签署步骤可能已变化，迟到的重试事件只说明原因。
+      if (this.data.notice) appToast.showModal({ content: this.data.notice, showCancel: false });
+      return;
+    }
+    if (!this._handoff || this._handoff !== drafts.getHandoff() || this._handoff.draft.locked) {
+      this.setData({ ready: false, notice: copy.draftLost, canRetry: false });
+      return;
+    }
+    return this._validated ? this.loadPage(this._requestedPage) : this.validateStep();
+  },
   previous() { if (!this.data.saving && this.data.page > 1) this.loadPage(this.data.page - 1); },
   next() { if (!this.data.saving && this.data.page < this.data.totalPages) this.loadPage(this.data.page + 1); },
   syncHistory() { const pad = this.selectComponent('#signingPad'); if (pad) { pad._syncHistory(); pad._render(); } },
@@ -326,6 +340,19 @@ Page({
   },
   cancel() {
     if (this._leaving || this.data.saving || this.data.processing) return;
+    if (this.data.notice && !this.data.canRetry && typeof getCurrentPages === 'function' && getCurrentPages().length === 1) {
+      // 独立打开的失效页面没有上一级，根据当前登录状态返回门户或登录页。
+      this._leaving = true;
+      const session = orgSession.getSnapshot();
+      const target = session.token && session.role ? '/subpackages/main/pages/portal/portal' : '/subpackages/main/pages/login/login';
+      reLaunchTrustedRoute(target, {
+        fail: () => {
+          this._leaving = false;
+          if (this._alive && !this._hidden) appToast.showModal({ content: navigationCopy.copy_4becb061c6, showCancel: false });
+        }
+      });
+      return;
+    }
     if (this._saved && this._handoff) drafts.restore(this._handoff.draft, this._saved);
     this._finished = true;
     this.leaveWorkspace(undefined, () => { this._finished = false; });

@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
+import { expectChipActionGap, expectCompactAction } from './actionSurface.js';
 import ui from '../../src/locales/zh-CN/shared/authorization.js';
+import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
+import pickerText from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import presentation from '../../src/shared/authorizationPresentation.js';
 
@@ -66,7 +69,7 @@ test('one card per allocation keeps large lists paged and separates recipients f
   await page.screenshot({ path: test.info().outputPath('allocation-controls.png'), animations: 'disabled' });
   await filters.getByRole('button', { name: ui.finishSelection, exact: true }).click();
   await expect(cards.locator('.policy-groups')).toHaveCount(0);
-  await expect(cards.first()).toContainText('Staff · Department 0 · Member');
+  await expect(cards.first().locator('.assignment-tags .chip')).toHaveText(['Staff', 'Department 0', 'Member']);
   await expect(cards.first()).toContainText(ui.ownRecords);
   await expect(page.getByText(ui.allocation.relationshipDataScope, { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: ui.allocation.nextPage, exact: true }).click();
@@ -88,6 +91,46 @@ test('one card per allocation keeps large lists paged and separates recipients f
   await expect(cards.getByText(ui.allocation.conditionalHelp, { exact: true })).toBeVisible();
   await expect(cards.locator('.policy-groups')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('allocation-conditional.png'), animations: 'disabled' });
+});
+
+test('allocation cards keep equal department and group labels distinct without exposing unrelated posts', async ({ page }, info) => {
+  const { state } = await setup(page);
+  const first = { ...assignment, name: 'Avery', personId: 'member-a', departmentName: 'Media',
+    workGroupId: 'news', workGroupName: 'Media', assignmentLabel: 'Private label', roleName: 'Private role' };
+  const other = { ...first, assignmentId: 'job-b', name: 'Other post', departmentId: 'dept-b', departmentName: 'Outreach',
+    workGroupId: 'outreach', identityCategoryName: 'Private post' };
+  const policy = { enabled: true, effect: 'allow', capabilities: [capability.key], scopes: [{ kind: 'self' }], fields: null };
+  state.roleBindingOnly = true;
+  state.rules = [
+    { id: 'first', name: 'Named recipient', policy: { ...policy, subjects: [{ kind: 'assignments', ids: [first.assignmentId] }] } },
+    { id: 'condition', name: 'Dynamic scope', policy: { ...policy, subjects: [{ kind: 'assignmentScope',
+      dimensions: { natureId: ['staff'], workGroupId: ['news', 'outreach'] } }] } }
+  ];
+  await page.route('**/api/getAuthorizationCandidates', route => route.fulfill({
+    json: { status: 'success', assignments: [first, other], adminGrants: [] }
+  }));
+  await page.goto('/web/admin/authorization?tab=rules');
+  const cards = page.locator('.authorization-allocation');
+  await expect(cards).toHaveCount(2);
+  const named = cards.filter({ hasText: 'Avery' });
+  const tags = named.locator('.assignment-tags');
+  await expect(tags.locator('.chip-blue')).toHaveText('Media');
+  await expect(tags.locator('.chip-green')).toHaveText('Media');
+  await expect(tags.locator('.chip')).toHaveText(['Staff', 'Media', 'Media', 'Member']);
+  await expect(named).not.toContainText('Outreach');
+  const dynamic = cards.filter({ hasText: ui.assignmentScope });
+  await dynamic.getByRole('button', { name: ui.allocation.view, exact: true }).click();
+  await expect(dynamic.locator('.assignment-tags')).toHaveCount(0);
+  await expect(dynamic).not.toContainText('Avery');
+  await expect(dynamic.locator('.work-group-label .chip-blue')).toHaveText(['Media', 'Outreach']);
+  await expect(cards.filter({ hasText: /Private|Other post/ })).toHaveCount(0);
+  await named.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await page.screenshot({ path: info.outputPath('allocation-tags.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: ui.batchSelect, exact: true }).click();
+  await tags.locator('.chip-green').click();
+  await expect(named).toHaveAttribute('aria-checked', 'true');
+  await named.press('Space');
+  await expect(named).toHaveAttribute('aria-checked', 'false');
 });
 
 test('inspection defaults to granted and keeps its range through search with factual states', async ({ page }) => {
@@ -123,8 +166,8 @@ test('inspection defaults to granted and keeps its range through search with fac
 
 test('allocation search combines role application state scope and one complete recipient position', async ({ page }) => {
   const { state } = await setup(page);
-  const second = { ...assignment, assignmentId: 'job-b', departmentId: 'dept-b', departmentName: 'Department B', identityCategoryId: 'identity-b', identityCategoryName: 'Coordinator', workGroupId: 'group-b', workGroupName: 'Group B' };
-  const matched = { ...second, assignmentId: 'job-c', name: 'Dynamic recipient', departmentId: 'dept-a', departmentName: 'Department A', workGroupId: 'group-c', workGroupName: 'Group C' };
+  const second = { ...assignment, assignmentId: 'job-b', departmentId: 'dept-b', departmentName: 'Department B', identityCategoryId: 'identity-b', identityCategoryName: 'Coordinator', workGroupId: 'group-b', workGroupName: 'Planning' };
+  const matched = { ...second, assignmentId: 'job-c', name: 'Dynamic recipient', departmentId: 'dept-a', departmentName: 'Department A', workGroupId: 'group-c', workGroupName: 'Planning' };
   const policy = { enabled: true, effect: 'allow', subjects: [{ kind: 'assignments', ids: ['job-a', 'job-b'] }], capabilities: [capability.key], scopes: [{ kind: 'self' }], fields: null };
   Object.assign(state, { mode: 'enforced', unifiedIdentity: true, roleBindingOnly: true,
     schemes: [{ id: 'reader', name: 'Venue records', publishedVersion: 1, capabilities: [capability.key], publishedCapabilities: [capability.key] },
@@ -148,19 +191,34 @@ test('allocation search combines role application state scope and one complete r
   await page.getByRole('combobox', { name: ui.allocation.filterState, exact: true }).selectOption('enabled');
   await page.getByRole('combobox', { name: ui.allocation.filterScope, exact: true }).selectOption('organization');
   await expect(cards).toHaveCount(1);
+  const hint = page.getByText(ui.allocation.filterHelp, { exact: true });
+  await expect(hint).toHaveCount(0);
   await page.getByRole('button', { name: ui.allocation.moreFilters, exact: true }).click();
+  await expect(hint).toBeVisible();
   await page.getByRole('combobox', { name: ui.nature, exact: true }).selectOption('staff');
   await page.getByRole('combobox', { name: ui.department, exact: true }).selectOption('dept-a');
   await page.getByRole('combobox', { name: ui.identityCategory, exact: true }).selectOption('identity-b');
   await page.getByRole('combobox', { name: ui.workGroup, exact: true }).selectOption('group-c');
   await page.getByLabel(ui.allocation.search, { exact: true }).fill('Dynamic records');
   await expect(cards).toHaveCount(1);
-  await expect(page.getByText(ui.allocation.resultCount(1, 4), { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: ui.allocation.resultCount(1, 4), exact: true })).toBeVisible();
+  await expect(page.getByText(ui.allocation.resultCount(1, 4), { exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: ui.allocation.fewerFilters, exact: true }).click();
+  await expect(hint).toBeVisible();
   await expect(cards).toHaveCount(1);
   await page.getByRole('button', { name: ui.allocation.moreFilters, exact: true }).click();
   await expect(page.getByRole('combobox', { name: ui.workGroup, exact: true })).toHaveValue('group-c');
-  await page.getByRole('combobox', { name: ui.workGroup, exact: true }).selectOption('group-b');
+  const groups = page.getByRole('combobox', { name: ui.workGroup, exact: true });
+  const departments = page.getByRole('combobox', { name: ui.department, exact: true });
+  await expect(groups.locator('option[value="group-b"]')).toHaveCount(0);
+  await departments.selectOption('dept-b');
+  await expect(groups).toHaveValue('');
+  await expect(groups.locator('option[value="group-c"]')).toHaveCount(0);
+  await groups.selectOption('group-b');
+  await departments.selectOption('');
+  await expect(groups).toHaveValue('group-b');
+  await expect(groups.locator('optgroup[label="Department A"] option[value="group-c"]')).toHaveText('Planning');
+  await expect(groups.locator('optgroup[label="Department B"] option[value="group-b"]')).toHaveText('Planning');
   await expect(cards).toHaveCount(0);
   await expect(page.getByText(ui.allocation.noMatches, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: ui.allocation.clearFilters, exact: true }).click();
@@ -255,6 +313,71 @@ async function setup(page, ordinary = false) {
   });
   return { state, calls };
 }
+
+async function scopeEditor(page, scopes, duplicate = false) {
+  const {state,calls} = await setup(page);
+  state.rules = [{id:'rule-a', version:1, name:'Scoped rule', policy:{
+    effect:'allow', enabled:true, subjects:[{kind:'assignments', ids:['job-a']}],
+    capabilities:[capability.key], scopes, fields:null, startsAt:null, endsAt:null
+  }}];
+  const dimensions = {natureId:[{id:'staff',name:'Staff'}],
+    departmentId:[{id:'dept-a',name:'Department A'},{id:'dept-b',name:'Department B'}],
+    workGroupId:[{id:'g1',name:'Planning',departmentId:'dept-a'},{id:'g2',name:'Planning',departmentId:'dept-b'}]};
+  if (duplicate) dimensions.departmentId.forEach(item => { item.name = 'Department'; });
+  await page.route('**/api/getAuthorizationCandidates', route => route.fulfill({json:{status:'success',...directory,dimensions}}));
+  await page.goto('/web/admin/authorization/edit?id=rule-a&advanced=1');
+  const section = page.locator('section').filter({has:page.getByRole('heading',{name:ui.scopes,exact:true})});
+  const button = name => section.getByRole('button',{name,exact:true});
+  const field = (label,index=0) => section.locator('details').filter({has:page.locator('summary strong').filter({hasText:label})}).nth(index);
+  const review = async () => {
+    const count = calls.previews;
+    await page.getByRole('button',{name:ui.previewChanges,exact:true}).click();
+    await expect.poll(()=>calls.previews).toBe(count+1);
+    return calls.preview.policy.scopes;
+  };
+  return {section,field,button,review,calls};
+}
+
+test('scope editor keeps an existing organization until a condition is explicitly added', async ({page}) => {
+  const {button,field,review,calls} = await scopeEditor(page,[{kind:'organization'}]);
+  expect(await review()).toEqual([{kind:'organization'}]);
+  await page.getByRole('button',{name:ui.revise,exact:true}).click();
+  await button(ui.assignmentScope).click();
+  await expect(button(ui.currentOrganization)).toHaveAttribute('aria-pressed','false');
+  for (const [label,value] of [[ui.nature,'Staff'],[ui.department,'Department A']]) {
+    const current = field(label);
+    await current.locator('summary').click();
+    await current.getByRole('button',{name:value,exact:true}).click();
+  }
+  expect(await review()).toEqual([{kind:'assignmentScope',dimensions:{natureId:['staff'],departmentId:['dept-a']}}]);
+  expect(calls.saves).toBe(0);
+});
+
+test('scope editor restores hidden work groups after preview and confirms conflicts before dropping them', async ({page}) => {
+  const {field,review,calls} = await scopeEditor(page,[{kind:'assignmentScope',dimensions:{natureId:['staff'],workGroupId:['g1','g2']}}]);
+  const groups = field(ui.workGroup);
+  const same = groups.getByRole('button',{name:ui.sameAsViewer,exact:true});
+  await groups.locator('summary').click();
+  await same.click();
+  expect(await review()).toEqual([{kind:'assignmentScope',dimensions:{natureId:['staff'],workGroupId:'same'}}]);
+  await page.getByRole('button',{name:ui.revise,exact:true}).click();
+  const departments = field(ui.department);
+  await departments.locator('summary').click();
+  await departments.getByRole('button',{name:'Department A',exact:true}).click();
+  await groups.locator('summary').click();
+  for (const choice of [pickerText.cancelSelection, relations.clearIncompatibleSelection]) {
+    await expect(same).toHaveAttribute('aria-pressed','true');
+    await same.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(ui.dimensionLabel(pickerText.workGroup, 'Planning'));
+    await expect(dialog).toContainText(ui.dimensionLabel(ui.fieldLabels.departmentId, 'Department B'));
+    await expect(dialog).not.toContainText('Department A');
+    await dialog.getByRole('button',{name:choice,exact:true}).click();
+  }
+  await expect(same).toHaveAttribute('aria-pressed','false');
+  expect(await review()).toEqual([{kind:'assignmentScope',dimensions:{natureId:['staff'],departmentId:['dept-a'],workGroupId:['g1']}}]);
+  expect(calls.saves).toBe(0);
+});
 
 test('a generated role can be edited, published and assigned like other published roles', async ({ page }) => {
   const { state, calls } = await setup(page);
@@ -387,6 +510,7 @@ test('selected role permissions paginate and removing the only final row updates
   await page.locator('.authorization-selected-pager > button').last().click();
   await expect(rows).toHaveCount(1);
   await expect(page.getByText(ui.unified.permissionPage(2, 2), { exact: true })).toBeVisible();
+  await expectCompactAction(rows.getByRole('button'), true);
   await rows.getByRole('button').click();
   await expect(rows).toHaveCount(8);
   await expect(page.locator('.authorization-selected-pager')).toHaveCount(0);
@@ -432,7 +556,18 @@ test('authorization identity simplifies assignment to three sections and preserv
   await expect(page.getByText(ui.stepPeople, { exact: true })).toBeVisible();
   await expect(page.getByLabel(ui.ruleName, { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: ui.deny, exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: ui.selectRecipientAssignment, exact: true }).click();
+  const roleButton = page.getByRole('button', { name: ui.chooseRole, exact: true });
+  const adminButton = page.getByRole('button', { name: ui.selectRecipientAdmin, exact: true });
+  await expect(adminButton).toBeVisible();
+  await expect(roleButton).toBeVisible();
+  for (const action of [roleButton, adminButton]) {
+    expect(await action.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length;
+    })).toBe(1);
+  }
+  await roleButton.click();
   await page.getByRole('dialog').getByRole('button', { name: /Example member/ }).click();
   await page.getByRole('dialog').locator('footer button').last().click();
   await page.getByRole('combobox', { name: ui.useScheme, exact: true }).selectOption('identity-a');
@@ -671,7 +806,7 @@ test('rule editor selects an assignment, previews, saves and rereads the rule wi
   await page.locator('summary').filter({ hasText: ui.advancedSettings }).click();
   await page.getByRole('button', { name: ui.advancedSettings, exact: true }).click();
   await page.getByLabel(ui.ruleName, { exact: true }).fill('Test rule');
-  await page.getByRole('button', { name: ui.selectRecipientAssignment, exact: true }).click();
+  await page.getByRole('button', { name: ui.chooseRole, exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /Example member/ }).click();
   await page.getByRole('dialog').locator('footer button').last().click();
   await page.locator('.authorization-picker-group .authorization-disclosure').filter({ hasText: ui.unified.permissionSections.venueRecords }).click();
@@ -681,6 +816,10 @@ test('rule editor selects an assignment, previews, saves and rereads the rule wi
   await page.getByLabel(ui.endsAt, { exact: true }).fill('2026-11-14T11:25');
   await page.getByRole('button', { name: ui.previewChanges, exact: true }).click();
   await expect(page.getByText(ui.impactCount(1, 1), { exact: true })).toBeVisible();
+  const impacted = page.locator('section.card:has(> .impact-columns)');
+  await expect(impacted.locator('.chip-orange')).toHaveText('Staff');
+  await expect(impacted.locator('.chip-blue')).toHaveText('Department A');
+  await expect(impacted.locator('.chip-sky')).toHaveText('Member');
   expect(calls.saves).toBe(0);
   await page.getByRole('button', { name: ui.confirmChanges, exact: true }).click();
   await expect(page).toHaveURL(/\/admin\/authorization$/);
@@ -703,7 +842,7 @@ test('clear personnel selection stays empty and cannot be previewed as everyone'
   const { state, calls } = await setup(page);
   state.rules = [{ id: 'rule-a', version: 1, name: 'Existing', policy: { enabled: true, effect: 'allow', subjects: [{ kind: 'assignments', ids: ['job-a'] }], capabilities: [capability.key], scopes: [{ kind: 'organization' }], fields: null } }];
   await page.goto('/web/admin/authorization/edit?kind=rule&id=rule-a');
-  await page.getByRole('button', { name: ui.selectRecipientAssignment, exact: true }).click();
+  await page.getByRole('button', { name: ui.chooseRole, exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /Example member/ }).click();
   await page.getByRole('dialog').locator('footer button').last().click();
   await page.getByRole('button', { name: ui.previewChanges, exact: true }).click();
@@ -711,8 +850,85 @@ test('clear personnel selection stays empty and cannot be previewed as everyone'
   expect(calls.previews).toBe(0); expect(calls.saves).toBe(0);
 });
 
+test('specified people keep department and group identity when the department filter changes', async ({ page }, info) => {
+  const { state } = await setup(page);
+  const access = { key: 'auth.accounts.read', resourceType: 'auth.accounts', action: 'read',
+    scopes: ['organization', 'people', 'assignmentScope'], fields: [] };
+  const assignments = ['A', 'B'].map(letter => ({
+    ...assignment, name: 'Member ' + letter, assignmentId: 'job-' + letter, personId: 'person-' + letter,
+    departmentId: 'dept-' + letter, departmentName: 'Department ' + letter, workGroupId: 'group-' + letter, workGroupName: 'Planning'
+  }));
+  Object.assign(state, { mode: 'enforced', unifiedIdentity: true, catalog: [access], rules: [{
+    id: 'rule-a', version: 1, name: 'Scope', policy: { effect: 'allow', enabled: true, capabilities: [access.key],
+      subjects: [{ kind: 'assignments', ids: ['job-A'] }], scopes: [{ kind: 'organization' }], fields: null }
+  }] });
+  await page.route('**/api/getAuthorizationCandidates', route => route.fulfill({ json: { status: 'success', assignments } }));
+  await page.goto('/web/admin/authorization/edit?id=rule-a&advanced=1');
+  const open = page.getByRole('button', { name: ui.unified.specifiedPeople, exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog');
+  const department = dialog.getByRole('combobox', { name: pickerText.department, exact: true });
+  const group = dialog.getByRole('combobox', { name: pickerText.workGroup, exact: true });
+  const owner = dialog.locator('.work-group-label .chip-blue');
+  const rows = dialog.locator('.personnel-option');
+  await department.selectOption('Department A');
+  await group.selectOption({ label: 'Planning' });
+  await dialog.screenshot({ path: info.outputPath('people-department.png'), scale: 'css' });
+  await expect(dialog.locator('.work-group-label strong')).toHaveText('Planning');
+  await expect(owner).toHaveCount(0);
+  await expect(rows.locator('strong')).toHaveText('Member A');
+  await rows.click();
+  await department.selectOption('Department B');
+  await expect(group).toHaveValue('');
+  await expect(rows.locator('strong')).toHaveText('Member B');
+  await dialog.getByRole('button', { name: pickerText.expandSelected, exact: true }).click();
+  await expect(dialog.locator('.selection-chosen .chip-blue')).toHaveText('Department A');
+  await group.selectOption({ label: 'Planning' });
+  await department.selectOption('');
+  await expect(owner).toHaveText('Department B');
+  await expect(rows.locator('strong')).toHaveText('Member B');
+  await dialog.getByRole('button', { name: pickerText.confirm, exact: true }).click();
+  await open.click();
+  await expect(dialog.locator('.personnel-option[aria-pressed=true] strong')).toHaveText('Member A');
+});
+
+test('late inspection candidates cannot open over another tab or replace the active role', async ({ page }) => {
+  await setup(page);
+  await page.route('**/api/getEffectiveAuthorization', route => route.fulfill({ json: { status: 'success', capabilities: [] } }));
+  await page.goto('/web/admin/authorization');
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  await click(ui.effective);
+  for (const target of [ui.schemes, ui.ownRole, ui.refresh]) {
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    await page.route('**/api/getAuthorizationCandidates', async route => {
+      await pending;
+      await route.fulfill({ json: { status: 'success', ...directory } });
+    }, { times: 1 });
+    const request = page.waitForRequest('**/api/getAuthorizationCandidates');
+    await click(ui.inspectAssignment);
+    expect((await request).postDataJSON()).toEqual({ purpose: 'inspection' });
+    await click(target);
+    const replied = page.waitForResponse('**/api/getAuthorizationCandidates');
+    release();
+    await (await replied).finished();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    if (target === ui.schemes) await click(ui.effective);
+    await expect(page.getByRole('button', { name: ui.inspectAssignment, exact: true })).toBeEnabled();
+  }
+  await click(ui.inspectAssignment);
+  await expect(page.getByRole('dialog').getByText(assignment.name, { exact: true })).toBeVisible();
+});
+
 test('effective permissions select a permitted work role and clear back to the active role', async ({ page }) => {
   await setup(page);
+  await page.route('**/api/getAuthorizationCandidates', route => route.fulfill({ json:{ status:'success', assignments:[
+    { ...assignment, workGroupName:'Department A · Team' },
+    { ...assignment, assignmentId:'job-b', name:'Other member', workGroupName:'Team' },
+    { assignmentId:'job-c', name:'Legacy member', assignmentLabel:'Historical role' },
+    { assignmentId:'job-d', name:'Unknown member' }
+  ] } }));
   const inspected = [];
   await page.route('**/api/getEffectiveAuthorization', route => {
     inspected.push(route.request().postDataJSON());
@@ -724,11 +940,43 @@ test('effective permissions select a permitted work role and clear back to the a
   await page.getByRole('dialog').getByRole('button', { name: /Example member/ }).click();
   await page.getByRole('dialog').locator('footer button').last().click();
   await expect.poll(() => inspected.at(-1)).toEqual({ role: 'user', subjectId: 'job-a' });
-  await expect(page.getByText(/Example member · Staff/)).toBeVisible();
+  const summary = page.locator('.inspection-subject');
+  await expect(summary.locator('strong')).toHaveText('Example member');
+  await expect(summary.locator('.chip-orange')).toHaveText('Staff');
+  await expect(summary.locator('.chip-blue')).toHaveText('Department A');
+  await expect(summary.locator('.chip-sky')).toHaveText('Member');
+  await expect(summary.locator('.chip-green')).toHaveText(pickerText.groupWithDepartment('Team',''));
   await page.getByRole('button', { name: ui.inspectAssignment, exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: /Example member/ }).click();
   await page.getByRole('dialog').locator('footer button').last().click();
   await expect.poll(() => inspected.at(-1)).toEqual({});
+  await expect(summary).toHaveCount(0);
+  for (const [name, label] of [['Legacy member', 'Historical role'], ['Unknown member', pickerText.assignmentUnavailable]]) {
+    await page.getByRole('button', { name:ui.inspectAssignment, exact:true }).click();
+    await page.getByRole('dialog').locator('.personnel-option').filter({hasText:name}).click();
+    await page.getByRole('dialog').locator('footer button').last().click();
+    await expect(summary).toContainText(label);
+  }
+});
+
+test('permission role search and empty versions distinguish filtering from missing references', async ({ page }) => {
+  const { state } = await setup(page);
+  state.schemes = [{ id:'review', name:'Review', version:2, publishedVersion:1,
+    capabilities:[], publishedCapabilities:['removed.permission'] }];
+  await page.goto('/web/admin/authorization?tab=schemes');
+  const search = page.getByLabel(ui.searchIdentities, { exact:true });
+  const role = page.locator('.authorization-scheme');
+  await expect(role).toHaveCount(1);
+  await search.fill('Absent');
+  await expect(page.getByText(homeCopy.text.noMatchingResults, { exact:true })).toBeVisible();
+  await expect(page.getByText(ui.noSchemes, { exact:true })).toHaveCount(0);
+  await search.clear();
+  await role.locator(':scope > summary').click();
+  await role.getByText(ui.schemeDraftTitle, { exact:true }).click();
+  await expect(role.getByText(ui.unified.permissionNoSelected, { exact:true })).toBeVisible();
+  await role.getByText(ui.schemePublishedTitle, { exact:true }).click();
+  await expect(role.getByText(ui.unavailableReference, { exact:true })).toBeVisible();
+  await expect(role).not.toContainText(ui.noConfiguredPermissions);
 });
 
 test('inspection-only administrators do not receive configuration controls or configuration candidates', async ({ page }) => {
@@ -1021,7 +1269,9 @@ test('superadmin can remove special draft permissions while legacy versions stay
   await expect(page.getByRole('button', { name: ui.previewRestore, exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: ui.editSchemeTitle, exact: true }).click();
   await expect(page.getByText(ui.unified.schemeBlockedCapabilitiesTitle, { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: ui.unified.removeSchemeBlockedCapabilities, exact: true }).click();
+  const removeBlocked = page.getByRole('button', { name: ui.unified.removeSchemeBlockedCapabilities, exact: true });
+  await expectChipActionGap(removeBlocked);
+  await removeBlocked.click();
   expect(saved).toBeUndefined();
   await page.getByRole('button', { name: ui.saveDraft, exact: true }).click();
   await expect(page).toHaveURL(/tab=schemes$/);
@@ -1083,4 +1333,140 @@ test('permission changes reuse shared people rows without interpreting legacy su
   expect(await table.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
   await table.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('permission-changes-table.png'), fullPage: true, animations: 'disabled' });
+});
+
+
+test('long published role names remain inside authorization cards and scheme headings', async ({ page }, info) => {
+  if (info.project.name === 'phone') await page.setViewportSize({width:320,height:568});
+  const {state} = await setup(page);
+  const name = 'PublishedOperationsAndGovernanceRole'.repeat(4);
+  state.roleBindingOnly = true;
+  state.schemes = [{id:'scheme',name,publishedVersion:1,capabilities:[capability.key],publishedCapabilities:[capability.key]}];
+  state.rules = [{id:'rule',name,schemeId:'scheme',version:1,policy:{enabled:true,effect:'allow',subjects:[{kind:'assignments',ids:['job-a']}],capabilities:[capability.key],scopes:[{kind:'self'}],fields:null}}];
+  await page.goto('/web/admin/authorization');
+  for (const selector of ['.authorization-allocation', '.authorization-scheme']) {
+    if (selector === '.authorization-scheme') await page.locator('.workspace-primary-tabs .tab').nth(1).click();
+    const title = page.locator(selector+' .section-title').first();
+    await expect(title).toHaveText(name);
+    expect(await title.evaluate(e=>e.scrollWidth<=e.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+});
+
+const scopeLine = (departmentId,workGroupId) => ({kind:'assignmentScope', dimensions:{natureId:['staff'],departmentId,workGroupId}});
+test('editor multi-scope removes first rule only and saves last after conflict cancellation', async ({page}, info) => {
+  const first=scopeLine(['dept-a'],['g1']);
+  const last=scopeLine(['dept-a','dept-b'],['g1','g2']);
+  const {field,review,calls,button}=await scopeEditor(page,[first,last],true);
+  const group=i=>field(ui.workGroup,i), dep=i=>field(ui.department,i);
+  const pickers=i=>group(i).locator('.dimension-option .work-group-label');
+  await group(0).locator('summary').click();
+  await group(1).locator('summary').click();
+  await dep(1).locator('summary').click();
+  await expect(pickers(0)).toHaveCount(1);
+  await expect(pickers(1)).toHaveCount(2);
+  await expect(pickers(1).first().locator('.chip-blue')).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await group(1).screenshot({ path: info.outputPath('selected-work-groups.png'), animations: 'disabled' });
+  for (const decision of [pickerText.cancelSelection, relations.clearIncompatibleSelection]) {
+    const option=dep(1).locator('button').nth(1);
+    await expect(option).toHaveAttribute('aria-pressed','true');
+    await option.click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button',{name:decision,exact:true}).click();
+  }
+  await expect(pickers(1)).toHaveCount(1);
+  await button(ui.removeCondition).first().click();
+  await expect(pickers(0)).toHaveCount(1);
+  expect(await review()).toEqual([scopeLine(['dept-b'],['g2'])]);
+  await page.getByRole('button',{name:ui.confirmChanges,exact:true}).click();
+  await expect.poll(()=>calls.saves).toBe(1);
+  expect(calls.saved.policy.scopes).toEqual([scopeLine(['dept-b'],['g2'])]);
+});
+test('editor multi-scope keeps inaccessible and relocated selected groups individually removable', async ({page})=>{
+  const first=scopeLine(['dept-a'],['g1']);
+  const last=scopeLine(['dept-a'],['g2','gone']);
+  const {field}=await scopeEditor(page,[first,last]);
+  const group=field(ui.workGroup,1);
+  await group.locator('summary').click();
+  await expect(group.locator('button[aria-pressed="true"]')).toHaveCount(2);
+  await group.getByRole('button',{name:ui.unavailableReference,exact:true}).click();
+  await expect(group.getByRole('button',{name:ui.unavailableReference,exact:true})).toHaveCount(0);
+  const selected=group.locator('button[aria-pressed="true"]');
+  for(const label of [ui.cancel,ui.removeCondition]){
+    await expect(selected).toHaveCount(1);
+    await selected.click();
+    const dialog=page.getByRole('dialog');
+    await expect(dialog).toContainText(ui.dimensionLabel(ui.workGroup,ui.noLimit));
+    await dialog.getByRole('button',{name:label,exact:true}).click();
+  }
+  await expect(selected).toHaveCount(0);
+  await expect(group).not.toContainText('Department B');
+});
+
+test('scope editor keeps unavailable groups through department changes and relative scope restoration', async ({ page }) => {
+  const { field, calls } = await scopeEditor(page, [scopeLine(['dept-a'], ['gone'])]);
+  const groups = field(ui.workGroup);
+  const departments = field(ui.department);
+  await groups.locator('summary').click();
+  await departments.locator('summary').click();
+  const unavailable = groups.getByRole('button', { name: ui.unavailableReference, exact: true });
+  const second = departments.getByRole('button', { name: 'Department B', exact: true });
+  const same = groups.getByRole('button', { name: ui.sameAsViewer, exact: true });
+  await second.click();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await expect(unavailable).toHaveAttribute('aria-pressed', 'true');
+  await same.click();
+  await expect(same).toHaveAttribute('aria-pressed', 'true');
+  await same.click();
+  await expect(unavailable).toHaveAttribute('aria-pressed', 'true');
+  await groups.getByRole('button', { name: /Department B/ }).click();
+  await second.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Department B');
+  await expect(dialog).not.toContainText(ui.unavailableReference);
+  await dialog.getByRole('button', { name: relations.clearIncompatibleSelection, exact: true }).click();
+  await expect(unavailable).toHaveAttribute('aria-pressed', 'true');
+  await expect(groups).not.toContainText('Department B');
+  expect(calls.saves).toBe(0);
+});
+
+test('long position filters preserve assignment IDs across page changes and fold',async({page})=>{
+ const {state}=await setup(page);
+ const rows=Array.from({length:81},(_,i)=>({...assignment,assignmentId:'job-'+i,personId:i===14||i===20?'u':'u'+i,name:i===14||i===20?'Same Name':'Member '+i,
+ departmentId:'d'+i,departmentName:'Department '+String(i+1).padStart(2,'0'),workGroupId:'w'+i,workGroupName:[14,20].includes(i)?'Student representation and administration coordination division team of college delegates':'Planning',
+ identityCategoryId:'i'+i,identityCategoryName:'Role '+i}));
+ Object.assign(state,{mode:'enforced',unifiedIdentity:true,roleBindingOnly:true,schemes:[{id:'role',name:'Reader',publishedVersion:1,capabilities:[capability.key],publishedCapabilities:[capability.key]}],
+ rules:rows.map((item,index)=>({id:'r'+index,name:'Rule '+index,schemeId:'role',version:1,policy:{enabled:true,effect:'allow',capabilities:[capability.key],subjects:[{kind:'assignments',ids:[item.assignmentId]}],scopes:[{kind:'self'}],fields:null}}))});
+ await page.route('**/api/getAuthorizationCandidates',route=>route.fulfill({json:{status:'success',assignments:rows,adminGrants:[]}}));
+ await page.goto('/web/admin/authorization?tab=rules');
+ const cards=page.locator('.authorization-allocation');
+ await expect(cards).toHaveCount(20);
+ await page.getByRole('button',{name:ui.allocation.nextPage,exact:true}).click();
+ await page.getByRole('button',{name:ui.allocation.moreFilters,exact:true}).click();
+ const department=page.getByRole('combobox',{name:ui.department,exact:true});
+ const group=page.getByRole('combobox',{name:ui.workGroup,exact:true});
+ const way=page.getByLabel(ui.allocation.search,{exact:true});
+ await department.selectOption('d14'); await expect(group.locator('option')).toHaveCount(2);
+ await group.selectOption('w14'); await expect(cards).toHaveCount(1);
+ await expect(cards.first()).toContainText('Department 15');
+ const groupLabel=page.locator('.authorization-allocation-filter').filter({has:group}).locator('.wrapping-select-value');
+ const ownerChip=page.locator('.authorization-allocation-filter').filter({has:group}).locator('.chip-blue');
+ await expect(ownerChip).toHaveCount(0);
+ await expect(group).toHaveAttribute('aria-description', rows[14].departmentName);
+ await expect(groupLabel).toHaveText(rows[14].workGroupName);
+ expect(await groupLabel.evaluate(element=>element.scrollWidth<=element.clientWidth+1 && element.scrollHeight<=element.clientHeight+1)).toBe(true);
+ await page.getByRole('button',{name:ui.allocation.fewerFilters,exact:true}).click();
+ await page.getByRole('button',{name:ui.allocation.moreFilters,exact:true}).click();
+ await expect(group).toHaveValue('w14');
+ await department.selectOption('d20'); await expect(group).toHaveValue('');
+ await group.selectOption('w20'); await expect(cards).toHaveCount(1);
+ await expect(cards.first()).toContainText('Department 21');
+ await way.fill('no matches please');
+ await expect(cards).toHaveCount(0); await expect(page.getByText(ui.allocation.noMatches,{exact:true})).toBeVisible();
+ await department.selectOption(''); await expect(group).toHaveValue('w20');
+ await expect(ownerChip).toHaveText(rows[20].departmentName);
+ await expect(group).toHaveAttribute('aria-description', rows[20].departmentName);
+ await page.getByRole('button',{name:ui.allocation.clearFilters,exact:true}).click();
+ await expect(group).toHaveValue('');await expect(way).toHaveValue('');await expect(cards).toHaveCount(20);
+ await expect(page.getByRole('button',{name:ui.allocation.previousPage,exact:true})).toBeDisabled();
 });

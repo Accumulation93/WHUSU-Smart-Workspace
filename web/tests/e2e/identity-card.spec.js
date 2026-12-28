@@ -63,7 +63,8 @@ test('hero opens identity card while work-role button keeps its action', async (
   const refresh = await page.getByRole('button', { name: copy.refresh, exact: true }).boundingBox();
   expect(original?.y).toBe(refresh?.y);
   expect(original?.height).toBe(refresh?.height);
-  await expect(page.getByRole('button', { name: copy.originalImage, exact: true })).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await expect(page.getByRole('button', { name: copy.originalImage, exact: true })).toHaveCSS('color', 'rgb(248, 250, 255)');
+  await expect(page.getByRole('button', { name: copy.originalImage, exact: true })).toHaveCSS('background-color', 'rgb(48, 107, 236)');
   await expect(page.getByRole('button', { name: copy.refresh, exact: true })).toHaveCSS('color', 'rgb(30, 41, 59)');
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:info.outputPath('identity-card.png'),fullPage:true,animations:'disabled'});
@@ -141,6 +142,27 @@ test('admin identity retains dark hero and clock advances without network pollin
   expect(reads).toBe(1);
 });
 
+test('personal card shows no-position once after refresh and retains context switching', async ({page}, info) => {
+  await mockApi(page);
+  let current = card;
+  await page.route('**/api/getMyIdentityCard', route => route.fulfill({json:{
+    status:'success', valid:true, codeDisabledByPolicy:true, card:current
+  }}));
+  await page.goto('/web/identity-card');
+  await expect(page.locator('.identity-own-status')).toHaveText(copy.active);
+  await expect(page.locator('.identity-fields')).toContainText(card.position);
+  current = {...card, stateCode:'no_position', positionFacts:{ role:'user', hasAssignment:false }};
+  await page.locator('.identity-card').getByRole('button', { name:copy.refresh, exact:true }).click();
+  await expect(page.locator('.identity-fields').getByText(copy.noPosition, {exact:true})).toHaveCount(1);
+  await expect(page.getByText(copy.noPosition,{exact:true})).toHaveCount(1);
+  await expect(page.getByText(card.position,{exact:true})).toHaveCount(0);
+  await expect(page.locator('.workspace-person-name')).toHaveText(card.name);
+  const change = page.locator('.workspace-context-card');
+  await expect(change).toContainText(card.organization);
+  await page.screenshot({path:info.outputPath('own-no-position.png'),fullPage:true,animations:'disabled'});
+  await change.click();
+  await expect(page).toHaveURL(/\/work-role$/);
+});
 test('verification uses plain detail fields and shows no-position only once', async ({page}) => {
   await mockApi(page,{authenticated:false});
   const longCard = {...card,name:'Example member with a long display name',organization:'Example university organization '.repeat(10),stateCode:'no_position',positionFacts:{role:'user',hasAssignment:false}};
@@ -208,4 +230,184 @@ test('public identity exposes structured position cards and a local clock withou
   await expect(clock).toHaveText('16:01:00');
   await expect(page.locator('.identity-time:not(.identity-live-time) .identity-time-value')).toHaveText('2026-11-10 16:00');
   expect(reads).toBe(1);
+});
+
+test('public identity fills a final unpaired field while keeping paired fields side by side', async ({page}, info) => {
+  await mockApi(page,{authenticated:false});
+  let facts = {role:'user',hasAssignment:false};
+  await page.route('**/api/verifyIdentityCard', r => r.fulfill({json:{status:'success',valid:true,card:{
+    ...card, stateCode:facts.hasAssignment ? 'active' : 'no_position', positionFacts:facts
+  }}}));
+  const verify = async (index, count) => {
+    await page.goto('/web/identity-card/verify?token=' + String(index).repeat(32));
+    const fields = page.locator('.identity-field');
+    await expect(fields).toHaveCount(count);
+    await page.locator('.identity-fields').screenshot({path:info.outputPath('public-' + count + '.png'), animations:'disabled'});
+    return fields.evaluateAll(list => list.map(el => el.getBoundingClientRect().width));
+  };
+  const [org, position] = await verify(1, 2);
+  expect(position).toBeCloseTo(org, 0);
+  facts = {role:'user',hasAssignment:true,department:'A',identityCategory:'B'};
+  const [organization, department, identity] = await verify(2, 3);
+  expect(department).toBeLessThan(organization / 2);
+  expect(identity).toBeCloseTo(department, 0);
+  facts.workGroup = 'C';
+  const [first,,,last] = await verify(3, 4);
+  expect(last).toBeCloseTo(first, 0);
+});
+
+async function personalPolicy(page, options = {}) {
+  await mockApi(page);
+  const capabilities = ['identity.cardPolicy.update'];
+  const state = {
+    policy: { version: 4, issueEnabled: true, publicVerificationEnabled: true, ...options },
+    reads: 0, policyReads: 0, issues: 0, writes: [], failed: false,
+    panel: page.getByRole('region', { name: copy.management.title }),
+    refresh: page.getByRole('button', { name: copy.refresh, exact: true }),
+    verification: page.getByRole('switch', { name: copy.management.publicVerification }),
+    issue: page.getByRole('switch', { name: copy.management.issue }),
+    picture: page.locator('.identity-image')
+  };
+  state.save = state.panel.getByRole('button');
+  const reply = (route, result) => route.fulfill({ json: { status: 'success', ...result } });
+  await page.route('**/api/getCurrentAuthorizationAccess', route => reply(route, {
+    mode: 'enforced', organizationId: CURRENT_CONTEXT.organizationId, contextId: CURRENT_CONTEXT.contextId,
+    role: CURRENT_CONTEXT.role, capabilities, grantedCapabilities: capabilities
+  }));
+  await page.route('**/api/getMyIdentityCard', route => {
+    state.reads++;
+    if (state.failed) return route.fulfill({ status: 503, json: { status: 'identity_card_unavailable' } });
+    return reply(route, { valid: true, card, codeDisabledByPolicy: !state.policy.issueEnabled || !state.policy.publicVerificationEnabled });
+  });
+  await page.route('**/api/createMyIdentityCardCode', async route => {
+    state.issues++;
+    if (state.waitForCode) await state.waitForCode;
+    return reply(route, { valid: true, card, image, verificationImage });
+  });
+  await page.route('**/api/getIdentityCardPolicy', route => {
+    state.policyReads++;
+    return reply(route, { canUpdate: true, policy: state.policy });
+  });
+  await page.route('**/api/saveIdentityCardPolicy', async route => {
+    const payload = route.request().postDataJSON();
+    state.writes.push(payload);
+    if (state.waitForSave) await state.waitForSave;
+    if (payload.expectedVersion !== state.policy.version) return route.fulfill({ status: 409, json: { status: 'authorization_conflict' } });
+    state.policy = { issueEnabled: payload.issueEnabled, publicVerificationEnabled: payload.publicVerificationEnabled,
+      version: state.policy.version + 1 };
+    return reply(route, { canUpdate: true, policy: state.policy });
+  });
+  return state;
+}
+
+async function setHidden(page, hidden) {
+  await page.evaluate(value => {
+    if (value) Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    else delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+}
+
+test('refresh keeps the policy draft and saved public verification controls both codes', async ({ page }, info) => {
+  const state = await personalPolicy(page);
+  await page.goto('/web/identity-card');
+  await expect(state.picture).toBeVisible();
+  await state.verification.uncheck();
+  await state.refresh.click();
+  await expect.poll(() => state.issues).toBe(2);
+  await expect(state.picture).toBeVisible();
+  await expect(state.verification).not.toBeChecked();
+  await expect(state.save).toBeEnabled();
+  expect(state.policyReads).toBe(1);
+  expect(state.writes).toHaveLength(0);
+  await page.getByRole('button', { name: copy.miniProgramCode, exact: true }).click();
+  await state.save.click();
+  await expect(state.panel.getByRole('status')).toHaveText(copy.management.saved);
+  await expect(state.picture).toHaveCount(0);
+  await expect(page.getByRole('button', { name: copy.originalImage })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveText(copy.codeDisabledByPolicy);
+  await expect(page.locator('.identity-fields')).toContainText(card.organization);
+  await page.screenshot({ path: info.outputPath('personal-public-disabled.png'), fullPage: true, animations: 'disabled' });
+  await state.verification.check();
+  await state.save.click();
+  await expect(state.picture).toHaveAttribute('src', verificationImage);
+  await expect(state.save).toBeDisabled();
+  expect(state.writes).toEqual([
+    { expectedVersion: 4, issueEnabled: true, publicVerificationEnabled: false },
+    { expectedVersion: 5, issueEnabled: true, publicVerificationEnabled: true }
+  ]);
+  expect(state.issues).toBe(3);
+  await page.reload();
+  await expect(state.verification).toBeChecked();
+  await expect(state.picture).toBeVisible();
+});
+
+test('stopping issuance preserves an existing public code until refresh', async ({ page }) => {
+  const state = await personalPolicy(page);
+  await page.goto('/web/identity-card');
+  await expect(state.picture).toBeVisible();
+  await state.issue.uncheck();
+  await state.save.click();
+  await expect(state.panel.getByRole('status')).toHaveText(copy.management.saved);
+  await expect(state.picture).toHaveAttribute('src', verificationImage);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(state.issues).toBe(1);
+  await state.refresh.click();
+  await expect(page.getByRole('alert')).toHaveText(copy.codeDisabledByPolicy);
+  await expect(state.picture).toHaveCount(0);
+  expect(state.issues).toBe(1);
+});
+
+test('late image cannot restore a disabled code and a failed reread does not undo the confirmed policy', async ({ page }) => {
+  const state = await personalPolicy(page);
+  let release;
+  state.waitForCode = new Promise(resolve => { release = resolve; });
+  await page.goto('/web/identity-card');
+  await expect.poll(() => state.issues).toBe(1);
+  const response = page.waitForResponse('**/api/createMyIdentityCardCode');
+  try {
+    await state.verification.uncheck();
+    await state.save.click();
+    await expect(page.getByRole('alert')).toHaveText(copy.codeDisabledByPolicy);
+  } finally { release(); }
+  await (await response).finished();
+  await expect(state.refresh).toBeEnabled();
+  await expect(state.picture).toHaveCount(0);
+  state.failed = true;
+  await state.verification.check();
+  await state.save.click();
+  await expect.poll(() => state.reads).toBe(2);
+  await expect(page.getByRole('alert')).not.toHaveText(copy.codeDisabledByPolicy);
+  await expect(state.panel.getByRole('status')).toHaveText(copy.management.saved);
+  await expect(state.save).toBeDisabled();
+  state.failed = false;
+  await state.refresh.click();
+  await expect(state.picture).toBeVisible();
+  expect(state.writes).toHaveLength(2);
+});
+
+test('visibility changes keep the same draft and never duplicate pending policy saves', async ({ page }) => {
+  const state = await personalPolicy(page);
+  await page.goto('/web/identity-card');
+  await expect(state.picture).toBeVisible();
+  await state.verification.uncheck();
+  await setHidden(page, true);
+  await expect(state.picture).toHaveCount(0);
+  await setHidden(page, false);
+  await expect.poll(() => state.policyReads).toBe(2);
+  await expect(state.save).toBeEnabled();
+  await expect(state.verification).not.toBeChecked();
+  let release;
+  state.waitForSave = new Promise(resolve => { release = resolve; });
+  try {
+    await state.save.click();
+    await expect.poll(() => state.writes.length).toBe(1);
+    await setHidden(page, true);
+    await setHidden(page, false);
+    await expect(state.save).toBeDisabled();
+    await expect(state.picture).toHaveCount(0);
+  } finally { release(); }
+  await expect(state.panel.getByRole('status')).toHaveText(copy.management.saved);
+  await expect(page.getByRole('alert')).toHaveText(copy.codeDisabledByPolicy);
+  expect(state.writes).toHaveLength(1);
 });

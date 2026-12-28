@@ -51,7 +51,8 @@ test('identity copy requires every nature mapping and rejects duplicates without
     await page.route('**/api/'+endpoint,r=>{retiredCalls.push(endpoint);return r.fulfill({status:400,json:{status:'invalid_request'}});});
   }
   await page.goto('/web/admin/organization-copy?kind=hr.identities');
-  await page.getByRole('navigation').getByRole('button',{name:text.incoming,exact:true}).click();
+  await expect(page.getByRole('heading',{name:text.incoming,exact:true})).toBeVisible();
+  await expect(page.locator('nav.tabs')).toHaveCount(0);
   await page.locator('.copy-batch').getByRole('button',{name:text.batch.receive,exact:true}).click();
   const apply=page.getByRole('button',{name:text.batch.apply,exact:true});
   await expect(apply).toBeDisabled();

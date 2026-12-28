@@ -25,6 +25,26 @@ const copyAuditJs = fs.readFileSync(path.resolve(adminRoot, '../../../../../scri
 const { buildHrProfileFilterOptions, emptyHrProfileFilters, applyHrProfileFilters } = require('../modules/adminUtils');
 const dateTime = require('../../../../../utils/dateTime');
 
+test('通讯录和补充资料目录未加载时，选择器标题保持字符串', () => {
+  for (const [name, field] of [['contact-directory', 'pickerTitle'], ['hr-profile-migration-dialog', 'copy.selectMembers']]) {
+    const markup = fs.readFileSync(path.resolve(adminRoot, '../../../../components', name, name + '.wxml'), 'utf8');
+    assert.ok(markup.includes(`title="{{${field} || ''}}"`));
+  }
+});
+
+test('管理端首次渲染时评优选择器的名额提示已是字符串', () => {
+  assert.ok(wxml.includes('context-text="{{designationPickerQuota}}"'));
+  assert.match(adminJs, /designationPickerQuota:\s*''/);
+});
+
+test('评分页仅有姓名时，评分人、被评分人和吸顶栏的人员链接为空缺编号传空字符串', () => {
+  const score = fs.readFileSync(path.resolve(adminRoot, '../score/score.wxml'), 'utf8');
+  for (const [role, count] of [['scorer', 1], ['target', 2]]) {
+    assert.equal(score.split(`person-id="{{${role}.personId || ''}}"`).length - 1, count);
+    assert.equal(score.split(`assignment-id="{{${role}.assignmentId || ''}}"`).length - 1, count);
+  }
+});
+
 test('岗位编辑器不再展示或提交自由文本岗位名称', () => {
   assert.doesNotMatch(wxml, /membershipAssignmentForm\.title|data-field="title"|assignmentItem\.title/);
   const saveStart = hrBehavior.indexOf("callCloud('saveMembershipAssignment'");
@@ -44,10 +64,11 @@ test('字段填写说明：编辑器可填写，成员详情与模板预览同�
   assert.match(editorWxml, /maxlength="200"/, '填写说明上限 200 字');
   assert.match(editorWxml, /hrTemplateCopy\.fieldHintLabel/);
   assert.match(editorWxml, /hrTemplateCopy\.fieldHintPlaceholder/);
-  // 两处管理端展示：成员详情与模板快照预览，样式最多 3 行。
+  // 成员详情与模板快照保留三行预览，展开后不由外层再次截断。
   const hintNotes = (wxml.match(/class="hr-field-hint-note"/g) || []).length;
   assert.ok(hintNotes >= 2, '成员详情与模板预览都要显示填写说明');
-  assert.match(adminWxss, /\.hr-field-hint-note\s*\{[\s\S]{0,240}?-webkit-line-clamp:\s*3/);
+  assert.equal((wxml.match(/<field-note text="\{\{item\.hint\}\}"/g) || []).length, 2);
+  assert.doesNotMatch(adminWxss, /\.hr-field-hint-note\s*\{[^}]*(?:line-clamp|overflow:\s*hidden)/);
   // 说明随字段流转：详情字段映射与保存载荷都必须带上。
   assert.match(hrBehavior, /hint: String\(f\.hint \|\| ''\)/);
   assert.match(hrBehavior, /hint: String\(item\.hint \|\| ''\)\.trim\(\)/);
@@ -175,6 +196,17 @@ test('成员目录筛选位于语义控制卡并提供字段搜索、多选筛�
   assert.doesNotMatch(wxml, /class="hr-member-tools"/);
 });
 
+test('成员目录的搜索与筛选等高，长部门名换行并给清除操作留出空间', () => {
+  assert.ok(directoryControlsWxml.includes('class="hr-directory-query-grid ui-inline-field-row"'));
+  assert.match(adminWxss, /\.hr-directory-query-grid\.ui-inline-field-row\s*\{[^}]*display:\s*grid;[^}]*align-items:\s*stretch;/);
+  assert.match(adminWxss, /\.hr-directory-query-grid > \.ui-list-filter-search,\s*\.hr-directory-query-grid > \.hr-advanced-filter-toggle\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*var\(--ui-inline-control-height\);[^}]*margin:\s*0;/);
+  assert.ok(directoryControlsWxml.includes('class="hr-active-filter-details"'));
+  assert.ok(directoryControlsWxml.includes('data-category="{{item.category}}" data-value="{{item.value}}" catchtap="emitClearChip"'));
+  assert.match(adminWxss, /\.hr-active-filter-details\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/);
+  assert.match(adminWxss, /\.hr-active-filter-details > \.ui-role-tag-department\s*\{[^}]*white-space:\s*normal;/);
+  assert.match(adminWxss, /\.hr-active-filter-remove\s*\{[^}]*flex:\s*none;[^}]*min-width:\s*var\(--ui-compact-height\);/);
+});
+
 test('成员详情异步请求必须以请求序号和当前成员双重隔离', () => {
   assert.match(hrBehavior, /const detailRequestId = Number\(this\._hrPersonDetailRequestId \|\| 0\) \+ 1;/);
   assert.match(hrBehavior, /this\._hrPersonDetailRequestId !== detailRequestId/);
@@ -220,7 +252,7 @@ test('列表与详情时间使用共享精度且全局复核状态不污染具�
   );
   assert.match(
     resultBehavior,
-    /submittedAtText: formatAuditDetailTime\(\s*result\.recordDetail\.submittedAt,\s*result\.recordDetail\.submittedAtReviewStatus\s*\)/
+    /const detail = result && result\.status === 'success' && result\.recordDetail;[\s\S]*?submittedAtText: formatAuditDetailTime\(\s*detail\.submittedAt,\s*detail\.submittedAtReviewStatus\s*\)/
   );
   assert.match(
     submissionDetailJs,
@@ -329,6 +361,17 @@ test('岗位筛选使用字典 ID 且同名职能组按部门区分', () => {
   assert.equal(applyHrProfileFilters(rows, filters).length, 0);
   filters.workGroups = ['group-a'];
   assert.equal(applyHrProfileFilters(rows, filters).length, 1);
+});
+
+test('成员姓名、任职性质和岗位标题可在卡片内换行，长词不会盖住账号状态', () => {
+  const rules = Array.from(adminWxss.matchAll(/([^{}]+)\{([^{}]*)\}/g));
+  for (const selector of ['.hr-member-name', '.assignment-kind-label', '.assignment-card-title']) {
+    const style = rules.filter(rule => rule[1].split(',').some(item => item.trim() === selector))
+      .map(rule => rule[2]).join('\n');
+    assert.match(style, /max-width:\s*100%/, selector);
+    assert.match(style, /overflow-wrap:\s*anywhere/, selector);
+    assert.match(style, /box-sizing:\s*border-box/, selector);
+  }
 });
 
 test('手机账号长按钮最多两列', () => {

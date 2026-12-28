@@ -22,7 +22,7 @@
         <section v-for="(rule, index) in rules" :key="index" class="glass-panel stack">
           <div class="card-actions applicability-group-head">
             <button type="button" class="btn-quiet" :aria-expanded="activeGroup === index" @click="activeGroup = activeGroup === index ? -1 : index">{{ copy.group(index + 1) }}</button>
-            <button v-if="canEdit" type="button" class="btn-quiet" :disabled="editingBlocked" @click="removeGroup(index)">{{ copy.removeGroup }}</button>
+            <button v-if="canEdit" type="button" class="btn-quiet ui-action-danger" :disabled="editingBlocked" @click="removeGroup(index)">{{ copy.removeGroup }}</button>
           </div>
           <AuthorizationDimensions v-if="activeGroup === index" v-model="rules[index]" :directory="snapshot" independent-nature :disabled="editingBlocked" />
         </section>

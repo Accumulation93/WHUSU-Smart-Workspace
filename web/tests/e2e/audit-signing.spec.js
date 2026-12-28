@@ -129,24 +129,32 @@ test('新签名未打开定位也按中档0.5mm提交，签名库重用保留尺
   expect(second).toHaveLength(2);
   expect(second[1].widthRatio).toBeCloseTo(material.widthRatio,7);
 });
-test('空白签名板首笔前随旋转铺满，横屏左右边缘可书写并保存', async ({ page }) => {
+async function openBlankPad(page) {
   await page.setViewportSize({width:390,height:844});
   const state=await setup(page);
   await page.getByRole('button',{name:text.signature,exact:true}).click();
   await page.getByRole('dialog').getByRole('button',{name:text.newSignature,exact:true}).click();
   await expect(page.getByRole('button',{name:signingConfirmation,exact:true})).toBeEnabled();
-  for(const viewport of [{width:844,height:390},{width:390,height:844},{width:844,height:390}]){
-    await page.setViewportSize(viewport);
-    await expect.poll(()=>page.locator('.signing-stage canvas').evaluate(canvas=>{
-      const ctx=canvas.getContext('2d');
-      return [[.02,.02],[.98,.02],[.02,.98],[.98,.98]].every(([x,y])=>{
-        const c=ctx.getImageData(Math.floor(canvas.width*x),Math.floor(canvas.height*y),1,1).data;
-        return c[0]===255&&c[1]===255&&c[2]===255&&c[3]===255;
-      });
-    })).toBe(true);
-  }
+  return state;
+}
+
+async function expectBlankCanvas(page) {
+  await expect.poll(() => page.locator('.signing-stage canvas').evaluate(canvas => {
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.max(1, window.devicePixelRatio);
+    if (canvas.width !== Math.round(rect.width * scale) || canvas.height !== Math.round(rect.height * scale)) return false;
+    const ctx=canvas.getContext('2d');
+    return [[.02,.02],[.98,.02],[.02,.98],[.98,.98]].every(([x,y])=>{
+      const c=ctx.getImageData(Math.floor(canvas.width*x),Math.floor(canvas.height*y),1,1).data;
+      return c[0]===255&&c[1]===255&&c[2]===255&&c[3]===255;
+    });
+  })).toBe(true);
+}
+
+async function saveFullPadLine(page, state, afterDown) {
   const box=await page.locator('.signing-stage canvas').boundingBox();
   await page.mouse.move(box.x+box.width*.02,box.y+box.height*.5); await page.mouse.down();
+  if (afterDown) await afterDown();
   await page.mouse.move(box.x+box.width*.98,box.y+box.height*.5,{steps:45}); await page.mouse.up();
   await page.getByLabel(text.saveToLibrary).check();
   await page.getByRole('button',{name:signingConfirmation,exact:true}).click();
@@ -155,6 +163,24 @@ test('空白签名板首笔前随旋转铺满，横屏左右边缘可书写并�
   const dimensions=await page.evaluate(async src=>{const img=new Image();img.src=src;await img.decode();return {width:img.width,height:img.height};},saved);
   expect(dimensions.width).toBeGreaterThan(3000);
   expect(dimensions.height).toBeLessThan(100);
+}
+
+test('空白签名板首笔前随旋转铺满，横屏左右边缘可书写并保存', async ({ page }) => {
+  const state = await openBlankPad(page);
+  for(const viewport of [{width:844,height:390},{width:390,height:844},{width:844,height:390}]){
+    await page.setViewportSize(viewport);
+    await expectBlankCanvas(page);
+  }
+  await saveFullPadLine(page, state);
+});
+
+test('blank pad uses the new viewport when the first pen contact precedes the resize frame', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-27T02:00:00Z') });
+  const state = await openBlankPad(page);
+  await expectBlankCanvas(page);
+  await page.clock.pauseAt(new Date('2026-12-27T02:01:00Z'));
+  await page.setViewportSize({ width: 844, height: 390 });
+  await saveFullPadLine(page, state, () => page.clock.resume());
 });
 test('空白签名板可选保存，已有签名改色可以撤销重做', async ({ page }) => {
   const state = await setup(page);
@@ -425,7 +451,8 @@ test('审批拒绝保留书写，成功后读取失败只重读且不能重复�
   state.refused = false; state.failRead = true; await page.getByRole('button', { name: copy.audit.actionApprove, exact: true }).click();
   await expect(page.getByRole('button', { name: copy.audit.actionApprove, exact: true })).toBeDisabled();
   await expect(page.locator('.notice-line', { hasText: text.pendingRead })).toBeVisible();
-  await expect(page.locator('.notice-line', { hasText: copy.audit.loadFailed })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await expect(page.getByRole('alert')).toContainText(text.pendingRead);
   expect(state.calls.filter(item => item.name === 'approveStep')).toHaveLength(2);
   state.failRead = false; await page.getByRole('button', { name: text.retry, exact: true }).first().click();
   await expect(page.getByRole('button', { name: copy.audit.actionApprove, exact: true })).toHaveCount(0);

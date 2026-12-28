@@ -7,9 +7,9 @@
       :organization-name="orgName"
       @switch="goWorkRole"
     />
-    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs }" sub-app="hr" :business-label="homeCopy.hr" :blocked="saving">
-    <div class="tabs" :class="hasPrimaryTabs ? 'workspace-secondary-tabs' : 'workspace-primary-tabs'" role="tablist"><button class="tab" :class="{ 'tab-active': hrTab === 'profile' }" :disabled="saving" @click="hrTab = 'profile'">{{ directoryCopy.profile }}</button><button class="tab" :class="{ 'tab-active': hrTab === 'directory' }" :disabled="saving" @click="hrTab = 'directory'">{{ directoryCopy.title }}</button></div>
-    <ContactDirectory v-if="hrTab === 'directory'" :initial-key="String(route.query.contactKey || '')" />
+    <AuthorizedManagementTabs v-slot="{ hasPrimaryTabs, access }" sub-app="hr" :business-label="homeCopy.hr" :blocked="saving">
+    <div v-if="canViewDirectory(access)" class="tabs" :class="hasPrimaryTabs ? 'workspace-secondary-tabs' : 'workspace-primary-tabs'" role="tablist"><button class="tab" :class="{ 'tab-active': hrTab === 'profile' }" :disabled="saving" @click="hrTab = 'profile'">{{ directoryCopy.profile }}</button><button class="tab" :class="{ 'tab-active': hrTab === 'directory' }" :disabled="saving" @click="hrTab = 'directory'">{{ directoryCopy.title }}</button></div>
+    <ContactDirectory v-if="hrTab === 'directory' && canViewDirectory(access)" :initial-key="String(route.query.contactKey || '')" />
     <form v-else class="card stack" @submit.prevent="save">
       <div class="panel-head">
         <span class="section-title">{{ homeCopy.hr }}</span>
@@ -39,10 +39,12 @@
       <div v-for="field in profileData.template?.fields || []" :key="field.id" class="field">
         <label class="field-label" :for="['date', 'datetime'].includes(field.type) ? undefined : 'profile-' + field.id">{{ field.label }} <span v-if="field.required">*</span></label>
         <HrDateField v-if="['date', 'datetime'].includes(field.type)" v-model="values[field.id]" :type="field.type" :label="field.label" :required="field.required" :disabled="readonly || saving || loading || !!loadNotice" />
-        <select v-else-if="field.type === 'sequence'" :id="'profile-' + field.id" v-model="values[field.id]" class="field-input" :required="field.required" :disabled="readonly || saving || loading || !!loadNotice">
-          <option value="">{{ homeCopy.select }}</option>
-          <option v-for="option in field.options" :key="option" :value="option">{{ option }}</option>
-        </select>
+        <WrappingSelect v-else-if="field.type === 'sequence'" :label="values[field.id] || homeCopy.select">
+          <select :id="'profile-' + field.id" v-model="values[field.id]" :required="field.required" :disabled="readonly || saving || loading || !!loadNotice">
+            <option value="">{{ homeCopy.select }}</option>
+            <option v-for="option in field.options" :key="option" :value="option">{{ option }}</option>
+          </select>
+        </WrappingSelect>
         <input v-else :id="'profile-' + field.id" v-model="values[field.id]" class="field-input" :type="inputType(field)"
           :required="field.required" :disabled="readonly || saving || loading || !!loadNotice" :step="field.type === 'number' ? (field.allowDecimal ? 'any' : '1') : undefined"
           :min="field.type === 'number' ? field.minValue : undefined" :max="field.type === 'number' ? field.maxValue : undefined" />
@@ -62,9 +64,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
+import { hasCapability } from '@/shared/authorizationAccessView.js';
 import AuthorizedManagementTabs from '@/components/AuthorizedManagementTabs.vue';
 import ContactDirectory from '@/components/ContactDirectory.vue';
 import directoryCopy from '@/locales/zh-CN/shared/contactDirectory.js';
+import WrappingSelect from '@/components/WrappingSelect.vue';
 import HrDateField from '@/components/HrDateField.vue';
 import copy from '@/locales/zh-CN/index.js';
 import homeLocale from '@/locales/zh-CN/shared/home.js';
@@ -74,6 +78,7 @@ import { roleLabelOf, session } from '@/runtime/session.js';
 
 const router = useRouter();
 const route = useRoute();
+const canViewDirectory = access => session.identityModel !== 'unified' || hasCapability(access, 'contacts.entries.read', false);
 const hrTab = ref(route.query.tab === 'directory' ? 'directory' : 'profile');
 watch(() => route.query.tab, tab => { if (tab === 'directory') hrTab.value = 'directory'; });
 const homeCopy = homeLocale.text;
@@ -158,6 +163,7 @@ async function load() {
 watch(() => session.context?.contextId, () => { fields.value = []; profileData.value = null; values.value = {}; saveNotice.value = ''; load(); }, { immediate: true });
 </script>
 <style scoped>
+form.card { overflow-wrap: anywhere; }
 .profile-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-field-gap); }
 .profile-field-wide { grid-column: 1 / -1; }
 </style>

@@ -28,7 +28,7 @@ function computeDisplayStatus(item) {
   return item.status || '';
 }
 
-function activityOccurrenceInstant(value) {
+function scheduleInstant(value) {
   let instant = value;
   // 旧日程仅到分钟的时间是系统墙上时间；ISO 及带秒的绝对时间沿用公共规则。
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(String(value))) {
@@ -41,11 +41,31 @@ function activityOccurrenceInstant(value) {
 }
 
 function formatActivityOccurrence(value, reviewStatus) {
-  return formatDetailTime(activityOccurrenceInstant(value), { reviewStatus });
+  return formatDetailTime(scheduleInstant(value), { reviewStatus });
 }
 
 function formatActivityTimeRange(start, end, options) {
-  return formatTimeRange(activityOccurrenceInstant(start), activityOccurrenceInstant(end), options);
+  return formatTimeRange(scheduleInstant(start), scheduleInstant(end), options);
+}
+
+// 日程的完整时间用于详情与状态，按日截取的时分只用于标记当天占用。列表原值不经此处。
+function buildScheduleBooking(slot) {
+  return {
+    id: slot.id, venueId: slot.venueId, venueName: slot.venueName || '', venueLocation: slot.venueLocation || '',
+    title: slot.title, description: slot.description, visibility: slot.visibility || 'details',
+    userId: slot.userId, userName: slot.userName, userDept: slot.userDept || '',
+    userIdentity: slot.userIdentity || '', userWorkGroup: slot.userWorkGroup || '', orgName: slot.orgName || '',
+    creatorType: slot.creatorType, creatorName: slot.creatorName, creatorLabel: slot.creatorLabel,
+    creatorAssignmentId: slot.creatorAssignmentId || '', creatorAssignmentLabel: slot.creatorAssignmentLabel || '',
+    approverHrId: slot.approverHrId, approvalComment: slot.approvalComment || '',
+    createdAt: slot.createdAt, createdAtReviewStatus: slot.createdAtReviewStatus,
+    timeStart: slot.timeStartInstant || scheduleInstant(slot.fullTimeStart || slot.timeStart),
+    timeEnd: slot.timeEndInstant || scheduleInstant(slot.fullTimeEnd || slot.timeEnd),
+    timeStartReviewStatus: slot.fullTimeStart ? slot.fullTimeStartReviewStatus : slot.timeStartReviewStatus,
+    timeEndReviewStatus: slot.fullTimeEnd ? slot.fullTimeEndReviewStatus : slot.timeEndReviewStatus,
+    timeStartDisplay: slot.timeStart, timeEndDisplay: slot.timeEnd,
+    status: slot.status, approvalProgress: slot.approvalProgress || null
+  };
 }
 
 function getSnapshotCompletedSteps(progress) {
@@ -119,4 +139,14 @@ function prepareVenueBookingDetail(item) {
   return detail;
 }
 
-module.exports = { computeDisplayStatus, prepareVenueBookingDetail, formatActivityOccurrence, formatActivityTimeRange };
+function validBookingRows(rows) {
+  if (!Array.isArray(rows)) return false;
+  const seen = new Set();
+  return rows.every(function(row) {
+    if (!row || typeof row.id !== 'string' || !row.id || row.id !== row.id.trim() || seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
+}
+
+module.exports = { validBookingRows, computeDisplayStatus, prepareVenueBookingDetail, buildScheduleBooking, formatActivityOccurrence, formatActivityTimeRange };

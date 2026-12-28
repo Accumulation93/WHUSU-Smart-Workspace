@@ -38,6 +38,18 @@ const hrDirectoryControlsWxml = hydrateLocale(
   'localeCopy'
 );
 const adminWxss = fs.readFileSync(path.join(root, 'miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss'), 'utf8');
+assert(adminWxmlSource.includes('class="hr-member-header-name" wx:if="{{detailHrValues._name}}">·{{detailHrValues._name}}</text>')
+    && adminWxmlSource.includes('value="{{detailHrValues._name}}"')
+    && adminWxmlSource.includes('class="auth-recovery-person">{{authMemberConfirmName}}</view>'),
+  '成员详情标题的姓名独立显示，保留正文姓名和确认弹窗的完整对象名称');
+assert(/@media\s*\(max-width: 519px\) and \(max-height: 640px\)\s*\{\s*\.ui-portal-surface--typing \.hr-person-editor-shell \.hr-member-header-name\s*\{\s*display:\s*none;/.test(adminWxss)
+    && /\.hr-person-editor-shell > \.ui-dialog-header \.modal-close\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/.test(adminWxss)
+    && /\.hr-person-editor-shell > \.ui-dialog-header \.modal-close\s*\{[^}]*min-height:\s*var\(--ui-compact-height\)/.test(adminWxss),
+  '小屏键盘弹出时只收起标题中的姓名，关闭键不得收缩换行或失去最小高度');
+assert(adminWxmlSource.includes('class="scroll-tail-space hr-detail-scroll-tail"')
+    && /\.ui-portal-surface--typing \.hr-person-editor-shell \.hr-detail-scroll-tail\s*\{\s*display:\s*none;/.test(adminWxss)
+    && /\.ui-portal-surface--typing \.hr-person-editor-shell \.organization-identity-card:last-child,\s*\.ui-portal-surface--typing \.hr-person-editor-shell \.assignment-card:last-child\s*\{\s*padding-bottom:\s*2px;/.test(adminWxss),
+  '输入时收起成员详情的尾部空白，最后一岗的操作按钮在滚到底后应保持完整');
 // 模板编辑器已拆成独立组件，编辑器的操作组规则在组件 WXSS 里维护。
 const templateEditorWxss = fs.readFileSync(path.join(root,
   'miniprogram/subpackages/scoring/pages/admin/components/hrTemplateEditor/hrTemplateEditor.wxss'), 'utf8');
@@ -60,6 +72,19 @@ assert.strictEqual(templateSaveRules.length, 2);
 assert(/grid-column:\s*1\s*\/\s*-1;/.test(templateSaveRules[0][1])
     && /grid-column:\s*auto;/.test(templateSaveRules[1][1]),
   '保存按钮手机跨整行，Pad 必须恢复单列');
+const fieldOrderRow = templateEditorWxss.match(/\.hr-template-field-toggle-row\s*\{([^}]+)\}/);
+assert(fieldOrderRow && /display:\s*grid;/.test(fieldOrderRow[1])
+  && /grid-template-columns:\s*var\(--ui-compact-height\) repeat\(2, minmax\(0, 1fr\)\) minmax\(0, 1\.6fr\);/.test(fieldOrderRow[1]),
+'资料项的拖动柄、上移、下移和编辑应各占一列');
+const fieldOrderButton = templateEditorWxss.match(/\.hr-template-field-toggle-row\s*>\s*\.secondary-btn\s*\{([^}]+)\}/);
+assert(fieldOrderButton && /(?:^|;)\s*width:\s*100%;/.test(fieldOrderButton[1])
+  && /min-width:\s*0;/.test(fieldOrderButton[1]) && /margin:\s*0;/.test(fieldOrderButton[1]),
+'移动和编辑按钮应遵守所在列宽，避免微信原生按钮默认宽度另起一行');
+const insertMark = templateEditorWxss.match(/\.hr-template-option-row\s*>\s*\.hr-field-insert-line\s*\{([^}]+)\}/);
+assert(/\.hr-template-option-row\s*\{[^}]*position:\s*relative;/.test(templateEditorWxss)
+  && insertMark && /position:\s*absolute;/.test(insertMark[1])
+  && /left:\s*0;/.test(insertMark[1]) && /right:\s*0;/.test(insertMark[1]),
+'拖动选项的插入线需要铺满目标行，不能被横向排列挤到零宽度');
 const templateButtonRule = templateEditorWxss.match(
   /\.hr-template-editor\s+\.hr-template-editor-actions\s*>\s*\.hr-template-editor-btn\s*\{([^}]+)\}/);
 assert(templateButtonRule, '按钮必须使用编辑器内的高优先级直接子级规则');

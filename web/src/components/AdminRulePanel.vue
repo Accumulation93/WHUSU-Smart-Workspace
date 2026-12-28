@@ -19,7 +19,7 @@
         </select>
       </label>
       <div v-if="form.scorerSelection === 'assignments'" class="stack-tight">
-        <div class="panel-head"><span class="chip chip-blue">{{ scopeCopy.assignmentCount(scorerPeople.length) }}</span>
+        <div class="panel-head"><span class="chip chip-blue ui-static-badge">{{ scopeCopy.assignmentCount(scorerPeople.length) }}</span>
           <button type="button" class="btn-quiet" :disabled="blocked" @click="scorerPicker=true">{{ extension.chooseScorers }}</button></div>
         <div v-if="scorerPeople.length" class="rule-scroll"><ReadonlyPersonTable :people="scorerPeople" /></div>
       </div>
@@ -34,10 +34,10 @@
 
       <div v-if="!isObject" class="switch-row"><div class="stack-tight"><span class="field-label">{{ ui.copy_b2c24eb575 }}</span></div><UiSwitch :checked="form.allowSelfAssessment" :label="ui.copy_b2c24eb575" :disabled="blocked" @change="form.allowSelfAssessment=$event.target.checked" /></div>
       <div v-if="canCreateRecord || canUpdateRecord" class="ratio-activity-row">
-        <label class="field"><span class="field-label">{{ extension.unknownRatio.policy.activityTotal.label }}</span><input v-model="activityUnknownRatioMaxPercent" class="field-input" inputmode="decimal" :aria-label="extension.unknownRatio.policy.activityTotal.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
+        <label class="field"><span class="field-label">{{ extension.unknownRatio.policy.activityTotal.label }}</span><input v-model="activityUnknownRatioMaxPercent" class="field-input ratio-percent" inputmode="decimal" :aria-label="extension.unknownRatio.policy.activityTotal.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
         <button type="button" class="btn btn-secondary ratio-activity-save" :disabled="blocked" @click="saveActivityUnknownRatioPolicy">{{ extension.unknownRatio.policy.activityTotal.save }}</button>
       </div>
-      <label v-if="hasSubjectiveScoring" class="field"><span class="field-label">{{ extension.unknownRatio.policy.scorerTotal.label }}</span><input v-model="form.scorerUnknownRatioMaxPercent" class="field-input" inputmode="decimal" :aria-label="extension.unknownRatio.policy.scorerTotal.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
+      <label v-if="hasSubjectiveScoring" class="field"><span class="field-label">{{ extension.unknownRatio.policy.scorerTotal.label }}</span><input v-model="form.scorerUnknownRatioMaxPercent" class="field-input ratio-percent" inputmode="decimal" :aria-label="extension.unknownRatio.policy.scorerTotal.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
       <p v-if="actionNotice" role="alert">{{ actionNotice }}</p>
       </template>
     </section>
@@ -50,28 +50,32 @@
           <ScoringWorkGroups v-if="!isObject && scopedGroups(clause.targetCriteria)" :criteria="clause.targetCriteria" :dictionaries="dictionaries" />
           <strong v-else>{{ isObject ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</strong>
           <ReadonlyPersonTable v-if="clause.scopeType === 'assignments'" :people="peopleFor(clause.targetAssignmentIds)" />
-          <div class="row row-wrap"><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
-          <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes' && config.trimHighCount != null && config.trimLowCount != null" class="chip chip-orange">{{ trimLabel(config) }}</span></div></div>
+          <div class="row row-wrap"><span v-for="id in clause.objectIds" :key="id" class="chip chip-sky"><WorkGroupLabel :name="objectsById.get(id)?.name || extension.targetUnavailable" :department="objectsById.get(id)?.departmentName" /></span><span v-for="name in clause.groupNames" :key="name" class="chip chip-sky">{{ name || extension.noGroup }}</span><span class="chip" :class="clause.requireAllComplete ? 'chip-orange' : 'chip-green'">{{ clause.requireAllComplete ? ui.copy_096f7b8d26 : ui.copy_cfe99b2433 }}</span></div>
+          <div v-for="config in clause.templateConfigs" :key="config.templateId" class="stack-tight"><strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue ui-static-badge">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky ui-static-badge">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span><span v-if="config.calculationMethod==='trim_extremes' && config.trimHighCount != null && config.trimLowCount != null" class="chip chip-orange ui-static-badge">{{ trimLabel(config) }}</span></div></div>
           <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openClause(index)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeClause(index)">{{ ui.copy_acc985cabc }}</button></div>
         </article>
       </div>
     </section>
     <section v-if="showSubjectiveEditor && form.isRuleClauseEditorVisible" ref="clauseEditor" class="card stack">
-      <div class="panel-head"><div class="stack-tight"><span class="list-row-title">{{ isObject ? extension.objectScopeEditorTitle : ui.copy_7616809fea }}</span><span class="chip chip-blue">{{ isObject ? (form.clauseEditingIndex>=0 ? extension.objectScopeEditing : extension.objectScopeNewPrompt) : (form.clauseEditingIndex>=0 ? ui.copy_75d14ce844 : ui.copy_67055d67dc) }}</span></div><button type="button" class="btn-quiet" :disabled="blocked" @click="openConfig(form.clauseTemplateConfigs.length)">{{ ui.copy_104a8f33bb }}</button></div>
-      <label class="field"><span class="field-label">{{ isObject ? extension.objectScopeField : ui.copy_4a52d5ce73 }}</span><select :value="form.clauseScope" @change="setClauseMode($event.target.value)" class="field-input" :aria-label="isObject ? extension.objectScopeField : ui.copy_4a52d5ce73" :disabled="blocked"><option v-for="scope in scopeOptions" :key="scope.value" :value="scope.value">{{ scope.label }}</option></select></label>
+      <div class="panel-head">
+        <span class="list-row-title">{{ form.clauseEditingIndex >= 0 ? (isObject ? extension.objectScopeEditorTitle : ui.copy_7616809fea) : (isObject ? extension.addObjectScopeRule : ui.copy_80708ed559) }}</span>
+        <button type="button" class="btn-quiet" :disabled="blocked" @click="openConfig(form.clauseTemplateConfigs.length)">{{ ui.copy_104a8f33bb }}</button>
+      </div>
+      <label class="field"><span class="field-label">{{ isObject ? extension.objectScopeField : ui.copy_4a52d5ce73 }}</span><select :value="scopeDisplay" @change="setClauseMode($event.target.value)" class="field-input" :aria-label="isObject ? extension.objectScopeField : ui.copy_4a52d5ce73" :disabled="blocked"><option v-for="scope in scopeOptions" :key="scope.value" :value="scope.value">{{ scope.label }}</option></select></label>
       <div v-if="!isObject && form.clauseScope === 'assignments'" class="stack-tight">
-        <div class="panel-head"><span class="chip chip-blue">{{ scopeCopy.assignmentCount(targetPeople.length) }}</span>
+        <div class="panel-head"><span class="chip chip-blue ui-static-badge">{{ scopeCopy.assignmentCount(targetPeople.length) }}</span>
           <button type="button" class="btn-quiet" :disabled="blocked" @click="targetPicker=true">{{ scopeCopy.chooseTargets }}</button></div>
         <div v-if="targetPeople.length" class="rule-scroll"><ReadonlyPersonTable :people="targetPeople" /></div>
       </div>
       <ScoringParticipantScope v-else-if="!isObject && supportsScope" target
+        :scorer-departments="form.scorerSelection === 'assignments' ? null : form.scorerCriteria?.departmentIds"
         :model-value="form.clauseTargetCriteria || blankCriteria()" :dictionaries="dictionaries"
         :disabled="blocked" @picking="scopePicking = $event" @update:model-value="setTargetCriteria" />
       <template v-else-if="!isObject">
       <div v-if="!isObject" class="field"><span class="field-label">{{ relations.nature }}</span><ScoringGuidance v-if="form.clauseNatureIds===null">{{ relations.legacyScopeHelp }}</ScoringGuidance><div class="rule-actions"><button v-for="nature in natures" :key="nature.id" type="button" class="selection-option-card compact-choice" :class="{'selection-option-card-selected':(form.clauseNatureIds||[]).includes(nature.id)}" :disabled="blocked" :aria-pressed="(form.clauseNatureIds||[]).includes(nature.id)" @click="toggleNature(nature.id,true)">{{ nature.name }}</button></div></div>
       <label v-if="!isObject" class="field"><span class="field-label">{{ ui.copy_ca92a29121 }}</span><select v-model="form.clauseTargetIdentityId" class="field-input" :aria-label="ui.copy_ca92a29121" :disabled="blocked || !form.clauseNatureIds?.length" @change="form.clauseTargetIdentity=identities.find(row=>row.id===form.clauseTargetIdentityId)?.name || ''"><option value="">{{ form.clauseNatureIds?.length ? relations.selectIdentity : relations.chooseNatureFirst }}</option><option v-for="identity in targetIdentities" :key="identity.id" :value="identity.id">{{ identity.name }}</option></select></label>
       </template>
-      <div v-if="isObject && form.clauseScope==='specific_objects'" class="stack"><div class="row row-wrap rule-scroll"><span v-for="id in form.clauseObjectIds" :key="id" class="chip chip-blue">{{ objects.find(row=>row.id===id)?.name || extension.targetUnavailable }}</span></div><button class="btn btn-secondary" :disabled="blocked" @click="objectPicker=true">{{ extension.chooseObjects }}</button></div>
+      <div v-if="isObject && form.clauseScope==='specific_objects'" class="stack"><div class="row row-wrap rule-scroll"><span v-for="id in form.clauseObjectIds" :key="id" class="chip chip-blue"><WorkGroupLabel :name="objectsById.get(id)?.name || extension.targetUnavailable" :department="objectsById.get(id)?.departmentName" /></span></div><button class="btn btn-secondary" :disabled="blocked" @click="objectPicker=true">{{ extension.chooseObjects }}</button></div>
       <div v-if="isObject && form.clauseScope==='object_groups'" class="stack-tight">
         <span class="muted">{{ controls.selectedItems(form.clauseGroupNames.length) }}</span>
         <button type="button" class="btn btn-secondary" :disabled="blocked" @click="objectPicker='groups'">{{ extension.chooseObjectGroups }}</button>
@@ -82,7 +86,7 @@
         <div v-for="(config,index) in configs" :key="config.key" class="stack">
           <article class="list-row rule-row stack-tight" :data-question-key="config.key" :class="{'rule-dragging':drag.state.active && drag.state.source===index}">
             <div class="row"><button type="button" class="btn-quiet drag-handle" :disabled="blocked" :aria-label="config.templateName" @pointerdown="drag.down($event,index)" @pointermove="drag.move" @pointerup="drag.up" @pointercancel="drag.cancel" @lostpointercapture="drag.cancel">≡</button><button type="button" class="btn-quiet" :disabled="blocked || index===0" @click="moveConfig(index,index-1)">↑</button><button type="button" class="btn-quiet" :disabled="blocked || index===configs.length-1" @click="moveConfig(index,index+1)">↓</button></div>
-            <strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span></div>
+            <strong>{{ config.templateName }}</strong><div class="row row-wrap"><span class="chip chip-sky">{{ config.mode === 'objective' ? modeCopy.categoryTitle : modeCopy.subjectiveTitle }}</span><span class="chip chip-blue ui-static-badge">{{ ui.copy_30e235fb56 }} {{ config.weight }}</span><span class="chip chip-sky ui-static-badge">{{ ui.copy_b06b169d19 }} {{ config.sortOrder }}</span></div>
             <div class="card-actions"><button type="button" class="btn-quiet" :disabled="blocked" @click="openConfig(index)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removeConfig(index)">{{ ui.copy_acc985cabc }}</button></div>
           </article>
           <RuleTemplateEditor v-if="state.configIndex===index" :form="form" :templates="templates" :disabled="blocked" @save="saveConfig" @cancel="cancelConfig" />
@@ -91,11 +95,11 @@
       <RuleTemplateEditor v-if="state.configIndex===configs.length" :form="form" :templates="templates" :disabled="blocked" @save="saveConfig" @cancel="cancelConfig" />
       <section v-if="subjectiveConfigs.length" class="list-row rule-row stack">
         <strong>{{ extension.unknownRatio.policy.title }}</strong>
-        <label class="field"><span class="field-label">{{ extension.unknownRatio.policy.clauseAll.label }}</span><input v-model="form.clauseUnknownRatioMaxPercent" class="field-input" inputmode="decimal" :aria-label="extension.unknownRatio.policy.clauseAll.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
+        <label class="field"><span class="field-label">{{ extension.unknownRatio.policy.clauseAll.label }}</span><input v-model="form.clauseUnknownRatioMaxPercent" class="field-input ratio-percent" inputmode="decimal" :aria-label="extension.unknownRatio.policy.clauseAll.label" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" /></label>
         <div class="panel-head ratio-add"><div class="stack-tight"><strong>{{ extension.unknownRatio.policy.partial.title }}</strong></div><button type="button" class="btn btn-secondary" :disabled="blocked || form.clauseUnknownRatioSubsetPolicies.length >= 20" @click="addPartialRatioPolicy">{{ extension.unknownRatio.policy.partial.add }}</button></div>
         <article v-for="(policy,policyIndex) in form.clauseUnknownRatioSubsetPolicies" :key="policyIndex" class="list-row rule-row stack-tight">
           <div class="panel-head"><strong>{{ extension.unknownRatio.fill.limit }}</strong><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" @click="removePartialRatioPolicy(policyIndex)">{{ extension.unknownRatio.policy.partial.remove }}</button></div>
-          <input v-model="policy.maxPercent" class="field-input" inputmode="decimal" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" />
+          <input v-model="policy.maxPercent" class="field-input ratio-percent" :aria-label="extension.unknownRatio.fill.limit" inputmode="decimal" :placeholder="extension.unknownRatio.policy.percentPlaceholder" :disabled="blocked" />
           <span class="field-label">{{ extension.unknownRatio.policy.partial.templateSelection }}</span>
           <div class="rule-actions">
             <button v-for="config in subjectiveConfigs" :key="config.templateId" type="button" class="selection-option-card compact-choice" :class="{'selection-option-card-selected':policy.templateIds.includes(config.templateId)}" :aria-pressed="policy.templateIds.includes(config.templateId)" :disabled="blocked" @click="togglePartialTemplate(policyIndex,config.templateId)">{{ config.templateName }}</button>
@@ -114,13 +118,19 @@
       </template>
       <div class="list rule-scroll category-list" role="region" tabindex="0" :aria-label="ui.copy_fd2708bef0">
         <article v-for="row in filtered" :key="'subjective:' + row.id" class="selection-option-card rule-row stack-tight" :class="{'selection-option-card-selected':state.selected.includes(row.id)}" role="checkbox" :aria-checked="state.selected.includes(row.id)" :aria-disabled="blocked" tabindex="0" @click="toggle(row.id)" @keydown.enter.self.prevent="toggle(row.id)" @keydown.space.self.prevent="toggle(row.id)">
-          <ScoringWorkGroups v-if="scopedGroups(row.scorerCriteria)" :criteria="row.scorerCriteria" :dictionaries="dictionaries" />
-          <strong v-else>{{ scorerSummary(row) }}</strong>
-          <ReadonlyPersonTable v-if="row.scorerSelection==='assignments'" :people="peopleFor(row.scorerAssignmentIds)" /><span class="chip chip-blue">{{ isObject ? extension.objectScopeRuleCount.replace('{count}', row.clauses.length) : row.clauses.length + ' ' + ui.copy_7c4117217c }}</span>
-          <div v-if="row.scorerUnknownRatioPolicy" class="row row-wrap"><span class="chip chip-sky">{{ extension.unknownRatio.policy.summary.scorerTotal({ maxPercent: row.scorerUnknownRatioPolicy.maxPercent }) }}</span></div>
-          <div v-for="(clause,clauseIndex) in row.clauses" :key="clauseIndex" class="row row-wrap">
+          <div class="category-scope">
+            <span class="category-role">{{ ui.copy_b9b9929aee }}</span>
+            <ScoringWorkGroups v-if="scopedGroups(row.scorerCriteria)" :criteria="row.scorerCriteria" :dictionaries="dictionaries" />
+            <strong v-else>{{ scorerSummary(row) }}</strong>
+          </div>
+          <ReadonlyPersonTable v-if="row.scorerSelection==='assignments'" :people="peopleFor(row.scorerAssignmentIds)" /><span class="chip chip-blue ui-static-badge">{{ isObject ? extension.objectScopeRuleCount.replace('{count}', row.clauses.length) : row.clauses.length + ' ' + ui.copy_7c4117217c }}</span>
+          <div v-if="row.scorerUnknownRatioPolicy" class="row row-wrap"><span class="chip chip-sky ui-static-badge">{{ extension.unknownRatio.policy.summary.scorerTotal({ maxPercent: row.scorerUnknownRatioPolicy.maxPercent }) }}</span></div>
+          <div v-for="(clause,clauseIndex) in row.clauses" :key="clauseIndex" class="category-scope">
+            <span class="category-role">{{ isObject ? extension.targets : ui.copy_00ed459adb }}</span>
             <ScoringWorkGroups v-if="!isObject && scopedGroups(clause.targetCriteria)" :criteria="clause.targetCriteria" :dictionaries="dictionaries" />
-            <span v-else-if="supportsScope && !isObject" class="chip chip-sky scope-chip">{{ targetSummary(clause) }}</span><span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky">{{ policySummary(policy,clause) }}</span></div>
+            <span v-else class="chip chip-sky scope-chip">{{ isObject || !supportsScope ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</span>
+            <span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky ui-static-badge category-policy">{{ policySummary(policy,clause) }}</span>
+          </div>
           <div class="card-actions" @click.stop><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="remove(row)">{{ ui.copy_acc985cabc }}</button></div>
         </article>
         <p v-if="!filtered.length && rows.length && !loadNotice && !loading" class="muted">{{ modeCopy.noMatchingSubjective }}</p>
@@ -132,11 +142,11 @@
     </section>
     <DictionaryPicker v-if="objectPicker==='groups'" :title="extension.chooseObjectGroups" :options="objectGroups"
       :value="form.clauseGroupNames" @cancel="objectPicker=false" @confirm="form.clauseGroupNames=$event;objectPicker=false" />
-    <ScoringObjectPicker v-else-if="objectPicker" :options="objects" :value="form.clauseObjectIds" @cancel="objectPicker=false" @confirm="form.clauseObjectIds=$event;objectPicker=false" />
+    <ScoringObjectPicker v-else-if="objectPicker" :options="objectChoices" :filters="objectFilters" :value="form.clauseObjectIds" @cancel="objectPicker=false" @confirm="form.clauseObjectIds=$event;objectPicker=false" />
     <PersonnelPicker v-if="targetPicker" mode="assignment" :title="scopeCopy.chooseTargets"
-      :options="targetOptions" :value="targetPeople" @cancel="targetPicker=false"
+      :options="assignments" :value="targetPeople" @cancel="targetPicker=false"
       @confirm="form.clauseTargetAssignmentIds=$event.map(row=>row.assignmentId);targetPicker=false" />
-    <PersonnelPicker v-if="scorerPicker" mode="assignment" :title="extension.chooseScorers" :options="scorerOptions" :value="scorerPeople" @cancel="scorerPicker=false" @confirm="form.scorerAssignmentIds=$event.map(row=>row.assignmentId);scorerPicker=false" />
+    <PersonnelPicker v-if="scorerPicker" mode="assignment" :title="extension.chooseScorers" :options="assignments" :value="scorerPeople" @cancel="scorerPicker=false" @confirm="form.scorerAssignmentIds=$event.map(row=>row.assignmentId);scorerPicker=false" />
     <Teleport to="body"><article v-if="drag.state.active" class="list-row question-ghost rule-row" :style="drag.state.style"><strong>{{ drag.state.question.templateName }}</strong></article></Teleport>
   </div>
 </template>
@@ -149,11 +159,15 @@ function trimLabel({ trimHighCount: high, trimLowCount: low }) {
 }
 import ScoringParticipantScope from './ScoringParticipantScope.vue';
 import { blankCriteria, forScorer, forTarget, validateCriteria, criteriaSummary, scorerPayload } from '@/runtime/scoringParticipantScope.js';
+import { scoringObjectChoices, workGroupIndex } from '@/runtime/objectPickerFilters.js';
 import ScoringGuidance from './ScoringGuidance.vue';
 import DictionaryPicker from './DictionaryPicker.vue';
 import controls from '@/locales/zh-CN/shared/controlLayout.js';
 import ScoringWorkGroups from './ScoringWorkGroups.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
+import WorkGroupLabel from './WorkGroupLabel.vue';
+import { objectChoiceFilters } from '@/shared/scoringObjectChoices.js';
+import objectPickerCopy from '@/locales/zh-CN/shared/personnelPicker.js';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
@@ -202,10 +216,13 @@ const scopeCopy = extension.participantScope;
 const supportsScope = ref(false), workGroups = ref([]), targetPicker = ref(false);
 const newModes = ['criteria', 'assignments'].map(value => ({ value, label: getScopeLabel(value) }));
 const scopeOptions = computed(() => isObject.value ? objectScopes : supportsScope.value ? [...newModes,...RULE_SCOPE_OPTIONS] : RULE_SCOPE_OPTIONS);
+const scopeDisplay = computed(() => supportsScope.value && !isObject.value &&
+  form.value.clauseScope === 'all_people' && form.value.clauseNatureIds?.length
+  ? 'criteria' : form.value.clauseScope);
 const indexed = list => new Map(list.map(item => [item.id, item]));
 const dictionaries = computed(() => ({
   natureIds: indexed(natures.value), departmentIds: indexed(departments.value),
-  identityIds: indexed(identities.value), workGroupIds: indexed(workGroups.value)
+  identityIds: indexed(identities.value), workGroupIds: workGroupIndex({ departments: departments.value, workGroups: workGroups.value })
 }));
 const assignmentMap = computed(() => new Map(assignments.value.map(item => [item.assignmentId, item])));
 const scopedGroups = value => Array.isArray(value?.workGroupIds) && value.workGroupIds.length > 0;
@@ -242,7 +259,7 @@ function setClauseMode(mode) {
   form.value.clauseScope = mode;
   if (!supportsScope.value || isObject.value || mode === 'assignments' || mode === 'criteria') return;
   const criteria = forTarget({ scopeType: mode });
-  if (form.value.clauseTargetCriteria?.natureIds !== 'same') {
+  if (mode !== 'all_people' && form.value.clauseTargetCriteria?.natureIds !== 'same') {
     criteria.natureIds = form.value.clauseTargetCriteria?.natureIds ?? null;
   }
   if (criteria.identityIds && Array.isArray(form.value.clauseTargetCriteria?.identityIds)) {
@@ -278,16 +295,14 @@ function validateTargets(clauses) {
   }
   return '';
 }
+const objectChoices = computed(() => scoringObjectChoices(objects.value, dictionaries.value.workGroupIds));
+const objectsById = computed(() => indexed(objectChoices.value));
+const objectFilters = computed(() => objectChoiceFilters(objectChoices.value, objectPickerCopy.department, extension, departments.value));
 const objectGroups=computed(()=>[...new Set(objects.value.map(row=>row.groupName || ''))].map(id=>({id,name:id || extension.noGroup})));
 function peopleFor(ids){return (ids||[]).map(id=>{const person=assignmentMap.value.get(id);return person?{...person,positions:[{identityCategory:person.identityCategory||person.identity,department:person.department,workGroup:person.workGroup}]}:{assignmentId:id,name:extension.unavailableAssignment};});}
 function policySummary(policy,clause){if(policy.scopeType==='clause_all')return extension.unknownRatio.policy.summary.clauseAll({maxPercent:policy.maxPercent});const ids=new Set(policy.templateIds||[]);const names=(clause.templateConfigs||[]).filter(item=>ids.has(item.templateId)).map(item=>item.templateName||extension.targetUnavailable).join('、');return extension.unknownRatio.policy.summary.partial({templateNames:names||extension.targetUnavailable,maxPercent:policy.maxPercent});}
 const scorerPeople=computed(()=>peopleFor(form.value.scorerAssignmentIds));
-function optionsFor(people) {
-  return assignments.value.concat(people.filter(row => !assignmentMap.value.has(row.assignmentId)));
-}
-const scorerOptions = computed(() => optionsFor(scorerPeople.value));
 const targetPeople = computed(() => peopleFor(form.value.clauseTargetAssignmentIds));
-const targetOptions = computed(() => optionsFor(targetPeople.value));
 
 
 const scorerIdentities=computed(()=>identities.value.filter(item=>(item.natureIds||[]).some(id=>(form.value.natureIds||[]).includes(id))));
@@ -460,7 +475,7 @@ async function saveClause() {
 }
 function removeClause(index){if(blocked.value)return;form.value.clauses.splice(index,1);if(form.value.clauseEditingIndex===index)cancelClause();else if(form.value.clauseEditingIndex>index)form.value.clauseEditingIndex--;}
 async function edit(row){if(blocked.value || !await discardEditor() || blocked.value)return;objective.value?.cancel();reset();Object.assign(form.value,{id:row.id,scorerCriteria:forScorer(row),scorerSelection:row.scorerSelection || 'conditions',scorerAssignmentIds:row.scorerAssignmentIds || [],natureIds:row.natureIds??(supportsScope.value?null:[]),legacyNature:(!row.scorerSelection || row.scorerSelection==='conditions') && row.natureIds==null,scorerDepartmentId:row.scorerDepartmentId,scorerDepartment:row.scorerDepartment,scorerIdentityId:row.scorerIdentityId,scorerIdentity:row.scorerIdentity,allowSelfAssessment:row.allowSelfAssessment!==false,scorerUnknownRatioMaxPercent:row.scorerUnknownRatioPolicy?String(row.scorerUnknownRatioPolicy.maxPercent):'',clauses:row.clauses.map(normalizeClauseForEdit)});await reveal(categoryEditor);}
-async function write(name,data,{resetForm=false,success=messages.copy_d2758f01a6}={}){if(blocked.value)return;const expected=scope();busy.value=true;actionNotice.value='';try{let payload=data,result=null;while(true){result=await callApi(name,payload);if(result?.status!=='rescore_required')break;const impact=result.impact||{};const confirmed=await confirmAction({title:extension.rescoreRequiredTitle,body:extension.rescoreRequiredBody(impact),confirmText:extension.rescoreRequiredConfirm,cancelText:copy.common.cancel,danger:true});if(!confirmed||!current(expected))return;payload={...data,confirmRescore:true,rescoreToken:impact.rescoreToken};}requireSuccess(result);if(!current(expected))return;props.state.pending=true;props.state.resetAfterRead=resetForm;await Promise.all([load(),objective.value?.reload()]);if(current(expected) && !loadNotice.value)showToast(success);}catch(error){if(current(expected))actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(current(expected))busy.value=false;}}
+async function write(name,data,{resetForm=false,success=messages.copy_d2758f01a6}={}){if(blocked.value)return;const expected=scope();busy.value=true;actionNotice.value='';try{let payload=data,result=null;while(true){result=await callApi(name,payload);if(result?.status!=='rescore_required')break;const impact=result.impact||{};const confirmed=await confirmAction({title:extension.rescoreRequiredTitle,body:extension.rescoreRequiredBody(impact),confirmText:extension.rescoreRequiredConfirm,cancelText:copy.common.cancel,danger:true});if(!confirmed||!current(expected))return;payload={...data,confirmRescore:true,rescoreToken:impact.rescoreToken};}requireSuccess(result);if(!current(expected))return;props.state.pending=true;props.state.resetAfterRead=resetForm;await Promise.all([load(),objective.value?.reload()]);if(current(expected) && loadNotice.value)showToast(success);}catch(error){if(current(expected))actionNotice.value=errorText(error,messages.copy_215e3c57da);}finally{if(current(expected))busy.value=false;}}
 async function confirmScope(values){const expected=scope(),baseline=JSON.stringify(form.value);const confirmed=await confirmAction({title:relations.legacyScopeChangeTitle,body:relations.legacyScopeChangeHelp(natures.value.filter(item=>values.includes(item.id)).map(item=>item.name)),confirmText:relations.confirmScopeChange,cancelText:copy.common.cancel});return confirmed&&current(expected)&&baseline===JSON.stringify(form.value);}
 async function confirmTargetNatureChange(previous, next) {
   const natures = forTarget(next).natureIds;
@@ -519,6 +534,10 @@ watch(()=>busy.value||objectiveBusy.value||picking.value||scopePicking.value||dr
 </script>
 <style scoped>
 .scope-chip { max-width:100%;white-space:normal;overflow-wrap:anywhere; }
+.category-scope { display:grid; grid-template-columns:calc(4 * var(--ui-type-label)) minmax(0,1fr); align-items:center; gap:var(--ui-inline-gap); }
+.category-role { color:var(--ui-text-muted); font-size:var(--ui-type-label); font-weight:700; }
+.category-scope > .chip { justify-self:start; }
+.category-policy { grid-column:1 / -1; }
 .rule-row strong { overflow-wrap:anywhere; }
 .rule-scroll {
   min-width:0; max-height:var(--ui-template-list-max-height);
@@ -531,9 +550,23 @@ watch(()=>busy.value||objectiveBusy.value||picking.value||scopePicking.value||dr
 .rule-row { flex-direction:column;align-items:stretch;flex:none;min-width:0; }
 .ratio-activity-row { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--ui-inline-gap);align-items:end; }
 .ratio-activity-row .field { min-width:0; }
+.ratio-percent { min-width:0; text-align:center; padding-inline:var(--ui-inline-gap); }
+.ratio-percent::placeholder { text-align:center; color:var(--ui-text-muted); }
 .ratio-activity-save { margin:0;white-space:nowrap; }
 .ratio-add .btn { width:auto;flex:none; }
 .rule-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--ui-inline-gap); }
+@media (max-width: 519px) {
+  .ratio-add ~ .rule-row > .rule-actions { display:flex; flex-wrap:wrap; }
+  .ratio-add ~ .rule-row .compact-choice {
+    flex:1 0 max-content;
+    width:auto;
+    min-width:calc((100% - var(--ui-inline-gap)) / 2);
+    max-width:100%;
+    word-break:break-all;
+    text-wrap:balance;
+  }
+  .config-pane ~ .rule-actions > .btn { padding-inline:var(--ui-inline-gap); }
+}
 .switch-row { display:flex;align-items:center;justify-content:space-between;gap:var(--ui-inline-gap); }
 .switch-row > .stack-tight { min-width:0; }
 .config-pane { min-width:0; }

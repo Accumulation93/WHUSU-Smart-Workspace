@@ -25,6 +25,8 @@
     "adminNote": null,
     "timeSeparator": null,
     "approvalCommentLabel": null,
+    "statusPending": { "module": "zh-CN/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js", "segments": ["copy_8f73640107"] },
+    "statusInUse": { "module": "zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking.js", "segments": ["copy_ad310c8780"] },
     "bookingAssignment": { "module": "zh-CN/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js", "segments": ["bookingAssignment"] }
   },
   "audit.js": { "signatureRequiredBody": null, "designateRequiredBody": null },
@@ -40,6 +42,8 @@
     "selectRole": { "module": "zh-CN/generated/subpackages/org/pages/identitySwitch/identitySwitch.js", "segments": ["copy_e8b001bfef"] }
   },
   "verify.js": {
+    "formTitle": { "module": "zh-CN/generated/subpackages/audit/pages/verification/verification.js", "segments": ["copy_2592864779"] },
+    "forbidden": { "module": "zh-CN/generated/subpackages/audit/pages/verification/verification.js", "segments": ["copy_d1cbed9945"] },
     "fileReadFailed": { "module": "zh-CN/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js", "segments": ["copy_e4882ec81b"] }
   },
   "hero.js": {

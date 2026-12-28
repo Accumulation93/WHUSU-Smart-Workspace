@@ -42,4 +42,72 @@ component.properties.allowEmpty = true; component.remove(event(0)); assert.equal
 component.properties.embedded = true; const previousScrolls = pageScrolls;
 component.add({ currentTarget: { dataset: { type: 'people' } } });
 assert.equal(pageScrolls, previousScrolls); assert.equal(reveals.at(-1).index, 0);
+const indexed = values => Object.assign({}, values);
+const pairs = ['d','e'].map(id => ({ id: 'a' + id, departmentId: id, departmentName: id.toUpperCase(),
+  workGroupId: 'g' + id, workGroupName: 'G', identityCategoryName: 'I' }));
+const input = [{ type: 'people', personIds: indexed(['p']) }, { type: 'scope', natureIds: indexed(['staff']),
+  departmentIds: indexed(['e']), workGroupIds: indexed(['ge']), identityCategoryIds: indexed(['i']) }];
+const beforeInput = JSON.stringify(input);
+component.properties.value = input;
+component.properties.metadata = {
+  people: indexed([{ personId: 'p', name: 'P', assignments: indexed(pairs) }]),
+  departments: indexed(pairs.map(a => ({id: a.departmentId, name: a.departmentName}))),
+  workGroups: indexed(pairs.map(a => ({id: a.workGroupId, name: a.workGroupName, departmentId: a.departmentId}))),
+  natures: indexed(metadata.natures), identities: indexed([{id: 'i', name: 'I', natureIds: indexed(['staff'])}])
+};
+component.rebuild();
+assert.deepEqual(Array.from(component.data.people[0].assignments, row => row.assignmentId), ['ad','ae']);
+assert.equal(component.data.rows[0].selectedPeople[0].positions.length, 2);
+assert.equal(component.data.rows[1].dimensions[1].options[0].selected, true);
+assert.deepEqual(Array.from(component.data.rows[1].dimensions[2].options, group => group.id), ['ge']);
+assert.equal(component.data.rows[1].selectedGroups[0].departmentName, 'E');
+component.openPicker(event(0));
+assert.deepEqual(Array.from(component.data.selected), ['p']);
+component.confirmPicker({ detail: { items: [{personId:'p'}] } });
+assert.deepEqual(JSON.parse(JSON.stringify(component.properties.value)), [
+  { type: 'people', personIds: ['p'] },
+  { type: 'scope', natureIds: ['staff'], departmentIds: ['e'], workGroupIds: ['ge'], identityCategoryIds: ['i'] }
+]);
+assert.equal(JSON.stringify(input), beforeInput);
+
+// 读取实际 WXML 的祖先条件，防止确认后收起编辑区时把名单和失效提示一起藏起来。
+const markup = fs.readFileSync(filename.slice(0, -3) + '.wxml', 'utf8');
+const audit = fs.readFileSync(path.resolve(__dirname, 'ui-audit.js'), 'utf8');
+const scanner = {};
+vm.runInNewContext(audit.slice(audit.indexOf('function tokenizeWxml('), audit.indexOf('function scanWxml(')), scanner);
+function renders(marker, row, participants) {
+  const stack = [];
+  for (const { raw } of scanner.tokenizeWxml(markup)) {
+    if (raw.startsWith('<!--')) continue;
+    if (raw.startsWith('</')) { stack.pop(); continue; }
+    const guards = stack.concat(raw);
+    if (raw.includes(marker)) return guards.every(tag => {
+      const start = tag.indexOf(' wx:if="{{');
+      if (start < 0) return true;
+      const expression = tag.slice(start + ' wx:if="{{'.length, tag.indexOf('}}"', start));
+      return !!vm.runInNewContext(expression, { row, participants });
+    });
+    if (!raw.endsWith('/>')) stack.push(raw);
+  }
+  assert.fail(marker);
+}
+const roster = 'people="{{row.selectedPeople}}"';
+const missing = 'wx:if="{{row.missingPeople}}"';
+const pick = 'bindtap="openPicker"';
+assert.equal(component.data.rows[0].expanded, false);
+assert.equal(renders(roster, component.data.rows[0], true), true);
+assert.equal(renders(pick, component.data.rows[0], true), false);
+component.properties.value = [{ type: 'people', personIds: ['q', 'p', 'removed'] }];
+component.properties.metadata.people[1] = { personId: 'q', name: 'P', assignments: [] };
+component.properties.disabled = true;
+component.rebuild();
+const selected = component.data.rows[0];
+assert.deepEqual(Array.from(selected.selectedPeople, person => person.personId), ['q', 'p']);
+assert.equal(selected.selectedPeople[1].positions.length, 2);
+assert.equal(renders(roster, selected, true), true);
+assert.equal(renders(missing, selected, true), true);
+assert.equal(renders('wx:for="{{row.summary}}"', selected, true), false);
+assert.equal(renders(pick, { ...selected, expanded: true }, true), true);
+assert.equal(renders(pick, selected, false), true);
+assert.equal(renders(roster, { ...selected, type: 'scope' }, true), false);
 console.log('PASS 参会来源摘要、相同岗位主体、单组编辑、人员取消/确认、草稿保留及禁用写入');

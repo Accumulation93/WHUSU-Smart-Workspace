@@ -172,10 +172,21 @@ function makeInstance(settings, properties) {
   assert.ok(long.data.headingLeft >= 56, '长标题要让开左侧返回键，避免压住按钮');
 
   const centered = makeInstance({ pageDepth: 1 }, { title: '登录', backMode: 'auto', leftMode: 'back' }).instance;
-  assert.strictEqual(centered.data.headingLeft, 96, '标题放得下且左侧没有按钮时按屏幕居中');
+  assert.strictEqual(centered.data.headingLeft + centered.data.headingBalance, 96, '标题放得下且左侧没有按钮时按屏幕居中');
 
   const noBack = makeInstance({ pageDepth: 1 }, { title: '场地借用审批详情', backMode: 'auto', leftMode: 'back' }).instance;
-  assert.strictEqual(noBack.data.headingLeft, 96, '没有返回键时标题仍按屏幕居中');
+  assert.ok(noBack.data.headingLeft < centered.data.capsuleInset, '没有返回键时允许长标题向左借位');
+  for (const windowWidth of [320, 360, 375, 390, 430, 519, 520, 768, 899, 900, 1280]) {
+    for (const [leftMode, backMode] of [['back', 'never'], ['back', 'always'], ['slot', 'never']]) {
+      const metrics = { windowWidth, capsuleInset: 110, barHeight: 44, totalHeight: 68, statusBarHeight: 24 };
+      const { data } = makeInstance({ metrics }, { title: '组织与工作角色', leftMode, backMode }).instance;
+      const hasButton = leftMode === 'slot' || backMode === 'always';
+      assert.strictEqual(data.headingLeft + data.headingBalance, metrics.capsuleInset);
+      assert.ok(data.headingBalance > 0, '长标题有可让出的对称留白');
+      if (hasButton) assert.ok(data.headingLeft >= (windowWidth < 520 ? windowWidth * 84 / 750 : 48) + 8);
+      else assert.ok(data.headingLeft <= 16);
+    }
+  }
 
   const wide = makeInstance({ metrics: { statusBarHeight: 24, barHeight: 48, capsuleInset: 96, totalHeight: 72, windowWidth: 768 } },
     { title: '场地借用审批详情', backMode: 'always', leftMode: 'back' }).instance;
@@ -238,7 +249,12 @@ assert.ok(!/headingFontStep/.test(componentMarkup) && !/headingFontStep/.test(co
   '标题字号不得再按标题长度分档');
 assert.ok(/grid-column:\s*1\s*\/\s*-1;/.test(componentStyle), '占位块必须能在 grid 页面里整行占满');
 assert.ok(/\.ui-navbar-heading\s*\{[\s\S]*?font-size:\s*var\(--ui-type-meta\)/.test(componentStyle),
-  '顶栏标题字号必须统一为 --ui-type-meta（12px），且来自语义令牌');
+  '顶栏标题字号必须统一为 --ui-type-meta，且来自语义令牌');
+assert.ok(componentMarkup.includes('width: {{headingBalance}}px;'));
+assert.match(componentStyle, /\.ui-navbar-heading-balance\s*\{[^}]*flex:\s*0 1 auto/);
+assert.match(componentStyle, /\.ui-navbar-heading-content\s*\{[^}]*flex:\s*0 0 auto[^}]*max-width:\s*100%/);
+assert.match(componentStyle, /\.ui-navbar-heading-text\s*\{[^}]*white-space:\s*normal/);
+assert.doesNotMatch(componentStyle, /text-overflow:\s*ellipsis/);
 assert.ok(!/font-size:\s*\d/.test(componentStyle), '顶栏字号只能取语义令牌，不得写死数值');
 {
   const navbarZ = Number((componentStyle.match(/\.ui-navbar\s*\{[\s\S]*?z-index:\s*(\d+)/) || [])[1]);

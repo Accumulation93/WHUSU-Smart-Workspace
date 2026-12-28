@@ -4,7 +4,7 @@
  */
 const crypto = require('crypto');
 const { safeString, toNumber, roundScore } = require('../../../utils/helpers');
-const { questionBasisSignature } = require('./questionBasis');
+const { questionBasisSignature, scoringBasisSignature } = require('./questionBasis');
 const natureCondition = require('./natureCondition');
 const participantScope = require('./participantScope');
 const objectPresentation = require('../services/objectPresentation');
@@ -13,7 +13,11 @@ const scoreAnswer = require('../models/scoreAnswer');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const sharedCache = require('./sharedCache');
 const { logger } = require('../../../utils/logger');
-const { validateCalculationPolicySignature } = require('./calculationSnapshotSignature');
+const {
+  validateCalculationPolicySignature,
+  hasCompleteQuestionIdentity,
+  createCompletionPolicyKeyResolver
+} = require('./calculationSnapshotSignature');
 const {
   CALCULATION_SNAPSHOT_VERSION,
   QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION,
@@ -237,6 +241,10 @@ function buildAggregationPolicySignature(snapshot) {
     // 模板权重按当前活动规则实时覆盖，不能让“修改权重后新提交的记录”
     // 与同一规则、同一模板的旧记录拆成两组合并后重复加权。
     delete scoringTemplate.weight;
+    if (hasCompleteQuestionIdentity(template.questions)) {
+      delete scoringTemplate.templateName;
+      scoringTemplate.questions = template.questions.map(({ scoreLabel, ...question }) => question);
+    }
     return scoringTemplate;
   });
   if (Number(snapshot && snapshot.version) >= UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION) {
@@ -600,6 +608,7 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
   };
   const candidates = [];
   const completionBuckets = new Map();
+  const completionPolicyKey = createCompletionPolicyKeyResolver();
   const targetSnapshots = new Map();
   const questionSignatures = new Map();
   const ruleQuestions = new Map();
@@ -669,7 +678,8 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
     const requireAll = snapshot.clause.requireAllComplete === true;
     let completion = null;
     if (requireAll || options.includeCounts) {
-      const key = safeString(snapshot.scorer.subjectKey) + '||' + safeString(snapshot.calculationPolicySignature);
+      // 使用原始快照分组，不让本次计算覆盖的模板权重改变历史完成条件。
+      const key = safeString(snapshot.scorer.subjectKey) + '||' + completionPolicyKey(validation.snapshot);
       if (!completionBuckets.has(key)) {
         completionBuckets.set(key, {
           required: snapshot.clause.requiredTargets.map(target => ({
@@ -687,7 +697,10 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
     const signedPolicy = snapshot.calculationPolicySignature;
     let signatures = questionSignatures.get(signedPolicy);
     if (!signatures) {
-      signatures = snapshot.templates.map(template => sha256Json(questionBasisSignature(template.questions)));
+      signatures = snapshot.templates.map(template => {
+        const basis = hasCompleteQuestionIdentity(template.questions) ? scoringBasisSignature : questionBasisSignature;
+        return sha256Json(basis(template.questions));
+      });
       if (signedPolicy) questionSignatures.set(signedPolicy, signatures);
     }
     snapshot.templates.forEach((template, index) => {

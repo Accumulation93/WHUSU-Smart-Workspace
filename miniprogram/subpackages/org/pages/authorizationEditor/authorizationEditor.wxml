@@ -25,7 +25,7 @@
       </view>
       <view class="permission-card authorization-section">
         <view wx:if="{{originalSections}}" class="permission-section-title">{{ui.afterChange}}</view>
-        <view class="authorization-chips"><text class="authorization-chip">{{sections.effectText}}</text><text class="authorization-chip">{{kind === 'delegation' ? (draft.delegationEnabled ? ui.enabled : ui.disabled) : sections.enabledText}}</text></view>
+        <view class="authorization-chips"><text class="authorization-chip ui-static-badge ui-static-badge--wrap">{{sections.effectText}}</text><text class="authorization-chip ui-static-badge ui-static-badge--wrap">{{kind === 'delegation' ? (draft.delegationEnabled ? ui.enabled : ui.disabled) : sections.enabledText}}</text></view>
         <block wx:if="{{kind === 'delegation'}}"><view class="authorization-label">{{ui.delegateRecipients}}</view><view wx:for="{{recipientNames}}" wx:key="key">{{item.value}}</view></block>
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationSubjects : ui.subjects}}</view>
         <view wx:for="{{sections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group"><view>{{subject.label}}</view><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></view>
@@ -36,11 +36,22 @@
         <view class="authorization-label">{{kind === 'delegation' ? ui.delegationFieldsTitle : ui.fields}}</view><view wx:for="{{sections.fieldLabels}}" wx:key="*this">{{item}}</view>
         <view class="authorization-label">{{ui.conditions}}</view><view wx:if="{{!previewPeriods.length}}">{{ui.noConditions}}</view><view wx:for="{{previewPeriods}}" wx:key="key">{{item.label}} · {{item.value}}</view>
       </view>
-      <view wx:for="{{impactRows}}" wx:key="key" class="permission-card">
-        <view class="permission-section-title">{{item.name}}</view><view class="permission-admin-meta">{{item.assignmentLabel}}</view>
+      <view wx:for="{{impactRows}}" wx:key="key" id="impact-row-{{index}}" class="permission-card">
+        <view class="permission-section-title">{{item.name}}</view>
+        <view wx:if="{{item.tags.length}}" class="ui-role-tags">
+          <text wx:for="{{item.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+        </view>
+        <view wx:elif="{{item.assignmentLabel}}" class="permission-admin-meta">{{item.assignmentLabel}}</view>
         <view class="authorization-comparison">
           <view><view class="authorization-label">{{ui.beforeChange}}</view><view wx:for="{{item.before}}" wx:key="*this" wx:for-item="label">{{label}}</view><view wx:if="{{!item.before.length}}">{{ui.denied}}</view><view wx:if="{{item.beforeFields.length}}" class="authorization-label">{{ui.fields}}</view><view wx:for="{{item.beforeFields}}" wx:key="*this" wx:for-item="label" class="permission-admin-meta">{{label}}</view></view>
           <view><view class="authorization-label">{{ui.afterChange}}</view><view wx:for="{{item.after}}" wx:key="*this" wx:for-item="label">{{label}}</view><view wx:if="{{!item.after.length}}">{{ui.denied}}</view><view wx:if="{{item.afterFields.length}}" class="authorization-label">{{ui.fields}}</view><view wx:for="{{item.afterFields}}" wx:key="*this" wx:for-item="label" class="permission-admin-meta">{{label}}</view></view>
+        </view>
+      </view>
+      <view wx:if="{{impactPages > 1}}" class="permission-card">
+        <view class="authorization-selected-pager">
+          <button class="secondary-btn ui-motion-button authorization-compact" data-direction="-1" disabled="{{busy || impactPage === 1}}" bindtap="changeImpactPage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{paginationCopy.previousPage}}</button>
+          <text class="permission-admin-meta" aria-live="polite">{{impactPageText}}</text>
+          <button class="secondary-btn ui-motion-button authorization-compact" data-direction="1" disabled="{{busy || impactPage === impactPages}}" bindtap="changeImpactPage" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{paginationCopy.nextPage}}</button>
         </view>
       </view>
       <view class="authorization-footer"><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="revise" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.revise}}</button><button class="primary-btn ui-motion-button" disabled="{{busy}}" bindtap="save" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.confirmChanges}}</button></view>
@@ -55,7 +66,7 @@
         </block>
       </view>
       <block wx:if="{{formAvailable}}">
-      <view wx:if="{{advanced}}" class="permission-card authorization-section"><view class="authorization-label">{{kind === 'scheme' ? ui.schemeName : kind === 'delegation' ? ui.delegationName : ui.ruleName}}</view><input class="authorization-input" value="{{draft.name}}" bindinput="nameInput" maxlength="80" placeholder="{{kind === 'scheme' ? ui.identityExample : ''}}" disabled="{{busy}}" />
+      <view wx:if="{{advanced}}" class="permission-card authorization-section"><view class="authorization-label">{{kind === 'scheme' ? ui.schemeName : kind === 'delegation' ? ui.delegationName : ui.ruleName}}</view><input bindtouchstart="onPageFieldTouch" class="authorization-input" value="{{draft.name}}" bindinput="nameInput" maxlength="80" placeholder="{{kind === 'scheme' ? ui.identityExample : ''}}" disabled="{{busy}}" id="page-scheme-name" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" />
         <block wx:if="{{kind === 'rule'}}"><view class="authorization-label">{{ui.effect}}</view><view class="authorization-actions"><button class="secondary-btn ui-motion-button authorization-option {{draft.policy.effect === 'allow' ? 'authorization-option-selected' : ''}}" data-effect="allow" disabled="{{busy}}" bindtap="chooseEffect" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.allow}}</button><button class="secondary-btn ui-motion-button authorization-option {{draft.policy.effect === 'deny' ? 'authorization-option-selected' : ''}}" data-effect="deny" disabled="{{busy}}" bindtap="chooseEffect" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.deny}}</button></view><view class="authorization-head"><view>{{sections.enabledText}}</view><switch color="#3b82f6" checked="{{draft.policy.enabled}}" disabled="{{busy}}" bindchange="changeEnabled" /></view></block>
       </view>
       <view wx:if="{{kind !== 'scheme'}}" class="permission-card">
@@ -70,9 +81,9 @@
           <view class="permission-admin-meta">{{assignmentMode === 'fixed' ? ui.unified.snapshotHelp : ui.unified.dynamicHelp}}</view>
           <view wx:if="{{draft.policy.subjects.length}}" class="authorization-summary">{{selectionText}}</view>
         </view>
-        <view class="authorization-actions"><button wx:if="{{canPickAssignments}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" data-kind="assignments" bindtap="openPersonnel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{unified ? ui.unified.selectRecipientPosts : ui.selectRecipientAssignment}}</button><button wx:if="{{canPickAdmins}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" data-kind="adminGrants" bindtap="openPersonnel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.selectRecipientAdmin}}</button></view>
+        <view class="authorization-actions"><button wx:if="{{canPickAssignments}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" data-kind="assignments" bindtap="openPersonnel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{canPickAdmins ? ui.chooseRole : (unified ? ui.unified.selectRecipientPosts : ui.selectRecipientAssignment)}}</button><button wx:if="{{canPickAdmins}}" class="secondary-btn ui-motion-button" disabled="{{busy}}" data-kind="adminGrants" bindtap="openPersonnel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.selectRecipientAdmin}}</button></view>
         <view wx:for="{{sections.subjects}}" wx:key="key" wx:for-item="subject" class="authorization-group">
-          <view class="permission-section-head"><view class="authorization-label">{{subject.label}}</view><button wx:if="{{!delegation || draft.policy.subjects[index].kind !== 'assignmentScope'}}" class="secondary-btn ui-motion-button" data-part="subjects" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
+          <view class="permission-section-head"><view class="authorization-label">{{subject.label}}</view><button wx:if="{{!delegation || draft.policy.subjects[index].kind !== 'assignmentScope'}}" class="secondary-btn ui-motion-button ui-action-compact ui-action-danger" data-part="subjects" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
           <authorization-dimensions wx:if="{{draft.policy.subjects[index].kind === 'assignmentScope'}}" value="{{draft.policy.subjects[index].dimensions}}" directory="{{directory}}" disabled="{{busy || !!delegation}}" data-part="subjects" data-index="{{index}}" bind:change="dimensions" />
           <block wx:else><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></block>
         </view>
@@ -88,21 +99,21 @@
               <view class="permission-admin-meta">{{ui.unified.schemeBlockedCapabilitiesHelp}}</view>
             </view>
           </view>
-          <view class="authorization-chips"><text wx:for="{{schemeRestrictedOperations}}" wx:key="key" class="authorization-status authorization-status-warning">{{item.label}}</text></view>
-          <button class="secondary-btn ui-motion-button authorization-compact" disabled="{{busy}}" bindtap="removeSchemeBlockedCapabilities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.unified.removeSchemeBlockedCapabilities}}</button>
+          <view class="authorization-chips"><text wx:for="{{schemeRestrictedOperations}}" wx:key="key" class="authorization-status ui-static-badge ui-static-badge--wrap ui-static-badge--warning">{{item.label}}</text></view>
+          <button class="secondary-btn ui-motion-button authorization-compact ui-action-compact ui-action-danger" disabled="{{busy}}" bindtap="removeSchemeBlockedCapabilities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.unified.removeSchemeBlockedCapabilities}}</button>
         </view>
         <view wx:if="{{schemeNeedsGeneralCapability}}" class="permission-admin-meta">{{ui.unified.schemeNeedsGeneralCapability}}</view>
         <picker wx:if="{{kind === 'rule'}}" range="{{schemes}}" range-key="name" value="{{schemeIndex}}" disabled="{{busy}}" bindchange="selectScheme"><view class="authorization-input">{{!advanced && !draft.schemeId ? ui.identityPlaceholder : schemes[schemeIndex].name}}</view></picker>
         <view wx:if="{{kind === 'rule' && schemes.length === 1}}" class="authorization-group"><view class="permission-admin-meta">{{delegation ? ui.emptyAssignableSchemes : ui.noSchemes}}</view><button class="secondary-btn ui-motion-button" disabled="{{busy}}" bindtap="openIdentitySettings" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.identitySettingsEntry}}</button></view>
         <block wx:if="{{draft.schemeId || (advanced && (kind !== 'rule' || !roleBindingOnly))}}">
           <view wx:if="{{controlledLabels.length && !draft.schemeId}}" class="authorization-group"><view class="authorization-label">{{ui.systemControlledTitle}}</view><view class="permission-admin-meta">{{ui.systemControlledHelp}}</view><view wx:for="{{controlledLabels}}" wx:key="*this">{{item}}</view></view>
-          <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input class="ui-list-filter-input" value="{{capabilityKeyword}}" bindinput="searchCapabilities" placeholder="{{ui.unified.permissionSearchPlaceholder}}" confirm-type="search" /></view>
+          <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input bindtouchstart="onPageFieldTouch" class="ui-list-filter-input" value="{{capabilityKeyword}}" bindinput="searchCapabilities" placeholder="{{ui.unified.permissionSearchPlaceholder}}" confirm-type="search" id="page-capability-search" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" /></view>
           <view class="authorization-permission-filters">
             <block wx:if="{{!draft.schemeId}}">
               <button class="secondary-btn ui-motion-button authorization-compact authorization-option {{!selectedCapabilitiesOnly ? 'authorization-option-selected' : ''}}" aria-pressed="{{!selectedCapabilitiesOnly}}" data-filter="all" bindtap="switchCapabilityFilter" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.unified.permissionFilterAll}}</button>
               <button class="secondary-btn ui-motion-button authorization-compact authorization-option {{selectedCapabilitiesOnly ? 'authorization-option-selected' : ''}}" aria-pressed="{{selectedCapabilitiesOnly}}" data-filter="selected" bindtap="switchCapabilityFilter" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.unified.permissionFilterSelected}}</button>
             </block>
-            <view class="authorization-chip" aria-live="polite">{{selectedCapabilityText}}</view>
+            <view class="authorization-chip ui-static-badge ui-static-badge--wrap" aria-live="polite">{{selectedCapabilityText}}</view>
           </view>
           <block wx:if="{{selectedCapabilitiesOnly && !draft.schemeId}}">
             <view class="authorization-permission-module authorization-selected-permissions">
@@ -115,7 +126,7 @@
                 </view>
                 <view wx:for="{{selectedCapabilityRows}}" wx:key="key" class="authorization-selected-line" role="row">
                   <text class="authorization-selected-name" role="cell">{{item.label}}</text>
-                  <button class="secondary-btn ui-motion-button authorization-compact" data-key="{{item.key}}" disabled="{{busy}}" aria-label="{{item.removeLabel}}" bindtap="removeSelectedCapability" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ui.unified.removeSelectedPermission}}</button>
+                  <button class="secondary-btn ui-motion-button authorization-compact ui-action-compact ui-action-danger" data-key="{{item.key}}" disabled="{{busy}}" aria-label="{{item.removeLabel}}" bindtap="removeSelectedCapability" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{ui.unified.removeSelectedPermission}}</button>
                 </view>
               </view>
               <view wx:if="{{selectedCapabilityPages > 1}}" class="authorization-selected-pager">
@@ -137,7 +148,7 @@
         <view class="permission-admin-meta">{{draft.policy.effect === 'deny' ? ui.unified.allocationDenySubjectsHelp : ui.unified.allocationSubjectsHelp}}</view>
         <button class="secondary-btn ui-motion-button" data-kind="allocationSubjects" disabled="{{busy}}" bindtap="openPersonnel" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.unified.selectRecipientPosts}}</button>
         <view wx:for="{{sections.allocationSubjects}}" wx:key="key" wx:for-item="subject" class="authorization-group">
-          <view class="permission-section-head"><view class="authorization-label">{{subject.label}}</view><button class="secondary-btn ui-motion-button" data-part="allocationSubjects" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
+          <view class="permission-section-head"><view class="authorization-label">{{subject.label}}</view><button class="secondary-btn ui-motion-button ui-action-compact ui-action-danger" data-part="allocationSubjects" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
           <authorization-dimensions wx:if="{{draft.policy.allocationSubjects[index].kind === 'assignmentScope'}}" value="{{draft.policy.allocationSubjects[index].dimensions}}" directory="{{allocationDirectory}}" disabled="{{busy}}" data-part="allocationSubjects" data-index="{{index}}" bind:change="dimensions" />
           <block wx:else><view wx:for="{{subject.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></block>
         </view>
@@ -147,8 +158,8 @@
         <view class="permission-section-title">{{kind === 'delegation' ? ui.delegationScopeTitle : advanced ? ui.scopes : ui.stepScope}}</view><view class="permission-admin-meta">{{kind === 'delegation' ? ui.delegationScopeHelp : ui.scopeHelp}}</view><view wx:if="{{advanced}}" class="permission-admin-meta">{{ui.betweenGroups}}</view><view wx:if="{{delegation}}" class="permission-admin-meta">{{ui.inheritedRecordsHelp}}</view>
         <view wx:if="{{!delegation}}" class="authorization-actions"><button wx:if="{{organizationScope}}" class="secondary-btn ui-motion-button authorization-option {{organizationSelected ? 'authorization-option-selected' : ''}}" data-kind="organization" disabled="{{busy}}" bindtap="toggleScope" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.currentOrganization}}</button><button wx:if="{{selfScope}}" class="secondary-btn ui-motion-button authorization-option {{selfSelected ? 'authorization-option-selected' : ''}}" data-kind="self" disabled="{{busy}}" bindtap="toggleScope" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.ownRecords}}</button></view>
         <view wx:for="{{sections.scopes}}" wx:key="key" wx:for-item="scope" class="authorization-group">
-          <view class="permission-section-head"><view class="authorization-label">{{scope.label}}</view><button wx:if="{{!delegation}}" class="secondary-btn ui-motion-button" data-part="scopes" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
-          <authorization-dimensions wx:if="{{draft.policy.scopes[index].kind === 'assignmentScope'}}" value="{{draft.policy.scopes[index].dimensions}}" directory="{{directory}}" relative="{{allowRelative}}" disabled="{{busy || !!delegation}}" data-part="scopes" data-index="{{index}}" bind:change="dimensions" />
+          <view class="permission-section-head"><view class="authorization-label">{{scope.label}}</view><button wx:if="{{!delegation}}" class="secondary-btn ui-motion-button ui-action-compact ui-action-danger" data-part="scopes" data-index="{{index}}" disabled="{{busy}}" bindtap="removeGroup" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.removeCondition}}</button></view>
+          <authorization-dimensions wx:if="{{draft.policy.scopes[index].kind === 'assignmentScope'}}" value="{{draft.policy.scopes[index].dimensions}}" fixed="{{scope.fixed}}" directory="{{directory}}" relative="{{allowRelative}}" disabled="{{busy || !!delegation}}" data-part="scopes" data-index="{{index}}" bind:change="dimensions" />
           <block wx:else><view wx:for="{{scope.lines}}" wx:key="key" wx:for-item="line"><template is="authorizationLine" data="{{line}}" /></view></block>
           <view wx:if="{{delegation && draft.policy.scopes[index].kind === 'records'}}" class="permission-admin-meta">{{ui.recordsSummaryHelp}}</view>
         </view>
@@ -184,3 +195,4 @@
   <personnel-picker id="authorization-personnel-picker" visible="{{!!picker}}" title="{{picker === 'allocationSubjects' ? sections.allocationSubjectsTitle : picker === 'people' ? ui.unified.specifiedPeople : picker === 'delegates' || picker === 'delegateAssignments' ? ui.delegateRecipients : (ui[picker] || '')}}" options="{{pickerOptions}}" value="{{pickerValue}}" selectionLevel="{{picker === 'assignments' || picker === 'delegateAssignments' || picker === 'allocationSubjects' ? 'assignment' : 'person'}}" bind:confirm="confirmPersonnel" bind:cancel="closePersonnel" />
   <app-toast />
 </view>
+<view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />
