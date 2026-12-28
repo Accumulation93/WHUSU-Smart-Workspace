@@ -9,6 +9,7 @@ Component({
 options:{styleIsolation:'apply-shared'},
 properties:{
 label:String,
+layout:String,
 range:{type:null,value:[]},
 rangeKey:String,
 departmentContext:String,

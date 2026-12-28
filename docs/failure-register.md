@@ -1,5 +1,18 @@
 # 已经踩过的坑，和现在防止它再出现的东西
 
+## 2026-12-28 权限状态、迟到响应及考核看板
+
+- AUTH-32-02　普通评分把公示的旧拒绝当成持久状态，恢复时不再查询，撤权时旧名单可能滞留，任务 403、评优未公示也会互相干扰。换活动、换角色、离页时作废旧请求，各自核对任务、公示与评优。运行 scripts/scoring-publication-access-test.js。
+- AUTH-32-03　场地浏览和待审批共用加载状态，上一页签的权限错误会弹到当前页。仅对应页签接收结果，切回可重试。运行 scripts/venue-tab-visibility-test.js、scripts/venue-pending-panel-test.js。
+- AUTH-32-04　网页把资料缺项或请求失败错当无权或空名单。检查身份卡、管理权限、个人任务、公示与客观录入真实拒绝、读取失败和重试，运行 web/tests/e2e/permission-read-failures.spec.js 与 objective-scoring.spec.js。
+- AUTH-32-05　审核申请全部已读的迟到回包在下一页弹框或刷新旧身份。运行 server/test/auditListRecoveryMini.test.js 验证离开和本页读回。
+- AUTH-32-06　门户和验签读取失败误隐藏入口。只有同一人同一组织同一工作角色可临时沿用上次导航，进入后重新核权，明确拒绝立即撤下。运行 server/test/platformPermissionRecoveryMini.test.js。
+- AUTH-32-07　部门改名等推进组织级授权版本，成员目录、详情和导出误报无权。版本变化丢弃结果重新授权和组装一次，生成文件后也复核。模板变更终止保存并回滚，返回 409，不重放写操作。运行隔离库 server/test/authorizationIntegration.test.js 中 hrConcurrentAuthorizationCases。
+- AUTH-32-08　审核印章顺带读取身份字典，只有任务权限也加载成绩或无关目录，隐藏后旧导出打扰新操作。按页面实际能力加载，离开清除旧结果。运行 scripts/audit-stamp-access-test.js、scoring-directory-access-test.js、admin-tab-visibility-test.js、submission-feedback-test.js，验证 403、409、重新进入与预览文件返回。
+- DASH-32-01 至 04　统计不能只使用列表前 50 行或丢失筛选。分组对比应区分同名职能组、未录与零分。首版在微信窄屏及网页 520px 宽度存在末项遮挡，长列表滚动条可能挡分数。通用筛选行按需整行排列，保留默认横滑。运行 scripts/score-dashboard-test.js、list-filter-row-test.js、server/test/scoringResultDashboardMini.test.js、scoringResultPresentation.test.js、web/tests/e2e/score-dashboard.spec.js 与 admin-results.spec.js。现场核对首末项、筛选变化、分组标签及滚动位置。
+- DASH-32-05　看板选项和组别标签高度偏低，所有图表使用同色，难以识别大小。切换项使用通用页签高度，静态部门标签保留纵向留白，条形和圆环按原进度色阶渐变。执行 scripts/score-dashboard-test.js，匹配 0、35、65、100 和边界色值，复核微信及浏览器的分组末项和标签高度。
+- AUTH-32-09　评优保存结果待确认时，若重新读取被拒绝，不得把保存标成失败。运行 scripts/scoring-publication-access-test.js 区分普通草稿与提交后回读的标题和提示。
+
 ## 2026-12-28 评分结果并发变化误报无权
 
 - AUTH-32-01　读取成绩或任务时恰逢新增、修改、撤下评分，发送前的记录版本复核曾返回权限拒绝。发送前必须先复核授权及导出范围，再判断记录版本。查询遇到变动只允许重新鉴权并重算一次，重复冲突或导出冲突只返回 409 results_changed。不得发送旧结果，不得重放写入。隔离库运行 server/test/auditTemplateSaveIntegration.test.js 中的 scoringResultAuthorizationCases，验证并发改分、连续变动、新增不可见记录、真实撤权与写后回读。

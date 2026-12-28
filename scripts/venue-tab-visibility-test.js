@@ -19,9 +19,11 @@ const owned = 'venue.bookings.read';
 const approve = 'venue.bookings.approve';
 const history = 'venue.approvalHistory.read';
 const purposes = 'venue.purposes.create';
+const feedback = require('../miniprogram/locales/zh-CN/requestFeedback');
+const flush = () => new Promise(done => setImmediate(done));
 
 function setup(options = {}) {
-  const calls = [];
+  const calls = [], notices = [];
   const state = { access: options.access || rights([browse]), pending: [] };
   const snapshot = { role: options.role || 'user' };
   const session = {
@@ -45,9 +47,11 @@ function setup(options = {}) {
     if (name.endsWith('/authContext')) return { getRuntimeProfile: () => ({}) };
     if (name.endsWith('/actionFeedback')) return reason => calls.push(reason);
     if (name.endsWith('/api')) return {
-      getErrorText: () => 'network', showShortToast: () => calls.push('notice'),
+      getErrorText: localRequire(name).getErrorText,
+      showShortToast(message) { notices.push(message); calls.push('notice'); },
       async callFunction({ name: api }) {
         calls.push(api);
+        if (options.request) return options.request(api);
         assert.equal(api, 'listPendingVenueApprovals');
         return { status: 'success', pending: await state.pending };
       }
@@ -62,11 +66,117 @@ function setup(options = {}) {
   page._authorizationVisible = page._isPageVisible = true;
   page.data.canSubmitVenueBooking = options.assigned !== false;
   for (const key of ['loadMyBookings', 'loadVenues', 'loadPurposes', 'loadReferenceData', 'loadBookingsData']) {
+    if (options.request && ['loadVenues', 'loadPurposes'].includes(key)) continue;
     page[key] = () => calls.push(key);
   }
   page._initWeekStart = () => {};
-  return { page, state, calls };
+  return { page, state, calls, notices };
 }
+
+function switching() {
+  const reads = {};
+  const fixture = setup({ access: rights([browse, approve]), request(api) {
+    return new Promise((resolve, reject) => { reads[api] = { resolve, reject }; });
+  } });
+  return { ...fixture, reads };
+}
+
+test('离开待审批后返回的拒绝清除待办，不在场地目录弹出或结束目录加载', async () => {
+  const { page, notices, reads } = switching();
+  await page.refreshManagementAccess();
+  page.switchTab(tap('approvals'));
+  page.setData({ pending: [{ id: 'old' }] });
+  page.switchTab(tap('browse'));
+  reads.listPendingVenueApprovals.reject({ statusCode: 403 });
+  await flush();
+  assert.deepEqual(notices, []);
+  assert.equal(page.data.loading, true);
+  assert.equal(page.data.pending.length, 0);
+  assert.equal(page.data.pendingErrorText, feedback.forbidden);
+  reads.listVenuesForBooking.resolve({ status: 'success', venues: [] });
+  reads.listVenueBookingPurposes.resolve({ status: 'success', purposes: [] });
+  await flush();
+  assert.equal(page.data.loading, false);
+  page.switchTab(tap('approvals'));
+  assert.equal(page.data.pendingLoadFailed, false);
+  assert.equal(page.data.pendingErrorText, '');
+  reads.listPendingVenueApprovals.resolve({ status: 'forbidden' });
+  await flush();
+  assert.deepEqual(notices, [feedback.forbidden]);
+});
+
+test('离开浏览后目录与事由被拒不打断待审批，切回时重读并报告仍然存在的拒绝', async () => {
+  const { page, notices, calls, reads } = switching();
+  await page.refreshManagementAccess();
+  page.setData({ venues: [{ id: 'old' }], purposes: [{ id: 'old' }] });
+  page._ensureVenueDirectory();
+  page.switchTab(tap('approvals'));
+  reads.listVenuesForBooking.reject({ statusCode: 403 });
+  reads.listVenueBookingPurposes.resolve({ status: 'forbidden' });
+  await flush();
+  assert.deepEqual(notices, []);
+  assert.equal(page.data.loading, true);
+  assert.equal(page.data.venues.length, 0);
+  assert.equal(page.data.purposes.length, 0);
+  reads.listPendingVenueApprovals.resolve({ status: 'success', pending: [] });
+  await flush();
+  assert.equal(page.data.loading, false);
+  page.switchTab(tap('browse'));
+  assert.equal(calls.filter(name => name === 'listVenuesForBooking').length, 2);
+  assert.equal(calls.filter(name => name === 'listVenueBookingPurposes').length, 2);
+  reads.listVenuesForBooking.resolve({ status: 'forbidden' });
+  reads.listVenueBookingPurposes.resolve({ status: 'success', purposes: [] });
+  await flush();
+  assert.deepEqual(notices, [feedback.forbidden]);
+});
+
+test('重新核对权限失败后，迟到的场地目录和事由不能覆盖失败状态', async () => {
+  const { page, notices, state, reads } = switching();
+  await page.refreshManagementAccess();
+  page._ensureVenueDirectory();
+  state.access = new Error('network');
+  await page.refreshManagementAccess(true);
+  reads.listVenuesForBooking.resolve({ status: 'success', venues: [{ id: 'late' }] });
+  reads.listVenueBookingPurposes.reject({ statusCode: 403 });
+  await flush();
+  assert.deepEqual(notices, []);
+  assert.equal(page.data.loading, false);
+  assert.equal(page.data.venues.length, 0);
+  assert.equal(page.data.venueAccessError, feedback.readFailed);
+});
+
+test('权限拒绝后重试，等待期间清除旧拒绝，成功后才恢复可见项', async () => {
+  const { page, state } = setup({ access: Object.assign(new Error('denied'), { statusCode: 403 }) });
+  await page.refreshManagementAccess(true);
+  assert.equal(page.data.venueAccessError, feedback.forbidden);
+  let finish;
+  state.access = new Promise(resolve => { finish = resolve; });
+  page.retryVenueAccess();
+  assert.equal(page.data.venueAccessError, '');
+  assert.equal(page.data.venueTabs.browse, false);
+  finish(rights([browse]));
+  await flush();
+  assert.equal(page.data.venueTabs.browse, true);
+  assert.equal(page.data.venueAccessError, '');
+});
+
+test('管理直达和普通直达都先核对可用项，按权限读取场地目录和事由', async () => {
+  for (const management of [true, false]) {
+    let finish;
+    const { page, calls } = setup({ access: new Promise(resolve => { finish = resolve; }) });
+    page.applyNavigationBarMetrics = page.bindDialogKeyboard = page.startPolling = page._loadWorkContextState = () => {};
+    page._boundVenueChanged = () => {};
+    page.onLoad(management ? { area: 'management' } : {});
+    page.onShow();
+    assert.deepEqual(calls, []);
+    assert.equal(page.data.venueTabs.browse, undefined);
+    finish(management ? rights([purposes], [purposes]) : rights([browse]));
+    await flush();
+    assert.equal(page.data.activeTab, management ? 'management' : 'browse');
+    assert.equal(calls.filter(key => key === 'loadVenues').length, management ? 0 : 1);
+    assert.equal(calls.filter(key => key === 'loadPurposes').length, management ? 0 : 1);
+  }
+});
 
 test('无岗位仅浏览，单个选项不显示切换栏，点击隐藏项无效', async () => {
   const { page, calls } = setup({ assigned: false, access: rights([browse, owned, approve, history]) });

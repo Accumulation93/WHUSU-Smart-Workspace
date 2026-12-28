@@ -153,8 +153,9 @@ async function loadPolicy() {
   try {
     const access = await readCurrentAuthorizationAccess();
     if (!current()) return;
-    policyAllowed.value = Boolean(access && ['identity.cardPolicy.read', 'identity.cardPolicy.update']
-      .some(capability => access.grantedCapabilities.includes(capability)));
+    if (!access) throw createLocalError(copy.management.loadFailed);
+    policyAllowed.value = ['identity.cardPolicy.read', 'identity.cardPolicy.update']
+      .some(capability => access.grantedCapabilities.includes(capability));
     if (!policyAllowed.value) { clearPolicy(); return; }
     const result = requireSuccess(await callApi('getIdentityCardPolicy', {}));
     if (!current()) return;
@@ -163,11 +164,12 @@ async function loadPolicy() {
       if (draft.version === savedPolicy.version) policy.value = draft;
       else policyNotice.value = authorizationCopy.conflict;
     }
-  } catch (_) {
-    if (current() && policyAllowed.value) {
+  } catch (error) {
+    if (current() && (policyAllowed.value || managementOnly.value)) {
       policy.value = null;
       canUpdatePolicy.value = false;
-      policyNotice.value = copy.management.loadFailed;
+      policyNotice.value = error.statusCode === 403 || ['forbidden', 'authorization_forbidden', 'permission_denied'].includes(error.code)
+        ? authorizationCopy.forbidden : copy.management.loadFailed;
     }
   } finally { if (current()) policyLoading.value = false; }
 }

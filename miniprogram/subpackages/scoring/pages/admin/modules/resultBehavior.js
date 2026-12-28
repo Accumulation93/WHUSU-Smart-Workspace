@@ -16,6 +16,17 @@ const { groupLabels } = require('../../../../../utils/workGroupLabels');
 const pickerCopy = require('../../../../../locales/zh-CN/personnelPicker');
 const { roleTags } = require('../../../../../components/personnel-picker/personnelPickerModel');
 const { formatAuditTime, formatAuditDetailTime } = require('../../../../../utils/api');
+const resultFeedbackCopy = require('../../../../../locales/zh-CN/scoreDashboard');
+const { buildScoreDashboard, buildScoreComparisons, dashboardGradient } = require('../../../../../utils/scoreDashboard');
+const requestFeedback = require('../../../../../locales/zh-CN/requestFeedback');
+
+// 只在服务端确认查询期间有评分变动时提示重查。撤权仍按权限错误处理。
+function scoreResultNotice(error, exporting = false) {
+  if (!error) return '';
+  if (error.statusCode === 403 || error.status === 'forbidden') return requestFeedback.forbidden;
+  if (error.statusCode === 409 && error.status === 'results_changed') return resultFeedbackCopy.resultChanged(exporting);
+  return '';
+}
 
 const isAllValue = (value) => !value
   || value === localeCopy.copy_31d4595959
@@ -101,8 +112,105 @@ function returnFromResultDrill(page) {
   });
 }
 
+function colorBar(bar) {
+  const point = bar.offset == null ? bar.percent : bar.offset + (Number(bar.value) < 0 ? 0 : bar.percent);
+  const colors = dashboardGradient(point);
+  return { ...bar, fill: 'linear-gradient(90deg, ' + colors.start + ', ' + colors.end + ')' };
+}
+
+function multipleRoles(rows) {
+  if (!Array.isArray(rows)) return false;
+  const roles = new Map();
+  return rows.some(row => {
+    if (!row || !row.personId || !row.assignmentId) return false;
+    if (roles.has(row.personId)) return roles.get(row.personId) !== row.assignmentId;
+    roles.set(row.personId, row.assignmentId);
+    return false;
+  });
+}
+
 module.exports = Behavior({
+  data: {
+    resultDashboard: null,
+    dashboardLabels: {
+      scorerTotal: resultFeedbackCopy.scorerTotal, scorerDone: resultFeedbackCopy.scorerDone,
+      targetTotal: resultFeedbackCopy.targetTotal, targetScored: resultFeedbackCopy.targetScored,
+      scoringCompleted: resultFeedbackCopy.scoringCompleted, multipleRoles: resultFeedbackCopy.multipleRoles,
+      dimension: resultFeedbackCopy.comparison.dimensionLabel, metric: resultFeedbackCopy.comparison.metricLabel
+    }
+  },
   methods: {
+    prepareResultDashboard(result, mode) {
+      const input = {
+        mode, objectMode: this.data.resultTargetKind === 'object', stats: result.stats,
+        rows: result.overviewRows, departments: result.completionBoards && result.completionBoards.departments,
+        scorerRows: result.scorerCompletionRows
+      };
+      const panels = buildScoreDashboard(input, resultFeedbackCopy);
+      for (const panel of panels) {
+        if (panel.percent != null) panel.colors = dashboardGradient(panel.percent);
+        panel.bars = panel.bars.map(colorBar);
+        panel.bins = panel.bins.map(colorBar);
+      }
+      this._scoreComparisons = buildScoreComparisons(input, resultFeedbackCopy);
+      if (this._scoreComparisons.length) panels.push(this.comparisonPanel());
+      this._resultDashboardPanels = panels;
+      if (!panels.length) return null;
+      const index = panels.findIndex(panel => panel.key === this._resultDashboardKey) + 1;
+      this._resultDashboardKey = index ? panels[index - 1].key : '';
+      const scoped = ['department', 'identity', 'workGroup', 'groupName', 'sourceType']
+        .some(field => !isAllValue(this.data.resultFilters[field]));
+      return {
+        label: resultFeedbackCopy.label, index, panel: panels[index - 1] || null,
+        scope: scoped ? resultFeedbackCopy.scope : '',
+        multiple: multipleRoles(mode === 'completion' ? input.scorerRows : input.rows),
+        options: [resultFeedbackCopy.tabs.summary, ...panels.map(panel => panel.label)]
+      };
+    },
+
+    comparisonPanel() {
+      const groups = this._scoreComparisons;
+      const dimension = Math.max(0, groups.findIndex(group => group.key === this._comparisonDimension));
+      const group = groups[dimension];
+      const metric = Math.max(0, group.metrics.findIndex(chart => chart.key === this._comparisonMetric));
+      const selected = group.metrics[metric];
+      const chart = { ...selected, rows: selected.rows.map(colorBar) };
+      this._comparisonDimension = group.key;
+      this._comparisonMetric = chart.key;
+      return {
+        key: 'comparison', label: resultFeedbackCopy.tabs.comparison, dimension, metric, chart,
+        dimensions: groups.map(item => item.label), metrics: group.metrics.map(item => item.label)
+      };
+    },
+
+    onComparisonChange(event) {
+      const dashboard = this.data.resultDashboard;
+      if (!dashboard || !dashboard.panel || dashboard.panel.key !== 'comparison' || this.data.loadingMap.results) return;
+      const index = Number(event.detail.value);
+      const field = event.currentTarget.dataset.field;
+      if (!Number.isInteger(index) || index < 0 || index === dashboard.panel[field]) return;
+      const groups = this._scoreComparisons;
+      if (field === 'dimension' && groups[index]) this._comparisonDimension = groups[index].key;
+      else if (field === 'metric' && groups[dashboard.panel.dimension].metrics[index]) {
+        this._comparisonMetric = groups[dashboard.panel.dimension].metrics[index].key;
+      } else return;
+      const next = this.comparisonPanel();
+      this._resultDashboardPanels[dashboard.index - 1] = next;
+      this.setData({ 'resultDashboard.panel': next });
+    },
+
+    onResultDashboardChange(event) {
+      const dashboard = this.data.resultDashboard;
+      const index = Number(event.detail.value);
+      if (!dashboard || !Number.isInteger(index) || index < 0 || index >= dashboard.options.length
+        || index === dashboard.index || this.data.loadingMap.results) return;
+      this._resultDashboardKey = index ? this._resultDashboardPanels[index - 1].key : '';
+      this.setData({
+        'resultDashboard.index': index,
+        'resultDashboard.panel': this._resultDashboardPanels[index - 1] || null
+      });
+    },
+
     updateObjectResultOptions(result) {
       const rows = result.overviewRows || [];
       const options = result.filterOptions || {};
@@ -137,7 +245,11 @@ module.exports = Behavior({
       this._scoreResultsLoadedAt = 0;
     },
 
-    clearScoreResultsState(extraState) {
+    clearScoreResultsState(extraState, options = {}) {
+      this._resultDashboardKey = '';
+      this._comparisonDimension = this._comparisonMetric = '';
+      this._scoreComparisons = null;
+      this._resultDashboardPanels = null;
       this._resultDrillVisit = null;
       this._resultLoadSeq = Number(this._resultLoadSeq || 0) + 1;
       this.resultLoadToken = this._resultLoadSeq;
@@ -151,12 +263,15 @@ module.exports = Behavior({
       this.departmentScorerToken = '';
       this.scorerTargetPopupToken = '';
       this.setData({
-        loadingMap: { ...this.data.loadingMap, results: false },
+        ...(this.data.loadingMap ? { 'loadingMap.results': false } : { loadingMap: { results: false } }),
+        resultDashboard: null,
         resultTargetKind: this.data.currentActivityTargetKind || 'person', resultObjectGroupOptions: [localeCopy.copy_31d4595959], resultObjectSourceOptions: [localeCopy.copy_31d4595959], resultObjectSourceLabels: [localeCopy.copy_31d4595959],
-        'resultFilters.department': localeCopy.copy_31d4595959,
-        'resultFilters.identity': localeCopy.copy_31d4595959,
-        'resultFilters.workGroup': localeCopy.copy_31d4595959,
-        'resultFilters.groupName': localeCopy.copy_31d4595959, 'resultFilters.sourceType': localeCopy.copy_31d4595959,
+        ...(options.keepFilters ? {} : {
+          'resultFilters.department': localeCopy.copy_31d4595959,
+          'resultFilters.identity': localeCopy.copy_31d4595959,
+          'resultFilters.workGroup': localeCopy.copy_31d4595959,
+          'resultFilters.groupName': localeCopy.copy_31d4595959, 'resultFilters.sourceType': localeCopy.copy_31d4595959
+        }),
         scoreResultsRaw: {
           overviewRows: [], calculationRows: [], detailRows: [], recordRows: [], scorerCompletionRows: [],
           completionBoards: { departments: [], identities: [], workGroups: [] },
@@ -247,10 +362,20 @@ module.exports = Behavior({
         return;
       }
       const preserveExistingResult = options.reuseExisting === true && hasMatchingResult;
+      const tabRun = this._tabRun;
       const requestIsCurrent = () => this.resultLoadToken === loadToken
+        && this._pageVisible !== false && this._tabRun === tabRun
         && this._pageVisibilityGeneration === generation
         && this.data.currentActivityId === activityId
         && orgSession.isCurrent(requestSnapshot);
+      const reportFailure = error => {
+        const notice = scoreResultNotice(error);
+        if (!preserveExistingResult || notice) this.clearScoreResultsState();
+        if (error && (error.silent || error.status === 'activity_not_found')) return;
+        if (notice || !preserveExistingResult) {
+          appToast.showToast({ title: notice || getErrorText(error, localeCopy.copy_c59ab1ce4a), icon: 'none' });
+        }
+      };
 
       if (!activityId) {
         this.clearScoreResultsState();
@@ -292,14 +417,7 @@ module.exports = Behavior({
 
           if (!requestIsCurrent()) return;
 
-          if (result.status !== 'success') {
-            if (!preserveExistingResult) this.clearScoreResultsState();
-            if (result.status !== 'activity_not_found') {
-              appToast.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
-            }
-            this.setLoading('results', false);
-            return;
-          }
+          if (result.status !== 'success') return reportFailure(result);
 
           if (this.updateObjectResultOptions(result)) {
             // 旧筛选的回包不对应已恢复的控件。只针对失效项重读，沿用现有请求序号保护。
@@ -308,6 +426,7 @@ module.exports = Behavior({
           const overviewRows = result.overviewRows || [];
           this.setData({
             'scoreResultsRaw.stats': result.stats || {},
+            resultDashboard: this.prepareResultDashboard(result, viewMode),
             'scoreResultsRaw.overviewRows': overviewRows,
             resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
           });
@@ -336,18 +455,13 @@ module.exports = Behavior({
             return;
           }
 
-          if (result.status !== 'success') {
-            if (!preserveExistingResult) this.clearScoreResultsState();
-            if (result.status !== 'activity_not_found') {
-              appToast.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
-            }
-            return;
-          }
+          if (result.status !== 'success') return reportFailure(result);
 
           this.updateObjectResultOptions(result);
           this.setData({
             'scoreResultsRaw.stats': result.stats || {},
             'scoreResultsRaw.completionBoards': result.completionBoards || { departments: [] },
+            resultDashboard: this.prepareResultDashboard(result, viewMode),
             'scoreResultsRaw.scorerCompletionRows': [],
             resultFilterOptions: this.resultPeopleOptions(result, choicesKey)
           });
@@ -375,13 +489,7 @@ module.exports = Behavior({
             return;
           }
 
-          if (result.status !== 'success') {
-            if (!preserveExistingResult) this.clearScoreResultsState();
-            if (result.status !== 'activity_not_found') {
-              appToast.showToast({ title: result.message || localeCopy.copy_c59ab1ce4a, icon: 'none' });
-            }
-            return;
-          }
+          if (result.status !== 'success') return reportFailure(result);
 
           // 每一批都带筛选前的对象目录。中途失效时，旧 offset 和已合并的行不能继续使用。
           if (this.updateObjectResultOptions(result)) {
@@ -470,14 +578,7 @@ module.exports = Behavior({
         this._scoreResultsLoadedKey = resultRequestKey;
         this._scoreResultsLoadedAt = Date.now();
       } catch (error) {
-        if (!requestIsCurrent()) return;
-        if (!preserveExistingResult) this.clearScoreResultsState();
-        if (!preserveExistingResult) {
-          appToast.showToast({
-            title: getErrorText(error, localeCopy.copy_c59ab1ce4a),
-            icon: 'none'
-          });
-        }
+        if (requestIsCurrent()) reportFailure(error);
       } finally {
         if (this.resultLoadToken === loadToken) {
           this.setLoading('results', false);
@@ -514,11 +615,11 @@ module.exports = Behavior({
       this.targetRecordLoadToken = requestToken;
       const current = () => {
         const selected = this.data.selectedResultTarget || {};
-        return this.targetRecordLoadToken === requestToken && String(selected.targetId || selected.id || '') === targetId
+        return this._pageVisible !== false && this.targetRecordLoadToken === requestToken && String(selected.targetId || selected.id || '') === targetId
           && orgSession.isCurrent(organizationSnapshot) && this.data.currentActivityId === activityId;
       };
-      const fail = () => this.setData({
-        targetRecordLoading: false, targetRecordRows: [], targetRecordError: localeCopy.copy_6af651c0a8
+      const fail = error => this.setData({
+        targetRecordLoading: false, targetRecordRows: [], targetRecordError: scoreResultNotice(error) || localeCopy.copy_6af651c0a8
       });
       const revokedRecordId = String(options.revokedRecordId || '').trim();
       const keepRows = options.keepRows === true;
@@ -543,7 +644,7 @@ module.exports = Behavior({
         });
 
         if (!current()) return;
-        if (!result || result.status !== 'success' || !Array.isArray(result.targetRecordRows)) return fail();
+        if (!result || result.status !== 'success' || !Array.isArray(result.targetRecordRows)) return fail(result);
 
         const groupNames = resultGroupLabels(this, result.targetRecordRows.map(item =>
           item.scorerHistoricalAssignmentUnavailable ? {} : {
@@ -589,7 +690,7 @@ module.exports = Behavior({
           targetRecordRows: targetRows
         });
       } catch (error) {
-        if (current()) fail();
+        if (current()) fail(error);
       }
     },
 
@@ -616,11 +717,11 @@ module.exports = Behavior({
       // 明细读取由弹窗自身展示进度。关闭时作废请求即可，不能占用写操作的切页锁。
       const requestToken = {};
       this.recordDetailLoadToken = requestToken;
-      const current = () => this.recordDetailLoadToken === requestToken && this.data.recordDetailPopupVisible
+      const current = () => this._pageVisible !== false && this.recordDetailLoadToken === requestToken && this.data.recordDetailPopupVisible
         && orgSession.isCurrent(organizationSnapshot) && this.data.currentActivityId === activityId;
-      const showRecordDetailLoadError = () => {
+      const showRecordDetailLoadError = error => {
         this.closeScoreRecordDetail();
-        appToast.showToast({ title: localeCopy.copy_0dce54533e, icon: 'none' });
+        appToast.showToast({ title: scoreResultNotice(error) || localeCopy.copy_0dce54533e, icon: 'none' });
       };
       this.setData({
         recordDetailPopupVisible: true,
@@ -639,7 +740,7 @@ module.exports = Behavior({
         if (!detail || String(detail.recordId || '') !== recordId || !detail.scorer || !detail.target
           || !Array.isArray(detail.templates) || !detail.templates.length
           || detail.templates.some(template => !template || !Array.isArray(template.questions) || !template.questions.length)) {
-          return showRecordDetailLoadError();
+          return showRecordDetailLoadError(result);
         }
 
         // 只有同名时才补上岗位。按记录定位提交时的标签，不用姓名关联历史资料。
@@ -669,7 +770,7 @@ module.exports = Behavior({
           expandedScoreLabelMap: {}
         });
       } catch (error) {
-        if (current()) showRecordDetailLoadError();
+        if (current()) showRecordDetailLoadError(error);
       }
     },
 
@@ -719,6 +820,8 @@ module.exports = Behavior({
     },
 
     resetCurrentResultRows() {
+      this._scoreComparisons = null;
+      this._resultDashboardPanels = null;
       this._resultDrillVisit = null;
       const viewMode = this.data.resultFilters.viewMode || 'overview';
 
@@ -746,6 +849,7 @@ module.exports = Behavior({
 
       this.setData({
         scoreResultsRaw: nextRaw,
+        resultDashboard: null,
         selectedResultTarget: null,
         targetRecordLoading: false,
         targetRecordError: '',
@@ -1003,7 +1107,7 @@ module.exports = Behavior({
         if (!current()) return;
 
         if (result.status !== 'success') {
-          appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
+          appToast.showToast({ title: scoreResultNotice(result) || localeCopy.copy_e52119b17e, icon: 'none' });
           this.setData({ departmentScorerLoading: false });
           return;
         }
@@ -1039,7 +1143,7 @@ module.exports = Behavior({
         if (rows.length) positionResultDrill(this, visit, true);
       } catch (error) {
         if (!current()) return;
-        appToast.showToast({ title: localeCopy.copy_5b26233f5a, icon: 'none' });
+        appToast.showToast({ title: scoreResultNotice(error) || localeCopy.copy_5b26233f5a, icon: 'none' });
         this.setData({ departmentScorerLoading: false });
       }
     },
@@ -1084,7 +1188,7 @@ module.exports = Behavior({
         if (!current()) return;
 
         if (result.status !== 'success') {
-          appToast.showToast({ title: result.message || localeCopy.copy_e52119b17e, icon: 'none' });
+          appToast.showToast({ title: scoreResultNotice(result) || localeCopy.copy_e52119b17e, icon: 'none' });
           this.setData({ scorerTargetPopupLoading: false });
           return;
         }
@@ -1110,7 +1214,7 @@ module.exports = Behavior({
         });
       } catch (error) {
         if (!current()) return;
-        appToast.showToast({ title: localeCopy.copy_f6a9d3621a, icon: 'none' });
+        appToast.showToast({ title: scoreResultNotice(error) || localeCopy.copy_f6a9d3621a, icon: 'none' });
         this.setData({ scorerTargetPopupLoading: false });
       }
     },
@@ -1192,6 +1296,7 @@ module.exports = Behavior({
         resultFilters: nextFilters,
         'resultFilterOptions.workGroups': this.buildWorkGroupFilterOptions(nextFilters.department)
       });
+      if (field === 'viewMode') this._resultDashboardKey = '';
       this.resetCurrentResultRows();
       this.loadScoreResults({ append: false });
     },
@@ -1203,22 +1308,27 @@ module.exports = Behavior({
         return;
       }
 
-      const _this = this;
+      const request = orgSession.beginRequest(this, 'scoreResultsExportChoice');
+      const activityId = this.data.currentActivityId;
       appToast.showActionSheet({
         itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
-        success: function (res) {
+        success: res => {
+          if (!orgSession.isRequestCurrent(this, request) || this.data.currentActivityId !== activityId) return;
           const format = res.tapIndex === 0 ? 'csv' : 'excel';
-          _this._doExportScoreResults(report, format);
+          this._doExportScoreResults(report, format);
         }
       });
     },
 
     async _doExportScoreResults(report, format) {
       if (this.data.authorizationEnforced && !(report === 'completion' ? this.data.canExportScoreTasks : this.data.canExportScoreResults)) return showActionIssue('forbidden');
+      const request = orgSession.beginRequest(this, 'scoreResultsExport:' + report);
+      const activityId = this.data.currentActivityId;
+      const current = () => orgSession.isRequestCurrent(this, request) && this.data.currentActivityId === activityId;
       this.setLoading('export_' + report, true);
       try {
         const result = await this.callCloud('exportScoreResults', {
-          activityId: this.data.currentActivityId,
+          activityId,
           timezone: this.data.systemConfig.timezone,
           reportType: report,
           format: format,
@@ -1230,6 +1340,7 @@ module.exports = Behavior({
           }
         });
 
+        if (!current()) return;
         if (result.status === 'too_large') {
           appToast.showModal({
             content: scoringExtension.exportTooLarge({
@@ -1241,15 +1352,16 @@ module.exports = Behavior({
           return;
         }
         if (result.status !== 'success' || !result.fileContent || !result.fileName) {
-          appToast.showToast({ title: result.message || localeCopy.copy_2b61466286, icon: 'none' });
+          appToast.showToast({ title: scoreResultNotice(result, true) || localeCopy.copy_2b61466286, icon: 'none' });
           return;
         }
 
         saveAndShareFile(result.fileContent, result.fileName, result.extension || 'csv');
       } catch (error) {
-        appToast.showToast({ title: localeCopy.copy_2b61466286, icon: 'none' });
+        if (!current() || (error && error.silent)) return;
+        appToast.showToast({ title: scoreResultNotice(error, true) || localeCopy.copy_2b61466286, icon: 'none' });
       } finally {
-        this.setLoading('export_' + report, false);
+        if (orgSession.isRequestCurrent(this, request)) this.setLoading('export_' + report, false);
       }
     },
 

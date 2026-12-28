@@ -1,0 +1,27 @@
+/* 颜色、字号和间距由 app.wxss 加载的共享筛选样式提供。 */
+:host {
+  display: block;
+  min-width: 0;
+}
+
+/* 有限个短选项整行铺开。窄屏或长指标名允许分行，默认横滑路径不变。 */
+.ui-list-filter-fit .ui-list-filter-track {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 1px;
+}
+.ui-list-filter-fit .ui-list-filter-track > .ui-list-filter-chip {
+  flex: 1 1 auto;
+  padding-inline: 4px;
+  min-width: 0;
+  max-width: none;
+}
+@media (max-width: 519px) {
+  .ui-list-filter-pairs .ui-list-filter-track > .ui-list-filter-chip { flex-basis: 45%; }
+}
+@media (max-width: 359px) {
+  .ui-list-filter-six .ui-list-filter-track > .ui-list-filter-chip { flex-basis: 30%; }
+}

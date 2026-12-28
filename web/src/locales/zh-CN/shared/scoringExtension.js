@@ -127,7 +127,7 @@ const sharedModule = Object.freeze({
     sameWorkGroup: '与评分人同职能组',
     sameIdentity: '与评分人身份类别相同',
     all: '不限工作角色',
-    assignmentCount: count => `已选 ${count} 个工作角色`,
+    assignmentCount: count => `已选 ${count} 人`,
     values: names => names.join('、'),
     summary: parts => parts.join(' · '),
     targetsRequired: '请选择被评分人的工作角色。',

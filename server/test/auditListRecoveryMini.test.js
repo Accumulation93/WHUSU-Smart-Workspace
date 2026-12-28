@@ -34,7 +34,7 @@ function mount(name, options = {}) {
       if (options.prepare && id.endsWith('/auditInk')) return { prepareSignatureWidths: options.prepare };
       if (id.endsWith('/eventBus')) return { emit() {} };
       if (id.endsWith('/navigationBarMetrics')) return { getNavigationBarMetrics: () => ({ totalHeight: 88 }) };
-      if (id.endsWith('/appToast')) return { showModal: value => notices.push(value.content) };
+      if (id.endsWith('/appToast')) return options.appToast || { showModal: value => notices.push(value.content) };
       if (id.endsWith('/trustedNavigation')) return {
         navigateToTrustedRoute: url => routes.push(url), reLaunchTrustedRoute: url => routes.push(url)
       };
@@ -220,6 +220,43 @@ for (const [name, field, size] of [['mySubmissions', 'submissions', 50], ['myApp
     assert.ok(view.markup.includes('wx:elif="{{!' + field + '.length}}"'));
   });
 }
+
+test('全部已读在离页或换岗后不提示、不刷新旧列表，也不结束其他页面的加载', async () => {
+  for (const outcome of ['forbidden', 'http', 'success']) {
+    for (const leave of ['hide', 'switch']) {
+      let resolve, reject, hidden = 0;
+      const view = mount('mySubmissions', { appToast: { showLoading() {}, hideLoading() { hidden++; } } });
+      view.page.data.hasUnread = true;
+      view.respond(() => new Promise((done, fail) => { resolve = done; reject = fail; }));
+      const pending = view.page.markAllRead();
+      if (leave === 'hide') view.page.onHide();
+      else view.session.contextId = 'next';
+      if (outcome === 'http') reject({ statusCode: 403 });
+      else resolve({ status: outcome });
+      await pending;
+      assert.deepEqual(view.calls.map(item => item.name), ['markAllSubmissionsRead']);
+      assert.deepEqual(view.notices, []);
+      assert.equal(hidden, 0);
+    }
+  }
+});
+
+test('全部已读本页被拒仍有提示，成功时仅回读一次并核对未读状态', async () => {
+  const feedback = require('../../miniprogram/locales/zh-CN/requestFeedback');
+  let hidden = 0;
+  const { page, respond, calls, notices } = mount('mySubmissions', { appToast: { showLoading() {}, hideLoading() { hidden++; } } });
+  page.data.hasUnread = true;
+  respond(() => ({ status: 'forbidden' }));
+  await page.markAllRead();
+  assert.deepEqual(notices, [feedback.forbidden]);
+  assert.equal(page.data.hasUnread, true);
+  respond(request => request.name === 'markAllSubmissionsRead' ? { status: 'success' }
+    : { status: 'success', submissions: [{ id: 'case', isUnread: false }] });
+  await Promise.all([page.markAllRead(), page.markAllRead()]);
+  assert.deepEqual(calls.map(item => item.name), ['markAllSubmissionsRead', 'markAllSubmissionsRead', 'listMySubmissions']);
+  assert.equal(page.data.hasUnread, false);
+  assert.equal(hidden, 2);
+});
 
 test('三处审批列表只在标题与单号不同时追加单号', () => {
   for (const name of ['mySubmissions', 'myApprovalHistory', 'pendingApprovals']) {

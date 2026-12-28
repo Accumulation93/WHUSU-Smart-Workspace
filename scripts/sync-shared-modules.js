@@ -23,6 +23,7 @@ const MANIFEST = [
   { source: 'shared/hrImportIssueView.js', targets: [{ path: 'miniprogram/utils/hrImportIssueView.js' }, { path: 'web/src/shared/hrImportIssueView.js', format: 'esm' }] },
   { source: 'shared/messageFactsView.js', targets: [{ path: 'miniprogram/utils/messageFactsView.js' }, { path: 'web/src/shared/messageFactsView.js', format: 'esm' }] },
   { source: 'shared/scoringPublicationView.js', targets: [{ path: 'miniprogram/utils/scoringPublicationView.js' }, { path: 'web/src/shared/scoringPublicationView.js', format: 'esm' }] },
+  { source: 'shared/scoreDashboard.js', targets: [{ path: 'miniprogram/utils/scoreDashboard.js' }, { path: 'web/src/shared/scoreDashboard.js', format: 'esm' }] },
   { source: 'shared/scoringObjectChoices.js', targets: [{ path: 'miniprogram/utils/scoringObjectChoices.js' }, { path: 'web/src/shared/scoringObjectChoices.js', format: 'esm' }] },
   { source: 'shared/locales/zh-CN/objectiveScoring.js', targets: [{ path: 'server/src/locales/zh-CN/objectiveScoring.js' }] },
   { source: 'shared/objectiveScoreTable.js', targets: [

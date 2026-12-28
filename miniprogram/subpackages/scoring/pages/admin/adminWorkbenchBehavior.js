@@ -46,6 +46,17 @@ const hrProfileMigrationBehavior = require('./modules/hrProfileMigrationBehavior
 const migrationCopy = require('../../../../locales/zh-CN/hrProfileMigration');
 const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 
+// 选择图片时微信会临时隐藏页面。移除读取到的目录、详情与名单，保留当前上传表单。
+function emptyAuditDirectories() {
+  return {
+    auditFlowTemplates: [], auditTemplateLoadError: '', auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '',
+    auditSubmissions: [], auditSubmissionDetail: null, auditSubmissionDetailVisible: false,
+    stamps: [], stampLoadError: '',
+    stampGrantVisible: false, stampGrantId: '', stampGrantContext: '', stampGrantOptions: [],
+    stampGrantValue: [], stampGrantLoading: false, stampGrantSaving: false, stampGrantError: ''
+  };
+}
+
 module.exports = Behavior({
   behaviors: [
     pageKeyboardBehavior,
@@ -712,21 +723,10 @@ module.exports = Behavior({
         auditStarterConditionEditorVisible: false,
         auditMultiPickerVisible: false, auditMultiPickerItems: [], auditMultiPickerValue: [], auditMultiPickerFilters: [], auditMultiPickerDeptTabs: [],
         auditAssignmentPickerVisible: false, auditAssignmentPickerOptions: [], auditAssignmentPickerValue: [], auditAssignmentPickerHint: '',
-        auditSubmissionDetailVisible: false,
-        stampGrantVisible: false,
-        stampGrantId: '',
-        stampGrantOptions: [],
-        stampGrantValue: [],
-        stampGrantSaving: false,
-        stampGrantError: '',
-        stampLoadError: '',
+        ...emptyAuditDirectories(),
         stampForm: { id: '', name: '', imageData: '' }, stampFormError: '', stampImagePreview: '', stampImageReading: false,
         verificationFilePath: '', verificationFileName: '', verificationFileReading: false, verificationFileSize: 0,
         verificationInputNumber: '', verificationResult: null,
-        auditFlowTemplates: [], auditTemplateLoadError: '',
-        auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '',
-        stamps: [],
-        auditSubmissions: [],
         verificationPermissions: [],
         loadingMap: {}, deletingAuditSubmission: ''
       });
@@ -748,13 +748,13 @@ module.exports = Behavior({
       eventBus.on('org:changed', this._boundOnOrgChanged);
     }
     this.startPermissionCheckGuard();
-    this.bootstrapPage().then(() => {
-      if (!this._pageVisible || !this.data.hasPermission || !orgSession.isCurrent(consumed.snapshot)) return null;
-      const activeTab = this.data.activeTab;
-      if (this._subApp === 'scoring' && ['results', 'publications'].indexOf(activeTab) >= 0) {
-        return this._refreshActiveOrganizationTab(activeTab);
-      }
-      return null;
+    const tabRun = this._tabRun;
+    return this.bootstrapPage().then(() => {
+      if (this._subApp !== 'scoring' || !this._pageVisible || !this.data.hasPermission
+        || tabRun !== this._tabRun || !orgSession.isCurrent(consumed.snapshot)) return;
+      // 初始化已读取活动目录。进入结果页只需加载对应数据，切换期间由新页签自行加载。
+      if (this.data.activeTab === 'results') return this.loadScoreResults();
+      if (this.data.activeTab === 'publications') return this.loadPublicationActivityOptions();
     });
   },
 
@@ -783,24 +783,35 @@ module.exports = Behavior({
     this._auditPersonnelSource = [];
     this._hrList = [];
     // 微信文件选择器会短暂隐藏宿主。恢复权限校验时只保留内联表单，不展示旧目录。
-    this.setData({ user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
+    const hiddenState = { user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
       objectivePending: this.data.activeTab === 'rules' && this.data.hasPermission,
       ...(this.data.scoringWorkspace ? {
         activitySourceLoading: false, 'loadingMap.activities': false, 'loadingMap.rules': false,
         'loadingMap.departments': false, 'loadingMap.identities': false, 'loadingMap.workGroups': false,
-        'loadingMap.templates': false, 'loadingMap.results': false, 'loadingMap.publications': false
+        'loadingMap.templates': false, 'loadingMap.results': false, 'loadingMap.publications': false,
+        'loadingMap.export_overview': false, 'loadingMap.export_detail': false, 'loadingMap.export_completion': false
       } : {}),
       identityPreview: null, identityVisibleList: [], identityNatureOptions: [], identityActionNotice: '',
       authBatchOutcome: null, authActionLoadingKey: '',
       savingDetailHr: false, personCorrectionVisible: false, personCorrectionPreview: null,
       personCorrectionConfirmed: false, personCorrectionProfileValues: {},
-      auditTemplateDirectoryReady: false, auditTemplateDirectoryError: '', 'loadingMap.auditTemplateDirectory': false,
+      ...(this._subApp === 'audit' ? {
+        ...emptyAuditDirectories(),
+        'loadingMap.auditTemplateDirectory': false, 'loadingMap.auditTemplates': false,
+        'loadingMap.auditSubmissions': false, 'loadingMap.auditProgress': false, 'loadingMap.auditStamps': false
+      } : {}),
       auditPersonnelPickerVisible: false, auditPersonnelPickerOptions: [], auditPersonnelPickerValue: [],
       auditMultiPickerVisible: false, auditMultiPickerItems: [], auditMultiPickerValue: [], auditMultiPickerFilters: [], auditMultiPickerDeptTabs: [],
       auditAssignmentPickerVisible: false, auditAssignmentPickerOptions: [], auditAssignmentPickerValue: [], auditAssignmentPickerHint: '',
       verificationPermissions: [], verificationGrantHrId: '', verificationGrantHrName: '', verificationResult: null,
       'loadingMap.verifyChain': false,
-      managedDepartmentList: [], managedIdentityList: [], managedWorkGroupList: [] });
+      managedDepartmentList: [], managedIdentityList: [], managedWorkGroupList: [] };
+    // 打开系统文件预览也会暂离。保留活动和筛选，返回并重新授权后再读结果与明细。
+    if (this.data.scoringWorkspace) {
+      this.clearScoreResultsState(hiddenState, { keepFilters: true });
+    } else {
+      this.setData(hiddenState);
+    }
     this.unbindDialogKeyboard();
     this.clearPermissionCheckGuard();
     if (this.cancelHrTemplateSaveContinuation) this.cancelHrTemplateSaveContinuation();
@@ -1057,6 +1068,7 @@ module.exports = Behavior({
       this._bootstrapKey = '';
       this._visibleTabs = [];
       this.setData({ user: null, hasPermission: false, visibleTabs: [], permissionChecked: true, isSuperAdmin: false,
+        ...(this._subApp === 'audit' ? emptyAuditDirectories() : {}),
         canReadOrganizations: false, canRenameOwnOrganization: false, organizationList: [], orgFormVisible: false,
         canManageAdmins: false, canReadAdmins: false, canWriteAdmins: false, permissionNotice: authorizationCopy.operationFailed });
       return;
@@ -1184,6 +1196,7 @@ module.exports = Behavior({
       adminProfile.adminLevel || '',
       access.mode,
       access.revision,
+      this._subApp === 'audit' ? Object.keys(actionCapabilities).filter(key => key.startsWith('audit.')).sort().join(',') : '',
       this._visibleTabs.join(','),
       hrInfoModes.join(','),
       personalAvailable,
@@ -1204,6 +1217,14 @@ module.exports = Behavior({
     const orgFormData = this.data.orgFormData;
     const orgFormVisible = this.data.orgFormVisible && (isSuperAdmin
       || (canRenameOwnOrganization && orgFormData.id === activeOrgId));
+    if (this._subApp === 'audit' && this.data.stampForm && this.data.stampForm.id
+        && (!allowed(['audit.stamps'], ['audit.stamps.read']) || !allowed(['audit.stamps'], ['audit.stamps.update']))) {
+      this.startCreateStamp();
+    }
+    if (this._subApp === 'audit' && this.data.auditTemplateForm && this.data.auditTemplateForm.id
+        && (!allowed(['audit.templates'], ['audit.templates.read']) || !allowed(['audit.templates'], ['audit.templates.update']))) {
+      this.startCreateAuditTemplate();
+    }
 
     this.clearPermissionCheckGuard();
     this.setData({
@@ -1211,6 +1232,7 @@ module.exports = Behavior({
       heroTone: activeRole === 'admin' ? 'admin' : 'blue',
       authorizationEnforced: access.mode === 'enforced',
       actionCapabilities,
+      ...(this._subApp === 'audit' ? emptyAuditDirectories() : {}),
       hasPermission: this._visibleTabs.length > 0,
       permissionNotice,
       objectivePending: false,
@@ -1284,7 +1306,7 @@ module.exports = Behavior({
       const visibleTabs = (this._visibleTabs || []).filter(tab => tab !== 'rules' || this.data.subjectiveAvailable);
       if (!visibleTabs.length) return;
       if (this._subApp === 'audit') {
-        if (access.mode !== 'enforced') {
+        if (access.mode !== 'enforced' && visibleTabs.indexOf('auditTemplates') >= 0) {
           await Promise.all([this.loadDepartmentList(), this.loadIdentityList(), this.loadHrList()]);
           await this.loadWorkGroupList();
         }
@@ -1345,12 +1367,13 @@ module.exports = Behavior({
       }
 
       const needsActivity = ['activities', 'rules', 'results','templates'].some((tab) => visibleTabs.indexOf(tab) >= 0);
-      const publicationOnly = this.data.authorizationEnforced && visibleTabs.every(tab => tab === 'publications');
-      const scoringLoads = publicationOnly ? [] : [this.loadDepartmentList(), this.loadIdentityList()];
+      // 统一授权时，规则、公示和结果各自返回可见候选，不能再用整个人事目录覆盖。
+      const useLegacyDirectory = !this.data.authorizationEnforced;
+      const scoringLoads = useLegacyDirectory ? [this.loadDepartmentList(), this.loadIdentityList()] : [];
       if (needsActivity) scoringLoads.push(this.loadActivityList());
       if (visibleTabs.indexOf('templates') >= 0 || (!this.data.authorizationEnforced && visibleTabs.indexOf('rules') >= 0)) scoringLoads.push(this.loadTemplateList());
       await Promise.all(scoringLoads);
-      if (!publicationOnly) await this.loadWorkGroupList();
+      if (useLegacyDirectory) await this.loadWorkGroupList();
       if (visibleTabs.indexOf('rules') >= 0) await this.loadRuleList();
     };
 
@@ -1494,10 +1517,10 @@ module.exports = Behavior({
       this.loadActivityList().then(() => {
         if (run === this._tabRun && this.data.activeTab === 'rules') this.loadRuleList();
       });
-      if (!this.data.departmentList.length) {
+      if (!this.data.authorizationEnforced && !this.data.departmentList.length) {
         this.loadDepartmentList();
       }
-      if (!this.data.identityList.length) {
+      if (!this.data.authorizationEnforced && !this.data.identityList.length) {
         this.loadIdentityList();
       }
     }
@@ -1514,7 +1537,6 @@ module.exports = Behavior({
     }
     if (tab === 'auditStamps') {
       this.loadStamps();
-      if (!this.data.identityList.length) this.loadIdentityList();
     }
     if (tab === 'auditSubmissions') {
       this.loadAuditSubmissions();

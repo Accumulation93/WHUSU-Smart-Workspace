@@ -9,6 +9,7 @@ const { saveAndShareFile } = require('../../package-resources/utils/tableFile');
 const orgSession = require('../../../../utils/orgSession');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
+const resultFeedbackCopy = require('../../package-resources/locales/zh-CN/scoreDashboard');
 
 function buildOptions(values = []) {
   return [localeCopy.copy_31d4595959, ...values.filter(Boolean)];
@@ -35,6 +36,10 @@ function requestFilters(data) {
 }
 
 function reportReadFailure(error) {
+  if (error && error.statusCode === 409 && error.status === 'results_changed') {
+    appToast.showModal({ content: resultFeedbackCopy.resultChanged(), showCancel: false });
+    return;
+  }
   const denied = error && (error.status === 'forbidden' || error.statusCode === 403);
   showActionIssue(denied ? 'forbidden' : 'read');
 }
@@ -465,7 +470,11 @@ Page({
       saveAndShareFile(result.fileContent, result.fileName || localeCopy.copy_47d48f32f4, result.extension || 'csv');
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) {
-        showShortToast(getErrorText(error, localeCopy.copy_2b61466286));
+        if (error && error.statusCode === 409 && error.status === 'results_changed') {
+          appToast.showModal({ content: resultFeedbackCopy.resultChanged(true), showCancel: false });
+        } else {
+          showShortToast(getErrorText(error, localeCopy.copy_2b61466286));
+        }
       }
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setExportLoading(reportType, false);

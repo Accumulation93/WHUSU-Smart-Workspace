@@ -7,6 +7,7 @@ import personnel from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
+import dashboardCopy from '../../src/locales/zh-CN/shared/scoreDashboard.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 const target = (id, name, score, department = 'Department A') => ({ id, targetId: id, name, finalScore: score, department, identity: 'Identity A', workGroup: department === 'Department A' ? 'Group A' : '', expectedScorerCount: 2, submittedScorerCount: 1 });
 async function setup(page) {
@@ -262,8 +263,8 @@ for (const targetKind of ['person', 'object']) {
     const summary = page.locator('.result-summary');
     const labels = summary.locator('.muted');
     const counts = summary.locator('.stat-value');
-    const overview = [targetKind === 'object' ? extension.objectTotal : ui.copy_54f375d40f,
-      targetKind === 'object' ? extension.objectScored : ui.copy_4adc175789, ui.copy_4b11a94d96, ui.copy_e067049fe8];
+    const overview = [targetKind === 'object' ? extension.objectTotal : dashboardCopy.targetTotal,
+      targetKind === 'object' ? extension.objectScored : dashboardCopy.targetScored, ui.copy_4b11a94d96, dashboardCopy.scoringCompleted];
     await expect(labels).toHaveText(overview);
     await expect(counts).toHaveText(['5', '3', '7', '1']);
     for (const label of [ui.copy_03f903662b, ui.copy_8b73330188, ui.copy_779db553f1]) {
@@ -273,7 +274,7 @@ for (const targetKind of ['person', 'object']) {
       await selector.selectOption('completion');
       await expect(counts).toHaveCount(0);
     } finally { release(); }
-    await expect(labels).toHaveText([ui.copy_b9b9929aee, ui.copy_2220286f1c]);
+    await expect(labels).toHaveText([dashboardCopy.scorerTotal, dashboardCopy.scorerDone]);
     await expect(counts).toHaveText(['2', '1']);
     await expect(page.locator('.result-panel').getByText(ui.copy_1a978b0d52, { exact: true })).toBeVisible();
     await expect(page.getByLabel(ui.copy_caeab5d89c, { exact: true })).toHaveCount(0);

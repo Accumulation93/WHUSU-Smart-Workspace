@@ -158,6 +158,10 @@
 
     <!-- 无搜索结果 -->
     <view class="notification-empty" wx:if="{{!portalServicesReady}}"><app-loading /></view>
+    <view class="portal-message-partial" wx:elif="{{portalServicesError}}">
+      <text>{{portalServicesError}}</text>
+      <button class="secondary-btn ui-motion-button" disabled="{{portalServicesRetrying}}" bindtap="retryPortalServices" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{portalServicesRetrying}}" />{{copy.authRetryAction}}</button>
+    </view>
     <view class="notification-empty" wx:elif="{{!filteredPortalCards.length}}">
       <text class="notification-empty-text">{{appSearchKeyword ? copy.noMatchingApps : copy.noApps}}</text>
     </view>

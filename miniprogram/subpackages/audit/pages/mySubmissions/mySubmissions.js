@@ -180,21 +180,22 @@ Page({
   },
 
   async markAllRead() {
-    if (!this.data.hasActiveAssignment || !this.data.hasUnread || this.data.loadError || this.data.loading || this._markingRead) return;
-    this._markingRead = true;
+    if (this._visible === false || !this.data.hasActiveAssignment || !this.data.hasUnread || this.data.loadError || this.data.loading) return;
+    if (this._markingRead && orgSession.isRequestCurrent(this, this._markingRead)) return;
+    const request = orgSession.beginRequest(this, 'markAllSubmissionsRead');
+    const current = () => this._visible !== false && orgSession.isRequestCurrent(this, request);
+    this._markingRead = request;
     appToast.showLoading({ title: localeCopy.copy_00a471585c });
     try {
       const res = await callFunction({ name: 'markAllSubmissionsRead', data: {} });
-      if (res.status === 'success') {
-        await this.loadData();
-      } else {
-        showShortToast(res.message || localeCopy.copy_0531ed9e78);
-      }
+      if (!current()) return;
+      if (!res || res.status !== 'success') throw res;
+      await this.loadData();
     } catch (e) {
-      showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
+      if (current()) showShortToast(getErrorText(e, localeCopy.copy_0531ed9e78));
     } finally {
-      this._markingRead = false;
-      appToast.hideLoading();
+      if (this._markingRead === request) this._markingRead = null;
+      if (current()) appToast.hideLoading();
     }
   }
 });

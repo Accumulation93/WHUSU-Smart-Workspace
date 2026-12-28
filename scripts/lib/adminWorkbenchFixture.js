@@ -16,19 +16,21 @@ function workbench(subApp, capabilities, directory = empty, embeddedWorkbench = 
   const file = path.join(admin, 'adminWorkbenchBehavior.js');
   const localRequire = createRequire(file);
   const calls = [];
-  const state = { capabilities, directory, session, calls };
+  const state = { capabilities, directory, session, calls, accessReads: 0, mode: 'enforced',
+    profile: { id: 'one', adminLevel: 'admin' } };
   const context = {
     module: { exports: {} }, Behavior: value => value, clearTimeout, setTimeout,
     require(name) {
-      if (name.endsWith('/authContext')) return { getRuntimeProfile: () => ({ id: 'one', adminLevel: 'admin' }) };
+      if (name.endsWith('/authContext')) return { getRuntimeProfile: () => state.profile, refreshCatalog: async () => {} };
       if (name.endsWith('/orgSession')) return {
         getSnapshot: () => state.session, isCurrent: value => value === state.session,
         consume: () => ({ snapshot: state.session, changed: true }), invalidateRequests() {}
       };
       if (name.endsWith('/authorizationAccess')) return {
         readCurrentAuthorizationAccess: async () => {
+          state.accessReads++;
           if (state.accessError) throw state.accessError;
-          return { mode: 'enforced', grantedCapabilities: state.capabilities };
+          return { mode: state.mode, grantedCapabilities: state.capabilities };
         }
       };
       if (name.endsWith('/api')) return { callFunction({ name }) { calls.push(name); return state.directory; } };
@@ -43,7 +45,7 @@ function workbench(subApp, capabilities, directory = empty, embeddedWorkbench = 
     data: { ...definition.data, embeddedWorkbench },
     setData(patch) { Object.assign(this.data, patch); },
     triggerEvent(name) { calls.push(name); },
-    bindDialogKeyboard() {}, clearScoreResultsState() {}, updateHrFormOptions() {},
+    bindDialogKeyboard() {}, unbindDialogKeyboard() {}, clearScoreResultsState() {}, updateHrFormOptions() {},
     _boundOnOrgChanged() {}
   };
   for (const name of ['loadDepartmentList', 'loadIdentityList', 'loadWorkGroupList', 'loadActivityList',

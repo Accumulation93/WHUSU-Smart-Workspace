@@ -1,14 +1,1 @@
-<view class="objective-summary">
-  <view class="list-title"><text>{{copy.title}}</text><view class="ui-static-badge">{{items.length}}</view></view>
-  <view class="objective-detail" wx:for="{{items}}" wx:key="itemId">
-    <view class="list-title">{{item.name}}</view>
-    <view class="objective-facts" wx:if="{{item.categoryName && item.categoryName !== item.name}}">
-      <view class="objective-chip objective-contribution">{{item.categoryName}}</view>
-    </view>
-    <view class="objective-facts">
-      <view class="ui-static-badge ui-static-badge--score">{{copy.currentScore}} {{item.score == null ? copy.missing : item.score}}</view>
-      <view class="ui-static-badge ui-static-badge--info">{{copy.weight}} {{item.weight}}</view>
-      <view class="ui-static-badge ui-static-badge--score" wx:if="{{item.score != null}}">{{copy.weightedScore}} {{item.contributionScore}}</view>
-    </view>
-  </view>
-</view>
+<include src="../../../../../../../../main/templates/package-resources/subpackages/scoring/pages/admin/components/objectiveResult/objectiveResult.wxml" />

@@ -22,8 +22,9 @@
     </section>
     <section v-if="loading && !panelData" class="card empty-state"><AppLoading :text="home.loadingDots" /></section>
     <template v-if="tab === 'results' && results?.status === 'success'">
-      <section v-if="!memberCount" class="card empty-state">{{ home.noVisibleResults }}</section>
-      <section v-else class="card stack results-panel-card">
+      <section v-if="!memberCount && resultsConfirmed" class="card empty-state">{{ home.noVisibleResults }}</section>
+      <section v-else-if="!memberCount && loading && !resultsError && !discoveryError" class="card empty-state"><AppLoading :text="home.loadingDots" /></section>
+      <section v-else-if="memberCount" class="card stack results-panel-card">
         <div class="info-head">
           <span class="section-title">{{ objectActivity ? extension.objectResult : home.scoringResults }}</span>
           <span v-if="showTotal" class="chip ui-static-badge">{{ (objectActivity ? home.publicationObjectCount : home.totalPeople).replace('{count}', memberCount) }}</span>
@@ -78,7 +79,7 @@
         <div v-if="!groups.length" class="stack">
           <ScoringResultRow v-for="(member, index) in filteredMembers" :key="member.assignmentId || member.id || index" :member="member" :rank="index + 1" :mode="displayMode" />
         </div>
-        <p v-if="!filteredMembers.length" class="empty-state">{{ home.noMatchingResults }}</p>
+        <p v-if="resultsConfirmed && !filteredMembers.length && Object.values(filters).some(Boolean)" class="empty-state">{{ home.noMatchingResults }}</p>
       </section>
     </template>
     <template v-if="tab === 'meritList' && merit?.status === 'success' && hasMerit">
@@ -147,6 +148,7 @@ const { available: objectiveAccess, failed: objectiveFailed, loading: objectiveL
 function hideObjective() { objectiveAccess.value = false; }
 const activityId = ref('');
 const results = ref(null);
+const resultsConfirmed = ref(false);
 const merit = ref(null);
 const loading = ref(true);
 const discoveryError = ref('');
@@ -284,6 +286,7 @@ async function discover() {
   const expected = scope();
   const current = () => active && request === generation && expected === scope();
   loading.value = true;
+  resultsConfirmed.value = false;
   try {
     const response = props.activityId === null ? requireSuccess(await callApi('getLatestPublishedScoreActivity', {}))
       : { activity: props.activityId ? { id: props.activityId } : null };
@@ -311,6 +314,7 @@ async function refresh(retryOnly = false) {
   ].filter(([, , notice]) => !retryOnly || notice.value).map(async ([name, value, notice]) => {
     try {
       const isResults = name === 'getPublicResults';
+      if (isResults) resultsConfirmed.value = false;
       let response = await callApi(name, isResults ? { activityId: id, batch: true } : { activityId: id });
       if (!current()) return;
       if (!['no_permission', 'not_published'].includes(response.status)) requireSuccess(response);
@@ -327,6 +331,7 @@ async function refresh(retryOnly = false) {
         response = publicationView.appendResultBatch(response, next);
         value.value = response;
       }
+      if (isResults) resultsConfirmed.value = value.value.status === 'success';
     } catch (error) {
       if (!current()) return;
       if (error.statusCode === 403 || error.status === 'forbidden' || error.status === 'no_permission') {

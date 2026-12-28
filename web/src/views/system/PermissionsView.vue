@@ -12,11 +12,11 @@
     <section class="card stack">
       <div class="panel-head">
         <span class="section-title">{{ copy.system.permissionsTitle }}</span>
-        <button type="button" class="btn-quiet" @click="load">{{ copy.audit.actionRefresh }}</button>
+        <button type="button" class="btn-quiet" :disabled="loading" @click="load">{{ copy.audit.actionRefresh }}</button>
       </div>
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
       <div v-if="loading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
-      <template v-else>
+      <template v-else-if="permissions">
         <div class="list-row">
           <div class="list-row-main stack-tight">
             <span class="soft">{{ copy.system.adminLevelLabel }}</span>
@@ -40,14 +40,15 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
-import { callApi, errorText } from '@/runtime/api.js';
+import authorization from '@/locales/zh-CN/shared/authorization.js';
+import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 const router = useRouter();
 const loading = ref(true);
 const loadNotice = ref('');
 const adminLevel = ref('');
-const permissions = ref([]);
+const permissions = ref(null);
 
 const displayName = computed(() => {
   const context = session.context || {};
@@ -67,16 +68,14 @@ function goWorkRole() {
 async function load() {
   loading.value = true;
   loadNotice.value = '';
+  permissions.value = null;
   try {
-    const result = await callApi('getMyAdminPermissions', {});
-    if (result.status !== 'success') {
-      loadNotice.value = result.message || copy.errors.permissionDenied;
-      return;
-    }
+    const result = requireSuccess(await callApi('getMyAdminPermissions', {}), authorization.managementUnavailable);
+    if (!Array.isArray(result.permissionKeys)) throw new Error();
     adminLevel.value = String(result.adminLevel || '');
-    permissions.value = Array.isArray(result.permissionKeys) ? result.permissionKeys : [];
+    permissions.value = result.permissionKeys;
   } catch (error) {
-    loadNotice.value = errorText(error, copy.errors.permissionDenied);
+    loadNotice.value = errorText(error, authorization.managementUnavailable);
   } finally {
     loading.value = false;
   }

@@ -117,6 +117,76 @@ test('人事信息只选有权限的子项，收回权限后旧事件无效', as
   assert.equal(data.hrInfoMode, 'profiles');
 });
 
+test('仅有结果或任务权限时，首次进入和隐藏后返回各加载一次活动目录和结果', async () => {
+  for (const capability of ['scoring.results.read', 'scoring.tasks.read']) {
+    const { page, data, calls } = workbench('scoring', [capability], empty, true);
+    for (let visit = 0; visit < 2; visit++) {
+      calls.length = 0;
+      await page.workbenchShow();
+      assert.equal(data.activeTab, 'results');
+      assert.deepEqual(calls.filter(name => ['loadActivityList', 'loadScoreResults'].includes(name)),
+        ['loadActivityList', 'loadScoreResults']);
+      page.workbenchHide();
+    }
+  }
+});
+
+test('内嵌与独立管理页按授权读取活动，只有任务权限时不查询考核结果目录', async () => {
+  const results = 'scoring.results.read';
+  const tasks = 'scoring.tasks.read';
+  for (const embedded of [true, false]) {
+    for (const [grants, purpose, view] of [
+      [[tasks], 'tasks', 'completion'], [[results], 'results', 'overview'], [[results, tasks], 'results', 'overview']
+    ]) {
+      const { page, data } = workbench('scoring', grants, empty, embedded);
+      const reads = [];
+      Object.assign(page, require(path.join(admin, 'modules/activityBehavior')).methods,
+        require(path.join(admin, 'modules/resultBehavior')).methods);
+      page.setData = patch => {
+        for (const [key, value] of Object.entries(patch)) {
+          const parts = key.split('.');
+          const last = parts.pop();
+          parts.reduce((obj, child) => obj[child], data)[last] = value;
+        }
+      };
+      page.callCloud = async (name, params) => {
+        reads.push([name, params.purpose || params.dataType, params.activityId]);
+        if (name === 'listAccessibleScoreActivities') {
+          return { status: 'success', list: params.purpose === purpose ? [{ id: 'allowed', name: 'A' }] : [] };
+        }
+        return { status: 'success', stats: { totalMembers: 3 } };
+      };
+      for (let visit = 0; visit < 2; visit++) {
+        reads.length = 0;
+        await page.workbenchShow();
+        assert.deepEqual(reads, [
+          ['listAccessibleScoreActivities', purpose, undefined], ['getScoreResults', view, 'allowed']
+        ]);
+        assert.equal(data.scoreResultsRaw.stats.totalMembers, 3);
+        page.workbenchHide();
+        assert.equal(data.hasPermission, false);
+        assert.deepEqual(data.scoreResultsRaw.stats, {});
+      }
+    }
+  }
+});
+
+test('管理组件每次显示时读取一次当前授权，返回时处理已撤回的结果权限', async () => {
+  const state = workbench('scoring', ['scoring.results.read'], empty, true);
+  await state.page.workbenchShow();
+  assert.equal(state.accessReads, 1);
+  assert.equal(state.data.activeTab, 'results');
+  assert.equal(state.calls.includes('loadScoreResults'), true);
+  state.page.workbenchHide();
+  state.capabilities = [];
+  state.calls.length = 0;
+  await state.page.workbenchShow();
+  assert.equal(state.accessReads, 2);
+  assert.equal(state.data.hasPermission, false);
+  assert.equal(state.calls.includes('loadActivityList'), false);
+  assert.equal(state.calls.includes('loadScoreResults'), false);
+});
+
 test('更换组织后刷新当前授权的结果，旧公示页签不能再次加载', async () => {
   const { page, data, calls } = workbench('scoring', ['scoring.results.read'], empty, true);
   data.activeTab = 'publications';

@@ -1,13 +1,15 @@
 <template>
   <div class="stack result-panel">
     <ScoringActivitySelect :activities="activityOptions" :value="activity?.id || ''" :disabled="controlsBlocked" @change="selectActivity" />
-    <section class="card stack">
-      <span class="section-title">{{ filters.viewMode === 'completion' || (canReadTasks && !canReadResults) ? ui.copy_9d954432df : ui.copy_1a5cfb71ab }}</span>
-      <div v-if="notice.main" class="stack-tight" role="alert"><span class="notice-line">{{ notice.main }}</span><button type="button" class="btn-quiet" :disabled="loading.main || busy" @click="refresh">{{ personnel.dictionaryRetry }}</button></div>
-    </section>
-    <div v-if="stats.totalMembers != null" class="result-summary">
-      <section v-for="item in statFields" :key="item[0]" class="card stack-tight"><span class="muted">{{ item[1] }}</span><strong class="stat-value">{{ stats[item[0]] || 0 }}</strong></section>
-    </div>
+    <ScoreDashboard :key="activity?.id + ':' + filters.viewMode" :source="dashboardSource" :filtered="hasResultFilter"
+      :title="filters.viewMode === 'completion' || (canReadTasks && !canReadResults) ? ui.copy_9d954432df : ui.copy_1a5cfb71ab">
+      <template #notice>
+        <div v-if="notice.main" class="stack-tight" role="alert"><span class="notice-line">{{ notice.main }}</span><button type="button" class="btn-quiet" :disabled="loading.main || busy" @click="refresh">{{ personnel.dictionaryRetry }}</button></div>
+      </template>
+      <div class="result-summary">
+        <div v-for="item in statFields" :key="item[0]" class="stack-tight"><span class="muted">{{ item[1] }}</span><strong class="stat-value">{{ stats[item[0]] || 0 }}</strong></div>
+      </div>
+    </ScoreDashboard>
     <section v-if="unknownSummary.visible" class="card stack unknown-summary">
       <div class="panel-head"><strong>{{ extension.unknownRatio.results.title }}</strong><span v-if="unknownSummary.hasWarning" class="chip chip-orange ui-static-badge">{{ extension.unknownRatio.results.violationLabel }} {{ unknownSummary.violationCount }}</span></div>
       <div class="unknown-summary-metrics">
@@ -190,9 +192,11 @@
 </template>
 <script setup>
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
+import ScoreDashboard from './ScoreDashboard.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import messages from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
+import dashboardCopy from '@/locales/zh-CN/shared/scoreDashboard.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import copy from '@/locales/zh-CN/index.js';
@@ -217,7 +221,7 @@ const props = defineProps({ state: { type: Object, required: true }, profile: Ob
 const emit = defineEmits(['busy']);
 const state = props.state, filters = state.filters, all = messages.copy_31d4595959;
 const activity = ref(null), departments = ref([]), identities = ref([]), groups = ref([]), stats = ref({}), rows = ref([]), boards = ref([]);
-const targetRows = ref([]), departmentRows = ref([]), scorerRows = ref([]), recordId = ref(''), detail = ref(null);
+const completionRows = ref([]), targetRows = ref([]), departmentRows = ref([]), scorerRows = ref([]), recordId = ref(''), detail = ref(null);
 const targetPanel = ref(null), departmentPanel = ref(null), busy = ref(false), actionNotice = ref(''), exportReport = ref(null), exportNotice = ref('');
 const loading = reactive({ main: false, target: false, department: false, scorer: false, detail: false });
 const notice = reactive({ main: '', target: '', department: '', scorer: '', detail: '' });
@@ -238,10 +242,10 @@ const objectFilters = computed(() => objectMode.value && filters.viewMode !== 'c
 const objectGroups = ref([]), objectSources = ref([]);
 const sourceLabel = value => extension.sourceTypes[value] || extension.customObjects;
 const statFields = computed(() => filters.viewMode === 'completion'
-  ? [['totalMembers', ui.copy_b9b9929aee], ['completedMembers', ui.copy_2220286f1c]]
-  : [['totalMembers', objectMode.value ? extension.objectTotal : ui.copy_54f375d40f],
-    ['scoredMembers', objectMode.value ? extension.objectScored : ui.copy_4adc175789],
-    ['recordCount', ui.copy_4b11a94d96], ['completedMembers', ui.copy_e067049fe8]]);
+  ? [['totalMembers', dashboardCopy.scorerTotal], ['completedMembers', dashboardCopy.scorerDone]]
+  : [['totalMembers', objectMode.value ? extension.objectTotal : dashboardCopy.targetTotal],
+    ['scoredMembers', objectMode.value ? extension.objectScored : dashboardCopy.targetScored],
+    ['recordCount', ui.copy_4b11a94d96], ['completedMembers', dashboardCopy.scoringCompleted]]);
 const allSorts = [['score_desc', ui.copy_60c630a885], ['name_asc', ui.copy_99f2be3030], ['department_asc', ui.copy_d379421477], ['workGroup_asc', ui.copy_8438adbb77]];
 const sorts = computed(() => objectFilters.value ? allSorts.slice(0, 2) : allSorts);
 const selectedSortLabel = computed(() => sorts.value.find(([mode]) => mode === filters.sortMode)?.[1] || '');
@@ -295,9 +299,11 @@ const targetObjectives = computed(() => {
   const current = rows.value.find(row => (row.targetId || row.id) === state.target.id);
   return Array.isArray(current?.objectiveItems) ? current.objectiveItems : [];
 });
+const resultFilterKeys = computed(() => objectFilters.value ? ['groupName', 'sourceType'] : ['department', 'identity', 'workGroup']);
+const hasResultFilter = computed(() => resultFilterKeys.value.some(key => filters[key] && filters[key] !== all));
 const sortedRows = computed(() => {
   const members = objectFilters.value ? rows.value : withResultGroups(rows.value, row => ({ name: row.workGroup, departmentName: row.department }));
-  const list = members.filter(row => (objectFilters.value ? ['groupName', 'sourceType'] : ['department', 'identity', 'workGroup']).every(key => !filters[key] || filters[key] === all || (row[key] || '') === filters[key])).slice().sort((a, b) => {
+  const list = members.filter(row => resultFilterKeys.value.every(key => !filters[key] || filters[key] === all || (row[key] || '') === filters[key])).slice().sort((a, b) => {
     if (filters.sortMode === 'score_desc') {
       const aHas = a.hasFinalScore !== false && a.finalScore != null && Number.isFinite(Number(a.finalScore));
       const bHas = b.hasFinalScore !== false && b.finalScore != null && Number.isFinite(Number(b.finalScore));
@@ -309,6 +315,17 @@ const sortedRows = computed(() => {
   });
   let rank = 0;
   return list.map(row => ({ ...row, displayRank: row.hasFinalScore === false ? 0 : ++rank }));
+});
+const dashboardSource = computed(() => {
+  const mode = filters.viewMode;
+  if (!activity.value || props.disabled || loading.main || notice.main || stats.value.totalMembers == null) return null;
+  if (mode === 'completion' ? !canReadTasks.value : !canReadResults.value) return null;
+  return {
+    mode, objectMode: objectMode.value, stats: stats.value,
+    rows: mode === 'overview' ? sortedRows.value : [],
+    departments: mode === 'completion' ? boards.value : [],
+    scorerRows: mode === 'completion' ? completionRows.value : []
+  };
 });
 function numberValue(value) { const number = Number(value); return Number.isFinite(number) ? number : 0; }
 function percentValue(value) { return Math.round((value + Number.EPSILON) * 100) / 100; }
@@ -402,7 +419,13 @@ async function request(name, data, options = {}) {
   const timer = setTimeout(() => controller.abort(), 30000);
   const entry = { controller, timer }; requests.add(entry);
   try { const result = await callApi(name, data, { signal: controller.signal }); return options.acceptFailure ? result : requireSuccess(result); }
-  catch (error) { if (!disposed && controller.signal.aborted) throw createLocalError(feedback.readTimeout); throw error; }
+  catch (error) {
+    if (!disposed && controller.signal.aborted) throw createLocalError(feedback.readTimeout);
+    if ((name === 'getScoreResults' || name === 'exportScoreResults') && error?.statusCode === 409 && error.code === 'results_changed') {
+      throw createLocalError(dashboardCopy.resultChanged(name === 'exportScoreResults'));
+    }
+    throw error;
+  }
   finally { clearTimeout(timer); requests.delete(entry); }
 }
 async function read(channel, data, apply) {
@@ -483,6 +506,7 @@ async function readMain(nocache = false) {
       const hasFinalScore = row.hasFinalScore !== false && row.finalScore != null && Number.isFinite(Number(row.finalScore));
       return { ...row, hasFinalScore, finalScore: hasFinalScore ? Number(row.finalScore) : null, noFinalScoreReason: noFinalScoreReason(row, hasFinalScore) };
     }); else boards.value = next;
+    completionRows.value = filters.viewMode === 'completion' && Array.isArray(result.scorerCompletionRows) ? result.scorerCompletionRows : [];
     stats.value = result.stats;
     if (objectMode.value) { objectGroups.value = result.filterOptions?.objectGroups || Array.from(new Set(next.map(row => row.groupName).filter(Boolean))); objectSources.value = result.filterOptions?.sourceTypes || Array.from(new Set(next.map(row => row.sourceType || 'custom'))); }
     if (scopedPeople && !narrowed()) collectScopedChoices(result);
@@ -620,6 +644,10 @@ onBeforeUnmount(() => { disposed = true; for (const channel of Object.keys(seq))
 </script>
 <style scoped>
 .result-summary, .result-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-field-gap); width: 100%; }
+.result-summary { column-gap: 0; text-align: center; font-variant-numeric: tabular-nums; }
+.result-summary > div { padding-inline: var(--ui-inline-gap); overflow-wrap: anywhere; }
+.result-summary > div:nth-child(even) { border-left: var(--ui-field-border); }
+.result-summary .stat-value { font-size: var(--ui-type-section); line-height: var(--ui-leading-heading); }
 .result-export-actions { display: flex; flex-wrap: wrap; gap: var(--ui-inline-gap); }
 .result-export-actions > .btn { flex: 1 1 100%; min-width: 0; }
 @media (min-width: 520px) {

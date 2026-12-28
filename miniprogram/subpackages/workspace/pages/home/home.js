@@ -4,7 +4,7 @@ const appToast = require('../../../../utils/appToast');
 const workGroupScope = require('../../package-resources/utils/workGroupScope');
 const { callFunction, getErrorText, showShortToast, formatAuditTime } = require('../../../../utils/api');
 const directoryCopy = require('../../../../locales/zh-CN/contactDirectory');
-const { readFailed } = require('../../../../locales/zh-CN/requestFeedback');
+const { readFailed, roleUnavailable, unknownTitle, resourceUnavailable, forbidden } = require('../../../../locales/zh-CN/requestFeedback');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
 const objectiveCopy = require('../../package-resources/locales/zh-CN/objectiveScoring');
 const { readPersonalDirectory } = require('../../package-resources/utils/objectiveDirectory');
@@ -16,7 +16,7 @@ const authContext = require('../../../../utils/authContext');
 const deviceMetadataReport = require('../../../../utils/deviceMetadataReport');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { home: copy } = require('../../../../locales/zh-CN/main');
-const { awardSelection: awardCopy } = require('../../../../locales/zh-CN/scoringPublication');
+const { awardSelection: awardCopy, noViewPermission, notPublished } = require('../../../../locales/zh-CN/scoringPublication');
 const { describeProfile } = require('../../package-resources/utils/hrProfileStatusView');
 const publicationView = require('../../package-resources/utils/scoringPublicationView');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
@@ -183,23 +183,37 @@ function emptyResultState() {
   };
 }
 
-function emptyPublicationState() {
+function scoreTaskStatusText(status) {
+  switch (status) {
+    case 'forbidden':
+    case 'no_permission': return copy.text.scoreTargetsDenied;
+    case 'missing_rule': return copy.text.noVisibleTargets;
+    case 'invalid_scorer': return copy.text.scorerUnavailable;
+    case 'invalid_role': return roleUnavailable;
+    case 'activity_paused': return copy.text.activityPaused;
+    case 'activity_not_started': return copy.text.activityNotStarted;
+    case 'activity_ended': return copy.text.activityEnded;
+    default: return copy.text.refreshTargetsLater;
+  }
+}
+
+function showMeritUnavailable(status, pending) {
+  const content = status === 'not_published' ? notPublished
+    : status === 'activity_not_found' ? resourceUnavailable : forbidden;
+  if (!pending && content === forbidden) return showActionIssue('forbidden');
+  appToast.showModal({ title: pending ? unknownTitle : copy.text.meritList, showCancel: false, content });
+}
+
+function emptyMeritState() {
   return {
-    ...emptyResultState(),
     meritTargetKind: 'person', userDesigObjectIds: [],
     meritRuleGroups: [],
     meritSummary: {},
-    publicationAccessLoading: false,
-    publicationResultsPending: false,
-    publicationMeritPending: false,
-    publicationResultsFailed: false,
-    publicationMeritFailed: false,
     hasMeritPerm: false,
     canEditMerit: false,
     savedMeritRefreshText: awardCopy.savedNotRefreshed,
     userDesigCandidates: [],
     showUserDesigPopup: false,
-    publicationPageLabels: { previous: calendarCopy.previous, next: calendarCopy.next },
     userDesigHrList: [],
     userDesigSelectedList: [],
     userDesigPubId: '',
@@ -209,6 +223,19 @@ function emptyPublicationState() {
     userDesigError: '',
     userDesigSaveUnknown: false,
     savedMeritRefreshFailed: false
+  };
+}
+
+function emptyPublicationState() {
+  return {
+    ...emptyResultState(),
+    ...emptyMeritState(),
+    publicationAccessLoading: false,
+    publicationResultsPending: false,
+    publicationMeritPending: false,
+    publicationResultsFailed: false,
+    publicationMeritFailed: false,
+    publicationPageLabels: { previous: calendarCopy.previous, next: calendarCopy.next }
   };
 }
 
@@ -452,7 +479,7 @@ Page({
     auditSubmissionsAvailable: false,
     auditPendingAvailable: false,
     auditHistoryAvailable: false,
-    activeTab: 'scoring',
+    activeTab: '',
     hrProfile: emptyHrProfileState(),
     accountSecurity: emptyAccountSecurityState(),
     ...emptyPublicationState(),
@@ -462,6 +489,7 @@ Page({
     auditApprovalHistoryCount: 0,
     auditCanVerify: false,
     auditVerificationResolved: false,
+    auditVerificationFailed: false,
     canManageSubApp: false,
     managementSubApp: 'scoring',
     managementDialogVisible: false,
@@ -522,8 +550,6 @@ Page({
     if (snapshot.role === 'user') {
       if (this._subApp === 'scoring') {
         this.loadScoringActivities({ preserveExisting: !organizationChanged && this.data.targetGroups.length > 0 });
-        this._refreshPublicationOnShow = false;
-        this._refreshMeritOnShow = false;
       }
       if (firstEntry || organizationChanged) this.refreshUserFromCloud();
       if (this._subApp === 'hr') {
@@ -574,7 +600,10 @@ Page({
     const merit = state.hasMeritPerm || (state.activeTab === 'meritList' && state.publicationAccessLoading && state.publicationMeritPending);
     // 主观目录同时承载活动选择。若没有公示页可切换活动，不能因为一个活动没有任务就丢掉其他活动。
     const keepSelector = !results && !merit && state.scoringActivities.length > 1;
-    if (allowed.includes('scoring') && state.activeRole !== 'admin'
+    // 评分任务先返回空名单或拒绝时，等待同一活动的公示和评优资格，避免短暂显示无权查看。
+    const waitingForPublication = this._isPageVisible && state.scoringEmpty && !results && !merit
+      && (state.publicationResultsPending || state.publicationMeritPending);
+    if (allowed.includes('scoring') && state.activeRole !== 'admin' && !waitingForPublication
       && (!state.scoringEmpty || keepSelector || !(state.objectiveAvailable || results || merit || state.canManageSubApp))) {
       tabs.push({ key: 'scoring', label: copy.text.scoring });
     }
@@ -592,9 +621,10 @@ Page({
     const canSelect = key => tabs.some(item => item.key === key);
     const activeTab = preferredTab && canSelect(preferredTab) ? preferredTab
       : canSelect(state.activeTab) ? state.activeTab : tabs.length ? tabs[0].key : '';
+    // 换岗时恢复旧页签属于后台检查。读取失败保留原页签供重试，不推断组织是否开放该功能。
+    const restoreFailed = preferredTab === 'results' ? state.publicationResultsFailed : state.publicationMeritFailed;
     if (preferredTab && (preferredTab === activeTab || (finalizeOrgFallback && ['results', 'meritList'].includes(preferredTab)
-      && !state.publicationMeritPending && !state.publicationResultsPending))) {
-      if (preferredTab !== activeTab) showShortToast(copy.text.noFeatureInOrganization);
+      && !state.scoringActivitiesError && !restoreFailed && !state.publicationMeritPending && !state.publicationResultsPending))) {
       this._preferredOrgTab = '';
     }
     const previous = this.data.userTabs || [];
@@ -653,8 +683,10 @@ Page({
     this._initialObjectiveDirectory = null;
     this._restoreManagementTab = this.data.activeTab === 'management';
     this._managementGeneration = (this._managementGeneration || 0) + 1;
-    this._refreshPublicationOnShow = this.data.publicationAccessLoading;
-    this._refreshMeritOnShow = this.data.userDesigSaving || this.data.publicationMeritPending;
+    // 中断的公示复核不能沿用上次的完成标记，等新目录返回后再查。
+    if (this.data.publicationAccessLoading || this.data.userDesigSaving || this.data.publicationMeritPending) {
+      this._publicationLoaded = false;
+    }
     if (this._meritEditor && this.data.showUserDesigPopup) {
       const editor = this._meritEditor;
       this._meritDraft = {
@@ -710,6 +742,7 @@ Page({
         hrProfile: emptyHrProfileState(),
         auditCanVerify: false,
         auditVerificationResolved: false,
+        auditVerificationFailed: false,
         auditMyCount: 0,
         auditPendingCount: 0,
         auditApprovalHistoryCount: 0
@@ -859,10 +892,19 @@ Page({
       const activity = result.list.find(row => row.id === selected)
         || (selected ? null : result.list.find(row => row.isCurrent) || result.list[0]) || null;
       const changed = (this.data.currentActivity || {}).id !== (activity || {}).id;
+      // 目录只提示哪些权限需要复核。撤权先清旧名单，新增权限必须等对应接口成功。
+      const resultsChanged = activity && typeof activity.canViewResults === 'boolean' && activity.canViewResults !== this.data.hasViewPerm;
+      const meritChanged = activity && typeof activity.canViewMeritList === 'boolean' && activity.canViewMeritList !== this.data.hasMeritPerm;
+      const resetResults = changed || (resultsChanged && !activity.canViewResults);
+      const resetMerit = changed || (meritChanged && !activity.canViewMeritList);
       if (this._meritDraft && this._meritDraft.activityId !== (activity || {}).id) this._meritDraft = null;
-      if (changed) { orgSession.beginRequest(this, 'rateTargets'); this._publicationLoaded = false; clearPublicationRows(this); this._meritEditor = null; }
+      if (changed) { orgSession.beginRequest(this, 'rateTargets'); this._publicationLoaded = false; }
+      if (resetResults) clearPublicationRows(this);
+      if (resetMerit) this._meritEditor = null;
       this.setData({
-        ...(changed ? { ...emptyPublicationState(), scoringEmpty: false } : {}),
+        ...(changed ? { scoringEmpty: false } : {}),
+        ...(resetResults ? { ...emptyResultState(), publicationResultsPending: !!activity, publicationResultsFailed: false } : {}),
+        ...(resetMerit ? { ...emptyMeritState(), publicationMeritPending: !!activity, publicationMeritFailed: false } : {}),
         scoringActivities: result.list, currentActivity: activity, publicationActivity: activity,
         currentActivityText: activity ? activity.name : copy.text.noActivity,
         activityPaused: Boolean(activity && activity.isPaused),
@@ -871,8 +913,14 @@ Page({
       });
       if (activity) {
         this.fetchRateTargets('user', { preserveExisting: !changed && options.preserveExisting });
-        if (changed || !this._publicationLoaded || this._refreshPublicationOnShow
-          || ['results', 'meritList'].includes(this.data.activeTab)) this.checkPublication();
+        const refreshBoth = !this._publicationLoaded || this.data.publicationAccessLoading
+          || ['results', 'meritList'].includes(this.data.activeTab);
+        if (refreshBoth || resultsChanged || meritChanged) {
+          this.checkPublication({
+            results: refreshBoth || resultsChanged, merit: refreshBoth || meritChanged,
+            requestedResults: options.requestedResults === true
+          });
+        }
       } else {
         this.rebuildUserTabs(true, { scoringEmpty: !selected, targetGroups: [], targetsLoading: false,
           targetsEmptyText: scoringExtension.noVisibleActivities, scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
@@ -883,6 +931,7 @@ Page({
       clearPublicationRows(this);
       this.rebuildUserTabs(true, { currentActivity: null, publicationActivity: null, targetGroups: [], scoringEmpty: false,
         targetsLoading: false, scoringActivities: [], scoringActivitiesError: scoringExtension.activityLoadFailed,
+        targetsEmptyText: copy.text.refreshTargetsLater,
         scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
     } finally {
       if (orgSession.isRequestCurrent(this, request)) this.setData({ scoringActivitiesLoading: false });
@@ -942,6 +991,7 @@ Page({
 
   retryWorkspaceAccess() {
     if (this.data.managementAccessError) this.loadManagementAccess();
+    if (this.data.auditVerificationFailed) this.loadAuditVerificationAccess();
     if (this.data.objectiveAccessError) this.loadObjectiveAccess();
     if (!this.data.publicationAccessLoading && ((this.data.publicationResultsFailed && !this.data.hasViewPerm)
       || (this.data.publicationMeritFailed && !this.data.hasMeritPerm))) this.retryPublication();
@@ -960,8 +1010,12 @@ Page({
     if (this.data.scoringActivitiesLoading || this.data.showUserDesigPopup || this.data.publicationMeritPending) return;
     const id = event.detail.activityId;
     if (!(this.data.scoringActivities || []).some(row => row.id === id)) return;
+    // 选定新活动时就作废旧请求，不能等新目录回来才停止旧活动的拒绝提示。
+    orgSession.beginRequest(this, 'publication');
+    orgSession.beginRequest(this, 'rateTargets');
+    this._preferredOrgTab = '';
     this._requestedScoringActivityId = id;
-    this.loadScoringActivities();
+    this.loadScoringActivities({ requestedResults: this.data.activeTab === 'results' });
   },
 
   loadCurrentActivity() {
@@ -1030,13 +1084,13 @@ Page({
 
   processRateTargetsResult(result, options) {
     const settings = options || {};
-    if (result.status !== 'success') {
+    if (result.status !== 'success' || !Array.isArray(result.targets)) {
       const unavailable = ['missing_rule', 'invalid_scorer', 'invalid_role', 'forbidden', 'no_permission'].includes(result.status);
       if (!unavailable && settings.preserveExisting && this.data.targetGroups.length) return;
       this.rebuildUserTabs(false, {
         scoringEmpty: unavailable,
         targetGroups: [],
-        targetsEmptyText: result.message || copy.text.noTargets,
+        targetsEmptyText: scoreTaskStatusText(result.status),
         scoringStats: { total: 0, scored: 0, pending: 0 }
       });
       return;
@@ -1107,7 +1161,7 @@ Page({
           this.rebuildUserTabs(false, {
             scoringEmpty: error.statusCode === 403,
             targetGroups: [],
-            targetsEmptyText: error.statusCode === 403 ? copy.text.noPermission : copy.text.refreshTargetsLater,
+            targetsEmptyText: error.statusCode === 403 ? copy.text.scoreTargetsDenied : copy.text.refreshTargetsLater,
             scoringStats: { total: 0, scored: 0, pending: 0 }
           });
         }
@@ -1567,16 +1621,29 @@ Page({
 
   async loadAuditVerificationAccess() {
     const request = orgSession.beginRequest(this, 'auditVerificationAccess');
-    try {
-      const res = await callFunction({ name: 'getAuditVerificationAccess', data: {} });
-      if (!orgSession.isRequestCurrent(this, request)) return;
-      const auditCanVerify = res.status === 'success' && res.canVerify === true;
-      this.rebuildUserTabs(false, { auditCanVerify, auditVerificationResolved: true });
-    } catch (_) {
-      if (orgSession.isRequestCurrent(this, request)) {
-        this.rebuildUserTabs(false, { auditCanVerify: false, auditVerificationResolved: true });
-      }
+    if (this.data.auditVerificationFailed || (!this.data.activeTab && this.data.auditVerificationResolved)) {
+      this.setData({ auditVerificationFailed: false, auditVerificationResolved: false });
     }
+    let canVerify = null;
+    let issue;
+    try {
+      const result = await callFunction({ name: 'getAuditVerificationAccess', data: {} });
+      if (result && result.status === 'success' && typeof result.canVerify === 'boolean') canVerify = result.canVerify;
+      else issue = result;
+    } catch (error) {
+      issue = error;
+    }
+    if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+    // 只有明确的鉴权结果才能决定空白页是否提示无权查看，读取异常允许单独重试。
+    if (issue && (issue.statusCode === 403
+      || ['forbidden', 'authorization_forbidden', 'permission_denied', 'no_permission'].includes(issue.code || issue.status))) {
+      canVerify = false;
+    }
+    this.rebuildUserTabs(false, {
+      auditCanVerify: canVerify === true,
+      auditVerificationResolved: canVerify !== null,
+      auditVerificationFailed: canVerify === null
+    });
   },
 
   async loadAuditBadgeCounts() {
@@ -1597,7 +1664,7 @@ Page({
     }
   },
 
-  async checkPublication(retryFailed = false) {
+  async checkPublication(options = {}) {
     const activeRole = orgSession.getSnapshot().role || '';
     if (!this._isPageVisible || activeRole !== 'user') return;
     const activityId = this.data.publicationActivity ? this.data.publicationActivity.id : '';
@@ -1609,18 +1676,22 @@ Page({
     }
     const changed = Boolean(this._publicationRows && this._publicationRows.activityId !== activityId);
     if (changed) clearPublicationRows(this);
-    const loadResults = changed || !retryFailed || this.data.publicationResultsFailed;
-    const loadMerit = !retryFailed || this.data.publicationMeritFailed;
+    const loadResults = changed || options.results !== false;
+    const loadMerit = options.merit !== false;
     const sameActivity = this._publicationRows && this.data.hasViewPerm && !this.data.publicationResultsFailed;
     this.rebuildUserTabs(false, { ...(changed ? emptyResultState() : {}),
       publicationAccessLoading: true, publicationResultsPending: loadResults, publicationMeritPending: loadMerit,
-      publicationResultsFailed: false, publicationMeritFailed: false });
+      publicationResultsFailed: !loadResults && this.data.publicationResultsFailed,
+      publicationMeritFailed: !loadMerit && this.data.publicationMeritFailed });
     const current = () => this._isPageVisible && orgSession.isRequestCurrent(this, request)
       && activityId === ((this.data.publicationActivity || {}).id || '');
     // 直接复用请求 Promise，取消或失效的请求也能结束对应的加载状态。
     const readPublication = async (name, extra) => {
       try {
-        return await callFunction({ name, data: { activityId, ...extra } });
+        const response = await callFunction({ name, data: { activityId, ...extra } });
+        if (name === 'getPublicResults' && response.status === 'success'
+          && !Array.isArray(response.groups) && !Array.isArray(response.results)) throw new Error('invalid_publication_results');
+        return response;
       } catch (error) {
         if (error.statusCode === 403) return { status: 'no_permission' };
         throw error;
@@ -1652,7 +1723,10 @@ Page({
       }
       if (['no_permission', 'not_published', 'forbidden', 'not_bound', 'activity_not_found', 'auth_failed'].includes(res.status)) {
         clearPublicationRows(this);
-        this.setData({ ...emptyResultState(), hasPublication: res.status === 'no_permission' });
+        this.setData(emptyResultState());
+        if (options.requestedResults && this.data.activeTab === 'results' && ['no_permission', 'forbidden'].includes(res.status)) {
+          appToast.showModal({ content: noViewPermission, showCancel: false });
+        }
       } else if (res.status !== 'success') {
         this.setData({ publicationResultsFailed: true });
       }
@@ -1672,9 +1746,10 @@ Page({
       if (mlRes.status === 'success' && Array.isArray(mlRes.meritList)) {
         this.showMeritList(mlRes);
         this.restoreMeritDraft();
-      } else if (['not_published', 'no_permission', 'forbidden'].includes(mlRes.status)) {
-        this.showMeritList({});
-        this.restoreMeritDraft();
+      } else if (['not_published', 'activity_not_found', 'no_permission', 'forbidden'].includes(mlRes.status)) {
+        this._meritEditor = null;
+        this.setData(emptyMeritState());
+        this.restoreMeritDraft(mlRes.status);
       } else {
         this.setData({ publicationMeritFailed: true });
       }
@@ -1837,7 +1912,8 @@ Page({
           const group = this.meritGroupForClauses(unknown.clauseIds);
           if (!group || !this.data.canEditMerit || kind !== this.data.meritTargetKind || response.publicationId !== unknown.publicationId) {
             this.closeUserDesignation();
-            showActionIssue(this.data.canEditMerit ? 'changed' : 'forbidden');
+            if (this.data.canEditMerit) showActionIssue('changed');
+            else showMeritUnavailable('forbidden', true);
           } else if (publicationView.awardSavedMatches(group, unknown.submitted)
             && publicationView.awardSavedMatches(group, draft)) {
             this.closeUserDesignation();
@@ -1846,11 +1922,13 @@ Page({
             this.showUserDesignation(group, draft, this.meritCopy().savedListDiffers);
           }
         }
-      } else if (['no_permission', 'not_published', 'forbidden'].includes(response.status)) {
+      } else if (['no_permission', 'not_published', 'activity_not_found', 'forbidden'].includes(response.status)) {
         this.showMeritList({});
         if (unknown && unknown === this._meritEditor) {
           this.closeUserDesignation();
-          showActionIssue('forbidden');
+          showMeritUnavailable(response.status, true);
+        } else if (this.data.activeTab === 'meritList' && ['not_published', 'activity_not_found'].includes(response.status)) {
+          showMeritUnavailable(response.status, false);
         }
         this.rebuildUserTabs(true);
       } else if (!unknown) {
@@ -1862,7 +1940,7 @@ Page({
           this.showMeritList({});
           if (unknown && unknown === this._meritEditor) {
             this.closeUserDesignation();
-            showActionIssue('forbidden');
+            showMeritUnavailable('forbidden', true);
           }
           this.rebuildUserTabs(true);
         } else if (!unknown) {
@@ -1877,8 +1955,9 @@ Page({
 
   retryPublication() {
     if (this.data.publicationAccessLoading) return;
-    if (this.data.publicationActivity) this.checkPublication(true);
-    else this.loadScoringActivities();
+    if (!this.data.publicationActivity) return this.loadScoringActivities();
+    this.checkPublication({ results: this.data.publicationResultsFailed, merit: this.data.publicationMeritFailed,
+      requestedResults: this.data.activeTab === 'results' });
   },
 
   applyResultFilters(resetPage = true, patch = {}) {
@@ -2039,12 +2118,12 @@ Page({
   },
 
   // 草稿仅驻留在当前页面。后台恢复必须以新读取的授权、条件和候选目录为准。
-  restoreMeritDraft() {
+  restoreMeritDraft(status) {
     const draft = this._meritDraft;
     if (!draft) return;
     this._meritDraft = null;
     if (this.data.activeTab !== 'meritList' || draft.activityId !== (this.data.publicationActivity || {}).id) return;
-    if (!this.data.canEditMerit) return showActionIssue('forbidden');
+    if (!this.data.canEditMerit) return showMeritUnavailable(status, draft.submitted);
     const group = this.meritGroupForClauses(draft.clauseIds);
     if (!group || draft.kind !== this.data.meritTargetKind || draft.publicationId !== this.data.userDesigPubId) {
       return showActionIssue('changed');

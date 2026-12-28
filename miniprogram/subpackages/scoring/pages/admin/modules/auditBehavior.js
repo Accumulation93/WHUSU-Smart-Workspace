@@ -26,12 +26,17 @@ const eventBus = require('../../../../../utils/eventBus');
 const governanceCopy = require('../../../../../locales/zh-CN/adminGovernance');
 const stampCopy = require('../../../../../locales/zh-CN/stampAuthorization');
 const feedbackCopy = require('../../../../../locales/zh-CN/requestFeedback');
+const homeCopy = require('../../../../../locales/zh-CN/home').text;
 const { buildImageDataUrl, MAX_IMAGE_BYTES: MAX_STAMP_IMAGE_BYTES } = require('../../../../../utils/imageDataUrl');
 const selectionCopy = require('../../../../../locales/zh-CN/scoringExtension');
 const responseMessages = require('../../../../../locales/zh-CN/responseMessages');
 const workGroupScope = require('../../../../../utils/workGroupScope');
 const { roleTags } = require('../../../../../components/personnel-picker/personnelPickerModel');
 const { showShortToast, getErrorText } = utils;
+
+function canReadAuditList(data, capability) {
+  return data.hasPermission !== false && (!data.authorizationEnforced || (data.actionCapabilities || {})[capability] === true);
+}
 
 // 原生文件选择会暂时隐藏工作台。每次选择独立校验当前身份，切换编辑对象或销毁时释放。
 function fileSelection(page, key) {
@@ -200,6 +205,7 @@ module.exports = Behavior({
   data: {
     auditSigningCopy,
     auditFeedbackCopy: feedbackCopy,
+    auditListDenied: homeCopy && homeCopy.noPermission,
     governanceCopy,
     canDeleteAuditSubmissions: false,
     deletingAuditSubmission: '',
@@ -491,16 +497,22 @@ module.exports = Behavior({
 
     async loadAuditFlowTemplates(savedTitle) {
       const request = orgSession.beginRequest(this, 'auditFlowTemplates');
+      if (!canReadAuditList(this.data, 'audit.templates.read')) {
+        if (typeof savedTitle === 'string') showShortToast(savedTitle, 'success');
+        return;
+      }
       this.setLoading('auditTemplates', true);
       try {
         const res = await this.callCloud('listAuditFlowTemplates', {});
-        if (!orgSession.isRequestCurrent(this, request)) return;
-        if (res.status !== 'success') throw createResultError(res, feedbackCopy.readFailed);
-        this.setData({ auditFlowTemplates: this.presentAuditFlowTemplates(res.templates || []), auditTemplateLoadError: '' });
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.templates.read')) return;
+        if (res.status !== 'success' || !Array.isArray(res.templates)) throw createResultError(res, feedbackCopy.readFailed);
+        this.setData({ auditFlowTemplates: this.presentAuditFlowTemplates(res.templates), auditTemplateLoadError: '' });
       } catch (error) {
-        if (!orgSession.isRequestCurrent(this, request) || (error && error.silent)) return;
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.templates.read') || (error && error.silent)) return;
         const message = getErrorText(error, feedbackCopy.readFailed);
-        this.setData({ auditTemplateLoadError: message });
+        const denied = error && (error.statusCode === 403 || error.status === 'forbidden' || error.status === 'no_permission');
+        if (denied && this.data.auditTemplateForm.id) this.startCreateAuditTemplate();
+        this.setData({ auditTemplateLoadError: message, ...(denied ? { auditFlowTemplates: [] } : {}) });
         if (typeof savedTitle === 'string') appToast.showModal({ title: savedTitle, content: message, showCancel: false });
         else showShortToast(message);
       } finally {
@@ -1346,12 +1358,13 @@ module.exports = Behavior({
 
     async loadStamps(savedTitle) {
       const request = orgSession.beginRequest(this, 'auditStamps');
+      if (!canReadAuditList(this.data, 'audit.stamps.read')) return;
       this.setLoading('auditStamps', true);
       try {
         const res = await this.callCloud('listStamps', {});
-        if (!orgSession.isRequestCurrent(this, request)) return;
-        if (res.status === 'success') {
-          this.setData({ stamps: (res.stamps || []).map(stamp => Object.assign({}, stamp, {
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.stamps.read')) return;
+        if (res.status === 'success' && Array.isArray(res.stamps)) {
+          this.setData({ stamps: res.stamps.map(stamp => Object.assign({}, stamp, {
             hasAssignedPeople: Array.isArray(stamp.assignedPeople),
             assignedPeopleRows: (stamp.assignedPeople || []).map(person => ({
               name: person.name, assignmentId: person.assignmentId,
@@ -1364,9 +1377,12 @@ module.exports = Behavior({
           throw createResultError(res, stampCopy.loadingFailed);
         }
       } catch (e) {
-        if (!orgSession.isRequestCurrent(this, request) || (e && e.silent)) return;
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.stamps.read') || (e && e.silent)) return;
         const stampLoadError = getErrorText(e, stampCopy.loadingFailed);
-        this.setData({ stampLoadError });
+        const denied = e && (e.statusCode === 403 || e.status === 'forbidden' || e.status === 'no_permission');
+        if (denied && this.data.stampGrantVisible) this.closeStampGrants();
+        if (denied && this.data.stampForm.id) this.startCreateStamp();
+        this.setData(denied ? { stamps: [], stampLoadError } : { stampLoadError });
         if (typeof savedTitle === 'string') appToast.showModal({ title: savedTitle, content: stampLoadError, showCancel: false });
       } finally {
         if (orgSession.isRequestCurrent(this, request)) this.setLoading('auditStamps', false);
@@ -1485,9 +1501,13 @@ module.exports = Behavior({
     },
 
     async saveStamp() {
-      if (this.data.loadingMap.saveStamp || this.data.stampLoadError || this.data.stampImageReading) return;
-      const request = orgSession.beginRequest(this, 'auditStampSave');
+      if (this.data.loadingMap.saveStamp || this.data.stampImageReading) return;
       const form = this.data.stampForm;
+      if (this.data.authorizationEnforced && !this.data.actionCapabilities[form.id ? 'audit.stamps.update' : 'audit.stamps.create']) {
+        return showActionIssue('forbidden');
+      }
+      if (form.id && this.data.stampLoadError) return showActionIssue('unavailable');
+      const request = orgSession.beginRequest(this, 'auditStampSave');
       const imageData = this._stampImageData || '';
       if (!form.name) { showShortToast(localeCopy.copy_76f2662073); return; }
       if (!imageData) { showShortToast(localeCopy.copy_9cf20101c9); return; }
@@ -1502,9 +1522,13 @@ module.exports = Behavior({
         if (!orgSession.isRequestCurrent(this, request)) return;
         if (res.status === 'success') {
           this.startCreateStamp();
-          await this.loadStamps(form.id ? localeCopy.copy_161855b67c : localeCopy.copy_8e51c9c0df);
-          if (!orgSession.isRequestCurrent(this, request)) return;
-          if (!form.id && res.id) this.openStampGrants({ currentTarget: { dataset: { id: res.id } } });
+          const title = form.id ? localeCopy.copy_161855b67c : localeCopy.copy_8e51c9c0df;
+          if (!canReadAuditList(this.data, 'audit.stamps.read')) return showShortToast(title, 'success');
+          await this.loadStamps(title);
+          if (!orgSession.isRequestCurrent(this, request) || this.data.stampLoadError) return;
+          if (!form.id && res.id && this.canEditStampGrants(this.data.stamps.find(stamp => stamp.id === res.id))) {
+            this.openStampGrants({ currentTarget: { dataset: { id: res.id } } });
+          }
         } else {
           showShortToast(res.message || localeCopy.copy_215e3c57da);
         }
@@ -1575,6 +1599,7 @@ module.exports = Behavior({
 
     async loadAuditSubmissions() {
       const request = orgSession.beginRequest(this, 'auditSubmissions');
+      if (!canReadAuditList(this.data, 'audit.submissions.read')) return;
       this.setLoading('auditSubmissions', true);
       try {
         const filters = this.data.auditSubmissionFilters;
@@ -1583,13 +1608,13 @@ module.exports = Behavior({
           limit: 50,
           offset: 0
         });
-        if (!orgSession.isRequestCurrent(this, request)) return;
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.submissions.read')) return;
         if (res.status !== 'success' || !Array.isArray(res.submissions)) throw createResultError(res, feedbackCopy.readFailed);
         this.setData({ auditSubmissions: res.submissions.map((item) => Object.assign({}, item, {
           createdAtText: formatAuditTime(item.createdAt, item.createdAtReviewStatus)
         })) });
       } catch (e) {
-        if (!orgSession.isRequestCurrent(this, request) || (e && e.silent)) return;
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.submissions.read') || (e && e.silent)) return;
         this.setData({ auditSubmissions: [] });
         showShortToast(getErrorText(e, feedbackCopy.readFailed));
       } finally {
@@ -1605,10 +1630,13 @@ module.exports = Behavior({
     },
 
     async viewAuditProgress(e) {
+      if (!canReadAuditList(this.data, 'audit.submissions.read')) return showActionIssue('forbidden');
       const submissionId = e.currentTarget.dataset.id;
+      const request = orgSession.beginRequest(this, 'auditProgress');
       this.setLoading('auditProgress', true);
       try {
         const res = await this.callCloud('getAuditProgress', { submissionId: submissionId });
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.submissions.read')) return;
         if (res.status === 'success') {
           const submissionStatus = res.submission.status;
           const currentStepIndex = res.submission.currentStepIndex || 0;
@@ -1794,9 +1822,10 @@ module.exports = Behavior({
           showShortToast(res.message || localeCopy.copy_e52119b17e);
         }
       } catch (e) {
+        if (!orgSession.isRequestCurrent(this, request) || !canReadAuditList(this.data, 'audit.submissions.read') || (e && e.silent)) return;
         showShortToast(getErrorText(e, localeCopy.copy_e52119b17e));
       } finally {
-        this.setLoading('auditProgress', false);
+        if (orgSession.isRequestCurrent(this, request)) this.setLoading('auditProgress', false);
       }
     },
 

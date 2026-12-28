@@ -1656,6 +1656,118 @@ page {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.score-dash {
+  --dash-ring: 94px;
+  --dash-gap: 12px;
+  --dash-meter: 8px;
+}
+.score-dash .ui-static-badge {
+  --ui-badge-min-height: 32px;
+  --ui-badge-padding-y: 7px;
+}
+.score-dash, .score-dash ~ .edit-box .ui-list-filter {
+  --ui-compact-height: max(34px, var(--ui-tab-min-height));
+  --ui-compact-padding-y: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.score-dash-heading, .score-dash-line, .score-dash-counts, .score-dash-primary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dash-gap);
+}
+.score-dash-heading .section-title { margin: 0; }
+.score-comparison {
+  border-top: 1px solid var(--ui-line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 10px;
+}
+.score-compare-scroll { max-height: 380px; }
+.score-compare-entry { padding: 9px 12px 9px 2px; }
+.score-compare-entry + .score-compare-entry { border-top: 1px solid var(--ui-line); }
+.score-compare-name { font-size: var(--ui-type-control); font-weight: var(--ui-weight-object); overflow-wrap: anywhere; }
+.score-compare-sample { font-size: var(--ui-type-meta); line-height: 1.4; color: var(--ui-text-muted); margin: 3px 0 6px; }
+.score-compare-entry .progress-track { position: relative; height: var(--dash-meter); box-shadow: none; }
+.score-compare-entry .progress-fill { transition: none; }
+.score-compare-zero { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--ui-text-muted); }
+.score-dash .stats-grid-summary, .score-dash-body, .score-dash-counts, .score-dash-chart {
+  margin-top: var(--dash-gap);
+}
+.score-dash-body {
+  color: var(--ui-text-body);
+  font-size: var(--ui-type-label);
+  line-height: 1.4;
+}
+.score-dash-figure {
+  width: 41%;
+  min-width: 0;
+  color: #174599;
+  font-weight: var(--ui-weight-object);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.score-dash-ring, .score-dash-disc {
+  box-sizing: border-box;
+  border-radius: 50%;
+  background-color: #e0edff;
+}
+.score-dash-ring {
+  width: var(--dash-ring);
+  height: var(--dash-ring);
+  padding: var(--dash-meter);
+  margin: 0 auto;
+}
+.score-dash-disc, .score-dash-total {
+  color: #174cc8;
+  font-size: var(--ui-type-section);
+  font-weight: 800;
+}
+.score-dash-disc {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: radial-gradient(circle at 40% 35%, #fff, #eff7ff);
+}
+.score-dash-total { font-size: var(--ui-type-page); }
+.score-dash-label { margin-top: 5px; }
+.score-dash-metrics {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--dash-gap);
+}
+.score-dash-number { color: #163e91; font-size: var(--ui-type-value); font-weight: var(--ui-weight-object); }
+.score-dash-line { flex-wrap: wrap; row-gap: 2px; }
+.score-dash-chart {
+  border-top: 1px solid var(--ui-line);
+  padding-top: var(--dash-gap);
+  display: grid;
+  grid-template-columns: fit-content(45%) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px var(--dash-gap);
+}
+.score-dash-caption { grid-column: 1 / -1; font-weight: var(--ui-weight-object); color: var(--ui-text); }
+.score-dash-bar { display: contents; }
+.score-dash-bar .score-dash-number { text-align: right; font-size: var(--ui-type-control); }
+.score-dash-range { overflow-wrap: anywhere; }
+.score-dash-bar .progress-track { height: var(--dash-meter); background: #e2ecf9; box-shadow: none; }
+.score-dash-bar .progress-fill { transition: none; }
+@media (min-width: 520px) {
+  .score-dash { --dash-ring: 110px; --dash-gap: 16px; --dash-meter: 9px; }
+  .score-dash .ui-static-badge { --ui-badge-min-height: 36px; }
+  .score-dash-body { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 0 24px; }
+  .score-dash-chart { margin-top: 0; padding: 0; border: 0; grid-column: 2; grid-row: 1 / span 2; }
+  .score-dash-counts { grid-column: 1; }
+}
+@media (min-width: 900px) {
+  .score-dash { --dash-ring: 120px; --dash-gap: 18px; --dash-meter: 10px; }
+  .score-dash-body { column-gap: 40px; }
+}
+
 .stats-panel {
   margin-top: 12rpx;
   margin-bottom: 22rpx;

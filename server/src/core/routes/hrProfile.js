@@ -1,6 +1,8 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/hrProfile');
 const retiredCopy = require('../../locales/zh-CN/generated/core/routes/admin');
 const personnelCopy = require('../../locales/zh-CN/core/personnel');
+const authorizationCopy = require('../../locales/zh-CN/authorization');
+const { authorizationError } = require('../services/authorizationError');
 const { format: localeFormat } = require('../../locales/runtime');
 const express = require('express');
 const router = express.Router();
@@ -42,6 +44,8 @@ const PROFILE_STATUS_TEXT = {
 
 function sendHrProfileFailure(req, res, error) {
   if (error.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
+  if (error.code === 'authorization_conflict') return res.status(409).json({ status: error.code, message: authorizationCopy.conflict });
+  if (error.code === 'authorization_stale_reference') return res.status(409).json({ status: error.code, message: authorizationCopy.staleReference });
   if (req.logger) {
     req.logger.error('HR profile operation failed', {
       event: 'hr.profile.operation_failed',
@@ -568,9 +572,16 @@ router.post('/listHrProfileAdminData', async (req, res) => {
     const reference = req.unifiedAuthorization?.reference;
     const admin = reference ? null : await ensureAdmin(req);
     if (!reference && !admin) return res.json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
-    const authorization = require('../models/hrAuthorization');
-    const access = reference ? await authorization.directory(reference) : null;
+    const result = reference
+      ? await require('../models/hrAuthorization').readDirectory(reference, {}, build)
+      : await build(null);
+    return res.json(result);
+  } catch (e) {
+    return sendHrProfileFailure(req, res, e);
+  }
 
+  async function build(access) {
+    const authorization = require('../models/hrAuthorization');
     const orgId = await getCurrentOrgId();
     const [template, hrRows, allRecords] = await Promise.all([
       profileTemplateModel.getByTemplateKey(TEMPLATE_KEY),
@@ -694,8 +705,7 @@ router.post('/listHrProfileAdminData', async (req, res) => {
       });
     }
     const visibleFieldIds = access ? new Set([...access.members.values()].flatMap(member => authorization.visibleProfileFields(member, fields).map(field => field.id))) : null;
-    if (access) await authorization.confirm(reference, access.revision);
-    res.json({
+    return {
       status: 'success',
       template: template ? {
         description: template.description || '',
@@ -717,9 +727,7 @@ router.post('/listHrProfileAdminData', async (req, res) => {
         canReviewProfiles: access ? [...access.members.values()].some(member => member.reviewFields.size > 0) : hasAnyPermission(req.adminPermissions, ['hr.profile_review']),
         canGlobalAccountManage: !access && hasAnyPermission(req.adminPermissions, ['auth.accounts.global_manage'])
       }
-    });
-  } catch (e) {
-    return sendHrProfileFailure(req, res, e);
+    };
   }
 });
 
@@ -857,12 +865,19 @@ router.post('/getHrPersonDetail', async (req, res) => {
     const hrId = safeString(req.body.hrId);
     if (!hrId) return res.json({ status: 'invalid_params', message: localeCopy.copy_eb00430bd4 });
 
+    const result = reference
+      ? await require('../models/hrAuthorization').readDirectory(reference, { hrId }, access => build(hrId, access))
+      : await build(hrId, null);
+    return res.json(result);
+  } catch (e) {
+    return sendHrProfileFailure(req, res, e);
+  }
+
+  async function build(hrId, access) {
     const authorization = require('../models/hrAuthorization');
-    const access = reference ? await authorization.directory(reference, { hrId }) : null;
     const member = access?.members.get(hrId);
-    if (access && !member) return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
     const hr = member ? member.row : await hrInfoModel.getByIdIncludingFormer(hrId);
-    if (!hr) return res.json({ status: 'not_found', message: localeCopy.copy_9ccefa96da });
+    if (!hr) return { status: 'not_found', message: localeCopy.copy_9ccefa96da };
     const orgId = await getCurrentOrgId();
 
     const template = await profileTemplateModel.getByTemplateKey(TEMPLATE_KEY);
@@ -917,9 +932,8 @@ router.post('/getHrPersonDetail', async (req, res) => {
     );
     const displayStatus = effectiveProfileStatus(auditStatus, completeness);
 
-    if (access) await authorization.confirm(reference, access.revision);
     const showReview = !member || member.fields.has('reviewStatus');
-    res.json({
+    return {
       status: 'success',
       profile: member ? authorization.basics(member) : await enrichHrWithOrg(hr),
       template: templateData,
@@ -948,9 +962,7 @@ router.post('/getHrPersonDetail', async (req, res) => {
       joinedAt: !member || member.fields.has('membershipStatus') ? hr.joined_at || null : undefined,
       leftAt: !member || member.fields.has('membershipStatus') ? hr.left_at || null : undefined,
       ...(showReview ? profileSubmissionFields(submissions, record) : {})
-    });
-  } catch (e) {
-    return sendHrProfileFailure(req, res, e);
+    };
   }
 });
 
@@ -1035,7 +1047,11 @@ router.post('/saveHrPersonFull', async (req, res) => {
           legacyHrId: hrId,
           organizationId: orgId
         }]);
-        if (reference) await require('../models/hrAuthorization').verifyProfileSnapshot(connection, orgId, template.id, fields);
+        if (reference && !await require('../models/hrAuthorization').profileSnapshotUnchanged(connection, orgId, template.id, fields)) {
+          // 旧字段可能已经不存在。先核验目标成员的维护权限，然后终止事务，不映射或重放旧输入。
+          await authorize(hrId, 'hr.people.update', []);
+          throw authorizationError('authorization_stale_reference');
+        }
         await authorize(hrId, 'hr.people.update', Object.keys(normalizedValues).map(id => 'profile:' + id));
         const existing = await profileRecordModel.getByHrId(hrId, connection, orgId, true);
         const recordId = existing ? existing.id : generateId();

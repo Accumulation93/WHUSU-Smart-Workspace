@@ -101,8 +101,9 @@ template.runInNewContext(audit.slice(audit.indexOf('function tokenizeWxml('), au
 const tokens = Array.from(tokenizer.tokenizeWxml(totals));
 const localeCopy = require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const scoringExtension = require('../../miniprogram/locales/zh-CN/scoringExtension');
+const dashboardLabels = require('../../miniprogram/locales/zh-CN/scoreDashboard');
 function summaryLabels(resultTargetKind, viewMode) {
-  const context = { localeCopy, scoringExtension, resultTargetKind, resultFilters: { viewMode } };
+  const context = { localeCopy, scoringExtension, dashboardLabels, resultTargetKind, resultFilters: { viewMode } };
   const evaluate = value => template.runInNewContext('(' + value + ')', context);
   return tokens.flatMap(({ raw }, index) => {
     if (!raw.includes('class="stat-card"')) return [];
@@ -115,11 +116,11 @@ function summaryLabels(resultTargetKind, viewMode) {
   });
 }
 for (const kind of ['person', 'object']) {
-  assert.deepEqual(summaryLabels(kind, 'completion'), [localeCopy.copy_b9b9929aee, localeCopy.copy_2220286f1c]);
+  assert.deepEqual(summaryLabels(kind, 'completion'), [dashboardLabels.scorerTotal, dashboardLabels.scorerDone]);
   assert.deepEqual(summaryLabels(kind, 'overview'), [
-    kind === 'object' ? scoringExtension.objectTotal : localeCopy.copy_54f375d40f,
-    kind === 'object' ? scoringExtension.objectScored : localeCopy.copy_4adc175789,
-    localeCopy.copy_4b11a94d96, localeCopy.copy_e067049fe8
+    kind === 'object' ? scoringExtension.objectTotal : dashboardLabels.targetTotal,
+    kind === 'object' ? scoringExtension.objectScored : dashboardLabels.targetScored,
+    localeCopy.copy_4b11a94d96, dashboardLabels.scoringCompleted
   ]);
 }
 instance.data.resultFilters.viewMode = 'completion';

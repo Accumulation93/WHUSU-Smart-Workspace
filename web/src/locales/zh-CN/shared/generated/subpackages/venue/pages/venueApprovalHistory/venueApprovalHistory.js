@@ -21,7 +21,7 @@ const sharedModule = Object.freeze({
   copy_ad310c8780: '使用中',
   copy_ce171a2581: '已通过',
   copy_e52119b17e: '审批记录未能加载，请重试',
-  copy_f3a46d24ad: '要查看其他岗位的审批记录，请切换工作角色。',
+  copy_f3a46d24ad: '切换工作角色可查看你以其他角色审批的记录。',
   copy_fd4601c1f9: '已取消',
   navigationTitle: "审批历史 - WHUSU智慧工作台"
 });

@@ -1,0 +1,23 @@
+<view wx:if="{{value.groups.length}}" class="flow-detail-conditions {{value.preview ? 'approval-preview' : ''}}">
+  <view wx:if="{{value.hint}}" class="hint-text">{{value.hint}}</view>
+  <view wx:for="{{value.groups}}" wx:key="title" class="condition-card">
+    <view wx:if="{{showGroupTitle}}" class="field-label">{{item.title}}</view>
+    <view wx:if="{{item.text}}" class="{{item.people.length || item.rows.length ? 'condition-hint' : ''}}">{{item.text}}</view>
+    <view wx:if="{{item.people.length}}" class="ui-role-tags condition-people">
+      <text class="ui-object-name" wx:for="{{item.people}}" wx:for-item="person" wx:key="index">{{person}}</text>
+      <block wx:if="{{item.roleTags.length}}">
+        <text wx:for="{{item.roleTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
+      </block>
+      <text wx:elif="{{item.assignmentLabel}}" class="ui-role-tag ui-role-tag-role">{{item.assignmentLabel}}</text>
+    </view>
+    <view wx:for="{{item.rows}}" wx:for-item="dimension" wx:key="key" class="flow-detail-cond-line">
+      <view class="field-label">{{dimension.label}}</view>
+      <view wx:if="{{dimension.names.length}}" class="ui-role-tags">
+        <text wx:for="{{dimension.names}}" wx:for-item="entry" wx:key="index" class="ui-role-tag ui-role-tag-{{dimension.key}}">{{entry}}</text>
+      </view>
+      <view wx:else>{{dimension.value}}</view>
+    </view>
+    <view wx:if="{{item.notice}}" class="hint-text">{{item.notice}}</view>
+  </view>
+  <view wx:if="{{showValuesHint && value.valuesHint}}" class="hint-text">{{value.valuesHint}}</view>
+</view>

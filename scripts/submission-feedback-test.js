@@ -29,6 +29,8 @@ require('../miniprogram/subpackages/main/pages/portal/portal');
 const portalPage = definition;
 require('../miniprogram/subpackages/org/pages/adminPermissions/adminPermissions');
 const permissionsPage = definition;
+require('../miniprogram/subpackages/scoring/pages/scorerTasks/scorerTasks');
+const scorerTasksPage = definition;
 const admin = require('../miniprogram/subpackages/scoring/pages/admin/modules/adminManagementBehavior').methods;
 const host = {
   render(state) {
@@ -136,6 +138,221 @@ test('评分明细异常只弹一次，重新打开时区分当前记录的时�
     page.closeScoreRecordDetail();
   }
   assert.equal(dialogs.length, 1);
+});
+
+function resultPage() {
+  const { emptyResultFilters } = require('../miniprogram/subpackages/scoring/pages/admin/modules/adminUtils');
+  return {
+    ...require('../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior').methods,
+    ...require('../miniprogram/subpackages/scoring/pages/admin/modules/sharedApi').methods,
+    ...require('../miniprogram/subpackages/scoring/pages/admin/modules/resultBehavior').methods,
+    _pageVisible: true, unbindDialogKeyboard() {}, releaseDialogScrollLock() {},
+    data: { scoringWorkspace: true, currentActivityId: 'activity', activeTab: 'results', systemConfig: { timezone: 8 },
+      resultFilters: emptyResultFilters(), resultSortOptions: [{ value: 'score_desc' }],
+      scoreResultsRaw: {}, scoreResultsView: {}, loadingMap: {} },
+    setLoading(key, value) { this.data.loadingMap[key] = value; },
+    setData(values) {
+      for (const [key, value] of Object.entries(values)) {
+        const parts = key.split('.');
+        const last = parts.pop();
+        parts.reduce((obj, child) => obj[child], this.data)[last] = value;
+      }
+    }
+  };
+}
+
+test('评分结果变动与撤权使用各自的提示，查询、展开和导出只发一次请求', async () => {
+  const copy = require('../miniprogram/locales/zh-CN/scoreDashboard');
+  const event = dataset => ({ currentTarget: { dataset } });
+  for (const [statusCode, status] of [[409, 'results_changed'], [403, 'forbidden']]) {
+    const page = resultPage();
+    const expected = statusCode === 403 ? feedback.forbidden : copy.resultChanged();
+    const exported = statusCode === 403 ? feedback.forbidden : copy.resultChanged(true);
+    reply = ({ success }) => success({ statusCode, data: { status, message: 'private' } });
+    for (const run of [
+      () => page.loadScoreResults(),
+      () => page.openScoreRecordDetail(event({ recordId: 'one' })),
+      () => page.toggleDepartmentScorers(event({ groupName: 'D' })),
+      () => page.openScorerTargetPopup(event({ scorerKey: 'k' })),
+      () => { page.data.resultFilters.viewMode = 'completion'; return page.loadScoreResults(); }
+    ]) {
+      const count = requests.length;
+      const start = dialogs.length;
+      await run();
+      assert.equal(requests.length, count + 1);
+      assert.equal(dialogs.length, start + 1);
+      expectMessage('', expected);
+    }
+    const count = requests.length;
+    const start = dialogs.length;
+    await page.loadTargetScoreRecords('t', { id: 't', name: 'T' });
+    assert.equal(page.data.targetRecordError, expected);
+    assert.equal(dialogs.length, start);
+    await page._doExportScoreResults('overview', 'excel');
+    assert.equal(requests.length, count + 2);
+    assert.equal(dialogs.length, start + 1);
+    expectMessage('', exported);
+    assert.equal(page.data.loadingMap.export_overview, false);
+  }
+});
+
+test('评分变动只识别对应的 409，旧页签和旧导出的错误不干扰新界面', async () => {
+  const page = resultPage();
+  reply = ({ success }) => success({ statusCode: 409, data: { status: 'other' } });
+  await page.loadScoreResults();
+  expectMessage('', feedback.readFailed);
+  let finish;
+  reply = ({ success }) => { finish = success; };
+  const reading = page.loadScoreResults();
+  page._tabRun = 1;
+  finish({ statusCode: 403, data: { status: 'forbidden' } });
+  await reading;
+  const exporting = page._doExportScoreResults('completion', 'csv');
+  session.invalidateRequests(page);
+  finish({ statusCode: 409, data: { status: 'results_changed' } });
+  await exporting;
+  assert.equal(dialogs.length, 1);
+  assert.equal(requests.length, 3);
+});
+
+test('评分工作台隐藏或卸载后，旧详情读取失败不打扰返回后的页面', async () => {
+  for (const hide of ['workbenchHide', 'workbenchUnload']) {
+    const page = resultPage();
+    let finish;
+    reply = ({ success }) => { finish = success; };
+    const reading = page.openScoreRecordDetail({ currentTarget: { dataset: { recordId: 'old' } } });
+    assert.equal(page.data.recordDetailPopupVisible, true);
+    page[hide]();
+    if (hide === 'workbenchHide') page._pageVisible = true;
+    finish({ statusCode: 403, data: { status: 'forbidden' } });
+    await reading;
+    assert.equal(dialogs.length, 0);
+    if (hide === 'workbenchHide') assert.equal(page.data.recordDetailPopupVisible, false);
+  }
+});
+
+test('暂离前选择的格式不触发新导出，旧导出也不能解除新导出的等待状态', async t => {
+  const page = resultPage();
+  let choose;
+  t.mock.method(appToast, 'showActionSheet', options => { choose = options.success; });
+  const pending = [];
+  reply = ({ success }) => pending.push(success);
+  page.exportScoreResultsUnified({ currentTarget: { dataset: { report: 'detail' } } });
+  page.workbenchHide();
+  page._pageVisible = true;
+  choose({ tapIndex: 0 });
+  assert.equal(requests.length, 0);
+  const first = page._doExportScoreResults('detail', 'csv');
+  page.workbenchHide();
+  assert.equal(page.data.loadingMap.export_detail, false);
+  page._pageVisible = true;
+  const second = page._doExportScoreResults('detail', 'csv');
+  pending[0]({ statusCode: 403, data: { status: 'forbidden' } });
+  await first;
+  assert.equal(page.data.loadingMap.export_detail, true);
+  assert.equal(dialogs.length, 0);
+  pending[1]({ statusCode: 403, data: { status: 'forbidden' } });
+  await second;
+  assert.equal(page.data.loadingMap.export_detail, false);
+  assert.equal(dialogs.length, 1);
+  expectMessage('', feedback.forbidden);
+});
+
+test('结果专用权限暂离后只用重新读取的候选，旧部门不能用于新查询', async () => {
+  const page = resultPage();
+  const all = page.data.resultFilters.department;
+  page.data.authorizationEnforced = true;
+  page.data.canReadScoreResults = true;
+  reply = ({ success }) => success({ statusCode: 200, data: {
+    status: 'success', overviewRows: [{ id: 'old', department: 'D' }]
+  } });
+  await page.loadScoreResults();
+  assert.deepEqual(page.data.resultFilterOptions.departments, [all, 'D']);
+  page.data.resultFilters.department = 'D';
+  page.workbenchHide();
+  page._pageVisible = true;
+  page.data.hasPermission = true;
+  reply = ({ success }) => success({ statusCode: 200, data: {
+    status: 'success', overviewRows: [{ id: 'new', department: 'E' }]
+  } });
+  await page.loadScoreResults({ reuseExisting: true });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].data.filters.department, all);
+  assert.deepEqual(page.data.resultFilterOptions.departments, [all, 'E']);
+  assert.deepEqual(page.data.scoreResultsView.overviewRows.map(row => row.id), ['new']);
+});
+
+test('导出交给系统预览后清空私有结果，保留活动和筛选，重新授权后可再次查询', async t => {
+  const page = resultPage();
+  const original = global.wx;
+  t.after(() => { global.wx = original; });
+  let preview, written;
+  global.wx = {
+    ...original, env: { USER_DATA_PATH: '/simulation' },
+    getFileSystemManager: () => ({
+      writeFile(options) { written = options.data; options.success(); },
+      readdir({ success }) { success({ files: [] }); },
+      mkdir({ success }) { success(); },
+      copyFile({ success }) { success(); }
+    }),
+    openDocument(options) { preview = options; page.workbenchHide(); options.success({}); }
+  };
+  t.mock.method(appToast, 'showActionSheet', async () => ({ tapIndex: 0 }));
+  Object.assign(page.data, {
+    hasPermission: true, departmentList: [{ name: 'D' }], selectedResultTarget: { id: 'old' },
+    targetRecordRows: [{ recordId: 'old' }], recordDetail: { recordId: 'old' }, recordDetailPopupVisible: true,
+    selectedCompletionDepartment: 'D', departmentScorerRows: [{ id: 'old' }], scorerTargetPopupVisible: true,
+    scorerTargetPopupRows: [{ id: 'old' }], scoreResultsRaw: { overviewRows: [{ id: 'old' }] },
+    scoreResultsView: { overviewRows: [{ id: 'old' }] }
+  });
+  page.data.resultFilters.department = 'D';
+  reply = ({ success }) => success({ statusCode: 200, data: {
+    status: 'success', fileName: 'test', fileContent: 'YQ==', extension: 'xlsx'
+  } });
+  await page._doExportScoreResults('overview', 'excel');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(written, 'YQ==');
+  assert.equal(preview.fileType, 'xlsx');
+  assert.equal(page.data.hasPermission, false);
+  assert.equal(page.data.recordDetail, null);
+  assert.equal(page.data.recordDetailPopupVisible, false);
+  assert.equal(page.data.selectedResultTarget, null);
+  assert.equal(page.data.scorerTargetPopupVisible, false);
+  for (const rows of [page.data.targetRecordRows, page.data.departmentScorerRows, page.data.scorerTargetPopupRows,
+    page.data.scoreResultsRaw.overviewRows, page.data.scoreResultsView.overviewRows]) assert.deepEqual(rows, []);
+  assert.equal(page.data.currentActivityId, 'activity');
+  assert.equal(page.data.resultFilters.department, 'D');
+  assert.equal(page.data.loadingMap.export_overview, false);
+  page._pageVisible = true;
+  page.data.hasPermission = true;
+  reply = ({ success }) => success({ statusCode: 200, data: {
+    status: 'success', overviewRows: [{ id: 'new', department: 'D' }]
+  } });
+  await page.loadScoreResults({ reuseExisting: true });
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].data.filters.department, 'D');
+  assert.deepEqual(page.data.scoreResultsView.overviewRows.map(row => row.id), ['new']);
+  assert.equal(dialogs.length, 0);
+});
+
+test('独立任务页的人员、对象、未评名单和导出分别提示重新查询或导出', async () => {
+  const copy = require('../miniprogram/locales/zh-CN/scoreDashboard');
+  const page = { ...scorerTasksPage, data: { ...scorerTasksPage.data, activityId: 'a' },
+    setData(values) { Object.assign(this.data, values); } };
+  reply = ({ success }) => success({ statusCode: 409, data: { status: 'results_changed' } });
+  await page.loadData();
+  page.data.targetKind = 'object';
+  await page.loadData();
+  page.data.scorerRows = [{ scorerKey: 'k', scorerName: 'A' }];
+  await page.openPendingPopup({ currentTarget: { dataset: { index: 0 } } });
+  await page._doExportCurrentView('summary', 'excel');
+  assert.deepEqual(dialogs.map(dialog => dialog.content), [
+    copy.resultChanged(), copy.resultChanged(), copy.resultChanged(), copy.resultChanged(true)
+  ]);
+  assert.equal(requests.length, 4);
+  assert.equal(page.data.loading, false);
+  assert.equal(page.data.activityBusy, false);
+  assert.equal(page.data.pendingPopupVisible, false);
 });
 
 test('借用申请只返回状态码仍提示具体原因，修正后能重提并读取刚写入的记录', async () => {

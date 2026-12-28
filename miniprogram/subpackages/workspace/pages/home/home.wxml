@@ -16,8 +16,9 @@
     </view>
   </view>
 
-  <view class="card" wx:if="{{managementAccessError || objectiveAccessError || resultError || meritError}}">
+  <view class="card" wx:if="{{managementAccessError || auditVerificationFailed || objectiveAccessError || resultError || meritError}}">
     <view class="field-hint" wx:if="{{managementAccessError}}">{{managementAccessError}}</view>
+    <view class="field-hint" wx:if="{{auditVerificationFailed}}">{{copy.verificationAccessUnavailable}}</view>
     <view class="field-hint" wx:if="{{objectiveAccessError}}">{{objectiveAccessError}}</view>
     <view class="field-hint" wx:if="{{resultError}}">{{copy.results}} · {{readFailed}}</view>
     <view class="field-hint" wx:if="{{meritError}}">{{copy.meritList}} · {{readFailed}}</view>
@@ -37,19 +38,19 @@
 <!-- 草稿保护会锁住根滚动，客观录入从进入页签起始终使用同一滚动区。 -->
 <scroll-view id="objective-scroll" wx:if="{{hasUser && !isAdminRole && managementSubApp === 'scoring' && activeTab === 'objective'}}" style="height: calc(100vh - {{navTopPx}}px)" scroll-y enhanced="{{true}}" bounces="{{false}}" show-scrollbar="{{true}}" bindscrolltolower="onReachBottom" scroll-top="{{objectiveScrollTop}}" scroll-into-view="{{objectiveScrollAnchor}}">
   <view class="page objective-scroll-content" id="objective-top">
-    <template is="workspaceHeading" data="{{copy, heroSubtitle, heroTone, userTabs, navStickyTopPx: 16, hasUser, isAdminRole, activeTab, objectiveAccessError, managementAccessError, readFailed, resultError: publicationResultsFailed && !hasViewPerm, meritError: publicationMeritFailed && !hasMeritPerm}}" />
+    <template is="workspaceHeading" data="{{copy, heroSubtitle, heroTone, userTabs, navStickyTopPx: 16, hasUser, isAdminRole, activeTab, objectiveAccessError, managementAccessError, auditVerificationFailed, readFailed, resultError: publicationResultsFailed && !hasViewPerm, meritError: publicationMeritFailed && !hasMeritPerm}}" />
     <objective-panel id="objective-panel" personal="{{true}}" initial-activity-id="{{currentActivity.id || ''}}" binddirectorychange="onObjectiveDirectoryChange" bindstatechange="onObjectiveStateChange" bindentryerror="onObjectiveEntryError" bindrequesttop="onObjectiveScrollTop" />
     <template is="workspaceFooter" data="{{copy}}" />
     <view wx:if="{{pageKeyboardInset > 0}}" style="height: {{pageKeyboardInset}}px;" />
   </view>
 </scroll-view>
 <view wx:else class="page" style="min-height: calc(100vh - {{navTopPx}}px)">
-  <template is="workspaceHeading" data="{{copy, heroSubtitle, heroTone, userTabs, navStickyTopPx, hasUser, isAdminRole, activeTab, objectiveAccessError, managementAccessError, readFailed, resultError: publicationResultsFailed && !hasViewPerm, meritError: publicationMeritFailed && !hasMeritPerm}}" />
+  <template is="workspaceHeading" data="{{copy, heroSubtitle, heroTone, userTabs, navStickyTopPx, hasUser, isAdminRole, activeTab, objectiveAccessError, managementAccessError, auditVerificationFailed, readFailed, resultError: publicationResultsFailed && !hasViewPerm, meritError: publicationMeritFailed && !hasMeritPerm}}" />
 
   <admin-workbench id="management-workbench" wx:if="{{hasUser && !isAdminRole && canManageSubApp && activeTab === 'management'}}" sub-app="{{managementSubApp}}" bindruleschanged="onScoringRulesChanged" binddialogchange="onManagementDialogChange" binddirectorybusychange="onManagementBusyChange" bindobjectivechange="onObjectiveStateChange" />
 
-  <view wx:if="{{hasUser && !isAdminRole && !activeTab && !managementAccessError && !objectiveAccessError}}" class="card empty-card">
-    <app-loading wx:if="{{!managementResolved || (managementSubApp === 'scoring' && objectiveAvailable === null) || (managementSubApp === 'audit' && !auditVerificationResolved)}}" text="{{copy.loadingDots}}" />
+  <view wx:if="{{hasUser && !isAdminRole && !activeTab && !managementAccessError && !auditVerificationFailed && !objectiveAccessError}}" class="card empty-card">
+    <app-loading wx:if="{{!managementResolved || (managementSubApp === 'scoring' && (objectiveAvailable === null || publicationResultsPending || publicationMeritPending)) || (managementSubApp === 'audit' && !auditVerificationResolved)}}" text="{{copy.loadingDots}}" />
     <view wx:else class="empty-title">{{copy.noPermission}}</view>
   </view>
 
@@ -135,8 +136,8 @@
       <view class="empty-illustration"><view class="empty-icon-clock"><ui-icon name="clock" tone="primary" size="46" ariaLabel="{{copy.waitingPublication}}" /></view></view>
       <view class="empty-title">{{copy.noPublication}}</view>
     </view>
-    <view class="card empty-state-card" wx:if="{{hasPublication && !publicationMemberCount}}">
-      <view class="empty-illustration"><view class="empty-icon-lock"><ui-icon name="shield" tone="danger" size="46" ariaLabel="{{copy.noPermission}}" /></view></view>
+    <view class="card empty-state-card" wx:if="{{!publicationResultsPending && !publicationResultsFailed && hasViewPerm && hasPublication && !publicationMemberCount}}">
+      <view class="empty-illustration"><view class="empty-icon-clock"><ui-icon name="list" tone="primary" size="46" ariaLabel="{{copy.noVisibleResults}}" /></view></view>
       <view class="empty-title">{{copy.noVisibleResults}}</view>
     </view>
     <view class="card results-panel-card" wx:if="{{hasPublication && publicationMemberCount}}">

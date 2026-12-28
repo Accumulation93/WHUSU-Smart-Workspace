@@ -796,6 +796,7 @@ function importActor(req, orgId) {
 
 function sendImportFailure(req, res, error) {
   if (error.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: importCopy.forbidden });
+  if (error.code === 'authorization_conflict') return res.status(409).json({ status: error.code, message: require('../../locales/zh-CN/authorization').conflict });
   const expected = error instanceof hrImportV2.ImportError || error instanceof AdminOrganizationAccessError
     || error instanceof unifiedIdentityModel.IdentityError || error.code === 'invalid_import';
   if (!expected && req.logger) req.logger.error('HR import failed', { endpoint: req.path, code: safeString(error.code) });

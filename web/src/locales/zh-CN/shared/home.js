@@ -51,6 +51,8 @@ const text = Object.freeze({
   activityNotStarted: '当前评分活动尚未开始',
   activityEnded: '当前评分活动已结束',
   activityEndedReadOnly: '活动已结束，可查看已提交内容，但不能提交或修改。',
+  scoreTargetsDenied: '当前工作角色无权查看本次活动的评分任务。',
+  scorerUnavailable: '无法确认你的评分身份，请联系管理员核对工作角色。',
   noVisibleTargets: '当前工作角色下暂无可查看的评分对象。',
   loadingTargets: '正在加载评分任务',
   refreshTargetsLater: '评分任务未能加载，请重试',
@@ -72,7 +74,7 @@ const text = Object.freeze({
   maxScore: '最高分',
   averageScore: '平均分',
   peopleCount: '{count} 人',
-  positionSuffix: '个工作角色',
+  positionSuffix: '名成员',
   totalGroups: '共 {count} 组',
   search: '搜索',
   resultSearchPlaceholder: '搜索姓名、身份类别、部门或职能组',
@@ -151,6 +153,9 @@ const text = Object.freeze({
   myApprovalHistory: '我的审批记录',
   auditVerification: '文件验签',
   auditVerificationDescription: '核对文件内容与签署记录。',
+  verificationAccessUnavailable: '暂时无法确认文件验签权限，请重新加载。',
+  portalServicesUnavailable: '未能加载当前工作角色的应用权限，请重试。',
+  portalServicesStale: '应用权限未能刷新，暂时显示上次加载的入口。请重试。',
   enter: common.actions.enter,
   noIdentity: '暂无可用工作角色',
   backToPortal: '返回应用服务',
@@ -269,10 +274,10 @@ const format = Object.freeze({
     return `请重新打开“${name}”的评分页面。`;
   },
   exactQuota(value) {
-    return `需选 ${value} 个工作角色`;
+    return `需选 ${value} 人`;
   },
   maximumQuota(value) {
-    return `最多选 ${value} 个工作角色`;
+    return `最多选 ${value} 人`;
   }
 });
 

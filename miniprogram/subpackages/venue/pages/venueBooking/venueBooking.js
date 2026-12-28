@@ -513,7 +513,9 @@ Page({
     this._loadWorkContextState();
     this._initWeekStart();
     this._directoryRequested = false;
-    if (!this._openManagementArea && this.data.activeTab === 'browse') this._ensureVenueDirectory();
+    this._directoryLoading = false;
+    // 已在浏览的同岗位页面可以并行刷新。首次进入和切换岗位由授权结果决定加载哪一项。
+    if (this.data.venueTabs.browse && this.data.activeTab === 'browse') this._ensureVenueDirectory();
     this.refreshManagementAccess(true);
     this.startPolling();
     if (!this._boundVenueChanged) {
@@ -525,7 +527,6 @@ Page({
   onHide() {
     this._isPageVisible = false;
     this._cancelTimelineWork();
-    this._managementAccessGeneration = (this._managementAccessGeneration || 0) + 1;
     orgSession.invalidateRequests(this);
     if (this._bookingDayRequest || this._timetableRequest) appToast.hideLoading();
     this.setData({ managementDialogVisible: false, loading: false, myBookingsLoading: false, firstApproverLoading: false });
@@ -589,6 +590,7 @@ Page({
       Object.assign(patch, venueTabPatch(this._venueTabAccess, this.data.activeTab, count));
       if (patch.activeTab === 'bookings' && this.data.activeTab !== 'bookings') this.loadMyBookings();
       if (patch.activeTab === 'browse' && patch.venueTabs.browse) this._ensureVenueDirectory();
+      if (patch.activeTab !== this.data.activeTab) patch.loading = patch.activeTab === 'browse' && !!this._directoryLoading;
     }
     return patch;
   },
@@ -598,7 +600,7 @@ Page({
     if (this.data.managementDialogVisible || this.data.venueTabs[tab] !== true) return;
     this._openManagementArea = false;
     if (tab === this.data.activeTab) return;
-    this.setData({ activeTab: tab });
+    this.setData({ activeTab: tab, loading: tab === 'browse' && !!this._directoryLoading });
     if (tab === 'browse') this._ensureVenueDirectory();
     if (tab === 'bookings') this.loadMyBookings();
     if (tab === 'approvals') this.loadPendingData();
@@ -618,8 +620,18 @@ Page({
     const patch = venueTabPatch(this._venueTabAccess, this._openManagementArea ? 'management' : this.data.activeTab,
       errorText ? 0 : this.data.pendingApprovalCount);
     this._openManagementArea = false;
-    if (errorText) patch.venueAccessError = errorText;
-    if (!patch.venueTabs.approvals && (this.data.pendingLoaded || errorText)) {
+    if (errorText) {
+      patch.venueAccessError = errorText;
+      this._venueTabAccess = null;
+    }
+    if (!patch.venueTabs.browse) {
+      orgSession.beginRequest(this, 'venueList');
+      orgSession.beginRequest(this, 'venuePurposes');
+      this._directoryRequested = false;
+      this._directoryLoading = false;
+      Object.assign(patch, { venues: [], purposes: [] });
+    }
+    if (!patch.venueTabs.approvals && (this.data.pendingLoaded || this.data.activeTab === 'approvals' || errorText)) {
       orgSession.beginRequest(this, 'venuePendingCount');
       orgSession.beginRequest(this, 'venuePendingApprovals');
       orgSession.beginRequest(this, 'pendingVenueCandidates');
@@ -631,6 +643,7 @@ Page({
       Object.assign(patch, { myBookingsLoaded: false, myBookingsLoading: false, myBookings: [], myBookingsError: '' });
     }
     const changed = patch.activeTab !== this.data.activeTab;
+    if (changed || patch.venueAccessError) patch.loading = patch.activeTab === 'browse' && !!this._directoryLoading;
     this.setData(patch);
     if (reload || changed) {
       if (patch.activeTab === 'browse' && patch.venueTabs.browse) this._ensureVenueDirectory();
@@ -641,11 +654,9 @@ Page({
   },
 
   async refreshManagementAccess(reload) {
-    const generation = (this._managementAccessGeneration || 0) + 1;
-    this._managementAccessGeneration = generation;
     const request = orgSession.beginRequest(this, 'venueManagementAccess');
-    const current = () => this._isPageVisible && generation === this._managementAccessGeneration
-      && orgSession.isRequestCurrent(this, request);
+    const current = () => this._isPageVisible && orgSession.isRequestCurrent(this, request);
+    if (this.data.venueAccessError) this.setData({ venueAccessError: '' });
     try {
       const access = await readCurrentAuthorizationAccess();
       if (!current() || !access) return;
@@ -680,8 +691,16 @@ Page({
   },
 
   // ═══ Browse ═══
+  _directoryReadFailure(error, field, fallback) {
+    // 被拒绝时清掉对应的数据。离开浏览页后不打断其他页签，返回时重新读取。
+    this._directoryRequested = false;
+    if (isVenueAccessDenied(error)) this.setData({ [field]: [] });
+    if (this.data.activeTab === 'browse') showShortToast(getErrorText(error, fallback));
+  },
+
   async loadVenues() {
     const request = orgSession.beginRequest(this, 'venueList');
+    this._directoryLoading = true;
     this.setData({ loading: true });
     try {
       let res = await callFunction({ name: 'listVenuesForBooking', data: {} });
@@ -693,10 +712,15 @@ Page({
           })
         });
       }
-      else showShortToast(getErrorText(res, localeCopy.venueListLoadFailed));
+      else this._directoryReadFailure(res, 'venues', localeCopy.venueListLoadFailed);
     } catch (e) {
-      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(e, localeCopy.venueListLoadFailed));
-    } finally { if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false }); }
+      if (orgSession.isRequestCurrent(this, request)) this._directoryReadFailure(e, 'venues', localeCopy.venueListLoadFailed);
+    } finally {
+      if (orgSession.isRequestCurrent(this, request)) {
+        this._directoryLoading = false;
+        if (this.data.activeTab === 'browse') this.setData({ loading: false });
+      }
+    }
   },
 
   async loadPurposes() {
@@ -705,9 +729,9 @@ Page({
       let res = await callFunction({ name: 'listVenueBookingPurposes', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res.status === 'success') this.setData({ purposes: res.purposes || [] });
-      else showShortToast(getErrorText(res, localeCopy.purposeListLoadFailed));
+      else this._directoryReadFailure(res, 'purposes', localeCopy.purposeListLoadFailed);
     } catch (error) {
-      if (orgSession.isRequestCurrent(this, request)) showShortToast(getErrorText(error, localeCopy.purposeListLoadFailed));
+      if (orgSession.isRequestCurrent(this, request)) this._directoryReadFailure(error, 'purposes', localeCopy.purposeListLoadFailed);
     }
   },
 
@@ -2254,7 +2278,7 @@ Page({
         nextApproverAssignmentIds: [], nextApproverSelections: [], nextApproverRows: []
       });
     }
-    const notify = !polling || this.data.approvalVisible;
+    const notify = this.data.activeTab === 'approvals' && (!polling || this.data.approvalVisible);
     this.setData(patch);
     if (message && notify) showShortToast(message);
   },
@@ -2262,7 +2286,7 @@ Page({
   async loadPendingData() {
     orgSession.beginRequest(this, 'venuePendingCount');
     const request = orgSession.beginRequest(this, 'venuePendingApprovals');
-    this.setData({ loading: true });
+    if (this.data.activeTab === 'approvals') this.setData({ loading: true, pendingLoadFailed: false, pendingErrorText: '' });
     try {
       let res = await callFunction({ name: 'listPendingVenueApprovals', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
@@ -2300,7 +2324,7 @@ Page({
     } catch (e) {
       if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e);
     } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
+      if (orgSession.isRequestCurrent(this, request) && this.data.activeTab === 'approvals') this.setData({ loading: false });
     }
   },
 

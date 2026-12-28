@@ -619,6 +619,10 @@
       },
       {
         "type": "file",
+        "value": "locales/zh-CN/scoreDashboard.js"
+      },
+      {
+        "type": "file",
         "value": "locales/zh-CN/scoringExtension.js"
       },
       {
@@ -1096,6 +1100,10 @@
       {
         "type": "file",
         "value": "utils/pickerList.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/scoreDashboard.js"
       },
       {
         "type": "file",

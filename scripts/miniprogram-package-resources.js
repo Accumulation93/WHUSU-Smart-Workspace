@@ -18,10 +18,16 @@ const sharedLayouts = new Set([
   'components/audit-verification-result/audit-verification-result',
   'components/audit-verification-matches/audit-verification-matches',
   'components/assignment-nature-editor/assignment-nature-editor',
+  'components/approval-conditions/approval-conditions',
+  'components/contact-directory/contact-directory',
+  'components/field-note/field-note',
+  'components/list-filter-row/list-filter-row',
+  'components/scoring-activity-select/scoring-activity-select',
   'components/objective-panel/objective-panel',
   ...['activityPanel', 'hrTemplateEditor', 'identityManager', 'scoreRecordDetailDialog',
     'unknownRatioSummary', 'unknownRatioRuleEditor', 'hrProfileApplicability', 'hrPermanentDeletionDialog',
-    'auditConditionChips', 'publicationRuleDetails']
+    'auditConditionChips', 'publicationRuleDetails', 'dictionaryLoadFailure', 'dictionaryUsageDialog',
+    'hrDirectoryControls', 'hrImportIssueList', 'objectiveResult']
     .map(name => SHARED_WORKBENCH_ROOT + 'components/' + name + '/' + name)
 ]);
 const slash = value => value.replace(/\\/g, '/');
@@ -226,14 +232,23 @@ function compactScript(source) {
   }
   return result;
 }
-function shareLayout(expected, source, target, content, packages) {
+function shareLayout(expected, source, target, content, packages, state) {
   if (!packages.includes('subpackages/workspace') || !sharedLayouts.has(source.slice(0, -5))) return false;
   const template = source.endsWith('.wxml');
   if (!template && !source.endsWith('.wxss')) return false;
-  // include 不导入 template、wxs 定义。存在本地引用的文件也必须保留在原组件目录。
-  if (template ? templateReferences(content).length || content.includes('<template') || content.includes('<wxs')
-    : styleReferences(content).length) return false;
+  // include 不导入 template、wxs 定义，带有本地引用的模板也留在原组件目录。
+  if (template && (templateReferences(content).length || content.includes('<template') || content.includes('<wxs'))) return false;
   const shared = 'subpackages/main/' + (template ? 'templates' : 'styles') + RESOURCE_DIR + source;
+  if (!template) {
+    // content 的相对路径已经按分包副本改写。只移动直接引用主包公共样式的文件，分包私有依赖留在原处。
+    const imports = styleReferences(content);
+    for (const ref of imports) {
+      const dependency = state.resolve(target, ref.value);
+      if (!dependency.startsWith('subpackages/main/styles/') || !dependency.endsWith('.wxss')
+        || state.owner(dependency) !== 'main' || state.mapping.has(dependency)) return false;
+    }
+    if (imports.length) content = rewrite(content, target, shared, null, state);
+  }
   if (expected.has(shared) && expected.get(shared) !== content) throw new Error('组件布局在分包间不一致：' + source);
   expected.set(shared, content);
   const relative = path.posix.relative(path.posix.dirname(target), shared);
@@ -248,7 +263,7 @@ function sync(root = ROOT, write = false) {
     for (const pkg of packages) {
       const target = targetFor(source, pkg, state.mapping);
       const rewritten = rewrite(content, source, target, pkg, state);
-      if (shareLayout(expected, source, target, rewritten, packages)) continue;
+      if (shareLayout(expected, source, target, rewritten, packages, state)) continue;
       const compact = pkg === 'subpackages/workspace' && source.endsWith('.js') && !source.startsWith('locales/');
       expected.set(target, compact ? compactScript(rewritten) : rewritten);
     }

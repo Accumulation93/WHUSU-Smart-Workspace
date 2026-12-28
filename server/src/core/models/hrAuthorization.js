@@ -1,6 +1,8 @@
 'use strict';
 
 const pool = require('../../config/db');
+const { isDeepStrictEqual } = require('node:util');
+const requestWork = require('../../utils/requestWork');
 const { safeString } = require('../../utils/helpers');
 const { createAuthorizationSession, createActorAuthorizationSession, trackAuthorizationBoundaries } = require('../services/authorizationSession');
 const { authorizationError } = require('../services/authorizationError');
@@ -87,6 +89,9 @@ async function directoryForSession(connection, session, organizationId, options 
 async function directory(reference, options = {}) {
   const run = async connection => {
     const session = await createAuthorizationSession(connection, reference, { lock: true, profileFields: true });
+    if (options.capabilities?.includes('hr.people.export') && !session.hasExplicitEntry('hr.people.export')) {
+      throw authorizationError('authorization_forbidden');
+    }
     const [[currentSession]] = await connection.query('SELECT role FROM auth_sessions WHERE id=? AND account_id=? AND context_id=? AND organization_id=?',
       [reference.sessionId, reference.accountId, reference.contextId, reference.organizationId]);
     return directoryForSession(connection, session, reference.organizationId, options, currentSession?.role === 'admin');
@@ -110,11 +115,27 @@ function basics(member) {
   return result;
 }
 
-async function confirm(reference, revision) {
+async function directoryUnchanged(reference, revision, exporting) {
   return pool.withTransaction(async connection => {
-    const session = await createAuthorizationSession(connection, reference, { lock: true });
-    if (session.mode !== 'enforced' || session.revision !== revision) throw authorizationError('authorization_forbidden');
+    const session = await createAuthorizationSession(connection, reference, { lock: true, profileFields: exporting });
+    if (session.mode !== 'enforced' || (exporting && !session.hasExplicitEntry('hr.people.export'))) {
+      throw authorizationError('authorization_forbidden');
+    }
+    return session.revision === revision;
   });
+}
+
+// 部门改名等操作也会更新整个组织的授权版本。只读结果必须按新权限重新组装，不能沿用旧行、字段或文件。
+async function readDirectory(reference, options, build) {
+  const exporting = options.capabilities?.includes('hr.people.export') === true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) requestWork.getState()?.memo.clear();
+    const access = await directory(reference, options);
+    if (options.hrId && !access.members.has(options.hrId)) throw authorizationError('authorization_forbidden');
+    const result = await build(access);
+    if (await directoryUnchanged(reference, access.revision, exporting)) return result;
+  }
+  throw authorizationError('authorization_conflict');
 }
 
 async function prepareWrite(connection, reference, organizationId) {
@@ -215,12 +236,14 @@ async function reviewTodos(reference, organizationId, contextId) {
   });
 }
 
-async function verifyProfileSnapshot(connection, organizationId, snapshotId, fields) {
+async function profileSnapshotUnchanged(connection, organizationId, snapshotId, fields) {
   await require('../services/dictionaryUsage').lockOrganizationDictionaryWrites(organizationId, connection);
   const [[snapshot]] = await connection.query('SELECT id FROM org_hr_profile_template_snapshots WHERE org_id=? FOR UPDATE', [organizationId]);
-  if (snapshot?.id !== snapshotId) throw authorizationError('authorization_forbidden');
+  if (snapshot?.id !== snapshotId) return false;
   const [current] = await connection.query('SELECT * FROM org_hr_profile_template_snapshot_fields WHERE snapshot_id=? AND is_active=1 ORDER BY sort_order FOR UPDATE', [snapshotId]);
-  if (JSON.stringify(current) !== JSON.stringify(fields)) throw authorizationError('authorization_forbidden');
+  // 排序值相同的字段在两次查询中可能次序不同，按编号比较，仍核对排序值及所有定义。
+  const previous = new Map(fields.map(field => [field.id, field]));
+  return current.length === previous.size && current.every(field => isDeepStrictEqual(field, previous.get(field.id)));
 }
 
 async function importAccess(reference, capability, connection) {
@@ -601,7 +624,10 @@ async function personIdentities(reference, hrId) {
 }
 
 async function exportTable(reference, payload) {
-  const access = await directory(reference, { capabilities: ['hr.people.export'] });
+  return readDirectory(reference, { capabilities: ['hr.people.export'] }, access => buildExport(reference, payload, access));
+}
+
+async function buildExport(reference, payload, access) {
   const copy = require('../../locales/zh-CN/hrImport');
   const members = [...access.members.values()].filter(member => member.row.membership_status === 'active');
   const template = await require('./hrProfileTemplate').getActiveSnapshot();
@@ -632,7 +658,6 @@ async function exportTable(reference, payload) {
       data.push(basic.map(([key]) => cells[key] || '').concat(exportedFields.map(field => visible.get(member.row.id).has(field.id) ? valueMap.get(field.id) || '' : '')));
     }
   }
-  await confirm(reference, access.revision);
   const headers = basic.map(([key]) => copy[key]).concat(exportedFields.map(field => field.label));
   if (payload.format === 'xlsx') {
     const buffer = await require('../../utils/excelFile').buildWorkbookBuffer(copy.maintenanceFile, [headers, ...data]);
@@ -677,4 +702,4 @@ function profileRow(row, member, fields, emptySummary) {
   return result;
 }
 
-module.exports = { directory, basics, confirm, prepareWrite, createMember, deletionActor, globalDeletionActor, reviewTodos, verifyProfileSnapshot, importAccess, templateAccess, governanceDirectory, personIdentities, exportTable, visibleProfileFields, profileRow };
+module.exports = { directory, basics, readDirectory, prepareWrite, createMember, deletionActor, globalDeletionActor, reviewTodos, profileSnapshotUnchanged, importAccess, templateAccess, governanceDirectory, personIdentities, exportTable, visibleProfileFields, profileRow };

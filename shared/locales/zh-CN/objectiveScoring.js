@@ -50,7 +50,7 @@ module.exports = Object.freeze({
   weightHint: '规则得分乘以权重后计入总分。',
   importer: '录入人',
   importerCount: total => '已选 ' + total + ' 个录入身份',
-  member: '成员岗位（含获授权的管理员）',
+  member: '成员身份（含获授权的管理员）',
   admin: '超级管理员',
   chooseImporter: '选择录入人',
   noImporters: '暂无可选的录入人，请切换身份类型或联系管理员核对权限。',
@@ -137,7 +137,7 @@ module.exports = Object.freeze({
     return location + '缺少分数或分值不符合要求。请按题目要求填完该行再导入。';
   },
   invalidWeight: '权重必须大于 0 且不超过 10000，最多保留 3 位小数。请修改后再保存。',
-  invalidImporter: '请至少选择一个有效的成员岗位或超级管理员身份，已失效的身份请先移除。',
+  invalidImporter: '请至少选择一名成员或超级管理员作为录入人，并移除已失效的身份。',
   invalidScope: '请选择“全部适用”，或从名单中至少选择一项。',
   duplicateName: '本次活动已有同名规则，请更换名称或编辑已有规则。',
   changed: '客观数据可能已更新。请刷新列表，核对后再操作。',

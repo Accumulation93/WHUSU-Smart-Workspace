@@ -186,6 +186,8 @@ Page({
     copy: copy.view,
     portalCards: [],
     portalServicesReady: false,
+    portalServicesError: '',
+    portalServicesRetrying: false,
     heroName: '',
     heroWorkContext: '',
     heroInitial: '',
@@ -259,6 +261,11 @@ Page({
     this._isPageVisible = true;
     const activeSession = orgSession.getSnapshot();
     if (!activeSession.token || !activeSession.role) {
+      if (this._portalServicesReady) {
+        this.resetPortalServices();
+        this.setData({ portalServicesReady: false, portalServicesError: '', portalServicesRetrying: false,
+          portalCards: [], filteredPortalCards: [] });
+      }
       // 默认落地门户：先问一次微信是不是已绑定账号，未绑定才去登录页，
       // 避免每次进来都要先点一次不必要的登录。
       this.runStartupAuthCheck();
@@ -353,13 +360,19 @@ Page({
     navigateToTrustedRoute('/subpackages/main/pages/login/login');
   },
 
+  resetPortalServices() {
+    this._portalServicesReady = false;
+    this._portalServicesError = '';
+    this._cardRoutes = null;
+    this._authorizationEntryAllowed = false;
+    this._copyEntryAllowed = false;
+    this._modernAccess = null;
+  },
+
   continuePortalShow(activeSession) {
     const organizationState = orgSession.consume(this);
     if (organizationState.changed) {
-      this._portalServicesReady = false;
-      this._authorizationEntryAllowed = false;
-      this._copyEntryAllowed = false;
-      this._modernAccess = null;
+      this.resetPortalServices();
       this._todoFingerprint = ''; this._notificationFingerprint = '';
       this._messageOverviewLoading = false;
       this._notificationWriting = null;
@@ -382,6 +395,7 @@ Page({
         todoError: false, notificationError: false,
         todoPartial: false, notificationPartial: false, notificationRefreshing: false,
         todoLoadingMore: false, notificationLoadingMore: false,
+        portalServicesRetrying: false,
         appSearchKeyword: ''
       });
     }
@@ -492,13 +506,14 @@ Page({
     if (returningToLogin) wx.reLaunch({ url: '/subpackages/main/pages/login/login' });
   },
 
-  refreshCurrentUser() {
+  refreshCurrentUser({ portalServicesRetrying = this.data.portalServicesRetrying } = {}) {
     const activeSession = orgSession.getSnapshot();
     const activeRole = activeSession.role || '';
     const user = activeRole ? authContext.getRuntimeProfile(activeRole) : null;
     const isAdminRole = activeRole === 'admin' && !!user && (!user.accountType || user.accountType === 'super_admin');
     const modern = user && user.identityModel === 'unified';
-    const portalCards = modern ? unifiedPortalCards(this._modernAccess)
+    const unavailable = this._portalServicesReady && !this._modernAccess;
+    const portalCards = modern || unavailable ? unifiedPortalCards(this._modernAccess)
       : isAdminRole ? adminPermissions.filterPortalCards(PORTAL_CARDS_ADMIN, user) : PORTAL_CARDS_USER.slice();
     if (this._authorizationEntryAllowed && !portalCards.some(card => card.key === 'permissions')) {
       portalCards.push(PORTAL_CARDS_ADMIN.find(card => card.key === 'permissions'));
@@ -517,6 +532,8 @@ Page({
       userDepartment: user ? (user.department || '') : '',
       userWorkGroup: user ? (user.workGroup || '') : '',
       portalServicesReady: !!this._portalServicesReady,
+      portalServicesError: this._portalServicesError || '',
+      portalServicesRetrying,
       portalCards: this._portalServicesReady ? portalCards : [],
       filteredPortalCards: this._portalServicesReady ? this.filterAppCards(portalCards, this.data.appSearchKeyword) : []
     });
@@ -528,10 +545,10 @@ Page({
       const catalog = await authContext.refreshCatalog();
       if (!orgSession.isCurrent(expectedSession)) return;
       if (catalog.needsContextSelection) {
-        this._modernAccess = null;
-        this._copyEntryAllowed = false;
-        this._authorizationEntryAllowed = false;
-        this.setData({ user: null, hasUser: false, portalCards: [], filteredPortalCards: [], todos: [], notifications: [] });
+        orgSession.invalidateRequests(this);
+        this.resetPortalServices();
+        this.setData({ user: null, hasUser: false, portalServicesReady: false, portalServicesError: '',
+          portalServicesRetrying: false, portalCards: [], filteredPortalCards: [], todos: [], notifications: [] });
         navigateToTrustedRoute('/subpackages/org/pages/identitySwitch/identitySwitch');
         return;
       }
@@ -556,26 +573,36 @@ Page({
     }
   },
 
+  retryPortalServices() {
+    if (!this._isPageVisible || !this.data.portalServicesError || this.data.portalServicesRetrying) return;
+    return this.refreshAuthorizationEntry();
+  },
+
   async refreshAuthorizationEntry() {
     const request = orgSession.beginRequest(this, 'portalAuthorization');
+    if (this.data.portalServicesError) this.setData({ portalServicesRetrying: true });
+    let access;
+    let denied = false;
     try {
-      const access = await readCurrentAuthorizationAccess();
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request) || !access) return;
+      access = await readCurrentAuthorizationAccess();
+    } catch (error) {
+      denied = error && (error.statusCode === 403
+        || ['authorization_forbidden', 'forbidden', 'permission_denied', 'no_permission'].includes(error.code || error.status));
+    }
+    if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+    if (access) {
+      this._portalServicesError = '';
       this._copyEntryAllowed = canOpenConfigurationCopy(access);
       this._modernAccess = access;
       this._authorizationEntryAllowed = canOpenAuthorization(access);
-    } catch (error) {
-      if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)
-        || !['authorization_forbidden', 'forbidden'].includes(error.code || error.status)) return;
-      this._authorizationEntryAllowed = false;
-      this._copyEntryAllowed = false;
-      this._modernAccess = null;
-    } finally {
-      if (this._isPageVisible && orgSession.isRequestCurrent(this, request)) {
-        this._portalServicesReady = true;
-        this.refreshCurrentUser();
-      }
+    } else if (denied) {
+      this.resetPortalServices();
+    } else {
+      // 仅复用同一会话上次成功的导航项。进入业务页面后仍会重新核对权限。
+      this._portalServicesError = this._modernAccess ? home.text.portalServicesStale : home.text.portalServicesUnavailable;
     }
+    this._portalServicesReady = true;
+    this.refreshCurrentUser({ portalServicesRetrying: false });
   },
 
   loadOrganizationName() {

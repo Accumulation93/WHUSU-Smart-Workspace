@@ -256,8 +256,13 @@ module.exports = Behavior({
       const request = orgSession.beginRequest(this, 'adminActivities');
       this.setLoading('activities', true);
       try {
-        const purpose=['activities','rules','results','templates'].includes(this.data.activeTab)?this.data.activeTab:'activities';
-        const result = await this.callCloud(purpose==='activities'?'listScoreActivities':'listAccessibleScoreActivities',purpose==='activities'?{}:{purpose});
+        const { activeTab, canReadScoreTasks, canReadScoreResults } = this.data;
+        let purpose = ['rules', 'results', 'templates'].includes(activeTab) ? activeTab : 'activities';
+        // 仅能查看完成情况时，活动目录按获准查看的评分岗位查询。
+        if (purpose === 'results' && canReadScoreTasks && !canReadScoreResults) purpose = 'tasks';
+        const result = purpose === 'activities'
+          ? await this.callCloud('listScoreActivities', {})
+          : await this.callCloud('listAccessibleScoreActivities', { purpose });
         if (!orgSession.isRequestCurrent(this, request)) return;
         if (!result || result.status !== 'success' || !Array.isArray(result.list)) {
           const error = createResultError(result, localeCopy.copy_8b63ce8619);

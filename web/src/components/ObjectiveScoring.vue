@@ -242,7 +242,7 @@ async function options(item, editing = false) {
   if (!Array.isArray(data.targets)) reject(ui.loadFailed);
   if (item && data.revision !== item.revision) reject(ui.changed, true);
   if (editing) {
-    if (!Array.isArray(data.members) || !Array.isArray(data.admins)) reject(ui.forbidden, true);
+    if (!Array.isArray(data.members) || !Array.isArray(data.admins)) reject(ui.loadFailed, true);
     return data;
   }
   const ids = new Set(item.targetIds);

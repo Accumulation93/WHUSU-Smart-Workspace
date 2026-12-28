@@ -650,30 +650,82 @@
     </view>
 
     <view class="section-stack" wx:if="{{activeTab === 'results'}}">
-      <view class="section-control-card">
-        <view class="section-title">{{resultFilters.viewMode === 'completion' ? localeCopy.copy_9d954432df : localeCopy.copy_1a5cfb71ab}}</view>
-      </view>
-
-      <view class="stats-panel" wx:if="{{scoreResultsRaw.stats.totalMembers != null}}">
-        <view class="stats-grid stats-grid-summary">
-          <view class="stat-card">
-            <view class="stat-label">{{resultFilters.viewMode === 'completion' ? localeCopy.copy_b9b9929aee : (resultTargetKind === 'object' ? scoringExtension.objectTotal : localeCopy.copy_54f375d40f)}}</view>
-            <view class="stat-value">{{scoreResultsRaw.stats.totalMembers || 0}}</view>
+      <view class="section-control-card score-dash">
+        <view class="score-dash-heading">
+          <view class="section-title">{{resultFilters.viewMode === 'completion' ? localeCopy.copy_9d954432df : localeCopy.copy_1a5cfb71ab}}</view>
+          <text class="ui-static-badge score-dash-scope" wx:if="{{resultDashboard.scope}}">{{resultDashboard.scope}}</text>
+        </view>
+        <list-filter-row wx:if="{{resultDashboard}}" id="result-dashboard-filter" layout="fit" aria-label="{{resultDashboard.label}}" range="{{resultDashboard.options}}" value="{{resultDashboard.index}}" bindchange="onResultDashboardChange" />
+        <view class="score-comparison" wx:if="{{resultDashboard.panel.key === 'comparison'}}">
+          <list-filter-row id="comparison-groups" layout="fit" aria-label="{{dashboardLabels.dimension}}" range="{{resultDashboard.panel.dimensions}}" value="{{resultDashboard.panel.dimension}}" data-field="dimension" bindchange="onComparisonChange" />
+          <list-filter-row id="comparison-metrics" layout="pairs" aria-label="{{dashboardLabels.metric}}" range="{{resultDashboard.panel.metrics}}" value="{{resultDashboard.panel.metric}}" data-field="metric" bindchange="onComparisonChange" />
+          <scroll-view class="score-compare-scroll" scroll-y enhanced show-scrollbar="{{true}}" bounces="{{false}}" scroll-top="{{0}}">
+            <view class="score-compare-entry" wx:for="{{resultDashboard.panel.chart.rows}}" wx:key="key">
+              <view class="score-dash-line">
+                <view class="score-compare-name">{{item.label}} <text class="ui-static-badge ui-static-badge--wrap" wx:if="{{item.subtitle}}">{{item.subtitle}}</text></view>
+                <text class="score-dash-number">{{item.value}}</text>
+              </view>
+              <view class="score-compare-sample" wx:if="{{item.sample}}">{{item.sample}}</view>
+              <view class="progress-track">
+                <view class="progress-fill" style="margin-left: {{item.offset}}%; width: {{item.percent}}%; background-image: {{item.fill}};"></view>
+                <view class="score-compare-zero" wx:if="{{resultDashboard.panel.chart.zero}}" style="left: {{resultDashboard.panel.chart.zero}}%;"></view>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+        <view class="score-dash-body" wx:elif="{{resultDashboard.panel}}">
+          <view class="score-dash-primary">
+            <view class="score-dash-figure">
+              <view wx:if="{{resultDashboard.panel.percent != null}}" class="score-dash-ring" style="background-image: conic-gradient({{resultDashboard.panel.colors.start}} 0%, {{resultDashboard.panel.colors.end}} {{resultDashboard.panel.percent}}%, #e0edff {{resultDashboard.panel.percent}}%);">
+                <view class="score-dash-disc">{{resultDashboard.panel.value}}</view>
+              </view>
+              <view wx:else class="score-dash-total">{{resultDashboard.panel.value}}</view>
+              <view class="score-dash-label">{{resultDashboard.panel.headline}}</view>
+            </view>
+            <view class="score-dash-metrics">
+              <view class="score-dash-line" wx:for="{{resultDashboard.panel.metrics}}" wx:key="label">
+                <text>{{item.label}}</text><text class="score-dash-number">{{item.value}}</text>
+              </view>
+              <view wx:if="{{resultDashboard.panel.empty}}">{{resultDashboard.panel.empty}}</view>
+            </view>
           </view>
-          <view class="stat-card" wx:if="{{resultFilters.viewMode !== 'completion'}}">
-            <view class="stat-label">{{resultTargetKind === 'object' ? scoringExtension.objectScored : localeCopy.copy_4adc175789}}</view>
-            <view class="stat-value">{{scoreResultsRaw.stats.scoredMembers || 0}}</view>
+          <view class="score-dash-counts" wx:if="{{resultDashboard.panel.counts.length}}">
+            <view class="score-dash-line" wx:for="{{resultDashboard.panel.counts}}" wx:key="label">
+              <text>{{item.label}}</text><text class="score-dash-number">{{item.value}}</text>
+            </view>
           </view>
-          <view class="stat-card" wx:if="{{resultFilters.viewMode !== 'completion'}}">
-            <view class="stat-label">{{localeCopy.copy_4b11a94d96}}</view>
-            <view class="stat-value">{{scoreResultsRaw.stats.recordCount || 0}}</view>
-          </view>
-          <view class="stat-card">
-            <view class="stat-label">{{resultFilters.viewMode === 'completion' ? localeCopy.copy_2220286f1c : localeCopy.copy_e067049fe8}}</view>
-            <view class="stat-value">{{scoreResultsRaw.stats.completedMembers || 0}}</view>
+          <view class="score-dash-chart" wx:if="{{resultDashboard.panel.caption}}">
+            <view class="score-dash-caption">{{resultDashboard.panel.caption}}</view>
+            <view class="score-dash-bar" wx:for="{{resultDashboard.panel.bins.length ? resultDashboard.panel.bins : resultDashboard.panel.bars}}" wx:key="label">
+              <view class="score-dash-range">{{item.label}}</view>
+              <view class="progress-track"><view class="progress-fill" style="width: {{item.percent}}%; background-image: {{item.fill}};"></view></view>
+              <text class="score-dash-number">{{item.value}}</text>
+            </view>
           </view>
         </view>
+        <block wx:elif="{{scoreResultsRaw.stats.totalMembers != null}}">
+          <view class="stats-grid stats-grid-summary">
+            <view class="stat-card">
+              <view class="stat-label">{{resultFilters.viewMode === 'completion' ? dashboardLabels.scorerTotal : (resultTargetKind === 'object' ? scoringExtension.objectTotal : dashboardLabels.targetTotal)}}</view>
+              <view class="stat-value">{{scoreResultsRaw.stats.totalMembers || 0}}</view>
+            </view>
+            <view class="stat-card" wx:if="{{resultFilters.viewMode !== 'completion'}}">
+              <view class="stat-label">{{resultTargetKind === 'object' ? scoringExtension.objectScored : dashboardLabels.targetScored}}</view>
+              <view class="stat-value">{{scoreResultsRaw.stats.scoredMembers || 0}}</view>
+            </view>
+            <view class="stat-card" wx:if="{{resultFilters.viewMode !== 'completion'}}">
+              <view class="stat-label">{{localeCopy.copy_4b11a94d96}}</view>
+              <view class="stat-value">{{scoreResultsRaw.stats.recordCount || 0}}</view>
+            </view>
+            <view class="stat-card">
+              <view class="stat-label">{{resultFilters.viewMode === 'completion' ? dashboardLabels.scorerDone : dashboardLabels.scoringCompleted}}</view>
+              <view class="stat-value">{{scoreResultsRaw.stats.completedMembers || 0}}</view>
+            </view>
+          </view>
+        </block>
+        <view class="score-compare-sample" wx:if="{{resultDashboard.multiple}}">{{dashboardLabels.multipleRoles}}</view>
       </view>
+
 
       <unknown-ratio-summary summary="{{scoreResultsRaw.stats.unknownRatio}}" />
 
@@ -2607,7 +2659,7 @@
         </view>
       </view>
 
-      <view class="list-card">
+      <view class="list-card" wx:if="{{!authorizationEnforced || actionCapabilities['audit.templates.read']}}">
         <view class="list-title">{{localeCopy.copy_e12c6d6080}}</view>
         <view wx:if="{{auditTemplateLoadError && !loadingMap.auditTemplates}}" class="empty-inline">
           <view>{{auditTemplateLoadError}}</view>
@@ -2645,6 +2697,10 @@
           <view class="empty-inline" wx:if="{{!auditTemplateLoadError && !auditFlowTemplates.length}}">{{localeCopy.copy_c3ee16b49e}}</view>
           </block>
         </scroll-view>
+      </view>
+      <view class="list-card" wx:elif="{{!actionCapabilities['audit.templates.create'] || !actionCapabilities['audit.templateCandidates.read']}}">
+        <view class="list-title">{{localeCopy.copy_e12c6d6080}}</view>
+        <view class="empty-inline">{{auditListDenied}}</view>
       </view>
 
       <!-- Step editor popup (condition-based) -->
@@ -2898,7 +2954,7 @@
         </view>
       </view>
 
-      <view class="list-card">
+      <view class="list-card" wx:if="{{!authorizationEnforced || actionCapabilities['audit.stamps.read']}}">
         <view class="list-title">{{localeCopy.copy_2ed0eb7de9}}</view>
         <view wx:if="{{stampLoadError}}" class="empty-inline">
           <view>{{stampLoadError}}</view>
@@ -2913,7 +2969,7 @@
               <image wx:if="{{item.imageData}}" src="{{item.imageData}}" mode="widthFix" class="audit-stamp-preview audit-stamp-preview--small" />
               <view wx:if="{{item.hasAssignedPeople}}" class="list-meta">{{item.assignedPeople.length ? item.authorizationText : stampCopy.empty}}</view>
               <readonly-person-table wx:if="{{item.hasAssignedPeople && item.assignedPeopleRows.length}}" people="{{item.assignedPeopleRows}}" />
-              <view wx:if="{{item.hasAssignedPeople && item.assignedIdentities.length && !item.assignedPeople.length}}" class="list-meta">{{stampCopy.legacy}}</view>
+              <view wx:if="{{item.hasAssignedPeople && item.assignedIdentities && item.assignedIdentities.length && !item.assignedPeople.length}}" class="list-meta">{{stampCopy.legacy}}</view>
             </view>
             <view class="card-actions">
               <text wx:if="{{item.hasAssignedPeople && !stampLoadError && (authorizationEnforced ? (actionCapabilities['audit.stamps.update'] && actionCapabilities['audit.stampCandidates.read']) : (isSuperAdmin || user.permissions['audit.stamps']))}}" class="link ui-motion-chip ui-action-link ui-action-compact" data-id="{{item.id}}" bindtap="openStampGrants" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{stampCopy.configure}}</text>
@@ -2925,19 +2981,24 @@
           </block>
         </scroll-view>
       </view>
+      <view class="list-card" wx:elif="{{!actionCapabilities['audit.stamps.create']}}">
+        <view class="list-title">{{localeCopy.copy_2ed0eb7de9}}</view>
+        <view class="empty-inline">{{auditListDenied}}</view>
+      </view>
     </view>
 
     <!-- ══════════════ Audit: Submissions ══════════════ -->
     <view class="section-stack" wx:if="{{activeTab === 'auditSubmissions'}}">
       <view class="section-control-card section-control-card--stacked">
         <view class="section-title">{{localeCopy.copy_be547ba4c7}}</view>
-        <view class="ui-list-filter">
+        <view class="ui-list-filter" wx:if="{{!authorizationEnforced || actionCapabilities['audit.submissions.read']}}">
           <list-filter-row label="{{localeCopy.copy_bff094c480}}" range="{{[localeCopy.copy_31d4595959,localeCopy.copy_f6afc42806,localeCopy.copy_57b008f8c7,localeCopy.copy_0dc99cac16,localeCopy.copy_5d5af942c5,localeCopy.copy_2220286f1c,localeCopy.copy_282e15e226]}}" value="{{auditSubmissionFilters.status === '' ? 0 : (auditSubmissionFilters.status === 'draft' ? 1 : (auditSubmissionFilters.status === 'pending' ? 2 : (auditSubmissionFilters.status === 'in_progress' ? 3 : (auditSubmissionFilters.status === 'rejected' ? 4 : (auditSubmissionFilters.status === 'approved' ? 5 : 6)))))}}" bindchange="onAuditSubmissionStatusFilter" />
         </view>
       </view>
       <view class="card">
         <view class="section-title">{{localeCopy.copy_a0f9ac898a}}</view>
-        <scroll-view enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
+        <view class="empty-inline" wx:if="{{authorizationEnforced && !actionCapabilities['audit.submissions.read']}}">{{auditListDenied}}</view>
+        <scroll-view wx:else enhanced="{{true}}" show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll large-scroll" scroll-y>
           <view class="card-loading-overlay" wx:if="{{loadingMap.auditSubmissions}}"><app-loading compact="{{true}}" /></view>
           <block wx:else>
           <view wx:for="{{auditSubmissions}}" wx:key="id">

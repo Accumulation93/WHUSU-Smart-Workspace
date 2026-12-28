@@ -17,7 +17,7 @@
         @busy="objectiveBusy = $event" @unavailable="unavailable" @changed="changed" />
     </template>
     <template #scoring>
-    <div v-if="!loadNotice && (!loading || targets.length)" class="scoring-stats">
+    <div v-if="!loadNotice && !targetNotice && (!loading || targets.length)" class="scoring-stats">
       <div v-for="stat in stats" :key="stat.label" class="card scoring-stat">
         <span class="stat-value" :class="stat.tone">{{ stat.value }}</span><span class="stat-label">{{ stat.label }}</span>
       </div>
@@ -25,9 +25,9 @@
     <section v-if="!loadNotice" class="card stack targets-card">
       <div class="info-head"><span class="section-title">{{ activity?.targetKind === 'object' ? extension.targets : home.scoreTarget }}</span>
       </div>
-      <p v-if="activityNotice" class="notice-line">{{ activityNotice }}</p>
-      <div v-if="loading && !targets.length" class="empty-state"><AppLoading :text="home.loadingTargets" /></div>
-      <div v-else-if="!activityNotice && !targets.length" class="empty-state">{{ home.noVisibleTargets }}</div>
+      <p v-if="targetNotice || activityNotice" class="notice-line">{{ targetNotice || activityNotice }}</p>
+      <div v-else-if="loading && !targets.length" class="empty-state"><AppLoading :text="home.loadingTargets" /></div>
+      <div v-else-if="!targets.length" class="empty-state">{{ home.noVisibleTargets }}</div>
       <div v-for="group in groups" :key="group.identity" class="stack target-group">
         <span v-if="group.identity" class="chip target-group-label">{{ group.identity }}</span>
         <div v-for="target in group.targets" :key="target.id" class="list-row target-card" role="button"
@@ -63,6 +63,7 @@ import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import AuthorizedManagementTabs from '@/components/AuthorizedManagementTabs.vue';
 import copy from '@/locales/zh-CN/index.js';
 import homeCopy from '@/locales/zh-CN/shared/home.js';
+import feedback from '@/locales/zh-CN/shared/requestFeedback.js';
 import scoreCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatAbsoluteDate } from '@/runtime/dateTime.js';
@@ -79,6 +80,7 @@ const activities = ref([]);
 const publicationBusy = ref(false);
 const objectiveBusy = ref(false);
 const activityNotice = ref('');
+const targetNotice = ref('');
 const loading = ref(true);
 const loadNotice = ref('');
 const canScore = ref(false);
@@ -122,6 +124,8 @@ async function load(requestedId = '', submittedTarget = '') {
   const current = () => active && request === generation && expected === scope();
   loading.value = true;
   canScore.value = false;
+  targetNotice.value = '';
+  activityNotice.value = '';
   try {
     const info = requireSuccess(await callApi('listAccessibleScoreActivities', {}));
     if (!current()) return;
@@ -130,7 +134,6 @@ async function load(requestedId = '', submittedTarget = '') {
     activities.value = info.list;
     activity.value = info.list.find(row => row.id === previousId)
       || (previousId ? null : info.list.find(row => row.isCurrent) || info.list[0]) || null;
-    activityNotice.value = '';
     if (!activity.value) { targets.value = []; loadNotice.value = previousId ? extension.activityUnavailable : ''; return; }
     const result = await callApi('getRateTargets', { activityId: activity.value.id }).catch(error => {
       if (error.statusCode === 403) return { status: 'forbidden' };
@@ -138,6 +141,9 @@ async function load(requestedId = '', submittedTarget = '') {
     });
     if (!current()) return;
     if (['missing_rule', 'invalid_scorer', 'invalid_role', 'forbidden', 'no_permission'].includes(result.status)) {
+      if (result.status === 'forbidden' || result.status === 'no_permission') targetNotice.value = home.scoreTargetsDenied;
+      if (result.status === 'invalid_role') targetNotice.value = feedback.roleUnavailable;
+      if (result.status === 'invalid_scorer') targetNotice.value = home.scorerUnavailable;
       targets.value = []; loadNotice.value = ''; return;
     }
     if (['activity_paused', 'activity_not_started', 'activity_ended'].includes(result.status)) {

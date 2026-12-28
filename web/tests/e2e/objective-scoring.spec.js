@@ -136,6 +136,28 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   return state;
 }
 
+test('objective editing distinguishes incomplete directories, refusal and valid empty arrays', async ({ page }) => {
+  const state = await setup(page, { admin: true, manage: true });
+  const data = { status: 'success', revision: state.item.revision, targets: state.targets, templates: [] };
+  let response;
+  await page.route('**/api/getObjectiveScoreOptions', route => route.fulfill(response));
+  for (const [options, message] of [
+    [{ json: { ...data, admins: [] } }, ui.loadFailed],
+    [{ json: { ...data, members: [], admins: {} } }, ui.loadFailed],
+    [{ status: 403, json: { status: 'forbidden' } }, ui.forbidden]
+  ]) {
+    response = options;
+    await button(page, ui.edit).click();
+    await acknowledge(page, message);
+    await expect(page.locator('.objective-form')).toHaveCount(0);
+    await button(page.locator('.objective-panel'), ui.retry).click();
+  }
+  response = { json: { ...data, members: [], admins: [] } };
+  await button(page, ui.edit).click();
+  await expect(page.locator('.objective-form')).toBeVisible();
+  expect(state.saved).toHaveLength(0);
+});
+
 const importers = [
   { kind: 'assignment', id: 'assignment1', name: 'Lee', department: 'A', workGroup: 'Events', identity: 'Lead', assignmentNatureLabel: 'Staff', label: 'Lee · A · Events' },
   { kind: 'assignment', id: 'assignment2', name: 'Lee', department: 'B', workGroup: 'Events', identity: 'Member', assignmentNatureLabel: 'Trainee', label: 'Lee · B · Events' },

@@ -90,6 +90,7 @@ module.exports = async function hrAuthorizationCases(db) {
     assert.deepEqual(identities.data.globalAdminIdentities, []);
     const writablePolicy = { ...policy, capabilities: ['hr.people.read', 'hr.people.update'] };
     await db.query("UPDATE authorization_rules SET policy_json=? WHERE id='hr-policy'", [JSON.stringify(writablePolicy)]);
+    await require('./hrConcurrentAuthorizationCases')({ db, call, policy, writablePolicy });
     const saved = await call('saveHrPersonFull', { hrId: 'hr-target-row', profileValues: { 'hr-phone': '654321' } });
     assert.equal(saved.data.status, 'success', JSON.stringify(saved));
     assert.deepEqual((await call('getHrPersonDetail', { hrId: 'hr-target-row' })).data.values, { 'hr-phone': '654321' });
