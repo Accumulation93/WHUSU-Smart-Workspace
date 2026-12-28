@@ -51,7 +51,7 @@ assert.equal(fmt.one(admin.stepNumber, 12), admin.stepLabel(12));
 assert.equal(fmt.one(migration.selectedPeopleTemplate, 0), migration.selectedCount(0));
 assert.equal(fmt.two(score.scoreRatio, 0, 4.5), '0 / 4.5 ' + fmt.unit(score.scoreValue));
 assert.equal(fmt.two('{first} {second}', '{second}', 0), '{second} 0');
-assert.ok(pending.stepSummary(2, 'X', 9).match(/2.*X.*9/));
+assert.match(pending.stepSummary(2, 'X', 9), /^第\s*9\s*轮.*第\s*2\s*步.*X$/);
 assert.ok(detail.rejectedAt(3, 7).match(/3.*7/));
 assert.ok(hr.importedRecordsWithIssues(8, 2).match(/8.*2/));
 assert.ok(!hr.importedRecordsWithIssues(8, 2).includes(hr.importBlocked(2)));

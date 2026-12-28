@@ -150,3 +150,27 @@ test('内嵌工作台只有写入规则成功才通知业务首页', async () =>
   }
   assert.deepEqual(calls, ['ruleschanged']);
 });
+
+test('人事页签只在本模块分行，全部授权组合均可切到可见项并拒绝隐藏项', () => {
+  const { page, data } = workbench('hr', []);
+  page.loadHrProfileTemplates = async () => {};
+  const tabs = ['hrInfo', 'hrTemplates', 'departments', 'workGroups', 'assignmentNatures', 'identities'];
+  const resources = { hrInfo: 'people', hrTemplates: 'profileTemplates' };
+  const access = grantedCapabilities => ({ authorizationAccess: { mode: 'enforced', grantedCapabilities } });
+  for (let mask = 0; mask < 2 ** tabs.length; mask++) {
+    const visible = tabs.filter((_, index) => mask & (1 << index));
+    page.applySubAppFilter(access(visible.map(tab => 'hr.' + (resources[tab] || tab) + '.read')));
+    assert.equal(data.hrWorkspace, true);
+    assert.deepEqual([...data.visibleTabs], visible);
+    for (const tab of tabs) {
+      const before = data.activeTab;
+      page.switchTab({ currentTarget: { dataset: { tab } } });
+      assert.equal(data.activeTab, visible.includes(tab) ? tab : before);
+    }
+  }
+  for (const subApp of ['scoring', 'audit', 'system']) {
+    page._subApp = subApp;
+    page.applySubAppFilter(access(['scoring.results.read', 'audit.submissions.read', 'system.settings.read']));
+    assert.equal(data.hrWorkspace, false);
+  }
+});
