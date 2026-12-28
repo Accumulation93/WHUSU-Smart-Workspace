@@ -43,17 +43,10 @@ return Object.prototype.hasOwnProperty.call(copy.sourceTypes,target.sourceType)
 }
 
 function entryRows(targets,copy,targetKind){
-const seen=new Set();
-const repeated=new Set();
-for(const row of targets){
-const name=text(row.name);
-if(seen.has(name))repeated.add(name);
-seen.add(name);
-}
 return targets.map(row=>({
 ...row,
 entryTypeLabel:targetKind==='object'?entryType(row,copy):'',
-entryLabel:copy.entryWithCode(row.name||row.label,repeated.has(text(row.name))?row.matchCode:'')
+entryLabel:row.name||row.label
 }));
 }
 

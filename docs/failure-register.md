@@ -7,6 +7,7 @@
 - WX-107 六个人事页签在手机强制等宽导致长标题越界。手机按可见数量分行，六项排两行，权限变化后仍可直接点击全部页签。运行网页 `native-scoring-admin-controls.spec.js`，在微信点击实际人事页签，验证各标题和末项完整可见。
 - WEB-54 人事搜索时总数一直是目录人数，没匹配到的提示与空目录相同，详情按钮被拉伸。结果数读取筛后的名单，加载失败与空目录、无匹配单独显示。运行网页 `authorization-business-entry.spec.js` 并对照实际结果行数。
 - OBJ-01 客观分模板曾把内部键拼在表格中，资料挤在一列，导入时忽略名称。人员与非人员分开列出可见字段，评分表无学号。服务端按组织、活动、录入项和当前资料签发核对码，导入按全列匹配。预览与确认均重新核对授权和核对码，有错整单不写。旧客户端的原有请求和逐个录入仍核对目标范围。运行 `node scripts/scoring-objective-mini-test.js`、`node server/test/objectiveScorePrivacy.test.js`、隔离库 `authorizationIntegration.test.js` 和网页 `objective-scoring.spec.js`，覆盖同名同岗、乱序、零分、部分覆盖、重复、换人和跨表。
+- OBJ-02 同名时曾把核对码拼到显示名称，列表、预览、单人录入和确认框一起显示了码。姓名或名称只从业务资料取值，标签展示岗位或分组。核对码只在文件中展示，导入仍须按码及资料核对。运行 `node scripts/scoring-objective-mini-test.js` 和网页 `objective-scoring.spec.js`，同时验证同名行无显示码、颠倒顺序后分数归属正确。
 
 ## 2026-12-28 审核修改、操作反馈和页签
 

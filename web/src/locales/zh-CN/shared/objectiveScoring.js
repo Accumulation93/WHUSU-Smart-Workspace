@@ -90,10 +90,6 @@ const sharedModule = Object.freeze({
   groupName: '分组',
   description: '说明',
   matchCode: '核对码',
-  entryWithCode: (name, code) => {
-    const value = code == null ? '' : String(code).trim();
-    return value ? name + '（核对码 ' + value + '）' : name;
-  },
   entrySearch: '搜索名称或说明',
   noMatchingEntries: '没有匹配的记录',
   score: '分数',
@@ -113,8 +109,8 @@ const sharedModule = Object.freeze({
   download: '下载模板',
   templateName: name => name + '客观数据导入模板.csv',
   chooseFile: '选择文件',
-  fileHint: '请用 XLSX 或 CSV 文件，只填分数列。勿改姓名、岗位等资料和核对码。要更新的行请填完所有题。',
-  singleScoreHint: '请用 XLSX 或 CSV 文件，只填分数列。勿改姓名、岗位等资料和核对码。留空不修改，填 0 记零分。',
+  fileHint: '请用 XLSX 或 CSV 文件，只填分数列。要更新的行请填完所有题。',
+  singleScoreHint: '请用 XLSX 或 CSV 文件，只填分数列。留空不修改，填 0 记零分。',
   singleSheet: '请将要导入的工作表单独另存为新文件，再选择该文件。',
   preview: '导入预览',
   importConfirm: (name, count, overwrittenCount) => {
@@ -150,12 +146,12 @@ const sharedModule = Object.freeze({
   forbidden: '当前工作角色没有操作权限，请切换工作角色或联系管理员。',
   unavailable: '暂时无法使用这项客观数据，请刷新列表或联系管理员。',
   missingName: '名单中缺少姓名或名称，无法生成模板。请联系管理员补全后再下载。',
-  missingMatchCode: '未能获取核对码，无法生成模板。请刷新名单后重新下载。',
+  missingMatchCode: '无法核实名单。请刷新名单后重新下载模板。',
   invalidTable: '请下载这条规则的最新模板，保留原表头，至少填完一行分数后再导入。',
   invalidRow: rowNumber => '第 ' + rowNumber + ' 行有误。请核对首列、分数和列数，修改后再导入。',
   duplicateRow: rowNumber => '第 ' + rowNumber + ' 行与前面的记录重复。请核对分数，只保留一行。',
-  ambiguousRow: rowNumber => '第 ' + rowNumber + ' 行无法匹配到唯一记录。请下载最新模板核对资料和核对码，仍有问题请联系管理员。',
-  outOfScope: rowNumber => '第 ' + rowNumber + ' 行的资料或核对码与当前名单不符。请下载最新模板，核对后再导入。',
+  ambiguousRow: rowNumber => '第 ' + rowNumber + ' 行匹配到多条记录。请联系管理员核对名单后再导入。',
+  outOfScope: rowNumber => '第 ' + rowNumber + ' 行与当前名单不符。请下载最新模板，核对后再导入。',
   loadFailed: '未能加载客观数据，请刷新后重试。',
   previewFailed: '未能生成导入预览。请检查文件后重新选择，本次尚未导入分数。',
   downloadFailed: '未能下载导入模板，请重试。',

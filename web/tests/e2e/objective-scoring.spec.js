@@ -22,6 +22,10 @@ const template = { id: 't1', signature: 'v1', name: 'Hours form', questions };
 const memberColumns = [ui.memberName, ui.department, ui.workGroup, ui.identity, ui.workNature, ui.description, ui.matchCode];
 const objectColumns = [ui.entryName, ui.entryType, ui.groupName, ui.description, ui.matchCode];
 const codeA = 'R4E63AC5BEF4078A1', codeB = 'R6FD30A26B4F0981B', codeC = 'RF10B0CA718ED923C';
+async function expectNamesOnly(surface) {
+  await expect(surface).not.toContainText(ui.matchCode);
+  await expect(surface).not.toContainText(/R[A-F0-9]{16}/);
+}
 const simpleA = ['Alex', 'A', '', '', '', '', codeA];
 const simpleB = ['Alex', 'B', '', '', '', '', codeB];
 const simpleC = ['Bo', '', '', '', '', '', codeC];
@@ -251,9 +255,8 @@ test('objective CSV distinguishes identical names and positions without promptin
   expect(state.imports).toHaveLength(0);
   await selectFile(page, [csvRow(twin, 25), csvRow(simpleA, 10), csvRow(simpleC, '')]);
   const preview = dialog(page, ui.preview);
-  await expect(preview.locator('.objective-score .list-row-title')).toHaveText([
-    ui.entryWithCode('Alex', codeB), ui.entryWithCode('Alex', codeA)
-  ]);
+  await expect(preview.locator('.objective-score .list-row-title')).toHaveText(['Alex', 'Alex']);
+  await expectNamesOnly(preview);
   await button(preview, ui.confirmReplace).click();
   await acknowledge(page, ui.imported);
   expect(state.imports.at(-1).rows).toEqual([
@@ -738,7 +741,8 @@ test('objective search uses the activity type and keeps assignment details in th
   await expect(rows).toHaveCount(2);
   await search.fill(' annual ');
   await expect(rows).toHaveCount(1);
-  await expect(rows.locator('.list-row-title')).toHaveText(ui.entryWithCode('Alex', codeA));
+  await expect(rows.locator('.list-row-title')).toHaveText('Alex');
+  await expectNamesOnly(rows);
   await expect(rows.locator('.assignment-tags .chip')).toHaveText(['Annual', 'Events', 'Logistics', 'Leader']);
   await page.screenshot({ path: info.outputPath('objective-role.png'), animations: 'disabled' });
   await button(rows.first(), ui.editScore).click();
@@ -760,7 +764,8 @@ test('objective objects retain their name and description search', async ({ page
   await expect(scores).toContainText(ui.noMatchingEntries);
   await search.fill('unique object');
   await expect(scores.locator('.objective-score')).toHaveCount(1);
-  await expect(scores.locator('.objective-score .list-row-title')).toHaveText(ui.entryWithCode('Alex', codeB));
+  await expect(scores.locator('.objective-score .list-row-title')).toHaveText('Alex');
+  await expectNamesOnly(scores);
   await expect(scores.locator('.objective-score')).toContainText('Unique object description');
   await expect(scores.locator('.assignment-tags')).toHaveCount(0);
 });
@@ -775,7 +780,8 @@ test('objective manual and table entries replace one shared answer set with a si
   await expect(scores.locator('.objective-score')).toHaveCount(1);
   await button(scores.locator('.objective-score').first(), ui.editScore).click();
   const form = dialog(page, ui.openImport);
-  await expect(form).toContainText(ui.entryWithCode('Alex', codeA));
+  await expect(form).toContainText('Alex');
+  await expectNamesOnly(form);
   await expect(form.locator('input')).toHaveValue('20');
   await expect(form.locator('select')).toHaveValue('40');
   await form.locator('input').fill('32');
@@ -785,7 +791,8 @@ test('objective manual and table entries replace one shared answer set with a si
   await form.locator('input').fill('30');
   await form.locator('select').selectOption('50');
   await button(form, ui.save).click();
-  await expect(dialog(page, ui.manualEntry)).toContainText(ui.manualConfirm(ui.entryWithCode('Alex', codeA), true));
+  await expect(dialog(page, ui.manualEntry)).toContainText(ui.manualConfirm('Alex', true));
+  await expectNamesOnly(dialog(page, ui.manualEntry));
   await button(dialog(page, ui.manualEntry), copy.common.cancel).click();
   expect(state.imports.map(row => row.confirm)).toEqual([false]);
   await button(form, ui.save).click();

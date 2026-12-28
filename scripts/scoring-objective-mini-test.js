@@ -327,6 +327,8 @@ async function checkObjectiveFiles() {
   try {
     item = { ...savedItem, questions: single, targetIds: [], scope: 'all' };
     await show('assignment', members);
+    assert.deepEqual(page.data.scoreRows.map(row => row.label), members.map(row => row.name));
+    for (const hint of [copy.fileHint, copy.singleScoreHint]) assert.ok(!hint.includes(copy.matchCode));
     const [header, ...rows] = await downloadTable();
     assert.deepEqual(header, [...peopleColumns, 'Q0']);
     assert.deepEqual(rows, members.map(row => [...fields.map(field => row[field]), '']));
@@ -344,6 +346,7 @@ async function checkObjectiveFiles() {
     assert.deepEqual(actions.at(-1).data.rows, expected);
     assert.equal(actions.at(-1).data.confirm, false);
     assert.deepEqual(page.data.scoreRows.map(row => row.id), expected.map(row => row.targetId));
+    assert.deepEqual(page.data.scoreRows.map(row => row.label), order.map(i => members[i].name));
     await page.confirmImport();
     const confirmed = actions.filter(action => action.name === 'importObjectiveScores').at(-1).data;
     assert.equal(confirmed.confirm, true);
@@ -351,11 +354,12 @@ async function checkObjectiveFiles() {
     assert.deepEqual(members.map(row => row.score), [0, 1, 2, 3, 4, 5]);
     assert.deepEqual(page.data.scoreRows.map(row => [row.id, row.score]), targets.map(row => [row.id, row.score]));
     page.openEntry(event({ id: members[5].id }));
+    assert.equal(page.data.manual.label, 'M');
     page.answer(entryEvent({ index: 0 }, '8'));
     agree = false;
     await page.saveEntry(entryEvent());
     agree = true;
-    assert.equal(dialogs.at(-1), copy.manualConfirm(copy.entryWithCode('M', members[5].matchCode), true));
+    assert.equal(dialogs.at(-1), copy.manualConfirm('M', true));
     assert.equal(members[5].score, 5);
     page.closeEntry(entryEvent());
 
@@ -392,7 +396,7 @@ async function checkObjectiveFiles() {
     page.searchScores({ detail: { value: 'main' } });
     assert.equal(page.data.scoreRows.length, 1);
     const entry = page.data.scoreRows[0];
-    assert.equal(entry.label, copy.entryWithCode('Room', objects[0].matchCode));
+    assert.equal(entry.label, 'Room');
     assert.equal(entry.description, 'Main room');
     assert.deepEqual(entry.tags, [
       { kind: 'identity', text: copy.sourceTypes['hr.workGroups'] }, { kind: 'workGroup', text: 'East' }
