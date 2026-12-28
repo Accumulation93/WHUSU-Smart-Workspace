@@ -23,6 +23,7 @@ const scoreQuestionModel = require('../models/scoreQuestion');
 const unknownRatioPolicyModel = require('../models/unknownRatioPolicy');
 const activityUnknownRatioPolicyModel = require('../models/activityUnknownRatioPolicy');
 const unknownRatioActivity = require('../utils/unknownRatioActivity');
+const { countPendingEligible } = require('../services/activityUnknownBudget');
 const rateRuleModel = require('../models/rateRule');
 const rateRuleClauseModel = require('../models/rateRuleClause');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
@@ -1269,6 +1270,7 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
   let previousCount = 0;
   let previousEligible = 0;
   let previousRecordCount = 0;
+  const countedTargets = new Set([options.targetId]);
   let cursor = null;
   const batchSize = 256;
   while (true) {
@@ -1299,6 +1301,7 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
       const validation = scoreCalc.validateCalculationSnapshot(record, activityId);
       if (!validation.ok) continue;
       if (safeString(validation.snapshot.scorer.subjectKey) !== safeString(scorerSubjectKey)) continue;
+      countedTargets.add(validation.snapshot.target.participantId);
       const snapshotVersion = Number(validation.snapshot.version);
       const templateIds = (validation.snapshot.templates || [])
         .map(template => safeString(template.templateId))
@@ -1321,7 +1324,7 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
     cursor = { submitted_at: last.submitted_at, id: last.id };
   }
 
-  const violation = unknownRatioActivity.evaluateActivityTotalLimits({
+  const usage = {
     current: currentStats,
     previous: {
       unknownCount: previousCount,
@@ -1329,7 +1332,12 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
       excludedUnknownCount: previousRecordCount
     },
     policies
-  });
+  };
+  // 已交题数加本次是全场分母的下界。已经合规时无需额外读取名单和模板。
+  if (!unknownRatioActivity.evaluateActivityTotalLimits(usage)) return null;
+  // 已交的按提交时题目计算，修改时沿用原问卷，未交的按当前全部有效范围补齐。
+  const pendingEligibleCount = await options.pendingEligible(countedTargets);
+  const violation = unknownRatioActivity.evaluateActivityTotalLimits({ ...usage, pendingEligibleCount });
   return violation
     ? { status: 'unknown_ratio_exceeded', ...violation, message: scoringExtension.unknownRatio.messages.exceeded }
     : null;
@@ -1370,7 +1378,7 @@ async function updateExistingScoreRecord(options) {
     const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
     // 已提交答案沿用原修改规则；仍复核活动可见性、目标有效性、定位与当前更新权限。
     if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetRecord.objectId || targetRecord.id,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
-    await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'update');
+    const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'update');
     const claim = await dedup.claim(conn, {
       orgId,
       actorKey: 'score-subject:' + scorerSubjectKey,
@@ -1436,6 +1444,15 @@ async function updateExistingScoreRecord(options) {
       scorerCategoryKey: safeString(scorerRecord.department_id)
         + '::' + safeString(scorerRecord.identity_id),
       excludeRecordId: record.id,
+      targetId: targetRecord.assignment_id || targetRecord.id,
+      async pendingEligible(countedTargets) {
+        const active = await rateRuleModel.getForScorer(activity.id, scorerRecord, conn, orgId);
+        return countPendingEligible({
+          connection: conn, orgId, activity: lockedActivity,
+          rule: active && await loadRuleFull(active, conn),
+          scorerRecord, scorer: normalizeHrPerson(scorerRecord), countedTargets, canSubmit
+        });
+      },
       questions: templateBundle.questions,
       answers: validation.answers,
       ...(Array.isArray(revisionPolicies) ? {
@@ -1719,7 +1736,7 @@ router.post('/submitScoreRecord', async (req, res) => {
         !== activityUnknownRatioPolicyStamp(activityUnknownRatioPolicy)) {
         throw Object.assign(new Error('scoring_rule_conflict'), { code: 'scoring_rule_conflict' });
       }
-      await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'create');
+      const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'create');
       const dedup = require('../../../utils/requestDeduplication');
       const candidateRecordId = generateId();
       const stableScoreResourceId = dedup.stableResourceId('submit_score', [
@@ -1774,6 +1791,11 @@ router.post('/submitScoreRecord', async (req, res) => {
         scorerSubjectKey,
         scorerCategoryKey: safeString(scorer.departmentId) + '::' + safeString(scorer.identityId),
         excludeRecordId: '',
+        targetId: targetRecord.assignment_id || targetRecord.id,
+        pendingEligible: countedTargets => countPendingEligible({
+          connection: conn, orgId, activity: lockedActivity, rule: freshRule,
+          scorerRecord, scorer, countedTargets, canSubmit
+        }),
         questions: questionBundle,
         answers: normalizedAnswers,
         unknownRatioPolicies: submittedUnknownRatioPolicies,

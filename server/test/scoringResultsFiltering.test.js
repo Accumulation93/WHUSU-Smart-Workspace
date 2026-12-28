@@ -44,6 +44,9 @@ const computation = {
 let activeRules = [];
 let activeClauses = [];
 let activeConfigs = [];
+let activityPolicy = null;
+let resultAccess = null;
+let budgetReads = 0;
 
 const model = () => ({ async getAll() { return []; }, async get() { return {}; } });
 const activityModel = {
@@ -66,12 +69,20 @@ const mocks = {
   '../../../config/db': {},
   '../../../core/models/systemConfig': { async get() { return { timezone: 8 }; } },
   '../models/scoreActivity': activityModel,
-  '../models/activityUnknownRatioPolicy': { async getByActivity() { return null; } },
+  '../models/activityUnknownRatioPolicy': { async getByActivity() { return activityPolicy; } },
   '../../../core/models/department': departmentModel,
   '../../../core/models/identity': identityModel,
   '../../../core/models/workGroup': workGroupModel,
   '../models/scoreTemplate': { async getAll() { return []; } },
-  '../models/scoreQuestion': { async getByTemplateIds() { return []; } },
+  '../models/scoreQuestion': {
+    async getByTemplateIds() { return []; },
+    async countEligibleByTemplate(orgId, ids) {
+      assert.equal(orgId, 'org-a');
+      assert.deepEqual(ids, ['template-1']);
+      budgetReads += 1;
+      return new Map([['template-1', 18]]);
+    }
+  },
   '../models/rateRule': { async getByActivity() { return activeRules; } },
   '../models/rateRuleClause': { async getByRuleIds() { return activeClauses; } },
   '../models/clauseTemplateConfig': { async getByClauseIds() { return activeConfigs; }, async getActiveWeightMapByActivity() { return new Map(); } },
@@ -103,6 +114,7 @@ const app = express();
 app.use(express.json());
 app.use((request, response, next) => {
   request.admin = { id: 'admin-a', admin_level: 'admin', org_id: 'org-a' };
+  request.scoringAccess = resultAccess;
   next();
 });
 app.use('/api', router);
@@ -219,6 +231,28 @@ async function request(body) {
     );
     assert.equal(targetRecords.stats.expectedScorerCount, 2);
     assert.equal(targetRecords.stats.pendingScorerCount, 2);
+
+    assert.equal(budgetReads, 0, '未设活动上限时不额外查询题量');
+    activityPolicy = { id: 'activity-policy', maxPercent: 15 };
+    computation.unknownRatioPolicyRows.push({
+      policyId: activityPolicy.id, scopeType: 'scorer_activity_total', scorerId: 'target-b',
+      templateIds: [], maxPercent: 15, ruleId: 'rule-b', targetId: 'target-b',
+      unknownCount: 2, unknownEligibleCount: 4, recordsAboveLimit: false
+    });
+    const budget = await request({ activityId: activity.id, dataType: 'overview' });
+    assert.equal(budget.status, 'success');
+    const summary = budget.stats.unknownRatio.policies.find(row => row.policyId === activityPolicy.id);
+    assert.equal(summary.unknownEligibleCount, 22, '已交 4 题加未交 18 题，已交对象不能重复计入');
+    assert.equal(summary.violatingScorerCount, 0);
+    assert.equal(budgetReads, 1, '按组织一次加载全部应评题量');
+    resultAccess = { target: row => row.id !== 'target-c', task: () => true };
+    const restricted = await request({ activityId: activity.id, dataType: 'overview' });
+    assert.equal(restricted.status, 'success');
+    assert.equal(restricted.stats.unknownRatio.policies.some(row => row.policyId === activityPolicy.id), false,
+      '无权读取部分对象时不暴露活动级任务量，也不能按可见部分误判超限');
+    assert.equal(restricted.stats.unknownRatio.templates.length, 1, '相同模板按规则合并展示');
+    assert.equal(restricted.stats.unknownRatio.templates[0].unknownEligibleCount, 6, '可见对象的已答题量仍应显示');
+    assert.equal(budgetReads, 1, '部分范围不读取授权外任务的题量');
 
     console.log('考核结果筛选统计、无有效成绩与排序回归测试通过');
   } finally {

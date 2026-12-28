@@ -19,6 +19,20 @@ async function getByTemplateIds(templateIds, connection = pool) {
   return rows;
 }
 
+// 只统计本组织模板中支持“不了解”的题，不读取题文或其他人的作答。
+async function countEligibleByTemplate(orgId, templateIds, connection = pool) {
+  if (!templateIds.length) return new Map();
+  const [rows] = await connection.query(
+    `SELECT t.id, SUM(q.allow_unknown = 1) AS eligible
+       FROM score_question_templates t
+       JOIN score_questions q ON q.template_id = t.id
+      WHERE t.org_id = ? AND t.id IN (?)
+      GROUP BY t.id`,
+    [orgId, templateIds]
+  );
+  return new Map(rows.map(row => [row.id, Number(row.eligible || 0)]));
+}
+
 // 首次提交与模板保存使用相同的模板锁。锁内读当前题号，避免旧题在确认作废后插入。
 async function matchesLockedTemplates(connection, orgId, templatesById) {
   const ids = [...templatesById.keys()].sort();
@@ -74,4 +88,4 @@ async function removeByTemplateId(templateId, connection = pool) {
   await connection.query('DELETE FROM score_questions WHERE template_id = ?', [templateId]);
 }
 
-module.exports = { matchesLockedTemplates, getByTemplateId, getByTemplateIds, create, updateScoreLabels, removeByTemplateId };
+module.exports = { countEligibleByTemplate, matchesLockedTemplates, getByTemplateId, getByTemplateIds, create, updateScoreLabels, removeByTemplateId };

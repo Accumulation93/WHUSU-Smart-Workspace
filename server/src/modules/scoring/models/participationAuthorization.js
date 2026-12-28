@@ -27,10 +27,11 @@ async function sessionFor(req, connection, organizationId, lock = true) {
 
 async function checkTarget(req, connection, organizationId, target, action) {
   const session = await sessionFor(req, connection, organizationId, action !== 'read');
-  if (session && !session.check({ capability: 'scoring.participation.' + action,
-    resource: targetResource(target, organizationId), businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed) {
-    throw authorizationError('authorization_forbidden');
-  }
+  const allows = (row, verb) => !session || session.check({ capability: 'scoring.participation.' + verb,
+    resource: targetResource(row, organizationId), businessAllowed: true, businessGranted: true, legacyAllowed: true }).allowed;
+  if (!allows(target, action)) throw authorizationError('authorization_forbidden');
+  // 仅在当前事务内复用权限，未获准打开或新建的问卷不能增加可用额度。
+  return row => allows(row, 'read') && allows(row, 'create');
 }
 
 async function checkPublication(req, connection, organizationId, publicationId, resourceType, action, lock = action !== 'read') {

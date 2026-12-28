@@ -25,7 +25,8 @@ function evaluateActivityTotalLimits(stats) {
   const excludedUnknown = Number(previous.excludedUnknownCount || 0);
   if (!currentUnknown || currentUnknown <= excludedUnknown) return null;
   const totalUnknown = Number(previous.unknownCount || 0) + currentUnknown;
-  const totalEligible = Number(previous.unknownEligibleCount || 0) + Number(current.unknownEligibleCount || 0);
+  const totalEligible = Number(previous.unknownEligibleCount || 0) + Number(current.unknownEligibleCount || 0)
+    + Number(stats.pendingEligibleCount || 0);
   const percent = totalEligible ? totalUnknown / totalEligible * 100 : 0;
   for (const policy of Array.isArray(stats && stats.policies) ? stats.policies : []) {
     const limit = Number(policy.maxPercent);

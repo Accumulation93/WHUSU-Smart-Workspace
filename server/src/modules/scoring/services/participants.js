@@ -55,8 +55,8 @@ async function queryParticipants(orgId, selection, connection = pool, scope) {
   return rows;
 }
 
-function listSubmissionCandidates(orgId, clause, scorer) {
-  return queryParticipants(orgId, null, pool, { clause, scorer });
+function listSubmissionCandidates(orgId, clause, scorer, connection = pool) {
+  return queryParticipants(orgId, null, connection, { clause, scorer });
 }
 
 function listParticipants(orgId, granularity, connection) {

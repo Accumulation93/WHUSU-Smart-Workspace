@@ -174,7 +174,10 @@ Module._load = function(request, parent, isMain) {
   if (request === '../../../utils/logger') return { logger: { debug() {} } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { computeValidScoreMap } = require('../src/modules/scoring/utils/scoreCalc');
+const {
+  computeValidScoreMap,
+  buildUnknownRatioSummaryForTargets
+} = require('../src/modules/scoring/utils/scoreCalc');
 Module._load = originalLoad;
 
 (async () => {
@@ -203,6 +206,31 @@ Module._load = originalLoad;
   assert.strictEqual(activityPolicy.violatingScorerCount, 2,
     '跨全部评分规则累计也必须按每个评分人分别判断，不能合并两人的比例');
   assert.strictEqual(activityPolicy.exceeded, true);
+
+  const activityEligiblePlan = new Map([
+    ['s1', new Map([['target-1', 100], ['target-4', 21]])],
+    ['s2', new Map([['target-3', 0], ['target-4', 31]])]
+  ]);
+  const planned = await computeValidScoreMap(activityId, orgId, { includeCounts: true, activityEligiblePlan });
+  const [ruleSummary, activitySummary] = planned.unknownRatioSummary.policies;
+  assert.deepStrictEqual(ruleSummary, ratioPolicy, '活动额度不应改变其他累计政策');
+  assert.strictEqual(activitySummary.unknownCount, 9);
+  assert.strictEqual(activitySummary.unknownEligibleCount, 70,
+    '已交记录按快照每人 9 题，未交任务分别追加 21 和 31 题，同一人只计算一次');
+  assert.strictEqual(activitySummary.recordsAboveLimit, 0, '整场累计上限不应产生单份超限记录');
+  assert.strictEqual(activitySummary.violatingScorerCount, 1,
+    's1 已用 5/30 仍超限，s2 已用 4/40 未超限，不能按合并后的 9/70 判断');
+  assert.strictEqual(planned.finalScoreMap.get('target-1').finalScore, 16, '额度统计不能修改已计入的有效分数');
+
+  const early = [{ policyId: 'p', scopeType: 'scorer_activity_total', scorerId: 's1',
+    targetId: 'first', unknownCount: 3, unknownEligibleCount: 3, maxPercent: 15 }];
+  const plan = new Map([['s1', new Map([['first', 3], ['second', 17]])]]);
+  const earlySummary = buildUnknownRatioSummaryForTargets([], early, new Set(['first']), plan).policies[0];
+  assert.strictEqual(earlySummary.unknownEligibleCount, 20);
+  assert.strictEqual(earlySummary.unknownPercent, 15);
+  assert.strictEqual(earlySummary.exceeded, false, '首份全选且刚好达到整场额度，应允许保存并在结果中显示未超限');
+  assert.strictEqual(buildUnknownRatioSummaryForTargets([], early, null, null).policies.length, 0,
+    '没有完整活动授权时不展示未授权任务量，也不应误报超限');
 
   const s1 = records.filter(record => record.id.startsWith('s1-'));
   const s2 = records.filter(record => record.id.startsWith('s2-'));

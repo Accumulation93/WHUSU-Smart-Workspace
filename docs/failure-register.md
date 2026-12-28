@@ -3276,3 +3276,9 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - 签名模板长名称遮住使用按钮，读取失败、列表缺项或重复编号被当作空库。名称在缩略图与操作之间换行。加载、失败、重试和真正空库分别渲染。关闭或切换角色后旧响应不得重现，选择只取当前签名库对应编号的材料。运行 `node --test server/test/auditSignaturePagesMini.test.js` 和网页 `audit.spec.js`，覆盖保存后重读失败、重试保留笔迹、重复操作、迟到响应和长名换行。用微信开发者工具和三档设备核对最后一行和手写入口。
 - 文件来源未确认时，默认验签页仍显示经办人身份已核实。网页还错误引用了缺少嵌套字段的语言文件。默认摘要需与经办人展示条件一致，只有身份分项通过但来源未确认时才降低摘要状态，保留明确失败、历史不足、报告分项和原始数据。运行 `node server/test/auditVerificationResultFrontend.test.js`，用合成文件在两端核对来源未确认、失败、历史不足、完整通过和报告展开。
 - 场地列表、常用事由、场地日程、结束借用、审批待办与下载失败提示曾套用其他操作的文案。网页按源文件和键显式绑定，调用处按操作复用提示，区分读取失败、提交结果未知和成功后刷新失败。运行 `node scripts/locale-reference-test.js`、`node scripts/locale-align.js --report`、`node scripts/user-visible-copy-audit.js --strict` 和 `node scripts/copy-quality-audit.js --strict`。逐项审核见 `docs/copy/ui-review-20261227-17.md`。
+
+### 2026-12-29　SCORE-36-01　活动“不了解”额度受填表顺序影响
+
+12 月 28 日 23:35 前，28 人的 43 份评分共 212 次触发活动上限。旧代码拿已交和本次的可选题数作分母，第一份中 2/10 会被 15% 拦住，即使整场有 200 题。活动上限按同一评分人的全部应评可选题计算。已交记录沿用提交时题目，修改替换原份，待交问卷按当前有效范围、权限和主观模板计数；不计客观项、必打题、不可用对象和禁止自评的本人。单份、规则级独立上限保持原有含义。管理端统计复用题量，部分可见时不披露整场额度。
+
+复查运行 `node server/test/scoringActivityUnknownRatioPolicy.test.js`、`node server/test/scoringUnknownScoringRules.test.js`、`node server/test/scoringResultsFiltering.test.js` 和 `node server/test/unknownRatioSummaryMini.test.js`。在本机隔离 MySQL 配置 DEPLOY_TEST_DB_* 后运行 `node server/test/scoringActivityUnknownQuotaIntegration.test.js`、`node server/test/helpers/scoreSubmissionLoad.js 1`。必须验证首份全部选“不了解”、跨范围多模板、并发竞争最后一道额度、超限拒绝后回读、修改释放和重交，不能仅测拒绝。

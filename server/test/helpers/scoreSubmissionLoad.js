@@ -86,15 +86,18 @@ function appFor(orgStorage) {
   return app;
 }
 
-async function exercise(port, pool) {
-  async function post(i, route, body, expected = 'success') {
+function createPost(port) {
+  return async function post(i, route, body, expected = 'success') {
     const res = await fetch('http://127.0.0.1:'+port+'/'+route, { method:'POST',
       headers: { 'Content-Type':'application/json', 'X-Load-Index':String(i) },
       body:JSON.stringify({ activityId,...body }), signal:AbortSignal.timeout(25000) });
     const data = await res.json();
-    assert.equal(data.status, expected, JSON.stringify([route,res.status,data.status,data.message]));
+    assert.ok([].concat(expected).includes(data.status), JSON.stringify([route,res.status,data.status,data.message]));
     return data;
-  }
+  };
+}
+
+async function exercise(post, pool) {
   // 连续轮次保留此前答卷，每轮改评同一范围的下一位，累积验证活动级比例。
   const rounds = process.argv[3] === 'rounds';
   const mixed = process.argv[3] === 'mixed';
@@ -179,8 +182,6 @@ async function exercise(port, pool) {
   await verify(1,0);
   await submit({...input,targetId:'job0', clientRequestId:'self'},'target_not_allowed');
   await submit({...input,clientRequestId:'invalid',answers:input.answers.map((a,i) => i===9 ? {...a,score:11} : a)},'invalid_score');
-  await submit({...input,targetId:'job2',clientRequestId:'ratio',
-    answers:input.answers.map((a,i) => i < 4 ? { questionIndex:i+1, unknown:true } : a)},'unknown_ratio_exceeded');
   await verify(1,0);
   const update = { ...input, existingRecordId:ids[0].recordId, existingRecordRevision:1, clientRequestId:'edit',
     answers:input.answers.map(a => ({...a,score:a.score+1})) };
@@ -190,6 +191,19 @@ async function exercise(port, pool) {
   await pool.query('DROP TRIGGER reject_last');
   await Promise.all([submit(update),submit(update)]);
   await verify(2,1);
+
+  // d0 有 32 人，扣除本人后 310 题可选，15% 最多 46 题。先交的 4/20 仍在活动额度内。
+  const fill = (index, unknown, expected) => submit({
+    ...input, targetId:'job'+index, clientRequestId:'ratio-'+index,
+    answers:input.answers.map((a,i) => i < unknown ? { questionIndex:i+1, unknown:true } : a)
+  }, expected);
+  await fill(2,4);
+  for (const n of [3,4,5,6]) await fill(n,10);
+  await fill(7,2);
+  const rejected = await fill(8,1,'unknown_ratio_exceeded');
+  assert.equal(rejected.unknownEligibleCount,310);
+  assert.equal(rejected.unknownCount,47);
+  assert.equal((await post(0, 'getScoreFormData', {targetId:'job8'})).existingRecord,null);
   console.log('replay, self, invalid, unknown ratio, rollback and revision OK');
 }
 
@@ -215,7 +229,7 @@ async function compareScopes() {
   console.log('7 scopes and organization isolation OK');
 }
 
-async function run() {
+async function run(scenario) {
   const host = process.env.DEPLOY_TEST_DB_HOST;
   assert.equal(host,'127.0.0.1');
   const options = {
@@ -239,7 +253,9 @@ async function run() {
     pool = require('../../src/config/db');
     const app = appFor(require('../../src/utils/orgContext').orgStorage);
     server = await new Promise(resolve=>{const s=app.listen(0,host,()=>resolve(s));});
-    await exercise(server.address().port, pool);
+    const post = createPost(server.address().port);
+    if (scenario) return await scenario({ post, pool, org, activityId });
+    await exercise(post, pool);
     await compareScopes();
   } finally {
     if (server) await new Promise(resolve=>server.close(resolve));
@@ -249,4 +265,5 @@ async function run() {
     await admin.end();
   }
 }
-run().catch(e=>{console.error(e.stack); process.exitCode=1;});
+module.exports = run;
+if (require.main === module) run().catch(e=>{console.error(e.stack); process.exitCode=1;});

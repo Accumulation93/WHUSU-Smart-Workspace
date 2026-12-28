@@ -291,17 +291,23 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
   ];
   assert.strictEqual(route.__test.validateSubmittedAnswers(answers, questions, policies).ok, true,
     '单次评分表和本规则累计都未超限时应先通过');
-  const violation = await route.__test.enforceAggregateUnknownRatios(connection, {
+  const submission = {
     activityId: 'activity-1',
     orgId: 'org-1',
     scorerSubjectKey: 'assignment:scorer-1',
     scorerCategoryKey: 'department-1::identity-1',
     excludeRecordId: 'current-record',
+    targetId: 'current-target',
+    pendingEligible: async (countedTargets) => {
+      assert.deepStrictEqual([...countedTargets].sort(), ['current-target', 'target-record-01', 'target-record-02']);
+      return 0;
+    },
     questions,
     answers,
     unknownRatioPolicies: policies,
     ruleId: 'rule-a'
-  });
+  };
+  const violation = await route.__test.enforceAggregateUnknownRatios(connection, submission);
   assert.strictEqual(violation.status, 'unknown_ratio_exceeded');
   assert.strictEqual(violation.scopeType, 'scorer_activity_total',
     '前两层未超限、跨全部规则累计超限时仍必须拒绝，三层限制同时生效');
@@ -309,6 +315,21 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
   assert.strictEqual(violation.unknownCount, 7);
   assert.strictEqual(violation.unknownEligibleCount, 27);
   assert.strictEqual(violation.unknownPercent, 25.926);
+  const withPending = n => route.__test.enforceAggregateUnknownRatios(connection, {
+    ...submission, pendingEligible: async () => n
+  });
+  assert.strictEqual(await withPending(20), null, '已交和本次 7/27，补齐待交后 7/47 在额度内');
+  const over = await withPending(19);
+  assert.strictEqual(over.unknownEligibleCount, 46);
+  assert.strictEqual(over.unknownCount, 7);
+  assert.strictEqual(over.unknownPercent, 15.217);
+  assert.strictEqual(evaluateActivityTotalLimits({
+    current: { unknownCount: 10, unknownEligibleCount: 10 }, pendingEligibleCount: 190, policies: [policy]
+  }), null, '第一份全选不了解，未超过整场额度也必须允许提交');
+  assert.strictEqual(evaluateActivityTotalLimits({
+    current: { unknownCount: 1, unknownEligibleCount: 10 }, pendingEligibleCount: 190,
+    policies: [{ ...policy, maxPercent: 0 }]
+  }).unknownEligibleCount, 200, '零额度仍应拦截第一题，错误信息包含全场总数');
   console.log('活动级“不了解”比例限制、快照签名和叠加校验测试通过');
 })().catch(error => {
   console.error(error);

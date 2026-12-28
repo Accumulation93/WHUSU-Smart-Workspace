@@ -73,8 +73,11 @@ async function remove(id) {
 module.exports = { getAll, getByActivity, getById, getByKey, query, create, update, remove };
 
 const { matchesScorer } = require('../utils/participantScope');
-async function getForScorer(activityId,scorer) {
-  const matches = (await getByActivity(activityId)).filter(row => row.is_active && matchesScorer(row,scorer));
+async function getForScorer(activityId, scorer, connection, orgId) {
+  const rules = connection
+    ? (await connection.query('SELECT * FROM rate_target_rules WHERE activity_id = ? AND org_id = ? AND is_active = 1', [activityId, orgId]))[0]
+    : await getByActivity(activityId);
+  const matches = rules.filter(row => row.is_active && matchesScorer(row,scorer));
   if (matches.length>1) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
   return matches[0] || null;
 }

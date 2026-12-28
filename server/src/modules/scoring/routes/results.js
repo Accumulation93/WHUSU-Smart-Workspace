@@ -23,6 +23,7 @@ const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
 const scoreRecordModel = require('../models/scoreRecord');
 const scoreAnswerModel = require('../models/scoreAnswer');
 const activityUnknownRatioPolicyModel = require('../models/activityUnknownRatioPolicy');
+const { loadActivityEligiblePlan } = require('../services/activityUnknownBudget');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const sharedCache = require('../utils/sharedCache');
 const { buildWorkbookBuffer } = require('../../../utils/excelFile');
@@ -36,6 +37,8 @@ const {
   getHistoricalSnapshotFailure,
   computeActivityScoreMap,
   listScoreCalculationGroups,
+  appendUnknownRatioPolicyRows,
+  buildUnknownRatioPolicySummary,
   buildUnknownRatioSummaryForTargets
 } = require('../utils/scoreCalc');
 const { createCompletionPolicyKeyResolver } = require('../utils/calculationSnapshotSignature');
@@ -46,7 +49,7 @@ const {
 const scoreOptionsTool = require('../utils/scoringScoreOptions');
 
 const DEFAULT_WORK_GROUP = '';
-const RESULT_OVERVIEW_SCHEMA_VERSION = 6;
+const RESULT_OVERVIEW_SCHEMA_VERSION = 7;
 const EXPORT_MAX_ROWS = 50000; // Safety cap to prevent OOM from excessive export data
 const RESULT_PAGE_SIZE = 50;
 const RESULT_PAGE_SIZE_MAX = 100;
@@ -851,10 +854,21 @@ function getRecordTemplateScores(record, currentTemplateWeights) {
     });
 }
 
-function buildUnknownRatioSummary(records, activityPolicy) {
+// 部门筛选不改变整场额度。缺少任务或成绩权限时只展示可见题目的统计，
+// 不把局部比例标成全场超限，也不通过分母透露不可见的任务数量。
+async function loadResultActivityPlan(orgId, policy, taskData, rawTargets, access, visibleIds, hasHiddenRecords) {
+  if (!policy) return;
+  if (access && (hasHiddenRecords || taskData.scorerTaskRows.some(row => !access.task(row)))) return null;
+  const unavailable = new Set(rawTargets.filter(row => row.isAvailable === false).map(row => row.id));
+  const expectedPairs = taskData.expectedPairs.filter(pair => !unavailable.has(pair.targetId));
+  if (access && expectedPairs.some(pair => !visibleIds.has(pair.targetId))) return null;
+  return loadActivityEligiblePlan({ orgId, expectedPairs });
+}
+
+function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan) {
   const templates = new Map();
   const categories = new Map();
-  const policies = new Map();
+  const policyRows = [];
   const ensureTemplate = (template) => {
     const templateId = safeString(template.templateId);
     const rules = template.unknownRatioRules || [];
@@ -927,75 +941,15 @@ function buildUnknownRatioSummary(records, activityPolicy) {
         maxPercent: Number(activityPolicy.maxPercent)
       });
     }
-    for (const policy of effectivePolicies) {
-      const policyId = safeString(policy.policyId);
-      const scopeType = safeString(policy.scopeType);
-      const isScorerScoped = ['scorer_total', 'scorer_activity_total'].includes(scopeType);
-      const scorerId = safeString(snapshot.scorer.participantId);
-      if (!policies.has(policyId)) {
-        policies.set(policyId, {
-          policyId,
-          scopeType,
-          clauseId: safeString(policy.clauseId),
-          templateIds: Array.isArray(policy.templateIds) ? policy.templateIds : [],
-          maxPercent: Number(policy.maxPercent),
-          ruleId: safeString(snapshot.rule.id),
-          unknownCount: 0,
-          unknownEligibleCount: 0,
-          recordCount: 0,
-          recordsAboveLimit: 0,
-          scorerStats: new Map()
-        });
-      }
-      const summary = policies.get(policyId);
-      const selected = scopeType === 'scorer_activity_total'
-        ? null
-        : new Set(policy.templateIds || []);
-      let recordUnknown = 0;
-      let recordEligible = 0;
-      for (const template of recordTemplates) {
-        if (selected && !selected.has(safeString(template.templateId))) continue;
-        recordUnknown += Number(template.unknownCount || 0);
-        recordEligible += Number(template.unknownEligibleCount || 0);
-      }
-      summary.unknownCount += recordUnknown;
-      summary.unknownEligibleCount += recordEligible;
-      summary.recordCount += 1;
-      if (isScorerScoped) {
-        const scorer = summary.scorerStats.get(scorerId) || { unknownCount: 0, unknownEligibleCount: 0 };
-        scorer.unknownCount += recordUnknown;
-        scorer.unknownEligibleCount += recordEligible;
-        summary.scorerStats.set(scorerId, scorer);
-      } else if (recordEligible && recordUnknown / recordEligible * 100 > summary.maxPercent + 1e-8) {
-        summary.recordsAboveLimit += 1;
-      }
-    }
+    appendUnknownRatioPolicyRows(policyRows, effectivePolicies, snapshot.scorer.participantId,
+      snapshot.target.participantId, snapshot.rule.id, recordTemplates);
   }
 
   const ratio = item => item.unknownEligibleCount
     ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
     : 0;
   return {
-    policies: [...policies.values()].map(item => {
-      const scorerStats = [...item.scorerStats.values()];
-      const violatingScorerCount = ['scorer_total', 'scorer_activity_total'].includes(item.scopeType)
-        ? scorerStats.filter(stats => stats.unknownEligibleCount
-          && stats.unknownCount / stats.unknownEligibleCount * 100 > item.maxPercent + 1e-8).length
-        : 0;
-      const publicItem = { ...item };
-      delete publicItem.scorerStats;
-      return {
-        ...publicItem,
-        scorerCount: scorerStats.length,
-        violatingScorerCount,
-        exceeded: ['scorer_total', 'scorer_activity_total'].includes(item.scopeType)
-          ? violatingScorerCount > 0
-          : ['all_scorers', 'scorer_category'].includes(item.scopeType)
-            && item.unknownEligibleCount
-            && ratio(item) > item.maxPercent + 1e-8,
-        unknownPercent: ratio(item)
-      };
-    }),
+    policies: buildUnknownRatioPolicySummary(policyRows, activityEligiblePlan),
     templates: [...templates.values()].map(item => ({
       ...item,
       unknownPercent: ratio(item),
@@ -1644,10 +1598,15 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
 
       let scopedUnknownRatio = unknownRatioSummary;
       if (typeof buildUnknownRatioSummaryForTargets === 'function') {
+        const activityEligiblePlan = await loadResultActivityPlan(
+          orgId, activityUnknownRatioPolicy, currentTaskData, memRaw, access,
+          midSet, access && [...submittedByTarget.keys()].some(id => !midSet.has(id))
+        );
         scopedUnknownRatio = buildUnknownRatioSummaryForTargets(
           calculationGroups || [],
           unknownRatioPolicyRows || [],
-          new Set(filteredRows.map(row => safeString(row.targetId || row.id)))
+          new Set(filteredRows.map(row => safeString(row.targetId || row.id))),
+          activityEligiblePlan
         );
       }
       let overviewStats = {
@@ -2435,9 +2394,14 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       if (!isAllFilter(wgF) && safeString(record.targetWorkGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
       return true;
     });
+    const activityEligiblePlan = await loadResultActivityPlan(
+      orgId, activityUnknownRatioPolicy, currentTaskData, membersRaw, access,
+      new Set(members.map(row => row.id)), visibleRecords.length !== recordsRaw.length
+    );
     filteredPayload.stats.unknownRatio = buildUnknownRatioSummary(
       acceptedRecordsForFilteredTargets,
-      activityUnknownRatioPolicy
+      activityUnknownRatioPolicy,
+      activityEligiblePlan
     );
 
     respondScoringResponse(res, filteredPayload);
