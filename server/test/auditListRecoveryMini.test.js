@@ -797,6 +797,41 @@ async function mountSubmitter() {
   return { ...view, record, read, mutations };
 }
 
+test('重提明确缺少原件时定位附件，移除并替换后可手动再提交', async () => {
+  const { page, record, read, respond, mutations, notices } = await mountSubmitter();
+  const signing = require('../../shared/locales/zh-CN/auditSigning');
+  respond(input => input.name === 'resubmitAudit'
+    ? { status: 'original_required', originalFileId: 'existing', message: 'untrusted' } : read(input));
+  await page.resubmit();
+  assert.deepEqual(notices, [signing.missingOriginalFile.replace('{0}', '1').replace('{1}', 'plan.pdf')]);
+  assert.equal(page.data.canUpdateSubmission, true);
+  assert.equal(page.data.loading, false);
+  assert.equal(mutations().length, 1);
+  respond(input => input.name === 'resubmitAudit' ? { status: 'original_required' } : read(input));
+  await page.resubmit();
+  assert.equal(notices[1], signing.originalRequired);
+  page.enterEditMode();
+  page.removeEditFile({ currentTarget: { dataset: { index: 0 } } });
+  page.data.editNewFiles = [{ fileName: 'new.pdf', mimeType: 'application/pdf', base64: 'JVBERi0xLjQ=' }];
+  respond(input => {
+    if (input.name === 'uploadAuditFile') return { status: 'success', fileId: 'new', fileToken: 'ticket', fileName: 'new.pdf', mimeType: 'application/pdf' };
+    if (input.name === 'updateAuditSubmission') {
+      assert.equal(input.data.retainedFileIds.length, 0);
+      assert.equal(input.data.files[0].fileToken, 'ticket');
+      record.files = [{ id: 'new', fileName: 'new.pdf' }];
+    }
+    if (input.name === 'resubmitAudit') record.submission.status = 'in_progress';
+    return read(input);
+  });
+  await page.saveEdit();
+  assert.equal(page.data.files[0].id, 'new');
+  assert.equal(mutations().length, 3);
+  await page.resubmit();
+  assert.equal(page.data.submission.status, 'in_progress');
+  assert.equal(mutations().length, 4);
+  assert.equal(notices.length, 2);
+});
+
 test('申请人编辑时不提交旧版本，保存和重提都在回读前关编辑区，重复点击各只写一次', async () => {
   const { page, record, read, respond, mutations, notices, markup } = await mountSubmitter();
   assert.ok(markup.includes('wx:if="{{!editMode && (canUpdateSubmission || canWithdrawSubmission)}}"'));

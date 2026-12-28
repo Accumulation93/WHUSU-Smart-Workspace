@@ -88,8 +88,7 @@ async function tick() {
 async function start() {
   await pool.query('SELECT 1');
   await verifySchemaContract(pool);
-  await tick();
-  warmScoringPublication();
+  // 部署重载不额外处理业务，继续按原周期轮询。
   timer = setInterval(() => {
     tick();
     warmScoringPublication();

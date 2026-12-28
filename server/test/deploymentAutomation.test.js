@@ -58,17 +58,16 @@ function testDeploymentScriptContract() {
   assert.match(script, /resolve_rollback_tool_release/);
   assert.match(script, /for candidate in "\$OLD_RELEASE" "\$NEW_RELEASE"/);
   assert.match(script, /node "\$rollback_tool_release\/server\/scripts\/deploymentDatabase\.js" restore/);
-  assert.match(script, /node "\$rollback_tool_release\/server\/scripts\/migrateAuditUploads\.js"/);
+  assert.doesNotMatch(script, /migrateAuditUploads\.js/, '代码发布和数据库回退均禁止搬迁附件');
   assert.match(script, /reload_release "\$OLD_RELEASE"/);
   assert.match(script, /reload_release "\$NEW_RELEASE"/);
   assert.match(script, /pm2 startOrReload/);
   assert.match(script, /\/var\/lib\/whusu-smart-workspace-deploy\/maintenance\.flag/);
   assert.match(script, /ln -sfn "\$SHARED_DIR\/server\.env"/);
   assert.match(script, /ln -s "\$SHARED_DIR\/uploads"/);
-  assert.match(script, /migrateAuditUploads\.js/);
   assert.match(script, /PDF_SIGNING_KEY_ALLOW_LEGACY_PLAINTEXT=true[\s\S]+migrateAuditSigningKeys\.js" --apply/);
   assert.match(script, /node "\$NEW_RELEASE\/server\/scripts\/migrateAuditSigningKeys\.js"/);
-  assert.match(script, /AUDIT_UPLOAD_DIR="\$SHARED_DIR\/uploads\/audit"/);
+  assert.match(script, /-d "\$SHARED_DIR\/uploads\/audit\/_tmp"/);
   assert.match(script, /pm2 delete whusu-smart-workspace-backup/);
   assert.match(script, /pm2 start "\$process_release\/server\/ecosystem\.config\.js" --only whusu-smart-workspace-backup --update-env/);
   assert.match(script, /stop_process_group whusu-smart-workspace-backup/);
@@ -112,9 +111,9 @@ function testDeploymentScriptContract() {
   assert.match(script, /normalizeScoreCalculationSnapshots\.js" --preflight/);
   assert.match(script, /normalizeScoreCalculationSnapshots\.js" --apply/);
   assert.match(script, /normalizeScoreCalculationSnapshots\.js" --verify/);
-  assert.match(script, /provisionSigningEvidence\.js/);
+  assert.doesNotMatch(script, /provisionSigningEvidence\.js/);
   assert.match(script, /preflightSigningEvidence\.js/);
-  assert(script.indexOf('provisionSigningEvidence.js') < script.indexOf('PLAN_JSON='), '密钥预检先于迁移和生产切换');
+  assert(script.indexOf('preflightSigningEvidence.js') < script.indexOf('PLAN_JSON='), '密钥预检先于迁移和生产切换');
   assert.match(ecosystem, /AUDIT_EVIDENCE_BACKUP_KEYRING_PATH/);
   assert.match(script, /record-id\+raw-value:v1/);
   assert.match(script, /mappedReviewCount !== unresolvedCount/);
@@ -189,6 +188,45 @@ function testUtcReviewExecutionBoundary() {
   }
 }
 
+function testCodeOnlyRelease() {
+  const read = name => fs.readFileSync(path.resolve(__dirname, '..', name), 'utf8').replace(/\r/g, '');
+  const src = read('scripts/deployProduction.sh');
+  const entrypoint = read('scripts/deployEntrypoint.sh');
+  assert.match(entrypoint, /^exec bash "\$TEMP_SCRIPT" "\$TARGET_SHA"$/m);
+  assert.doesNotMatch(entrypoint, /--data-maintenance/);
+  assert.doesNotMatch(src, /migrateAuditUploads|provisionSigningEvidence/);
+  assert.match(src, /prepareScoringPublications\.js" --check/);
+  assert.match(src, /WHUSU_PREFLIGHT_ONLY=1 PORT=/);
+  assert.match(src, /if \[\[ "\$PENDING_COUNT" -gt 0 \]\]; then require_data_maintenance; fi/);
+  const start = src.indexOf('DATA_MAINTENANCE=0');
+  const end = src.indexOf('# 锁必须覆盖', start);
+  const required = src.indexOf('  require_data_maintenance\n  SNAPSHOT=');
+  assert(start > 0 && end > start && required > end);
+  assert(required < src.indexOf('MIGRATION_STARTED=1'));
+  assert(!/--apply|--materialize\b|MIGRATION_STARTED=1/.test(src.slice(0, required)));
+  const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
+  const { spawnSync } = require('node:child_process');
+  const sha = 'a'.repeat(40);
+  const harness = 'set -eu\nTARGET_SHA="$1"\nlog() { :; }\n' + src.slice(start, end)
+    + '\nif [[ "$NEEDS_MIGRATION" == 1 ]]; then require_data_maintenance; fi\necho "$DATA_MAINTENANCE"';
+  for (const [args, approved, pending, code, expected] of [
+    [[], '', '0', 0, '0'], [[], '', '1', 1], [[], sha, '1', 1],
+    [['--data-maintenance'], '', '1', 64], [['--data-maintenance'], 'b'.repeat(40), '1', 64],
+    [['--data-maintenance'], sha, '1', 0, '1']
+  ]) {
+    const run = spawnSync(bash, ['-c', harness, 'test', sha, ...args], { encoding: 'utf8',
+      env: { ...process.env, WHUSU_APPROVED_DATA_SHA: approved, NEEDS_MIGRATION: pending } });
+    assert.equal(run.status, code, run.stderr);
+    if (!code) assert.equal(run.stdout.trim(), expected);
+  }
+  const api = read('src/index.js');
+  assert.doesNotMatch(api, /upgradeLegacyWechatBindings\(|\.securePermissions\(/);
+  assert.match(api, /WHUSU_PREFLIGHT_ONLY !== '1'\) auditFileStorageMaintenance.start\(\)/);
+  const worker = read('notificationWorker.js');
+  assert.doesNotMatch(worker.slice(worker.indexOf('async function start()'), worker.indexOf('timer = setInterval')), /tick\(|warmScoringPublication\(/);
+}
+
+testCodeOnlyRelease();
 testUtcReviewExecutionBoundary();
 testMigrationDiscoveryAndLedger();
 testDatabaseCommandsDoNotExposePassword();

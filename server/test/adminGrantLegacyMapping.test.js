@@ -43,8 +43,10 @@ async function run() {
   assert.ok(result, '同步应返回成功结果');
 
   const contractSource = fs.readFileSync(path.join(ROOT, 'src/utils/schemaContract.js'), 'utf8');
-  assert(/SET grant_row\.legacy_admin_id = legacy_row\.id/.test(contractSource),
-    '启动校验必须就地补齐兼容行映射');
+  assert(!/\b(?:UPDATE|INSERT|REPLACE|DELETE|ALTER)\b/i.test(contractSource),
+    '启动和发布前的数据库校验必须为只读');
+  assert(contractSource.includes('unmapped_admin_records') && contractSource.includes('WHUSU_PREFLIGHT_ONLY'),
+    '兼容行缺少映射时必须在新版本预检阶段报告');
   const throwBlock = contractSource.match(/if \(Number\(identityIntegrity\.verified_accounts_without_login_method\)[\s\S]*?throw error;/);
   assert(throwBlock && !/unmapped_admin_records/.test(throwBlock[0]),
     '兼容行缺少映射属于展示层一致性问题，不能作为拒绝启动的条件（否则一条数据行会让全站停服）');

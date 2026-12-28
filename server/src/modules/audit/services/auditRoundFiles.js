@@ -31,7 +31,13 @@ function resolveOriginal(file, facts) {
       source = file;
     }
   }
-  const result = readStoredAuditFile(source);
+  let result = readStoredAuditFile(source);
+  // 旧发布曾将签署版写回原件位置。仅接受本条记录自身保存的、与原件逐项吻合的副本。
+  if (result.status === 'integrity_error' && source.file_path === file.original_file_path
+    && file.file_path !== source.file_path && file.file_hash === source.file_hash
+    && Number(file.file_size) === Number(source.file_size)) {
+    result = readStoredAuditFile({ ...source, file_path: file.file_path });
+  }
   if (result.status !== 'success') throw unavailable();
   const mimeType = detectMime(result.buffer);
   if (!mimeType) throw unavailable();
@@ -44,7 +50,13 @@ async function prepareRoundFiles(submissionId, orgId, conn) {
   if (!files.length) throw unavailable();
   const facts = await fileModel.getOriginalRecoveryFacts(submissionId, conn);
   const entries = files.map(file => {
-    const original = resolveOriginal(file, facts);
+    let original;
+    try {
+      original = resolveOriginal(file, facts);
+    } catch (error) {
+      if (error.status === 'original_required') error.originalFileId = file.id;
+      throw error;
+    }
     return { fileId: generateId(), orgId, oldPath: original.filePath, buffer: original.buffer,
       fileHash: original.fileHash, mimeType: original.mimeType, source: file, original };
   });

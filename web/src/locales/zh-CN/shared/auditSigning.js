@@ -3,7 +3,8 @@
 const sharedModule = Object.freeze({
   either: '签名或盖章', eitherRequired: '这一步需要签名或盖章，也可以同时添加两者。',
   signedOrStamped: '已签名或盖章',
-  originalRequired: '无法读取签署前原件，请编辑申请并重新上传附件后提交。',
+  originalRequired: '无法读取附件原件。请打开「修改申请」，如有失效附件请先移除，再上传原件。保存修改后重新提交。',
+  missingOriginalFile: '无法读取第 {0} 个附件「{1}」的原件。请在「修改申请」中移除该附件，重新上传原件。保存修改后重新提交。',
   title: '签署文件', padTitle: '手写签名', browse: '浏览', move: '定位', pen: '手写',
   tools: '画笔设置', closeTools: '关闭画笔设置', closeLayers: '关闭图层面板', adjustLayers: '图层与调整',
   penStyle: '笔触', hardPen: '硬笔', softPen: '软笔',

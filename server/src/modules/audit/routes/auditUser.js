@@ -2803,7 +2803,9 @@ router.post('/resubmitAudit', async (req, res) => {
     }
     if (!committed && e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
     res.json(committed ? { status: 'success', resubmitMode: 'fresh' }
-      : { status: e.status === 'original_required' ? 'original_required' : 'error', message: e.status === 'original_required' ? signingUiCopy.originalRequired : undefined });
+      : e.status === 'original_required'
+        ? { status: 'original_required', originalFileId: e.originalFileId, message: signingUiCopy.originalRequired }
+        : { status: 'error' });
   } finally {
     if (conn) conn.release();
   }

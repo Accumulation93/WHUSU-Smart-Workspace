@@ -413,6 +413,7 @@ async function run() {
     await assert.rejects(readSignedStamp, { code:'approval_material_file_invalid' });
     await admin.query('UPDATE audit_submission_signatures SET stamp_image_version=NULL, image_data=? WHERE id=?', [signedStamp, historicalStamp.id]);
     assert.equal((await readSignedStamp()).image_data, signedStamp, '旧版内联图按原字节读取');
+    await require('./helpers/auditResubmitMigrationCases')({ post, admin, orgStorage, bytes, signature: payload.signatures[0] });
     console.log('签署真实 HTTP/MySQL 验收通过：两遍迁移、轻量目录、岗位授权重核、非法材料不写、审批回读、最终 PDF 验签、v3 几何及重复请求');
     console.log('超管直批真实 HTTP/MySQL 验收通过：身份切换、组织隔离、签章要求、并发去重、PDF 验签、借用冲突及审批回读');
     console.log('超管普通业务 HTTP/MySQL 验收通过：本人发起和回读审核、本人申请和取消借用');

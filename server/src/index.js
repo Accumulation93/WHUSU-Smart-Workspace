@@ -18,7 +18,6 @@ const { webSessionGuard } = require('./middleware/webSessionGuard');
 const { createRateLimiter, createSharedRateLimiter } = require('./middleware/rateLimiter');
 const sharedRateLimitModel = require('./core/models/sharedRateLimit');
 const { verifySchemaContract } = require('./utils/schemaContract');
-const unifiedIdentityModel = require('./core/models/unifiedIdentity');
 const notificationOutboxModel = require('./modules/audit/models/notificationOutbox');
 const auditFileStorageMaintenance = require('./modules/audit/services/auditFileStorageMaintenance');
 const { protocolResponse } = require('./utils/publicMessage');
@@ -329,14 +328,12 @@ async function startServer() {
     require('./modules/audit/services/signingEvidenceKeys').assertSigningReadiness();
     const t0 = Date.now();
     await pool.query('SELECT 1');
-    const bindingUpgrade = await unifiedIdentityModel.upgradeLegacyWechatBindings();
     const schema = await verifySchemaContract(pool);
-    auditFileStorageMaintenance.securePermissions();
+    if (process.env.NODE_ENV === 'production') auditFileStorageMaintenance.verifyPermissions();
     logger.info('Database connected', {
       event: 'db.connect',
       latency: Date.now() - t0,
-      schemaRevision: schema.revision,
-      upgradedWechatBindings: bindingUpgrade.upgraded
+      schemaRevision: schema.revision
     });
   } catch (e) {
     logger.error('Database or schema unavailable', { event: 'db.error', error: e.message, code: e.code });
@@ -353,7 +350,7 @@ async function startServer() {
       pid: process.pid
     });
   });
-  auditFileStorageMaintenance.start();
+  if (process.env.WHUSU_PREFLIGHT_ONLY !== '1') auditFileStorageMaintenance.start();
 }
 
 startServer();

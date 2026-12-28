@@ -32,21 +32,31 @@ function safeChmod(targetPath, mode, report) {
   }
 }
 
-function secureTree(rootDir, report) {
-  if (!fs.existsSync(rootDir)) fs.mkdirSync(rootDir, { recursive: true, mode: 0o700 });
+function secureTree(rootDir, report, checkOnly = false) {
+  if (!checkOnly && !fs.existsSync(rootDir)) fs.mkdirSync(rootDir, { recursive: true, mode: 0o700 });
   const stack = [rootDir];
   while (stack.length) {
     const currentPath = stack.pop();
     let stat;
-    try { stat = fs.lstatSync(currentPath); } catch (_) { continue; }
-    if (stat.isSymbolicLink()) continue;
+    try { stat = fs.lstatSync(currentPath); } catch (error) {
+      if (checkOnly && (currentPath === rootDir || error.code !== 'ENOENT')) throw error;
+      continue;
+    }
+    if (stat.isSymbolicLink()) {
+      if (checkOnly) report.permissionErrors += 1;
+      continue;
+    }
+    if (checkOnly && (stat.mode & 0o077)) report.permissionErrors += 1;
     if (stat.isDirectory()) {
-      safeChmod(currentPath, 0o700, report);
+      if (!checkOnly) safeChmod(currentPath, 0o700, report);
       let entries = [];
-      try { entries = fs.readdirSync(currentPath); } catch (_) { continue; }
+      try { entries = fs.readdirSync(currentPath); } catch (error) {
+        if (checkOnly && (currentPath === rootDir || error.code !== 'ENOENT')) throw error;
+        continue;
+      }
       entries.forEach((entry) => stack.push(path.join(currentPath, entry)));
     } else if (stat.isFile()) {
-      safeChmod(currentPath, 0o600, report);
+      if (!checkOnly) safeChmod(currentPath, 0o600, report);
     }
   }
 }
@@ -122,9 +132,9 @@ function createAuditFileStorageMaintenance(options) {
   let deletionPromise = null;
   let runningPromise = null;
 
-  function securePermissions() {
+  function securePermissions(checkOnly = false) {
     const report = { permissionsSecured: 0, permissionErrors: 0 };
-    secureTree(rootDir, report);
+    secureTree(rootDir, report, checkOnly);
     if (report.permissionErrors > 0) {
       const error = new Error('audit_storage_permission_hardening_failed');
       error.code = 'AUDIT_STORAGE_PERMISSION_HARDENING_FAILED';
@@ -256,7 +266,6 @@ function createAuditFileStorageMaintenance(options) {
 
   function start() {
     if (timer) return;
-    runSafely();
     timer = setInterval(runSafely, intervalMs);
     if (typeof timer.unref === 'function') timer.unref();
     deletionTimer = setInterval(runDeletionCleanup, 30 * 1000);
@@ -270,7 +279,8 @@ function createAuditFileStorageMaintenance(options) {
     deletionTimer = null;
   }
 
-  return { runOnce, start, stop, securePermissions, rootDir, orphanGraceMs, intervalMs };
+  return { runOnce, start, stop, securePermissions, verifyPermissions: () => securePermissions(true),
+    rootDir, orphanGraceMs, intervalMs };
 }
 
 module.exports = Object.assign(createAuditFileStorageMaintenance(), {

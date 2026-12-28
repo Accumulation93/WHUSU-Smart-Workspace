@@ -23,6 +23,24 @@ if [[ ! "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   exit 64
 fi
 
+# 推送入口只传一个提交号。数据维护必须由独立操作显式指定，并绑定本次完整提交。
+DATA_MAINTENANCE=0
+if [[ "$#" -ne 1 ]]; then
+  if [[ "$#" -ne 2 || "$2" != "--data-maintenance" || "${WHUSU_APPROVED_DATA_SHA:-}" != "$TARGET_SHA" ]]; then
+    echo "数据维护缺少对应版本的独立授权" >&2
+    exit 64
+  fi
+  DATA_MAINTENANCE=1
+fi
+readonly DATA_MAINTENANCE
+
+require_data_maintenance() {
+  if [[ "$DATA_MAINTENANCE" -ne 1 ]]; then
+    log "自动发布仅更新代码。检测到待处理数据，已在切换前停止，需单独安排数据维护"
+    exit 1
+  fi
+}
+
 # 锁必须覆盖所有会改变远端状态的操作；仅允许为锁文件本身准备父目录。
 mkdir -p "$DEPLOY_DIR"
 exec 9>"$LOCK_FILE"
@@ -31,8 +49,8 @@ if ! flock -n 9; then
   exit 75
 fi
 
-mkdir -p "$RELEASES_DIR" "$SHARED_DIR" "$STATE_DIR" "$LOG_DIR" "$BACKUP_DIR" \
-  "$SHARED_DIR/uploads/audit/_tmp"
+mkdir -p "$RELEASES_DIR" "$STATE_DIR" "$LOG_DIR" "$BACKUP_DIR"
+[[ -d "$SHARED_DIR/uploads/audit/_tmp" ]] || { echo "共享附件目录尚未配置，拒绝发布" >&2; exit 1; }
 
 mapfile -t EXISTING_RELEASES < <(find "$RELEASES_DIR" -mindepth 1 -maxdepth 1 -type d -print)
 for existing_release in "${EXISTING_RELEASES[@]}"; do
@@ -139,7 +157,7 @@ preflight_new_release() {
     log "新版本上流量前预检：${port} 端口启动（线上 ${live_port} 不受影响）"
     (
       cd "$NEW_RELEASE/server" || exit 1
-      PORT="$port" NODE_ENV=production nohup node src/index.js >>"$preflight_log" 2>&1 &
+      WHUSU_PREFLIGHT_ONLY=1 PORT="$port" NODE_ENV=production nohup node src/index.js >>"$preflight_log" 2>&1 &
       printf '%s' "$!" >"$LOG_DIR/.preflight.pid"
     )
     PREFLIGHT_PID="$(cat "$LOG_DIR/.preflight.pid" 2>/dev/null || true)"
@@ -195,8 +213,7 @@ resolve_rollback_tool_release() {
   local candidate
   for candidate in "$OLD_RELEASE" "$NEW_RELEASE"; do
     if [[ -n "$candidate"
-      && -f "$candidate/server/scripts/deploymentDatabase.js"
-      && -f "$candidate/server/scripts/migrateAuditUploads.js" ]]; then
+      && -f "$candidate/server/scripts/deploymentDatabase.js" ]]; then
       printf '%s' "$candidate"
       return 0
     fi
@@ -306,13 +323,6 @@ rollback() {
     log "恢复部署前数据库快照"
     if ! node "$rollback_tool_release/server/scripts/deploymentDatabase.js" restore "$SNAPSHOT"; then
       log "数据库快照恢复失败，保留维护状态并停止回滚"
-      touch "$MAINTENANCE_FLAG"
-      exit 1
-    fi
-    if ! AUDIT_UPLOAD_DIR="$SHARED_DIR/uploads/audit" \
-      AUDIT_UPLOAD_LEGACY_ROOTS="$REPO_DIR/server/uploads:$SHARED_DIR/uploads/audit:/home/ubuntu/redsu_scoring/server/uploads" \
-      node "$rollback_tool_release/server/scripts/migrateAuditUploads.js"; then
-      log "数据库回滚后附件路径恢复失败，保留维护状态并停止回滚"
       touch "$MAINTENANCE_FLAG"
       exit 1
     fi
@@ -430,11 +440,10 @@ chmod 755 "$NEW_RELEASE/web" "$NEW_RELEASE/web/dist"
 find "$NEW_RELEASE/web/dist" -type d -exec chmod 755 {} +
 find "$NEW_RELEASE/web/dist" -type f -exec chmod 644 {} +
 
-# 密钥只在受锁保护的生产服务器首次生成；清单和独立恢复副本必须同时自检通过。
+# 发布只校验现有密钥和独立备份。缺失时单独处理。
 export AUDIT_EVIDENCE_KEYRING_PATH="$SHARED_DIR/signing-evidence/keyring.json"
 export AUDIT_EVIDENCE_BACKUP_KEYRING_PATH="$DEPLOY_DIR/key-backups/signing-evidence/keyring.json"
-log "初始化或核验平台签署密钥与恢复副本"
-timeout --signal=TERM --kill-after=10s 120s node "$NEW_RELEASE/server/scripts/provisionSigningEvidence.js"
+log "只读核验平台签署密钥与恢复副本"
 timeout --signal=TERM --kill-after=10s 60s node "$NEW_RELEASE/server/scripts/preflightSigningEvidence.js"
 
 export WHUSU_RETIRE_REPO="$REPO_DIR"
@@ -443,6 +452,9 @@ export WHUSU_RETIRE_ROLLBACK_SHA="$OLD_SHA"
 export WHUSU_RETIRE_TARGET_SHA="$TARGET_SHA"
 PLAN_JSON="$(node "$NEW_RELEASE/server/scripts/runDeploymentMigrations.js" plan | tail -n 1)"
 PENDING_COUNT="$(printf '%s' "$PLAN_JSON" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>process.stdout.write(String(JSON.parse(s).pendingCount)))")"
+[[ "$PENDING_COUNT" =~ ^[0-9]+$ ]] || { log "迁移计划格式无效"; exit 1; }
+if [[ "$PENDING_COUNT" -gt 0 ]]; then require_data_maintenance; fi
+if [[ "$DATA_MAINTENANCE" -eq 0 ]]; then log "仅发布代码，业务数据及附件不执行迁移"; fi
 if [[ "$FRONTEND_ONLY" -eq 1 ]]; then
   [[ "$PENDING_COUNT" -eq 0 ]] || { log "网页独立发布发现待执行迁移，拒绝切换"; exit 1; }
   [[ ! -e "$MAINTENANCE_FLAG" ]] || { log "服务处于维护状态，拒绝网页独立发布"; exit 1; }
@@ -505,6 +517,7 @@ if [[ "$PLAN_DESTRUCTIVE" -eq 0 && "$UTC_CUTOVER_REQUIRED" -eq 0 ]]; then
   ONLINE_DEPLOY=1
 fi
 if [[ "$PENDING_COUNT" -gt 0 || "$UTC_CUTOVER_REQUIRED" -eq 1 ]]; then
+  require_data_maintenance
   SNAPSHOT="$BACKUP_DIR/pre-${TARGET_SHA}-$(date +%Y%m%d-%H%M%S).sql.gz"
   if [[ "$PENDING_COUNT" -gt 0 && "$UTC_CUTOVER_REQUIRED" -eq 0 && "$PLAN_DESTRUCTIVE" -eq 0 ]]; then
     # 加列、建表、数据回填这类迁移对旧版本同样兼容，可以在线执行；此时保持服务可
@@ -569,9 +582,6 @@ if [[ "$PENDING_COUNT" -gt 0 || "$UTC_CUTOVER_REQUIRED" -eq 1 ]]; then
   log "校验人事补充资料日期存量值已归一化"
   timeout --signal=TERM --kill-after=30s 1200s \
     node "$NEW_RELEASE/server/scripts/normalizeHrProfileDateValues.js" --verify --report="$DATE_VALUE_NORMALIZE_REPORT"
-  AUDIT_UPLOAD_DIR="$SHARED_DIR/uploads/audit" \
-    AUDIT_UPLOAD_LEGACY_ROOTS="$REPO_DIR/server/uploads:$SHARED_DIR/uploads/audit:/home/ubuntu/redsu_scoring/server/uploads" \
-    node "$NEW_RELEASE/server/scripts/migrateAuditUploads.js"
   log "加密并核验历史 PDF 签名私钥"
   PDF_SIGNING_KEY_ALLOW_LEGACY_PLAINTEXT=true \
     timeout --signal=TERM --kill-after=30s 600s \
@@ -582,9 +592,9 @@ fi
 timeout --signal=TERM --kill-after=10s 120s \
   node "$NEW_RELEASE/server/scripts/migrateAuditSigningKeys.js"
 
-log "上流量前生成已有评分公示的结果"
+log "只读核验已公示的评分结果"
 timeout --signal=TERM --kill-after=10s 120s \
-  nice -n 10 node "$NEW_RELEASE/server/scripts/prepareScoringPublications.js"
+  nice -n 10 node "$NEW_RELEASE/server/scripts/prepareScoringPublications.js" --check
 
 # 上流量前的最后一道闸门：新版本先在独立端口跑通健康检查，再切换到线上。
 if ! preflight_new_release "$(read_port)"; then

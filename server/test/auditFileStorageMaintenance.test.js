@@ -70,6 +70,15 @@ function createDatabase(referencedPaths, activeTempNames, evidencePaths = []) {
     orphanGraceMs: 24 * 60 * 60 * 1000,
     logger: { info() {}, error() {} }
   });
+  maintenance.start();
+  await new Promise(resolve => setImmediate(resolve));
+  maintenance.stop();
+  assert(fs.existsSync(orphanPermanent), '服务重载不得立即清理历史文件');
+  if (process.platform !== 'win32') {
+    fs.chmodSync(referencedPermanent, 0o644);
+    assert.throws(() => maintenance.verifyPermissions(), { code: 'AUDIT_STORAGE_PERMISSION_HARDENING_FAILED' });
+    assert.strictEqual(fs.statSync(referencedPermanent).mode & 0o777, 0o644, '预检不得自动改写文件权限');
+  }
   const report = await maintenance.runOnce(now);
 
   assert.strictEqual(fs.existsSync(activeTemp), true, '有效临时配额对应文件必须保留');
@@ -85,6 +94,7 @@ function createDatabase(referencedPaths, activeTempNames, evidencePaths = []) {
   assert.strictEqual(report.missingReferencedFiles, 1, '数据库引用缺文件只报告，不修改数据库引用');
 
   if (process.platform !== 'win32') {
+    assert.strictEqual(maintenance.verifyPermissions().permissionsSecured, 0);
     assert.strictEqual(fs.statSync(root).mode & 0o777, 0o700);
     assert.strictEqual(fs.statSync(referencedPermanent).mode & 0o777, 0o600);
   }

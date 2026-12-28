@@ -3561,6 +3561,14 @@ Page({
     }
     this.setData({ loading: false });
     if (this.handleWorkContextFailure(result)) return;
+    if (action === 'resubmit' && result.status === 'original_required') {
+      const files = this.data.files || [];
+      const index = files.findIndex(file => result.originalFileId && file.id === result.originalFileId);
+      const name = index >= 0 && files[index].fileName;
+      return showShortToast(name
+        ? signingCopy.missingOriginalFile.replace('{0}', index + 1).replace('{1}', () => name)
+        : signingCopy.originalRequired);
+    }
     showShortToast(getErrorText(result, feedbackCopy.writeRejected));
     if (['invalid_state', 'state_changed', 'forbidden', 'not_found'].includes(result.status)) {
       await this.loadDetail();
