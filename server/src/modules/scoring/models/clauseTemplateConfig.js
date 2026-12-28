@@ -10,12 +10,12 @@ async function getByClauseId(clauseId) {
   return rows;
 }
 
-async function getByClauseIds(clauseIds) {
+async function getByClauseIds(clauseIds, connection = pool, organizationId) {
   if (!clauseIds.length) return [];
-  const orgId = await getCurrentOrgId();
+  const orgId = organizationId || await getCurrentOrgId();
   const placeholders = clauseIds.map(() => '?').join(',');
-  const [rows] = await pool.query(
-    `SELECT * FROM clause_template_configs WHERE clause_id IN (${placeholders}) AND org_id = ? ORDER BY clause_id, sort_order`,
+  const [rows] = await connection.query(
+    `SELECT * FROM clause_template_configs WHERE clause_id IN (${placeholders}) AND org_id = ? ORDER BY clause_id, sort_order${connection === pool ? '' : ' FOR SHARE'}`,
     [...clauseIds, orgId]
   );
   return rows;

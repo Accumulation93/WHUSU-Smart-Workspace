@@ -1,4 +1,5 @@
 const participantScope = require('../utils/participantScope');
+const { acquireSubmission } = require('../services/submissionQueue');
 const localeCopy = require('../../../locales/zh-CN/generated/modules/scoring/routes/scoring');
 const scoringCopy = require('../../../locales/zh-CN/modules/scoring');
 const scoringExtension = require('../../../locales/zh-CN/scoringExtension');
@@ -54,8 +55,9 @@ function normalizeActivityDate(value) {
   return formatDateOnly(safeString(value).slice(0, 10));
 }
 
-async function getActivityWindowState(activity, now = Date.now()) {
-  const config = await systemConfigModel.get();
+async function getActivityWindowState(activity, connection) {
+  const now = Date.now();
+  const config = await systemConfigModel.get(connection);
   const today = getSystemDate(now, config && config.timezone);
   const startDate = normalizeActivityDate(activity && activity.start_date);
   const endDate = normalizeActivityDate(activity && activity.end_date);
@@ -89,6 +91,13 @@ function normalizeHrPerson(record, lookups) {
   const departmentId = safeString(record.department_id);
   const identityId = safeString(record.identity_id);
   const workGroupId = safeString(record.work_group_id);
+  if (!lookups) {
+    return {
+      departmentId, identityId, workGroupId,
+      assignmentId: safeString(record.assignment_id || record.id),
+      assignmentNature: safeString(record.assignment_kind)
+    };
+  }
   return {
     id: record.id, name: safeString(record.name), studentId: safeString(record.student_id),
     legacyHrId: safeString(record.legacy_hr_id || record.id),
@@ -134,11 +143,11 @@ function normalizeClause(clauseData, templateConfigs) {
   };
 }
 
-async function loadRuleFull(rule) {
-  const clauses = await rateRuleClauseModel.getByRuleId(rule.id);
+async function loadRuleFull(rule, connection) {
+  const clauses = await rateRuleClauseModel.getByRuleId(rule.id, connection, rule.org_id);
   const clauseIds = clauses.map(c => c.id);
-  const configs = await clauseTemplateConfigModel.getByClauseIds(clauseIds);
-  const policies = await unknownRatioPolicyModel.getByRuleIds([rule.id], rule.org_id);
+  const configs = await clauseTemplateConfigModel.getByClauseIds(clauseIds, connection, rule.org_id);
+  const policies = await unknownRatioPolicyModel.getByRuleIds([rule.id], rule.org_id, connection, !!connection);
   const configsByClause = new Map();
   configs.forEach(c => {
     if (!configsByClause.has(c.clause_id)) configsByClause.set(c.clause_id, []);
@@ -1457,14 +1466,9 @@ async function updateExistingScoreRecord(options) {
       throw conflictError;
     }
     await conn.query('DELETE FROM score_answers WHERE record_id = ? AND org_id = ?', [record.id, orgId]);
-    for (const answer of validation.answers) {
-      await conn.query(
-        `INSERT INTO score_answers
-           (id, record_id, question_index, score, is_unknown, org_id)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [generateId(), record.id, answer.questionIndex, answer.score, answer.isUnknown ? 1 : 0, orgId]
-      );
-    }
+    await scoreAnswerModel.createMany(validation.answers.map(answer => ({
+      ...answer, id: generateId(), recordId: record.id
+    })), conn, orgId);
     response = {
       status: 'success',
       recordId: record.id,
@@ -1481,6 +1485,7 @@ async function updateExistingScoreRecord(options) {
 }
 
 router.post('/submitScoreRecord', async (req, res) => {
+  let release;
   try {
     const targetId = safeString(req.body.targetId);
     const activityId = safeString(req.body.activityId);
@@ -1493,7 +1498,13 @@ router.post('/submitScoreRecord', async (req, res) => {
     if (!targetId || !activityId || !templateConfigSignature || !answers.length) {
       return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_ba0ae586e3 });
     }
-
+    release = await acquireSubmission(res);
+    if (res.destroyed || res.writableEnded || req.timedOut) return;
+    if (!release) {
+      return res.status(503).json({
+        status: 'request_timeout', message: require('../../../locales/zh-CN/generated/index').copy_e58fa637eb
+      });
+    }
     const activity = await scoreActivityModel.selectedForRequest(req);
     if (!activity) {
       return respondScoringResponse(res, { status: 'missing_activity', message: localeCopy.copy_4f0d449737 });
@@ -1505,17 +1516,16 @@ router.post('/submitScoreRecord', async (req, res) => {
     }
     const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
-    const [scorerRecord, targetRecord, lookups] = await Promise.all([
+    const [scorerRecord, targetRecord] = await Promise.all([
       participantService.resolveActorParticipant(orgId, actorResult.actor, granularity),
-      targets.resolveTarget(orgId, activity, targetId),
-      fetchOrgLookups()
+      targets.resolveTarget(orgId, activity, targetId)
     ]);
 
     if (!scorerRecord) return respondScoringResponse(res, { status: 'invalid_scorer', message: localeCopy.copy_c20c4aad74 });
     if (!targetRecord) return respondScoringResponse(res, { status: 'target_not_found', message: localeCopy.copy_245da65c1c });
 
-    const scorer = normalizeHrPerson(scorerRecord, lookups);
-    const targetPerson = normalizeHrPerson(targetRecord, lookups);
+    const scorer = normalizeHrPerson(scorerRecord);
+    const targetPerson = normalizeHrPerson(targetRecord);
     const scorerSubjectKey = participantService.participantSubjectKey(scorerRecord, granularity);
     const targetSubjectKey = participantService.participantSubjectKey(targetRecord, granularity);
     // 必须与事务内的判定用同一口径（岗位键），否则前置查询可能查不到已存在记录，
@@ -1559,8 +1569,6 @@ router.post('/submitScoreRecord', async (req, res) => {
           : localeCopy.copy_725b89a6cd
       });
     }
-    const scorerKey = makeOrgRuleKey(scorer.departmentId, scorer.identityId);
-
     const rule = await rateRuleModel.getForScorer(activityId, scorerRecord);
     if (!rule || !rule.is_active || !rateRuleModel.matchesScorer(rule,scorerRecord)) {
       return respondScoringResponse(res, { status: 'missing_rule', message: localeCopy.copy_50b40b1390 });
@@ -1640,19 +1648,21 @@ router.post('/submitScoreRecord', async (req, res) => {
       question.globalQuestionIndex = index + 1;
     });
 
+    const answerValidation = validateSubmittedAnswers(answers, questionBundle, submittedUnknownRatioPolicies);
+    if (!answerValidation.ok) return respondScoringResponse(res, answerValidation);
+    const normalizedAnswers = answerValidation.answers;
+
     // 固化提交时该评分人、该规则分支下的完整目标集合；后续调岗或离任不得重写完成性语义。
-    const participantRecordsAtSubmission = await targets.listTargets(orgId, activity);
+    const participantRecordsAtSubmission = targets.isObject(activity)
+      ? await targets.listTargets(orgId, activity)
+      : await participantService.listSubmissionCandidates(orgId, matchedClause, scorer);
     const requiredTargetRecords = participantRecordsAtSubmission.filter((record) => {
       if (record.isAvailable === false) return false;
-      const candidate = normalizeHrPerson(record, lookups);
+      const candidate = normalizeHrPerson(record);
       if (!matchesClauseTarget(matchedClause, scorer, candidate)) return false;
       return Number(rule.allow_self_assessment) === 1
         || !participantService.isSameNaturalPerson(scorerRecord, record);
     });
-
-    const answerValidation = validateSubmittedAnswers(answers, questionBundle, submittedUnknownRatioPolicies);
-    if (!answerValidation.ok) return respondScoringResponse(res, answerValidation);
-    const normalizedAnswers = answerValidation.answers;
 
     // Save record — update existing or create new, then insert answers — all in a transaction
     const { withTransaction } = require('../../../config/db');
@@ -1681,7 +1691,7 @@ router.post('/submitScoreRecord', async (req, res) => {
 
     await withTransaction(async (conn) => {
       const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
-      if (lockedActivity.is_paused || await getActivityWindowState(lockedActivity) !== 'open') throw Object.assign(new Error('scoring_activity_unavailable'),{code:'scoring_activity_unavailable'});
+      if (lockedActivity.is_paused || await getActivityWindowState(lockedActivity, conn) !== 'open') throw Object.assign(new Error('scoring_activity_unavailable'),{code:'scoring_activity_unavailable'});
       if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetId,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
       if (!await scoreQuestionModel.matchesLockedTemplates(conn, orgId, templatesById)) {
         concurrentSubmissionResponse = { status: 'template_mismatch', message: localeCopy.copy_c0797ed4eb };
@@ -1689,8 +1699,13 @@ router.post('/submitScoreRecord', async (req, res) => {
       }
       const [currentRules] = await conn.query('SELECT * FROM rate_target_rules WHERE id=? AND org_id=? FOR UPDATE',[rule.id,orgId]);
       if (!currentRules[0]?.is_active || !rateRuleModel.matchesScorer(currentRules[0],scorerRecord)) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
-      const freshRule = await loadRuleFull(currentRules[0]);
-      if (JSON.stringify(freshRule.clauses) !== JSON.stringify(ruleFull.clauses)) throw Object.assign(new Error('scoring_rule_conflict'),{code:'scoring_rule_conflict'});
+      // 持有活动锁后不再借连接。规则明细使用当前读，避免读到事务早期的快照。
+      const freshRule = await loadRuleFull(currentRules[0], conn);
+      if (Number(currentRules[0].allow_self_assessment || 0) !== Number(rule.allow_self_assessment || 0)
+        || JSON.stringify(freshRule.scorerUnknownRatioPolicy) !== JSON.stringify(ruleFull.scorerUnknownRatioPolicy)
+        || JSON.stringify(freshRule.clauses) !== JSON.stringify(ruleFull.clauses)) {
+        throw Object.assign(new Error('scoring_rule_conflict'), { code: 'scoring_rule_conflict' });
+      }
       await conn.query(
         'SELECT id FROM score_activities WHERE id = ? AND org_id = ? FOR SHARE',
         [activityId, orgId]
@@ -1809,15 +1824,9 @@ router.post('/submitScoreRecord', async (req, res) => {
       );
       const recordId = candidateRecordId;
 
-      // Insert answers
-      for (const answer of normalizedAnswers) {
-        await conn.query(
-          `INSERT INTO score_answers
-             (id, record_id, question_index, score, is_unknown, org_id)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [generateId(), recordId, answer.questionIndex, answer.score, answer.isUnknown ? 1 : 0, orgId]
-        );
-      }
+      await scoreAnswerModel.createMany(normalizedAnswers.map(answer => ({
+        ...answer, id: generateId(), recordId
+      })), conn, orgId);
 
       resultRecordId = recordId;
       await dedup.complete(conn, {
@@ -1849,6 +1858,8 @@ router.post('/submitScoreRecord', async (req, res) => {
       return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
     }
     respondScoringResponse(res, { status: 'error', message: safeString(e.message) || localeCopy.copy_fee6d129e3 });
+  } finally {
+    if (release) release();
   }
 });
 

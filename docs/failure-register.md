@@ -1,5 +1,11 @@
 # 已经踩过的坑，和现在防止它再出现的东西
 
+## 2026-12-28 评分集中提交超时与互评死锁
+
+- PERF-28-01 同一活动集中交卷时，写事务持有活动锁后又从连接池读取配置、规则与比例。其余连接排队等同一活动，旧版在 50 份同批提交时出现查询超时。事务内沿用同一连接并以锁定读核对规则，首次和修改的逐题写入改成一次参数化批写。用单连接提交及末题写入失败检验回滚。
+- PERF-28-02 首次提交读取整个组织，短时大量请求同时发出多路查询，100 份同批出现连接池等待队列溢出。现在按评分条件缩小候选集，仍复核完整条件、同人多岗和组织归属。评分请求在借连接前有界排队，排队期间断线、过期即退出。运行 `node server/test/scoringSubmissionQueue.test.js` 检查顺序、容量、断线、超时与名额释放。
+- PERF-28-03 互评时，活动预读先锁人员再锁组织，另一评分写入持有组织锁等同一人员。隔离 MySQL 死锁报告确认了两条路径。预读在同一事务快照核验会话和活动范围，写入仍锁定并复核。按 `docs/performance.md` 执行 `server/test/helpers/scoreSubmissionLoad.js`、`scoringSnapshotWriteDatabaseIntegration.test.js` 和 `auditTemplateSaveIntegration.test.js`，逐份验证岗位、题分、应评名单、重复提交、权限与回滚。
+
 ## 2026-12-28 人事资料检索、页签和客观分表格
 
 - WX-105 工作台内嵌人事管理的搜索框只有图标，实际输入宽度为 0。父页面的网格样式没有进入嵌套组件。由 hrDirectoryControls 自己定义布局，关键词即时驱动当前列表、全选和导出，岗位性质按展示名称匹配。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/hrDirectoryFilter.test.js miniprogram/subpackages/scoring/pages/admin/tests/personnelUiContract.test.js` 和 `node scripts/hr-governance-integration-test.js`。微信分别从独立管理、工作台进入，实点输入并检查无匹配和清空。

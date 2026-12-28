@@ -137,7 +137,10 @@ const mocks = {
     async getBySubjectsOrPersons() { return [record]; },
     async getByParticipantPair() { return [record]; }
   },
-  '../models/scoreAnswer': { async getByRecordId() { return oldAnswers; } },
+  '../models/scoreAnswer': {
+    createMany: require('../src/modules/scoring/models/scoreAnswer').createMany,
+    async getByRecordId() { return oldAnswers; }
+  },
   '../../../core/models/adminInfo': emptyModel,
   '../../../core/services/currentActor': {
     async resolveCurrentActor() { return { ok: true, actor: { type: 'user', assignmentId: scorer.id, contextId: 'context-scorer' } }; }

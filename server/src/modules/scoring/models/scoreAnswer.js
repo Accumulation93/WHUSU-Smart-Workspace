@@ -46,15 +46,15 @@ async function removeByRecordId(recordId) {
   await pool.query('DELETE FROM score_answers WHERE record_id = ? AND org_id = ?', [recordId, orgId]);
 }
 
-async function createMany(answers) {
+async function createMany(answers, connection = pool, organizationId) {
   if (!answers.length) return;
-  const orgId = await getCurrentOrgId();
+  const orgId = organizationId || await getCurrentOrgId();
   const placeholders = answers.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
   const values = answers.flatMap(a => [
     a.id, a.recordId, a.questionIndex, a.score,
     (a.isUnknown || a.is_unknown) ? 1 : 0, orgId
   ]);
-  await pool.query(
+  await connection.query(
     `INSERT INTO score_answers
        (id, record_id, question_index, score, is_unknown, org_id)
      VALUES ${placeholders}`,

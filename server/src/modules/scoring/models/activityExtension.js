@@ -160,8 +160,8 @@ async function persist(connection, organizationId, activityId, prepared) {
     await connection.query(`INSERT INTO score_activity_objects(id,org_id,activity_id,name,description,group_name,source_type,source_id,sort_order) VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE name=VALUES(name),description=VALUES(description),group_name=VALUES(group_name),sort_order=VALUES(sort_order)`, [row.id, organizationId, activityId, row.name, row.description, row.groupName, row.sourceType, row.sourceId, i]);
   }
 }
-async function requireVisible(connection, organizationId, activityId, reference) {
-  const actor = await require('../../../core/models/authorizationIdentity').loadActor(connection, reference, true);
+async function requireVisible(connection, organizationId, activityId, reference, { lock = true } = {}) {
+  const actor = await require('../../../core/models/authorizationIdentity').loadActor(connection, reference, lock);
   const [rows] = await connection.query('SELECT * FROM score_activities WHERE org_id=? AND id=?', [organizationId, activityId]);
   if (!rows[0] || !visible(rows[0], actor)) throw authorizationError('authorization_forbidden');
   return rows[0];

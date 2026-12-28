@@ -96,7 +96,7 @@ async function main() {
       await root.query("INSERT INTO membership_assignments(id,membership_id,org_id,assignment_kind,department_id,identity_id) VALUES (?,?,'org','staff','department','identity')", ['assignment-' + id, 'membership-' + id]);
     }
     await root.query("INSERT INTO score_activities(id,name,org_id) VALUES ('activity','测试活动','org')");
-    await root.query("INSERT INTO rate_target_rules(id,activity_id,scorer_department_id,scorer_identity_id,org_id) VALUES ('rule','activity','department','identity','org')");
+    await root.query("INSERT INTO rate_target_rules(id,activity_id,scorer_department_id,scorer_identity_id,allow_self_assessment,org_id) VALUES ('rule','activity','department','identity',0,'org')");
     await root.query("INSERT INTO accounts(id,person_id) VALUES ('scorer-account','scorer')");
     await root.query("INSERT INTO auth_sessions(id,account_id,openid_hash,context_id,context_type,context_subject_id,organization_id,role,token_version,expires_at) VALUES ('scorer-session','scorer-account','','context-scorer','assignment','assignment-scorer','org','user',1,UTC_TIMESTAMP()+INTERVAL 1 DAY)");
     const targets = require('../src/modules/scoring/models/scoringTargets');
@@ -137,6 +137,7 @@ async function main() {
     const end = source.indexOf('\n    if (concurrentSubmissionResponse)', start);
     const transaction = source.slice(start, end);
     const base = {
+      scoreAnswerModel: require('../src/modules/scoring/models/scoreAnswer'),
       req: { body: {}, authAccount: { id:'scorer-account', personId:'scorer' }, authSession: { id:'scorer-session' },
         authContext: { role:'user', personId:'scorer', contextId:'context-scorer', organizationId:'org', assignmentId:'assignment-scorer', membershipId:'membership-scorer', legacyHrId:'hr-scorer' } },
       activity: { id:'activity' }, targets,
@@ -146,8 +147,8 @@ async function main() {
       scoreQuestionModel: require('../src/modules/scoring/models/scoreQuestion'),
       rateRuleModel: require('../src/modules/scoring/models/rateRule'),
       ruleFull: { clauses: [] },
-      async loadRuleFull(currentRule) {
-        const clauses = await orgStorage.run('org', () => require('../src/modules/scoring/models/rateRuleClause').getByRuleId(currentRule.id));
+      async loadRuleFull(currentRule, connection) {
+        const clauses = await orgStorage.run('org', () => require('../src/modules/scoring/models/rateRuleClause').getByRuleId(currentRule.id, connection));
         assert.equal(clauses.length, 0);
         return { clauses };
       },
@@ -217,8 +218,8 @@ async function main() {
     await root.query(`INSERT INTO clause_template_configs(id,clause_id,template_id,org_id)
       VALUES ('scope-template','scope-clause','template','org')`);
     const scopeRule = (await root.query("SELECT * FROM rate_target_rules WHERE id='scope-rule'"))[0][0];
-    const readScopes = async rule => ({
-      clauses: await orgStorage.run('org', () => require('../src/modules/scoring/models/rateRuleClause').getByRuleId(rule.id))
+    const readScopes = async (rule, connection) => ({
+      clauses: await orgStorage.run('org', () => require('../src/modules/scoring/models/rateRuleClause').getByRuleId(rule.id, connection))
     });
     const ruleFull = await readScopes(scopeRule);
     const scopedCalculation = snapshotBuilders.buildCalculationContextSnapshot({

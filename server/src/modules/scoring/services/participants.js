@@ -8,7 +8,7 @@ function normalizeGranularity(value) {
   return 'assignment';
 }
 
-async function queryParticipants(orgId, selection, connection = pool) {
+async function queryParticipants(orgId, selection, connection = pool, scope) {
   const params = [safeString(orgId)];
   let predicate = '';
   if (selection && selection.assignmentId) { predicate = ' AND ma.id = ?'; params.push(selection.assignmentId); }
@@ -16,12 +16,29 @@ async function queryParticipants(orgId, selection, connection = pool) {
     predicate = ' AND (om.legacy_hr_id = ? OR om.person_id = ?)';
     params.push(selection.legacyId, selection.legacyId);
   }
+  // 只用必要条件缩小候选集。完整条件和同一自然人判断仍由提交路径复核。
+  if (scope) {
+    const { clause, scorer } = scope;
+    const criteria = clause.targetCriteria || {};
+    function narrow(column, values, same) {
+      const ids = values === 'same' ? [same] : values;
+      if (!Array.isArray(ids) || !ids.length || !ids.every(Boolean)) return;
+      predicate += ' AND ' + column + ' IN (?)';
+      params.push(ids);
+    }
+    narrow('ma.id', clause.targetAssignmentIds);
+    narrow('ma.department_id', criteria.workGroupIds === 'same' ? 'same' : criteria.departmentIds, scorer.departmentId);
+    narrow('ma.work_group_id', criteria.workGroupIds, scorer.workGroupId);
+    narrow('ma.identity_id', criteria.identityIds, scorer.identityId);
+    narrow('ma.assignment_kind', criteria.natureIds, scorer.assignmentNature);
+  }
+  const details = scope ? '' : `,
+            ma.membership_id, p.name, p.student_id, ma.status,
+            ma.org_id AS organization_id, org.name AS organization_name,
+            d.name AS department, i.name AS identity, wg.name AS work_group`;
   const [rows] = await connection.query(
-    `SELECT ma.id, ma.id AS assignment_id, ma.membership_id, om.legacy_hr_id,
-            om.person_id, p.name, p.student_id,
-            ma.assignment_kind, ma.department_id, ma.identity_id, ma.work_group_id,
-            ma.status, ma.org_id AS organization_id, org.name AS organization_name,
-            d.name AS department, i.name AS identity, wg.name AS work_group
+    `SELECT ma.id, ma.id AS assignment_id, om.legacy_hr_id, om.person_id,
+            ma.assignment_kind, ma.department_id, ma.identity_id, ma.work_group_id${details}
        FROM membership_assignments ma
        JOIN organization_memberships om
          ON om.id = ma.membership_id AND om.org_id = ma.org_id AND om.status = 'active'
@@ -36,6 +53,10 @@ async function queryParticipants(orgId, selection, connection = pool) {
     params
   );
   return rows;
+}
+
+function listSubmissionCandidates(orgId, clause, scorer) {
+  return queryParticipants(orgId, null, pool, { clause, scorer });
 }
 
 function listParticipants(orgId, granularity, connection) {
@@ -220,6 +241,7 @@ function decorateAssignmentDisambiguation(participants) {
 module.exports = {
   normalizeGranularity,
   listParticipants,
+  listSubmissionCandidates,
   participantRecordId,
   createRecordParticipantResolver,
   participantSubjectKey,

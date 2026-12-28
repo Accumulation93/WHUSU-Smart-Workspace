@@ -111,7 +111,9 @@ async function selectedForRequest(req) {
   const row = id ? await getById(id) : await getCurrent();
   if (!row) return null;
   const reference = require('../../../core/services/authorizationReference').referenceFromRequest(req);
-  if (reference) return pool.withTransaction(connection => require('./activityExtension').requireVisible(connection, reference.organizationId, row.id, reference));
+  // 预读在同一事务快照内检查会话和可见范围。写入时由 requireSubmissionActivity 加锁重验。
+  if (reference) return pool.withTransaction(connection =>
+    require('./activityExtension').requireVisible(connection, reference.organizationId, row.id, reference, { lock: false }));
   return row;
 }
 module.exports.selectedForRequest = selectedForRequest;

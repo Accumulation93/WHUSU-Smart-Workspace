@@ -1,10 +1,10 @@
 const pool = require('../../../config/db');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 
-async function getByRuleId(ruleId) {
-  const orgId = await getCurrentOrgId();
-  const [rows] = await pool.query(
-    'SELECT * FROM rate_rule_clauses WHERE rule_id = ? AND org_id = ? ORDER BY id',
+async function getByRuleId(ruleId, connection = pool, organizationId) {
+  const orgId = organizationId || await getCurrentOrgId();
+  const [rows] = await connection.query(
+    `SELECT * FROM rate_rule_clauses WHERE rule_id = ? AND org_id = ? ORDER BY id${connection === pool ? '' : ' FOR SHARE'}`,
     [ruleId, orgId]
   );
   return rows;

@@ -38,13 +38,13 @@ function normalizeRow(row) {
   };
 }
 
-async function getByRuleIds(ruleIds, orgId, connection = pool) {
+async function getByRuleIds(ruleIds, orgId, connection = pool, lock = false) {
   if (!Array.isArray(ruleIds) || !ruleIds.length) return [];
   const [rows] = await connection.query(
     `SELECT id, rule_id, clause_id, scope_type, template_ids_json, max_percent, policy_key
        FROM score_unknown_ratio_policies
       WHERE org_id = ? AND rule_id IN (${ruleIds.map(() => '?').join(',')})
-      ORDER BY rule_id, CASE WHEN clause_id IS NULL THEN 0 ELSE 1 END, clause_id, id`,
+      ORDER BY rule_id, CASE WHEN clause_id IS NULL THEN 0 ELSE 1 END, clause_id, id${lock ? ' FOR SHARE' : ''}`,
     [orgId, ...ruleIds]
   );
   return rows.map(normalizeRow);
