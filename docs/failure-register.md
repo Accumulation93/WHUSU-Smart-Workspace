@@ -1,5 +1,11 @@
 # 已经踩过的坑，和现在防止它再出现的东西
 
+## 2026-12-28 审核通过时重复处理大图和签章原件
+
+- AUD-29-01 签字盖章的 HTTP 总耗时混合了附件校验、图片合成、签署、文件落盘和数据库操作。对慢请求分段记录各步毫秒数，不记录姓名、图像、材料、附件路径或凭证。排查时另计客户端上传、详情刷新和预览。
+- AUD-29-02 重复盖同一张章时，每个位置都写入大图，详情和前一步查询也把原图读出。改为按组织与原图版本复用，保留历史内联图和原有签名链，展示只查所需字段。隔离 MySQL 运行 `server/test/auditSigningIntegration.test.js` 及 `--large-materials`，覆盖重复迁移、未归档的新章、失败回滚重试、旧版请求、重复审批、换章删章、缺图错图、跨组织和直批。再跑 `signingEvidenceIntegration.test.js`、`auditSnapshotSchemaIntegration.test.js` 和 `deploymentMigrationIntegration.test.js`。
+- AUD-29-03 手写签名和印章原图可达数百万像素。大幅 8 位 RGBA 图层使用原生无损解码和压缩，单附件签署复用已加载的 PDF。最初大图实现没有继承 pdf-lib 要求的 PngEmbedder，隔离 HTTP 测试已拦截。运行 `node server/test/auditSigningAspectRatio.test.js` 对比新旧图层 RGB、透明蒙版及旋转整页像素，连同 `auditApprovalIntegrity.test.js`、`auditFileCommitCoordinator.test.js`、`signingEvidenceProtocol.test.js` 和 `pdfSignature.test.js` 复核最终文件。
+
 ## 2026-12-28 评分集中提交超时与互评死锁
 
 - PERF-28-01 同一活动集中交卷时，写事务持有活动锁后又从连接池读取配置、规则与比例。其余连接排队等同一活动，旧版在 50 份同批提交时出现查询超时。事务内沿用同一连接并以锁定读核对规则，首次和修改的逐题写入改成一次参数化批写。用单连接提交及末题写入失败检验回滚。

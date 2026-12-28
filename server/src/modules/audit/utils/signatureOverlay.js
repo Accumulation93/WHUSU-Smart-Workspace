@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const sharp = require('sharp');
 const { PDFDocument, degrees } = require('pdf-lib');
+const { embedApprovalPng } = require('./approvalPng');
 const { hashFile } = require('./hashChain');
 const { signatureGeometry } = require('./auditSignatureGeometry');
 const { displayedPdfPageSize, uprightImageOptions } = require('./auditPageGeometry');
@@ -81,8 +82,8 @@ async function overlayOnImageBuffer(sourceBuffer, signatures) {
   return image.composite(composites).png().toBuffer();
 }
 
-async function overlayOnPdfBuffer(sourceBuffer, signatures) {
-  const pdfDoc = await PDFDocument.load(sourceBuffer);
+async function overlayOnPdfBuffer(sourceBuffer, signatures, parsedDocument) {
+  const pdfDoc = parsedDocument || await PDFDocument.load(sourceBuffer);
   const pages = pdfDoc.getPages();
   if (!pages.length) return null;
 
@@ -103,7 +104,7 @@ async function overlayOnPdfBuffer(sourceBuffer, signatures) {
       const geometry = Object.assign(signatureGeometry(sig, pageSize.width, pageSize.height, sourceSize.width, sourceSize.height, true),
         { frameWidth: pageSize.width, frameHeight: pageSize.height });
       const rotated = rotation ? await sharp(sigBuffer).rotate(rotation, { background: { r: 0, g: 0, b: 0, alpha: 0 } }).png().toBuffer() : sigBuffer;
-      const image = await pdfDoc.embedPng(rotated);
+      const image = await embedApprovalPng(pdfDoc, rotated);
       const placement = uprightImageOptions(page, { ...geometry, width: geometry.rotatedWidth, height: geometry.rotatedHeight });
       page.drawImage(image, { x: placement.x, y: placement.y, width: placement.width, height: placement.height,
         rotate: degrees(-placement.rotation), opacity: 1 });
@@ -116,7 +117,7 @@ async function overlayOnPdfBuffer(sourceBuffer, signatures) {
 
     let pdfImage;
     try {
-      pdfImage = await pdfDoc.embedPng(embedBuffer);
+      pdfImage = await embedApprovalPng(pdfDoc, embedBuffer);
     } catch (_) {
       const jpegBuffer = await sharp(embedBuffer).jpeg().toBuffer();
       pdfImage = await pdfDoc.embedJpg(jpegBuffer);
@@ -167,7 +168,9 @@ async function overlaySignaturesOnBuffer(file, sourceBuffer, signatures) {
     buffer = await overlayOnImageBuffer(sourceBuffer, usable);
     outputMimeType = 'image/png';
   } else if (mimeType === 'application/pdf') {
-    buffer = await overlayOnPdfBuffer(sourceBuffer, usable);
+    const parsed = file.approval_source_buffer === sourceBuffer ? file.approval_pdf : null;
+    delete file.approval_pdf;
+    buffer = await overlayOnPdfBuffer(sourceBuffer, usable, parsed);
     outputMimeType = 'application/pdf';
   }
   if (!buffer) return null;

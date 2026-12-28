@@ -906,6 +906,14 @@ CREATE TABLE IF NOT EXISTS audit_submission_steps (
     REFERENCES audit_submissions(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS audit_stamp_image_versions (
+  org_id VARCHAR(64) NOT NULL,
+  version_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  image_data LONGTEXT NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (org_id, version_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS audit_submission_signatures (
   id VARCHAR(64) NOT NULL PRIMARY KEY,
   submission_id VARCHAR(64) NOT NULL,
@@ -917,6 +925,7 @@ CREATE TABLE IF NOT EXISTS audit_submission_signatures (
   position_y DECIMAL(10,4) NOT NULL DEFAULT 0,
   signature_size DECIMAL(6,3) NOT NULL DEFAULT 1,
   width_ratio DECIMAL(10,8) NULL,
+  stamp_image_version CHAR(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
   rotation_degrees DECIMAL(7,2) NOT NULL DEFAULT 0,
   page INT NOT NULL DEFAULT 1,
   signer_hr_id VARCHAR(64) NOT NULL,

@@ -28,6 +28,7 @@ const { prepareRoundFiles } = require('../services/auditRoundFiles');
 const signingUiCopy = require('../../../locales/zh-CN/auditSigning');
 const { attachUploadedFiles } = require('../utils/fileSecurity');
 const { overlaySignaturesOnBuffer } = require('../utils/signatureOverlay');
+const { measure } = require('../../../utils/requestWork');
 const {
   AUDIT_APPROVAL_INTEGRITY_CODES,
   AuditApprovalIntegrityError,
@@ -1505,7 +1506,7 @@ async function commitApprovalStepFiles(conn, { submissionId, step, nextStep, nor
     let finalBuffer = file.approval_source_buffer;
     let finalMimeType = file.mime_type;
     if (fileSignatures.length) {
-      overlayResult = await overlaySignaturesOnBuffer(file, finalBuffer, fileSignatures);
+      overlayResult = await measure('auditOverlay', () => overlaySignaturesOnBuffer(file, finalBuffer, fileSignatures));
       if (!overlayResult) {
         throw new AuditApprovalIntegrityError(AUDIT_APPROVAL_INTEGRITY_CODES.MATERIAL_FILE_INVALID);
       }
@@ -1513,27 +1514,28 @@ async function commitApprovalStepFiles(conn, { submissionId, step, nextStep, nor
       finalMimeType = overlayResult.mimeType;
     }
 
-    const previousSignature = await submissionSignatureModel.getLastSignature(fileId, currentRound, conn);
+    const previousSignature = fileSignatures.length || (!nextStep && finalMimeType === 'application/pdf')
+      ? await submissionSignatureModel.getLastSignature(fileId, currentRound, conn) : null;
 
     // 最后一步必须覆盖所有当前 PDF；即使本步只是“通过”且没有新增可见图层，
     // 也要对最终字节执行 PKCS#7 签名。非 PDF 文件只保留原有图层合成行为。
     const latestPlacement = fileSignatures[fileSignatures.length - 1] || null;
-    const evidence = await prepareEvidence({
+    const evidence = await measure('auditEvidence', () => prepareEvidence({
       db: conn, organizationId: orgId, organizationName,
       actor: { ...approverAssignment, contextId },
       assignmentLabel: signerContextSnapshot.assignmentLabel, submissionId, stepId, eventId: approvalEventId,
       fileId, round: currentRound, step: step.sort_order, action: step.action_type || 'approve', time: now.toISOString(),
-      inputDigest: hashFile(file.approval_source_buffer), inputPath: file.file_path,
+      inputDigest: file.approval_source_hash, inputPath: file.file_path,
       buffer: finalBuffer, finalPdf: !nextStep && finalMimeType === 'application/pdf',
       materials: fileSignatures.map(material => ({ type: material.signatureType, digest: material.materialImageHash,
         x: material.positionX, y: material.positionY, page: material.page,
         ...(material.widthRatio == null ? {} : { widthRatio: material.widthRatio, size: material.size, rotation: material.rotation }) })),
       signaturePosition: latestPlacement ? { x: latestPlacement.positionX, y: latestPlacement.positionY, page: latestPlacement.page || 1 } : null
-    });
+    }));
     finalBuffer = evidence.buffer;
     preparedEvidence.push(evidence);
 
-    const documentHash = hashFile(finalBuffer);
+    const documentHash = evidence.context.finalFileDigest;
     preparedFiles.push({
       fileId,
       orgId,
@@ -1579,7 +1581,7 @@ async function commitApprovalStepFiles(conn, { submissionId, step, nextStep, nor
 
   const fileCommit = createAuditFileCommit(preparedFiles);
   fileCommits.push(fileCommit);
-  fileCommit.stage();
+  await measure('auditFileStage', () => fileCommit.stage());
   for (const preparedFile of preparedFiles) {
     const metadata = fileCommit.metadataFor(preparedFile.fileId);
     if (!metadata) {
@@ -1593,7 +1595,7 @@ async function commitApprovalStepFiles(conn, { submissionId, step, nextStep, nor
   }
   for (const pending of pendingSignatureRecords) {
     const sigData = pending.record.material;
-    await submissionSignatureModel.create(sigData.id, {
+    await measure('auditSaveMaterial', () => submissionSignatureModel.create(sigData.id, {
       submissionId,
       stepId,
       fileId: pending.fileId,
@@ -1616,7 +1618,7 @@ async function commitApprovalStepFiles(conn, { submissionId, step, nextStep, nor
       signerAssignmentId: pending.record.signerAssignmentId,
       signerContextSnapshot: pending.record.signerContextSnapshot,
       hashVersion: pending.record.hashVersion
-    }, conn);
+    }, conn));
   }
 
 }
@@ -1732,11 +1734,11 @@ router.post('/approveStep', async (req, res) => {
     }
 
     const lockedFiles = await submissionFileModel.getCurrentBySubmissionIdForUpdate(submissionId, conn);
-    const currentFiles = await loadApprovalFileFacts(lockedFiles, {
+    const currentFiles = await measure('auditLoadFiles', () => loadApprovalFileFacts(lockedFiles, {
       materials: signatures,
       finalStep: !nextStep,
       requireAll: true
-    });
+    }));
     let normalizedMaterials;
     try {
       normalizedMaterials = await resolveApprovalMaterials({
@@ -1844,7 +1846,7 @@ router.post('/approveStep', async (req, res) => {
       }, conn);
     }
     commitAttempted = true;
-    await conn.commit();
+    await measure('auditCommit', () => conn.commit());
     transactionCommitted = true;
     transactionStarted = false;
     fileCommits.forEach(fileCommit => fileCommit.finalize());

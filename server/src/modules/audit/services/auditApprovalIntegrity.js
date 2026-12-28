@@ -87,8 +87,10 @@ async function loadApprovalFileFacts(currentFiles, options, runtimeOverrides) {
   const runtime = Object.assign({
     existsSync: fs.existsSync,
     readFileSync: fs.readFileSync,
-    async getPdfPageCount(buffer) {
+    async getPdfPageCount(buffer, file) {
       const pdf = await PDFDocument.load(buffer, { updateMetadata: false });
+      // 单附件复用已经校验页数的文档，避免两次解析。多附件不同时保留所有对象。
+      if (files.length === 1 && materialFileIds.has(String(file.id))) file.approval_pdf = pdf;
       return pdf.getPageCount();
     }
   }, runtimeOverrides || {});
@@ -112,6 +114,7 @@ async function loadApprovalFileFacts(currentFiles, options, runtimeOverrides) {
         const stored = require('../utils/fileSecurity').readStoredAuditFile(file);
         if (stored.status !== 'success') fail(AUDIT_APPROVAL_INTEGRITY_CODES.MATERIAL_FILE_INVALID);
         buffer = stored.buffer;
+        file.approval_source_hash = stored.actualHash;
       } else {
         buffer = runtime.readFileSync(file.file_path);
       }
@@ -120,7 +123,7 @@ async function loadApprovalFileFacts(currentFiles, options, runtimeOverrides) {
       }
       file.approval_source_buffer = buffer;
       if (mimeType === 'application/pdf') {
-        file.approval_page_count = await runtime.getPdfPageCount(buffer);
+        file.approval_page_count = await runtime.getPdfPageCount(buffer, file);
         if (!Number.isInteger(file.approval_page_count) || file.approval_page_count < 1) {
           fail(requiredForFinalPdf ? AUDIT_APPROVAL_INTEGRITY_CODES.FINAL_PDF_UNAVAILABLE : AUDIT_APPROVAL_INTEGRITY_CODES.MATERIAL_FILE_INVALID);
         }

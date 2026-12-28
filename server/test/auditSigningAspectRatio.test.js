@@ -28,7 +28,46 @@ async function renderPdfPage(buffer, pageNumber = 1) {
   return { canvas, context, width: canvas.width, height: canvas.height };
 }
 
+async function comparePngLayers() {
+  const { embedApprovalPng } = require('../src/modules/audit/utils/approvalPng');
+  const { PDFName } = require('pdf-lib');
+  const { inflateSync } = require('node:zlib');
+  const width = 768, height = 512;
+  for (const transparent of [true, false]) {
+    const samples = Buffer.alloc(width * height * 4);
+    for (let i = 0; i < samples.length; i += 4) {
+      samples[i] = (i >> 4) & 255;
+      samples[i + 1] = (i >> 10) & 255;
+      samples[i + 2] = 170;
+      samples[i + 3] = transparent ? (i >> 2) & 255 : 255;
+    }
+    const png = await sharp(samples, { raw: { width, height, channels: 4 } }).png().toBuffer();
+    async function layer(useNative) {
+      const doc = await PDFDocument.create();
+      const page = doc.addPage([500,420]);
+      page.drawRectangle({ x: 0, y: 0, width: 500, height: 420, color: rgb(0.3,0.6,0.9) });
+      const image = await (useNative ? embedApprovalPng(doc,png) : doc.embedPng(png));
+      if (useNative) assert(doc.context.lookup(image.ref), '大图必须经过原生压缩路径');
+      page.drawImage(image, { x: 83, y: 77, width: 300, height: 200, rotate: degrees(11) });
+      const bytes = await doc.save();
+      const stream = doc.context.lookup(image.ref);
+      const alpha = stream.dict.lookup(PDFName.of('SMask'));
+      const rendered = await renderPdfPage(bytes);
+      return { colors: inflateSync(stream.contents), alpha: alpha ? inflateSync(alpha.contents) : null,
+        rendered: Buffer.from(rendered.context.getImageData(0,0,500,420).data) };
+    }
+    const old = await layer(false);
+    const current = await layer(true);
+    assert(current.colors.equals(old.colors));
+    if (transparent) assert(current.alpha.equals(old.alpha));
+    else assert.equal(current.alpha, null);
+    assert(current.rendered.equals(old.rendered));
+  }
+  console.log('大图新旧路径 RGB、透明蒙版与旋转落点渲染逐字节一致');
+}
+
 async function main() {
+  await comparePngLayers();
   const source = await PDFDocument.create();
   const landscape = source.addPage([842, 595]);
   landscape.drawRectangle({ x: 20, y: 20, width: 40, height: 40, color: rgb(0, 0, 0) });

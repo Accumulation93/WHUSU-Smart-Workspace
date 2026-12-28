@@ -1,4 +1,7 @@
 [
+  { "name": "cv_audit_stamp_versions_i", "table": "audit_stamp_image_versions", "event": "INSERT" },
+  { "name": "cv_audit_stamp_versions_u", "table": "audit_stamp_image_versions", "event": "UPDATE" },
+  { "name": "cv_audit_stamp_versions_d", "table": "audit_stamp_image_versions", "event": "DELETE" },
   { "name": "cv_identity_nature_links_i", "table": "identity_nature_links", "event": "INSERT" },
   { "name": "cv_identity_nature_links_u", "table": "identity_nature_links", "event": "UPDATE" },
   { "name": "cv_identity_nature_links_d", "table": "identity_nature_links", "event": "DELETE" },

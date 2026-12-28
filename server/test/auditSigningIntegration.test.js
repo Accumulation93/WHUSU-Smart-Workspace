@@ -59,6 +59,8 @@ async function run() {
     fs.mkdirSync(path.dirname(filePath), { recursive: true }); fs.writeFileSync(filePath, bytes);
     await admin.query("INSERT INTO audit_submission_files (id,submission_id,file_name,file_path,file_size,file_hash,mime_type,org_id) VALUES ('file-1','submission-1','document.pdf',?,?,?,'application/pdf','org-a')", [filePath, bytes.length, hashFile(bytes)]);
     const mark = await sharp({ create: { width: 100, height: 24, channels: 4, background: '#000000' } }).png().toBuffer();
+    const large = process.argv.includes('--large-materials')
+      ? await require('./helpers/largeSigningMaterials').largeSigningMaterials() : null;
     const imageData = 'data:image/png;base64,' + mark.toString('base64');
     await admin.query("INSERT INTO stamps (id,name,image_data,org_id) VALUES ('stamp-a','测试章',?,'org-a')", [imageData]);
     await admin.query("INSERT INTO stamp_assignment_grants (id,org_id,stamp_id,assignment_id,person_id) VALUES ('grant-a','org-a','stamp-a','assignment-a','person-a')");
@@ -83,9 +85,17 @@ async function run() {
     app.use('/api', require('../src/modules/venue/routes/venueApprovalAdmin'));
     app.use('/api', require('../src/modules/venue/routes/venueUser'));
     await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
-    const post = async (name, body, headers = {}) => (await fetch('http://127.0.0.1:' + server.address().port + '/api/' + name, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body || {})
-    })).json();
+    const post = async (name, body, headers = {}) => {
+      const start = performance.now();
+      const result = await (await fetch('http://127.0.0.1:' + server.address().port + '/api/' + name, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body || {})
+      })).json();
+      if (large && ['approveStep','directApproveSubmission','getSubmissionDetail'].includes(name) && result.status === 'success') {
+        console.log(JSON.stringify({ name, materials: body.signatures?.length, replay: !!result.idempotent,
+          ms: Math.round(performance.now() - start), rssMiB: Math.round(process.memoryUsage().rss / 1048576) }));
+      }
+      return result;
+    };
     await orgStorage.run('org-a', async () => {
       await require('../src/modules/audit/models/auditFlowTemplate').create('self-template', { name: '本人审批', starterType: 'self' });
       await require('../src/modules/audit/models/auditFlowTemplateStep').create('self-template-step', { templateId: 'self-template', sortOrder: 1, actionType: 'pass', allowApproverDesignation: true });
@@ -112,7 +122,7 @@ async function run() {
     assert.equal((await post('getMyStampImage', { stampId: 'stamp-a' }, { 'X-Test-Assignment': 'assignment-b' })).status, 'forbidden');
     assert.equal((await post('getMyStampImage', { stampId: 'stamp-a' }, { 'X-Test-Anonymous': '1' })).status, 'forbidden');
     const fallback = { submissionId: 'submission-1', stepId: 'step-2', comment: '同意 2026-10-14', signatures: [{
-      fileId: 'file-1', signatureType: 'signature', imageData, positionX: 0.50123456, positionY: 0.4421234,
+      fileId: 'file-1', signatureType: 'signature', imageData: large ? large.signature : imageData, positionX: 0.50123456, positionY: 0.4421234,
       size: 1, rotation: 0, page: 2, widthRatio: 0.61234567 }], designatedNextPersonIds: [], designatedNextAssignmentIds: [] };
     const payload = process.env.SIGNING_FRONTEND_PARAMETERS ? JSON.parse(fs.readFileSync(process.env.SIGNING_FRONTEND_PARAMETERS, 'utf8')) : fallback;
     payload.signatures.push({ fileId: 'file-1', signatureType: 'stamp', stampId: 'stamp-a', positionX: 0.7, positionY: 0.8, size: 1, rotation: 0, page: 2, widthRatio: 0.18 });
@@ -129,6 +139,29 @@ async function run() {
     assert.equal((await post('getMyStampImage', { stampId: 'stamp-a', preview: true })).status, 'forbidden', '预览命中也必须重新复核授权');
     assert.equal((await post('approveStep', payload)).status, 'approval_stamp_not_authorized', '正式审批再次复核授权');
     await admin.query("INSERT INTO stamp_assignment_grants (id,org_id,stamp_id,assignment_id,person_id) VALUES ('grant-a','org-a','stamp-a','assignment-a','person-a')");
+    if (large) await admin.query("UPDATE stamps SET image_data=? WHERE id='stamp-a' AND org_id='org-a'", [large.stamp]);
+    const signedStamp = large ? large.stamp : imageData;
+    const migration = fs.readFileSync(path.join(__dirname, '../db/deploy/20261228170800_audit_stamp_image_versions.sql'), 'utf8');
+    assert.equal(require('../scripts/runDeploymentMigrations').isDestructiveMigration(migration), false);
+    await admin.query('ALTER TABLE audit_submission_signatures DROP COLUMN stamp_image_version');
+    await admin.query('DROP TABLE audit_stamp_image_versions');
+    await admin.query(migration);
+    await admin.query(migration);
+    assert.equal((await admin.query('SELECT COUNT(*) n FROM audit_stamp_image_versions'))[0][0].n, 1);
+    if (!large) {
+      // 新章尚未归档。让签章记录在插入时失败，确认新版本和整步审批一起回滚。
+      await admin.query("DELETE FROM audit_stamp_image_versions WHERE org_id='org-a'");
+      await admin.query(`CREATE TRIGGER test_reject_stamp BEFORE INSERT ON audit_submission_signatures FOR EACH ROW
+        BEGIN IF NEW.stamp_image_version IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test'; END IF; END`);
+      const failed = await post('approveStep', payload);
+      assert.equal(failed.status, 'error');
+      assert.equal((await admin.query('SELECT COUNT(*) n FROM audit_stamp_image_versions'))[0][0].n, 0);
+      assert.equal((await admin.query('SELECT COUNT(*) n FROM audit_submission_signatures'))[0][0].n, 0);
+      assert.equal((await admin.query("SELECT status FROM audit_submission_steps WHERE id='step-2'"))[0][0].status, 'pending');
+      assert.equal((await admin.query("SELECT file_path FROM audit_submission_files WHERE id='file-1'"))[0][0].file_path, filePath);
+      assert.equal((await admin.query("SELECT COUNT(*) n FROM audit_signing_evidence WHERE file_id='file-1'"))[0][0].n, 0);
+      await admin.query('DROP TRIGGER test_reject_stamp');
+    }
     const saved = await post('approveStep', payload); assert.equal(saved.status, 'success', JSON.stringify(saved));
     const reread = await post('getSubmissionDetail', { submissionId: 'submission-1' });
     assert.equal(reread.status, 'success', JSON.stringify(reread)); assert.equal(reread.submission.status, 'approved');
@@ -148,6 +181,17 @@ async function run() {
       const forged = records.map(item => ({ ...item })); forged.find(item => item.hash_version === 3).width_ratio = 0.9;
       assert.equal(verifySignatureChain(forged, { 'file-1': hashFile(finalBytes) }, { requiredFileIds: ['file-1'] }).valid, false, '宽度篡改不能通过材料验证');
     });
+    const signatureModel = require('../src/modules/audit/models/auditSubmissionSignature');
+    const readSignedStamp = () => orgStorage.run('org-a', async () =>
+      (await signatureModel.getByFileId('file-1')).find(row => row.signature_type === 'stamp'));
+    const historicalStamp = await readSignedStamp();
+    assert.equal(historicalStamp.image_data, signedStamp);
+    assert.equal((await orgStorage.run('org-b', () => signatureModel.getById(historicalStamp.id))), null);
+    const [[storedStamp]] = await admin.query('SELECT image_data,stamp_image_version FROM audit_submission_signatures WHERE id=?', [historicalStamp.id]);
+    assert.equal(storedStamp.image_data, null);
+    assert.equal(storedStamp.stamp_image_version, hashFile(Buffer.from(signedStamp)));
+    assert.equal((await orgStorage.run('org-a', () => signatureModel.getBySubmissionId('submission-1'))).some(r => 'image_data' in r),false);
+    assert.deepEqual(Object.keys(await orgStorage.run('org-a', () => signatureModel.getLastSignature('file-1',1))), ['signature_data_hash']);
     const again = await post('approveStep', payload); assert.equal(again.idempotent, true);
     assert.equal((await admin.query('SELECT COUNT(*) AS n FROM audit_submission_signatures'))[0][0].n, 3, '重复请求不重复签署');
     assert.notEqual((await post('getSubmissionDetail', { submissionId: 'submission-1' }, { 'X-Test-Org': 'org-b' })).status, 'success');
@@ -350,6 +394,25 @@ async function run() {
     assert.equal(cancelledOwn.status, 'success', JSON.stringify(cancelledOwn));
     assert.equal((await admin.query('SELECT status FROM venue_bookings WHERE id=?', [ownBooking.id]))[0][0].status, 'cancelled');
 
+    const [[versions]] = await admin.query("SELECT COUNT(*) n FROM audit_stamp_image_versions WHERE org_id='org-a'");
+    assert.equal(versions.n, 1, '同图重复盖章应共用一份版本');
+    const replacement = 'data:image/png;base64,' + (await sharp(mark).resize(50).png().toBuffer()).toString('base64');
+    await admin.query("UPDATE stamps SET image_data=? WHERE id='stamp-a' AND org_id='org-a'", [replacement]);
+    assert.equal((await readSignedStamp()).image_data, signedStamp);
+    await admin.query("DELETE FROM stamp_assignment_grants WHERE stamp_id='stamp-a' AND org_id='org-a'");
+    await admin.query("DELETE FROM stamps WHERE id='stamp-a' AND org_id='org-a'");
+    assert.equal((await readSignedStamp()).image_data, signedStamp);
+    await orgStorage.run('org-a', async () => {
+      const records = await signatureModel.getChainForVerification('submission-1');
+      assert.equal(verifySignatureChain(records.filter(row => row.file_id === 'file-1'),
+        { 'file-1': hashFile(finalBytes) }, { requiredFileIds: ['file-1'] }).valid, true);
+    });
+    await admin.query("UPDATE audit_stamp_image_versions SET image_data=? WHERE org_id='org-a'", [replacement]);
+    await assert.rejects(readSignedStamp, { code:'approval_material_file_invalid' });
+    await admin.query("DELETE FROM audit_stamp_image_versions WHERE org_id='org-a'");
+    await assert.rejects(readSignedStamp, { code:'approval_material_file_invalid' });
+    await admin.query('UPDATE audit_submission_signatures SET stamp_image_version=NULL, image_data=? WHERE id=?', [signedStamp, historicalStamp.id]);
+    assert.equal((await readSignedStamp()).image_data, signedStamp, '旧版内联图按原字节读取');
     console.log('签署真实 HTTP/MySQL 验收通过：两遍迁移、轻量目录、岗位授权重核、非法材料不写、审批回读、最终 PDF 验签、v3 几何及重复请求');
     console.log('超管直批真实 HTTP/MySQL 验收通过：身份切换、组织隔离、签章要求、并发去重、PDF 验签、借用冲突及审批回读');
     console.log('超管普通业务 HTTP/MySQL 验收通过：本人发起和回读审核、本人申请和取消借用');
