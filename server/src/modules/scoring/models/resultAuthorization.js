@@ -70,7 +70,7 @@ async function read(reference, activityId, action) {
       async confirm() {
         return pool.withTransaction(async currentConnection => {
           const current = await createAuthorizationSession(currentConnection, reference, { lock: true });
-          if (current.mode !== 'enforced' || current.revision !== session.revision
+          if (current.mode !== 'enforced'
             || !current.hasExplicitEntry('scoring.results.' + action) && !current.hasExplicitEntry('scoring.tasks.' + action)) {
             throw authorizationError('authorization_forbidden');
           }
@@ -80,9 +80,10 @@ async function read(reference, activityId, action) {
             throw authorizationError('authorization_forbidden');
           }
           const [latest] = await currentConnection.query('SELECT id,revision_number FROM score_records WHERE org_id=? AND activity_id=?', [organizationId, activityId]);
-          if (latest.length !== versions.size || latest.some(row => versions.get(row.id) !== Number(row.revision_number))) {
-            throw authorizationError('authorization_forbidden');
-          }
+          // 组织级版本也会因无关授权变动而推进。旧结果一律丢弃，用新权限从头计算。
+          if (current.revision !== session.revision) return false;
+          // 权限复核通过后，再独立判断计算所用的记录是否仍然一致。
+          return latest.length === versions.size && latest.every(row => versions.get(row.id) === Number(row.revision_number));
         });
       }
     };

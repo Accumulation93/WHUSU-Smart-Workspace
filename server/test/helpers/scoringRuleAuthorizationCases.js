@@ -37,10 +37,12 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
   app.use(require('../../src/modules/scoring/routes/results'));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
-  async function post(name, body = {}, actor) {
+  async function post(name, body = {}, actor, expectedHttpStatus) {
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/' + name,
       { method: 'POST', headers: { 'Content-Type': 'application/json', ...(actor ? { 'X-Test-Actor': JSON.stringify(actor) } : {}) }, body: JSON.stringify(body) });
-    return response.json();
+    const payload = await response.json();
+    if (expectedHttpStatus !== undefined) assert.equal(response.status, expectedHttpStatus, JSON.stringify(payload));
+    return payload;
   }
   async function grant(name, capabilities, scopes = [{ kind: 'organization' }], effect = 'allow') {
     const nextPolicy = { ...policy, capabilities, scopes, effect };

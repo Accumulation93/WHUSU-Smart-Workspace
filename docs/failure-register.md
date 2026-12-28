@@ -1,5 +1,9 @@
 # 已经踩过的坑，和现在防止它再出现的东西
 
+## 2026-12-28 评分结果并发变化误报无权
+
+- AUTH-32-01　读取成绩或任务时恰逢新增、修改、撤下评分，发送前的记录版本复核曾返回权限拒绝。发送前必须先复核授权及导出范围，再判断记录版本。查询遇到变动只允许重新鉴权并重算一次，重复冲突或导出冲突只返回 409 results_changed。不得发送旧结果，不得重放写入。隔离库运行 server/test/auditTemplateSaveIntegration.test.js 中的 scoringResultAuthorizationCases，验证并发改分、连续变动、新增不可见记录、真实撤权与写后回读。
+
 ## 2026-12-28 签署后部署覆盖原件，撤回申请无法重提
 
 - AUD-30-04　自动发布曾执行数据迁移、附件搬迁及公示预计算，服务重载还会额外触发账号修补和附件清理。推送入口只传提交号，遇到待执行迁移停止切换。数据维护另需显式操作及完整提交号授权，停服保留额外审批。代码发布与回退都不能调用附件搬迁。启动时只做权限与数据检查，独立业务任务按原定周期执行。运行 deploymentAutomation.test.js 验证普通推送、遗留环境变量、错版授权和独立维护，运行 adminGrantLegacyMapping.test.js、auditFileStorageMaintenance.test.js、frontendDeployment.test.js 核对只读启动及网页独立切换。

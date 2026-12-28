@@ -62,6 +62,59 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal(overview.status, 'success', JSON.stringify(overview));
   assert.equal(overview.overviewRows.length, 1);
   assert.equal(overview.overviewRows[0].finalScore, 80);
+  // 结果已经算完、尚未确认时提交独立写入。每次照常查库判权，避免依赖定时或模拟确认结果。
+  async function readDuringChanges(changes, expectedHttpStatus, expectedAttempts) {
+    const access = require('../../src/modules/scoring/models/resultAuthorization');
+    const originalRead = access.read;
+    let reads = 0, confirmations = 0;
+    try {
+      access.read = async (...args) => {
+        const current = await originalRead(...args);
+        const confirm = current.confirm.bind(current);
+        const change = changes[reads++];
+        current.confirm = async () => {
+          confirmations++;
+          if (change) await change();
+          return confirm();
+        };
+        return current;
+      };
+      const result = await post('getScoreResults', request, undefined, expectedHttpStatus);
+      assert.equal(reads, expectedAttempts);
+      assert.equal(confirmations, expectedAttempts);
+      if (expectedHttpStatus !== 200) {
+        assert.deepEqual(Object.keys(result).filter(key => key !== 'message'), ['status']);
+        assert(!JSON.stringify(result).includes(saved.recordId));
+      }
+      return result;
+    } finally { access.read = originalRead; }
+  }
+  let unrelatedGrant;
+  const stillAllowed = await readDuringChanges([async () => {
+    unrelatedGrant = await grant('变更无关的规则编辑授权', ['scoring.rules.update']);
+  }], 200, 2);
+  assert.equal(stillAllowed.overviewRows[0].finalScore, 80);
+  await revoke(unrelatedGrant);
+  let revision = Number(stored.revision_number);
+  const changeScore = score => async () => {
+    const changed = await post('submitScoreRecord', { ...submission, existingRecordId: saved.recordId,
+      existingRecordRevision: revision, answers: [{ questionIndex: 1, score }] });
+    assert.equal(changed.status, 'success', JSON.stringify(changed));
+    assert.equal(changed.recordId, saved.recordId);
+    assert.equal(changed.revisionNumber, revision + 1);
+    revision = changed.revisionNumber;
+  };
+  const refreshed = await readDuringChanges([changeScore(81)], 200, 2);
+  assert.equal(refreshed.status, 'success');
+  assert.deepEqual(refreshed.overviewRows.map(row => row.finalScore), [81]);
+  const busy = await readDuringChanges([changeScore(82), changeScore(80)], 409, 2);
+  assert.equal(busy.status, 'results_changed');
+  const [persisted] = await pool.query(`SELECT r.revision_number,a.score FROM score_records r
+    JOIN score_answers a ON a.record_id=r.id AND a.org_id=r.org_id
+    WHERE r.org_id=? AND r.activity_id=? AND r.id=?`, ['submit-a', request.activityId, saved.recordId]);
+  assert.deepEqual(persisted.map(row => [Number(row.revision_number), Number(row.score)]),
+    [[Number(stored.revision_number) + 3, 80]]);
+  assert.equal((await post('getScoreResults', request)).overviewRows[0].finalScore, 80);
   // 只允许导出这条结果，没有任何任务导出权限。评分人任务范围不能改变已经获准查看的总分。
   const selectedExport = await grant('仅导出指定评分', ['scoring.results.export'], [{ kind: 'records', ids: [saved.recordId] }]);
   const readExport = async reportType => {
@@ -78,12 +131,16 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal(overviewSheet.getCell('A2').text, overview.overviewRows[0].name);
   assert.equal(Number(overviewSheet.getCell('E2').text), overview.overviewRows[0].finalScore);
   // 即使另一条没有授权的记录因历史依据不完整被计算器跳过，也不能把剩余可见记录作为最终分展示。
-  await pool.query(`INSERT INTO score_records(id,activity_id,rule_id,scorer_id,scorer_person_id,scorer_assignment_id,
+  const addHiddenRecord = () => pool.query(`INSERT INTO score_records(id,activity_id,rule_id,scorer_id,scorer_person_id,scorer_assignment_id,
     scorer_context_snapshot,scorer_subject_key,target_id,target_person_id,target_assignment_id,target_context_snapshot,
     target_subject_key,template_config_signature,calculation_context_snapshot,updated_at,org_id)
     SELECT 'result-hidden-record',activity_id,rule_id,scorer_id,scorer_person_id,scorer_assignment_id,
       scorer_context_snapshot,'assignment:hidden-scorer',target_id,target_person_id,target_assignment_id,target_context_snapshot,
       target_subject_key,template_config_signature,NULL,updated_at,org_id FROM score_records WHERE id=?`, [saved.recordId]);
+  const filtered = await readDuringChanges([addHiddenRecord], 200, 2);
+  assert.equal(filtered.status, 'success');
+  assert.deepEqual(filtered.overviewRows, []);
+  assert(!JSON.stringify(filtered).includes('result-hidden-record'));
   assert.equal((await post('getScoreResults', request)).overviewRows.length, 0);
   assert.equal((await post('getScoreResults', { ...request, dataType: 'recordDetail', recordId: 'result-hidden-record' })).status, 'not_found');
   assert.equal((await readExport('overview')).rowCount, 1);
@@ -113,12 +170,8 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   await revoke(tasks);
   assert.equal((await post('getScorerTaskStatus', request)).status, 'forbidden');
   const racingGrant = await grant('响应前撤回结果授权', ['scoring.results.read']);
-  const access = require('../../src/modules/scoring/models/resultAuthorization');
-  const originalRead = access.read;
-  try {
-    access.read = async (...args) => { const current = await originalRead(...args); await revoke(racingGrant); return current; };
-    assert.equal((await post('getScoreResults', request)).status, 'forbidden');
-  } finally { access.read = originalRead; }
+  const forbidden = await readDuringChanges([() => revoke(racingGrant)], 403, 1);
+  assert.equal(forbidden.status, 'forbidden');
   const update = await grant('调整评分规则与模板', ['scoring.rules.update', 'scoring.templates.update', 'scoring.results.read', 'scoring.results.export']);
   const withWeight = { ...ruleForm, clauses: [{ ...ruleForm.clauses[0],
     templateConfigs: [{ ...ruleForm.clauses[0].templateConfigs[0], weight: '2.5' }] }] };

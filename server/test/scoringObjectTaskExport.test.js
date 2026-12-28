@@ -170,8 +170,16 @@ test('只有结果导出、只有任务读取、没有授权、响应前撤权�
     access=grant;
     assert.equal((await exportRaw()).status,'forbidden');
   }
-  access=[role()];revision=x=>x;
-  assert.equal((await exportRaw()).status,'forbidden');
+  // 首次读取后真正撤掉授权。只增加版本号并不代表失权。
+  access=[role()];reads=0;revision=x=>{if(x===1)access=[];return x};
+  const denied=await exportRaw();
+  assert.equal(denied.status,'forbidden');
+  assert.equal(denied.fileContent,undefined);
+});
+test('导出期间版本变化但权限仍有效，提示重新导出且不发送旧文件',async()=>{
+  revision=x=>x;
+  assert.deepEqual(await exportRaw(),{status:'results_changed'});
+  assert.equal(reads,2);
 });
 test('每页 50 人，覆盖两页与尾页，导出覆盖全部未完成人员和对象',async()=>{
   db.membership_assignments=repeat(101,i=>member('j'+i,'同名'));
