@@ -9,6 +9,7 @@ const pageWxml = fs.readFileSync(path.join(pageRoot, 'admin.wxml'), 'utf8');
 assert.match(pageWxml, /<include src="[^"]*adminWorkbenchContent\.wxml"\s*\/>/);
 const wxml = pageWxml + fs.readFileSync(path.join(adminRoot, 'adminWorkbenchContent.wxml'), 'utf8');
 const directoryControlsWxml = fs.readFileSync(path.join(adminRoot, 'components', 'hrDirectoryControls', 'hrDirectoryControls.wxml'), 'utf8');
+const directoryControlsWxss = fs.readFileSync(path.join(adminRoot, 'components', 'hrDirectoryControls', 'hrDirectoryControls.wxss'), 'utf8');
 const deletionDialogWxml = fs.readFileSync(path.join(adminRoot, 'components', 'hrPermanentDeletionDialog', 'hrPermanentDeletionDialog.wxml'), 'utf8');
 const hrBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'hrInfoBehavior.js'), 'utf8');
 const authBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'authPersonnelBehavior.js'), 'utf8');
@@ -196,15 +197,27 @@ test('成员目录筛选位于语义控制卡并提供字段搜索、多选筛�
   assert.doesNotMatch(wxml, /class="hr-member-tools"/);
 });
 
-test('成员目录的搜索与筛选等高，长部门名换行并给清除操作留出空间', () => {
+test('成员目录的搜索和筛选在组件内自带布局，不能依赖嵌入工作台的外层样式', () => {
   assert.ok(directoryControlsWxml.includes('class="hr-directory-query-grid ui-inline-field-row"'));
-  assert.match(adminWxss, /\.hr-directory-query-grid\.ui-inline-field-row\s*\{[^}]*display:\s*grid;[^}]*align-items:\s*stretch;/);
-  assert.match(adminWxss, /\.hr-directory-query-grid > \.ui-list-filter-search,\s*\.hr-directory-query-grid > \.hr-advanced-filter-toggle\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*var\(--ui-inline-control-height\);[^}]*margin:\s*0;/);
+  assert.match(directoryControlsWxss, /\.hr-directory-query-grid\.ui-inline-field-row\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0, 1fr\)[^}]*align-items:\s*stretch;/);
+  assert.match(directoryControlsWxss, /\.hr-directory-query-grid > \.field-label\s*\{[^}]*grid-column:\s*1 \/ -1;/);
+  assert.match(directoryControlsWxss, /\.hr-directory-query-grid > \.ui-list-filter-search,\s*\.hr-directory-query-grid > \.hr-advanced-filter-toggle\s*\{[^}]*height:\s*auto;[^}]*min-height:\s*var\(--ui-inline-control-height\);[^}]*margin:\s*0;/);
+  assert.match(directoryControlsWxss, /@media \(min-width: 520px\)[^{]*\{[^}]*\.hr-directory-query-grid\.ui-inline-field-row[^}]*minmax\(0, 168px\)/);
+  assert.doesNotMatch(adminWxss, /\.hr-directory-query-grid/);
+  assert.match(directoryControlsWxss, /\.hr-directory-query-grid > \.hr-advanced-filter-toggle\s*\{[^}]*min-width:\s*0;/);
   assert.ok(directoryControlsWxml.includes('class="hr-active-filter-details"'));
   assert.ok(directoryControlsWxml.includes('data-category="{{item.category}}" data-value="{{item.value}}" catchtap="emitClearChip"'));
-  assert.match(adminWxss, /\.hr-active-filter-details\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/);
-  assert.match(adminWxss, /\.hr-active-filter-details > \.ui-role-tag-department\s*\{[^}]*white-space:\s*normal;/);
-  assert.match(adminWxss, /\.hr-active-filter-remove\s*\{[^}]*flex:\s*none;[^}]*min-width:\s*var\(--ui-compact-height\);/);
+  assert.match(directoryControlsWxss, /\.hr-active-filter-details\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;/);
+  assert.match(directoryControlsWxss, /\.hr-active-filter-details > \.ui-role-tag-department\s*\{[^}]*white-space:\s*normal;/);
+  assert.match(directoryControlsWxss, /\.hr-active-filter-remove\s*\{[^}]*flex:\s*none;[^}]*min-width:\s*var\(--ui-compact-height\);/);
+});
+
+test('成员搜索框和列表绑定同一关键词，切换组织时一并清空，不留旧输入计时器', () => {
+  assert.ok(directoryControlsWxml.includes('bindinput="emitKeywordInput" value="{{keyword}}"'));
+  assert.ok(wxml.includes('keyword="{{hrProfileFilters.keyword}}"'));
+  assert.ok(wxml.includes('bindkeywordinput="onHrProfileKeywordInput"'));
+  assert.match(adminJs, /if \(organizationChanged\) \{[\s\S]*?hrProfileFilters: emptyHrProfileFilters\(\)/);
+  assert.doesNotMatch(adminJs + hrBehavior + wxml, /_hrInfoKeywordInput|_hrInfoKeywordTimer/);
 });
 
 test('成员详情异步请求必须以请求序号和当前成员双重隔离', () => {
@@ -241,7 +254,7 @@ test('永久删除必须经过引用预检且彻底删除要求学号确认', ()
   assert.match(hrBehavior, /deletionResult\.cleanupCounts/);
   assert.match(hrBehavior, /deletionResult\.affectedRules/);
   assert.match(hrBehavior, /deletionResult\.disabledRules/);
-  assert.match(hrBehavior, /resetHrProfileFilters\(\) \{\s+this\.clearHrInfoKeywordTimer\(\);/);
+  assert.match(hrBehavior, /resetHrProfileFilters\(\) \{\s+const nextFilters = emptyHrProfileFilters\(\);/);
   assert.match(wxml, /assignmentItem\.historical[\s\S]*localeCopy\.hrHistoricalPosition/);
 });
 

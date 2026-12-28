@@ -9,10 +9,15 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const lineAt = (source, index) => source.slice(0, index).split('\n').length;
 const app = 'app.wxss', library = 'styles/actions.wxss';
 const central = new Set([app, library]);
+const secondaryFill = 'linear-gradient(135deg, rgba(255,255,255,.92) 0%, rgba(235,243,255,.86) 100%)';
+const secondaryRoles = new Set(['.secondary-btn', '.dialog-btn', '.sigpad-btn-secondary', '.ui-action-quiet',
+  '.pending-toolbar-action', '.kb-quick-btn', '.hr-template-action', '.permission-secondary']);
 const palette = new Map([
   ['--ui-action-primary-fill', '#306bec'],
   ['--ui-action-primary-pressed', '#2a61dc'],
   ['--ui-action-primary-text', '#f8faff'],
+  ['--ui-action-secondary-fill', secondaryFill],
+  ['--ui-action-secondary-line', 'rgba(191,219,254,.8)'],
   ['--ui-action-paper', '#ffffff'],
   ['--ui-action-danger-fill', '#ef4444'],
   ['--ui-disabled-bg', '#f1f1f2']
@@ -88,6 +93,10 @@ function inventory(source, file = 'fixture.wxml') {
       || hover.includes('ui-press-card') || attrs[tap] === 'toggleFlowNode') type = 'surface';
     else if (attrs.role === 'button' || attrs['aria-role'] === 'button' ||
       /^(?:on)?(?:save|submit|retry|confirm|cancel|close|upload|delete|remove|refresh|download)/i.test(attrs[tap])) type = 'simulated';
+    // 正文只转交输入焦点，内部的真实操作仍逐个识别。
+    else if (tag === 'view' && staticNames.includes('ui-dialog-scroll-content') &&
+      attrs.bindtap === 'onDialogFieldTap' && attrs.bindtouchstart === 'onDialogFieldTouchStart' &&
+      attrs.bindtouchend === 'onDialogFieldTouchEnd' && attrs.bindtouchcancel === 'onDialogFieldTouchCancel') type = 'surface';
     const hoverNames = hover.split(/\s+/).filter(name => /^[\w-]+$/.test(name) && name !== 'none');
     rows.push({ file, line: lineAt(source, index), tag, type, tap: attrs[tap], native, names, staticNames, hoverNames, style: attrs.style || '', css });
   }
@@ -152,7 +161,18 @@ function lightBlue(value) {
   return colors.some(([red, green, blue]) => blue >= 188 && red >= 125 && blue - red > 8 && blue >= green);
 }
 
-// 仅紧凑操作可复用旧版玻璃底。精确核对选择器、属性和取值，避免其他按钮混入。
+// 标准次操作只允许原有白色玻璃底。禁止主按钮、图标和页面私自复用渐变。
+function secondaryDecoration(selectors, key, value) {
+  if (!selectors.length) return false;
+  if (key === '--ui-action-secondary-fill') {
+    return value === secondaryFill && selectors.every(selector =>
+      ['page', '.ui-overlay', '.ui-sheet-overlay', '.ui-portal-surface'].includes(selector));
+  }
+  return key === 'background' && value === 'var(--ui-action-secondary-fill)' &&
+    selectors.every(selector => secondaryRoles.has(selector));
+}
+
+// 仅紧凑操作可使用蓝红玻璃底和内高光。
 const compactPaint = new Map([
   ['button.ui-action-compact', '#2563eb'],
   ['view.ui-action-compact', '#2563eb'],
@@ -172,6 +192,11 @@ function compactDecoration(selectors, key, value) {
 }
 
 function smokeTest() {
+  assert(secondaryDecoration(['.secondary-btn', '.ui-action-quiet'], 'background', 'var(--ui-action-secondary-fill)'));
+  assert(!secondaryDecoration(['.secondary-btn', '.primary-btn'], 'background', 'var(--ui-action-secondary-fill)'));
+  assert(!secondaryDecoration(['.secondary-btn'], 'box-shadow', compactHighlight));
+  assert(!secondaryDecoration(['.secondary-btn'], 'background', compactBlue));
+  assert(!secondaryDecoration(['.primary-btn'], '--ui-action-secondary-fill', secondaryFill));
   assert(compactDecoration(['button.ui-action-compact'], 'background', compactBlue));
   assert(compactDecoration(['.ui-action-compact.ui-action-danger'], 'background', compactRed));
   assert(!compactDecoration(['.primary-btn', 'button.ui-action-compact'], 'background', compactBlue));
@@ -185,6 +210,10 @@ function smokeTest() {
     '<button class="secondary-btn tab"/><view class="ui-choice-row" bindtap="select"/><text class="kb-key" bindtap="type"/>');
   assert.deepEqual(sample.map(row => row.type), ['native', 'simulated', 'simulated', 'choice', 'choice', 'surface']);
   assert(sample[0].names.has('primary-btn') && !sample[0].names.has('ui-press-button'));
+  const dialog = inventory('<view class="ui-dialog-scroll-content" bindtap="onDialogFieldTap" ' +
+    'bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel">' +
+    '<button class="secondary-btn" bindtap="cancel"/></view><view class="ui-dialog-scroll-content" bindtap="save"/>');
+  assert.deepEqual(dialog.map(row => row.type), ['surface', 'native', 'simulated']);
   const css = rules('/* fixture */ @media(min-width:520px) {\n.bar > button.primary-btn:hover,.remove-btn { background: #d9eaff; width: 50% } }');
   assert.equal(css[0].line, 2);
   assert.equal(owner(css[0].selectors[0], sample), sample[0]);
@@ -212,6 +241,14 @@ const add = (list, file, line, reason) => list.push('miniprogram/' + file + ':' 
 const shared = new Set();
 const tokens = new Map();
 const sheets = new Map(styles.map(file => [file, rules(read(file))]));
+for (const selector of secondaryRoles) {
+  const properties = new Map(sheets.get(library).filter(rule => rule.selectors.includes(selector)).flatMap(rule => paint(rule.body)));
+  if (!secondaryDecoration([selector], 'background', properties.get('background')) ||
+      properties.get('border') !== '1rpx solid var(--ui-action-secondary-line)' ||
+      properties.get('box-shadow') !== 'none') {
+    add(issues, library, 1, '标准次操作缺少共享白色玻璃底、描边或无投影规则 ' + selector);
+  }
+}
 for (const [selector, color] of compactPaint) {
   const properties = new Map(sheets.get(library).filter(rule => rule.selectors.includes(selector)).flatMap(rule => paint(rule.body)));
   if (properties.get('color') !== color || !compactDecoration([selector], 'background', properties.get('background'))) {
@@ -273,7 +310,12 @@ for (const [file, sheet] of sheets) {
     const props = paint(body);
     if (!props.length) continue;
     for (const [key, raw] of props) {
-      if (file === library && !compactDecoration(selectors, key, raw) && (/gradient\(/i.test(expand(raw))
+      if (file === app && selectors.some(selector => secondaryRoles.has(selector)) &&
+          /^(?:border(?:-color)?|background(?:-image|-color)?)$/.test(key)) {
+        add(issues, file, line, '布局规则不能覆盖次操作的底色与描边 ' + key);
+      }
+      if (file === library && !compactDecoration(selectors, key, raw) && !secondaryDecoration(selectors, key, raw) &&
+        (/gradient\(/i.test(expand(raw))
         || (/^(?:box-shadow|text-shadow|filter)$/.test(key) && raw !== 'none')
         || (key === 'opacity' && Number(raw) !== 1))) {
         add(issues, file, line, '动作表面不得叠加渐变、阴影或滤镜 ' + key);
@@ -281,7 +323,7 @@ for (const [file, sheet] of sheets) {
       if (palette.has(key) && raw.toLowerCase() !== palette.get(key)) {
         add(issues, file, line, key + ' 必须为 ' + palette.get(key));
       }
-      if (file !== library && /^(?:--ui-action-(?:primary|paper|muted|line|danger|compact-text)|--ui-disabled-)/.test(key)) {
+      if (file !== library && /^(?:--ui-action-(?:primary|secondary|paper|muted|line|danger|compact-text)|--ui-disabled-)/.test(key)) {
         add(issues, file, line, '按钮外观令牌只允许在共享动作库中定义 ' + key);
       }
     }
@@ -293,7 +335,9 @@ for (const [file, sheet] of sheets) {
         if (file !== library && !item) continue;
         for (const [key, value] of props) {
           if (/^background(?:-image|-color)?$/.test(key) && lightBlue(expand(value))
-            && !(file === library && compactDecoration([selector], key, value))) add(issues, file, line, '按钮禁止浅蓝底 ' + selector + ' ' + value);
+            && !(file === library && (compactDecoration([selector], key, value) || secondaryDecoration([selector], key, value)))) {
+            add(issues, file, line, '按钮禁止浅蓝底 ' + selector + ' ' + value);
+          }
         }
       } else if (item) {
         const caption = selector + ' 局部按钮外观 ' + props.map(([key]) => key).join(', ') + ' → ' + callsite(item);

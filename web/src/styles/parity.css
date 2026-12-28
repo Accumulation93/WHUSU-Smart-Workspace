@@ -882,9 +882,9 @@ input[type="search"]:has(+ :is(.app-search-clear, .search-clear))::-webkit-searc
   width: var(--ui-navbar-back-size);
   min-height: var(--ui-navbar-back-size);
   padding: 0;
-  border: 1px solid var(--ui-action-secondary-border);
+  border: 1px solid var(--ui-neutral-control-border);
   border-radius: 50%;
-  background: var(--ui-action-secondary-bg);
+  background: var(--ui-neutral-control-bg);
   cursor: pointer;
 }
 

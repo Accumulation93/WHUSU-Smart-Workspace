@@ -30,13 +30,27 @@ export async function expectChipActionGap(button) {
   expect(gap).toBeCloseTo(expected, 0);
 }
 
-export async function expectSolidAction(button) {
-  for (const property of ['background-image', 'box-shadow', 'text-shadow', 'filter', 'backdrop-filter', 'mask-image']) {
+async function expectPlainEffects(button) {
+  for (const property of ['box-shadow', 'text-shadow', 'filter', 'backdrop-filter', 'mask-image']) {
     await expect(button).toHaveCSS(property, 'none');
   }
   await expect(button).toHaveCSS('opacity', '1');
   expect(await button.evaluate(node => ['::before', '::after'].map(pseudo =>
     getComputedStyle(node, pseudo).content))).toEqual(['none', 'none']);
+}
+
+export async function expectSolidAction(button) {
+  await expect(button).toHaveCSS('background-image', 'none');
+  await expectPlainEffects(button);
+}
+
+export async function expectWhiteGlassAction(button) {
+  await expect(button).toHaveCSS('background-image', 'linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.88) 100%)');
+  await expect(button).toHaveCSS('background-origin', 'border-box');
+  await expect(button).toHaveCSS('background-clip', 'border-box');
+  await expect(button).toHaveCSS('border-top-color', 'rgba(191, 219, 254, 0.86)');
+  await expect(button).toHaveCSS('color', 'rgb(30, 41, 59)');
+  await expectPlainEffects(button);
 }
 
 export async function expectCompactAction(button, danger = false, pressed = false) {

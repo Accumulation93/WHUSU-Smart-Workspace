@@ -68,10 +68,15 @@
     </template>
     <strong class="break-all">{{ activity.name }} · {{ review.item.name }}</strong>
     <p v-if="review.payload" class="dialog-desc">{{ ui.importConfirm(review.item.name, review.rows.length, review.overwritten) }}</p>
-    <p v-if="!visibleRows.length" class="empty-state">{{ extension.noMatchingObjects }}</p>
+    <p v-if="!visibleRows.length" class="empty-state">{{ ui.noMatchingEntries }}</p>
     <div v-for="row in visibleRows" :key="row.id" class="list-row person-summary-row objective-score">
-      <strong class="list-row-title">{{ row.roleView ? row.name : row.label || row.name }}</strong>
+      <strong class="list-row-title">{{ row.entryLabel }}</strong>
       <AssignmentTags v-if="row.roleView" :assignment="row.roleView" :work-group-label="row.roleView.workGroupName" />
+      <div v-if="row.entryTypeLabel" class="row row-wrap">
+        <span class="chip chip-sky ui-static-badge">{{ row.entryTypeLabel }}</span>
+        <span v-if="row.groupName" class="chip ui-static-badge">{{ row.groupName }}</span>
+      </div>
+      <span v-if="row.description" class="field-hint break-all">{{ row.description }}</span>
       <div class="row row-wrap">
         <span class="chip ui-static-badge" :class="row.score == null ? 'chip-orange' : 'chip-sky'">{{ ui.currentScore }} {{ row.score ?? ui.missing }}</span>
         <span v-if="review.payload" class="chip chip-blue ui-static-badge">{{ ui.incomingScore }} {{ row.incoming }}</span>
@@ -107,7 +112,6 @@
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/objectiveScoring.js';
-import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import picker from '@/locales/zh-CN/shared/personnelPicker.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText } from '@/runtime/api.js';
@@ -116,7 +120,7 @@ import { session } from '@/runtime/session.js';
 import { confirmAction } from '@/runtime/notify.js';
 import { buildCsv, readTable } from '@/runtime/tableFiles.js';
 import { outputFile } from '@/runtime/fileIO.js';
-import { buildRows, parseRows } from '@/shared/objectiveScoreTable.js';
+import { buildRows, parseRows, entryRows } from '@/shared/objectiveScoreTable.js';
 import { objectiveRoleRows, objectiveRoleFilter } from '@/shared/workGroupLabels.js';
 import AssignmentTags from './AssignmentTags.vue';
 import FileInput from './FileInput.vue';
@@ -135,14 +139,14 @@ const items = computed(() => allItems.value.filter(item => item.activityId === a
 const manual = shallowRef(null);
 const search = ref('');
 const isPersonnel = computed(() => activity.value?.targetKind === 'assignment');
-const searchHint = computed(() => isPersonnel.value ? picker.searchPlaceholder : extension.objectSearch);
+const searchHint = computed(() => isPersonnel.value ? picker.searchPlaceholder : ui.entrySearch);
 watch(() => review.value?.item.id, () => { search.value = ''; });
 const visibleRows = computed(() => {
   const query = search.value.trim().toLowerCase();
   const rows = review.value?.rows || [];
   if (!query || review.value?.payload) return rows;
   if (isPersonnel.value) return rows.filter(objectiveRoleFilter(rows, query));
-  return rows.filter(row => [row.name, row.label, row.description].some(value => String(value || '').toLowerCase().includes(query)));
+  return rows.filter(row => [row.name, row.groupName, row.entryTypeLabel, row.description].some(value => String(value || '').toLowerCase().includes(query)));
 });
 const groups = computed(() => {
   const grouped = new Map();
@@ -245,7 +249,7 @@ async function options(item, editing = false) {
   const directory = isPersonnel.value ? objectiveRoleRows(data.targets, picker.groupWithDepartment) : data.targets;
   const targets = item.scope === 'selected' ? directory.filter(row => ids.has(row.id)) : directory;
   if (!targets.length) reject(ui.noTargets);
-  return targets;
+  return entryRows(targets, ui, activity.value.targetKind);
 }
 async function perform(fallback, operation) {
   if (busy.value) return;
@@ -289,7 +293,14 @@ function download(item) {
   return perform(ui.downloadFailed, async current => {
     const targets = await options(item);
     if (!current()) return;
-    const [headers, ...rows] = buildRows(targets, ui, item.questions);
+    let table;
+    try {
+      table = buildRows(targets, ui, item.questions, activity.value.targetKind);
+    } catch (error) {
+      if ([ui.missingName, ui.missingMatchCode].includes(error.message)) reject(error.message);
+      throw error;
+    }
+    const [headers, ...rows] = table;
     const csv = buildCsv(headers.map((label, key) => ({ label, key })), rows);
     const result = await outputFile({ blob: new Blob([csv], { type: 'text/csv;charset=utf-8' }), fileName: ui.templateName(item.name), modes: ['save'] });
     if (!['success', 'download_started', 'cancelled'].includes(result.status)) reject(ui.downloadFailed);
@@ -314,10 +325,10 @@ function previewFile(event) {
     if (!current()) return;
     if (sheets.length !== 1) reject(ui.singleSheet);
     const sheet = sheets[0];
-    const { rows, error } = parseRows([sheet.headers, ...sheet.rows], ui, item.questions);
-    if (error) reject(error);
     const targets = await options(item);
     if (!current()) return;
+    const { rows, error } = parseRows([sheet.headers, ...sheet.rows], ui, item.questions, targets, activity.value.targetKind);
+    if (error) reject(error);
     const byId = new Map(targets.map(target => [target.id, target]));
     const comparisons = rows.map(row => {
       const target = byId.get(row.targetId);
@@ -398,7 +409,7 @@ function submitManual(row) {
     if (!current()) return;
     const overwritten = target.score != null;
     if (preview.revision !== item.revision || preview.count !== 1 || preview.overwrittenCount !== Number(overwritten)) reject(ui.changed, true);
-    if (!await confirmAction({ title: ui.manualEntry, body: ui.manualConfirm(target.label, overwritten),
+    if (!await confirmAction({ title: ui.manualEntry, body: ui.manualConfirm(target.entryLabel, overwritten),
       confirmText: overwritten ? ui.confirmReplace : ui.confirmSave })) return;
     if (current()) await write(current, 'entry', () => callApi('importObjectiveScores', { ...payload, confirm: true }));
   });

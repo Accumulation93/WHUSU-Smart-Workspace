@@ -578,7 +578,9 @@ function checkPresentation() {
   assert.match(read('../../../../app.wxss'), /@import\s+['"]\.\/styles\/actions\.wxss['"]/);
   const toggleAction = declarations(read('../../../../styles/actions.wxss'), '.ui-action-quiet');
   assert.match(toggleAction, /border-radius:\s*var\(--ui-compact-radius\)/);
-  assert.match(toggleAction, /background:\s*var\(--ui-action-paper\)/);
+  assert.match(toggleAction, /background:\s*var\(--ui-action-secondary-fill\)/);
+  assert.match(toggleAction, /border:\s*1rpx solid var\(--ui-action-secondary-line\)/);
+  assert.match(toggleAction, /box-shadow:\s*none;/);
   assert.doesNotMatch(declarations(detailStyles, '.score-label-toggle'), /(?:border-radius|background(?:-color)?|box-shadow|color|font-weight)\s*:/);
   assert.ok(detail.includes('question-score-corner ui-static-badge ui-static-badge--score'));
   assert.ok(detail.includes('question-score-corner ui-static-badge ui-static-badge--warning'));

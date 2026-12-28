@@ -541,10 +541,10 @@ filters.workGroups=filters.workGroups.filter(id=>available.has(id));
 
 
 function currentDirectoryFilters(filters,options){
-const next={...filters};
+const next={...emptyHrProfileFilters(),...filters};
 for(const key of['assignmentNatures','departments','identities']){
 const available=new Set((options[key]||[]).map(item=>item.value));
-next[key]=(filters[key]||[]).filter(id=>available.has(id));
+next[key]=next[key].filter(id=>available.has(id));
 }
 applyDirectoryDepartmentFilter(next,options);
 return next;
@@ -1601,24 +1601,30 @@ this.setLoading('saveActiveHrProfileSettings',false);
 }
 },
 
-refreshHrProfileRows(nextFilters=this.data.hrProfileFilters,nextRawRows=this._hrProfileRawRows||[]){
+refreshHrProfileRows(nextFilters,queryPatch){
 
 
 this._hrProfileLoadMoreAt=0;
+const nextRawRows=this._hrProfileRawRows||[];
 const filteredRows=applyHrProfileFilters(nextRawRows,nextFilters);
 const actionState=this.buildHrMemberActionState(filteredRows);
 const selected=new Set(actionState.selectedHrMemberIds);
-this._hrProfileRawRows=nextRawRows.map((item)=>Object.assign({},item,{
-selected:selected.has(String(item.id||''))
-}));
-this._hrProfileFilteredRows=filteredRows.map((item)=>Object.assign({},item,{
-selected:selected.has(String(item.id||''))
-}));
+const syncSelected=item=>{
+const checked=selected.has(String(item.id||''));
+return checked=== !!item.selected?item:{...item,selected:checked};
+};
+this._hrProfileRawRows=nextRawRows.map(syncSelected);
+this._hrProfileFilteredRows=filteredRows.map(syncSelected);
+
+const updates={...actionState,...buildHrProfileRenderState(this._hrProfileFilteredRows)};
+if(queryPatch){
+Object.assign(updates,queryPatch,{hrProfileFilters:nextFilters});
+}else{
 const rawOptions=buildHrProfileFilterOptions(nextRawRows);
-this.setData(Object.assign({},actionState,{
-hrProfileFilterOptions:decorateFilterOptions(rawOptions,nextFilters),
-hrProfileActiveFilterChips:buildActiveFilterChips(rawOptions,nextFilters),
-},buildHrProfileRenderState(this._hrProfileFilteredRows)));
+updates.hrProfileFilterOptions=decorateFilterOptions(rawOptions,nextFilters);
+updates.hrProfileActiveFilterChips=buildActiveFilterChips(rawOptions,nextFilters);
+}
+this.setData(updates);
 },
 
 loadMoreHrProfileRows(){
@@ -1666,8 +1672,7 @@ const index=Number(e.detail.value)||0;
 const nextFilters=Object.assign({},this.data.hrProfileFilters,{
 searchField:options[index]&&options[index].value||'all'
 });
-this.setData({hrProfileFilters:nextFilters,hrProfileSearchFieldIndex:index});
-this.refreshHrProfileRows(nextFilters);
+this.refreshHrProfileRows(nextFilters,{hrProfileSearchFieldIndex:index});
 },
 
 onHrProfileSortChange(e){
@@ -1676,8 +1681,7 @@ const index=Number(e.detail.value)||0;
 const nextFilters=Object.assign({},this.data.hrProfileFilters,{
 sortMode:options[index]&&options[index].value||'name_asc'
 });
-this.setData({hrProfileFilters:nextFilters,hrProfileSortIndex:index});
-this.refreshHrProfileRows(nextFilters);
+this.refreshHrProfileRows(nextFilters,{hrProfileSortIndex:index});
 },
 
 toggleHrProfileAdvancedFilters(){
@@ -1700,34 +1704,19 @@ this.refreshHrProfileRows(nextFilters);
 },
 
 onHrProfileKeywordInput(e){
-const displayValue=e.detail.value;
-this.setData({_hrInfoKeywordInput:displayValue});
-this.clearHrInfoKeywordTimer();
-this._hrInfoKeywordTimer=setTimeout(()=>{
-this._hrInfoKeywordTimer=null;
-const nextFilters={
-...this.data.hrProfileFilters,
-keyword:displayValue
-};
-this.setData({hrProfileFilters:nextFilters});
-this.refreshHrProfileRows(nextFilters);
-},300);
-},
+if(!this._pageVisible|| !this.data.hasPermission||this.data.activeTab!=='hrInfo'||this.data.hrInfoMode!=='profiles')return;
+const keyword=e.detail.value;
+if(keyword===this.data.hrProfileFilters.keyword)return;
 
-clearHrInfoKeywordTimer(){
-if(!this._hrInfoKeywordTimer)return;
-clearTimeout(this._hrInfoKeywordTimer);
-this._hrInfoKeywordTimer=null;
+this.refreshHrProfileRows({...this.data.hrProfileFilters,keyword},{});
 },
 
 resetHrProfileFilters(){
-this.clearHrInfoKeywordTimer();
 const nextFilters=emptyHrProfileFilters();
 this.setData({
 hrProfileFilters:nextFilters,
 hrProfileSearchFieldIndex:0,
-hrProfileSortIndex:0,
-_hrInfoKeywordInput:''
+hrProfileSortIndex:0
 });
 this.refreshHrProfileRows(nextFilters);
 },

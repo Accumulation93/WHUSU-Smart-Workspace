@@ -1047,9 +1047,17 @@ function buildHrProfileFilterOptions(rows = []) {
 
 function applyHrProfileFilters(rows = [], filters = emptyHrProfileFilters()) {
   const keyword = String(filters.keyword || '').trim().toLowerCase();
+  const field = filters.searchField || 'all';
+  const matches = value => String(value || '').toLowerCase().includes(keyword);
   const selected = (key) => Array.isArray(filters[key]) ? filters[key] : [];
   const includesSelected = (key, value) => !selected(key).length || selected(key).includes(value);
   const assignmentKinds = { staff: localeCopy.hrNatureStaff, liaison: localeCopy.hrNatureLiaison, other: localeCopy.hrNatureOther };
+  const assignmentFiltersActive = selected('assignmentNatures').length || selected('departments').length
+    || selected('identities').length || selected('workGroups').length;
+  const matchesAssignment = tuple => includesSelected('assignmentNatures', tuple.assignmentNature)
+    && includesSelected('departments', tuple.departmentValue)
+    && includesSelected('identities', tuple.identityValue)
+    && includesSelected('workGroups', tuple.workGroupValue);
   const filtered = (rows || []).filter((item) => {
     if (!includesSelected('membershipStatuses', item.membershipStatus || 'active')) return false;
     if (!includesSelected('positionStates', Number(item.assignmentCount || 0) > 0 ? 'with_position' : 'without_position')) return false;
@@ -1057,53 +1065,27 @@ function applyHrProfileFilters(rows = [], filters = emptyHrProfileFilters()) {
     if (!includesSelected('completenessStates', item.isComplete ? 'complete' : 'incomplete')) return false;
     if (!includesSelected('accountStates', item.accountState || 'unbound')) return false;
     if (!includesSelected('bindingStates', item.wxBindStatus === 'bound' ? 'bound' : 'unbound')) return false;
-    const assignmentFiltersActive = selected('assignmentNatures').length || selected('departments').length
-      || selected('identities').length || selected('workGroups').length;
     const assignments = Array.isArray(item.assignments) ? item.assignments : [];
-    const tupleMatchesFilters = (assignment) => {
-      const tuple = normalizeAssignmentFilterTuple(assignment);
-      const includesTupleValue = (key, value) => !selected(key).length
-        || selected(key).includes(value);
-      return includesSelected('assignmentNatures', tuple.assignmentNature)
-        && includesTupleValue('departments', tuple.departmentValue)
-        && includesTupleValue('identities', tuple.identityValue)
-        && includesTupleValue('workGroups', tuple.workGroupValue);
-    };
     const matchingAssignments = assignmentFiltersActive
-      ? assignments.filter(tupleMatchesFilters)
+      ? assignments.map(normalizeAssignmentFilterTuple).filter(matchesAssignment)
       : assignments;
     if (assignmentFiltersActive && !matchingAssignments.length) return false;
-    if (keyword) {
-      const assignmentText = matchingAssignments.map((assignment) => [
-        assignment.assignmentNatureLabel || assignmentKinds[assignment.assignmentNature] || '',
-        assignment.department, assignment.identityCategoryName, assignment.workGroup
-      ].filter(Boolean).join(' ')).join(' ');
-      const searchValues = {
-        name: item.name,
-        studentId: item.studentId,
-        assignmentNature: matchingAssignments.map(assignment => assignment.assignmentNatureLabel || assignmentKinds[assignment.assignmentNature] || '').join(' '),
-        department: (item.departments || []).join(' '),
-        identity: (item.identities || []).join(' '),
-        workGroup: (item.workGroups || []).join(' '),
-        membershipStatus: item.membershipStatusText,
-        accountStatus: item.accountStateText,
-        profileStatus: describeProfile(item, homeCopy).statusText
-      };
-      const field = filters.searchField || 'all';
-      const assignmentFieldValues = {
-        assignmentNature: matchingAssignments.map((assignment) => assignmentKinds[assignment.assignmentNature] || assignment.assignmentNature).join(' '),
-        department: matchingAssignments.map((assignment) => assignment.department || '').join(' '),
-        identity: matchingAssignments.map((assignment) => assignment.identityCategoryName || assignment.identity || '').join(' '),
-        workGroup: matchingAssignments.map((assignment) => assignment.workGroup || '').join(' ')
-      };
-      const haystack = field === 'all'
-        ? [item.name, item.studentId, assignmentText, item.membershipStatusText, item.accountStateText, describeProfile(item, homeCopy).statusText].join(' ')
-        : (Object.prototype.hasOwnProperty.call(assignmentFieldValues, field)
-          ? assignmentFieldValues[field]
-          : searchValues[field]);
-      if (!String(haystack || '').toLowerCase().includes(keyword)) return false;
-    }
-    return true;
+    if (!keyword) return true;
+    if (field === 'name' || field === 'studentId') return matches(item[field]);
+    if (field === 'membershipStatus') return matches(item.membershipStatusText);
+    if (field === 'accountStatus') return matches(item.accountStateText);
+    if (field === 'profileStatus') return matches(describeProfile(item, homeCopy).statusText);
+    // 岗位字段只搜索同一批符合筛选条件的岗位，使用可见名称，不搜索内部编号。
+    const assignmentText = matchingAssignments.map(assignment => {
+      const tuple = assignmentFiltersActive ? assignment : normalizeAssignmentFilterTuple(assignment);
+      const nature = tuple.assignmentNatureLabel || assignmentKinds[tuple.assignmentNature] || '';
+      if (field === 'assignmentNature') return nature;
+      if (field === 'department' || field === 'identity' || field === 'workGroup') return tuple[field];
+      return [nature, tuple.department, tuple.identity, tuple.workGroup].filter(Boolean).join(' ');
+    }).join(' ');
+    return field === 'all'
+      ? matches([item.name, item.studentId, assignmentText, item.membershipStatusText, item.accountStateText, describeProfile(item, homeCopy).statusText].join(' '))
+      : matches(assignmentText);
   });
   const dateValue = (value) => value ? new Date(value).getTime() || 0 : 0;
   return filtered.sort((a, b) => {

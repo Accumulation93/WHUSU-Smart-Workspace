@@ -2264,33 +2264,6 @@ page {
   margin: 0;
 }
 
-.hr-member-tools {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 12rpx 16rpx;
-  margin: 16rpx 0 20rpx;
-}
-
-.hr-member-tools-summary {
-  flex: 0 0 auto;
-  color: #64748b;
-  font-size: var(--ui-type-meta);
-  font-weight: 700;
-  line-height: 1.45;
-}
-
-/* 认证码有效期选择：独占一行，不挤占右侧的批量操作按钮网格。 */
-.hr-member-tools-validity {
-  grid-column: 1 / -1;
-  min-width: 0;
-  margin: 0;
-}
-
-.hr-governance-warning {
-  color: #9a5a13;
-}
-
 .hr-member-select {
   display: inline-flex;
   align-items: center;
@@ -4239,24 +4212,9 @@ page {
   white-space: normal;
 }
 
-.hr-template-library-header,
-.hr-member-list-header {
+.hr-template-library-header {
   align-items: center;
   gap: 18rpx;
-}
-
-.hr-profile-export-btn {
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 220rpx;
-  min-height: 72rpx;
-  height: auto;
-  margin: 0 0 0 auto;
-  padding: var(--ui-control-padding-y) var(--ui-control-padding-x);
-  font-size: var(--ui-type-label);
-  line-height: var(--ui-leading-control);
-  white-space: normal;
-  justify-self: end;
 }
 
 .hr-template-library-header .hr-template-add-btn {
@@ -4265,8 +4223,7 @@ page {
 
 .hr-template-action,
 .hr-template-editor-btn,
-.hr-template-add-btn,
-.hr-profile-export-btn {
+.hr-template-add-btn {
   text-align: center;
 }
 
@@ -4468,8 +4425,7 @@ page {
   .hr-snapshot-type-tag,
   .hr-snapshot-required-tag { font-size: var(--ui-type-caption); }
 
-  .hr-template-add-btn,
-  .hr-profile-export-btn {
+  .hr-template-add-btn {
     min-width: 136px;
     min-height: 44px;
     height: auto;
@@ -4873,8 +4829,7 @@ page {
   .hr-template-actions { gap: 7px; }
 
   .hr-template-action,
-  .hr-template-add-btn,
-  .hr-profile-export-btn {
+  .hr-template-add-btn {
     min-height: 36px !important;
     height: auto !important;
     padding: var(--ui-control-padding-y) var(--ui-control-padding-x) !important;
@@ -5437,14 +5392,6 @@ page {
 }
 
 @media (max-width: 519px) {
-  .hr-member-tools {
-    align-items: flex-start;
-  }
-
-  .hr-member-tools-summary {
-    grid-column: 1 / -1;
-  }
-
   .hr-account-facts,
   .hr-account-actions {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5484,11 +5431,6 @@ page {
 }
 
 @media (min-width: 520px) {
-  .hr-member-tools {
-    gap: 10px 14px;
-    margin: 14px 0;
-  }
-
   .hr-member-select {
     min-width: 56px;
     min-height: 28px;
@@ -5573,10 +5515,6 @@ page {
 }
 
 @media (min-width: 900px) and (orientation: landscape) {
-  .hr-member-tools {
-    margin: 12px 0;
-  }
-
   .hr-member-select {
     min-width: 52px;
     min-height: 26px;
@@ -5622,58 +5560,6 @@ page {
   }
 }
 
-/* 人事目录：查询、筛选、排序必须位于同一语义控制卡。 */
-.hr-directory-control-card {
-  gap: 18rpx;
-}
-
-.hr-directory-query-grid.ui-inline-field-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 36%);
-  align-items: stretch;
-  column-gap: var(--ui-inline-gap);
-}
-
-.hr-directory-query-grid > .field-label {
-  grid-column: 1 / -1;
-}
-
-.hr-directory-query-grid > .ui-list-filter-search,
-.hr-directory-query-grid > .hr-advanced-filter-toggle {
-  width: 100%;
-  height: auto;
-  min-height: var(--ui-inline-control-height);
-  margin: 0;
-}
-
-.hr-active-filter-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-inline-gap);
-}
-
-.hr-active-filter-details {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-label-gap);
-  align-items: center;
-  min-width: 0;
-  text-align: left;
-}
-
-.hr-active-filter-details > .ui-role-tag-department {
-  white-space: normal;
-}
-
-.hr-active-filter-remove {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--ui-compact-height);
-  min-height: var(--ui-compact-height);
-}
-
 .hr-directory-results {
   position: relative;
 }
@@ -5709,12 +5595,6 @@ page {
   color: #52677f;
   font-size: var(--ui-type-label);
   line-height: 1.55;
-}
-
-@media (min-width: 520px) {
-  .hr-directory-query-grid.ui-inline-field-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 168px);
-  }
 }
 
 .hr-danger-zone {
@@ -6058,6 +5938,26 @@ page {
   /* 评分管理最多五项。留出外框和各页签的边线，按最长五字计算可用字号。 */
   .admin-workbench > .workspace-secondary-tabs.scoring-tabs-expanded {
     --ui-tab-font-size: min(var(--ui-type-control), calc((100vw - 2 * var(--ui-page-padding-x) - 2 * var(--ui-tab-shell-padding) - 20px) / 25));
+  }
+}
+/* 人事管理按权限显示 2 至 6 项。手机每行最多三项，末行平分余量。 */
+.admin-workbench > .workspace-secondary-tabs.hr-tabs {
+  display: flex !important;
+  flex-wrap: wrap;
+  gap: var(--ui-tab-gap) !important;
+}
+.admin-workbench > .hr-tabs > .tab {
+  flex: 1 0 auto !important;
+  width: auto !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+}
+@media (max-width: 519px) {
+  .admin-workbench > .hr-tabs > .tab {
+    flex-basis: 30% !important;
+  }
+  .admin-workbench > .hr-tabs-4 > .tab {
+    flex-basis: 45% !important;
   }
 }
 .admin-workbench .scoring-template-actions {

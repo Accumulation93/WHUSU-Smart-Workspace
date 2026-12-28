@@ -89,6 +89,88 @@ test('同名岗位字典项只按组织内 ID 命中', () => {
   assert.equal(applyHrProfileFilters(rows, filters).length, 1);
 });
 
+test('岗位性质按可见名称搜索，旧字段兼容，不能串岗或匹配内部编号', () => {
+  const rows = [{ id: 'one', assignments: [
+    { assignmentNature: 'internal-id', assignmentNatureLabel: '讲解员', departmentId: 'A',
+      departmentName: '甲部门', identityName: '特邀成员', workGroupName: '场务组' },
+    { assignmentKind: 'staff', departmentId: 'B', department: '乙部门' }
+  ] }];
+  const find = (searchField, keyword, departments = []) => applyHrProfileFilters(rows,
+    { ...emptyHrProfileFilters(), searchField, keyword, departments }).length;
+  for (const [field, label] of [['assignmentNature', '讲解员'], ['department', '甲部门'],
+    ['identity', '特邀成员'], ['workGroup', '场务组']]) {
+    assert.equal(find(field, label), 1);
+    assert.equal(find('all', label), 1);
+    assert.equal(find(field, label, ['B']), 0);
+  }
+  assert.equal(find('assignmentNature', 'internal-id'), 0);
+  assert.equal(find('all', 'internal-id'), 0);
+});
+
+test('关键词、成员卡片和可批量操作的范围同时更新，离开后不接受旧输入', () => {
+  const oldBehavior = global.Behavior;
+  const oldComponent = global.Component;
+  let directory, auth, control;
+  try {
+    global.Behavior = definition => definition;
+    global.Component = definition => { control = definition; };
+    directory = require('../modules/hrInfoBehavior');
+    auth = require('../modules/authPersonnelBehavior');
+    require('../components/hrDirectoryControls/hrDirectoryControls');
+  } finally {
+    if (oldBehavior) global.Behavior = oldBehavior;
+    else delete global.Behavior;
+    if (oldComponent) global.Component = oldComponent;
+    else delete global.Component;
+  }
+  const patches = [];
+  const page = {
+    ...directory.methods, ...auth.methods, _pageVisible: true,
+    data: { hrProfileFilters: emptyHrProfileFilters(), activeTab: 'hrInfo', hrInfoMode: 'profiles', hasPermission: true },
+    _hrProfileRawRows: Array.from({ length: 1000 }, (_, i) => ({
+      id: String(i), name: '示例' + i, canSelectForAuth: i !== 998, studentId: 'student' + i
+    })),
+    setData(patch) { patches.push(patch); Object.assign(this.data, patch); }
+  };
+  const input = value => control.methods.emitKeywordInput.call({
+    triggerEvent(name, detail) {
+      assert.equal(name, 'keywordinput');
+      page.onHrProfileKeywordInput({ detail });
+    }
+  }, { detail: { value } });
+  page.resetHrProfileFilters();
+  assert.equal(page.data.hrProfileRows.length, 50);
+  patches.length = 0;
+  input('示例999');
+  assert.equal(patches.length, 1);
+  assert.ok(!('hrProfileFilterOptions' in patches[0]));
+  assert.equal(page.data.hrProfileFilters.keyword, '示例999');
+  assert.deepEqual(page.data.hrProfileRows.map(row => row.id), ['999']);
+  page.selectAllFilteredHrMembers();
+  assert.deepEqual(page.data.selectedHrMemberIds, ['999']);
+  input('示例998');
+  assert.deepEqual(page.data.selectedHrMemberIds, []);
+  assert.equal(page.data.hrCanSelectAll, false);
+  input('没有匹配');
+  assert.equal(page.data.hrProfileResultCount, 0);
+  assert.equal(page.data.hrProfileHasMore, false);
+  input('  STUDENT999 ');
+  assert.equal(page.data.hrProfileResultCount, 1);
+  page.onHrProfileSearchFieldChange({ detail: { value: '1' } });
+  assert.equal(page.data.hrProfileResultCount, 0);
+  page.onHrProfileSearchFieldChange({ detail: { value: '2' } });
+  assert.equal(page.data.hrProfileResultCount, 1);
+  input('');
+  assert.equal(page.data.hrProfileResultCount, 1000);
+  assert.equal(page.data.hrProfileRows.length, 50);
+  page.data.hrInfoMode = 'policy'; input('旧事件');
+  page.data.hrInfoMode = 'profiles'; page.data.activeTab = 'departments'; input('旧事件');
+  page.data.activeTab = 'hrInfo'; page.data.hasPermission = false; input('旧事件');
+  page.data.hasPermission = true; page._pageVisible = false; input('旧事件');
+  assert.equal(page.data.hrProfileFilters.keyword, '');
+  assert.equal(page.data.hrProfileResultCount, 1000);
+});
+
 test('补充资料日期按字面取年月日、时间戳列归为日期时间且文本长度按 Unicode 码点计算', () => {
   assert.deepEqual(tryParseDateValue('2026/08/23'), { year: 2026, month: 8, day: 23 });
   const rawUtcTimestamp = ['2026-08-23', '11:10:16.000Z'].join('T');

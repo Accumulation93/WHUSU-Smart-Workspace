@@ -92,13 +92,15 @@ test('actions, interactive rows and switches use the shared button library', () 
   console.log({ actions, files });
 });
 
-test('normal, pressed and disabled action colors are shared solid tokens', () => {
+test('secondary glass and solid actions use the shared surface tokens', () => {
   const expected = {
     '--ui-action-primary-bg': '#306bec',
     '--ui-action-primary-text': '#f8faff',
     '--ui-action-primary-pressed': '#2a61dc',
-    '--ui-action-secondary-bg': '#ffffff',
-    '--ui-action-secondary-border': '#dce1e9',
+    '--ui-neutral-control-bg': '#ffffff',
+    '--ui-neutral-control-border': '#dce1e9',
+    '--ui-action-secondary-bg': 'linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 255, 0.88) 100%)',
+    '--ui-action-secondary-border': 'rgba(191, 219, 254, 0.86)',
     '--ui-action-secondary-pressed': '#f5f5f6',
     '--ui-disabled-bg': '#f2f3f5',
     '--ui-danger': '#ef4444',

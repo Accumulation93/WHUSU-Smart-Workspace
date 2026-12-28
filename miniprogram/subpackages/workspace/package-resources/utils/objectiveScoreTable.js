@@ -31,47 +31,106 @@ total+=score*q.weight;
 return{answers,score:Math.round((total+Math.sign(total)*Number.EPSILON)*1000)/1000,invalidIndex:-1};
 }
 
-function buildRows(targets,copy,questions){
-const columns=questions&&questions.length
-?questions.map((q,i)=>copy.questionHeader(i+1,q.question)):[copy.score];
-const rows=[[copy.targetCode,copy.targetLabel,...columns]];
+
+function safeCell(value){
+const cell=text(value).replace(/\r\n?/g,'\n');
+return/^[=+@-]/.test(cell)?"'"+cell:cell;
+}
+
+function entryType(target,copy){
+return Object.prototype.hasOwnProperty.call(copy.sourceTypes,target.sourceType)
+?copy.sourceTypes[target.sourceType]:copy.customEntry;
+}
+
+function entryRows(targets,copy,targetKind){
+const seen=new Set();
+const repeated=new Set();
+for(const row of targets){
+const name=text(row.name);
+if(seen.has(name))repeated.add(name);
+seen.add(name);
+}
+return targets.map(row=>({
+...row,
+entryTypeLabel:targetKind==='object'?entryType(row,copy):'',
+entryLabel:copy.entryWithCode(row.name||row.label,repeated.has(text(row.name))?row.matchCode:'')
+}));
+}
+
+function columns(copy,questions,targetKind){
+const labels=targetKind==='object'
+?[copy.entryName,copy.entryType,copy.groupName,copy.description,copy.matchCode]
+:[copy.memberName,copy.department,copy.workGroup,copy.identity,copy.workNature,copy.description,copy.matchCode];
+const scores=questions&&questions.length
+?questions.map((q,i)=>safeCell(questions.length===1&&text(q.question)&& !labels.includes(text(q.question))
+?q.question:copy.questionHeader(i+1,q.question))):[copy.score];
+return{header:labels.concat(scores),offset:labels.length};
+}
+
+function details(target,copy,targetKind){
+const fields=targetKind==='object'
+?[target.name,entryType(target,copy),target.groupName]
+:[target.name,target.department,target.workGroup||target.work_group,
+target.identity||target.identityCategory,target.assignmentNatureLabel];
+return fields.concat(target.description,target.matchCode).map(safeCell);
+}
+
+function buildRows(targets,copy,questions,targetKind){
+const{header,offset}=columns(copy,questions,targetKind);
+const blanks=header.slice(offset).map(()=>'');
+const codes=new Set();
+const rows=[header];
 for(const target of targets){
-const label=text(target.label);
-rows.push(['T-'+target.id,/^[=+@-]/.test(label)?"'"+label:label,...columns.map(()=>'')]);
+if(!text(target.name))throw new Error(copy.missingName);
+if(!/^R[A-F0-9]{16}$/.test(target.matchCode)||codes.has(target.matchCode))throw new Error(copy.missingMatchCode);
+codes.add(target.matchCode);
+rows.push(details(target,copy,targetKind).concat(blanks));
 }
 return rows;
 }
 
-function parseRows(table,copy,questions){
+function parseRows(table,copy,questions,targets,targetKind){
 const reject=error=>({rows:[],error});
 if(!Array.isArray(table)|| !Array.isArray(table[0]))return reject(copy.invalidTable);
-const header=buildRows([],copy,questions)[0];
+const{header,offset}=columns(copy,questions,targetKind);
 if(header.some((name,i)=>text(table[0][i])!==name)||table[0].slice(header.length).some(text)){
 return reject(copy.invalidTable);
+}
+
+const directory=new Map();
+for(const target of targets||[]){
+const code=target.matchCode;
+if(!/^R[A-F0-9]{16}$/.test(code))return reject(copy.missingMatchCode);
+directory.set(code,directory.has(code)?null:target);
 }
 const seen=new Set();
 const rows=[];
 for(let i=1;i<table.length;i++){
 const row=table[i];
 if(!Array.isArray(row)||row.slice(header.length).some(text))return reject(copy.invalidRow(i+1));
-const cells=row.slice(2,header.length);
+const cells=row.slice(offset,header.length);
 if(!cells.some(text))continue;
-const code=text(row[0]);
-const targetId=code.slice(2);
-if(!code.startsWith('T-')|| !targetId||targetId.length>64)return reject(copy.invalidRow(i+1));
+const matchCode=text(row[offset-1]);
+const target=directory.get(matchCode);
+if(target===null)return reject(copy.ambiguousRow(i+1));
+if(!target|| !target.id|| !text(target.name)||
+details(target,copy,targetKind).some((expected,j)=>text(row[j]).replace(/\r\n?/g,'\n')!==expected)){
+return reject(copy.outOfScope(i+1));
+}
+const targetId=target.id;
 if(seen.has(targetId))return reject(copy.duplicateRow(i+1));
 seen.add(targetId);
 if(questions&&questions.length){
 const parsed=parseAnswers(questions.map((_,n)=>cells[n]),questions);
 if(parsed.invalidIndex>=0)return reject(copy.invalidAnswers(i+1,parsed.invalidIndex+1));
-rows.push({targetId,answers:parsed.answers,score:parsed.score,rowNumber:i+1});
+rows.push({targetId,matchCode,answers:parsed.answers,score:parsed.score,rowNumber:i+1});
 }else{
-const score=parseDecimal(row[2],1000000);
+const score=parseDecimal(cells[0],1000000);
 if(score===null)return reject(copy.invalidRow(i+1));
-rows.push({targetId,score,rowNumber:i+1});
+rows.push({targetId,matchCode,score,rowNumber:i+1});
 }
 }
 return rows.length?{rows,error:''}:reject(copy.invalidTable);
 }
 
-module.exports={buildRows,parseRows,parseDecimal,parseAnswers};
+module.exports={buildRows,parseRows,parseDecimal,parseAnswers,entryRows};

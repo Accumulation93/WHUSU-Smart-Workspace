@@ -138,6 +138,7 @@ module.exports = Behavior({
     objectivePickerVisible: false,
     objectivePending: false,
     scoringWorkspace: false,
+    hrWorkspace: false,
     loadingMap: {},
     organizationList: [],
     canReadOrganizations: false,
@@ -358,7 +359,6 @@ module.exports = Behavior({
     otherOrgProfileGroups: [],
     currentOrgName: '',
     orgProfileCurrentExpanded: true,
-    _hrInfoKeywordInput: '',
     showHrPersonDetail: false,
     detailHrId: '',
     detailHrProfile: null,
@@ -804,7 +804,6 @@ module.exports = Behavior({
     this.unbindDialogKeyboard();
     this.clearPermissionCheckGuard();
     if (this.cancelHrTemplateSaveContinuation) this.cancelHrTemplateSaveContinuation();
-    if (this.clearHrInfoKeywordTimer) this.clearHrInfoKeywordTimer();
     // 页面隐藏时移除监听，避免重复注册
     if (this._boundOnOrgChanged) {
       eventBus.off('org:changed', this._boundOnOrgChanged);
@@ -822,7 +821,6 @@ module.exports = Behavior({
     this.releaseDialogScrollLock();
     this.clearPermissionCheckGuard();
     if (this.cancelHrTemplateSaveContinuation) this.cancelHrTemplateSaveContinuation();
-    if (this.clearHrInfoKeywordTimer) this.clearHrInfoKeywordTimer();
     orgSession.invalidateRequests(this);
     if (this._boundOnOrgChanged) {
       eventBus.off('org:changed', this._boundOnOrgChanged);
@@ -984,6 +982,7 @@ module.exports = Behavior({
       visibleTabs: this._visibleTabs,
       subAppLabel: this._subAppLabel,
       scoringWorkspace: subApp === 'scoring',
+      hrWorkspace: subApp === 'hr',
       subjectiveAvailable,
       activeTab: requestedVisible
         ? requestedTab

@@ -62,8 +62,8 @@
       <div class="panel-head">
         <div class="stack-tight">
           <span class="section-title">{{ copy.admin.tabHr }}</span>
-          <span class="panel-note">
-            {{ webCopy.admin.memberCount(rows.length) }}
+          <span v-if="!loading && !loadNotice" class="panel-note" aria-live="polite">
+            {{ webCopy.admin.memberCount(filteredRows.length) }}
           </span>
         </div>
         <button v-if="loadNotice" type="button" class="btn-quiet" :disabled="loading" @click="load">{{ personnel.dictionaryRetry }}</button>
@@ -81,7 +81,7 @@
       <p v-if="loadNotice" class="notice-line">{{ loadNotice }}</p>
 
       <div v-if="loading && !rows.length" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
-      <div v-else-if="!loadNotice && !filteredRows.length" class="empty-state">{{ copy.admin.memberEmpty }}</div>
+      <div v-else-if="!loading && !loadNotice && !filteredRows.length" class="empty-state">{{ rows.length ? adminUi.copy_e1c977eb9b : copy.admin.memberEmpty }}</div>
       <div v-else class="list">
         <div v-for="row in filteredRows" :key="row.hrId || row.id" class="list-row">
           <div class="list-row-main" :class="canReadGovernance && row.personId ? 'field' : 'stack-tight'">
@@ -144,6 +144,7 @@ import AdminAuditSubmissionPanel from '@/components/AdminAuditSubmissionPanel.vu
 import resultCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
 import copy from '@/locales/zh-CN/index.js';
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
+import adminUi from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import authorizationCopy from '@/locales/zh-CN/shared/authorization.js';
 import accountCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';

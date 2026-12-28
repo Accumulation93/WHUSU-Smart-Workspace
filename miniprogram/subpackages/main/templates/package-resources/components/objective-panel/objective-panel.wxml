@@ -91,6 +91,7 @@
       <block wx:if="{{manual}}">
         <block wx:for="{{[manual.entrySession]}}" wx:for-item="entrySession" wx:key="*this">
           <view class="list-title">{{manual.title}}</view>
+          <view class="field-hint" wx:if="{{manual.description}}">{{manual.description}}</view>
           <view class="ui-role-tags" wx:if="{{manual.tags.length}}">
             <text wx:for="{{manual.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
           </view>
@@ -148,6 +149,7 @@
         </view>
         <view class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
           <view class="list-title">{{item.label}}</view>
+          <view class="field-hint" wx:if="{{item.description}}">{{item.description}}</view>
           <view class="ui-role-tags" wx:if="{{item.tags.length}}">
             <text wx:for="{{item.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
           </view>

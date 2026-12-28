@@ -12,6 +12,7 @@ import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import scoringExtension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import commonCopy from '../../src/locales/zh-CN/common.js';
+import webCopy from '../../src/locales/zh-CN/shared/web.js';
 
 async function grant(page, capabilities) {
   await mockApi(page);
@@ -42,11 +43,39 @@ test('member directory distinguishes equal names using only the student IDs visi
   await search.fill(' m1002 ');
   await expect(members).toHaveCount(1);
   await expect(members).toContainText('M1002');
+  await expect(page.getByText(webCopy.admin.memberCount(1), { exact: true })).toBeVisible();
   await search.fill('M1003');
   await expect(members).toHaveCount(0);
+  await expect(page.getByText(webCopy.admin.memberCount(0), { exact: true })).toBeVisible();
+  await expect(page.getByText(adminUi.copy_e1c977eb9b, { exact: true })).toBeVisible();
+  await expect(page.getByText(webCopy.admin.memberEmpty, { exact: true })).toHaveCount(0);
   await search.clear();
   await expect(members).toHaveCount(3);
+  await expect(page.getByText(webCopy.admin.memberCount(3), { exact: true })).toBeVisible();
   expect(reads).toBe(1);
+});
+
+test('an empty directory only reports zero after the read completes', async ({ page }) => {
+  await grant(page, ['hr.people.read']);
+  let complete;
+  const pending = new Promise(resolve => { complete = resolve; });
+  await page.route('**/api/listHrProfileAdminData', async route => {
+    await pending;
+    return route.fulfill({ json: { status: 'success', rows: [] } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo');
+  const count = page.getByText(webCopy.admin.memberCount(0), { exact: true });
+  const empty = page.getByText(webCopy.admin.memberEmpty, { exact: true });
+  try {
+    await page.getByPlaceholder(personnelCopy.memberSearchPlaceholder).fill('Morgan');
+    await expect(count).toHaveCount(0);
+    await expect(empty).toHaveCount(0);
+  } finally {
+    complete();
+  }
+  await expect(count).toBeVisible();
+  await expect(empty).toBeVisible();
+  await expect(page.getByText(adminUi.copy_e1c977eb9b, { exact: true })).toHaveCount(0);
 });
 
 test('long member and assignment labels wrap and equal group names stay scoped to one department', async ({ page }) => {

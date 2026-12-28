@@ -7,13 +7,14 @@ const workspace = path.join(root, 'subpackages/workspace');
 const fs = require('node:fs');
 const events = [];
 const copy = require('../shared/locales/zh-CN/objectiveScoring');
-const { buildRows } = require('../shared/objectiveScoreTable');
+const { buildRows, parseRows } = require('../shared/objectiveScoreTable');
 const actions = [];
 const dialogs = [];
 const redirects = [];
 let page;
 let agree = true;
 let input = '';
+let download;
 let fileName = 'fixture.csv';
 let rejected;
 let directoryError = false;
@@ -25,7 +26,10 @@ const people = [{ id: 'm', assignmentId: 'm', name: 'M', label: 'M · D · G · 
   department: 'D', workGroup: 'D · G · Team', identity: 'I', assignmentNatureLabel: 'N' }];
 const expectedTags = [{ kind: 'nature', text: 'N' }, { kind: 'department', text: 'D' },
   { kind: 'workGroup', text: 'G · Team' }, { kind: 'identity', text: 'I' }];
-const targets = ['A', 'B', 'C'].map((id, index) => ({ id, assignmentId: id, label: 'N-' + id, score: [60, 33, null][index] }));
+const fixtureCode = index => 'RABCDEF12345678' + index.toString(16).toUpperCase().padStart(2, '0');
+const targets = ['A', 'B', 'C'].map((id, index) => ({
+  id, assignmentId: id, name: 'N-' + id, label: 'N-' + id, matchCode: fixtureCode(index), score: [60, 33, null][index]
+}));
 const questions = [[], [0, 40, 50]].map((scoreOptions, i) => ({
   question: 'Q' + i, weight: 1, minValue: 0, maxValue: 50, stepValue: 1, startValue: 0, scoreOptions
 }));
@@ -80,12 +84,19 @@ global.Component = config => {
   page = { ...config, ...config.methods, triggerEvent(name, detail) { events.push({ name, detail }); } };
 };
 global.wx = {
+  env: { USER_DATA_PATH: '/fixture' },
   getStorageSync(key) { return key === 'token' ? role : ''; },
   pageScrollTo() {},
   redirectTo({ url }) { redirects.push(url); },
   hideKeyboard({ complete }) { complete(); },
   chooseMessageFile({ success }) { success({ tempFiles: [{ path: '/fixture', name: fileName }] }); },
-  getFileSystemManager() { return { readFile({ success }) { success({ data: input }); } }; }
+  getFileSystemManager() {
+    return {
+      readFile({ success }) { success({ data: input }); },
+      writeFile({ filePath, data, encoding, success }) { download = { filePath, data, encoding }; success({}); }
+    };
+  },
+  shareFileMessage({ filePath, success }) { download.shared = filePath; success({}); }
 };
 function mock(file, exports) {
   const id = require.resolve(file);
@@ -273,6 +284,147 @@ async function checkDeparture(home, message) {
   assert.equal(actions.length, before);
 }
 
+const peopleColumns = [copy.memberName, copy.department, copy.workGroup, copy.identity, copy.workNature, copy.description, copy.matchCode];
+
+async function downloadTable() {
+  download = null;
+  await page.download();
+  assert.ok(download && download.shared === download.filePath);
+  assert.match(download.filePath, /\.csv$/);
+  assert.equal(download.encoding, 'base64');
+  const csv = Buffer.from(download.data, 'base64').toString('utf8');
+  assert.doesNotMatch(csv, /private-|T-|studentId|student_id/);
+  const { headers, rows } = parseCsvContent(csv, { preserveExtraColumns: true });
+  return [headers, ...rows];
+}
+
+async function checkObjectiveFiles() {
+  const savedTargets = targets.slice();
+  const savedItem = item;
+  const single = questions.slice(0, 1);
+  const fields = ['name', 'department', 'workGroup', 'identity', 'assignmentNatureLabel', 'description', 'matchCode'];
+  // 首尾两名人员所有可见资料相同，只有服务端匹配码能区分。内部标识不得进入下载文件。
+  const base = { name: 'M', department: 'D', workGroup: 'G', identity: 'I', assignmentNatureLabel: 'N',
+    description: 'Alpha, "beta"', personId: 'private-person', studentId: 'private-student', label: 'private-label', assignmentLabel: 'private-role' };
+  const members = [{}, { department: 'D1' }, { workGroup: 'G2' }, { identity: 'I3' }, { assignmentNatureLabel: 'N4' }, {}]
+    .map((patch, i) => ({ ...base, ...patch, id: 'private-' + i, assignmentId: 'private-' + i, matchCode: fixtureCode(10 + i) }));
+  const show = async (kind, rows) => {
+    manager.targetKind = kind;
+    targets.splice(0, targets.length, ...rows);
+    await page.reload();
+    await page.openScores(event({ id: item.id }));
+  };
+  const refuse = async (header, rows, reason) => {
+    const before = actions.length;
+    const prior = dialogs.length;
+    input = buildCsv(header, rows);
+    await page.chooseFile();
+    assert.equal(page.data.preview, null);
+    assert.equal(dialogs.length, prior + 1);
+    assert.equal(dialogs.at(-1), reason);
+    assert.ok(actions.slice(before).every(action => action.name === 'getObjectiveScoreOptions'));
+  };
+  try {
+    item = { ...savedItem, questions: single, targetIds: [], scope: 'all' };
+    await show('assignment', members);
+    const [header, ...rows] = await downloadTable();
+    assert.deepEqual(header, [...peopleColumns, 'Q0']);
+    assert.deepEqual(rows, members.map(row => [...fields.map(field => row[field]), '']));
+    assert.deepEqual(rows[0].slice(0, -2), rows[5].slice(0, -2));
+    assert.notEqual(rows[0].at(-2), rows[5].at(-2));
+    const order = [5, 1, 3, 0, 2, 4];
+    const reordered = order.map(i => [...rows[i].slice(0, -1), String(i)]);
+    const expected = order.map((i, index) => ({
+      targetId: members[i].id, matchCode: members[i].matchCode, answers: [i], score: i, rowNumber: index + 2
+    }));
+    assert.deepEqual(parseRows([header, ...reordered], copy, single, members).rows, expected);
+    targets.reverse();
+    input = buildCsv(header, reordered);
+    await page.chooseFile();
+    assert.deepEqual(actions.at(-1).data.rows, expected);
+    assert.equal(actions.at(-1).data.confirm, false);
+    assert.deepEqual(page.data.scoreRows.map(row => row.id), expected.map(row => row.targetId));
+    await page.confirmImport();
+    const confirmed = actions.filter(action => action.name === 'importObjectiveScores').at(-1).data;
+    assert.equal(confirmed.confirm, true);
+    assert.deepEqual(confirmed.rows, expected);
+    assert.deepEqual(members.map(row => row.score), [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(page.data.scoreRows.map(row => [row.id, row.score]), targets.map(row => [row.id, row.score]));
+    page.openEntry(event({ id: members[5].id }));
+    page.answer(entryEvent({ index: 0 }, '8'));
+    agree = false;
+    await page.saveEntry(entryEvent());
+    agree = true;
+    assert.equal(dialogs.at(-1), copy.manualConfirm(copy.entryWithCode('M', members[5].matchCode), true));
+    assert.equal(members[5].score, 5);
+    page.closeEntry(entryEvent());
+
+    // 旧模板即使编号仍然有效，也必须拒绝，不能猜测姓名或顺序。
+    await refuse(['对象编号', '对象说明', copy.questionHeader(1, 'Q0')], [['T-' + members[0].id, 'M', '5']], copy.invalidTable);
+    const differentRole = [...reordered[0].slice(0, -2), members[1].matchCode, '5'];
+    await refuse(header, [reordered[2], differentRole], copy.outOfScope(3));
+    await refuse(header, [reordered[1], ['Changed', ...reordered[0].slice(1)]], copy.outOfScope(3));
+    targets.push({ ...members[5], id: 'private-clone', assignmentId: 'private-clone' });
+    await refuse(header, [reordered[1], reordered[0]], copy.ambiguousRow(3));
+    assert.throws(() => buildRows(targets, copy, single), { message: copy.missingMatchCode });
+    targets.pop();
+    // 下载后从目录移除一名同名同岗人员，不得将原分数转给另一名。
+    targets.shift();
+    await refuse(header, [reordered[1], reordered[0]], copy.outOfScope(3));
+    await show('assignment', [{ ...members[0], name: '  ' }]);
+    download = null;
+    await page.download();
+    assert.equal(download, null);
+    assert.equal(dialogs.at(-1), copy.missingName);
+    assert.throws(() => buildRows(targets, copy, single), { message: copy.missingName });
+    await show('assignment', [{ ...members[0], matchCode: undefined }]);
+    download = null;
+    await page.download();
+    assert.equal(download, null);
+    assert.equal(dialogs.at(-1), copy.missingMatchCode);
+    assert.throws(() => buildRows(targets, copy, single), { message: copy.missingMatchCode });
+
+    const objects = ['East', 'West', 'West'].map((groupName, i) => ({
+      id: 'private-object-' + i, objectId: 'private-object-' + i, name: 'Room', groupName, label: 'private-label',
+      matchCode: fixtureCode(20 + i), sourceType: i ? '' : 'hr.workGroups', description: i ? '' : 'Main room'
+    }));
+    await show('object', objects);
+    page.searchScores({ detail: { value: 'main' } });
+    assert.equal(page.data.scoreRows.length, 1);
+    const entry = page.data.scoreRows[0];
+    assert.equal(entry.label, copy.entryWithCode('Room', objects[0].matchCode));
+    assert.equal(entry.description, 'Main room');
+    assert.deepEqual(entry.tags, [
+      { kind: 'identity', text: copy.sourceTypes['hr.workGroups'] }, { kind: 'workGroup', text: 'East' }
+    ]);
+    page.openEntry(event({ id: entry.id }));
+    assert.equal(page.data.manual.label, entry.label);
+    assert.equal(page.data.manual.description, entry.description);
+    assert.deepEqual(page.data.manual.tags, entry.tags);
+    page.closeEntry(entryEvent());
+    page.searchScores({ detail: { value: '' } });
+    const [objectHeader, east, west, twin] = await downloadTable();
+    assert.deepEqual(objectHeader, [copy.entryName, copy.entryType, copy.groupName, copy.description, copy.matchCode, 'Q0']);
+    assert.deepEqual(east, ['Room', copy.sourceTypes['hr.workGroups'], 'East', 'Main room', objects[0].matchCode, '']);
+    assert.deepEqual(west, ['Room', copy.customEntry, 'West', '', objects[1].matchCode, '']);
+    west[5] = '0';
+    twin[5] = '4';
+    input = buildCsv(objectHeader, [twin, east, west]);
+    await page.chooseFile();
+    assert.deepEqual(actions.at(-1).data.rows, [
+      { targetId: objects[2].id, matchCode: objects[2].matchCode, answers: [4], score: 4, rowNumber: 2 },
+      { targetId: objects[1].id, matchCode: objects[1].matchCode, answers: [0], score: 0, rowNumber: 4 }
+    ]);
+    page.discardPreview();
+    await refuse(objectHeader, [['Room', copy.customEntry, 'North', '', objects[1].matchCode, '1']], copy.outOfScope(2));
+  } finally {
+    item = savedItem;
+    manager.targetKind = 'assignment';
+    targets.splice(0, targets.length, ...savedTargets);
+    await page.reload();
+  }
+}
+
 async function main() {
   const home = await checkTabs();
   const workbench = fs.readFileSync(path.join(workspace, 'pages/home/home.wxml'), 'utf8');
@@ -308,7 +460,8 @@ async function main() {
   const component = fs.readFileSync(path.join(root, 'components/objective-panel/objective-panel.wxml'), 'utf8');
   assert.ok(component.includes("activity.targetKind === 'assignment' ? peopleSearch : objectSearch"));
   assert.equal(page.data.peopleSearch, require('../shared/locales/zh-CN/personnelPicker').searchPlaceholder);
-  assert.equal(page.data.objectSearch, require('../shared/locales/zh-CN/scoringExtension').objectSearch);
+  assert.equal(page.data.objectSearch, copy.entrySearch);
+  assert.equal(page.data.noMatchingObjects, copy.noMatchingEntries);
   for (const source of [component, template]) assert(source.includes('class="ui-role-tag ui-role-tag-{{tag.kind}}"'));
   assert(component.includes('wx:for="{{manual.tags}}"'));
   assert(template.includes('wx:for="{{category.labels}}" wx:key="key"'));
@@ -472,7 +625,7 @@ async function main() {
   assert.equal(topCount(), beforeOpen + 1);
   wx.pageScrollTo = rootScroll;
   page.data.personal = false;
-  await page.reload();
+  await checkObjectiveFiles();
   targets[0].description = 'Unique Note';
   Object.assign(targets[0], { name: 'A', department: 'D', work_group: 'D · G · Team', identity: 'I', assignmentNatureLabel: 'N' });
   targets[1].name = 'InternalName';
@@ -665,21 +818,24 @@ async function main() {
   rejected = null;
   agree = false;
   await page.saveEntry(entryEvent());
-  assert.equal(dialogs.at(-1), copy.manualConfirm('N-A', true));
+  assert.equal(dialogs.at(-1), copy.manualConfirm('A', true));
   assert.equal(targets[0].score, 60);
   agree = true;
   await page.saveEntry(entryEvent());
-  assert.equal(dialogs.at(-1), copy.manualConfirm('N-A', true));
+  assert.equal(dialogs.at(-1), copy.manualConfirm('A', true));
   assert.equal(targets[0].score, 80);
   assert.deepEqual(targets[0].answers, [30, 50]);
   assert.equal(page.data.search, 'unique note');
   assert.equal(page.data.scoreRows.length, 1);
   search('');
-  const [multiHeader, ...multiRows] = buildRows(targets, copy, questions);
-  input = buildCsv(multiHeader, [['T-A', 'A', '30', '40'], ['T-B', 'B', '0', '']]);
+  const [multiHeader, ...multiRows] = await downloadTable();
+  assert.deepEqual(multiHeader, [...peopleColumns, copy.questionHeader(1, 'Q0'), copy.questionHeader(2, 'Q1')]);
+  multiRows[0].splice(peopleColumns.length, 2, '30', '40');
+  multiRows[1][peopleColumns.length] = '0';
+  input = buildCsv(multiHeader, multiRows);
   await page.chooseFile();
   assert.equal(dialogs.at(-1), copy.invalidAnswers(3, 2));
-  multiRows[0].splice(2, 2, '30', '40');
+  multiRows[1][peopleColumns.length] = '';
   input = buildCsv(multiHeader, multiRows);
   await page.chooseFile();
   assert.equal(page.data.scoreRows[0].incoming, 70);
@@ -750,9 +906,10 @@ async function main() {
   rejected = null;
   page.closeEntry(entryEvent());
   const priorWrites = actions.filter(action => action.data.confirm).length;
-  const [headers, ...rows] = buildRows(targets, copy);
-  rows[0][2] = '80';
-  rows[2][2] = '0';
+  const [headers, ...rows] = await downloadTable();
+  assert.deepEqual(headers, [...peopleColumns, copy.score]);
+  rows[0][peopleColumns.length] = '80';
+  rows[2][peopleColumns.length] = '0';
   const invalid = buildCsv(headers, [rows[0], [], [...rows[2], '99']]);
   assert.equal(parseCsvContent(invalid).rows[1].length, headers.length);
   input = invalid;
@@ -760,14 +917,17 @@ async function main() {
   await page.chooseFile();
   assert.equal(dialogs.at(-1), copy.invalidRow(4));
   assert.equal(page.data.preview, null);
-  assert.equal(actions.length, preflight);
+  assert.ok(actions.slice(preflight).every(action => action.name === 'getObjectiveScoreOptions'));
   input = buildCsv(headers, rows);
   await page.chooseFile();
   assert.equal(page.data.preview.text, copy.importConfirm(item.name, 2, 1));
   await checkDeparture(home, copy.discardPreviewConfirm);
   const preview = actions.at(-1).data;
   assert.equal(preview.confirm, false);
-  assert.deepEqual(preview.rows, [{ targetId: 'A', score: 80, rowNumber: 2 }, { targetId: 'C', score: 0, rowNumber: 4 }]);
+  assert.deepEqual(preview.rows, [
+    { targetId: 'A', matchCode: targets[0].matchCode, score: 80, rowNumber: 2 },
+    { targetId: 'C', matchCode: targets[2].matchCode, score: 0, rowNumber: 4 }
+  ]);
   agree = false;
   await page.confirmImport();
   assert.equal(targets[0].score, 60);
@@ -788,10 +948,10 @@ async function main() {
   input = buildCsv(headers, [rows[0], [], rows[0]]);
   await page.chooseFile();
   assert.equal(dialogs.at(-1), copy.duplicateRow(4));
-  input = buildCsv(headers, [rows[0], ['T-X', 'X', '4']]);
+  input = buildCsv(headers, [rows[0], ['X', '', '', '', '', '', fixtureCode(50), '4']]);
   await page.chooseFile();
   assert.equal(dialogs.at(-1), copy.outOfScope(3));
-  assert.equal(actions.length, beforeInvalid);
+  assert.ok(actions.slice(beforeInvalid).every(action => action.name === 'getObjectiveScoreOptions'));
   fileName = 'fixture.xlsx';
   await page.chooseFile();
   assert.equal(actions.at(-1).name, 'parseObjectiveScoreFile');

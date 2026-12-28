@@ -138,6 +138,7 @@ objectiveBusy:false,
 objectivePickerVisible:false,
 objectivePending:false,
 scoringWorkspace:false,
+hrWorkspace:false,
 loadingMap:{},
 organizationList:[],
 canReadOrganizations:false,
@@ -358,7 +359,6 @@ personOrgProfilesPersonId:'',
 otherOrgProfileGroups:[],
 currentOrgName:'',
 orgProfileCurrentExpanded:true,
-_hrInfoKeywordInput:'',
 showHrPersonDetail:false,
 detailHrId:'',
 detailHrProfile:null,
@@ -804,7 +804,6 @@ managedDepartmentList:[],managedIdentityList:[],managedWorkGroupList:[]});
 this.unbindDialogKeyboard();
 this.clearPermissionCheckGuard();
 if(this.cancelHrTemplateSaveContinuation)this.cancelHrTemplateSaveContinuation();
-if(this.clearHrInfoKeywordTimer)this.clearHrInfoKeywordTimer();
 
 if(this._boundOnOrgChanged){
 eventBus.off('org:changed',this._boundOnOrgChanged);
@@ -822,7 +821,6 @@ this.unbindDialogKeyboard();
 this.releaseDialogScrollLock();
 this.clearPermissionCheckGuard();
 if(this.cancelHrTemplateSaveContinuation)this.cancelHrTemplateSaveContinuation();
-if(this.clearHrInfoKeywordTimer)this.clearHrInfoKeywordTimer();
 orgSession.invalidateRequests(this);
 if(this._boundOnOrgChanged){
 eventBus.off('org:changed',this._boundOnOrgChanged);
@@ -984,6 +982,7 @@ navigationTitle:localeCopy.pageTitle(this._subAppLabel||localeCopy.copy_33a50221
 visibleTabs:this._visibleTabs,
 subAppLabel:this._subAppLabel,
 scoringWorkspace:subApp==='scoring',
+hrWorkspace:subApp==='hr',
 subjectiveAvailable,
 activeTab:requestedVisible
 ?requestedTab

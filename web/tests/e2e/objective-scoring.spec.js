@@ -19,7 +19,22 @@ const questions = [
   { question: 'Hours', weight: 1, minValue: 0, maxValue: 50, stepValue: 10, startValue: 0, scoreOptions: [0, 40, 50] }
 ];
 const template = { id: 't1', signature: 'v1', name: 'Hours form', questions };
-const header = [ui.targetCode, ui.targetLabel, ui.score].join(',');
+const memberColumns = [ui.memberName, ui.department, ui.workGroup, ui.identity, ui.workNature, ui.description, ui.matchCode];
+const objectColumns = [ui.entryName, ui.entryType, ui.groupName, ui.description, ui.matchCode];
+const codeA = 'R4E63AC5BEF4078A1', codeB = 'R6FD30A26B4F0981B', codeC = 'RF10B0CA718ED923C';
+const simpleA = ['Alex', 'A', '', '', '', '', codeA];
+const simpleB = ['Alex', 'B', '', '', '', '', codeB];
+const simpleC = ['Bo', '', '', '', '', '', codeC];
+const csvRow = (fields, ...scores) => [...fields, ...scores].join(',');
+const header = [...memberColumns, ui.score].join(',');
+async function downloadTable(page, item) {
+  await button(page, ui.download).click();
+  const download = page.waitForEvent('download');
+  await button(page, files.save).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe(ui.templateName(item.name));
+  return readFile(await file.path(), 'utf8');
+}
 async function acknowledge(page, message) {
   const layer = page.getByRole('dialog').filter({ has: page.getByText(message, { exact: true }) }).last();
   await expect(layer).toBeVisible();
@@ -36,9 +51,9 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   const { calls } = await mockApi(page, admin ? { activeContextId: 'ctx-admin' } : {});
   const activity = { id: 'ac', name: 'Activity', targetKind: object ? 'object' : 'assignment', canManage: manage, locked };
   const targets = [
-    { id: 'a', label: 'Alex A', name: 'Alex', department: 'A', score: 60 },
-    { id: 'b', label: 'Alex B', name: 'Alex', department: 'B', score: 71 },
-    { id: 'c', label: 'Bo', name: 'Bo', score: null }
+    { id: 'a', label: 'Alex A', name: 'Alex', department: 'A', score: 60, matchCode: codeA },
+    { id: 'b', label: 'Alex B', name: 'Alex', department: 'B', score: 71, matchCode: codeB },
+    { id: 'c', label: 'Bo', name: 'Bo', score: null, matchCode: codeC }
   ];
   const item = { activityId: activity.id, id: 'item', name: 'Attendance', weight: 1, revision: 3, scope: 'all', targetIds: [],
     importerKind: admin ? 'admin' : 'assignment', importerId: admin ? 'admin1' : 'assignment1', importerLabel: 'Lee',
@@ -158,13 +173,10 @@ test('objective member template, preview, cancellation, replacement and score re
   await expect(page.locator('.objective-importer')).toHaveCount(0);
   await expect(page.locator('.objective-panel')).not.toContainText('Lee');
   await expect(button(page, ui.edit)).toHaveCount(0);
-  await button(page, ui.download).click();
-  const download = page.waitForEvent('download');
-  await button(page, files.save).click();
-  const file = await download;
-  expect(file.suggestedFilename()).toBe(ui.templateName(state.item.name));
-  expect(await readFile(await file.path(), 'utf8')).toBe('\uFEFF' + header + '\r\nT-a,Alex A,\r\nT-b,Alex B,\r\nT-c,Bo,');
-  const rows = ['T-a,Alex A,80', 'T-b,Alex B,', 'T-c,Bo,0'];
+  const templateText = await downloadTable(page, state.item);
+  expect(templateText).toBe('\uFEFF' + [header, csvRow(simpleA, ''), csvRow(simpleB, ''), csvRow(simpleC, '')].join('\r\n'));
+  expect(templateText).not.toMatch(/T-[abc]\b/);
+  const rows = [csvRow(simpleA, 80), csvRow(simpleB, ''), csvRow(simpleC, 0)];
   await selectFile(page, rows);
   const layer = dialog(page, ui.preview);
   await expect(layer).toContainText(ui.importConfirm(state.item.name, 2, 1));
@@ -176,7 +188,8 @@ test('objective member template, preview, cancellation, replacement and score re
   await button(layer, ui.confirmReplace).click();
   await acknowledge(page, ui.imported);
   expect(state.imports[2]).toEqual({ ...state.imports[1], confirm: true });
-  expect(state.imports[2].rows).toEqual([{ targetId: 'a', score: 80, rowNumber: 2 }, { targetId: 'c', score: 0, rowNumber: 4 }]);
+  expect(state.imports[2].rows).toEqual([{ targetId: 'a', matchCode: codeA, score: 80, rowNumber: 2 },
+    { targetId: 'c', matchCode: codeC, score: 0, rowNumber: 4 }]);
   const scores = dialog(page, ui.currentScore).locator('.objective-score');
   for (const [index, score] of [80, 71, 0].entries()) await expect(scores.nth(index)).toContainText(String(score));
   await expectChipActionGap(button(scores.first(), ui.editScore));
@@ -184,21 +197,122 @@ test('objective member template, preview, cancellation, replacement and score re
 
 test('objective file validation prevents duplicate, extra, out-of-scope and invalid final rows', async ({ page }) => {
   const state = await setup(page);
-  for (const [row, message] of [['T-a,Alex A,89', ui.duplicateRow(4)], ['T-b,Alex B,99,x', ui.invalidRow(4)],
-    ['T-b,Alex B,-1', ui.invalidRow(4)], ['T-foreign,No,5', ui.outOfScope(4)]]) {
-    await selectFile(page, ['T-a,Alex A,1', '', row]);
+  for (const [row, message] of [[csvRow(simpleA, 89), ui.duplicateRow(4)], [csvRow(simpleB, 99, 'x'), ui.invalidRow(4)],
+    [csvRow(simpleB, -1), ui.invalidRow(4)], [csvRow(['No', ...simpleB.slice(1)], 5), ui.outOfScope(4)]]) {
+    await selectFile(page, [csvRow(simpleA, 1), '', row]);
     await acknowledge(page, message);
   }
   expect(state.imports).toEqual([]);
 });
 
+test('objective CSV checks all assignment fields and the match code without exposing private identifiers', async ({ page }) => {
+  const state = await setup(page);
+  const common = { name: 'Alex', department: 'A', workGroup: 'Events', identity: 'Member', assignmentNatureLabel: 'Staff' };
+  Object.assign(state.targets[0], common, { assignmentId: 'private-1', personId: 'secret-1', description: 'First shift' });
+  Object.assign(state.targets[1], common, { assignmentId: 'private-2', personId: 'secret-2', assignmentNatureLabel: 'Reserve' });
+  Object.assign(state.targets[2], common, { assignmentId: 'private-3', personId: 'secret-3', identity: 'Lead' });
+  const csv = await downloadTable(page, state.item);
+  const first = ['Alex', 'A', 'Events', 'Member', 'Staff', 'First shift', codeA];
+  const second = ['Alex', 'A', 'Events', 'Member', 'Reserve', '', codeB];
+  const third = ['Alex', 'A', 'Events', 'Lead', 'Staff', '', codeC];
+  expect(csv).toBe('\uFEFF' + [header, csvRow(first, ''), csvRow(second, ''), csvRow(third, '')].join('\r\n'));
+  expect(csv).not.toMatch(/T-[abc]\b|private-|secret-/);
+  const legacy = await readFile(new URL('./fixtures/objective-old.csv', import.meta.url), 'utf8');
+  const [oldHeader, oldRow] = legacy.split(/\r?\n/);
+  await selectFile(page, [oldRow], 'legacy.csv', oldHeader);
+  await acknowledge(page, ui.invalidTable);
+  for (const [index, value] of [[0, 'ALEX'], [1, 'Other'], [2, 'Other'], [3, 'Lead'], [4, 'Reserve'], [5, ''],
+    [6, codeB], [6, 'R1000000000000001'], [6, '']]) {
+    const fields = [...first];
+    fields[index] = value;
+    await selectFile(page, [csvRow(fields, 5)]);
+    await acknowledge(page, ui.outOfScope(2));
+  }
+  expect(state.imports).toHaveLength(0);
+  await selectFile(page, [csvRow(third, 34), csvRow(second, 45)]);
+  const preview = dialog(page, ui.preview);
+  await expect(preview.locator('.objective-score')).toHaveCount(2);
+  await button(preview, ui.confirmReplace).click();
+  await acknowledge(page, ui.imported);
+  expect(state.imports.at(-1).rows).toEqual([
+    { targetId: 'c', matchCode: codeC, rowNumber: 2, score: 34 }, { targetId: 'b', matchCode: codeB, rowNumber: 3, score: 45 }
+  ]);
+  expect(state.targets.map(target => target.score)).toEqual([60, 45, 34]);
+});
+
+test('objective CSV distinguishes identical names and positions without prompting for a person', async ({ page }) => {
+  const state = await setup(page);
+  Object.assign(state.targets[1], { department: 'A', label: 'Alex A' });
+  const twin = [...simpleA.slice(0, -1), codeB];
+  const csv = await downloadTable(page, state.item);
+  expect(csv).toBe('\uFEFF' + [header, csvRow(simpleA, ''), csvRow(twin, ''), csvRow(simpleC, '')].join('\r\n'));
+  await selectFile(page, [csvRow(simpleC, 50), csvRow([...twin.slice(0, -1), codeC], 25)]);
+  await acknowledge(page, ui.outOfScope(3));
+  expect(state.imports).toHaveLength(0);
+  await selectFile(page, [csvRow(twin, 25), csvRow(simpleA, 10), csvRow(simpleC, '')]);
+  const preview = dialog(page, ui.preview);
+  await expect(preview.locator('.objective-score .list-row-title')).toHaveText([
+    ui.entryWithCode('Alex', codeB), ui.entryWithCode('Alex', codeA)
+  ]);
+  await button(preview, ui.confirmReplace).click();
+  await acknowledge(page, ui.imported);
+  expect(state.imports.at(-1).rows).toEqual([
+    { targetId: 'b', matchCode: codeB, rowNumber: 2, score: 25 },
+    { targetId: 'a', matchCode: codeA, rowNumber: 3, score: 10 }
+  ]);
+  expect(state.targets.map(target => target.score)).toEqual([10, 25, null]);
+});
+
+test('objective download refuses a directory missing even one match code', async ({ page }) => {
+  const state = await setup(page);
+  delete state.targets[2].matchCode;
+  await button(page, ui.download).click();
+  await acknowledge(page, ui.missingMatchCode);
+  await expect(button(page, files.save)).toHaveCount(0);
+  state.targets[2].matchCode = codeC;
+  expect(await downloadTable(page, state.item)).toContain(codeC);
+});
+
+test('objective object CSV identifies grouped names and uses the bare title of a single question', async ({ page }) => {
+  const state = await setup(page, { object: true, multi: true });
+  state.item.questions = [questions[0]];
+  Object.assign(state.targets[0], { name: 'Studio', sourceType: 'venue.resources', groupName: 'North', objectId: 'private-1', answers: [60] });
+  Object.assign(state.targets[1], { name: 'Studio', sourceType: 'venue.resources', groupName: 'South', description: 'Room 12', objectId: 'private-2', answers: [70] });
+  Object.assign(state.targets[2], { name: 'Gallery', groupName: '', objectId: 'private-3' });
+  await button(page.locator('.objective-panel'), ui.refresh).click();
+  await expect(page.locator('.objective-item')).toContainText(ui.questionCount(1));
+  const columns = [...objectColumns, 'Hours'].join(',');
+  const csv = await downloadTable(page, state.item);
+  const venue = ui.sourceTypes['venue.resources'];
+  const north = ['Studio', venue, 'North', '', codeA];
+  const south = ['Studio', venue, 'South', 'Room 12', codeB];
+  const gallery = ['Gallery', ui.customEntry, '', '', codeC];
+  expect(csv).toBe('\uFEFF' + [columns, csvRow(north, ''), csvRow(south, ''), csvRow(gallery, '')].join('\r\n'));
+  expect(csv).not.toMatch(/T-[abc]\b|private-|Alex/);
+  for (const [index, value] of ['Gallery', ui.customEntry, 'North', 'Room 13', codeA].entries()) {
+    const fields = [...south];
+    fields[index] = value;
+    await selectFile(page, [csvRow(fields, 5)], 'unknown.csv', columns);
+    await acknowledge(page, ui.outOfScope(2));
+  }
+  expect(state.imports).toHaveLength(0);
+  await selectFile(page, [csvRow(south, 30), csvRow(gallery, 0)], 'objects.csv', columns);
+  await button(dialog(page, ui.preview), ui.confirmReplace).click();
+  await acknowledge(page, ui.imported);
+  expect(state.imports.at(-1).rows).toEqual([
+    { targetId: 'b', matchCode: codeB, rowNumber: 2, score: 30, answers: [30] },
+    { targetId: 'c', matchCode: codeC, rowNumber: 3, score: 0, answers: [0] }
+  ]);
+  expect(state.targets.map(target => target.score)).toEqual([60, 30, 0]);
+});
+
 test('objective assigned admin with no rule access uses the authorized single sheet reader', async ({ page }) => {
-  await setup(page, { admin: true });
+  const state = await setup(page, { admin: true });
   let request;
   await page.route('**/api/parseObjectiveScoreFile', route => {
     request = route.request().postDataJSON();
     if (request.fileName === 'multi.xlsx') return route.fulfill({ json: { status: 'invalid_params', reason: 'singleSheet' } });
-    return route.fulfill({ json: { status: 'success', sheets: [{ headers: header.split(','), rows: [['T-c', 'Bo', '45.7']] }] } });
+    return route.fulfill({ json: { status: 'success', sheets: [{ headers: header.split(','), rows: [[...simpleC, '45.7']] }] } });
   });
   await selectFile(page, [], 'multi.xlsx');
   await acknowledge(page, ui.singleSheet);
@@ -206,6 +320,7 @@ test('objective assigned admin with no rule access uses the authorized single sh
   await button(page, ui.confirmImport).click();
   await acknowledge(page, ui.imported);
   expect(request).toMatchObject({ activityId: 'ac', itemId: 'item', fileName: 'data.xlsx' });
+  expect(state.imports.at(-1).rows).toEqual([{ targetId: 'c', matchCode: codeC, score: 45.7, rowNumber: 2 }]);
   await expect(dialog(page, ui.currentScore)).toContainText('45.7');
 });
 
@@ -247,7 +362,7 @@ test('objective save separates assignment and admin keys, confirms exclusion bef
 test('objective stale revision and unknown write outcome cannot resubmit the preview', async ({ page }) => {
   const state = await setup(page);
   for (const mode of ['conflict', 'dropped', 'failRead']) {
-    await selectFile(page, ['T-a,Alex A,5']);
+    await selectFile(page, [csvRow(simpleA, 5)]);
     await expect(dialog(page, ui.preview)).toBeVisible();
     state[mode] = true;
     await button(page, ui.confirmReplace).click();
@@ -623,7 +738,7 @@ test('objective search uses the activity type and keeps assignment details in th
   await expect(rows).toHaveCount(2);
   await search.fill(' annual ');
   await expect(rows).toHaveCount(1);
-  await expect(rows.locator('.list-row-title')).toHaveText('Alex');
+  await expect(rows.locator('.list-row-title')).toHaveText(ui.entryWithCode('Alex', codeA));
   await expect(rows.locator('.assignment-tags .chip')).toHaveText(['Annual', 'Events', 'Logistics', 'Leader']);
   await page.screenshot({ path: info.outputPath('objective-role.png'), animations: 'disabled' });
   await button(rows.first(), ui.editScore).click();
@@ -639,10 +754,14 @@ test('objective objects retain their name and description search', async ({ page
   Object.assign(state.targets[1], { description: 'Unique object description' });
   await button(page, ui.manualEntry).click();
   const scores = dialog(page, ui.currentScore);
-  const search = scores.getByRole('searchbox', { name: extension.objectSearch });
+  const search = scores.getByRole('searchbox', { name: ui.entrySearch });
+  await expect(search).toHaveAttribute('placeholder', ui.entrySearch);
+  await search.fill('missing');
+  await expect(scores).toContainText(ui.noMatchingEntries);
   await search.fill('unique object');
   await expect(scores.locator('.objective-score')).toHaveCount(1);
-  await expect(scores.locator('.objective-score .list-row-title')).toHaveText('Alex B');
+  await expect(scores.locator('.objective-score .list-row-title')).toHaveText(ui.entryWithCode('Alex', codeB));
+  await expect(scores.locator('.objective-score')).toContainText('Unique object description');
   await expect(scores.locator('.assignment-tags')).toHaveCount(0);
 });
 
@@ -651,12 +770,12 @@ test('objective manual and table entries replace one shared answer set with a si
   const scores = dialog(page, ui.currentScore);
   await button(page, ui.manualEntry).click();
   await scores.getByRole('searchbox').fill('missing');
-  await expect(scores).toContainText(extension.noMatchingObjects);
+  await expect(scores).toContainText(ui.noMatchingEntries);
   await scores.getByRole('searchbox').fill('Alex A');
   await expect(scores.locator('.objective-score')).toHaveCount(1);
   await button(scores.locator('.objective-score').first(), ui.editScore).click();
   const form = dialog(page, ui.openImport);
-  await expect(form).toContainText('Alex A');
+  await expect(form).toContainText(ui.entryWithCode('Alex', codeA));
   await expect(form.locator('input')).toHaveValue('20');
   await expect(form.locator('select')).toHaveValue('40');
   await form.locator('input').fill('32');
@@ -666,7 +785,7 @@ test('objective manual and table entries replace one shared answer set with a si
   await form.locator('input').fill('30');
   await form.locator('select').selectOption('50');
   await button(form, ui.save).click();
-  await expect(dialog(page, ui.manualEntry)).toContainText(ui.manualConfirm('Alex A', true));
+  await expect(dialog(page, ui.manualEntry)).toContainText(ui.manualConfirm(ui.entryWithCode('Alex', codeA), true));
   await button(dialog(page, ui.manualEntry), copy.common.cancel).click();
   expect(state.imports.map(row => row.confirm)).toEqual([false]);
   await button(form, ui.save).click();
@@ -675,13 +794,15 @@ test('objective manual and table entries replace one shared answer set with a si
   expect(state.imports.at(-1).rows).toEqual([{ targetId: 'a', rowNumber: 2, answers: [30, 50], score: 80 }]);
   await expect(scores.locator('.objective-score').first()).toContainText('80');
   await button(scores, picker.close).click();
-  const columns = [ui.targetCode, ui.targetLabel, ...questions.map((q, i) => ui.questionHeader(i + 1, q.question))].join(',');
-  await selectFile(page, ['T-a,Alex A,30,40', 'T-b,Alex B,10,'], 'empty.csv', columns);
+  const columns = [...memberColumns, ...questions.map((q, i) => ui.questionHeader(i + 1, q.question))].join(',');
+  expect(await downloadTable(page, state.item)).toBe('\uFEFF' + [columns, csvRow(simpleA, '', ''),
+    csvRow(simpleB, '', ''), csvRow(simpleC, '', '')].join('\r\n'));
+  await selectFile(page, [csvRow(simpleA, 30, 40), csvRow(simpleB, 10, '')], 'empty.csv', columns);
   await acknowledge(page, ui.invalidAnswers(3, 2));
-  await selectFile(page, ['T-a,Alex A,30,40', 'T-b,Alex B,,'], 'second.csv', columns);
+  await selectFile(page, [csvRow(simpleA, 30, 40), csvRow(simpleB, '', '')], 'second.csv', columns);
   await button(dialog(page, ui.preview), ui.confirmReplace).click();
   await acknowledge(page, ui.imported);
-  expect(state.imports.at(-1).rows).toEqual([{ targetId: 'a', rowNumber: 2, answers: [30, 40], score: 70 }]);
+  expect(state.imports.at(-1).rows).toEqual([{ targetId: 'a', matchCode: codeA, rowNumber: 2, answers: [30, 40], score: 70 }]);
   await expect(scores.locator('.objective-score').first()).toContainText('70');
   await expect(page.locator('.objective-item')).toContainText(ui.progress(2, 3));
   await button(scores.locator('.objective-score').first(), ui.editScore).click();
@@ -804,7 +925,8 @@ test('objective manual server rejection names the question instead of a spreadsh
 test('short dialog preserves toolbar focus, manual answer and both scroll positions', async ({ page }) => {
   const state = await setup(page, { multi: true });
   state.item.questions = Array.from({ length: 12 }, (_, index) => ({ ...questions[0], question:'Input '+index }));
-  state.targets.unshift(...Array.from({ length: 12 }, (_, i) => ({ ...state.targets[0], id:'prior-'+i, label:'Previous '+i })));
+  state.targets.unshift(...Array.from({ length: 12 }, (_, i) => ({ ...state.targets[0], id:'prior-'+i, label:'Previous '+i,
+    matchCode: 'R' + String(i + 1).padStart(16, '0') })));
   await page.setViewportSize({ width: 568, height: 660 });
   await page.reload();
   await button(page, ui.manualEntry).click();
@@ -896,10 +1018,10 @@ test('objective preview keeps the full directory title and the custom label for 
     label: 'Alex · Events · Logistics · Captain', assignmentLabel: 'Events · Logistics' });
   Object.assign(state.targets[1], { assignmentId: 'b', department: 'Events', workGroup: 'Logistics',
     label: 'Alex · Events · Logistics' });
-  await selectFile(page, ['T-a,' + state.targets[0].label + ',90']);
+  await selectFile(page, [csvRow(['Alex', 'Events', raw, '', '', '', codeA], 90)]);
   const preview = dialog(page, ui.preview);
   await expect(preview.locator('.objective-score')).toHaveCount(1);
   await expect(preview.locator('.assignment-tags .chip')).toHaveText(['Events', marked, 'Captain']);
   await preview.screenshot({ path: info.outputPath('group-preview.png') });
-  expect(state.imports[0].rows).toEqual([{ targetId: 'a', rowNumber: 2, score: 90 }]);
+  expect(state.imports[0].rows).toEqual([{ targetId: 'a', matchCode: codeA, rowNumber: 2, score: 90 }]);
 });

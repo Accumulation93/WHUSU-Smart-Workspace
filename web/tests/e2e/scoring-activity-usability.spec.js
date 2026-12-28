@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { mockApi } from './fixtures.js';
-import { expectChipActionGap, expectSolidAction } from './actionSurface.js';
+import { expectChipActionGap, expectSolidAction, expectWhiteGlassAction } from './actionSurface.js';
 import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
@@ -78,10 +78,7 @@ test('the primary action has a solid surface and disables during save', async ({
   const secondary = action.locator('..').locator('.btn-secondary');
   await expect(page.locator('.admin-tabs .tab-active')).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(page.locator('.admin-tabs .tab-active')).toHaveCSS('background-image', /linear-gradient/);
-  await expect(secondary).toHaveCSS('color', 'rgb(30, 41, 59)');
-  await expectSolidAction(secondary);
-  await expect(secondary).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  await expect(secondary).toHaveCSS('border-top-color', 'rgb(220, 225, 233)');
+  await expectWhiteGlassAction(secondary);
   try {
     await action.hover();
     await page.mouse.down();

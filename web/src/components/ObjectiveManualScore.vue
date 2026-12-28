@@ -1,7 +1,12 @@
 <template>
   <GlassDialog :title="ui.openImport" :busy="busy" @close="emit('cancel')">
-    <strong class="section-title break-all">{{ target.roleView ? target.name : target.label || target.name }}</strong>
+    <strong class="section-title break-all">{{ target.entryLabel }}</strong>
     <AssignmentTags v-if="target.roleView" :assignment="target.roleView" :work-group-label="target.roleView.workGroupName" />
+    <div v-if="target.entryTypeLabel" class="row row-wrap">
+      <span class="chip chip-sky ui-static-badge">{{ target.entryTypeLabel }}</span>
+      <span v-if="target.groupName" class="chip ui-static-badge">{{ target.groupName }}</span>
+    </div>
+    <span v-if="target.description" class="field-hint break-all">{{ target.description }}</span>
     <div class="row row-wrap">
       <strong class="break-all">{{ activity.name }}</strong>
       <strong class="break-all">{{ item.name }}</strong>

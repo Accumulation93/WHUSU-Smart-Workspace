@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import { expectChipActionGap } from './actionSurface.js';
 import copy from '../../src/locales/zh-CN/index.js';
+import webCopy from '../../src/locales/zh-CN/shared/web.js';
 import states from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/adminUtils.js';
 import home from '../../src/locales/zh-CN/shared/home.js';
 import accountCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js';
@@ -20,7 +21,15 @@ test('account directory uses account states and never shows server labels or sta
   await expect(page.getByText(accountCopy.copy_f6eb285e87, { exact: true })).toBeVisible();
   await expect(page.getByText(accountCopy.accountStateUnknown, { exact: true })).toBeVisible();
   await expect(page.getByText(accountCopy.copy_8e4abe3d58, { exact: true })).toBeVisible();
-  await expectChipActionGap(page.getByRole('button', { name: copy.admin.memberDetailTitle, exact: true }));
+  const detail = page.getByRole('button', { name: copy.admin.memberDetailTitle, exact: true });
+  await expectChipActionGap(detail);
+  const placement = await detail.evaluate(element => {
+    const row = element.parentElement.getBoundingClientRect();
+    const action = element.getBoundingClientRect();
+    return { widthRatio: action.width / row.width, rightGap: row.right - action.right };
+  });
+  expect(placement.widthRatio).toBeLessThan(0.5);
+  expect(Math.abs(placement.rightGap)).toBeLessThan(1);
   await expect(page.getByText('private_backend_status')).toHaveCount(0);
   await expect(page.getByText(copy.audit.statusLabels.withdrawn, { exact: true })).toHaveCount(0);
   await page.route('**/api/listHrGovernance', route => route.fulfill({ json: { status: 'error', message: 'private_backend_failure' } }));
@@ -28,6 +37,7 @@ test('account directory uses account states and never shows server labels or sta
   await expect(page.locator('.notice-line')).toBeVisible();
   await expect(page.getByText('private_backend_failure')).toHaveCount(0);
   await expect(page.getByText(copy.admin.memberEmpty, { exact: true })).toHaveCount(0);
+  await expect(page.getByText(webCopy.admin.memberCount(0), { exact: true })).toHaveCount(0);
 });
 
 test('administrator list derives its labels locally from permitted values', async ({ page }) => {

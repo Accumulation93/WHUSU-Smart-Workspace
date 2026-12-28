@@ -130,6 +130,13 @@ function scanCompactVisualContract() {
         !/^none(?:\s*!important)?$/.test(value.trim()) && !(compactOnly && value.trim() === 'inset 0 1rpx 0 rgba(255,255,255,.72)'));
     });
   const primaryAction = actions.match(/\.primary-btn:not\(\.ui-choice-mode\),[^{}]*\{([^}]+)\}/);
+  const secondaryAction = actions.match(/\.secondary-btn,\s*\.dialog-btn,[^{}]*\{([^}]+)\}/);
+  if (!secondaryAction || !/background:\s*var\(--ui-action-secondary-fill\);/.test(secondaryAction[1]) ||
+      !/border:\s*1rpx solid var\(--ui-action-secondary-line\);/.test(secondaryAction[1]) ||
+      !/box-shadow:\s*none;/.test(secondaryAction[1]) ||
+      /\.secondary-btn\s*[,{}][^{}]*\{[^}]*\bborder(?:-color)?:[^;]*transparent/i.test(GLOBAL_STYLE)) {
+    findings.push({ file: actionFile, message: '标准次按钮须保留白色玻璃底与可见描边，布局样式不能将边框改为透明' });
+  }
   if (!GLOBAL_STYLE.includes('styles/actions.wxss') || !primaryAction ||
       !/--ui-action-primary-fill:\s*#306bec;/i.test(actions) ||
       !/--ui-action-primary-pressed:\s*#2a61dc;/i.test(actions) ||
@@ -142,7 +149,7 @@ function scanCompactVisualContract() {
       actionShadowDrift ||
       !/--ui-action-danger-fill:\s*#ef4444;/i.test(actions) ||
       !/\.portal-nav-exit\.ui-action-icon\s*\{[^}]*border-radius:\s*50%;/.test(actions)) {
-    findings.push({ file: actionFile, message: '共用主按钮须用钴蓝实底、柔白文字，次操作白底，另设禁用态' });
+    findings.push({ file: actionFile, message: '共用主按钮须用钴蓝实底、柔白文字，图标按钮保留白底，另设禁用态' });
   }
   if (!/@import\s+['"]\.\/styles\/choices\.wxss['"]/.test(GLOBAL_STYLE) ||
       GLOBAL_STYLE.indexOf('styles/choices.wxss') < GLOBAL_STYLE.indexOf('styles/selection-rows.wxss') ||

@@ -3,6 +3,7 @@
 const pool = require('../../../config/db');
 const { generateId } = require('../../../utils/helpers');
 const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
+const identityCrypto = require('../../../core/services/identityCrypto');
 const { parseDecimal, parseAnswers } = require('../utils/objectiveScoreTable');
 const { applicableIds } = require('./objectiveScorePlan');
 const participants = require('../services/participants');
@@ -64,6 +65,28 @@ function entryTarget(row) {
     assignmentLabel: row.assignmentLabel, assignmentNature: row.assignmentNature,
     assignmentNatureLabel: row.assignmentNatureLabel, department: row.department, identity: row.identity,
     identityCategory: row.identityCategory, workGroup: row.workGroup, work_group: row.workGroup };
+}
+
+// 核对码只用于表格与当前名单的对应。录入人和分数版本不参与，换岗、换人或改用另一条规则则失效。
+function matchCodes(ctx, rows) {
+  const codes = new Map();
+  const seen = new Set();
+  const object = ctx.activity.target_kind === 'object';
+  const scope = ['objective-score-entry:v1', ctx.orgId, ctx.activityId, ctx.itemId,
+    rules.config(ctx.item).templateId || '', object ? 'object' : 'assignment'];
+  for (const row of rows) {
+    if (!row.id || (!object && !row.personId)) reject('changed');
+    const fields = object
+      ? [row.sourceType, row.groupName]
+      : [row.personId, row.departmentId, row.department, row.workGroupId, row.workGroup,
+        row.identityCategoryId, row.identity, row.assignmentNature, row.assignmentNatureLabel];
+    const code = 'R' + identityCrypto.hmac(JSON.stringify([scope, row.id, row.name, row.description || '', fields]))
+      .slice(0, 16).toUpperCase();
+    if (seen.has(code) || codes.has(row.id)) reject('changed');
+    seen.add(code);
+    codes.set(row.id, code);
+  }
+  return codes;
 }
 
 async function directory(connection, orgId, actor) {
@@ -238,10 +261,13 @@ async function options(reference, input) {
     const values = await scores(connection, ctx);
     const excludedScoreCount = canManage ? [...values.keys()].filter(id => !ids.has(id)).length : 0;
     const permitted = candidates.filter(row => allowed.has(row.id));
-    const visible = ctx.candidates && activity.target_kind !== 'object'
-      ? (await labeledMembers(connection, orgId, permitted)).map(entryTarget) : permitted;
+    const derivedMembers = ctx.candidates && activity.target_kind !== 'object';
+    const labeled = derivedMembers ? await labeledMembers(connection, orgId, permitted) : permitted;
+    const codes = item ? matchCodes(ctx, labeled) : null;
+    const visible = derivedMembers ? labeled.map(entryTarget) : labeled;
     return { revision: item?.revision || 0, excludedScoreCount,
-      targets: visible.map(row => ({ ...row, score: values.get(row.id)?.score ?? null, answers: values.get(row.id)?.answers ?? null })),
+      targets: visible.map(row => ({ ...row, ...(codes ? { matchCode: codes.get(row.id) } : {}),
+        score: values.get(row.id)?.score ?? null, answers: values.get(row.id)?.answers ?? null })),
       templates: canManage ? await rules.choices(connection, reference) : [],
       members: canManage ? eligible(activity, members) : [], admins: canManage ? admins : [] };
   });
@@ -311,6 +337,12 @@ async function importScores(reference, input) {
     const members = (ctx.candidates || activity.target_kind === 'object') ? [] : await participants.listParticipants(orgId, 'assignment', connection);
     const candidates = ctx.candidates || await targets(connection, orgId, activity, members);
     const applicable = ctx.allowedTargets || applicableIds(item, new Set(candidates.map(row => row.id)));
+    // 旧版和手动录入不传核对码。新版整表复核，预览和确认各自重新取得有权录入的最新名单。
+    let codes;
+    if (input.rows.some(row => row && Object.hasOwn(row, 'matchCode'))) {
+      const allowed = candidates.filter(row => applicable.has(row.id));
+      codes = matchCodes(ctx, activity.target_kind === 'object' ? allowed : await labeledMembers(connection, orgId, allowed));
+    }
     const templateId = rules.config(item).templateId;
     const source = (await rules.linked(connection, orgId, [templateId], true)).get(templateId);
     const existing = await scores(connection, ctx);
@@ -336,6 +368,7 @@ async function importScores(reference, input) {
       }
       if (seen.has(targetId)) reject('duplicateRow', line);
       if (!applicable.has(targetId)) reject('outOfScope', line);
+      if (codes && codes.get(targetId) !== row.matchCode) reject('changed', line);
       if (existing.has(targetId)) overwrittenCount++;
       seen.add(targetId);
       values.push([...key, targetId, score, answers, actor.accountId]);

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { expectCompactAction, expectSolidAction, nativeActionClasses, nativeActionSamples } from './actionSurface.js';
+import { expectCompactAction, expectSolidAction, expectWhiteGlassAction, nativeActionClasses, nativeActionSamples } from './actionSurface.js';
 import scoring from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,6 +12,22 @@ const nativeCopy = createRequire(import.meta.url)(path.join(root, 'shared/locale
 function nativeCss(file, width) {
   return read(file).replace(/@import\s+['"]([^'"]+)['"];?/g, (_, target) => nativeCss(path.join(path.dirname(file), target), width))
     .replace(/(-?\d+(?:\.\d+)?)rpx\b/g, (_, value) => `${Number(value) * width / 750}px`);
+}
+const nativeSecondaryFill = 'linear-gradient(135deg, rgba(255, 255, 255, 0.92) 0%, rgba(235, 243, 255, 0.86) 100%)';
+async function expectNativeSecondary(button) {
+  const surface = await button.evaluate(node => {
+    const style = getComputedStyle(node);
+    return {
+      background: style.backgroundImage, color: style.color, border: style.borderColor,
+      visibleEdges: ['Top', 'Right', 'Bottom', 'Left'].every(side =>
+        parseFloat(style['border' + side + 'Width']) > 0 && style['border' + side + 'Style'] === 'solid'),
+      shadow: style.boxShadow, filter: style.filter, opacity: style.opacity, mask: style.maskImage
+    };
+  });
+  expect(surface).toEqual({
+    background: nativeSecondaryFill, color: 'rgb(30, 41, 59)', border: 'rgba(191, 219, 254, 0.8)',
+    visibleEdges: true, shadow: 'none', filter: 'none', opacity: '1', mask: 'none'
+  });
 }
 const nativePages = [
   '', 'subpackages/main/styles/home.wxss', 'subpackages/main/pages/portal/portal.wxss',
@@ -113,11 +129,40 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 
     expect(toolbar).toContain('button-row ui-action-pair hr-profile-export-quick-actions');
     expect(toolbar).toMatch(/<button class="primary-btn ui-motion-button[^\"]*" catchtap="selectAllHrProfileExportColumns"/);
     expect(toolbar).toMatch(/<button class="secondary-btn ui-motion-button[^\"]*" catchtap="clearHrProfileExportColumns"/);
-    await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>page,view{display:block}${nativeCss('miniprogram/app.wxss', viewport.width)}${nativeCss('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss', viewport.width)}</style><page><view class="ui-overlay"><view class="ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid"><view class="ui-dialog-header"><view class="ui-dialog-title">${nativeCopy.copy_b26bdbb604}</view></view><view class="ui-dialog-body ui-dialog-content"><view class="hr-profile-export-toolbar"><span class="hr-profile-export-count">${nativeCopy.copy_801a88e4a1} 28 ${nativeCopy.copy_4a8754e628}</span><view class="button-row ui-action-pair hr-profile-export-quick-actions"><button id="select" class="primary-btn ui-motion-button">${nativeCopy.copy_00c8a8f256}</button><button id="clear" class="secondary-btn ui-motion-button">${nativeCopy.copy_6888d59833}</button></view></view></view></view></view></page>`);
+    await page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>body{margin:0}page,view,scroll-view{display:block}
+      ${nativeCss('miniprogram/app.wxss', viewport.width)}
+      ${nativeCss('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchStyles.wxss', viewport.width)}</style>
+      <page><view class="modal-mask ui-overlay">
+        <view class="modal-card hr-profile-export-modal ui-dialog-shell ui-dialog-shell--complex ui-dialog-shell--grid">
+          <view class="modal-header ui-dialog-header">
+            <view><view class="modal-title">${nativeCopy.copy_b26bdbb604}</view>
+              <view class="hr-profile-export-note">${nativeCopy.copy_b32daeb84f}</view></view>
+            <view class="modal-close ui-motion-chip ui-action-close">${nativeCopy.copy_09614cef6c}</view>
+          </view>
+          <scroll-view class="modal-body hr-profile-export-body ui-dialog-body ui-dialog-content ui-dialog-scroll--fill ui-dialog-scroll--natural">
+            <view class="hr-profile-export-content ui-dialog-scroll-content">
+              <view class="hr-profile-export-toolbar">
+                <text class="hr-profile-export-count">${nativeCopy.copy_801a88e4a1} 28 ${nativeCopy.copy_4a8754e628}</text>
+                <view class="button-row ui-action-pair hr-profile-export-quick-actions">
+                  <button id="select" class="primary-btn ui-motion-button">${nativeCopy.copy_00c8a8f256}</button>
+                  <button id="clear" class="secondary-btn ui-motion-button">${nativeCopy.copy_6888d59833}</button>
+                </view>
+              </view>
+            </view>
+          </scroll-view>
+          <view class="button-row ui-action-pair hr-profile-export-footer ui-dialog-footer">
+            <button id="cancel" class="secondary-btn ui-motion-button">${nativeCopy.copy_06dbb49961}</button>
+            <button id="export" class="primary-btn ui-motion-button">${nativeCopy.copy_8bad1e0cda}</button>
+          </view>
+        </view>
+      </view></page>`);
+    await expectNativeSecondary(page.locator('#cancel'));
+    await expect(page.locator('#export')).toHaveCSS('background-color', 'rgb(48, 107, 236)');
     expect(await page.evaluate(() => window.innerWidth)).toBe(viewport.width);
     await expect(page.locator('#select')).toHaveCSS('color', 'rgb(248, 250, 255)');
     await expect(page.locator('#select')).toHaveCSS('background-color', 'rgb(48, 107, 236)');
-    await expect(page.locator('#clear')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expectNativeSecondary(page.locator('#clear'));
     await expect(page.locator('#select')).toHaveCSS('background-clip', 'border-box');
     await expect(page.locator('#clear')).toHaveCSS('color', 'rgb(30, 41, 59)');
     const bounds = await page.locator('.hr-profile-export-quick-actions button').evaluateAll(elements => elements.map(element => {
@@ -126,17 +171,23 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 768, height: 1024 
         align: style.alignItems, justify: style.justifyContent, background: style.backgroundImage };
     }));
     expect(Math.abs(bounds[0].y - bounds[1].y)).toBeLessThan(1);
+    expect(bounds.map(box => box.background)).toEqual(['none', nativeSecondaryFill]);
     for (const box of bounds) {
       expect(box.height).toBeGreaterThanOrEqual(40);
       expect(box.height).toBeLessThanOrEqual(52);
       expect(box.scrollWidth).toBeLessThanOrEqual(box.clientWidth);
       expect(box.align).toBe('center');
       expect(box.justify).toBe('center');
-      expect(box.background).toBe('none');
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);
     }
     await page.screenshot({ path: testInfo.outputPath('hr-export-buttons.png') });
+    await page.locator('#clear').evaluate(button => button.classList.add('ui-press-button'));
+    await expectNativeSecondary(page.locator('#clear'));
+    await page.locator('#clear').evaluate(button => { button.disabled = true; });
+    await expect(page.locator('#clear')).toHaveCSS('background-image', 'none');
+    await expect(page.locator('#clear')).toHaveCSS('background-color', 'rgb(241, 241, 242)');
+    await expect(page.locator('#clear')).toHaveCSS('border-top-color', 'rgb(222, 223, 225)');
     await page.locator('#select').evaluate(button => { button.disabled = true; });
     await expect(page.locator('#select')).toHaveCSS('color', 'rgb(101, 117, 139)');
     await expect(page.locator('#select')).toHaveCSS('background-color', 'rgb(241, 241, 242)');
@@ -147,15 +198,17 @@ for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     for (const file of nativePages) {
       await page.setContent(`<style>page,view{display:block}${nativeCss('miniprogram/app.wxss', width)}${file ? nativeCss('miniprogram/' + file, width) : ''}</style><page><view class="page permission-page identity-card"><button id="ordinary" class="secondary-btn identity-card-refresh">Cancel</button><button id="disabled" class="secondary-btn" disabled>Cancel</button><button id="danger" class="danger-btn">Delete</button></view></page>`);
-      await expect(page.locator('#ordinary'), file).toHaveCSS('color', 'rgb(30, 41, 59)');
+      await expectNativeSecondary(page.locator('#ordinary'));
       await expect(page.locator('#disabled'), file).toHaveCSS('color', 'rgb(101, 117, 139)');
+      await expect(page.locator('#disabled'), file).toHaveCSS('background-image', 'none');
+      await expect(page.locator('#danger'), file).toHaveCSS('background-color', 'rgb(239, 68, 68)');
       await expect(page.locator('#danger'), file).toHaveCSS('color', 'rgb(255, 255, 255)');
       const extraClass = file.includes('adminWorkbenchStyles') ? 'hr-template-action'
         : file.includes('/score/') ? 'kb-quick-btn'
           : file.includes('/adminPermissions/') ? 'permission-secondary' : '';
       if (extraClass) {
         await page.locator('#ordinary').evaluate((element, value) => { element.className = value; }, extraClass);
-        await expect(page.locator('#ordinary'), extraClass).toHaveCSS('color', 'rgb(30, 41, 59)');
+        await expectNativeSecondary(page.locator('#ordinary'));
       }
       if (file.includes('/myVenueBookings/')) {
         const navigation = nativeActionSamples().find(row => row.source.startsWith(file.replace('.wxss', '.wxml:')) && row.classes.includes('header-nav-btn'));
@@ -173,11 +226,21 @@ for (const width of [320, 390, 768, 1280]) {
   test(`secondary web controls keep disabled and selected colors at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.setContent(`<style>${['tokens', 'components', 'authorization'].map(name => read(`web/src/styles/${name}.css`)).join('\n')}</style><main class="authorization-workspace"><button id="ordinary" class="btn btn-secondary">Cancel</button><button id="disabled" class="btn btn-secondary" disabled>Cancel</button><div class="choice-grid"><button id="selected" class="btn btn-secondary selected">Selected</button></div><button id="danger" class="btn btn-danger">Delete</button></main>`);
-    await expect(page.locator('#ordinary')).toHaveCSS('color', 'rgb(30, 41, 59)');
+    await expectWhiteGlassAction(page.locator('#ordinary'));
+    await expectSolidAction(page.locator('#disabled'));
     await expect(page.locator('#disabled')).toHaveCSS('color', 'rgb(101, 117, 139)');
     await expect(page.locator('#selected')).not.toHaveCSS('color', 'rgb(30, 41, 59)');
     await expect(page.locator('#danger')).toHaveCSS('color', 'rgb(255, 255, 255)');
     const action = page.locator('#ordinary');
+    await action.hover();
+    await page.mouse.down();
+    try {
+      await expectSolidAction(action);
+      await expect(action).toHaveCSS('background-color', 'rgb(245, 245, 246)');
+    } finally {
+      await page.mouse.up();
+    }
+    await expectWhiteGlassAction(action);
     await action.evaluate(element => { element.className = 'btn-quiet'; });
     await expectCompactAction(action);
     await page.locator('main').evaluate(element => { element.className = ''; });

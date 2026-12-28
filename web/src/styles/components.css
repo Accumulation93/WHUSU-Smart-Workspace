@@ -312,10 +312,14 @@ button:disabled,
 
 .btn-secondary,
 .btn-quiet {
-  border: 1px solid var(--ui-action-secondary-border);
-  background: var(--ui-action-secondary-bg);
+  border: 1px solid var(--ui-neutral-control-border);
+  background: var(--ui-neutral-control-bg);
   color: var(--ui-secondary-text);
   box-shadow: var(--ui-action-secondary-shadow);
+}
+.btn-secondary:where(:not([aria-pressed], [aria-selected], .compact-choice)) {
+  border-color: var(--ui-action-secondary-border);
+  background: var(--ui-action-secondary-bg) no-repeat border-box;
 }
 :where(.btn-secondary, .btn-quiet):where(:not(:disabled, .btn-quiet-primary, .btn-quiet-danger, .btn-revoke, [aria-pressed], [aria-expanded], [aria-selected], .compact-choice)):active {
   background: var(--ui-action-secondary-pressed);
@@ -546,8 +550,8 @@ button:is(.directory-position, .target-card):focus-visible,
 
 /* Selection controls keep the existing state treatment. */
 button:is(.dimension-option, .choice-card, .tag-option, .directory-nature-any, .signing-width-option) {
-  background: var(--ui-action-secondary-bg);
-  border: 1px solid var(--ui-action-secondary-border);
+  background: var(--ui-neutral-control-bg);
+  border: 1px solid var(--ui-neutral-control-border);
   border-radius: var(--ui-compact-radius);
   color: var(--ui-text);
   font-size: inherit;
@@ -588,7 +592,7 @@ button:is(.admin-handle, .booking-handle) {
 button:is(.admin-handle, .booking-handle).end { color: var(--ui-chip-green-text); }
 :is(.admin-handle-label, .booking-handle-label) {
   border-radius: var(--ui-compact-radius);
-  background: var(--ui-action-secondary-bg);
+  background: var(--ui-neutral-control-bg);
   box-shadow: var(--ui-action-secondary-shadow);
   font-weight: var(--ui-weight-emphasis);
 }
@@ -697,6 +701,10 @@ textarea.field-input {
 .list-row-main {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.list-row-main > .btn-quiet {
+  align-self: flex-end;
 }
 
 .list-row-actions {

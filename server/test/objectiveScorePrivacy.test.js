@@ -1,9 +1,18 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { test, beforeEach } = require('node:test');
-const { buildRows } = require('../src/modules/scoring/utils/objectiveScoreTable');
+const { randomBytes } = require('node:crypto');
+const { test, beforeEach, after } = require('node:test');
+const identityCrypto = require('../src/core/services/identityCrypto');
+const { buildRows, parseRows } = require('../src/modules/scoring/utils/objectiveScoreTable');
 const copy = require('../src/locales/zh-CN/objectiveScoring');
+
+const previousSecret = process.env.AUTH_IDENTITY_SECRET;
+process.env.AUTH_IDENTITY_SECRET = randomBytes(48).toString('hex');
+after(() => {
+  if (previousSecret === undefined) delete process.env.AUTH_IDENTITY_SECRET;
+  else process.env.AUTH_IDENTITY_SECRET = previousSecret;
+});
 
 const org = 'test-org';
 const activityId = 'test-activity';
@@ -43,6 +52,7 @@ const db = {
     const orgIndex = sql.split(/org_id\s*=\s*\?/, 1)[0].split('?').length - 1;
     assert.equal(args[orgIndex], org);
     if (sql.includes('FROM score_activities')) return [args.includes(activityId) ? [activity] : []];
+    if (sql.includes('FROM result_publications')) return [[]];
     if (sql.includes('FROM rate_target_rules rule_row') || sql.includes('FROM score_records')) return [[]];
     if (sql.includes('FROM score_objective_items i')) {
       const common = { visibility_json: activity.visibility_json, target_kind: activity.target_kind };
@@ -102,10 +112,84 @@ test('派生规则只返回有权录入的岗位，含零分、答案和旧表�
   assert.equal(target.score, 0);
   assert.deepEqual(target.answers, [0]);
   assert(target.label.includes(target.name));
-  assert.equal(buildRows(response.targets, copy)[1][1], target.label);
+  const questions = (await listing()).items[0].questions;
+  const table = buildRows(response.targets, copy, questions);
+  assert.match(target.matchCode, /^R[0-9A-F]{16}$/);
+  assert.deepEqual(table, [
+    [copy.memberName, copy.department, copy.workGroup, copy.identity, copy.workNature, copy.description, copy.matchCode, 'Question'],
+    ['Name-target', 'Department', 'Group', 'Identity', 'Staff', '', target.matchCode, '']
+  ]);
+  table[1][7] = '0';
+  assert.deepEqual(parseRows(table, copy, questions, response.targets).rows,
+    [{ targetId: 'target', matchCode: target.matchCode, answers: [0], score: 0, rowNumber: 2 }]);
   assert.equal(members[2].student_id, 'PRIVATE-SID-target');
   const raw = await model.options({ organizationId: org }, query);
   assert.doesNotMatch(JSON.stringify(raw), /student_?id|PRIVATE-|person_id|organization_id/i);
+});
+
+test('人员表不泄露内部信息，缺姓名或核对码时不回退到内部编号或拼接标签', async () => {
+  const [target] = (await options()).targets;
+  const privateRow = { ...target, id: 'PRIVATE-ID', assignmentId: 'PRIVATE-ASSIGNMENT',
+    personId: 'PRIVATE-PERSON', studentId: 'PRIVATE-STUDENT', label: 'PRIVATE-LABEL', assignmentLabel: 'PRIVATE-ROLE' };
+  const table = buildRows([privateRow], copy);
+  assert.deepEqual(table[1], ['Name-target', 'Department', 'Group', 'Identity', 'Staff', '', target.matchCode, '']);
+  assert.doesNotMatch(JSON.stringify(table), /PRIVATE-|T-|student_?id|对象|编号/i);
+  assert.throws(() => buildRows([{ ...privateRow, name: ' ' }], copy), { message: copy.missingName });
+  assert.throws(() => buildRows([{ ...privateRow, matchCode: '' }], copy), { message: copy.missingMatchCode });
+  const legacy = [['对象编号', '对象说明', copy.score], ['T-target', target.label, '12']];
+  assert.deepEqual(parseRows(legacy, copy, [], [target]), { rows: [], error: copy.invalidTable });
+});
+
+test('同名同岗仍能按核对码匹配，资料不符、重复或歧义时不保留前面的行', async () => {
+  const [first] = (await options()).targets;
+  const second = { ...first, id: 'second', assignmentId: 'second', matchCode: 'R1122334455667788' };
+  const table = buildRows([first, second], copy);
+  table[1][7] = '11';
+  table[2][7] = '22';
+  const parsed = parseRows(table, copy, [], [second, first]);
+  assert.deepEqual(parsed.rows, [
+    { targetId: first.id, matchCode: first.matchCode, score: 11, rowNumber: 2 },
+    { targetId: second.id, matchCode: second.matchCode, score: 22, rowNumber: 3 }
+  ]);
+  for (const key of ['name', 'department', 'workGroup', 'identity', 'assignmentNatureLabel', 'description']) {
+    assert.deepEqual(parseRows(table, copy, [], [first, { ...second, [key]: 'Other' }]),
+      { rows: [], error: copy.outOfScope(3) });
+  }
+  const third = { ...second, id: 'third', assignmentId: 'third' };
+  assert.deepEqual(parseRows(table, copy, [], [first, second, third]), { rows: [], error: copy.ambiguousRow(3) });
+  assert.deepEqual(parseRows(table, copy, [], [first]), { rows: [], error: copy.outOfScope(3) });
+  assert.deepEqual(parseRows([table[0], table[1], table[1]], copy, [], [first, second]),
+    { rows: [], error: copy.duplicateRow(3) });
+  table[2][7] = '';
+  assert.deepEqual(parseRows(table, copy, [], [first, second, third]).rows, [parsed.rows[0]]);
+});
+
+test('核对码不依赖学号，岗位换人时预览与确认均拒绝旧表，旧客户端无核对码仍可预览', async () => {
+  const [target] = (await options()).targets;
+  const submit = (row, confirm = false) => invoke('importObjectiveScores', {
+    ...query, revision: item.revision, confirm, rows: [row]
+  });
+  const legacy = { targetId: target.id, answers: [4] };
+  const current = { ...legacy, matchCode: target.matchCode };
+  assert.equal((await submit(legacy)).status, 'success');
+  assert.equal((await submit(current)).status, 'success');
+  const original = members[2];
+  try {
+    members[2] = { ...original, student_id: 'different' };
+    assert.equal((await options()).targets[0].matchCode, target.matchCode);
+    members[2] = { ...original, person_id: 'replacement' };
+    assert.notEqual((await options()).targets[0].matchCode, target.matchCode);
+    for (const confirm of [false, true]) assert.equal((await submit(current, confirm)).reason, 'changed');
+    members[2] = { ...original, person_id: '' };
+    assert.equal((await options()).reason, 'changed');
+  } finally { members[2] = original; }
+});
+
+test('不同岗位生成相同核对码时拒绝返回名单', async t => {
+  standalone();
+  item.target_ids = ['target', 'outside'];
+  t.mock.method(identityCrypto, 'hmac', () => 'a'.repeat(64));
+  assert.equal((await options()).reason, 'changed');
 });
 
 test('管理者只收到有效录入人的显示字段，保留旧版标签与不可用记录', async () => {
@@ -139,6 +223,21 @@ test('对象录入只返回对象，跨组织活动和隐藏活动拒绝读取',
   const response = await options();
   assert.equal(response.status, 'success');
   assert.deepEqual(response.targets.map(row => [row.id, row.label]), [['obj', 'Object · Group']]);
+  const [first] = response.targets;
+  const second = { ...first, id: 'second', objectId: 'second', groupName: 'Other', matchCode: 'R1234567890ABCDEF',
+    sourceType: 'hr.departments', description: 'Detail' };
+  const entries = [first, second];
+  const table = buildRows(entries, copy, [], 'object');
+  assert.deepEqual(table, [
+    [copy.entryName, copy.entryType, copy.groupName, copy.description, copy.matchCode, copy.score],
+    ['Object', copy.customEntry, 'Group', '', first.matchCode, ''],
+    ['Object', copy.sourceTypes['hr.departments'], 'Other', 'Detail', second.matchCode, '']
+  ]);
+  table[2][5] = '1';
+  assert.deepEqual(parseRows(table, copy, [], entries, 'object').rows,
+    [{ targetId: 'second', matchCode: second.matchCode, score: 1, rowNumber: 3 }]);
+  assert.deepEqual(parseRows(table, copy, [], [first], 'object'), { rows: [], error: copy.outOfScope(3) });
+  assert.deepEqual(parseRows(table, copy, [], entries, 'assignment'), { rows: [], error: copy.invalidTable });
   assert.equal((await invoke('getObjectiveScoreOptions', { ...query, activityId: 'foreign' })).status, 'forbidden');
   activity.visibility_json = { mode: 'specified', assignmentIds: [] };
   assert.equal((await options()).status, 'forbidden');

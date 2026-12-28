@@ -1,5 +1,13 @@
 # 已经踩过的坑，和现在防止它再出现的东西
 
+## 2026-12-28 人事资料检索、页签和客观分表格
+
+- WX-105 工作台内嵌人事管理的搜索框只有图标，实际输入宽度为 0。父页面的网格样式没有进入嵌套组件。由 hrDirectoryControls 自己定义布局，关键词即时驱动当前列表、全选和导出，岗位性质按展示名称匹配。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/hrDirectoryFilter.test.js miniprogram/subpackages/scoring/pages/admin/tests/personnelUiContract.test.js` 和 `node scripts/hr-governance-integration-test.js`。微信分别从独立管理、工作台进入，实点输入并检查无匹配和清空。
+- WX-106、WEB-55 次要按钮的底色接近卡片，透明边框覆盖公共描边。普通次按钮由共用库定义白色玻璃底及边框，布局层禁止涂透明边。运行 `node scripts/ui-button-library-test.js` 和网页 `secondary-button-color.spec.js`，核对三档的实际底色、边框及原有主操作和紧凑按钮。
+- WX-107 六个人事页签在手机强制等宽导致长标题越界。手机按可见数量分行，六项排两行，权限变化后仍可直接点击全部页签。运行网页 `native-scoring-admin-controls.spec.js`，在微信点击实际人事页签，验证各标题和末项完整可见。
+- WEB-54 人事搜索时总数一直是目录人数，没匹配到的提示与空目录相同，详情按钮被拉伸。结果数读取筛后的名单，加载失败与空目录、无匹配单独显示。运行网页 `authorization-business-entry.spec.js` 并对照实际结果行数。
+- OBJ-01 客观分模板曾把内部键拼在表格中，资料挤在一列，导入时忽略名称。人员与非人员分开列出可见字段，评分表无学号。服务端按组织、活动、录入项和当前资料签发核对码，导入按全列匹配。预览与确认均重新核对授权和核对码，有错整单不写。旧客户端的原有请求和逐个录入仍核对目标范围。运行 `node scripts/scoring-objective-mini-test.js`、`node server/test/objectiveScorePrivacy.test.js`、隔离库 `authorizationIntegration.test.js` 和网页 `objective-scoring.spec.js`，覆盖同名同岗、乱序、零分、部分覆盖、重复、换人和跨表。
+
 ## 2026-12-28 审核修改、操作反馈和页签
 
 - WX-75、WEB-41 微信修改区打开时还能重提旧版，成功后未收起，详情回来前又能发起操作。编辑和重提互斥，写入成功立即关编辑区。第 0 轮草稿单列，不能混入旧轮次或用取消的指定人提交。若回读失败、结果未明或还是上一轮，只能先核实状态。网页创建成功等待切页，处理后先回读。运行 `node --test server/test/auditListRecoveryMini.test.js server/test/auditSubmissionActionPage.test.js` 和网页 `audit-preview.spec.js`、`audit.spec.js`、`audit-signing.spec.js`。在微信用模拟接口核验编辑中重提、保存和重提连点以及每次详情晚于写入返回。

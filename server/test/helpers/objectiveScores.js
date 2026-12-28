@@ -88,24 +88,49 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
   assert.equal((options.members || []).length + (options.admins || []).length, 0);
   assert(!/student_?id|fixture/i.test(JSON.stringify(options)));
 
-  // 与两端共用的模板工具生成工作簿。普通成员只能解析自己被指定导入的项目。
-  const table = buildRows([first, second].map(id => options.targets.find(target => target.id === id)), copy);
-  table[1][2] = '60';
-  table[2][2] = '0';
+  // 同一个人兼两个岗位。故意按相反的顺序匹配名册，验证姓名相同也能按工作性质回到正确岗位。
+  const ordered = [first, second].map(id => options.targets.find(target => target.id === id));
+  const directoryForImport = [...ordered].reverse();
+  const memberColumns = [copy.memberName, copy.department, copy.workGroup, copy.identity, copy.workNature,
+    copy.description, copy.matchCode];
+  assert.equal(directory.targets.some(t => Object.hasOwn(t, 'matchCode')), false);
+  for (const target of ordered) assert.match(target.matchCode, /^R[0-9A-F]{16}$/);
+  assert.notEqual(ordered[0].matchCode, ordered[1].matchCode);
+  const matched = initial.rows.map((value, i) => ({ ...value, matchCode: ordered[i].matchCode }));
+  const scoreColumn = memberColumns.length;
+  const table = buildRows(ordered, copy);
+  assert.deepEqual(table[0], [...memberColumns, copy.score]);
+  assert.deepEqual(table[1].slice(0, 4), table[2].slice(0, 4));
+  assert.notEqual(table[1][4], table[2][4]);
+  assert.doesNotMatch(JSON.stringify(table), /assignment|fixture|student_?id|membership|T-/i);
+  table[1][scoreColumn] = '60';
+  table[2][scoreColumn] = '0';
   const file = { itemId, fileName: 'objective.xlsx', fileBase64: (await buildWorkbookBuffer('scores', table)).toString('base64') };
   const parsed = await success(parse, file);
   const sheet = parsed.sheets[0];
-  const payload = parseRows([sheet.headers, ...sheet.rows], copy);
-  assert.deepEqual(payload.rows, initial.rows);
+  assert.deepEqual([sheet.headers, ...sheet.rows], table);
+  const payload = parseRows([sheet.headers, ...sheet.rows], copy, [], directoryForImport);
+  assert.equal(payload.error, '');
+  assert.deepEqual(payload.rows, matched);
+  const removedRole = parseRows(table, copy, [], [ordered[0]]);
+  assert.deepEqual(removedRole, { rows: [], error: copy.outOfScope(3) });
   const sparse = await buildWorkbookBuffer('scores', [table[0], table[1], [], table[2]]);
   const sparseSheet = (await success(parse, { ...file, fileBase64: sparse.toString('base64') })).sheets[0];
-  assert.deepEqual(parseRows([sparseSheet.headers, ...sparseSheet.rows], copy).rows, [row(first, 60), row(second, 0, 4)]);
+  assert.deepEqual(parseRows([sparseSheet.headers, ...sparseSheet.rows], copy, [], directoryForImport).rows,
+    [matched[0], { ...matched[1], rowNumber: 4 }]);
   const before = await version();
   const preview = await success(upload, { ...initial, rows: payload.rows, confirm: false });
   assert.equal(preview.count, 2);
   assert.equal(preview.overwrittenCount, 0);
   assert.equal(await version(), before);
   const scores = async () => Object.fromEntries((await success(load, { itemId })).targets.map(target => [target.id, target.score]));
+  for (const confirm of [false, true]) {
+    for (const bad of [initial.rows[1], { ...matched[1], matchCode: matched[0].matchCode }, { ...matched[1], matchCode: '' }]) {
+      const rejected = await refused(upload, { ...initial, confirm, rows: [matched[0], bad] }, 'changed');
+      assert.equal(rejected.rowNumber, 3);
+    }
+  }
+  assert.equal(await version(), before);
   assert.deepEqual(await scores(), { [first]: null, [second]: null });
   const committed = await success(upload, { ...initial, rows: payload.rows });
   assert(committed.revision > initial.revision);
@@ -134,10 +159,10 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
   assert.equal(await version(), committedVersion);
   assert.deepEqual(await scores(), { [first]: 60, [second]: 0 });
 
-  table[1][2] = '80';
-  table[2][2] = '';
-  const replacement = { ...update, rows: parseRows(table, copy).rows };
-  assert.deepEqual(replacement.rows, [row(first, 80)]);
+  table[1][scoreColumn] = '80';
+  table[2][scoreColumn] = '';
+  const replacement = { ...update, rows: parseRows(table, copy, [], directoryForImport).rows };
+  assert.deepEqual(replacement.rows, [{ ...matched[0], score: 80 }]);
   const replacePreview = await success(upload, { ...replacement, confirm: false });
   assert.equal(replacePreview.overwrittenCount, 1);
   // 两次确认基于同一版本，只能有一次成功。
@@ -239,15 +264,18 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     for (const row of tasks[0].importers) assert.deepEqual(Object.keys(row).sort(), ['id', 'kind', 'label']);
     const targets = (await success(load, ref)).targets;
     const sheetRows = buildRows([first, second].map(id => targets.find(t => t.id === id)), copy, choice.questions);
-    sheetRows[1].splice(2, 2, '38', '8');
-    sheetRows[2].splice(2, 2, '0', '0');
+    assert.deepEqual(sheetRows[0], [...memberColumns, copy.questionHeader(1, 'entry-one'), copy.questionHeader(2, 'entry-two')]);
+    sheetRows[1].splice(scoreColumn, 2, '38', '8');
+    sheetRows[2].splice(scoreColumn, 2, '0', '0');
     const fileData = await success(parse, { ...ref, fileName: 'entry.xlsx',
       fileBase64: (await buildWorkbookBuffer('entry', sheetRows)).toString('base64') });
-    const imported = parseRows([fileData.sheets[0].headers, ...fileData.sheets[0].rows], copy, choice.questions);
-    assert.equal(imported.rows.length, 2);
-    assert.equal(imported.rows[0].score, 80);
+    const imported = parseRows([fileData.sheets[0].headers, ...fileData.sheets[0].rows], copy, choice.questions, targets);
+    assert.deepEqual(imported.rows, [
+      { ...row(first, 80), answers: [38, 8], matchCode: targets.find(t => t.id === first).matchCode },
+      { ...row(second, 0, 3), answers: [0, 0], matchCode: targets.find(t => t.id === second).matchCode }
+    ]);
     const batch = { ...ref, rows: imported.rows, confirm: true };
-    const invalid = answers => ({ ...batch, rows: [batch.rows[0], { targetId: second, answers }] });
+    const invalid = answers => ({ ...batch, rows: [batch.rows[0], { ...batch.rows[1], answers }] });
     for (const answers of [[1], [1.1, 8], [0, 4], ['', 5], [50, 8, 5]]) {
       await refused(upload, invalid(answers), 'invalidAnswers');
     }
@@ -255,6 +283,8 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     assert((await success(load, ref)).targets.every(t => t.score === null));
     const initialBatch = await success(upload, batch);
     await asRole('grant');
+    const sameTarget = (await success(load, ref)).targets.find(t => t.id === first);
+    assert.equal(sameTarget.matchCode, imported.rows[0].matchCode);
     const answer = { ...ref, revision: initialBatch.revision, confirm: true,
       rows: [{ targetId: first, score: 999, answers: [33, 8] }] };
     const written = await success(upload, answer);
@@ -265,6 +295,9 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     assert.deepEqual(current.find(t => t.id === first).answers, [33, 8]);
     assert.equal(current.find(t => t.id === second).score, 0);
     const siblingRef = { itemId: sibling.itemId, revision: sibling.revision };
+    const otherRule = (await success(load, siblingRef)).targets.find(t => t.id === first);
+    assert.notEqual(otherRule.matchCode, sameTarget.matchCode);
+    await refused(upload, { ...siblingRef, rows: [imported.rows[0]], confirm: true }, 'changed');
     await success(upload, { ...siblingRef, rows: [{ targetId: first, answers: [8, 8] }], confirm: true });
     const totals = await publishedScores();
     assert.equal(totals.get(first).finalScore, 27.5);
@@ -327,11 +360,15 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
     await refused(remove, entry, 'forbidden');
     const value = (targetId, amount) => ({ targetId, answers: [amount, 8] });
     await refused(upload, { ...entry, rows: [value(first, 5), value('foreign', 5)] }, 'outOfScope');
-    assert((await success(load, entry)).targets.every(t => t.score === null));
-    await success(upload, { ...entry, rows: [value(first, 8), value(second, 16)] });
+    const initialTargets = (await success(load, entry)).targets;
+    assert(initialTargets.every(t => t.score === null));
+    const mixedRows = [value(first, 8), value(second, 16)].map(v =>
+      ({ ...v, matchCode: initialTargets.find(t => t.id === v.targetId).matchCode }));
+    await success(upload, { ...entry, rows: mixedRows });
     await asRole(second);
     const shared = await task();
     assert.equal(shared.id, item.id);
+    assert.equal((await success(load, entry)).targets.find(t => t.id === first).matchCode, mixedRows[0].matchCode);
     assert.equal((await success(upload, { ...entry, revision: shared.revision, rows: [value(first, 18)] })).overwrittenCount, 1);
     const targets = (await success(load, entry)).targets;
     assert.doesNotMatch(JSON.stringify(targets), /student_?id|legacy_hr_id|membership_id|person_id/i);
@@ -401,7 +438,30 @@ module.exports = async function verifyObjectiveScores({ admin, post, activityId,
   const objectOptions = await success(load, { activityId: objectActivity, itemId: objectItem.itemId });
   assert.deepEqual(objectOptions.targets.map(target => target.id), [objectId]);
   await refused(upload, { ...input, rows: [row(first, 44)] }, 'outOfScope');
-  const objectImport = await success(upload, { ...input, rows: [row(objectId, 44)] });
+  const objectTable = buildRows(objectOptions.targets, copy, [], 'object');
+  const objectCode = objectOptions.targets[0].matchCode;
+  assert.match(objectCode, /^R[0-9A-F]{16}$/);
+  assert.deepEqual(objectTable, [[copy.entryName, copy.entryType, copy.groupName, copy.description, copy.matchCode, copy.score],
+    ['object-a', copy.customEntry, '', '', objectCode, '']]);
+  objectTable[1][5] = '44';
+  const objectFile = await success(parse, { ...input, fileName: 'entry.xlsx',
+    fileBase64: (await buildWorkbookBuffer('entry', objectTable)).toString('base64') });
+  const [objectSheet] = objectFile.sheets;
+  const objectRows = parseRows([objectSheet.headers, ...objectSheet.rows], copy, [], objectOptions.targets, 'object');
+  assert.deepEqual(objectRows.rows, [{ ...row(objectId, 44), matchCode: objectCode }]);
+  await success(upload, { ...input, rows: objectRows.rows, confirm: false });
+  const describe = description => admin.query(
+    'UPDATE score_activity_objects SET description=? WHERE org_id=? AND activity_id=? AND id=?',
+    [description, orgId, objectActivity, objectId]);
+  await describe('Updated');
+  try {
+    await refused(upload, { ...input, rows: objectRows.rows }, 'changed');
+    assert.equal((await success(load, input)).targets[0].score, null);
+  } finally {
+    await describe('');
+  }
+  const objectImport = await success(upload, { ...input, rows: objectRows.rows });
+  assert.equal((await success(load, input)).targets[0].score, 44);
   const objectScores = new Map((await publication.calculate(admin, objectActivity, orgId)).scores);
   assert.equal(objectScores.size, 1);
   assert.equal(objectScores.get(objectId).finalScore, 11);

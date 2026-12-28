@@ -541,10 +541,10 @@ function applyDirectoryDepartmentFilter(filters, options) {
 
 // 调岗后只保留当前目录中仍能看到和取消的岗位条件。
 function currentDirectoryFilters(filters, options) {
-  const next = { ...filters };
+  const next = { ...emptyHrProfileFilters(), ...filters };
   for (const key of ['assignmentNatures', 'departments', 'identities']) {
     const available = new Set((options[key] || []).map(item => item.value));
-    next[key] = (filters[key] || []).filter(id => available.has(id));
+    next[key] = next[key].filter(id => available.has(id));
   }
   applyDirectoryDepartmentFilter(next, options);
   return next;
@@ -1601,24 +1601,30 @@ module.exports = Behavior({
       }
     },
 
-    refreshHrProfileRows(nextFilters = this.data.hrProfileFilters, nextRawRows = this._hrProfileRawRows || []) {
+    refreshHrProfileRows(nextFilters, queryPatch) {
       // 列表内容被重建（筛选、搜索、排序、重新加载）时清掉触底去重时间窗，
       // 避免新列表刚出现就被上一次追加的时间戳挡住而停在第一批。
       this._hrProfileLoadMoreAt = 0;
+      const nextRawRows = this._hrProfileRawRows || [];
       const filteredRows = applyHrProfileFilters(nextRawRows, nextFilters);
       const actionState = this.buildHrMemberActionState(filteredRows);
       const selected = new Set(actionState.selectedHrMemberIds);
-      this._hrProfileRawRows = nextRawRows.map((item) => Object.assign({}, item, {
-        selected: selected.has(String(item.id || ''))
-      }));
-      this._hrProfileFilteredRows = filteredRows.map((item) => Object.assign({}, item, {
-        selected: selected.has(String(item.id || ''))
-      }));
-      const rawOptions = buildHrProfileFilterOptions(nextRawRows);
-      this.setData(Object.assign({}, actionState, {
-        hrProfileFilterOptions: decorateFilterOptions(rawOptions, nextFilters),
-        hrProfileActiveFilterChips: buildActiveFilterChips(rawOptions, nextFilters),
-      }, buildHrProfileRenderState(this._hrProfileFilteredRows)));
+      const syncSelected = item => {
+        const checked = selected.has(String(item.id || ''));
+        return checked === !!item.selected ? item : { ...item, selected: checked };
+      };
+      this._hrProfileRawRows = nextRawRows.map(syncSelected);
+      this._hrProfileFilteredRows = filteredRows.map(syncSelected);
+      // 关键词、搜索字段和排序不会改变高级筛选可选项，避免每个字都重发字典。
+      const updates = { ...actionState, ...buildHrProfileRenderState(this._hrProfileFilteredRows) };
+      if (queryPatch) {
+        Object.assign(updates, queryPatch, { hrProfileFilters: nextFilters });
+      } else {
+        const rawOptions = buildHrProfileFilterOptions(nextRawRows);
+        updates.hrProfileFilterOptions = decorateFilterOptions(rawOptions, nextFilters);
+        updates.hrProfileActiveFilterChips = buildActiveFilterChips(rawOptions, nextFilters);
+      }
+      this.setData(updates);
     },
 
     loadMoreHrProfileRows() {
@@ -1666,8 +1672,7 @@ module.exports = Behavior({
       const nextFilters = Object.assign({}, this.data.hrProfileFilters, {
         searchField: options[index] && options[index].value || 'all'
       });
-      this.setData({ hrProfileFilters: nextFilters, hrProfileSearchFieldIndex: index });
-      this.refreshHrProfileRows(nextFilters);
+      this.refreshHrProfileRows(nextFilters, { hrProfileSearchFieldIndex: index });
     },
 
     onHrProfileSortChange(e) {
@@ -1676,8 +1681,7 @@ module.exports = Behavior({
       const nextFilters = Object.assign({}, this.data.hrProfileFilters, {
         sortMode: options[index] && options[index].value || 'name_asc'
       });
-      this.setData({ hrProfileFilters: nextFilters, hrProfileSortIndex: index });
-      this.refreshHrProfileRows(nextFilters);
+      this.refreshHrProfileRows(nextFilters, { hrProfileSortIndex: index });
     },
 
     toggleHrProfileAdvancedFilters() {
@@ -1700,34 +1704,19 @@ module.exports = Behavior({
     },
 
     onHrProfileKeywordInput(e) {
-      const displayValue = e.detail.value;
-      this.setData({ _hrInfoKeywordInput: displayValue });
-      this.clearHrInfoKeywordTimer();
-      this._hrInfoKeywordTimer = setTimeout(() => {
-        this._hrInfoKeywordTimer = null;
-        const nextFilters = {
-          ...this.data.hrProfileFilters,
-          keyword: displayValue
-        };
-        this.setData({ hrProfileFilters: nextFilters });
-        this.refreshHrProfileRows(nextFilters);
-      }, 300);
-    },
-
-    clearHrInfoKeywordTimer() {
-      if (!this._hrInfoKeywordTimer) return;
-      clearTimeout(this._hrInfoKeywordTimer);
-      this._hrInfoKeywordTimer = null;
+      if (!this._pageVisible || !this.data.hasPermission || this.data.activeTab !== 'hrInfo' || this.data.hrInfoMode !== 'profiles') return;
+      const keyword = e.detail.value;
+      if (keyword === this.data.hrProfileFilters.keyword) return;
+      // 立即同步列出的成员和操作范围，避免快速全选或导出仍使用上一批人。
+      this.refreshHrProfileRows({ ...this.data.hrProfileFilters, keyword }, {});
     },
 
     resetHrProfileFilters() {
-      this.clearHrInfoKeywordTimer();
       const nextFilters = emptyHrProfileFilters();
       this.setData({
         hrProfileFilters: nextFilters,
         hrProfileSearchFieldIndex: 0,
-        hrProfileSortIndex: 0,
-        _hrInfoKeywordInput: ''
+        hrProfileSortIndex: 0
       });
       this.refreshHrProfileRows(nextFilters);
     },

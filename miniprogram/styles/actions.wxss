@@ -6,6 +6,8 @@ page,
   --ui-action-primary-fill: #306bec;
   --ui-action-primary-text: #f8faff;
   --ui-action-primary-pressed: #2a61dc;
+  --ui-action-secondary-fill: linear-gradient(135deg, rgba(255,255,255,.92) 0%, rgba(235,243,255,.86) 100%);
+  --ui-action-secondary-line: rgba(191,219,254,.8);
   --ui-action-paper: #ffffff;
   --ui-action-line: #dce1e9;
   --ui-action-muted: #f5f5f6;
@@ -32,7 +34,7 @@ text.ui-action-warning {
   text-align: center;
 }
 
-/* 常规按钮。遗留类也只在这里指定外观。 */
+/* 标准次操作沿用原人事管理的白色玻璃底和描边。图标、主操作、紧凑操作各用自己的表面。 */
 .secondary-btn,
 .dialog-btn,
 .sigpad-btn-secondary,
@@ -40,7 +42,15 @@ text.ui-action-warning {
 .pending-toolbar-action,
 .kb-quick-btn,
 .hr-template-action,
-.permission-secondary,
+.permission-secondary {
+  color: var(--ui-secondary-text, #1e293b);
+  border: 1rpx solid var(--ui-action-secondary-line);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-action-secondary-fill);
+  box-shadow: none;
+  font-weight: 700;
+}
+
 .ui-action-muted,
 .ui-action-icon,
 .ui-action-close,
@@ -118,9 +128,6 @@ text.ui-action-warning {
   border: 0;
   box-shadow: none;
 }
-.ui-action-quiet {
-  color: var(--ui-secondary-text, #1e293b);
-}
 .ui-navbar-back,
 .portal-nav-exit.ui-action-icon {
   border-radius: 50%;
@@ -128,8 +135,6 @@ text.ui-action-warning {
   background: var(--ui-action-paper);
 }
 .ui-action-icon.directory-icon-action { border-radius: var(--ui-compact-radius); }
-.ui-action-quiet:active,
-.secondary-btn:active,
 .ui-action-icon:active,
 .ui-action-close:active,
 .ui-action-muted:active,

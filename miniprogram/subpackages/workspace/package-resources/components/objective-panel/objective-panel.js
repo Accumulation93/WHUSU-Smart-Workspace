@@ -4,8 +4,8 @@ const{pageKeyboardBehavior}=require('../../../../../utils/pageKeyboard');
 const copy=require('../../locales/zh-CN/objectiveScoring');
 const{searchPlaceholder:peopleSearch,groupWithDepartment}=require('../../../../../locales/zh-CN/personnelPicker');
 const{objectiveRoleRows,objectiveRoleFilter}=require('../../utils/workGroupLabels');
-const{objectSearch,noMatchingObjects}=require('../../locales/zh-CN/scoringExtension');
-const{buildRows,parseRows,parseDecimal,parseAnswers}=require('../../utils/objectiveScoreTable');
+const{entrySearch:objectSearch,noMatchingEntries:noMatchingObjects}=copy;
+const{buildRows,parseRows,parseDecimal,parseAnswers,entryRows}=require('../../utils/objectiveScoreTable');
 const{inputFile}=require('../../utils/fileIO');
 const{buildCsv,parseCsvContent,saveAndShareFile}=require('../../utils/tableFile');
 const{callFunction}=require('../../../../../utils/api');
@@ -81,6 +81,11 @@ return item.importerId?[{kind:item.importerKind,id:item.importerId,label:item.im
 }
 
 function roleView(row){
+if(row.entryTypeLabel){
+const tags=[{kind:'identity',text:row.entryTypeLabel}];
+if(row.groupName)tags.push({kind:'workGroup',text:row.groupName});
+return{label:row.entryLabel,tags,description:row.description||''};
+}
 const tags=roleTags(row.roleView||{
 assignmentNatureLabel:row.assignmentNatureLabel,departmentName:row.department,
 workGroupName:row.workGroup||row.work_group,identityCategoryName:row.identity||row.identityCategory
@@ -90,7 +95,7 @@ const group=tags.find(tag=>tag.kind==='workGroup');
 if(group)group.text=row.roleView.workGroupName;
 if(row.roleView.roleName)tags.push({kind:'role',text:row.roleView.roleName});
 }
-return{label:tags.length&&row.name?row.name:row.label||row.name||'',tags};
+return{label:row.entryLabel||(tags.length&&row.name?row.name:row.label||row.name||''),tags};
 }
 
 function importerViews(importers,options){
@@ -375,8 +380,8 @@ if(item&&item.revision!==response.revision)throw{data:{reason:'changed'}};
 const scope=importing&&item.scope==='selected'?new Set(item.targetIds):null;
 const directory=importing&&this.data.activity.targetKind==='assignment'
 ?objectiveRoleRows(response.targets,groupWithDepartment):response.targets;
-const targets=directory.filter(row=> !scope||scope.has(row.id))
-.map(row=>row.label|| !row.name?row:{...row,label:row.name});
+const allowed=directory.filter(row=> !scope||scope.has(row.id));
+const targets=importing?entryRows(allowed,copy,this.data.activity.targetKind):allowed;
 this._options={templates:importing?[]:response.templates||[],members:importing?[]:response.members||[],admins:importing?[]:response.admins||[],targets,
 excludedScoreCount:Number(response.excludedScoreCount||0)};
 return targets;
@@ -654,7 +659,8 @@ const questions=questionViews(item.questions,target.answers);
 const score=target.score==null?'':String(target.score);
 this._entryBaseline=questions.length?questions.map(question=>question.value):[score];
 const subject=roleView(target);
-this.setData({manual:{id:target.id,label:target.label||subject.label,title:copy.manualTitle(subject.label),tags:subject.tags,
+this.setData({manual:{id:target.id,label:subject.label,title:copy.manualTitle(subject.label),tags:subject.tags,
+description:subject.description||'',
 entrySession:nextEntrySession(this),questions,score,dirty:false}});
 top(this);
 },
@@ -726,7 +732,14 @@ download(){
 const item=this.data.selectedItem;
 if(!item.canImport||item.locked)return this.notify(item.locked?copy.locked:copy.forbidden);
 return this.run(copy.downloadFailed,async()=>{
-const[header,...rows]=buildRows(this._options.targets,copy,item.questions);
+let table;
+try{
+table=buildRows(this._options.targets,copy,item.questions,this.data.activity.targetKind);
+}catch(error){
+if([copy.missingName,copy.missingMatchCode].includes(error.message))return this.notify(error.message);
+throw error;
+}
+const[header,...rows]=table;
 await saveAndShareFile(buildCsv(header,rows),copy.templateName(item.name).slice(0,-4),'csv');
 });
 },
@@ -756,11 +769,11 @@ if(parsed.status!=='success')return this.notify(reasonText(parsed,copy.previewFa
 if(!parsed.sheets||parsed.sheets.length!==1)return this.notify(copy.singleSheet);
 sheet=parsed.sheets[0];
 }
-const{rows,error}=parseRows(withSourceLines(sheet),copy,item.questions);
+const latest=await this.optionsFor(item,current,true);
+if(!current())return;
+const{rows,error}=parseRows(withSourceLines(sheet),copy,item.questions,latest,this.data.activity.targetKind);
 if(error)return this.notify(error);
-const targets=new Map(this._options.targets.map(row=>[row.id,row]));
-const outside=rows.find(row=> !targets.has(row.targetId));
-if(outside)return this.notify(copy.outOfScope(outside.rowNumber));
+const targets=new Map(latest.map(row=>[row.id,row]));
 const response=await callFunction({name:'importObjectiveScores',
 data:{...itemReference(item),rows,confirm:false}});
 if(!current())return;
