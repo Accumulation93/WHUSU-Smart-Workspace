@@ -14,6 +14,7 @@ function report(error) {
 // 评分事务只更新输入标识。查询和定时任务均在独立的一致性读取中取答卷、答案、应评计划。
 // 写入失败不改变已算出的响应，版本差保留到下一轮，原始评分不依赖后台进程。
 async function run(activityId, orgId, options, calculate) {
+  if (!options.currentTemplateWeights) await require('./submissionQueue').waitForSubmissions(orgId, activityId);
   const { result, projection } = await pool.withTransaction(async connection => {
     const projection = await state.open(connection, orgId, activityId, options.verify);
     const args = { ...options, connection, projection };

@@ -10,6 +10,7 @@ function authorizedResultRead(action, handler) {
     const reference = req.unifiedAuthorization?.reference;
     if (!reference || !req.body?.activityId) return handler(req, res);
     try {
+      await require('./submissionQueue').waitForSubmissions(reference.organizationId, safeString(req.body.activityId));
       const attempts = action === 'read' ? 2 : 1;
       for (let attempt = 0; attempt < attempts; attempt++) {
         // 只读查询可按新记录重算一次。重新鉴权，且不复用上次请求内的名单、规则或任务。

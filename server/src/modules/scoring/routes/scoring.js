@@ -1442,7 +1442,8 @@ router.post('/submitScoreRecord', async (req, res) => {
           || !Number.isSafeInteger(req.body.existingRecordRevision) || req.body.existingRecordRevision < 1))) {
       return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_ba0ae586e3 });
     }
-    release = await acquireSubmission(res);
+    const orgId = await getCurrentOrgId();
+    release = await acquireSubmission(res, orgId, activityId);
     if (res.destroyed || res.writableEnded || req.timedOut) return;
     if (!release) {
       return res.status(503).json({
@@ -1458,7 +1459,6 @@ router.post('/submitScoreRecord', async (req, res) => {
     if (!actorResult.ok || actorResult.actor.type !== 'user') {
       return respondScoringResponse(res, { status: actorResult.status || 'forbidden', message: actorResult.message || localeCopy.copy_4e84385ce1 });
     }
-    const orgId = await getCurrentOrgId();
     const granularity = participantService.normalizeGranularity();
     const [scorerRecord, targetRecord] = await Promise.all([
       participantService.resolveActorParticipant(orgId, actorResult.actor, granularity),

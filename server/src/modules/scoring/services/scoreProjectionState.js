@@ -88,8 +88,11 @@ class ScoreProjection {
     if (typeof context === 'string') {
       try { context = JSON.parse(context); } catch { context = null; }
     }
-    const target = { target_id, target_assignment_id, target_person_id, target_context_snapshot: context };
-    this.facts.set(record.id, { stamp: record.stamp, fact, target });
+    // 只对新读到的上下文去除学号，不重复遍历所有已保存答卷的逐题字段。
+    const [targetContext, participant] = JSON.parse(JSON.stringify([context, fact.target],
+      (key, value) => key === 'studentId' || key === 'student_id' ? undefined : value));
+    const target = { target_id, target_assignment_id, target_person_id, target_context_snapshot: targetContext };
+    this.facts.set(record.id, { stamp: record.stamp, fact: { ...fact, target: participant }, target });
   }
 
   // 只把已生效的答卷纳入成绩依赖。补齐最后一份或撤回时，整组的依赖随之变化。
@@ -145,11 +148,16 @@ class ScoreProjection {
     for (const group of result.calculationGroups) targets.get(group.targetId).groups.push(group);
     // 相同评分人的整组名单只存一份，避免 N 份答卷各自序列化 N 个必评人。
     const requirements = new Map();
-    for (const { fact } of this.facts.values()) requirements.set(fact.completionKey, fact.required);
+    const facts = [];
+    for (const [id, row] of this.facts) {
+      const { required, ...fact } = row.fact;
+      requirements.set(fact.completionKey, required);
+      facts.push([id, { stamp: row.stamp, fact, target: row.target }]);
+    }
     const encoded = JSON.stringify({
       orgId: this.orgId, activityId: this.activityId, revision: this.revision,
-      format: model.FORMAT, requirements: [...requirements], facts: [...this.facts], targets: [...targets]
-    }, (key, value) => key === 'required' || key === 'studentId' || key === 'student_id' ? undefined : value);
+      format: model.FORMAT, requirements: [...requirements], facts, targets: [...targets]
+    });
     const payload = await compress(encoded, { level: 1 });
     const checksum = digest(payload);
     this.checksum = checksum.toString('hex');

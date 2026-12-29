@@ -210,13 +210,13 @@ async function markRead(notificationId, actor, options = {}) {
   const result = await pool.withTransaction(async connection => {
     const access = await authorization.prepare(connection, actor, orgId, options.authorizationReference);
     const scope = access.scope('read');
-    const where = `id = ? AND org_id = ? AND recipient_type = ? AND recipient_id = ?
+    const recipientScope = `recipient_type = ? AND recipient_id = ?
       AND ${options.submissionsOnly ? submissionTypes : '1 = 1'}
       AND ${visibleSql} AND ${lifecycleSql} AND ${scope.sql}`;
     const params = [notificationId, orgId, actor.type, actor.id, personId, actor.assignmentId || null, ...scope.params];
-    const [updateResult] = await connection.query(`UPDATE notifications SET is_read = 1 WHERE ${where} AND is_read = 0`, params);
+    const [updateResult] = await connection.query(`UPDATE notifications SET is_read = 1 WHERE id = ? AND org_id = ? AND ${recipientScope} AND is_read = 0`, params);
     if (updateResult.affectedRows > 0) return { found: true, changed: true };
-    const [rows] = await connection.query(`SELECT is_read FROM notifications WHERE ${where} LIMIT 1`, params);
+    const [rows] = await connection.query(`SELECT is_read FROM notifications WHERE id = ? AND org_id = ? AND ${recipientScope} LIMIT 1`, params);
     return { found: rows.length > 0, changed: false };
   });
   return { ...result, unreadCount: result.found && !options.deferCount ? await getUnreadCountForRecipient(actor, options) : null };

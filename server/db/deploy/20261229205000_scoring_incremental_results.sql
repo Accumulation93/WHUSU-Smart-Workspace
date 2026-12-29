@@ -20,6 +20,15 @@ CREATE TABLE IF NOT EXISTS scoring_result_projections (
   CONSTRAINT fk_srp_activity FOREIGN KEY (activity_id) REFERENCES score_activities(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 顺序读取只需组织、活动、提交时间和记录标识。避免每批复核反复加载整场大字段排序。
+SET @score_order_index = IF(EXISTS(
+  SELECT 1 FROM information_schema.statistics
+   WHERE table_schema = DATABASE() AND table_name = 'score_records' AND index_name = 'idx_sr_projection_order'
+), 'SELECT 1', 'ALTER TABLE score_records ADD INDEX idx_sr_projection_order (org_id,activity_id,submitted_at,id), ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE score_order_stmt FROM @score_order_index;
+EXECUTE score_order_stmt;
+DEALLOCATE PREPARE score_order_stmt;
+
 -- 标记随主事务一起提交/回滚。原记录删除时外键清除标记，重建同 ID 也不能复用旧值。
 CREATE TRIGGER IF NOT EXISTS cv_projection_score_records_i
 AFTER INSERT ON score_records FOR EACH ROW

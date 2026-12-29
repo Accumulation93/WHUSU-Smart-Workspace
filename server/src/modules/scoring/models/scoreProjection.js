@@ -66,7 +66,7 @@ async function publicStatus(orgId, activityId) {
   const [rows] = await pool.query(
     `SELECT CAST(COALESCE(SUM(IF(v.org_id='*',0,v.version)),0) AS CHAR) AS org,
             CAST(COALESCE(SUM(IF(v.org_id='*',v.version,0)),0) AS CHAR) AS global,
-            (SELECT SHA2(payload,256) FROM scoring_result_projections
+            (SELECT LOWER(HEX(checksum)) FROM scoring_result_projections
               WHERE org_id=? AND activity_id=? AND format_version=? AND checksum=UNHEX(SHA2(payload,256))) AS checksum
        FROM cache_domain_versions v WHERE v.org_id IN ('*',?) AND v.domain IN ('directory','scoring')`,
     [orgId, activityId, FORMAT, orgId]);

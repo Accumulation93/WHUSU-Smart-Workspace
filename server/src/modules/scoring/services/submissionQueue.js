@@ -39,6 +39,47 @@ function createSubmissionQueue(limit, maxWaiting, waitMs) {
 
 // 常规池有 20 个连接，评分预读会并行查询。给其他业务留出余量并早于客户端超时结束排队。
 const poolSize = Number.parseInt(process.env.DB_POOL_LIMIT || '20', 10);
-const acquireSubmission = createSubmissionQueue(Math.max(1, Math.min(6, Math.floor(poolSize / 3))), 200, 8000);
+const limit = Math.max(1, Math.min(6, Math.floor(poolSize / 3)));
+const acquire = createSubmissionQueue(limit, 200, 8000);
+const bursts = new Map();
 
-module.exports = { acquireSubmission, createSubmissionQueue };
+// 只跟踪本进程同组织、同活动的请求。排队时不持有连接，取消、超时和异常都必须注销。
+async function acquireSubmission(res, orgId, activityId) {
+  const key = JSON.stringify([orgId, activityId]);
+  let group = bursts.get(key);
+  if (!group) {
+    group = { count: 0, listeners: new Set() };
+    bursts.set(key, group);
+  }
+  group.count++;
+  let done = false;
+  function leave() {
+    if (done) return;
+    done = true;
+    if (--group.count) return;
+    bursts.delete(key);
+    for (const resolve of group.listeners) resolve();
+  }
+  let release;
+  try { release = await acquire(res); }
+  finally { if (!release) leave(); }
+  if (!release) return null;
+  return () => { release(); leave(); };
+}
+
+// 已经排队时才让出计算资源。此处不判断成绩是否有效，跨进程仍依赖数据库版本和权限复核。
+function waitForSubmissions(orgId, activityId) {
+  const group = bursts.get(JSON.stringify([orgId, activityId]));
+  if (!group || group.count <= limit) return;
+  return new Promise(resolve => {
+    const timer = setTimeout(finish, 8000);
+    function finish() {
+      clearTimeout(timer);
+      group.listeners.delete(finish);
+      resolve();
+    }
+    group.listeners.add(finish);
+  });
+}
+
+module.exports = { acquireSubmission, createSubmissionQueue, waitForSubmissions };
