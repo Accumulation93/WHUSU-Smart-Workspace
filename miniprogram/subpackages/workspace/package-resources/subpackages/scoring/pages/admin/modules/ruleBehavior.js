@@ -1,234 +1,234 @@
-const _0=require('../../../../../../../../utils/appToast');
-const _1=require('../../../../../utils/workGroupScope');
+const appToast=require('../../../../../../../../utils/appToast');
+const _0=require('../../../../../utils/workGroupScope');
 const{groupLabels}=require('../../../../../utils/workGroupLabels');
-const _2=require('../../../../../utils/actionFeedback');
-const _3=require('../../../../../locales/zh-CN/scoringExtension');
+const _1=require('../../../../../utils/actionFeedback');
+const _2=require('../../../../../locales/zh-CN/scoringExtension');
 const ruleCommon=require('../../../../../../../../locales/zh-CN/common');
-const _4=require('../../../../../locales/zh-CN/objectiveScoring');
-const _5=[{value:'all_objects',label:_3.allObjects},{value:'object_groups',label:_3.objectGroups},{value:'specific_objects',label:_3.specifiedObjects}];
-const _6=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');
+const _3=require('../../../../../locales/zh-CN/objectiveScoring');
+const _4=[{value:'all_objects',label:_2.allObjects},{value:'object_groups',label:_2.objectGroups},{value:'specific_objects',label:_2.specifiedObjects}];
+const _5=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/ruleBehavior');
 const{format:localeFormat}=require('../../../../../locales/runtime');
 
 
-const _7=require('./adminUtils');
+const _6=require('./adminUtils');
 const{revealScoringEditor}=require('./editorNavigation');
-const{RULE_SCOPE_OPTIONS,emptyRuleForm,emptyRuleFilters,buildRuleListItem,buildRuleFilterOptions,markSelectedRules,filterRuleList,normalizeRuleFilters,createSelectedRuleIdMap,getScopeLabel,buildRuleClausesForBatchApply,buildRuleClausesForSave,normalizeClauseForEdit,moveItem,refreshTemplateConfigSortOrder,buildScorerUnknownRatioPolicy}=_7;
-const _8=require('../../../../../../../../utils/orgSession');
+const{RULE_SCOPE_OPTIONS,emptyRuleForm,emptyRuleFilters,buildRuleListItem,buildRuleFilterOptions,markSelectedRules,filterRuleList,normalizeRuleFilters,createSelectedRuleIdMap,getScopeLabel,buildRuleClausesForBatchApply,buildRuleClausesForSave,normalizeClauseForEdit,moveItem,refreshTemplateConfigSortOrder,buildScorerUnknownRatioPolicy}=_6;
+const _7=require('../../../../../../../../utils/orgSession');
 const{createResultError}=require('../../../../../../../../utils/api');
 const{navigateToTrustedRoute}=require('../../../../../../../../utils/trustedNavigation');
-const _9=require('../../../../../../../../locales/zh-CN/identityNatureRelations');
+const _8=require('../../../../../../../../locales/zh-CN/identityNatureRelations');
 
-const _a=_3.participantScope;
-const _b=require('../../../../../utils/pickerList');
-const _c=require('../../../../../../../../locales/zh-CN/personnelPicker');
+const _9=_2.participantScope;
+const _a=require('../../../../../utils/pickerList');
+const _b=require('../../../../../../../../locales/zh-CN/personnelPicker');
 const{objectChoiceFilters,sameDepartmentChoices}=require('../../../../../utils/scoringObjectChoices');
-const _d=[
-['natureIds','ruleNatureList',_a.nature,_a.sameNature],
-['departmentIds','departmentList',_a.department,_a.sameDepartment],
-['workGroupIds','ruleWorkGroups',_a.workGroup,_a.sameWorkGroup],
-['identityIds','identityList',_a.identity,_a.sameIdentity]
+const _c=[
+['natureIds','ruleNatureList',_9.nature,_9.sameNature],
+['departmentIds','departmentList',_9.department,_9.sameDepartment],
+['workGroupIds','ruleWorkGroups',_9.workGroup,_9.sameWorkGroup],
+['identityIds','identityList',_9.identity,_9.sameIdentity]
 ];
-const _e=[{value:'criteria',label:_a.conditions},{value:'assignments',label:_a.assignments}].concat(RULE_SCOPE_OPTIONS||[]);
+const _d=[{value:'criteria',label:_9.conditions},{value:'assignments',label:_9.assignments}].concat(RULE_SCOPE_OPTIONS||[]);
 
-function notifyRuleChange(_f){
-if(typeof _f.invalidateScoreResultsCache==='function')_f.invalidateScoreResultsCache();
-if(_f.data.embeddedWorkbench)_f.triggerEvent('ruleschanged');
+function notifyRuleChange(_e){
+if(typeof _e.invalidateScoreResultsCache==='function')_e.invalidateScoreResultsCache();
+if(_e.data.embeddedWorkbench)_e.triggerEvent('ruleschanged');
 }
 
-function scorerCriteria(_g){
-if(_g.scorerCriteria)return _g.scorerCriteria;
-if(_g.scorerSelection==='criteria')return{};
-if(_g.scorerSelection==='assignments')return emptyRuleForm(true).scorerCriteria;
+function scorerCriteria(_f){
+if(_f.scorerCriteria)return _f.scorerCriteria;
+if(_f.scorerSelection==='criteria')return{};
+if(_f.scorerSelection==='assignments')return emptyRuleForm(true).scorerCriteria;
 return{
-natureIds:_g.natureIds&&_g.natureIds.length?_g.natureIds:null,
-departmentIds:_g.scorerDepartmentId?[_g.scorerDepartmentId]:null,
-workGroupIds:null,identityIds:_g.scorerIdentityId?[_g.scorerIdentityId]:null
+natureIds:_f.natureIds&&_f.natureIds.length?_f.natureIds:null,
+departmentIds:_f.scorerDepartmentId?[_f.scorerDepartmentId]:null,
+workGroupIds:null,identityIds:_f.scorerIdentityId?[_f.scorerIdentityId]:null
 };
 }
 
 
-function displayClauseScope(_g){
-return _g.clauseScope==='all_people'&&Array.isArray(_g.clauseNatureIds)&&_g.clauseNatureIds.length
-?'criteria':_g.clauseScope;
+function displayClauseScope(_f){
+return _f.clauseScope==='all_people'&&Array.isArray(_f.clauseNatureIds)&&_f.clauseNatureIds.length
+?'criteria':_f.clauseScope;
 }
 
-function targetCriteria(_g){
-if(_g.clauseScope==='criteria')return _g.clauseTargetCriteria||{};
-const _h=_g.clauseScope&&_g.clauseScope.indexOf('same_work_group')===0;
-const _i=_h||_g.clauseScope&&_g.clauseScope.indexOf('same_department')===0;
-const _j=['same_department_identity','same_work_group_identity','identity_only'].includes(_g.clauseScope);
+function targetCriteria(_f){
+if(_f.clauseScope==='criteria')return _f.clauseTargetCriteria||{};
+const _g=_f.clauseScope&&_f.clauseScope.indexOf('same_work_group')===0;
+const _h=_g||_f.clauseScope&&_f.clauseScope.indexOf('same_department')===0;
+const _i=['same_department_identity','same_work_group_identity','identity_only'].includes(_f.clauseScope);
 return{
-natureIds:_g.clauseNatureIds&&_g.clauseNatureIds.length?_g.clauseNatureIds:null,
-departmentIds:_i?'same':null,workGroupIds:_h?'same':null,
-identityIds:_j?(_g.clauseTargetIdentityId?[_g.clauseTargetIdentityId]:[]):null
+natureIds:_f.clauseNatureIds&&_f.clauseNatureIds.length?_f.clauseNatureIds:null,
+departmentIds:_h?'same':null,workGroupIds:_g?'same':null,
+identityIds:_i?(_f.clauseTargetIdentityId?[_f.clauseTargetIdentityId]:[]):null
 };
 }
 
 function criterionName(key,item){
-if(!item)return _3.visibilityGroups.unavailableOption;
+if(!item)return _2.visibilityGroups.unavailableOption;
 return key==='workGroupIds'?item.groupLabel||item.name:item.displayName||item.name;
 }
 
-function criterionOptions(_k,_l,key,ids){
-const field=_d.find(_m=>_m[0]===key);
-const _n=new Set(ids);
+function criterionOptions(_j,_k,key,ids){
+const field=_c.find(_l=>_l[0]===key);
+const _m=new Set(ids);
 const options=[];
-const _o=new Map(_b(_k.departmentList).map(row=>[row.id,row.name]));
-for(const item of _b(_k[field[1]])){
-const _p=_n.delete(item.id);
-const _q=key==='workGroupIds'&& !_1.allowed(_l.departmentIds,item);
-const _r=key==='identityIds'&&Array.isArray(_l.natureIds)
-&&_l.natureIds.length>0&&item.natureIds&& !item.natureIds.some(id=>_l.natureIds.includes(id));
-const removeOnly= !!(_q||_r);
-if(!_p&&removeOnly)continue;
-const _s={id:item.id,name:criterionName(key,item),removeOnly};
-if(_q&&item.departmentId)_s.unavailableReason=_a.groupMismatch;
-if(_r&&item.natureIds.length)_s.unavailableReason=_9.incompatible;
+const _n=new Map(_a(_j.departmentList).map(row=>[row.id,row.name]));
+for(const item of _a(_j[field[1]])){
+const _o=_m.delete(item.id);
+const _p=key==='workGroupIds'&& !_0.allowed(_k.departmentIds,item);
+const _q=key==='identityIds'&&Array.isArray(_k.natureIds)
+&&_k.natureIds.length>0&&item.natureIds&& !item.natureIds.some(id=>_k.natureIds.includes(id));
+const removeOnly= !!(_p||_q);
+if(!_o&&removeOnly)continue;
+const _r={id:item.id,name:criterionName(key,item),removeOnly};
+if(_p&&item.departmentId)_r.unavailableReason=_9.groupMismatch;
+if(_q&&item.natureIds.length)_r.unavailableReason=_8.incompatible;
 if(key==='workGroupIds'){
-if(_s.name!==item.name)_s.originalName=item.name;
-_s.departmentId=item.departmentId;
-_s.departmentName=_o.get(item.departmentId)||item.departmentName||'';
+if(_r.name!==item.name)_r.originalName=item.name;
+_r.departmentId=item.departmentId;
+_r.departmentName=_n.get(item.departmentId)||item.departmentName||'';
 }
-options.push(_s);
+options.push(_r);
 }
-for(const id of _n)options.push({id,name:_3.visibilityGroups.unavailableOption,removeOnly:true});
+for(const id of _m)options.push({id,name:_2.visibilityGroups.unavailableOption,removeOnly:true});
 return options;
 }
 
-function criterionRows(_k,_l,target){
-const modes=[_a.any,_a.specified];
-if(target)modes.push(_a.same);
-return _d.map(([key,list,label])=>{
-const _n=_l[key];
-const mode=_n===null?0:_n==='same'&&target?2:1;
-const ids=Array.isArray(_n)?_n:[];
-const _t=ids.length===1&&_b(_k[list]).find(item=>item.id===ids[0]);
-const summary=mode!==1?'':ids.length===1?criterionName(key,_t):_c.selectedCount(ids.length);
-const departmentName=key==='workGroupIds'&&_t?_t.departmentName||'':'';
+function criterionRows(_j,_k,target){
+const modes=[_9.any,_9.specified];
+if(target)modes.push(_9.same);
+return _c.map(([key,list,label])=>{
+const _m=_k[key];
+const mode=_m===null?0:_m==='same'&&target?2:1;
+const ids=Array.isArray(_m)?_m:[];
+const _s=ids.length===1&&_a(_j[list]).find(item=>item.id===ids[0]);
+const summary=mode!==1?'':ids.length===1?criterionName(key,_s):_b.selectedCount(ids.length);
+const departmentName=key==='workGroupIds'&&_s?_s.departmentName||'':'';
 return{key,label,modes,mode,summary,departmentName};
 });
 }
 
-function applyRuleCriterion(_f,target,key,_u,_v){
-const _g=_f.data.ruleForm;
-const _w={...(target?targetCriteria(_g):scorerCriteria(_g)),[key]:_u};
-if(key==='departmentIds'&&Array.isArray(_w.workGroupIds)){
-const _x=_1.conflicts(_u,_w.workGroupIds,_b(_f.data.ruleWorkGroups));
-_w.workGroupIds=_1.retain(_w.workGroupIds,_x);
+function applyRuleCriterion(_e,target,key,_t,_u){
+const _f=_e.data.ruleForm;
+const _v={...(target?targetCriteria(_f):scorerCriteria(_f)),[key]:_t};
+if(key==='departmentIds'&&Array.isArray(_v.workGroupIds)){
+const _w=_0.conflicts(_t,_v.workGroupIds,_a(_e.data.ruleWorkGroups));
+_v.workGroupIds=_0.retain(_v.workGroupIds,_w);
 }
 const field=target?'ruleTargetRows':'ruleScorerRows';
-const _y={..._v,[field]:criterionRows(_f.data,_w,target)};
-_f.setData(target?{
-'ruleForm.clauseScope':'criteria','ruleForm.clauseScopeLabel':_a.conditions,
-ruleScopeDisplay:'criteria',ruleScopeDisplayLabel:_a.conditions,
-'ruleForm.clauseTargetCriteria':_w,..._y
-}:{'ruleForm.scorerSelection':'criteria','ruleForm.scorerCriteria':_w,..._y});
+const _x={..._u,[field]:criterionRows(_e.data,_v,target)};
+_e.setData(target?{
+'ruleForm.clauseScope':'criteria','ruleForm.clauseScopeLabel':_9.conditions,
+ruleScopeDisplay:'criteria',ruleScopeDisplayLabel:_9.conditions,
+'ruleForm.clauseTargetCriteria':_v,..._x
+}:{'ruleForm.scorerSelection':'criteria','ruleForm.scorerCriteria':_v,..._x});
 }
 
-const _z={ruleObjectPicker:false,ruleCriterionTitle:'',ruleObjectOptions:[],ruleObjectValue:[],ruleObjectFilters:null};
+const _y={ruleObjectPicker:false,ruleCriterionTitle:'',ruleObjectOptions:[],ruleObjectValue:[],ruleObjectFilters:null};
 
-function scopeError(_k,_l,target){
-for(const[key,list]of _d){
-const ids=_l&&_l[key];
-if(_l&&(ids===null||target&&ids==='same'))continue;
-if(!Array.isArray(ids)|| !ids.length)return _a.incomplete;
+function scopeError(_j,_k,target){
+for(const[key,list]of _c){
+const ids=_k&&_k[key];
+if(_k&&(ids===null||target&&ids==='same'))continue;
+if(!Array.isArray(ids)|| !ids.length)return _9.incomplete;
 for(const id of ids){
-const item=_b(_k[list]).find(row=>row.id===id);
-if(!item)return _a.unavailable;
-if(key==='workGroupIds'&&Array.isArray(_l.departmentIds)
-&& !_l.departmentIds.includes(item.departmentId))return _a.groupMismatch;
-if(key==='identityIds'&&Array.isArray(_l.natureIds)
-&&item.natureIds&& !item.natureIds.some(_u=>_l.natureIds.includes(_u)))return _9.incompatible;
+const item=_a(_j[list]).find(row=>row.id===id);
+if(!item)return _9.unavailable;
+if(key==='workGroupIds'&&Array.isArray(_k.departmentIds)
+&& !_k.departmentIds.includes(item.departmentId))return _9.groupMismatch;
+if(key==='identityIds'&&Array.isArray(_k.natureIds)
+&&item.natureIds&& !item.natureIds.some(_t=>_k.natureIds.includes(_t)))return _8.incompatible;
 }
 }
 return'';
 }
 
-function assignmentError(_k,ids,_10){
-if(!ids|| !ids.length)return _10;
-return _k.rulesLoadedFor&&ids.some(id=> !_k.ruleAssignments.some(row=>row.assignmentId===id))?_a.unavailable:'';
+function assignmentError(_j,ids,_z){
+if(!ids|| !ids.length)return _z;
+return _j.rulesLoadedFor&&ids.some(id=> !_j.ruleAssignments.some(row=>row.assignmentId===id))?_9.unavailable:'';
 }
 
-function validateScopes(_k,_g,clauses){
+function validateScopes(_j,_f,clauses){
 let error='';
-if(_g&&_g.scorerSelection==='criteria')error=scopeError(_k,_g.scorerCriteria,false);
-if(_g&&_g.scorerSelection==='assignments')error=assignmentError(_k,_g.scorerAssignmentIds,_3.scorersRequired);
+if(_f&&_f.scorerSelection==='criteria')error=scopeError(_j,_f.scorerCriteria,false);
+if(_f&&_f.scorerSelection==='assignments')error=assignmentError(_j,_f.scorerAssignmentIds,_2.scorersRequired);
 for(const clause of clauses){
 if(error)break;
-if(clause.scopeType==='criteria')error=scopeError(_k,clause.targetCriteria,true);
-if(clause.scopeType==='assignments')error=assignmentError(_k,clause.targetAssignmentIds,_a.targetsRequired);
+if(clause.scopeType==='criteria')error=scopeError(_j,clause.targetCriteria,true);
+if(clause.scopeType==='assignments')error=assignmentError(_j,clause.targetAssignmentIds,_9.targetsRequired);
 }
-if(error)_0.showToast({title:error,icon:'none'});
+if(error)appToast.showToast({title:error,icon:'none'});
 return!error;
 }
 
-function filterPairs(row,_k){
+function filterPairs(row,_j){
 if(row.scorerSelection==='conditions')return[[row.scorerDepartment,row.scorerIdentity]];
-const _n=row.scorerSelection==='assignments'?new Set(row.scorerAssignmentIds):null;
+const _m=row.scorerSelection==='assignments'?new Set(row.scorerAssignmentIds):null;
 const c=row.scorerCriteria;
-const _11=new Map();
-for(const task of _k.ruleAssignments||[]){
-if(_n? !_n.has(task.assignmentId):!c
+const _10=new Map();
+for(const task of _j.ruleAssignments||[]){
+if(_m? !_m.has(task.assignmentId):!c
 ||(Array.isArray(c.natureIds)&& !c.natureIds.includes(task.assignmentNature))
 ||(Array.isArray(c.departmentIds)&& !c.departmentIds.includes(task.departmentId))
 ||(Array.isArray(c.identityIds)&& !c.identityIds.includes(task.identityCategoryId))
 ||(Array.isArray(c.workGroupIds)&& !c.workGroupIds.includes(task.workGroupId)))continue;
-_11.set(task.departmentId+'/'+task.identityCategoryId,[task.department,task.identityCategory]);
+_10.set(task.departmentId+'/'+task.identityCategoryId,[task.department,task.identityCategory]);
 }
-return[..._11.values()];
+return[..._10.values()];
 }
 
-function scopeSummary(_k,item,target){
+function scopeSummary(_j,item,target){
 const groups=[];
-const _12=target?item.scopeType:item.scorerSelection;
-if(_12==='assignments'){
+const _11=target?item.scopeType:item.scorerSelection;
+if(_11==='assignments'){
 const ids=target?item.targetAssignmentIds:item.scorerAssignmentIds;
-const _13=(ids||[]).map(id=>(_k.ruleAssignments||[]).find(row=>row.assignmentId===id));
-const _14=_13.slice(0,3).map(row=>row&&row.name||_3.unavailableAssignment);
-return{text:_a.summary([_a.assignmentCount(_13.length),_a.values(_14)]),groups};
+const _12=(ids||[]).map(id=>(_j.ruleAssignments||[]).find(row=>row.assignmentId===id));
+const _13=_12.slice(0,3).map(row=>row&&row.name||_2.unavailableAssignment);
+return{text:_9.summary([_9.assignmentCount(_12.length),_9.values(_13)]),groups};
 }
-const _l=target?item.targetCriteria||targetCriteria({
+const _k=target?item.targetCriteria||targetCriteria({
 clauseScope:item.scopeType,clauseNatureIds:item.natureIds,clauseTargetIdentityId:item.targetIdentityId
 }):scorerCriteria(item);
-const _15=[];
-for(const[key,list,,same]of _d){
-const _16=_l&&_l[key];
-if(_16===null)continue;
-if(_16==='same'){_15.push(same);continue;}
-if(!Array.isArray(_16)|| !_16.length)return{text:_a.unavailable,groups:[]};
+const _14=[];
+for(const[key,list,,same]of _c){
+const _15=_k&&_k[key];
+if(_15===null)continue;
+if(_15==='same'){_14.push(same);continue;}
+if(!Array.isArray(_15)|| !_15.length)return{text:_9.unavailable,groups:[]};
 if(key==='workGroupIds'){
-for(const id of _16){
-const row=_b(_k[list]).find(_17=>_17.id===id);
+for(const id of _15){
+const row=_a(_j[list]).find(_16=>_16.id===id);
 groups.push({id,name:criterionName(key,row),departmentName:row&&row.departmentName||''});
 }
 continue;
 }
-_15.push(_a.values(_16.map(id=>{
-const row=_b(_k[list]).find(_17=>_17.id===id);
+_14.push(_9.values(_15.map(id=>{
+const row=_a(_j[list]).find(_16=>_16.id===id);
 return criterionName(key,row);
 })));
 }
-return{text:_15.length||groups.length?_a.summary(_15):_a.all,groups};
+return{text:_14.length||groups.length?_9.summary(_14):_9.all,groups};
 }
 
-function ruleObjectFilters(_13,_o){
-return objectChoiceFilters(_b(_13),_c.department,_3,_b(_o))||null;
+function ruleObjectFilters(_12,_n){
+return objectChoiceFilters(_a(_12),_b.department,_2,_a(_n))||null;
 }
 
 function scopeConfirmation(summary){
-const _14=summary.groups.map(_h=>_h.departmentName
-?_h.name+'（'+_h.departmentName+'）':_h.name);
-return _a.summary([summary.text,_a.values(_14)].filter(Boolean));
+const _13=summary.groups.map(_g=>_g.departmentName
+?_g.name+'（'+_g.departmentName+'）':_g.name);
+return _9.summary([summary.text,_9.values(_13)].filter(Boolean));
 }
 
-function scorerFields(_g){
-const _18=_g.scorerSelection||'conditions';
-if(_18==='criteria')return{scopeVersion:2,scorerSelection:_18,scorerCriteria:_g.scorerCriteria};
-if(_18==='assignments')return{
-scopeVersion:2,scorerSelection:_18,scorerAssignmentIds:_g.scorerAssignmentIds||[],natureIds:null
+function scorerFields(_f){
+const _17=_f.scorerSelection||'conditions';
+if(_17==='criteria')return{scopeVersion:2,scorerSelection:_17,scorerCriteria:_f.scorerCriteria};
+if(_17==='assignments')return{
+scopeVersion:2,scorerSelection:_17,scorerAssignmentIds:_f.scorerAssignmentIds||[],natureIds:null
 };
-return{scopeVersion:2,scorerSelection:_18,natureIds:_g.natureIds,
-scorerDepartmentId:_g.scorerDepartmentId,scorerIdentityId:_g.scorerIdentityId};
+return{scopeVersion:2,scorerSelection:_17,natureIds:_f.natureIds,
+scorerDepartmentId:_f.scorerDepartmentId,scorerIdentityId:_f.scorerIdentityId};
 }
 
 function emptyTemplateDraft(){
@@ -239,45 +239,45 @@ clauseCalculationMethod:'weighted_average',clauseTrimHighCount:0,clauseTrimLowCo
 };
 }
 
-function revealInlineTemplateEditor(_f){
-const{clauseTemplateInlineEditIndex:index,ruleForm}=_f.data;
-revealScoringEditor(_f,'.template-config-inline-edit',null,(_19,_1a)=>{
+function revealInlineTemplateEditor(_e){
+const{clauseTemplateInlineEditIndex:index,ruleForm}=_e.data;
+revealScoringEditor(_e,'.template-config-inline-edit',null,(_18,_19)=>{
 
-if(_f.data.clauseTemplateInlineEditIndex!==index||_f.data.ruleForm!==ruleForm)return false;
-const _1b=wx.getWindowInfo&&(wx.getWindowInfo()||{}).windowHeight;
-return!(_19.top>=_1a&&_19.bottom<=_1b);
+if(_e.data.clauseTemplateInlineEditIndex!==index||_e.data.ruleForm!==ruleForm)return false;
+const _1a=wx.getWindowInfo&&(wx.getWindowInfo()||{}).windowHeight;
+return!(_18.top>=_19&&_18.bottom<=_1a);
 });
 }
 
-function includesSavedRules(_13,ids){
+function includesSavedRules(_12,ids){
 if(!ids|| !ids.length)return true;
-const _1c=new Set((_13||[]).map(row=>row.id));
-return ids.every(id=>_1c.has(id));
+const _1b=new Set((_12||[]).map(row=>row.id));
+return ids.every(id=>_1b.has(id));
 }
 
-function canChangeRule(_f,_1d){
-return!_f.data.authorizationEnforced
-||(_f.data.actionCapabilities||{})['scoring.rules.'+_1d]===true;
+function canChangeRule(_e,_1c){
+return!_e.data.authorizationEnforced
+||(_e.data.actionCapabilities||{})['scoring.rules.'+_1c]===true;
 }
 
-function requireRuleSelection(_f){
-const _k=_f.data;
-if(_k.loadingMap&&_k.loadingMap.rules)return false;
-const _1e=_k.authorizationEnforced?canChangeRule(_f,'update')
-:_k.isSuperAdmin||(_k.user&&_k.user.permissions||{})['scoring.rules']===true;
-if(!_1e)_2('forbidden');
-return _1e;
+function requireRuleSelection(_e){
+const _j=_e.data;
+if(_j.loadingMap&&_j.loadingMap.rules)return false;
+const _1d=_j.authorizationEnforced?canChangeRule(_e,'update')
+:_j.isSuperAdmin||(_j.user&&_j.user.permissions||{})['scoring.rules']===true;
+if(!_1d)_1('forbidden');
+return _1d;
 }
 
 module.exports=Behavior({
-data:{ruleTemplateModes:['subjective','objective'],ruleCommon,ruleActivityUnknownRatioMaxPercent:'',ruleScorerSelectionOptions:[_a.conditions,_a.assignments],ruleWorkGroups:[],rulePickingTarget:false,ruleTargetPeople:[],ruleScorerRows:[],ruleTargetRows:[],ruleTargetSummaries:[],ruleScorerPicker:false,ruleObjectPicker:false,ruleCriterionTitle:'',ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupSummary:'',ruleObjects:[],ruleRelations:_9,ruleNatureList:[],ruleScorerNatureOptions:[],ruleTargetNatureOptions:[],ruleScorerIdentities:[],ruleTargetIdentities:[]},
+data:{ruleTemplateModes:['subjective','objective'],ruleCommon,ruleActivityUnknownRatioMaxPercent:'',ruleScorerSelectionOptions:[_9.conditions,_9.assignments],ruleWorkGroups:[],rulePickingTarget:false,ruleTargetPeople:[],ruleScorerRows:[],ruleTargetRows:[],ruleTargetSummaries:[],ruleScorerPicker:false,ruleObjectPicker:false,ruleCriterionTitle:'',ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupSummary:'',ruleObjects:[],ruleRelations:_8,ruleNatureList:[],ruleScorerNatureOptions:[],ruleTargetNatureOptions:[],ruleScorerIdentities:[],ruleTargetIdentities:[]},
 methods:{
 onRuleScorerSelection(e){
 if(this.data.loadingMap.saveRule)return;
-const _g=this.data.ruleForm;
-const _1f=Number(e.detail.value)===1;
-if(_1f===(_g.scorerSelection==='assignments'))return;
-this.setData({'ruleForm.scorerSelection':_1f?'assignments':'criteria','ruleForm.scorerCriteria':scorerCriteria(_g)});
+const _f=this.data.ruleForm;
+const _1e=Number(e.detail.value)===1;
+if(_1e===(_f.scorerSelection==='assignments'))return;
+this.setData({'ruleForm.scorerSelection':_1e?'assignments':'criteria','ruleForm.scorerCriteria':scorerCriteria(_f)});
 this.refreshRuleNatureChoices();
 },
 updateRuleCriterion(e){
@@ -293,43 +293,43 @@ if(mode!==row.mode&&row.modes[mode])applyRuleCriterion(this,target,key,mode===2?
 openRuleCriterion(e){
 if(this.data.loadingMap.saveRule||this.data.ruleObjectPicker)return;
 const{key,side}=e.currentTarget.dataset;
-const _g=this.data.ruleForm,target=side==='target';
+const _f=this.data.ruleForm,target=side==='target';
 const row=(target?this.data.ruleTargetRows:this.data.ruleScorerRows).find(item=>item.key===key);
 if(!row)return;
-const _l=target?targetCriteria(_g):scorerCriteria(_g);
-const ids=Array.isArray(_l[key])?_l[key].slice():[];
+const _k=target?targetCriteria(_f):scorerCriteria(_f);
+const ids=Array.isArray(_k[key])?_k[key].slice():[];
 this._ruleCriterion={
-key,target,activity:this.data.currentActivityId,rule:_g.id,index:_g.clauseEditingIndex,
-request:_8.beginRequest(this,'ruleCriterion')
+key,target,activity:this.data.currentActivityId,rule:_f.id,index:_f.clauseEditingIndex,
+request:_7.beginRequest(this,'ruleCriterion')
 };
-const options=criterionOptions(this.data,_l,key,ids);
-const _o=_b(this.data.departmentList);
-const _1g=key==='workGroupIds'&&target&&_l.departmentIds==='same'
-&&_g.scorerSelection!=='assignments'
-&&sameDepartmentChoices(options,_o,_b(scorerCriteria(_g).departmentIds),_c.department,_a.same);
+const options=criterionOptions(this.data,_k,key,ids);
+const _n=_a(this.data.departmentList);
+const _1f=key==='workGroupIds'&&target&&_k.departmentIds==='same'
+&&_f.scorerSelection!=='assignments'
+&&sameDepartmentChoices(options,_n,_a(scorerCriteria(_f).departmentIds),_b.department,_9.same);
 
-const _1h=_b(_l.departmentIds);
-const _1e=new Set(_1h.length?_1h:options.filter(item=> !item.removeOnly).map(item=>item.departmentId));
+const _1g=_a(_k.departmentIds);
+const _1d=new Set(_1g.length?_1g:options.filter(item=> !item.removeOnly).map(item=>item.departmentId));
 const filters=key==='workGroupIds'?[{
-key:'departmentId',label:_c.department,
-defaultId:_1h.length===1?_1h[0]:'',
-options:_o.filter(_i=>_1e.has(_i.id)).map(({id,name})=>({id,name}))
+key:'departmentId',label:_b.department,
+defaultId:_1g.length===1?_1g[0]:'',
+options:_n.filter(_h=>_1d.has(_h.id)).map(({id,name})=>({id,name}))
 }]:[];
 this.setData({
-ruleCriterionTitle:row.label,ruleObjectOptions:_1g?_1g.options:options,
-ruleObjectFilters:_1g?_1g.filters:filters,
+ruleCriterionTitle:row.label,ruleObjectOptions:_1f?_1f.options:options,
+ruleObjectFilters:_1f?_1f.filters:filters,
 ruleObjectValue:ids,ruleObjectPicker:true
 });
 },
 openRuleScorerPicker(e){
 if(this.data.loadingMap.saveRule)return;
 const target=e.currentTarget.dataset.side==='target';
-const _n=target?this.data.ruleTargetPeople:this.data.ruleScorerPeople;
-const _13=this.data.ruleAssignments;
-this._rulePickerRequest=_8.beginRequest(this,'rulePeople');
+const _m=target?this.data.ruleTargetPeople:this.data.ruleScorerPeople;
+const _12=this.data.ruleAssignments;
+this._rulePickerRequest=_7.beginRequest(this,'rulePeople');
 this._rulePickerActivity=this.data.currentActivityId;
-this.setData({ruleScorerPicker:true,rulePickingTarget:target,ruleScorerValue:_n,
-ruleScorerOptions:_13});
+this.setData({ruleScorerPicker:true,rulePickingTarget:target,ruleScorerValue:_m,
+ruleScorerOptions:_12});
 },
 closeRuleScorerPicker(){
 this._rulePickerRequest=null;
@@ -337,7 +337,7 @@ this.setData({ruleScorerPicker:false,ruleScorerOptions:[],ruleScorerValue:[]});
 },
 confirmRuleScorerPicker(e){
 if(!this._rulePickerRequest||this._rulePickerActivity!==this.data.currentActivityId
-|| !_8.isRequestCurrent(this,this._rulePickerRequest))return this.closeRuleScorerPicker();
+|| !_7.isRequestCurrent(this,this._rulePickerRequest))return this.closeRuleScorerPicker();
 const field=this.data.rulePickingTarget?'clauseTargetAssignmentIds':'scorerAssignmentIds';
 this._rulePickerRequest=null;
 this.setData({['ruleForm.'+field]:(e.detail.items||[]).map(row=>row.assignmentId),
@@ -346,229 +346,229 @@ this.refreshRuleNatureChoices();
 },
 openRuleObjectPicker(){
 if(this.data.loadingMap.saveRule||this.data.ruleObjectPicker)return;
-const _g=this.data.ruleForm;
-const groups=_g.clauseScope==='object_groups';
-const _1i=groups
-?_7.objectGroupChoices(_b(this.data.ruleObjects).map(row=>row.groupName||''),_g.clauseGroupNames)
-:{options:_b(this.data.ruleObjects),value:_b(_g.clauseObjectIds).slice()};
+const _f=this.data.ruleForm;
+const groups=_f.clauseScope==='object_groups';
+const _1h=groups
+?_6.objectGroupChoices(_a(this.data.ruleObjects).map(row=>row.groupName||''),_f.clauseGroupNames)
+:{options:_a(this.data.ruleObjects),value:_a(_f.clauseObjectIds).slice()};
 this._ruleCriterion={
-scope:_g.clauseScope,activity:this.data.currentActivityId,rule:_g.id,index:_g.clauseEditingIndex,
-request:_8.beginRequest(this,'ruleCriterion')
+scope:_f.clauseScope,activity:this.data.currentActivityId,rule:_f.id,index:_f.clauseEditingIndex,
+request:_7.beginRequest(this,'ruleCriterion')
 };
-this.setData({ruleCriterionTitle:groups?_3.chooseObjectGroups:'',ruleObjectPicker:true,
-ruleObjectOptions:_1i.options,ruleObjectValue:_1i.value,
-ruleObjectFilters:groups?null:ruleObjectFilters(_1i.options,this.data.departmentList)});
+this.setData({ruleCriterionTitle:groups?_2.chooseObjectGroups:'',ruleObjectPicker:true,
+ruleObjectOptions:_1h.options,ruleObjectValue:_1h.value,
+ruleObjectFilters:groups?null:ruleObjectFilters(_1h.options,this.data.departmentList)});
 },
 closeRuleObjectPicker(){
-const _1j=this._ruleCriterion;
+const _1i=this._ruleCriterion;
 this._ruleCriterion=null;
-if(!_1j||_1j.scope)return this.setData(_z);
-const field=_1j.target?'ruleTargetRows':'ruleScorerRows';
-this.setData({..._z,[field]:this.data[field]});
+if(!_1i||_1i.scope)return this.setData(_y);
+const field=_1i.target?'ruleTargetRows':'ruleScorerRows';
+this.setData({..._y,[field]:this.data[field]});
 },
 confirmRuleObjectPicker(e){
-const _1j=this._ruleCriterion;
-if(!_1j)return;
-const _g=this.data.ruleForm;
-if(!this.data.ruleObjectPicker||_1j.activity!==this.data.currentActivityId||_1j.rule!==_g.id
-||_1j.index!==_g.clauseEditingIndex|| !_8.isRequestCurrent(this,_1j.request)){
+const _1i=this._ruleCriterion;
+if(!_1i)return;
+const _f=this.data.ruleForm;
+if(!this.data.ruleObjectPicker||_1i.activity!==this.data.currentActivityId||_1i.rule!==_f.id
+||_1i.index!==_f.clauseEditingIndex|| !_7.isRequestCurrent(this,_1i.request)){
 this.closeRuleObjectPicker();
 return;
 }
-if(!e.detail|| !Array.isArray(e.detail.ids))return _2('changed');
+if(!e.detail|| !Array.isArray(e.detail.ids))return _1('changed');
 const ids=[...new Set(e.detail.ids)];
-if(_1j.scope){
-if(_1j.scope!==_g.clauseScope||this.data.currentActivityTargetKind!=='object')return this.closeRuleObjectPicker();
-const groups=_1j.scope==='object_groups';
-const _16=groups?_7.objectGroupNames(_b(this.data.ruleObjectOptions),ids):ids;
-if(!_16)return _2('changed');
+if(_1i.scope){
+if(_1i.scope!==_f.clauseScope||this.data.currentActivityTargetKind!=='object')return this.closeRuleObjectPicker();
+const groups=_1i.scope==='object_groups';
+const _15=groups?_6.objectGroupNames(_a(this.data.ruleObjectOptions),ids):ids;
+if(!_15)return _1('changed');
 this._ruleCriterion=null;
-this.setData({..._z,[groups?'ruleForm.clauseGroupNames':'ruleForm.clauseObjectIds']:_16});
+this.setData({..._y,[groups?'ruleForm.clauseGroupNames':'ruleForm.clauseObjectIds']:_15});
 this.refreshRuleNatureChoices();
 return;
 }
-const _1k=new Set(_b(this.data.ruleObjectOptions).map(item=>item.id));
-if(ids.some(id=> !_1k.has(id))){
+const _1j=new Set(_a(this.data.ruleObjectOptions).map(item=>item.id));
+if(ids.some(id=> !_1j.has(id))){
 this.closeRuleObjectPicker();
-_0.showToast({title:_a.unavailable,icon:'none'});
+appToast.showToast({title:_9.unavailable,icon:'none'});
 return;
 }
 this._ruleCriterion=null;
-applyRuleCriterion(this,_1j.target,_1j.key,ids,_z);
+applyRuleCriterion(this,_1i.target,_1i.key,ids,_y);
 },
 refreshRuleNatureChoices(){
-const _1l=this.data.ruleForm.natureIds||[],target=this.data.ruleForm.clauseNatureIds||[];
-const _1m=this.data.identityList||[],_1n=this.data.ruleNatureList||[];
-const _g=this.data.ruleForm;
-const _1o=new Map((this.data.ruleAssignments||[]).map(row=>[row.assignmentId,row]));
+const _1k=this.data.ruleForm.natureIds||[],target=this.data.ruleForm.clauseNatureIds||[];
+const _1l=this.data.identityList||[],_1m=this.data.ruleNatureList||[];
+const _f=this.data.ruleForm;
+const _1n=new Map((this.data.ruleAssignments||[]).map(row=>[row.assignmentId,row]));
 const people=(ids)=>(ids||[]).map(id=>{
-const row=_1o.get(id)||{assignmentId:id,name:_3.unavailableAssignment};
-const _1p={assignmentLabel:row.assignmentLabel||'',assignmentNatureLabel:row.assignmentNatureLabel||row.assignmentNatureName||row.natureName||'',identityCategory:row.identityCategoryName||row.identityCategory||row.identity||'',department:row.departmentName||row.department||'',workGroup:row.workGroupName||row.workGroup||''};
-const _1q=_1p.identityCategory||_1p.department||_1p.workGroup;
-return Object.assign({},row,{positions:_1q?[_1p]:[],positionNotice:_1q?'':_3.unavailableAssignmentHelp});
+const row=_1n.get(id)||{assignmentId:id,name:_2.unavailableAssignment};
+const _1o={assignmentLabel:row.assignmentLabel||'',assignmentNatureLabel:row.assignmentNatureLabel||row.assignmentNatureName||row.natureName||'',identityCategory:row.identityCategoryName||row.identityCategory||row.identity||'',department:row.departmentName||row.department||'',workGroup:row.workGroupName||row.workGroup||''};
+const _1p=_1o.identityCategory||_1o.department||_1o.workGroup;
+return Object.assign({},row,{positions:_1p?[_1o]:[],positionNotice:_1p?'':_2.unavailableAssignmentHelp});
 });
-const _1r={},_1s={};
-for(const row of _b(this.data.ruleObjects)){
-_1r[row.id]=row.name;
-if(row.departmentName)_1s[row.id]=row.departmentName;
+const _1q={},_1r={};
+for(const row of _a(this.data.ruleObjects)){
+_1q[row.id]=row.name;
+if(row.departmentName)_1r[row.id]=row.departmentName;
 }
-const ruleScopeDisplay=displayClauseScope(_g);
+const ruleScopeDisplay=displayClauseScope(_f);
 this.setData({
-scopeOptions:this.data.currentActivityTargetKind==='object'?_5:_e,
+scopeOptions:this.data.currentActivityTargetKind==='object'?_4:_d,
 ruleScopeDisplay,ruleScopeDisplayLabel:getScopeLabel(ruleScopeDisplay),
-ruleScorerPeople:people(_g.scorerAssignmentIds),ruleTargetPeople:people(_g.clauseTargetAssignmentIds),
-ruleScorerCount:_a.assignmentCount((_g.scorerAssignmentIds||[]).length),
-ruleTargetCount:_a.assignmentCount((_g.clauseTargetAssignmentIds||[]).length),
-ruleScorerRows:criterionRows(this.data,scorerCriteria(_g),false),
-ruleTargetRows:criterionRows(this.data,targetCriteria(_g),true),
-ruleTargetSummaries:(_g.clauses||[]).map(item=>scopeSummary(this.data,item,true)),
-ruleObjectNameMap:_1r,ruleObjectDepartmentMap:_1s,
-ruleObjectNames:_b(this.data.ruleForm.clauseObjectIds).map(id=>({
-id,name:_1r[id]||_3.targetUnavailable,departmentName:_1s[id]||''
+ruleScorerPeople:people(_f.scorerAssignmentIds),ruleTargetPeople:people(_f.clauseTargetAssignmentIds),
+ruleScorerCount:_9.assignmentCount((_f.scorerAssignmentIds||[]).length),
+ruleTargetCount:_9.assignmentCount((_f.clauseTargetAssignmentIds||[]).length),
+ruleScorerRows:criterionRows(this.data,scorerCriteria(_f),false),
+ruleTargetRows:criterionRows(this.data,targetCriteria(_f),true),
+ruleTargetSummaries:(_f.clauses||[]).map(item=>scopeSummary(this.data,item,true)),
+ruleObjectNameMap:_1q,ruleObjectDepartmentMap:_1r,
+ruleObjectNames:_a(this.data.ruleForm.clauseObjectIds).map(id=>({
+id,name:_1q[id]||_2.targetUnavailable,departmentName:_1r[id]||''
 })),
-ruleGroupSummary:_7.objectGroupSummary(_g.clauseGroupNames),
-ruleNatureNameMap:_1n.reduce((_14,item)=>{_14[item.id]=item.name;return _14;},{}),
-ruleScorerNatureOptions:(_1n||[]).map(item=>({...item,selected:_1l.indexOf(item.id)>=0})),
-ruleTargetNatureOptions:(_1n||[]).map(item=>({...item,selected:target.indexOf(item.id)>=0})),
-ruleScorerIdentities:(_1m||[]).filter(item=>(item.natureIds||[]).some(id=>_1l.indexOf(id)>=0)),
-ruleTargetIdentities:(_1m||[]).filter(item=>(item.natureIds||[]).some(id=>target.indexOf(id)>=0))
+ruleGroupSummary:_6.objectGroupSummary(_f.clauseGroupNames),
+ruleNatureNameMap:_1m.reduce((_13,item)=>{_13[item.id]=item.name;return _13;},{}),
+ruleScorerNatureOptions:(_1m||[]).map(item=>({...item,selected:_1k.indexOf(item.id)>=0})),
+ruleTargetNatureOptions:(_1m||[]).map(item=>({...item,selected:target.indexOf(item.id)>=0})),
+ruleScorerIdentities:(_1l||[]).filter(item=>(item.natureIds||[]).some(id=>_1k.indexOf(id)>=0)),
+ruleTargetIdentities:(_1l||[]).filter(item=>(item.natureIds||[]).some(id=>target.indexOf(id)>=0))
 });
 },
 async toggleRuleNature(e){
-const _1t=_8.beginRequest(this,'ruleNatureSelection');
-const _1u=JSON.stringify(this.data.ruleForm);
+const _1s=_7.beginRequest(this,'ruleNatureSelection');
+const _1t=JSON.stringify(this.data.ruleForm);
 const target=e.currentTarget.dataset.target==='clause';
 const field=target?'clauseNatureIds':'natureIds';
-const _1v=target?'clauseTargetIdentityId':'scorerIdentityId';
-const _1w=target?'clauseTargetIdentity':'scorerIdentity';
-const _n=this.data.ruleForm[field]||[],id=e.currentTarget.dataset.id;
-const _1x=_n.indexOf(id)>=0?_n.filter(_u=>_u!==id):_n.concat(id);
-const _1y=(this.data.identityList||[]).find(item=>item.id===this.data.ruleForm[_1v]);
-const _y={['ruleForm.'+field]:_1x};
-if(_1y&& !(_1y.natureIds||[]).some(_u=>_1x.indexOf(_u)>=0)){
-const _1z=await _0.showModal({
-title:_9.incompatibleSelectionTitle,
-content:[_9.incompatibleSelectionHelp,_1y.name].join('\n')
+const _1u=target?'clauseTargetIdentityId':'scorerIdentityId';
+const _1v=target?'clauseTargetIdentity':'scorerIdentity';
+const _m=this.data.ruleForm[field]||[],id=e.currentTarget.dataset.id;
+const _1w=_m.indexOf(id)>=0?_m.filter(_t=>_t!==id):_m.concat(id);
+const _1x=(this.data.identityList||[]).find(item=>item.id===this.data.ruleForm[_1u]);
+const _x={['ruleForm.'+field]:_1w};
+if(_1x&& !(_1x.natureIds||[]).some(_t=>_1w.indexOf(_t)>=0)){
+const _1y=await appToast.showModal({
+title:_8.incompatibleSelectionTitle,
+content:[_8.incompatibleSelectionHelp,_1x.name].join('\n')
 });
-if(!_1z.confirm|| !_8.isRequestCurrent(this,_1t)||_1u!==JSON.stringify(this.data.ruleForm))return;
-_y['ruleForm.'+_1v]='';_y['ruleForm.'+_1w]='';
+if(!_1y.confirm|| !_7.isRequestCurrent(this,_1s)||_1t!==JSON.stringify(this.data.ruleForm))return;
+_x['ruleForm.'+_1u]='';_x['ruleForm.'+_1v]='';
 }
-this.setData(_y);
+this.setData(_x);
 this.refreshRuleNatureChoices();
 },
-async confirmRuleNatureScope(_16){
-const _1t=_8.beginRequest(this,'ruleNatureConfirmation');
-const _1u=JSON.stringify(this.data.ruleForm);
-const _1z=await _0.showModal({
-title:_9.legacyScopeChangeTitle,
-content:_9.legacyScopeChangeHelp((this.data.ruleNatureList||[]).filter(item=>_16.indexOf(item.id)>=0).map(item=>item.name))
+async confirmRuleNatureScope(_15){
+const _1s=_7.beginRequest(this,'ruleNatureConfirmation');
+const _1t=JSON.stringify(this.data.ruleForm);
+const _1y=await appToast.showModal({
+title:_8.legacyScopeChangeTitle,
+content:_8.legacyScopeChangeHelp((this.data.ruleNatureList||[]).filter(item=>_15.indexOf(item.id)>=0).map(item=>item.name))
 });
-return _1z.confirm&&_8.isRequestCurrent(this,_1t)&&_1u===JSON.stringify(this.data.ruleForm);
+return _1y.confirm&&_7.isRequestCurrent(this,_1s)&&_1t===JSON.stringify(this.data.ruleForm);
 },
 async validateRuleNatures(clauses){
-const _g=this.data.ruleForm;
-if(!validateScopes(this.data,_g,clauses))return false;
-if((!_g.scorerSelection||_g.scorerSelection==='conditions')&&_g.legacyNature
-&&_g.natureIds&&_g.natureIds.length&& !await this.confirmRuleNatureScope(_g.natureIds))return false;
-if((!_g.scorerSelection||_g.scorerSelection==='conditions')&&Array.isArray(_g.natureIds)&& !_g.natureIds.length){
-_0.showToast({title:_9.selectNatureRequired,icon:'none'});return false;
+const _f=this.data.ruleForm;
+if(!validateScopes(this.data,_f,clauses))return false;
+if((!_f.scorerSelection||_f.scorerSelection==='conditions')&&_f.legacyNature
+&&_f.natureIds&&_f.natureIds.length&& !await this.confirmRuleNatureScope(_f.natureIds))return false;
+if((!_f.scorerSelection||_f.scorerSelection==='conditions')&&Array.isArray(_f.natureIds)&& !_f.natureIds.length){
+appToast.showToast({title:_8.selectNatureRequired,icon:'none'});return false;
 }
 return true;
 },
 setRuleListState(ruleList=[],selectedRuleIds=this.data.selectedRuleIds,filters=this.data.ruleFilters){
-const _20=ruleList===this.data.ruleList?ruleList:(ruleList||[]).map((item)=>{
+const _1z=ruleList===this.data.ruleList?ruleList:(ruleList||[]).map((item)=>{
 const row=buildRuleListItem(item);
 return{...row,filterPairs:filterPairs(row,this.data),scorerSummary:scopeSummary(this.data,row,false),
-objectRuleCountText:_3.objectScopeRuleCount.replace('{count}',row.ruleCount||0)};
+objectRuleCountText:_2.objectScopeRuleCount.replace('{count}',row.ruleCount||0)};
 });
-const _21=new Set(_20.map((item)=>item.id).filter(Boolean));
-const _22=(selectedRuleIds||[])
+const _20=new Set(_1z.map((item)=>item.id).filter(Boolean));
+const _21=(selectedRuleIds||[])
 .map((item)=>String(item||'').trim())
-.filter((id,index,list)=>id&&_21.has(id)&&list.indexOf(id)===index);
-const _23=buildRuleFilterOptions(_20);
-const _24=normalizeRuleFilters(filters||emptyRuleFilters(),_23);
+.filter((id,index,list)=>id&&_20.has(id)&&list.indexOf(id)===index);
+const _22=buildRuleFilterOptions(_1z);
+const _23=normalizeRuleFilters(filters||emptyRuleFilters(),_22);
 const current=this.data.ruleFilters||emptyRuleFilters();
-const _25=current.department!==_24.department||current.identity!==_24.identity;
-const selectedRuleIdMap=createSelectedRuleIdMap(_22);
-const _26=markSelectedRules(_20,_22);
-const ruleListView=markSelectedRules(filterRuleList(_20,_24),_22);
+const _24=current.department!==_23.department||current.identity!==_23.identity;
+const selectedRuleIdMap=createSelectedRuleIdMap(_21);
+const _25=markSelectedRules(_1z,_21);
+const ruleListView=markSelectedRules(filterRuleList(_1z,_23),_21);
 const visibleRuleAllSelected=ruleListView.length>0
 &&ruleListView.every((item)=>selectedRuleIdMap[String(item.id||'')]);
 
 this.setData({
 
-...(_25?{ruleCategoryScrollTop:this.data.ruleCategoryScrollTop?0:0.1}:{}),
-ruleList:_26,
+...(_24?{ruleCategoryScrollTop:this.data.ruleCategoryScrollTop?0:0.1}:{}),
+ruleList:_25,
 ruleListView,
-selectedRuleIds:_22,
+selectedRuleIds:_21,
 selectedRuleIdMap,
 visibleRuleAllSelected,
-ruleFilters:_24,
-ruleFiltersActive:_24.department!==_6.copy_31d4595959||_24.identity!==_6.copy_31d4595959,
-ruleFilterOptions:_23
+ruleFilters:_23,
+ruleFiltersActive:_23.department!==_5.copy_31d4595959||_23.identity!==_5.copy_31d4595959,
+ruleFilterOptions:_22
 });
 },
 
 async loadRuleList(options={}){
-const _1t=_8.beginRequest(this,'ruleList');
+const _1s=_7.beginRequest(this,'ruleList');
 const activityId=this.data.currentActivityId;
 this.setData({rulesLoadedFor:''});
-const _27= !!options.silent;
+const _26= !!options.silent;
 
-if(!_27||this._visibleRuleLoad)this._visibleRuleLoad=_1t;
-if(!_27)this.setLoading('rules',true);
+if(!_26||this._visibleRuleLoad)this._visibleRuleLoad=_1s;
+if(!_26)this.setLoading('rules',true);
 try{
 if(!this.data.currentActivityId){
 this.setRuleListState([],[],emptyRuleFilters());
 return;
 }
 
-const _1z=await this.callCloud('listRateRules',{
+const _1y=await this.callCloud('listRateRules',{
 activityId:this.data.currentActivityId
 });
-if(!_8.isRequestCurrent(this,_1t)||this.data.currentActivityId!==activityId)return;
-if(!_1z||(_1z.status&&_1z.status!=='success')|| !Array.isArray(_1z.rules)){
-throw createResultError(_1z,_6.copy_58d149dfbb);
+if(!_7.isRequestCurrent(this,_1s)||this.data.currentActivityId!==activityId)return;
+if(!_1y||(_1y.status&&_1y.status!=='success')|| !Array.isArray(_1y.rules)){
+throw createResultError(_1y,_5.copy_58d149dfbb);
 }
-if(!includesSavedRules(_1z.rules,options.expectedIds))return false;
-const _1k=_1z.configurationCandidates||{};
-const _o=_b(_1k.departments);
-const _28=new Map(_o.map(item=>[item.id,item.name]));
-const groups=_b(_1k.workGroups).map(row=>({...row,departmentName:_28.get(row.departmentId)||row.departmentName||''}));
-const _29=groupLabels(groups,_c.groupWithDepartment);
-groups.forEach((row,index)=>{if(_29[index]!==row.name)row.groupLabel=_29[index];});
-const _2a=new Map(groups.map(row=>[row.id,row]));
-const _2b=_b(_1k.objects).map(row=>{
-const _2c=row.sourceType==='hr.workGroups'&&_2a.get(row.sourceId);
-return _2c&&_2c.departmentName
-?{...row,departmentId:_2c.departmentId,departmentName:_2c.departmentName}:row;
+if(!includesSavedRules(_1y.rules,options.expectedIds))return false;
+const _1j=_1y.configurationCandidates||{};
+const _n=_a(_1j.departments);
+const _27=new Map(_n.map(item=>[item.id,item.name]));
+const groups=_a(_1j.workGroups).map(row=>({...row,departmentName:_27.get(row.departmentId)||row.departmentName||''}));
+const _28=groupLabels(groups,_b.groupWithDepartment);
+groups.forEach((row,index)=>{if(_28[index]!==row.name)row.groupLabel=_28[index];});
+const _29=new Map(groups.map(row=>[row.id,row]));
+const _2a=_a(_1j.objects).map(row=>{
+const _2b=row.sourceType==='hr.workGroups'&&_29.get(row.sourceId);
+return _2b&&_2b.departmentName
+?{...row,departmentId:_2b.departmentId,departmentName:_2b.departmentName}:row;
 });
-const _2d=_1z.activityUnknownRatioPolicy;
+const _2c=_1y.activityUnknownRatioPolicy;
 this.setData({
 rulesLoadedFor:activityId,ruleWorkGroups:groups,
-departmentList:_o,identityList:_1k.identities||[],
-ruleTemplateList:_1k.templates||[],
-ruleNatureList:(_1z.configurationCandidates||{}).assignmentNatures||[],
-ruleObjects:_2b,
-ruleAssignments:(_1z.configurationCandidates||{}).assignments||[],
-ruleActivityUnknownRatioMaxPercent:_2d
-?String(_2d.maxPercent)
+departmentList:_n,identityList:_1j.identities||[],
+ruleTemplateList:_1j.templates||[],
+ruleNatureList:(_1y.configurationCandidates||{}).assignmentNatures||[],
+ruleObjects:_2a,
+ruleAssignments:(_1y.configurationCandidates||{}).assignments||[],
+ruleActivityUnknownRatioMaxPercent:_2c
+?String(_2c.maxPercent)
 :''
 });
 this.refreshRuleNatureChoices();
-this.setRuleListState(_1z.rules,this.data.selectedRuleIds,this.data.ruleFilters);
+this.setRuleListState(_1y.rules,this.data.selectedRuleIds,this.data.ruleFilters);
 return true;
 }catch(error){
-if(!_8.isRequestCurrent(this,_1t)||(error&&error.silent))return;
-if(!_27){
-_0.showToast({
-title:_6.copy_58d149dfbb,
+if(!_7.isRequestCurrent(this,_1s)||(error&&error.silent))return;
+if(!_26){
+appToast.showToast({
+title:_5.copy_58d149dfbb,
 icon:'none'
 });
 }
 return false;
 }finally{
-if(this._visibleRuleLoad===_1t){
+if(this._visibleRuleLoad===_1s){
 this._visibleRuleLoad=null;
 this.setLoading('rules',false);
 }
@@ -580,24 +580,24 @@ async reloadRuleListWithRetry(current,expectedIds){
 for(const delay of[0,200,500]){
 if(delay)await this.wait(delay);
 if(!current())return null;
-const _2e=await this.loadRuleList({silent:true,expectedIds});
+const _2d=await this.loadRuleList({silent:true,expectedIds});
 if(!current())return null;
-if(_2e===true)return true;
-if(_2e==null&&this.data.rulesLoadedFor===this.data.currentActivityId
+if(_2d===true)return true;
+if(_2d==null&&this.data.rulesLoadedFor===this.data.currentActivityId
 &&includesSavedRules(this.data.ruleList,expectedIds))return true;
 }
 return false;
 },
 
-upsertRuleListItem(_2f){
-const item=buildRuleListItem(_2f);
+upsertRuleListItem(_2e){
+const item=buildRuleListItem(_2e);
 if(!item.id&&(!item.scorerDepartment|| !item.scorerIdentity)){
 return;
 }
 
 const selectedRuleIds=this.data.selectedRuleIds||[];
-const _2g=[...(this.data.ruleList||[])];
-const index=_2g.findIndex((current)=>(
+const _2f=[...(this.data.ruleList||[])];
+const index=_2f.findIndex((current)=>(
 (item.id&&String(current.id||'')===item.id)
 ||(!item.id&&item.scorerDepartment&&item.scorerIdentity&&
 String(current.scorerDepartment||'')===item.scorerDepartment
@@ -605,111 +605,111 @@ String(current.scorerDepartment||'')===item.scorerDepartment
 )
 ));
 if(index>=0){
-_2g[index]={
-..._2g[index],
+_2f[index]={
+..._2f[index],
 ...item
 };
 }else{
-_2g.push(item);
+_2f.push(item);
 }
 
-_2g.sort((a,b)=>{
+_2f.sort((a,b)=>{
 if(a.scorerDepartment!==b.scorerDepartment){
 return String(a.scorerDepartment||'').localeCompare(String(b.scorerDepartment||''),'zh-CN');
 }
 return String(a.scorerIdentity||'').localeCompare(String(b.scorerIdentity||''),'zh-CN');
 });
 
-this.setRuleListState(_2g,selectedRuleIds,this.data.ruleFilters);
+this.setRuleListState(_2f,selectedRuleIds,this.data.ruleFilters);
 },
 
-async reloadRuleListAfterSave(_2h,current=()=>true){
+async reloadRuleListAfterSave(_2g,current=()=>true){
 if(!current())return null;
 
-_8.beginRequest(this,'ruleList');
-this.upsertRuleListItem(_2h);
-const _2i=String((_2h&&_2h.id)||'').trim();
-const _2j=String((_2h&&_2h.scorerDepartment)||'').trim();
-const _2k=String((_2h&&_2h.scorerIdentity)||'').trim();
-const _2l=[120,300,600];
-for(let i=0;i<_2l.length;i+=1){
-await this.wait(_2l[i]);
+_7.beginRequest(this,'ruleList');
+this.upsertRuleListItem(_2g);
+const _2h=String((_2g&&_2g.id)||'').trim();
+const _2i=String((_2g&&_2g.scorerDepartment)||'').trim();
+const _2j=String((_2g&&_2g.scorerIdentity)||'').trim();
+const _2k=[120,300,600];
+for(let i=0;i<_2k.length;i+=1){
+await this.wait(_2k[i]);
 if(!current())return null;
-const _2e=await this.loadRuleList({silent:true});
+const _2d=await this.loadRuleList({silent:true});
 if(!current())return null;
 
-if(_2e!==true)continue;
-const _2m=(this.data.ruleList||[]).find((item)=>(
-(_2i&&String(item.id||'')===_2i)
-||(!_2i&&_2j&&_2k&&
-String(item.scorerDepartment||'')===_2j
-&&String(item.scorerIdentity||'')===_2k
+if(_2d!==true)continue;
+const _2l=(this.data.ruleList||[]).find((item)=>(
+(_2h&&String(item.id||'')===_2h)
+||(!_2h&&_2i&&_2j&&
+String(item.scorerDepartment||'')===_2i
+&&String(item.scorerIdentity||'')===_2j
 )
 ));
-if(_2m&&(_2m.clauses||[]).length)return true;
+if(_2l&&(_2l.clauses||[]).length)return true;
 }
 if(!current())return null;
-this.upsertRuleListItem(_2h);
+this.upsertRuleListItem(_2g);
 return false;
 },
 
 onRuleFieldInput(e){
 const{field}=e.currentTarget.dataset;
-const _u=e.detail.value.trim();
+const _t=e.detail.value.trim();
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-[field]:_u
+[field]:_t
 }
 });
 },
 
 onUnknownRatioRuleEditorUpdate(e){
 if(this.data.loadingMap.saveRule)return;
-const _2n=e.detail||{};
-if(_2n.field==='clauseAll'){
+const _2m=e.detail||{};
+if(_2m.field==='clauseAll'){
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-clauseUnknownRatioMaxPercent:String(_2n.value||'').trim()
+clauseUnknownRatioMaxPercent:String(_2m.value||'').trim()
 }
 });
 return;
 }
-if(_2n.field==='scorerTotal'){
+if(_2m.field==='scorerTotal'){
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-scorerUnknownRatioMaxPercent:String(_2n.value||'').trim()
+scorerUnknownRatioMaxPercent:String(_2m.value||'').trim()
 }
 });
 return;
 }
-if(_2n.field==='activityTotal'){
+if(_2m.field==='activityTotal'){
 this.setData({
-ruleActivityUnknownRatioMaxPercent:String(_2n.value||'').trim()
+ruleActivityUnknownRatioMaxPercent:String(_2m.value||'').trim()
 });
 return;
 }
-if(_2n.field==='policies'&&Array.isArray(_2n.value)){
+if(_2m.field==='policies'&&Array.isArray(_2m.value)){
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-clauseUnknownRatioSubsetPolicies:_2n.value
+clauseUnknownRatioSubsetPolicies:_2m.value
 }
 });
 }
 },
 
 onClauseScopeChange(e){
-const _s=this.data.scopeOptions[Number(e.detail.value)];
-const _g=this.data.ruleForm;
-if(!_s||displayClauseScope(_g)===_s.value)return;
+const _r=this.data.scopeOptions[Number(e.detail.value)];
+const _f=this.data.ruleForm;
+if(!_r||displayClauseScope(_f)===_r.value)return;
 this.setData({
-'ruleForm.clauseScope':_s.value,
-'ruleForm.clauseScopeLabel':_s.label,
-'ruleForm.clauseTargetCriteria':_g.clauseScope==='assignments'
-?_g.clauseTargetCriteria||emptyRuleForm(true).clauseTargetCriteria:targetCriteria(_g),
+'ruleForm.clauseScope':_r.value,
+'ruleForm.clauseScopeLabel':_r.label,
+'ruleForm.clauseTargetCriteria':_f.clauseScope==='assignments'
+?_f.clauseTargetCriteria||emptyRuleForm(true).clauseTargetCriteria:targetCriteria(_f),
 'ruleForm.clauseTargetIdentityId':'','ruleForm.clauseTargetIdentity':'',
 'ruleForm.clauseNatureIds':null
 });
@@ -718,8 +718,8 @@ this.refreshRuleNatureChoices();
 
 openScorerTaskPage(){
 if(!this.data.currentActivityId){
-_0.showToast({
-title:_6.copy_4e36c10a9e,
+appToast.showToast({
+title:_5.copy_4e36c10a9e,
 icon:'none'
 });
 return;
@@ -745,38 +745,38 @@ allowSelfAssessment:!!e.detail.value
 });
 },
 
-onTemplateModeChange(_2o){
-const mode=_2o.currentTarget.dataset.mode;
+onTemplateModeChange(_2n){
+const mode=_2n.currentTarget.dataset.mode;
 if(!['subjective','objective'].includes(mode)||this.data.loadingMap.saveRule||this.data.loadingMap.batchSaveRules)return;
-if(!canChangeRule(this,this.data.ruleForm.id?'update':'create'))return _2('forbidden');
+if(!canChangeRule(this,this.data.ruleForm.id?'update':'create'))return _1('forbidden');
 this.setData({'ruleForm.clauseTemplateMode':mode});
 },
 
 onCalculationMethodChange(e){
-const _2p=['weighted_average','trim_extremes'];
-const _2q=_2p[e.detail.value];
+const _2o=['weighted_average','trim_extremes'];
+const _2p=_2o[e.detail.value];
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-clauseCalculationMethod:_2q
+clauseCalculationMethod:_2p
 }
 });
 },
 
-resetRuleClauseDraft(clauses,_2r){
-const _2s=this.data.currentActivityTargetKind==='object';
+resetRuleClauseDraft(clauses,_2q){
+const _2r=this.data.currentActivityTargetKind==='object';
 this.setData({
 clauseTemplateInlineEditIndex:-1,
 ruleForm:{
 ...this.data.ruleForm,...emptyTemplateDraft(),clauses,
 clauseNatureIds:null,clauseTargetCriteria:emptyRuleForm(true).clauseTargetCriteria,
 clauseTargetAssignmentIds:[],clauseObjectIds:[],clauseGroupNames:[],
-clauseScope:_2s?'all_objects':'criteria',
-clauseScopeLabel:_2s?_3.allObjects:_a.conditions,
+clauseScope:_2r?'all_objects':'criteria',
+clauseScopeLabel:_2r?_2.allObjects:_9.conditions,
 clauseTargetIdentityId:'',clauseTargetIdentity:'',clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',clauseUnknownRatioSubsetPolicies:[],
 clauseEditingIndex:-1,clauseTemplateConfigs:[],
-isRuleClauseEditorVisible:_2r,isTemplateConfigEditorVisible:false
+isRuleClauseEditorVisible:_2q,isTemplateConfigEditorVisible:false
 }
 });
 this.refreshRuleNatureChoices();
@@ -808,50 +808,50 @@ revealScoringEditor(this,'#scoring-rule-editor');
 
 onRuleScorerDepartmentChange(e){
 const index=Number(e.detail.value);
-const _2t=this.data.departmentList[index]||{};
+const _2s=this.data.departmentList[index]||{};
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-scorerDepartmentId:_2t.id||'',
-scorerDepartment:_2t.name||''
+scorerDepartmentId:_2s.id||'',
+scorerDepartment:_2s.name||''
 }
 });
 },
 
 onRuleScorerIdentityChange(e){
 const index=Number(e.detail.value);
-const _2u=this.data.ruleScorerIdentities[index]||{};
+const _2t=this.data.ruleScorerIdentities[index]||{};
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-scorerIdentityId:_2u.id||'',
-scorerIdentity:_2u.name||''
+scorerIdentityId:_2t.id||'',
+scorerIdentity:_2t.name||''
 }
 });
 },
 
 onRuleTargetIdentityChange(e){
 const index=Number(e.detail.value);
-const _2u=this.data.ruleTargetIdentities[index]||{};
+const _2t=this.data.ruleTargetIdentities[index]||{};
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-clauseTargetIdentityId:_2u.id||'',
-clauseTargetIdentity:_2u.name||''
+clauseTargetIdentityId:_2t.id||'',
+clauseTargetIdentity:_2t.name||''
 }
 });
 },
 
 onRuleFilterChange(e){
 const{field}=e.currentTarget.dataset;
-const _2v=field==='identity'?'identities':'departments';
-const options=(this.data.ruleFilterOptions||{})[_2v]||[_6.copy_31d4595959];
-const _u=options[Number(e.detail.value)]||_6.copy_31d4595959;
-const _24={
+const _2u=field==='identity'?'identities':'departments';
+const options=(this.data.ruleFilterOptions||{})[_2u]||[_5.copy_31d4595959];
+const _t=options[Number(e.detail.value)]||_5.copy_31d4595959;
+const _23={
 ...(this.data.ruleFilters||emptyRuleFilters()),
-[field]:_u
+[field]:_t
 };
-this.setRuleListState(this.data.ruleList,this.data.selectedRuleIds,_24);
+this.setRuleListState(this.data.ruleList,this.data.selectedRuleIds,_23);
 },
 
 resetRuleFilters(){
@@ -860,135 +860,135 @@ this.setRuleListState(this.data.ruleList,this.data.selectedRuleIds,emptyRuleFilt
 
 toggleRuleSelection(e){
 const{id}=e.currentTarget.dataset;
-const _2w=String(id||'').trim();
-if(!_2w|| !requireRuleSelection(this))return;
-if(!this.data.ruleListView.some(row=>String(row.id)===_2w))return _2('changed');
+const _2v=String(id||'').trim();
+if(!_2v|| !requireRuleSelection(this))return;
+if(!this.data.ruleListView.some(row=>String(row.id)===_2v))return _1('changed');
 
 const selectedRuleIds=new Set((this.data.selectedRuleIds||[]).map((item)=>String(item)));
-if(selectedRuleIds.has(_2w)){
-selectedRuleIds.delete(_2w);
+if(selectedRuleIds.has(_2v)){
+selectedRuleIds.delete(_2v);
 }else{
-selectedRuleIds.add(_2w);
+selectedRuleIds.add(_2v);
 }
 
-const _2x=[...selectedRuleIds];
-this.setRuleListState(this.data.ruleList,_2x,this.data.ruleFilters);
+const _2w=[...selectedRuleIds];
+this.setRuleListState(this.data.ruleList,_2w,this.data.ruleFilters);
 },
 
 toggleSelectAllRules(){
 if(!requireRuleSelection(this))return;
-const _2y=(this.data.ruleListView||[]).map((item)=>item.id).filter(Boolean);
-if(!_2y.length){
+const _2x=(this.data.ruleListView||[]).map((item)=>item.id).filter(Boolean);
+if(!_2x.length){
 return;
 }
 
-const _2z=new Set((this.data.selectedRuleIds||[]).map((item)=>String(item)));
-const _30=_2y.every((id)=>_2z.has(String(id)));
-_2y.forEach((id)=>{
-if(_30){
-_2z.delete(String(id));
+const _2y=new Set((this.data.selectedRuleIds||[]).map((item)=>String(item)));
+const _2z=_2x.every((id)=>_2y.has(String(id)));
+_2x.forEach((id)=>{
+if(_2z){
+_2y.delete(String(id));
 }else{
-_2z.add(String(id));
+_2y.add(String(id));
 }
 });
-this.setRuleListState(this.data.ruleList,[..._2z],this.data.ruleFilters);
+this.setRuleListState(this.data.ruleList,[..._2y],this.data.ruleFilters);
 },
 
 reverseSelectVisibleRules(){
 if(!requireRuleSelection(this))return;
-const _2y=(this.data.ruleListView||[]).map((item)=>item.id).filter(Boolean);
-if(!_2y.length){
+const _2x=(this.data.ruleListView||[]).map((item)=>item.id).filter(Boolean);
+if(!_2x.length){
 return;
 }
 
-const _2z=new Set((this.data.selectedRuleIds||[]).map((item)=>String(item)));
-_2y.forEach((id)=>{
-const _31=String(id);
-if(_2z.has(_31)){
-_2z.delete(_31);
+const _2y=new Set((this.data.selectedRuleIds||[]).map((item)=>String(item)));
+_2x.forEach((id)=>{
+const _30=String(id);
+if(_2y.has(_30)){
+_2y.delete(_30);
 }else{
-_2z.add(_31);
+_2y.add(_30);
 }
 });
-this.setRuleListState(this.data.ruleList,[..._2z],this.data.ruleFilters);
+this.setRuleListState(this.data.ruleList,[..._2y],this.data.ruleFilters);
 },
 
 async applyClausesToSelectedRules(){
-const _32=this.data.loadingMap||{};
-if(_32.saveRule||_32.batchSaveRules||_32.generateRules)return;
-if(this._savingCategory&&_8.isRequestCurrent(this,this._savingCategory))return;
-if(!canChangeRule(this,'update'))return _2('forbidden');
-const _33=(this.data.ruleList||[]).filter((item)=>(this.data.selectedRuleIds||[]).includes(item.id));
-const _34=buildRuleClausesForBatchApply(this.data.ruleForm);
-const clauses=_34.clauses||[];
+const _31=this.data.loadingMap||{};
+if(_31.saveRule||_31.batchSaveRules||_31.generateRules)return;
+if(this._savingCategory&&_7.isRequestCurrent(this,this._savingCategory))return;
+if(!canChangeRule(this,'update'))return _1('forbidden');
+const _32=(this.data.ruleList||[]).filter((item)=>(this.data.selectedRuleIds||[]).includes(item.id));
+const _33=buildRuleClausesForBatchApply(this.data.ruleForm);
+const clauses=_33.clauses||[];
 if(!validateScopes(this.data,null,clauses)
-||_33.some(_2f=> !validateScopes(this.data,_2f,[])))return;
-const _35=(this.data.activityList||[]).find((item)=>item.id===this.data.currentActivityId);
+||_32.some(_2e=> !validateScopes(this.data,_2e,[])))return;
+const _34=(this.data.activityList||[]).find((item)=>item.id===this.data.currentActivityId);
 
-if(!this.data.currentActivityId|| !_35){
-_0.showToast({
-title:_6.copy_4e36c10a9e,
+if(!this.data.currentActivityId|| !_34){
+appToast.showToast({
+title:_5.copy_4e36c10a9e,
 icon:'none'
 });
 return;
 }
 
-if(!_33.length){
-_0.showToast({
-title:_6.copy_78e3986a7f,
+if(!_32.length){
+appToast.showToast({
+title:_5.copy_78e3986a7f,
 icon:'none'
 });
 return;
 }
 
-if(!_34.ok){
-_0.showToast({
-title:_34.message||_6.copy_30a324d851,
+if(!_33.ok){
+appToast.showToast({
+title:_33.message||_5.copy_30a324d851,
 icon:'none'
 });
 return;
 }
-const _1t=_8.beginRequest(this,'batchSaveRules');
-this._savingBatch=_1t;
-const activityId=_35.id;
-const current=()=>this.data.currentActivityId===activityId&&_8.isRequestCurrent(this,_1t);
-let _36=false;
+const _1s=_7.beginRequest(this,'batchSaveRules');
+this._savingBatch=_1s;
+const activityId=_34.id;
+const current=()=>this.data.currentActivityId===activityId&&_7.isRequestCurrent(this,_1s);
+let _35=false;
 this.setLoading('batchSaveRules',true);
-_0.showLoading({title:_6.copy_20c9187fe4,mask:true});
+appToast.showLoading({title:_5.copy_20c9187fe4,mask:true});
 try{
-const _37=_7.hasSubjectiveRuleClause(clauses);
-const rules=_33.map((_2f)=>({
-id:_2f.id,
-...scorerFields(_2f),
+const _36=_6.hasSubjectiveRuleClause(clauses);
+const rules=_32.map((_2e)=>({
+id:_2e.id,
+...scorerFields(_2e),
 activityId,
-activityName:_35.name||'',
-scorerUnknownRatioPolicy:_37?_2f.scorerUnknownRatioPolicy||null:null,
-allowSelfAssessment:_2f.allowSelfAssessment!==false,
+activityName:_34.name||'',
+scorerUnknownRatioPolicy:_36?_2e.scorerUnknownRatioPolicy||null:null,
+allowSelfAssessment:_2e.allowSelfAssessment!==false,
 clauses,
 mode:'replace'
 }));
-const _1z=await this.callRuleSaveWithRescore('batchSaveRateRules',{rules});
-if(!current()||_1z===null)return;
-if(!_1z|| !_1z.status)return _2('unknown');
-if(_1z.status!=='success'){
-return _0.showToast({title:_1z.message||_6.copy_78ad9dc82c,icon:'none'});
+const _1y=await this.callRuleSaveWithRescore('batchSaveRateRules',{rules});
+if(!current()||_1y===null)return;
+if(!_1y|| !_1y.status)return _1('unknown');
+if(_1y.status!=='success'){
+return appToast.showToast({title:_1y.message||_5.copy_78ad9dc82c,icon:'none'});
 }
-const ids=new Set(rules.map(_2f=>_2f.id));
-if(_1z.count!==rules.length|| !Array.isArray(_1z.ids)||_1z.ids.length!==rules.length
-|| !_1z.ids.every(id=>ids.delete(id)))return _2('unknown');
-_36=true;
-const _2e=await this.reloadRuleListWithRetry(current,_1z.ids);
+const ids=new Set(rules.map(_2e=>_2e.id));
+if(_1y.count!==rules.length|| !Array.isArray(_1y.ids)||_1y.ids.length!==rules.length
+|| !_1y.ids.every(id=>ids.delete(id)))return _1('unknown');
+_35=true;
+const _2d=await this.reloadRuleListWithRetry(current,_1y.ids);
 if(!current())return;
-if(_2e!==true)return _0.showModal({content:_4.saveRefreshFailed,showCancel:false});
-_0.showToast({title:_6.copy_3bf6e80d99,icon:'success'});
+if(_2d!==true)return appToast.showModal({content:_3.saveRefreshFailed,showCancel:false});
+appToast.showToast({title:_5.copy_3bf6e80d99,icon:'success'});
 }catch(error){
 if(!current()||(error&&error.silent))return;
-if(_36)return _0.showModal({content:_4.saveRefreshFailed,showCancel:false});
-_2('unknown');
+if(_35)return appToast.showModal({content:_3.saveRefreshFailed,showCancel:false});
+_1('unknown');
 }finally{
-if(this._savingBatch===_1t){
+if(this._savingBatch===_1s){
 this._savingBatch=null;
-_0.hideLoading();
+appToast.hideLoading();
 this.setLoading('batchSaveRules',false);
 }
 }
@@ -996,16 +996,16 @@ this.setLoading('batchSaveRules',false);
 
 onRuleTemplateChange(e){
 const index=Number(e.detail.value);
-const _38=this.data.ruleTemplateList[index];
-if(!_38){
+const _37=this.data.ruleTemplateList[index];
+if(!_37){
 return;
 }
 
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-clauseTemplateId:_38.id,
-clauseTemplateName:_38.name
+clauseTemplateId:_37.id,
+clauseTemplateName:_37.name
 }
 });
 },
@@ -1020,62 +1020,62 @@ clauseTemplateConfigs
 }=this.data.ruleForm;
 
 if(!clauseTemplateId){
-_0.showToast({
-title:_6.copy_0752b95158,
+appToast.showToast({
+title:_5.copy_0752b95158,
 icon:'none'
 });
 return;
 }
 
-const _39=Number(clauseTemplateWeight);
-if(!Number.isFinite(_39)||_39<=0){
-_0.showToast({
-title:_3.templateWeightToast,
+const _38=Number(clauseTemplateWeight);
+if(!Number.isFinite(_38)||_38<=0){
+appToast.showToast({
+title:_2.templateWeightToast,
 icon:'none'
 });
 return;
 }
 
-const _3a=clauseTemplateConfigEditingIndex>=0&&clauseTemplateConfigs[clauseTemplateConfigEditingIndex]
+const _39=clauseTemplateConfigEditingIndex>=0&&clauseTemplateConfigs[clauseTemplateConfigEditingIndex]
 ?Number(clauseTemplateConfigs[clauseTemplateConfigEditingIndex].sortOrder)||(clauseTemplateConfigEditingIndex+1)
 :clauseTemplateConfigs.length+1;
 
-const _3b={
+const _3a={
 templateId:clauseTemplateId,
 templateName:clauseTemplateName,
-weight:String(_39),
-sortOrder:String(_3a),
-..._7.templateDraftFields(this.data.ruleForm)
+weight:String(_38),
+sortOrder:String(_39),
+..._6.templateDraftFields(this.data.ruleForm)
 };
 
-const _3c=clauseTemplateConfigs.some((item,index)=>(
+const _3b=clauseTemplateConfigs.some((item,index)=>(
 index!==clauseTemplateConfigEditingIndex&&
-item.templateId===_3b.templateId
+item.templateId===_3a.templateId
 ));
 
-if(_3c){
-_0.showToast({
-title:_6.copy_6a36edd369,
+if(_3b){
+appToast.showToast({
+title:_5.copy_6a36edd369,
 icon:'none'
 });
 return;
 }
 
-const _3d=[...clauseTemplateConfigs];
-if(clauseTemplateConfigEditingIndex>=0&&_3d[clauseTemplateConfigEditingIndex]){
-_3d[clauseTemplateConfigEditingIndex]=_3b;
+const _3c=[...clauseTemplateConfigs];
+if(clauseTemplateConfigEditingIndex>=0&&_3c[clauseTemplateConfigEditingIndex]){
+_3c[clauseTemplateConfigEditingIndex]=_3a;
 }else{
-_3d.push(_3b);
+_3c.push(_3a);
 }
 
-_3d.sort((a,b)=>Number(a.sortOrder)-Number(b.sortOrder));
-const _3e=refreshTemplateConfigSortOrder(_3d);
+_3c.sort((a,b)=>Number(a.sortOrder)-Number(b.sortOrder));
+const _3d=refreshTemplateConfigSortOrder(_3c);
 
 this.setData({
 ruleForm:{
 ...this.data.ruleForm,
-..._7.templatePolicyPatch(this.data.ruleForm,_3e),
-clauseTemplateConfigs:_3e,
+..._6.templatePolicyPatch(this.data.ruleForm,_3d),
+clauseTemplateConfigs:_3d,
 clauseTemplateId:'',
 clauseTemplateMode:'subjective',
 clauseTemplateName:'',
@@ -1089,8 +1089,8 @@ isTemplateConfigEditorVisible:false
 
 editClauseTemplateConfig(e){
 const index=Number(e.currentTarget.dataset.index);
-const _3f=this.data.ruleForm.clauseTemplateConfigs[index];
-if(!_3f){
+const _3e=this.data.ruleForm.clauseTemplateConfigs[index];
+if(!_3e){
 return;
 }
 
@@ -1098,14 +1098,14 @@ this.setData({
 clauseTemplateInlineEditIndex:index,
 ruleForm:{
 ...this.data.ruleForm,
-clauseTemplateId:_3f.templateId||'',
-clauseTemplateMode:_3f.mode==='objective'?'objective':'subjective',
-clauseTemplateName:_3f.templateName||'',
-clauseTemplateWeight:String(_3f.weight||'1'),
-clauseTemplateOrder:String(_3f.sortOrder||''),
-clauseCalculationMethod:_3f.calculationMethod||'weighted_average',
-clauseTrimHighCount:Number(_3f.trimHighCount||0),
-clauseTrimLowCount:Number(_3f.trimLowCount||0),
+clauseTemplateId:_3e.templateId||'',
+clauseTemplateMode:_3e.mode==='objective'?'objective':'subjective',
+clauseTemplateName:_3e.templateName||'',
+clauseTemplateWeight:String(_3e.weight||'1'),
+clauseTemplateOrder:String(_3e.sortOrder||''),
+clauseCalculationMethod:_3e.calculationMethod||'weighted_average',
+clauseTrimHighCount:Number(_3e.trimHighCount||0),
+clauseTrimLowCount:Number(_3e.trimLowCount||0),
 clauseTemplateConfigEditingIndex:index
 }
 });
@@ -1113,18 +1113,18 @@ revealInlineTemplateEditor(this);
 },
 
 
-buildClauseTemplateListPatch(_1x){
-const _g=this.data.ruleForm;
-const _3g=_g.clauseTemplateConfigs;
-const _3h=_3g[_g.clauseTemplateConfigEditingIndex];
-const index=_3h?_1x.indexOf(_3h):-1;
-const _3i= !_3h&&this.data.clauseTemplateInlineEditIndex===_3g.length;
+buildClauseTemplateListPatch(_1w){
+const _f=this.data.ruleForm;
+const _3f=_f.clauseTemplateConfigs;
+const _3g=_3f[_f.clauseTemplateConfigEditingIndex];
+const index=_3g?_1w.indexOf(_3g):-1;
+const _3h= !_3g&&this.data.clauseTemplateInlineEditIndex===_3f.length;
 return{
-clauseTemplateInlineEditIndex:_3i?_1x.length:index,
+clauseTemplateInlineEditIndex:_3h?_1w.length:index,
 ruleForm:{
-..._g,
-...(_3h&&index<0?emptyTemplateDraft():{}),
-clauseTemplateConfigs:refreshTemplateConfigSortOrder(_1x),
+..._f,
+...(_3g&&index<0?emptyTemplateDraft():{}),
+clauseTemplateConfigs:refreshTemplateConfigSortOrder(_1w),
 clauseTemplateConfigEditingIndex:index,
 clauseTemplateOrder:index<0?'':String(index+1)
 }
@@ -1133,25 +1133,25 @@ clauseTemplateOrder:index<0?'':String(index+1)
 
 removeClauseTemplateConfig(e){
 const index=Number(e.currentTarget.dataset.index);
-const _3g=this.data.ruleForm.clauseTemplateConfigs;
-if(!_3g[index])return;
-const _y=this.buildClauseTemplateListPatch(_3g.filter((_,i)=>i!==index));
-Object.assign(_y.ruleForm,_7.templatePolicyPatch(this.data.ruleForm,_y.ruleForm.clauseTemplateConfigs));
-this.setData(_y);
+const _3f=this.data.ruleForm.clauseTemplateConfigs;
+if(!_3f[index])return;
+const _x=this.buildClauseTemplateListPatch(_3f.filter((_,i)=>i!==index));
+Object.assign(_x.ruleForm,_6.templatePolicyPatch(this.data.ruleForm,_x.ruleForm.clauseTemplateConfigs));
+this.setData(_x);
 },
 
 moveClauseTemplateConfigUp(e){
 const index=Number(e.currentTarget.dataset.index);
-const _3g=this.data.ruleForm.clauseTemplateConfigs;
-if(!_3g[index]||index<=0)return;
-this.setData(this.buildClauseTemplateListPatch(moveItem(_3g,index,index-1)));
+const _3f=this.data.ruleForm.clauseTemplateConfigs;
+if(!_3f[index]||index<=0)return;
+this.setData(this.buildClauseTemplateListPatch(moveItem(_3f,index,index-1)));
 },
 
 moveClauseTemplateConfigDown(e){
 const index=Number(e.currentTarget.dataset.index);
-const _3g=this.data.ruleForm.clauseTemplateConfigs;
-if(!_3g[index]||index>=_3g.length-1)return;
-this.setData(this.buildClauseTemplateListPatch(moveItem(_3g,index,index+1)));
+const _3f=this.data.ruleForm.clauseTemplateConfigs;
+if(!_3f[index]||index>=_3f.length-1)return;
+this.setData(this.buildClauseTemplateListPatch(moveItem(_3f,index,index+1)));
 },
 
 saveClauseTemplateConfigInline(){
@@ -1161,57 +1161,57 @@ clauseTemplateName,
 clauseTemplateWeight,
 clauseTemplateConfigs
 }=this.data.ruleForm;
-const _3j=this.data.clauseTemplateInlineEditIndex;
+const _3i=this.data.clauseTemplateInlineEditIndex;
 
 if(!clauseTemplateId){
-_0.showToast({title:_6.copy_0752b95158,icon:'none'});
+appToast.showToast({title:_5.copy_0752b95158,icon:'none'});
 return;
 }
 
-const _39=Number(clauseTemplateWeight);
-if(!Number.isFinite(_39)||_39<=0){
-_0.showToast({title:_3.templateWeightToast,icon:'none'});
+const _38=Number(clauseTemplateWeight);
+if(!Number.isFinite(_38)||_38<=0){
+appToast.showToast({title:_2.templateWeightToast,icon:'none'});
 return;
 }
 
-const _3k=_3j>=clauseTemplateConfigs.length;
-const _3a=_3k
+const _3j=_3i>=clauseTemplateConfigs.length;
+const _39=_3j
 ?clauseTemplateConfigs.length+1
-:Number(clauseTemplateConfigs[_3j].sortOrder)||(_3j+1);
+:Number(clauseTemplateConfigs[_3i].sortOrder)||(_3i+1);
 
-const _3b={
+const _3a={
 templateId:clauseTemplateId,
 templateName:clauseTemplateName,
-weight:String(_39),
-sortOrder:String(_3a),
-..._7.templateDraftFields(this.data.ruleForm)
+weight:String(_38),
+sortOrder:String(_39),
+..._6.templateDraftFields(this.data.ruleForm)
 };
 
-const _3c=clauseTemplateConfigs.some((item,idx)=>(
-idx!==_3j&&item.templateId===_3b.templateId
+const _3b=clauseTemplateConfigs.some((item,idx)=>(
+idx!==_3i&&item.templateId===_3a.templateId
 ));
 
-if(_3c){
-_0.showToast({title:_6.copy_6a36edd369,icon:'none'});
+if(_3b){
+appToast.showToast({title:_5.copy_6a36edd369,icon:'none'});
 return;
 }
 
-const _3d=[...clauseTemplateConfigs];
-if(_3k){
-_3d.push(_3b);
+const _3c=[...clauseTemplateConfigs];
+if(_3j){
+_3c.push(_3a);
 }else{
-_3d[_3j]=_3b;
+_3c[_3i]=_3a;
 }
 
-_3d.sort((a,b)=>Number(a.sortOrder)-Number(b.sortOrder));
-const _3e=refreshTemplateConfigSortOrder(_3d);
+_3c.sort((a,b)=>Number(a.sortOrder)-Number(b.sortOrder));
+const _3d=refreshTemplateConfigSortOrder(_3c);
 
 this.setData({
 clauseTemplateInlineEditIndex:-1,
 ruleForm:{
 ...this.data.ruleForm,
-..._7.templatePolicyPatch(this.data.ruleForm,_3e),
-clauseTemplateConfigs:_3e,
+..._6.templatePolicyPatch(this.data.ruleForm,_3d),
+clauseTemplateConfigs:_3d,
 clauseTemplateId:'',
 clauseTemplateMode:'subjective',
 clauseTemplateName:'',
@@ -1240,88 +1240,88 @@ clauseEditingIndex,
 clauseTemplateConfigs,
 clauses
 }=this.data.ruleForm;
-if(clauseScope==='specific_objects'&&!(this.data.ruleForm.clauseObjectIds||[]).length){_0.showToast({title:_3.objectsRequired,icon:'none'});return;}
-if(clauseScope==='object_groups'&&!(this.data.ruleForm.clauseGroupNames||[]).length){_0.showToast({title:_3.objectGroupsRequired,icon:'none'});return;}
+if(clauseScope==='specific_objects'&&!(this.data.ruleForm.clauseObjectIds||[]).length){appToast.showToast({title:_2.objectsRequired,icon:'none'});return;}
+if(clauseScope==='object_groups'&&!(this.data.ruleForm.clauseGroupNames||[]).length){appToast.showToast({title:_2.objectGroupsRequired,icon:'none'});return;}
 if(!clauseTemplateConfigs.length&& !this.data.ruleForm.clauseTemplateId){
-_0.showToast({title:_6.copy_0752b95158,icon:'none'});
+appToast.showToast({title:_5.copy_0752b95158,icon:'none'});
 return;
 }
-const _3l=buildRuleClausesForSave({...this.data.ruleForm,clauses:[],clauseEditingIndex:-1});
-if(!_3l.ok|| !_3l.clauses.length){
-_0.showToast({title:_3l.message||_6.copy_0752b95158,icon:'none'});
+const _3k=buildRuleClausesForSave({...this.data.ruleForm,clauses:[],clauseEditingIndex:-1});
+if(!_3k.ok|| !_3k.clauses.length){
+appToast.showToast({title:_3k.message||_5.copy_0752b95158,icon:'none'});
 return;
 }
-const _3m=_3l.clauses[0];
-if(!validateScopes(this.data,null,[_3m]))return;
+const _3l=_3k.clauses[0];
+if(!validateScopes(this.data,null,[_3l]))return;
 
-const _3c=clauses.some((item,index)=>(
+const _3b=clauses.some((item,index)=>(
 index!==clauseEditingIndex&&
-item.scopeType===_3m.scopeType&&
-JSON.stringify(item.targetCriteria)===JSON.stringify(_3m.targetCriteria)&&
-JSON.stringify(item.targetAssignmentIds)===JSON.stringify(_3m.targetAssignmentIds)&&
-JSON.stringify(item.natureIds)===JSON.stringify(_3m.natureIds)&&
-item.targetIdentityId===_3m.targetIdentityId&&
-JSON.stringify(item.objectIds||[])===JSON.stringify(_3m.objectIds)&&JSON.stringify(item.groupNames||[])===JSON.stringify(_3m.groupNames)&&
-JSON.stringify(item.templateConfigs||[])===JSON.stringify(_3m.templateConfigs)
+item.scopeType===_3l.scopeType&&
+JSON.stringify(item.targetCriteria)===JSON.stringify(_3l.targetCriteria)&&
+JSON.stringify(item.targetAssignmentIds)===JSON.stringify(_3l.targetAssignmentIds)&&
+JSON.stringify(item.natureIds)===JSON.stringify(_3l.natureIds)&&
+item.targetIdentityId===_3l.targetIdentityId&&
+JSON.stringify(item.objectIds||[])===JSON.stringify(_3l.objectIds)&&JSON.stringify(item.groupNames||[])===JSON.stringify(_3l.groupNames)&&
+JSON.stringify(item.templateConfigs||[])===JSON.stringify(_3l.templateConfigs)
 ));
 
-if(_3c){
-_0.showToast({
-title:_6.copy_7aed7111ba,
+if(_3b){
+appToast.showToast({
+title:_5.copy_7aed7111ba,
 icon:'none'
 });
 return;
 }
 
-const _3n=[...clauses];
-if(clauseEditingIndex>=0&&_3n[clauseEditingIndex]){
-_3n[clauseEditingIndex]=_3m;
+const _3m=[...clauses];
+if(clauseEditingIndex>=0&&_3m[clauseEditingIndex]){
+_3m[clauseEditingIndex]=_3l;
 }else{
-_3n.push(_3m);
+_3m.push(_3l);
 }
 
-this.resetRuleClauseDraft(_3n,false);
+this.resetRuleClauseDraft(_3m,false);
 },
 
 removeRuleClause(e){
 const index=Number(e.currentTarget.dataset.index);
-const _g=this.data.ruleForm;
-if(!_g.clauses[index])return;
-const clauses=_g.clauses.filter((_,i)=>i!==index);
-if(_g.clauseEditingIndex===index)return this.resetRuleClauseDraft(clauses,false);
-const _3o=_g.clauseEditingIndex>index?_g.clauseEditingIndex-1:_g.clauseEditingIndex;
-this.setData({ruleForm:{..._g,clauses,clauseEditingIndex:_3o}});
+const _f=this.data.ruleForm;
+if(!_f.clauses[index])return;
+const clauses=_f.clauses.filter((_,i)=>i!==index);
+if(_f.clauseEditingIndex===index)return this.resetRuleClauseDraft(clauses,false);
+const _3n=_f.clauseEditingIndex>index?_f.clauseEditingIndex-1:_f.clauseEditingIndex;
+this.setData({ruleForm:{..._f,clauses,clauseEditingIndex:_3n}});
 this.refreshRuleNatureChoices();
 },
 
 editRuleClause(e){
 const index=Number(e.currentTarget.dataset.index);
-const _3p=this.data.ruleForm.clauses[index];
-if(!_3p){
+const _3o=this.data.ruleForm.clauses[index];
+if(!_3o){
 return;
 }
-const _3q=normalizeClauseForEdit(_3p);
-const _3r=_3q.unknownRatioPolicies||[];
-const _3s=_3r.find(_3t=>_3t.scopeType==='clause_all');
+const _3p=normalizeClauseForEdit(_3o);
+const _3q=_3p.unknownRatioPolicies||[];
+const _3r=_3q.find(_3s=>_3s.scopeType==='clause_all');
 
 this.setData({
 clauseTemplateInlineEditIndex:-1,
 ruleForm:{
 ...this.data.ruleForm,
-clauseTargetCriteria:_3p.targetCriteria||emptyRuleForm(true).clauseTargetCriteria,
-clauseTargetAssignmentIds:(_3p.targetAssignmentIds||[]).slice(),
-clauseScope:_3p.scopeType||RULE_SCOPE_OPTIONS[0].value,
-clauseNatureIds:_3p.natureIds||null,clauseObjectIds:(_3p.objectIds||[]).slice(),clauseGroupNames:(_3p.groupNames||[]).slice(),
-clauseScopeLabel:getScopeLabel(_3p.scopeType),
-clauseTargetIdentityId:_3p.targetIdentityId||'',
-clauseTargetIdentity:_3p.targetIdentity||'',
-clauseRequireAllComplete:_3p.requireAllComplete===true,
-clauseUnknownRatioMaxPercent:_3s?String(_3s.maxPercent):'',
-clauseUnknownRatioSubsetPolicies:_3r
-.filter(_3t=>_3t.scopeType==='clause_templates')
-.map(_3t=>({
-maxPercent:String(_3t.maxPercent),
-templateIds:(_3t.templateIds||[]).slice()
+clauseTargetCriteria:_3o.targetCriteria||emptyRuleForm(true).clauseTargetCriteria,
+clauseTargetAssignmentIds:(_3o.targetAssignmentIds||[]).slice(),
+clauseScope:_3o.scopeType||RULE_SCOPE_OPTIONS[0].value,
+clauseNatureIds:_3o.natureIds||null,clauseObjectIds:(_3o.objectIds||[]).slice(),clauseGroupNames:(_3o.groupNames||[]).slice(),
+clauseScopeLabel:getScopeLabel(_3o.scopeType),
+clauseTargetIdentityId:_3o.targetIdentityId||'',
+clauseTargetIdentity:_3o.targetIdentity||'',
+clauseRequireAllComplete:_3o.requireAllComplete===true,
+clauseUnknownRatioMaxPercent:_3r?String(_3r.maxPercent):'',
+clauseUnknownRatioSubsetPolicies:_3q
+.filter(_3s=>_3s.scopeType==='clause_templates')
+.map(_3s=>({
+maxPercent:String(_3s.maxPercent),
+templateIds:(_3s.templateIds||[]).slice()
 })),
 clauseTemplateId:'',
 clauseTemplateMode:'subjective',
@@ -1329,7 +1329,7 @@ clauseTemplateName:'',
 clauseTemplateWeight:'1',
 clauseTemplateOrder:'',
 clauseTemplateConfigEditingIndex:-1,
-clauseTemplateConfigs:refreshTemplateConfigSortOrder(_3q.templateConfigs),
+clauseTemplateConfigs:refreshTemplateConfigSortOrder(_3p.templateConfigs),
 clauseEditingIndex:index,
 isRuleClauseEditorVisible:true,
 isTemplateConfigEditorVisible:false
@@ -1344,12 +1344,12 @@ this.resetRuleClauseDraft(this.data.ruleForm.clauses,false);
 },
 
 editRule(e){
-if(!canChangeRule(this,'update'))return _2('forbidden');
+if(!canChangeRule(this,'update'))return _1('forbidden');
 this._ruleEditorVersion=(this._ruleEditorVersion||0)+1;
 const{id,index}=e.currentTarget.dataset;
-const _2w=String(id||'').trim();
-const target=_2w
-?(this.data.ruleList||[]).find((item)=>String(item.id||'')===_2w)
+const _2v=String(id||'').trim();
+const target=_2v
+?(this.data.ruleList||[]).find((item)=>String(item.id||'')===_2v)
 :this.data.ruleList[Number(index)];
 if(!target){
 return;
@@ -1372,7 +1372,7 @@ scorerUnknownRatioMaxPercent:target.scorerUnknownRatioPolicy
 ?String(target.scorerUnknownRatioPolicy.maxPercent)
 :'',
 clauseScope:this.data.currentActivityTargetKind==='object'?'all_objects':'criteria',clauseObjectIds:[],clauseGroupNames:[],
-clauseScopeLabel:this.data.currentActivityTargetKind==='object'?_3.allObjects:_a.conditions,
+clauseScopeLabel:this.data.currentActivityTargetKind==='object'?_2.allObjects:_9.conditions,
 clauseTargetIdentity:'',
 clauseRequireAllComplete:false,
 clauseUnknownRatioMaxPercent:'',
@@ -1398,176 +1398,176 @@ this.refreshRuleNatureChoices();
 revealScoringEditor(this,'#scoring-rule-editor');
 },
 
-async callRuleSaveWithRescore(name,_1t){
-const _3u=_8.beginRequest(this,'ruleSave');
+async callRuleSaveWithRescore(name,_1s){
+const _3t=_7.beginRequest(this,'ruleSave');
 const activityId=this.data.currentActivityId;
-const current=()=>this.data.currentActivityId===activityId&&_8.isRequestCurrent(this,_3u);
-const _1d=name==='batchSaveRateRules'||_1t.id?'update':'create';
-let _3v=_1t;
+const current=()=>this.data.currentActivityId===activityId&&_7.isRequestCurrent(this,_3t);
+const _1c=name==='batchSaveRateRules'||_1s.id?'update':'create';
+let _3u=_1s;
 while(true){
-const _1z=await this.callCloud(name,_3v);
+const _1y=await this.callCloud(name,_3u);
 if(!current())return null;
-if(!_1z)return undefined;
-if(_1z.status!=='rescore_required'){
-if(_1z.status==='success')notifyRuleChange(this);
-return _1z;
+if(!_1y)return undefined;
+if(_1y.status!=='rescore_required'){
+if(_1y.status==='success')notifyRuleChange(this);
+return _1y;
 }
-_0.hideLoading();
-const _3w=_1z.impact||{};
-const _3x=await new Promise((_3y)=>{
-_0.showModal({
-title:_3.rescoreRequiredTitle,
-content:_3.rescoreRequiredBody(_3w),
-confirmText:_3.rescoreRequiredConfirm,
+appToast.hideLoading();
+const _3v=_1y.impact||{};
+const _3w=await new Promise((_3x)=>{
+appToast.showModal({
+title:_2.rescoreRequiredTitle,
+content:_2.rescoreRequiredBody(_3v),
+confirmText:_2.rescoreRequiredConfirm,
 cancelText:ruleCommon.actions.cancel,
-success:(_3z)=>_3y(!!_3z.confirm),
-fail:()=>_3y(false)
+success:(_3y)=>_3x(!!_3y.confirm),
+fail:()=>_3x(false)
 });
 });
-if(!_3x|| !current())return null;
-if(!canChangeRule(this,_1d)){
-_2('forbidden');
+if(!_3w|| !current())return null;
+if(!canChangeRule(this,_1c)){
+_1('forbidden');
 return null;
 }
-_3v={
-..._1t,
+_3u={
+..._1s,
 confirmRescore:true,
-rescoreToken:_3w.rescoreToken
+rescoreToken:_3v.rescoreToken
 };
 }
 },
 
 async saveRuleCategory(){
-if(!canChangeRule(this,this.data.ruleForm.id?'update':'create'))return _2('forbidden');
-const _32=this.data.loadingMap||{};
-if(_32.saveRule||_32.batchSaveRules||_32.generateRules||this.data.ruleScorerPicker||this.data.ruleObjectPicker)return;
-if(this._savingCategory&&_8.isRequestCurrent(this,this._savingCategory))return;
+if(!canChangeRule(this,this.data.ruleForm.id?'update':'create'))return _1('forbidden');
+const _31=this.data.loadingMap||{};
+if(_31.saveRule||_31.batchSaveRules||_31.generateRules||this.data.ruleScorerPicker||this.data.ruleObjectPicker)return;
+if(this._savingCategory&&_7.isRequestCurrent(this,this._savingCategory))return;
 
 
-const _1t=_8.beginRequest(this,'saveRuleCategory');
-this._savingCategory=_1t;
+const _1s=_7.beginRequest(this,'saveRuleCategory');
+this._savingCategory=_1s;
 const activityId=this.data.currentActivityId;
-const _40=JSON.stringify(this.data.ruleForm);
-const _41=this._ruleEditorVersion;
-const current=()=>this.data.currentActivityId===activityId&&_8.isRequestCurrent(this,_1t);
-const sameDraft=()=>this._ruleEditorVersion===_41&&JSON.stringify(this.data.ruleForm)===_40;
-let _42=false;
-let _36=false;
+const _3z=JSON.stringify(this.data.ruleForm);
+const _40=this._ruleEditorVersion;
+const current=()=>this.data.currentActivityId===activityId&&_7.isRequestCurrent(this,_1s);
+const sameDraft=()=>this._ruleEditorVersion===_40&&JSON.stringify(this.data.ruleForm)===_3z;
+let _41=false;
+let _35=false;
 try{
 const{id,scorerDepartmentId,scorerIdentityId}=this.data.ruleForm;
-const _34=buildRuleClausesForSave(this.data.ruleForm);
-const clauses=_34.clauses||[];
+const _33=buildRuleClausesForSave(this.data.ruleForm);
+const clauses=_33.clauses||[];
 if(!await this.validateRuleNatures(clauses)|| !current())return;
-if(!sameDraft())return _2('changed');
-const _35=(this.data.activityList||[]).find((item)=>item.id===this.data.currentActivityId);
-if(!this.data.currentActivityId|| !_35){
-_0.showToast({
-title:_6.copy_4e36c10a9e,
+if(!sameDraft())return _1('changed');
+const _34=(this.data.activityList||[]).find((item)=>item.id===this.data.currentActivityId);
+if(!this.data.currentActivityId|| !_34){
+appToast.showToast({
+title:_5.copy_4e36c10a9e,
 icon:'none'
 });
 return;
 }
 
 if((!this.data.ruleForm.scorerSelection||this.data.ruleForm.scorerSelection==='conditions')&&(!scorerDepartmentId|| !scorerIdentityId)){
-_0.showToast({
-title:_6.copy_f6ace868f2,
+appToast.showToast({
+title:_5.copy_f6ace868f2,
 icon:'none'
 });
 return;
 }
 
-if(!_34.ok){
-_0.showToast({
-title:_34.message||_6.copy_b9e48da987,
+if(!_33.ok){
+appToast.showToast({
+title:_33.message||_5.copy_b9e48da987,
 icon:'none'
 });
 return;
 }
-const _43=buildScorerUnknownRatioPolicy(
+const _42=buildScorerUnknownRatioPolicy(
 this.data.ruleForm.scorerUnknownRatioMaxPercent,clauses);
-if(!_43.ok){
-_0.showToast({title:_43.message,icon:'none'});
+if(!_42.ok){
+appToast.showToast({title:_42.message,icon:'none'});
 return;
 }
-if(!canChangeRule(this,id?'update':'create'))return _2('forbidden');
-const _3v={
+if(!canChangeRule(this,id?'update':'create'))return _1('forbidden');
+const _3u={
 id,
 ...scorerFields(this.data.ruleForm),
 activityId,
-activityName:_35.name||'',
+activityName:_34.name||'',
 allowSelfAssessment:this.data.ruleForm.allowSelfAssessment,
-scorerUnknownRatioPolicy:_43.policy,
+scorerUnknownRatioPolicy:_42.policy,
 clauses
 };
 this.setLoading('saveRule',true);
-_42=true;
-const _1z=await this.callRuleSaveWithRescore('saveRateRule',_3v);
-if(!current()||_1z===null)return;
-if(!_1z|| !_1z.status)return _2('unknown');
-if(_1z.status!=='success'){
-return _0.showToast({title:_1z.message||_6.copy_215e3c57da,icon:'none'});
+_41=true;
+const _1y=await this.callRuleSaveWithRescore('saveRateRule',_3u);
+if(!current()||_1y===null)return;
+if(!_1y|| !_1y.status)return _1('unknown');
+if(_1y.status!=='success'){
+return appToast.showToast({title:_1y.message||_5.copy_215e3c57da,icon:'none'});
 }
-_36=true;
-const _44=_1z.rule||{..._3v,id:_1z.id||id};
-let _45;
+_35=true;
+const _43=_1y.rule||{..._3u,id:_1y.id||id};
+let _44;
 try{
-_45=await this.reloadRuleListAfterSave(_44,current);
+_44=await this.reloadRuleListAfterSave(_43,current);
 }catch(error){
-_45=false;
+_44=false;
 }
 if(!current())return;
 
 if(sameDraft()&& !this.data.ruleObjectPicker&& !this.data.ruleScorerPicker){
 this.setData({clauseTemplateInlineEditIndex:-1,ruleForm:emptyRuleForm(true)});
 this.refreshRuleNatureChoices();
-}else if(!id&&_44.id&&_41===this._ruleEditorVersion&& !this.data.ruleForm.id){
+}else if(!id&&_43.id&&_40===this._ruleEditorVersion&& !this.data.ruleForm.id){
 
-this.setData({'ruleForm.id':_44.id});
+this.setData({'ruleForm.id':_43.id});
 }
-if(_45===false)return _0.showModal({content:_4.saveRefreshFailed,showCancel:false});
-_0.showToast({title:_6.copy_d2758f01a6,icon:'success'});
+if(_44===false)return appToast.showModal({content:_3.saveRefreshFailed,showCancel:false});
+appToast.showToast({title:_5.copy_d2758f01a6,icon:'success'});
 }catch(error){
 if(!current()||(error&&error.silent))return;
-if(_36)return _0.showModal({content:_4.saveRefreshFailed,showCancel:false});
-_2(_42?'unknown':'changed');
+if(_35)return appToast.showModal({content:_3.saveRefreshFailed,showCancel:false});
+_1(_41?'unknown':'changed');
 }finally{
-if(this._savingCategory===_1t){
+if(this._savingCategory===_1s){
 this._savingCategory=null;
 
-if(_42)this.setLoading('saveRule',false);
+if(_41)this.setLoading('saveRule',false);
 }
 }
 },
 
 async saveActivityUnknownRatioPolicy(){
 if(this.data.loadingMap.saveActivityUnknownRatioPolicy)return;
-if(!canChangeRule(this,'update')&& !canChangeRule(this,'create'))return _2('forbidden');
-if(!this.data.currentActivityId)return _2('changed');
-const _46=buildScorerUnknownRatioPolicy(this.data.ruleActivityUnknownRatioMaxPercent);
-if(!_46.ok){
-_0.showToast({title:_46.message,icon:'none'});
+if(!canChangeRule(this,'update')&& !canChangeRule(this,'create'))return _1('forbidden');
+if(!this.data.currentActivityId)return _1('changed');
+const _45=buildScorerUnknownRatioPolicy(this.data.ruleActivityUnknownRatioMaxPercent);
+if(!_45.ok){
+appToast.showToast({title:_45.message,icon:'none'});
 return;
 }
 this.setLoading('saveActivityUnknownRatioPolicy',true);
 try{
-const _1z=await this.callCloud('saveActivityUnknownRatioPolicy',{
+const _1y=await this.callCloud('saveActivityUnknownRatioPolicy',{
 activityId:this.data.currentActivityId,
-maxPercent:_46.policy?_46.policy.maxPercent:null
+maxPercent:_45.policy?_45.policy.maxPercent:null
 });
-if(_1z.status!=='success'){
-_0.showToast({title:_1z.message||_6.copy_215e3c57da,icon:'none'});
+if(_1y.status!=='success'){
+appToast.showToast({title:_1y.message||_5.copy_215e3c57da,icon:'none'});
 return;
 }
-const _3t=_1z.policy||null;
+const _3s=_1y.policy||null;
 this.setData({
-ruleActivityUnknownRatioMaxPercent:_3t?String(_3t.maxPercent):''
+ruleActivityUnknownRatioMaxPercent:_3s?String(_3s.maxPercent):''
 });
 if(typeof this.invalidateScoreResultsCache==='function'){
 this.invalidateScoreResultsCache();
 }
-_0.showToast({title:_6.copy_d2758f01a6,icon:'success'});
+appToast.showToast({title:_5.copy_d2758f01a6,icon:'success'});
 }catch(error){
-_0.showToast({title:_6.copy_215e3c57da,icon:'none'});
+appToast.showToast({title:_5.copy_215e3c57da,icon:'none'});
 }finally{
 this.setLoading('saveActivityUnknownRatioPolicy',false);
 }
@@ -1582,37 +1582,37 @@ return this.generateRuleCategoriesFinal();
 },
 
 async generateRuleCategoriesFinal(){
-if(!canChangeRule(this,'create'))return _2('forbidden');
-const _32=this.data.loadingMap||{};
-if(_32.saveRule||_32.batchSaveRules||_32.generateRules)return;
+if(!canChangeRule(this,'create'))return _1('forbidden');
+const _31=this.data.loadingMap||{};
+if(_31.saveRule||_31.batchSaveRules||_31.generateRules)return;
 const activityId=this.data.currentActivityId;
-if(!activityId)return _0.showToast({title:_6.copy_4e36c10a9e,icon:'none'});
-const _1t=_8.beginRequest(this,'generateRules');
-const current=()=>_8.isRequestCurrent(this,_1t)&&this.data.currentActivityId===activityId;
+if(!activityId)return appToast.showToast({title:_5.copy_4e36c10a9e,icon:'none'});
+const _1s=_7.beginRequest(this,'generateRules');
+const current=()=>_7.isRequestCurrent(this,_1s)&&this.data.currentActivityId===activityId;
 this.setLoading('generateRules',true);
-_0.showLoading({title:_6.copy_bb6f1ef281,mask:true});
-let _47='';
+appToast.showLoading({title:_5.copy_bb6f1ef281,mask:true});
+let _46='';
 try{
-const _1z=await this.callCloud('generateRateTargetRules',{activityId});
+const _1y=await this.callCloud('generateRateTargetRules',{activityId});
 if(!current())return;
-if(!_1z||_1z.status!=='success'){
-if(!_1z|| !_1z.status)return _2('unknown');
-return _0.showModal({content:_1z.message||_6.copy_9662ceba48,showCancel:false});
+if(!_1y||_1y.status!=='success'){
+if(!_1y|| !_1y.status)return _1('unknown');
+return appToast.showModal({content:_1y.message||_5.copy_9662ceba48,showCancel:false});
 }
-_47=_1z.createdCount==null?_6.copy_7ca6a5ec8a
-:localeFormat(_6.copy_2143a01760,[_1z.createdCount]);
+_46=_1y.createdCount==null?_5.copy_7ca6a5ec8a
+:localeFormat(_5.copy_2143a01760,[_1y.createdCount]);
 notifyRuleChange(this);
-const _2e=await this.reloadRuleListWithRetry(current);
-if(!current()||_2e==null)return;
-if(_2e)_0.showToast({title:_47,icon:'success'});
-else _0.showModal({title:_47,content:_6.copy_58d149dfbb,showCancel:false});
+const _2d=await this.reloadRuleListWithRetry(current);
+if(!current()||_2d==null)return;
+if(_2d)appToast.showToast({title:_46,icon:'success'});
+else appToast.showModal({title:_46,content:_5.copy_58d149dfbb,showCancel:false});
 }catch(error){
 if(!current()||(error&&error.silent))return;
-if(_47)_0.showModal({title:_47,content:_6.copy_58d149dfbb,showCancel:false});
-else _2('unknown');
+if(_46)appToast.showModal({title:_46,content:_5.copy_58d149dfbb,showCancel:false});
+else _1('unknown');
 }finally{
-if(_8.isRequestCurrent(this,_1t)){
-_0.hideLoading();
+if(_7.isRequestCurrent(this,_1s)){
+appToast.hideLoading();
 this.setLoading('generateRules',false);
 }
 }
@@ -1623,32 +1623,32 @@ return this.saveRuleCategory();
 },
 
 deleteRule(e){
-if(!canChangeRule(this,'delete'))return _2('forbidden');
+if(!canChangeRule(this,'delete'))return _1('forbidden');
 const{id}=e.currentTarget.dataset;
-const _1t=_8.beginRequest(this,'deleteRuleConfirmation');
-const row=(this.data.ruleList||[]).find(_2f=>_2f.id===id);
-_0.showModal({
-title:_6.copy_492761e445,
-content:[row&&scopeConfirmation(row.scorerSummary),_6.copy_06219d4706].filter(Boolean).join('\n'),
+const _1s=_7.beginRequest(this,'deleteRuleConfirmation');
+const row=(this.data.ruleList||[]).find(_2e=>_2e.id===id);
+appToast.showModal({
+title:_5.copy_492761e445,
+content:[row&&scopeConfirmation(row.scorerSummary),_5.copy_06219d4706].filter(Boolean).join('\n'),
 success:async(res)=>{
-if(!res.confirm|| !_8.isRequestCurrent(this,_1t))return;
-if(!canChangeRule(this,'delete'))return _2('forbidden');
+if(!res.confirm|| !_7.isRequestCurrent(this,_1s))return;
+if(!canChangeRule(this,'delete'))return _1('forbidden');
 try{
-const _48=await this.callCloud('deleteRateRule',{id});
-if(!_8.isRequestCurrent(this,_1t))return;
-if(!_48||_48.status!=='success'){
-_0.showToast({title:_48&&_48.message||_6.copy_076bb5d383,icon:'none'});
+const _47=await this.callCloud('deleteRateRule',{id});
+if(!_7.isRequestCurrent(this,_1s))return;
+if(!_47||_47.status!=='success'){
+appToast.showToast({title:_47&&_47.message||_5.copy_076bb5d383,icon:'none'});
 return;
 }
 notifyRuleChange(this);
 await this.loadRuleList();
-_0.showToast({
-title:_6.copy_5398fec054,
+appToast.showToast({
+title:_5.copy_5398fec054,
 icon:'success'
 });
 }catch(error){
-_0.showToast({
-title:_6.copy_076bb5d383,
+appToast.showToast({
+title:_5.copy_076bb5d383,
 icon:'none'
 });
 }

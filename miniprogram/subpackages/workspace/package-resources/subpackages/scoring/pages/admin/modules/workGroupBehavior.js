@@ -1,48 +1,48 @@
 const _0=require('../../../../../utils/actionFeedback');
-const _1=require('../../../../../../../../utils/appToast');
-const _2=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/workGroupBehavior');
+const appToast=require('../../../../../../../../utils/appToast');
+const _1=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/workGroupBehavior');
 
 
-const _3=require('./adminUtils');
-const{emptyWorkGroupForm}=_3;
-const _4=require('../../../../../../../../utils/orgSession');
-const _5=require('../../../../../locales/zh-CN/adminPersonnel');
+const _2=require('./adminUtils');
+const{emptyWorkGroupForm}=_2;
+const _3=require('../../../../../../../../utils/orgSession');
+const _4=require('../../../../../locales/zh-CN/adminPersonnel');
 const{createResultError,getErrorText}=require('../../../../../../../../utils/api');
 
 module.exports=Behavior({
 methods:{
 async loadWorkGroupList(){
-const _6=this.data.authorizationEnforced&&this.data.activeTab==='workGroups';
-const _7=_4.beginRequest(this,'workGroupList');
+const _5=this.data.authorizationEnforced&&this.data.activeTab==='workGroups';
+const _6=_3.beginRequest(this,'workGroupList');
 this.setLoading('workGroups',true);
 try{
-const _8=_6?await this.callCloud('listAuthorizedDictionary',{kind:'work_group'}):await this.callCloud('listWorkGroups');
-if(!_4.isRequestCurrent(this,_7))return;
-if(_8.status!=='success'){
-throw createResultError(_8,_5.dictionaryLoadFailed.workGroups.description);
+const _7=_5?await this.callCloud('listAuthorizedDictionary',{kind:'work_group'}):await this.callCloud('listWorkGroups');
+if(!_3.isRequestCurrent(this,_6))return;
+if(_7.status!=='success'){
+throw createResultError(_7,_4.dictionaryLoadFailed.workGroups.description);
 }
-const _9=(_6?_8.list||[]:_8.workGroups||[]).map((_a)=>{
+const _8=(_5?_7.list||[]:_7.workGroups||[]).map((_9)=>{
 const department=this.data.departmentList.find(d=>(
-(_a.departmentId&&d.id===_a.departmentId)||(_a.departmentCode&&d.code===_a.departmentCode)
+(_9.departmentId&&d.id===_9.departmentId)||(_9.departmentCode&&d.code===_9.departmentCode)
 ));
 return{
-..._a,
-departmentCode:_a.departmentCode||(department?department.code:''),
-departmentName:_a.departmentName||(department?department.name:'')
+..._9,
+departmentCode:_9.departmentCode||(department?department.code:''),
+departmentName:_9.departmentName||(department?department.name:'')
 };
 });
 this.setData({
-[_6?'managedWorkGroupList':'workGroupList']:_9
+[_5?'managedWorkGroupList':'workGroupList']:_8
 });
 this.setDictionaryLoadSuccess('workGroups');
 }catch(error){
-if(!_4.isRequestCurrent(this,_7)||(error&&error.silent))return;
+if(!_3.isRequestCurrent(this,_6)||(error&&error.silent))return;
 this.setDictionaryLoadFailure(
 'workGroups',
-_5.dictionaryLoadFailed.workGroups.description
+_4.dictionaryLoadFailed.workGroups.description
 );
 }finally{
-if(_4.isRequestCurrent(this,_7))this.setLoading('workGroups',false);
+if(_3.isRequestCurrent(this,_6))this.setLoading('workGroups',false);
 }
 },
 
@@ -52,19 +52,19 @@ return this.loadWorkGroupList();
 
 onWorkGroupFieldInput(e){
 const{field}=e.currentTarget.dataset;
-const _b=e.detail.value;
-const _c=field==='description'?_b:_b.trim();
+const _a=e.detail.value;
+const _b=field==='description'?_a:_a.trim();
 this.setData({
 workGroupForm:{
 ...this.data.workGroupForm,
-[field]:_c
+[field]:_b
 }
 });
 },
 
 onWorkGroupDepartmentChange(e){
-const _d=Number(e.detail.value);
-const department=this.data.departmentList[_d];
+const _c=Number(e.detail.value);
+const department=this.data.departmentList[_c];
 if(!department){
 return;
 }
@@ -87,31 +87,31 @@ activeTab:'workGroups'
 },
 
 editWorkGroup(e){
-const _d=Number(e.currentTarget.dataset.index);
-const _a=(this.data.authorizationEnforced?this.data.managedWorkGroupList||[]:this.data.workGroupList)[_d];
-if(this.data.authorizationEnforced&&(!_a|| !_a.canUpdate))return _0('changed');
-if(!_a){
+const _c=Number(e.currentTarget.dataset.index);
+const _9=(this.data.authorizationEnforced?this.data.managedWorkGroupList||[]:this.data.workGroupList)[_c];
+if(this.data.authorizationEnforced&&(!_9|| !_9.canUpdate))return _0('changed');
+if(!_9){
 return;
 }
 
 this.setData({
 workGroupForm:{
-id:_a.id,
-name:_a.name,
-departmentId:_a.departmentId,
-departmentCode:_a.departmentCode,
-departmentName:_a.departmentName,
-description:_a.description||''
+id:_9.id,
+name:_9.name,
+departmentId:_9.departmentId,
+departmentCode:_9.departmentCode,
+departmentName:_9.departmentName,
+description:_9.description||''
 },
 activeTab:'workGroups'
 });
 },
 
 async saveWorkGroup(){
-const _e=this.data.workGroupForm;
-if(!_e.name){
-_1.showToast({
-title:_2.copy_ce1f5597c6,
+const _d=this.data.workGroupForm;
+if(!_d.name){
+appToast.showToast({
+title:_1.copy_ce1f5597c6,
 icon:'none'
 });
 return;
@@ -119,17 +119,17 @@ return;
 
 this.setLoading('saveWorkGroup',true);
 try{
-const _8=await this.callCloud('saveWorkGroup',{
-id:_e.id,
-name:_e.name,
-departmentId:_e.departmentId,
-departmentCode:_e.departmentCode,
-description:_e.description
+const _7=await this.callCloud('saveWorkGroup',{
+id:_d.id,
+name:_d.name,
+departmentId:_d.departmentId,
+departmentCode:_d.departmentCode,
+description:_d.description
 });
 
-if(_8.status!=='success'){
-_1.showToast({
-title:getErrorText(createResultError(_8,_2.copy_215e3c57da)),
+if(_7.status!=='success'){
+appToast.showToast({
+title:getErrorText(createResultError(_7,_1.copy_215e3c57da)),
 icon:'none'
 });
 return;
@@ -138,12 +138,12 @@ return;
 this.setData({workGroupForm:emptyWorkGroupForm()});
 await this.loadWorkGroupList();
 this.updateWorkGroupOptions();
-_1.showToast({
-title:_2.copy_4fdb08add2,
+appToast.showToast({
+title:_1.copy_4fdb08add2,
 icon:'success'
 });
 }catch(error){
-_1.showToast({
+appToast.showToast({
 title:getErrorText(error),
 icon:'none'
 });
@@ -157,33 +157,33 @@ const{id}=e.currentTarget.dataset;
 if(!id){
 return;
 }
-const _f=((this.data.authorizationEnforced?this.data.managedWorkGroupList:this.data.workGroupList)||[]).find((_a)=>String(_a.id)===String(id));
-if(this.data.authorizationEnforced&&(!_f|| !_f.canDelete))return _0('changed');
+const _e=((this.data.authorizationEnforced?this.data.managedWorkGroupList:this.data.workGroupList)||[]).find((_9)=>String(_9.id)===String(id));
+if(this.data.authorizationEnforced&&(!_e|| !_e.canDelete))return _0('changed');
 
-const _g=await new Promise((_h)=>{
-_1.showModal({
-title:_2.copy_2bc5d4cf83,
-content:[_f&&_f.name,_2.copy_e9870f418c].filter(Boolean).join('\n\n'),
-confirmText:_2.copy_7f31eec657,
-cancelText:_2.copy_4b213fd88a,
-success:(res)=>_h(!!res.confirm),
-fail:()=>_h(false)
+const _f=await new Promise((_g)=>{
+appToast.showModal({
+title:_1.copy_2bc5d4cf83,
+content:[_e&&_e.name,_1.copy_e9870f418c].filter(Boolean).join('\n\n'),
+confirmText:_1.copy_7f31eec657,
+cancelText:_1.copy_4b213fd88a,
+success:(res)=>_g(!!res.confirm),
+fail:()=>_g(false)
 });
 });
 
-if(!_g){
+if(!_f){
 return;
 }
 
 try{
-const _8=await this.callCloud('deleteWorkGroup',{id});
-if(_8.status!=='success'){
-if(_8.status==='in_use'&&this.openDictionaryUsageDialog(
-_f&&_f.name,
-_8.usages
+const _7=await this.callCloud('deleteWorkGroup',{id});
+if(_7.status!=='success'){
+if(_7.status==='in_use'&&this.openDictionaryUsageDialog(
+_e&&_e.name,
+_7.usages
 ))return;
-_1.showToast({
-title:getErrorText(createResultError(_8,_2.copy_076bb5d383)),
+appToast.showToast({
+title:getErrorText(createResultError(_7,_1.copy_076bb5d383)),
 icon:'none'
 });
 return;
@@ -191,12 +191,12 @@ return;
 
 await this.loadWorkGroupList();
 this.updateWorkGroupOptions();
-_1.showToast({
-title:_2.copy_1d828c61a6,
+appToast.showToast({
+title:_1.copy_1d828c61a6,
 icon:'success'
 });
 }catch(error){
-_1.showToast({
+appToast.showToast({
 title:getErrorText(error),
 icon:'none'
 });
@@ -204,8 +204,8 @@ icon:'none'
 },
 
 updateHrFormOptions(){
-const departmentOptions=this.data.departmentList.map(_a=>_a.name);
-const identityOptions=this.data.identityList.map(_a=>_a.name);
+const departmentOptions=this.data.departmentList.map(_9=>_9.name);
+const identityOptions=this.data.identityList.map(_9=>_9.name);
 
 this.setData({
 departmentOptions,
@@ -218,33 +218,33 @@ this.updateWorkGroupOptions();
 updateWorkGroupOptions(){
 const{departmentId,department}=this.data.hrForm;
 if(!departmentId&& !department){
-this.setData({workGroupOptions:[_2.copy_54e953f1bb]});
+this.setData({workGroupOptions:[_1.copy_54e953f1bb]});
 return;
 }
 
-const _i=this.data.departmentList.find(d=>d.id===departmentId||d.name===department);
-if(!_i){
-this.setData({workGroupOptions:[_2.copy_54e953f1bb]});
+const _h=this.data.departmentList.find(d=>d.id===departmentId||d.name===department);
+if(!_h){
+this.setData({workGroupOptions:[_1.copy_54e953f1bb]});
 return;
 }
 
-const _j=String(_i.id);
-const workGroupOptions=[_2.copy_54e953f1bb,...this.data.workGroupList
-.filter(wg=>String(wg.departmentId)===_j)
+const _i=String(_h.id);
+const workGroupOptions=[_1.copy_54e953f1bb,...this.data.workGroupList
+.filter(wg=>String(wg.departmentId)===_i)
 .map(wg=>wg.name)];
 
 this.setData({workGroupOptions});
 },
 
 onHrDepartmentChange(e){
-const _d=Number(e.detail.value);
-const department=this.data.departmentOptions[_d];
-const _i=this.data.departmentList[_d]||{};
+const _c=Number(e.detail.value);
+const department=this.data.departmentOptions[_c];
+const _h=this.data.departmentList[_c]||{};
 
 this.setData({
 hrForm:{
 ...this.data.hrForm,
-departmentId:_i.id||'',
+departmentId:_h.id||'',
 department,
 workGroupId:'',
 workGroup:''
@@ -255,22 +255,22 @@ this.updateWorkGroupOptions();
 },
 
 onHrIdentityChange(e){
-const _d=Number(e.detail.value);
-const identity=this.data.identityOptions[_d];
-const _k=this.data.identityList[_d]||{};
+const _c=Number(e.detail.value);
+const identity=this.data.identityOptions[_c];
+const _j=this.data.identityList[_c]||{};
 
 this.setData({
 hrForm:{
 ...this.data.hrForm,
-identityId:_k.id||'',
+identityId:_j.id||'',
 identity
 }
 });
 },
 
 onHrWorkGroupChange(e){
-const _d=Number(e.detail.value);
-if(_d===0){
+const _c=Number(e.detail.value);
+if(_c===0){
 this.setData({
 hrForm:{
 ...this.data.hrForm,
@@ -281,16 +281,16 @@ workGroup:''
 return;
 }
 
-const workGroup=this.data.workGroupOptions[_d];
-const _i=this.data.departmentList.find(d=>d.id===this.data.hrForm.departmentId||d.name===this.data.hrForm.department)||{};
-const _j=String(_i.id);
-const _l=this.data.workGroupList.filter(wg=>String(wg.departmentId)===_j);
-const _m=_l[_d-1]||{};
+const workGroup=this.data.workGroupOptions[_c];
+const _h=this.data.departmentList.find(d=>d.id===this.data.hrForm.departmentId||d.name===this.data.hrForm.department)||{};
+const _i=String(_h.id);
+const _k=this.data.workGroupList.filter(wg=>String(wg.departmentId)===_i);
+const _l=_k[_c-1]||{};
 
 this.setData({
 hrForm:{
 ...this.data.hrForm,
-workGroupId:_m.id||'',
+workGroupId:_l.id||'',
 workGroup
 }
 });

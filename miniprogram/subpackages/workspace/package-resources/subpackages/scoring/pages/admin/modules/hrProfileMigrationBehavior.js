@@ -1,42 +1,42 @@
-const _0=require('../../../../../../../../utils/appToast');
-const _1=require('../../../../../utils/actionFeedback');
-const _2=require('../../../../../../../../utils/orgSession');
-const _3=require('../../../../../utils/hrValueValidation');
-const _4=require('../../../../../locales/zh-CN/hrValueValidation');
-const _5=require('../../../../../../../../locales/zh-CN/hrProfileMigration');
+const appToast=require('../../../../../../../../utils/appToast');
+const _0=require('../../../../../utils/actionFeedback');
+const _1=require('../../../../../../../../utils/orgSession');
+const _2=require('../../../../../utils/hrValueValidation');
+const _3=require('../../../../../locales/zh-CN/hrValueValidation');
+const _4=require('../../../../../../../../locales/zh-CN/hrProfileMigration');
 const{showShortToast,getErrorText}=require('./adminUtils');
 const{formatDateTextOnly}=require('../../../../../utils/hrProfileDate');
 
-function sameNameMatch(_6,_7){
-const _8=String(_6.label||'').trim().toLowerCase();
-if(!_8)return null;
-const _9=(_7||[]).filter((_a)=>String(_a.label||'').trim().toLowerCase()===_8);
-return _9.length===1?_9[0]:null;
+function sameNameMatch(_5,_6){
+const _7=String(_5.label||'').trim().toLowerCase();
+if(!_7)return null;
+const _8=(_6||[]).filter((_9)=>String(_9.label||'').trim().toLowerCase()===_7);
+return _8.length===1?_8[0]:null;
 }
 
-function buildFieldPlan(_b,_7){
-const _c=new Set();
-return(_b||[]).map((_6)=>{
-const _d=(_7||[]).filter((_a)=>_a.type==='text'||_a.type===_6.type||_6.type==='text');
-const _e=sameNameMatch(_6,_d);
-const _a=_e&& !_c.has(_e.id)?_e:null;
-if(_a)_c.add(_a.id);
+function buildFieldPlan(_a,_6){
+const _b=new Set();
+return(_a||[]).map((_5)=>{
+const _c=(_6||[]).filter((_9)=>_9.type==='text'||_9.type===_5.type||_5.type==='text');
+const _d=sameNameMatch(_5,_c);
+const _9=_d&& !_b.has(_d.id)?_d:null;
+if(_9)_b.add(_9.id);
 return{
-sourceFieldId:_6.id,
-label:_6.label,
-typeLabel:_6.type,
-action:_a?'copy':'skip',
-targetTemplateFieldId:_a?_a.id:'',
-targetOptions:_d.map((_f)=>({id:_f.id,displayLabel:_f.label})),
-targetIndex:_a?_d.findIndex((_f)=>_f.id===_a.id):0,
+sourceFieldId:_5.id,
+label:_5.label,
+typeLabel:_5.type,
+action:_9?'copy':'skip',
+targetTemplateFieldId:_9?_9.id:'',
+targetOptions:_c.map((_e)=>({id:_e.id,displayLabel:_e.label})),
+targetIndex:_9?_c.findIndex((_e)=>_e.id===_9.id):0,
 conflictPolicy:'keep'
 };
 });
 }
 
-function formatFieldValue(_g){
-const _h=_g&&_g.value==null?'':String(_g.value);
-return formatDateTextOnly(_h);
+function formatFieldValue(_f){
+const _g=_f&&_f.value==null?'':String(_f.value);
+return formatDateTextOnly(_g);
 }
 
 module.exports=Behavior({
@@ -83,18 +83,18 @@ this.cancelCrossOrgMigrationRequest({currentTarget:{dataset:{id:e.detail.id}}});
 },
 
 openCrossOrgMigration(){
-if(!this.data.canRequestProfileMigration&& !this.data.canExecuteProfileMigration)return _1('forbidden');
-const _i=_2.beginRequest(this,'crossOrgMigration');
+if(!this.data.canRequestProfileMigration&& !this.data.canExecuteProfileMigration)return _0('forbidden');
+const _h=_1.beginRequest(this,'crossOrgMigration');
 this.setData({crossOrgMigrationVisible:true,crossOrgMigrationLoading:true});
 this.callCloud('getCrossOrgMigrationContext',{})
-.then((_j)=>{
-if(!_2.isRequestCurrent(this,_i))return;
-if(_j.status!=='success')return showShortToast(_j.message||_5.failed);
+.then((_i)=>{
+if(!_1.isRequestCurrent(this,_h))return;
+if(_i.status!=='success')return showShortToast(_i.message||_4.failed);
 this.setData({
-crossOrgMigrationOrgs:_j.visibleOrgs||[],
-crossOrgMigrationTargetOrgName:((_j.visibleOrgs||[]).find(org=>org.id===_j.targetOrgId)||{}).name||_2.getSnapshot().orgName||'',
+crossOrgMigrationOrgs:_i.visibleOrgs||[],
+crossOrgMigrationTargetOrgName:((_i.visibleOrgs||[]).find(org=>org.id===_i.targetOrgId)||{}).name||_1.getSnapshot().orgName||'',
 crossOrgMigrationMembers:[],crossOrgMigrationSelectedMembers:[],
-canDirectCrossOrgMigration:Boolean(_j.canDirect),
+canDirectCrossOrgMigration:Boolean(_i.canDirect),
 crossOrgMigrationSourceOrgId:'',
 crossOrgMigrationSourceFields:[],
 crossOrgMigrationTargetFields:[],
@@ -104,12 +104,12 @@ crossOrgMigrationConflicts:[],
 crossOrgMigrationToken:''
 });
 })
-.catch((error)=>{if(_2.isRequestCurrent(this,_i))showShortToast(getErrorText(error,_5.failed));})
-.then(()=>{if(_2.isRequestCurrent(this,_i))this.setData({crossOrgMigrationLoading:false});});
+.catch((error)=>{if(_1.isRequestCurrent(this,_h))showShortToast(getErrorText(error,_4.failed));})
+.then(()=>{if(_1.isRequestCurrent(this,_h))this.setData({crossOrgMigrationLoading:false});});
 },
 
 closeCrossOrgMigration(){
-_2.beginRequest(this,'crossOrgMigration');
+_1.beginRequest(this,'crossOrgMigration');
 this.setData({
 crossOrgMigrationVisible:false,
 crossOrgMigrationMembers:[],crossOrgMigrationSelectedMembers:[],
@@ -124,13 +124,13 @@ crossOrgMigrationToken:''
 
 onCrossOrgSourceChange(e){
 if(this.data.crossOrgMigrationSubmitting)return;
-const _k=Number(e.detail.value);
-const org=(this.data.crossOrgMigrationOrgs||[])[_k]||{};
+const _j=Number(e.detail.value);
+const org=(this.data.crossOrgMigrationOrgs||[])[_j]||{};
 const sourceOrgId=org.id||'';
-const _i=_2.beginRequest(this,'crossOrgMigration');
+const _h=_1.beginRequest(this,'crossOrgMigration');
 this.setData({
 crossOrgMigrationSourceOrgId:sourceOrgId,
-crossOrgMigrationSourceIndex:_k,
+crossOrgMigrationSourceIndex:_j,
 crossOrgMigrationSourceOrgName:org.name||'',
 crossOrgMigrationLoading:true,
 crossOrgMigrationMembers:[],crossOrgMigrationSelectedMembers:[],
@@ -138,35 +138,35 @@ crossOrgMigrationFieldPlan:[],crossOrgMigrationToken:'',
 crossOrgMigrationReport:[],crossOrgMigrationConflicts:[]
 });
 this.callCloud('getCrossOrgMigrationContext',{sourceOrgId})
-.then((_j)=>{
-if(!_2.isRequestCurrent(this,_i))return;
-if(_j.status!=='success')return showShortToast(_j.message||_5.failed);
-const _l=buildFieldPlan(_j.sourceFields||[],_j.targetFields||[]);
+.then((_i)=>{
+if(!_1.isRequestCurrent(this,_h))return;
+if(_i.status!=='success')return showShortToast(_i.message||_4.failed);
+const _k=buildFieldPlan(_i.sourceFields||[],_i.targetFields||[]);
 this.setData({
-crossOrgMigrationSourceFields:_j.sourceFields||[],
-crossOrgMigrationMembers:(_j.members||[]).map(_f=>({id:_f.personId,personId:_f.personId,name:_f.name})),
+crossOrgMigrationSourceFields:_i.sourceFields||[],
+crossOrgMigrationMembers:(_i.members||[]).map(_e=>({id:_e.personId,personId:_e.personId,name:_e.name})),
 crossOrgMigrationSelectedMembers:[],
-crossOrgMigrationTargetFields:_j.targetFields||[],
-crossOrgMigrationFieldPlan:_l,
+crossOrgMigrationTargetFields:_i.targetFields||[],
+crossOrgMigrationFieldPlan:_k,
 crossOrgMigrationReport:null,
 crossOrgMigrationConflicts:[],
 crossOrgMigrationToken:''
 });
-if(!_l.length)showShortToast(_5.noSourceFields);
+if(!_k.length)showShortToast(_4.noSourceFields);
 })
-.catch((error)=>{if(_2.isRequestCurrent(this,_i))showShortToast(getErrorText(error,_5.failed));})
-.then(()=>{if(_2.isRequestCurrent(this,_i))this.setData({crossOrgMigrationLoading:false});});
+.catch((error)=>{if(_1.isRequestCurrent(this,_h))showShortToast(getErrorText(error,_4.failed));})
+.then(()=>{if(_1.isRequestCurrent(this,_h))this.setData({crossOrgMigrationLoading:false});});
 },
 
 resolveCrossOrgPersonIds(){
-if(Array.isArray(this.data.crossOrgMigrationSelectedMembers))return this.data.crossOrgMigrationSelectedMembers.map(_f=>_f.personId).filter(Boolean);
-const _m=new Set(this.data.selectedHrMemberIds||[]);
-const _n=(this._hrProfileFilteredRows&&this._hrProfileFilteredRows.length)
+if(Array.isArray(this.data.crossOrgMigrationSelectedMembers))return this.data.crossOrgMigrationSelectedMembers.map(_e=>_e.personId).filter(Boolean);
+const _l=new Set(this.data.selectedHrMemberIds||[]);
+const _m=(this._hrProfileFilteredRows&&this._hrProfileFilteredRows.length)
 ?this._hrProfileFilteredRows
 :(this.data.hrProfileRows||[]);
 const ids=[];
-_n.forEach((row)=>{
-if(_m.has(row.id)&&row.personId)ids.push(row.personId);
+_m.forEach((row)=>{
+if(_l.has(row.id)&&row.personId)ids.push(row.personId);
 });
 return Array.from(new Set(ids));
 },
@@ -176,37 +176,37 @@ this.setData({crossOrgMigrationSelectedMembers:e.detail.items||[],crossOrgMigrat
 
 async previewCrossOrgMigration(){
 if(this.data.crossOrgMigrationLoading||this.data.crossOrgMigrationSubmitting)return;
-if(!this.data.canRequestProfileMigration&& !this.data.canExecuteProfileMigration)return _1('forbidden');
+if(!this.data.canRequestProfileMigration&& !this.data.canExecuteProfileMigration)return _0('forbidden');
 const sourceOrgId=this.data.crossOrgMigrationSourceOrgId;
-if(!sourceOrgId)return showShortToast(_5.sourceOrgPlaceholder);
+if(!sourceOrgId)return showShortToast(_4.sourceOrgPlaceholder);
 const personIds=this.resolveCrossOrgPersonIds();
-if(!personIds.length)return showShortToast(_5.noMembers);
-const fieldActions=(this.data.crossOrgMigrationFieldPlan||[]).map((_f)=>({
-sourceFieldId:_f.sourceFieldId,
-action:_f.action,
-targetTemplateFieldId:_f.targetTemplateFieldId,
-conflictPolicy:_f.conflictPolicy||'keep'
+if(!personIds.length)return showShortToast(_4.noMembers);
+const fieldActions=(this.data.crossOrgMigrationFieldPlan||[]).map((_e)=>({
+sourceFieldId:_e.sourceFieldId,
+action:_e.action,
+targetTemplateFieldId:_e.targetTemplateFieldId,
+conflictPolicy:_e.conflictPolicy||'keep'
 }));
-const _i=_2.beginRequest(this,'crossOrgMigration');
+const _h=_1.beginRequest(this,'crossOrgMigration');
 this.setData({crossOrgMigrationLoading:true,crossOrgMigrationToken:''});
 try{
-const _j=await this.callCloud('previewCrossOrgMigration',{sourceOrgId,personIds,fieldActions});
-if(!_2.isRequestCurrent(this,_i))return;
-if(_j.status!=='success'&&_j.status!=='mapping_blocked'){
-return showShortToast(_j.message||_5.failed);
+const _i=await this.callCloud('previewCrossOrgMigration',{sourceOrgId,personIds,fieldActions});
+if(!_1.isRequestCurrent(this,_h))return;
+if(_i.status!=='success'&&_i.status!=='mapping_blocked'){
+return showShortToast(_i.message||_4.failed);
 }
 this.setData({
-crossOrgMigrationToken:_j.status==='success'&& !(_j.blockers||[]).length?_j.switchToken||'':'',
-crossOrgMigrationReport:_j.status==='mapping_blocked'
-?(_j.blockers||[]).map((_f,_k)=>_3.detail(_f,_k,_4))
+crossOrgMigrationToken:_i.status==='success'&& !(_i.blockers||[]).length?_i.switchToken||'':'',
+crossOrgMigrationReport:_i.status==='mapping_blocked'
+?(_i.blockers||[]).map((_e,_j)=>_2.detail(_e,_j,_3))
 :[],
-crossOrgMigrationConflicts:(_j.conflicts||[]).map((_f,_k)=>Object.assign({},_f,{_key:'c'+_k})),
-crossOrgMigrationSummary:_j.summary||null
+crossOrgMigrationConflicts:(_i.conflicts||[]).map((_e,_j)=>Object.assign({},_e,{_key:'c'+_j})),
+crossOrgMigrationSummary:_i.summary||null
 });
 }catch(error){
-if(_2.isRequestCurrent(this,_i))showShortToast(getErrorText(error,_5.failed));
+if(_1.isRequestCurrent(this,_h))showShortToast(getErrorText(error,_4.failed));
 }finally{
-if(_2.isRequestCurrent(this,_i))this.setData({crossOrgMigrationLoading:false});
+if(_1.isRequestCurrent(this,_h))this.setData({crossOrgMigrationLoading:false});
 }
 },
 
@@ -215,129 +215,129 @@ this.setData({crossOrgMigrationReport:[],crossOrgMigrationToken:''});
 },
 
 onCrossOrgFieldActionChange(e){
-const _k=Number(e.currentTarget.dataset.index);
+const _j=Number(e.currentTarget.dataset.index);
 const action=e.detail.value==='copy'?'copy':'skip';
-const _l=(this.data.crossOrgMigrationFieldPlan||[]).slice();
-if(!_l[_k])return;
-_l[_k]=Object.assign({},_l[_k],{
+const _k=(this.data.crossOrgMigrationFieldPlan||[]).slice();
+if(!_k[_j])return;
+_k[_j]=Object.assign({},_k[_j],{
 action,
-targetTemplateFieldId:action==='copy'?_l[_k].targetTemplateFieldId:'',
-conflictPolicy:action==='copy'?(_l[_k].conflictPolicy||'keep'):'keep'
+targetTemplateFieldId:action==='copy'?_k[_j].targetTemplateFieldId:'',
+conflictPolicy:action==='copy'?(_k[_j].conflictPolicy||'keep'):'keep'
 });
-this.setData({crossOrgMigrationFieldPlan:_l,crossOrgMigrationToken:''});
+this.setData({crossOrgMigrationFieldPlan:_k,crossOrgMigrationToken:''});
 },
 
 onCrossOrgTargetChange(e){
-const _k=Number(e.currentTarget.dataset.index);
+const _j=Number(e.currentTarget.dataset.index);
 const targetIndex=Number(e.detail.value);
-const _l=(this.data.crossOrgMigrationFieldPlan||[]).slice();
-if(!_l[_k])return;
-const _o=_l[_k].targetOptions[targetIndex]||{};
-_l[_k]=Object.assign({},_l[_k],{
+const _k=(this.data.crossOrgMigrationFieldPlan||[]).slice();
+if(!_k[_j])return;
+const _n=_k[_j].targetOptions[targetIndex]||{};
+_k[_j]=Object.assign({},_k[_j],{
 targetIndex,
-targetTemplateFieldId:_o.id||'',
-action:_o.id?'copy':'skip'
+targetTemplateFieldId:_n.id||'',
+action:_n.id?'copy':'skip'
 });
-this.setData({crossOrgMigrationFieldPlan:_l,crossOrgMigrationToken:''});
+this.setData({crossOrgMigrationFieldPlan:_k,crossOrgMigrationToken:''});
 },
 
 onCrossOrgConflictChange(e){
-const _k=Number(e.currentTarget.dataset.index);
-const _p=e.detail.value==='overwrite'?'overwrite':'keep';
-const _q=(this.data.crossOrgMigrationConflicts||[]).slice();
-if(!_q[_k])return;
-_q[_k]=Object.assign({},_q[_k],{conflictPolicy:_p});
-this.setData({crossOrgMigrationConflicts:_q,crossOrgMigrationToken:''});
+const _j=Number(e.currentTarget.dataset.index);
+const _o=e.detail.value==='overwrite'?'overwrite':'keep';
+const _p=(this.data.crossOrgMigrationConflicts||[]).slice();
+if(!_p[_j])return;
+_p[_j]=Object.assign({},_p[_j],{conflictPolicy:_o});
+this.setData({crossOrgMigrationConflicts:_p,crossOrgMigrationToken:''});
 },
 
 batchCrossOrgConflict(e){
-const _p=e.currentTarget.dataset.policy==='overwrite'?'overwrite':'keep';
-const _q=(this.data.crossOrgMigrationConflicts||[]).map((_f)=>Object.assign({},_f,{conflictPolicy:_p}));
-this.setData({crossOrgMigrationConflicts:_q,crossOrgMigrationToken:''});
+const _o=e.currentTarget.dataset.policy==='overwrite'?'overwrite':'keep';
+const _p=(this.data.crossOrgMigrationConflicts||[]).map((_e)=>Object.assign({},_e,{conflictPolicy:_o}));
+this.setData({crossOrgMigrationConflicts:_p,crossOrgMigrationToken:''});
 },
 
 buildCrossOrgFieldActions(){
-return(this.data.crossOrgMigrationFieldPlan||[]).map((_f)=>{
-const _r=(this.data.crossOrgMigrationConflicts||[])
-.filter((_s)=>_s.sourceFieldId===_f.sourceFieldId);
-const _p=_r.length&&_r.every((_s)=>_s.conflictPolicy==='overwrite')
+return(this.data.crossOrgMigrationFieldPlan||[]).map((_e)=>{
+const _q=(this.data.crossOrgMigrationConflicts||[])
+.filter((_r)=>_r.sourceFieldId===_e.sourceFieldId);
+const _o=_q.length&&_q.every((_r)=>_r.conflictPolicy==='overwrite')
 ?'overwrite':'keep';
 return{
-sourceFieldId:_f.sourceFieldId,
-action:_f.action,
-targetTemplateFieldId:_f.targetTemplateFieldId,
-conflictPolicy:_p
+sourceFieldId:_e.sourceFieldId,
+action:_e.action,
+targetTemplateFieldId:_e.targetTemplateFieldId,
+conflictPolicy:_o
 };
 });
 },
 
 async applyCrossOrgMigration(){
 if(this.data.crossOrgMigrationLoading||this.data.crossOrgMigrationSubmitting)return;
-if(this.data.canDirectCrossOrgMigration? !this.data.canExecuteProfileMigration:!this.data.canRequestProfileMigration)return _1('forbidden');
+if(this.data.canDirectCrossOrgMigration? !this.data.canExecuteProfileMigration:!this.data.canRequestProfileMigration)return _0('forbidden');
 const sourceOrgId=this.data.crossOrgMigrationSourceOrgId;
 const personIds=this.resolveCrossOrgPersonIds();
-if(!sourceOrgId|| !personIds.length)return showShortToast(_5.noMembers);
-if(!this.data.crossOrgMigrationToken||(this.data.crossOrgMigrationReport||[]).length)return showShortToast(_5.failed);
-const _t=Boolean(this.data.canDirectCrossOrgMigration);
-const _u=_t?'applyCrossOrgMigration':'submitCrossOrgMigrationRequest';
-const _i=_2.beginRequest(this,'crossOrgMigration');
+if(!sourceOrgId|| !personIds.length)return showShortToast(_4.noMembers);
+if(!this.data.crossOrgMigrationToken||(this.data.crossOrgMigrationReport||[]).length)return showShortToast(_4.failed);
+const _s=Boolean(this.data.canDirectCrossOrgMigration);
+const _t=_s?'applyCrossOrgMigration':'submitCrossOrgMigrationRequest';
+const _h=_1.beginRequest(this,'crossOrgMigration');
 this.setData({crossOrgMigrationSubmitting:true});
 try{
-const _j=await this.callCloud(_u,{
+const _i=await this.callCloud(_t,{
 sourceOrgId,
 personIds,
 fieldActions:this.buildCrossOrgFieldActions(),
 switchToken:this.data.crossOrgMigrationToken
 });
-if(!_2.isRequestCurrent(this,_i))return;
-if(_j.status!=='success')return showShortToast(_j.message||_5.failed);
-showShortToast(_t?_5.success:_5.submitted,'success');
+if(!_1.isRequestCurrent(this,_h))return;
+if(_i.status!=='success')return showShortToast(_i.message||_4.failed);
+showShortToast(_s?_4.success:_4.submitted,'success');
 this.closeCrossOrgMigration();
 this.loadCrossOrgMigrationRequests();
 }catch(error){
-if(_2.isRequestCurrent(this,_i))showShortToast(getErrorText(error,_5.failed));
+if(_1.isRequestCurrent(this,_h))showShortToast(getErrorText(error,_4.failed));
 }finally{
-if(_2.isRequestCurrent(this,_i))this.setData({crossOrgMigrationSubmitting:false});
+if(_1.isRequestCurrent(this,_h))this.setData({crossOrgMigrationSubmitting:false});
 }
 },
 
-async loadCrossOrgMigrationRequests(_v){
+async loadCrossOrgMigrationRequests(_u){
 if(this._pageVisible===false)return;
 if(!this.data.canReadProfileMigration){
-if(_v)_1('forbidden');
+if(_u)_0('forbidden');
 return;
 }
-const _i=_2.beginRequest(this,'crossOrgRequests');
+const _h=_1.beginRequest(this,'crossOrgRequests');
 try{
-const _j=await this.callCloud('listCrossOrgMigrationRequests',{});
-if(this._pageVisible===false|| !_2.isRequestCurrent(this,_i))return;
-if(_j.status!=='success')throw _j;
+const _i=await this.callCloud('listCrossOrgMigrationRequests',{});
+if(this._pageVisible===false|| !_1.isRequestCurrent(this,_h))return;
+if(_i.status!=='success')throw _i;
 this.setData({
-crossOrgMyRequests:_j.myRequests||[],
-crossOrgPendingRequests:_j.pendingForMe||[]
+crossOrgMyRequests:_i.myRequests||[],
+crossOrgPendingRequests:_i.pendingForMe||[]
 });
 }catch(error){
-if(_v&&this._pageVisible!==false&&_2.isRequestCurrent(this,_i)){
-showShortToast(getErrorText(error,_5.failed));
+if(_u&&this._pageVisible!==false&&_1.isRequestCurrent(this,_h)){
+showShortToast(getErrorText(error,_4.failed));
 }
 }
 },
 
 async reviewCrossOrgMigrationRequest(e){
-if(!this.data.canApproveProfileMigration)return _1('forbidden');
+if(!this.data.canApproveProfileMigration)return _0('forbidden');
 const id=e.currentTarget.dataset.id;
 const action=e.currentTarget.dataset.action;
 if(action==='reject'){
-const _w=this;
-_0.showModal({
-title:_5.reject,
+const _v=this;
+appToast.showModal({
+title:_4.reject,
 editable:true,
-placeholderText:_5.rejectReasonPlaceholder,
+placeholderText:_4.rejectReasonPlaceholder,
 success(res){
 const reason=String(res.content||'').trim();
 if(!res.confirm)return;
-if(!reason)return showShortToast(_5.rejectReasonPlaceholder);
-_w.submitCrossOrgReview(id,'reject',reason);
+if(!reason)return showShortToast(_4.rejectReasonPlaceholder);
+_v.submitCrossOrgReview(id,'reject',reason);
 }
 });
 return;
@@ -346,27 +346,27 @@ this.submitCrossOrgReview(id,'approve','');
 },
 
 async submitCrossOrgReview(id,action,reason){
-if(!this.data.canApproveProfileMigration)return _1('forbidden');
+if(!this.data.canApproveProfileMigration)return _0('forbidden');
 try{
-const _j=await this.callCloud('reviewCrossOrgMigrationRequest',{id,action,reason});
-if(_j.status!=='success')return showShortToast(_j.message||_5.failed);
-showShortToast(_5.reviewed,'success');
+const _i=await this.callCloud('reviewCrossOrgMigrationRequest',{id,action,reason});
+if(_i.status!=='success')return showShortToast(_i.message||_4.failed);
+showShortToast(_4.reviewed,'success');
 this.loadCrossOrgMigrationRequests();
 }catch(error){
-showShortToast(getErrorText(error,_5.failed));
+showShortToast(getErrorText(error,_4.failed));
 }
 },
 
 async cancelCrossOrgMigrationRequest(e){
-if(!this.data.canRequestProfileMigration)return _1('forbidden');
+if(!this.data.canRequestProfileMigration)return _0('forbidden');
 const id=e.currentTarget.dataset.id;
 try{
-const _j=await this.callCloud('cancelCrossOrgMigrationRequest',{id});
-if(_j.status!=='success')return showShortToast(_j.message||_5.failed);
-showShortToast(_5.cancelled,'success');
+const _i=await this.callCloud('cancelCrossOrgMigrationRequest',{id});
+if(_i.status!=='success')return showShortToast(_i.message||_4.failed);
+showShortToast(_4.cancelled,'success');
 this.loadCrossOrgMigrationRequests();
 }catch(error){
-showShortToast(getErrorText(error,_5.failed));
+showShortToast(getErrorText(error,_4.failed));
 }
 },
 
@@ -374,19 +374,19 @@ async loadPersonOrgProfiles(personId){
 if(!personId)return;
 this.setData({personOrgProfilesLoading:true,personOrgProfiles:[],personOrgProfilesPersonId:personId});
 try{
-const _j=await this.callCloud('getPersonOrgProfiles',{personId});
-if(_j.status!=='success')return;
-const _x=(_j.groups||[]).map((_y)=>Object.assign({},_y,{
-fields:(_y.fields||[]).map((_g)=>Object.assign({},_g,{
-value:formatFieldValue(_g)
+const _i=await this.callCloud('getPersonOrgProfiles',{personId});
+if(_i.status!=='success')return;
+const _w=(_i.groups||[]).map((_x)=>Object.assign({},_x,{
+fields:(_x.fields||[]).map((_f)=>Object.assign({},_f,{
+value:formatFieldValue(_f)
 }))
 }));
-const _z=_x.filter((_y)=>_y.isCurrent)[0]||null;
+const _y=_w.filter((_x)=>_x.isCurrent)[0]||null;
 this.setData({
-personOrgProfiles:_x,
-currentOrgName:_z?_z.orgName:'',
+personOrgProfiles:_w,
+currentOrgName:_y?_y.orgName:'',
 orgProfileCurrentExpanded:true,
-otherOrgProfileGroups:_x.filter((_y)=> !_y.isCurrent).map((_y)=>Object.assign({},_y,{
+otherOrgProfileGroups:_w.filter((_x)=> !_x.isCurrent).map((_x)=>Object.assign({},_x,{
 expanded:false
 }))
 });
@@ -401,32 +401,32 @@ if(e.currentTarget.dataset.org==='current'){
 this.setData({orgProfileCurrentExpanded:!this.data.orgProfileCurrentExpanded});
 return;
 }
-const _k=Number(e.currentTarget.dataset.index);
-const _x=(this.data.otherOrgProfileGroups||[]).slice();
-if(!_x[_k])return;
-_x[_k]=Object.assign({},_x[_k],{expanded:!_x[_k].expanded});
-this.setData({otherOrgProfileGroups:_x});
+const _j=Number(e.currentTarget.dataset.index);
+const _w=(this.data.otherOrgProfileGroups||[]).slice();
+if(!_w[_j])return;
+_w[_j]=Object.assign({},_w[_j],{expanded:!_w[_j].expanded});
+this.setData({otherOrgProfileGroups:_w});
 },
 
 openPersonOrgProfiles(){
 let personId='';
-const _10=this.data.detailHrProfile||{};
-if(_10.personId)personId=_10.personId;
+const _z=this.data.detailHrProfile||{};
+if(_z.personId)personId=_z.personId;
 if(!personId){
-const _n=this.data.hrProfileRows||[];
-const row=_n.find((_f)=>_f.id===this.data.detailHrId);
+const _m=this.data.hrProfileRows||[];
+const row=_m.find((_e)=>_e.id===this.data.detailHrId);
 if(row&&row.personId)personId=row.personId;
 }
-if(!personId)return showShortToast(_5.failed);
+if(!personId)return showShortToast(_4.failed);
 this.loadPersonOrgProfiles(personId);
 },
 
 togglePersonOrgProfile(e){
-const _k=Number(e.currentTarget.dataset.index);
-const _x=(this.data.personOrgProfiles||[]).slice();
-if(!_x[_k])return;
-_x[_k]=Object.assign({},_x[_k],{expanded:!_x[_k].expanded});
-this.setData({personOrgProfiles:_x});
+const _j=Number(e.currentTarget.dataset.index);
+const _w=(this.data.personOrgProfiles||[]).slice();
+if(!_w[_j])return;
+_w[_j]=Object.assign({},_w[_j],{expanded:!_w[_j].expanded});
+this.setData({personOrgProfiles:_w});
 }
 }
 });

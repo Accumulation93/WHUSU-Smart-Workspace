@@ -1,14 +1,14 @@
-const _0=require('../../../../../../../../utils/appToast');
-const _1=require('../../../../../utils/actionFeedback');
-const _2=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminManagementBehavior');
+const appToast=require('../../../../../../../../utils/appToast');
+const _0=require('../../../../../utils/actionFeedback');
+const _1=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/adminManagementBehavior');
 
 
-const _3=require('./adminUtils');
-const{emptyAdminForm}=_3;
+const _2=require('./adminUtils');
+const{emptyAdminForm}=_2;
 const{writeAndOpen}=require('../../../../../utils/filePreview');
-const _4=require('../../../../../../../../utils/orgSession');
-const _5=require('../../../../../../../../utils/authContext');
-const _6=require('../../../../../locales/zh-CN/adminPersonnel');
+const _3=require('../../../../../../../../utils/orgSession');
+const _4=require('../../../../../../../../utils/authContext');
+const _5=require('../../../../../locales/zh-CN/adminPersonnel');
 const{filterAdminCandidates}=require('./adminCandidateView');
 
 module.exports=Behavior({
@@ -23,43 +23,43 @@ canExportAdmins:false
 },
 methods:{
 async loadAdminList(){
-const _7=_4.beginRequest(this,'adminList');
+const _6=_3.beginRequest(this,'adminList');
 this.setLoading('admins',true);
 try{
-const _8=_4.getSnapshot().role;
-const _9=_5.getRuntimeProfile(_8);
-const _a=await this.callCloud('listAdmins',_9&&_9.identityModel==='unified'?{identityModel:'unified'}:{});
-if(!_4.isRequestCurrent(this,_7))return;
+const _7=_3.getSnapshot().role;
+const _8=_4.getRuntimeProfile(_7);
+const _9=await this.callCloud('listAdmins',_8&&_8.identityModel==='unified'?{identityModel:'unified'}:{});
+if(!_3.isRequestCurrent(this,_6))return;
 this.setData({
-adminList:_a.list||[],
-canManageAdmins:!!_a.canWrite,
-canReadAdmins:!!_a.canRead,
-canWriteAdmins:!!_a.canWrite,
-canCreateAdmins:this.data.authorizationEnforced?_a.canCreate===true:!!_a.canWrite,
-canExportAdmins:this.data.authorizationEnforced?this.data.actionCapabilities['system.adminAccounts.export']===true:!!_a.canRead,
-manageableAdminLevel:_a.manageableLevel||'',
-adminLevelOptions:(_a.creatableLevels||[]).map((_b)=>_b.label),
-adminLevelValues:(_a.creatableLevels||[]).map((_b)=>_b.value)
+adminList:_9.list||[],
+canManageAdmins:!!_9.canWrite,
+canReadAdmins:!!_9.canRead,
+canWriteAdmins:!!_9.canWrite,
+canCreateAdmins:this.data.authorizationEnforced?_9.canCreate===true:!!_9.canWrite,
+canExportAdmins:this.data.authorizationEnforced?this.data.actionCapabilities['system.adminAccounts.export']===true:!!_9.canRead,
+manageableAdminLevel:_9.manageableLevel||'',
+adminLevelOptions:(_9.creatableLevels||[]).map((_a)=>_a.label),
+adminLevelValues:(_9.creatableLevels||[]).map((_a)=>_a.value)
 });
 }catch(error){
-if(!_4.isRequestCurrent(this,_7)||(error&&error.silent))return;
-_0.showToast({
-title:_2.copy_6026566679,
+if(!_3.isRequestCurrent(this,_6)||(error&&error.silent))return;
+appToast.showToast({
+title:_1.copy_6026566679,
 icon:'none'
 });
 }finally{
-if(_4.isRequestCurrent(this,_7))this.setLoading('admins',false);
+if(_3.isRequestCurrent(this,_6))this.setLoading('admins',false);
 }
 },
 
 onAdminFieldInput(e){
 const{field}=e.currentTarget.dataset;
-const _c=e.detail.value.trim();
+const _b=e.detail.value.trim();
 
 this.setData({
 adminForm:{
 ...this.data.adminForm,
-[field]:_c
+[field]:_b
 }
 });
 },
@@ -78,61 +78,61 @@ adminLevel
 
 async openAdminCandidatePicker(){
 if(this.data.adminForm.id)return;
-if(!(this.data.authorizationEnforced?this.data.canCreateAdmins:this.data.canWriteAdmins))return _1('forbidden');
+if(!(this.data.authorizationEnforced?this.data.canCreateAdmins:this.data.canWriteAdmins))return _0('forbidden');
 if(!this.data.authorizationEnforced){
-const _d=filterAdminCandidates(this._hrList||[],'',0,_6)
+const _c=filterAdminCandidates(this._hrList||[],'',0,_5)
 .map(({id,name,assignments})=>({id,hrId:id,name,assignments}));
-this.setData({adminCandidatePickerVisible:true,adminAccountCandidates:_d,adminAccountCandidatesLoading:false,
+this.setData({adminCandidatePickerVisible:true,adminAccountCandidates:_c,adminAccountCandidatesLoading:false,
 adminAccountCandidatesError:'',adminAccountCandidateValue:this.data.adminForm.hrId?[this.data.adminForm.hrId]:[]});
 return;
 }
-const _7=_4.beginRequest(this,'adminAccountCandidates');
+const _6=_3.beginRequest(this,'adminAccountCandidates');
 this.setData({adminCandidatePickerVisible:true,adminAccountCandidates:[],adminAccountCandidatesLoading:true,
 adminAccountCandidatesError:'',adminAccountCandidateValue:this.data.adminForm.hrId?[this.data.adminForm.hrId]:[]});
 try{
-const _a=await this.callCloud('getAdminAccountCandidates',{});
-if(!_4.isRequestCurrent(this,_7)|| !this.data.adminCandidatePickerVisible)return;
-if(_a.status!=='success'){this.setData({adminAccountCandidatesError:_a.message||_2.copy_6026566679});return;}
-this.setData({adminAccountCandidates:(_a.list||[]).map(_b=>({id:_b.hrId,hrId:_b.hrId,name:_b.name}))});
+const _9=await this.callCloud('getAdminAccountCandidates',{});
+if(!_3.isRequestCurrent(this,_6)|| !this.data.adminCandidatePickerVisible)return;
+if(_9.status!=='success'){this.setData({adminAccountCandidatesError:_9.message||_1.copy_6026566679});return;}
+this.setData({adminAccountCandidates:(_9.list||[]).map(_a=>({id:_a.hrId,hrId:_a.hrId,name:_a.name}))});
 }catch(_){
-if(_4.isRequestCurrent(this,_7))this.setData({adminAccountCandidatesError:_2.copy_6026566679});
+if(_3.isRequestCurrent(this,_6))this.setData({adminAccountCandidatesError:_1.copy_6026566679});
 }finally{
-if(_4.isRequestCurrent(this,_7))this.setData({adminAccountCandidatesLoading:false});
+if(_3.isRequestCurrent(this,_6))this.setData({adminAccountCandidatesLoading:false});
 }
 },
 
 closeAdminCandidatePicker(){
-_4.beginRequest(this,'adminAccountCandidates');
+_3.beginRequest(this,'adminAccountCandidates');
 this.setData({adminCandidatePickerVisible:false,adminAccountCandidates:[],adminAccountCandidateValue:[]});
 },
 
 confirmAdminCandidatePicker(e){
 if(this.data.adminForm.id|| !this.data.adminCandidatePickerVisible)return;
-if(!(this.data.authorizationEnforced?this.data.canCreateAdmins:this.data.canWriteAdmins))return _1('forbidden');
+if(!(this.data.authorizationEnforced?this.data.canCreateAdmins:this.data.canWriteAdmins))return _0('forbidden');
 const key=(e.detail.keys||[])[0];
-const _b=(this.data.adminAccountCandidates||[]).find(_e=>_e.id===key);
-const _f= !this.data.authorizationEnforced&&_b&&(this._hrList||[]).find(row=>row.id===_b.hrId);
-this.setData({'adminForm.hrId':_b?_b.hrId:'','adminForm.name':_b?_b.name:'','adminForm.studentId':_f?_f.studentId:''});
+const _a=(this.data.adminAccountCandidates||[]).find(_d=>_d.id===key);
+const _e= !this.data.authorizationEnforced&&_a&&(this._hrList||[]).find(row=>row.id===_a.hrId);
+this.setData({'adminForm.hrId':_a?_a.hrId:'','adminForm.name':_a?_a.name:'','adminForm.studentId':_e?_e.studentId:''});
 this.closeAdminCandidatePicker();
 },
 
 editAdmin(e){
-if(!this.data.canWriteAdmins)return _1('forbidden');
+if(!this.data.canWriteAdmins)return _0('forbidden');
 
-const _g=Number(e.currentTarget.dataset.index);
-const _b=this.data.adminList[_g];
-if(!_b|| !(this.data.authorizationEnforced?_b.canEdit:_b.canManage))return _1('changed');
+const _f=Number(e.currentTarget.dataset.index);
+const _a=this.data.adminList[_f];
+if(!_a|| !(this.data.authorizationEnforced?_a.canEdit:_a.canManage))return _0('changed');
 
-const adminLevel=_b.adminLevel||'admin';
+const adminLevel=_a.adminLevel||'admin';
 const adminLevelIndex=Math.max(0,this.data.adminLevelValues.indexOf(adminLevel));
 
 this.setData({
 adminLevelIndex,
 adminForm:{
-id:_b.id,
+id:_a.id,
 hrId:'',
-name:_b.name,
-studentId:_b.studentId,
+name:_a.name,
+studentId:_a.studentId,
 adminLevel
 },
 adminFormVisible:true,
@@ -141,32 +141,32 @@ activeTab:'admins'
 },
 
 resetAdminForm(){
-const _h=emptyAdminForm();
-_h.adminLevel=this.data.adminLevelValues[0]||'admin';
+const _g=emptyAdminForm();
+_g.adminLevel=this.data.adminLevelValues[0]||'admin';
 this.setData({
-adminForm:_h,
+adminForm:_g,
 adminLevelIndex:0,
 adminFormVisible:false
 });
 },
 
 startCreateAdmin(){
-if(!(this.data.authorizationEnforced?this.data.canCreateAdmins:this.data.canWriteAdmins))return _1('forbidden');
+if(!(this.data.authorizationEnforced?this.data.canCreateAdmins:this.data.canWriteAdmins))return _0('forbidden');
 
 this.resetAdminForm();
 this.setData({activeTab:'admins',adminFormVisible:true});
 },
 
 async saveAdmin(){
-if(!this.data.canWriteAdmins)return _1('forbidden');
+if(!this.data.canWriteAdmins)return _0('forbidden');
 
-const _h=this.data.adminForm;
-if(this.data.authorizationEnforced&&(_h.id
-? !(this.data.adminList||[]).some(_b=>_b.id===_h.id&&_b.canEdit)
-:!this.data.canCreateAdmins))return _1('forbidden');
-if(!_h.name||(!_h.studentId&& !(this.data.authorizationEnforced&&(_h.id||_h.hrId)))){
-_0.showToast({
-title:_2.copy_98d4171816,
+const _g=this.data.adminForm;
+if(this.data.authorizationEnforced&&(_g.id
+? !(this.data.adminList||[]).some(_a=>_a.id===_g.id&&_a.canEdit)
+:!this.data.canCreateAdmins))return _0('forbidden');
+if(!_g.name||(!_g.studentId&& !(this.data.authorizationEnforced&&(_g.id||_g.hrId)))){
+appToast.showToast({
+title:_1.copy_98d4171816,
 icon:'none'
 });
 return;
@@ -174,12 +174,12 @@ return;
 
 this.setLoading('saveAdmin',true);
 try{
-const _i=this.data.authorizationEnforced&&_h.id
-?{id:_h.id,name:_h.name,adminLevel:_h.adminLevel}:_h;
-const _a=await this.callCloud('saveAdmin',_i);
-if(_a.status!=='success'){
-_0.showToast({
-title:_a.message||_2.copy_215e3c57da,
+const _h=this.data.authorizationEnforced&&_g.id
+?{id:_g.id,name:_g.name,adminLevel:_g.adminLevel}:_g;
+const _9=await this.callCloud('saveAdmin',_h);
+if(_9.status!=='success'){
+appToast.showToast({
+title:_9.message||_1.copy_215e3c57da,
 icon:'none'
 });
 return;
@@ -187,13 +187,13 @@ return;
 
 this.resetAdminForm();
 await this.loadAdminList();
-_0.showToast({
-title:_2.copy_99539c496e,
+appToast.showToast({
+title:_1.copy_99539c496e,
 icon:'success'
 });
 }catch(error){
-_0.showToast({
-title:_2.copy_215e3c57da,
+appToast.showToast({
+title:_1.copy_215e3c57da,
 icon:'none'
 });
 }finally{
@@ -202,24 +202,24 @@ this.setLoading('saveAdmin',false);
 },
 
 async exportAdmins(){
-if(!(this.data.authorizationEnforced?this.data.canExportAdmins:this.data.canReadAdmins))return _1('forbidden');
+if(!(this.data.authorizationEnforced?this.data.canExportAdmins:this.data.canReadAdmins))return _0('forbidden');
 
 this.setLoading('exportAdmins',true);
 try{
-const _a=await this.callCloud('exportAdmins');
-if(_a.status!=='success'|| !_a.csvContent){
-_0.showToast({
-title:_a.message||_2.copy_2b61466286,
+const _9=await this.callCloud('exportAdmins');
+if(_9.status!=='success'|| !_9.csvContent){
+appToast.showToast({
+title:_9.message||_1.copy_2b61466286,
 icon:'none'
 });
 return;
 }
 
 const filePath=`${wx.env.USER_DATA_PATH}/admin_info_export_${Date.now()}.csv`;
-writeAndOpen({filePath,data:_a.csvContent,encoding:'utf8',fileType:'csv'});
+writeAndOpen({filePath,data:_9.csvContent,encoding:'utf8',fileType:'csv'});
 }catch(error){
-_0.showToast({
-title:_2.copy_2b61466286,
+appToast.showToast({
+title:_1.copy_2b61466286,
 icon:'none'
 });
 }finally{
@@ -228,16 +228,16 @@ this.setLoading('exportAdmins',false);
 },
 
 deleteAdmin(e){
-if(!this.data.canWriteAdmins)return _1('forbidden');
+if(!this.data.canWriteAdmins)return _0('forbidden');
 
 const id=String(e.currentTarget.dataset.id||'');
-const _j=(this.data.adminList||[]).find((_b)=>String(_b.id)===id);
+const _i=(this.data.adminList||[]).find((_a)=>String(_a.id)===id);
 if(!id)return;
-if(this.data.authorizationEnforced&& !(_j&&_j.canDelete))return _1('changed');
+if(this.data.authorizationEnforced&& !(_i&&_i.canDelete))return _0('changed');
 this.setData({
 adminDeleteConfirmVisible:true,
 adminDeleteConfirmId:id,
-adminDeleteConfirmName:_j?_j.name:''
+adminDeleteConfirmName:_i?_i.name:''
 });
 },
 
@@ -252,18 +252,18 @@ adminDeleteConfirmName:''
 async confirmDeleteAdmin(){
 const id=this.data.adminDeleteConfirmId;
 if(!id)return;
-if(this.data.authorizationEnforced&& !(this.data.adminList||[]).some(_b=>_b.id===id&&_b.canDelete))return _1('changed');
+if(this.data.authorizationEnforced&& !(this.data.adminList||[]).some(_a=>_a.id===id&&_a.canDelete))return _0('changed');
 this.closeAdminDeleteConfirm();
 try{
-const _a=await this.callCloud('deleteAdmin',{id});
-if(_a.status!=='success'){
-_0.showToast({title:_a.message||_2.copy_076bb5d383,icon:'none'});
+const _9=await this.callCloud('deleteAdmin',{id});
+if(_9.status!=='success'){
+appToast.showToast({title:_9.message||_1.copy_076bb5d383,icon:'none'});
 return;
 }
 await this.loadAdminList();
-_0.showToast({title:_2.copy_ab0b962d3e,icon:'success'});
+appToast.showToast({title:_1.copy_ab0b962d3e,icon:'success'});
 }catch(error){
-_0.showToast({title:_2.copy_076bb5d383,icon:'none'});
+appToast.showToast({title:_1.copy_076bb5d383,icon:'none'});
 }
 },
 

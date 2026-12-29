@@ -239,7 +239,8 @@ function compactScript(source) {
 function shortenLocals(source) {
   const parse = text => parserExports.parse(text, { ecmaVersion: 'latest' });
   const tree = parse(source);
-  const used = new Set(), keep = new Set(), positions = new Map();
+  // 消息检查同时按固定变量名和实际导入路径验证自定义弹窗。
+  const used = new Set(), keep = new Set(['appToast']), positions = new Map();
   let dynamic = false;
   function visit(node, parent, locals) {
     if (!node || typeof node.type !== 'string') return;

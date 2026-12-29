@@ -121,6 +121,7 @@ try {
   const runModule = text => require('node:vm').runInNewContext(text + '\nJSON.stringify(example(5))');
   const example = [
     'const _0 = 4, sharedName = 3;',
+    'const appToast = { label: 5 };',
     'function example(inputValue) {',
     '  const localNumber = inputValue + _0;',
     '  const inputObject = { localNumber: 11, sharedName };',
@@ -128,7 +129,7 @@ try {
     '  const { sharedName: unpackedValue } = inputObject;',
     '  const nested = inputValue => inputValue + localNumber;',
     '  return [inputObject.localNumber, inputObject["sharedName"], unpackedValue,',
-    '    nested(4), callbackName.name, callbackName(), { [inputValue]: localNumber }];',
+    '    appToast.label, nested(4), callbackName.name, callbackName(), { [inputValue]: localNumber }];',
     '}'
   ].join('\n');
   put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js', "require('./modules/localNames')");
@@ -137,6 +138,7 @@ try {
   sync(root, true);
   const small = read(outputPath);
   assert.equal(runModule(small), runModule(example));
+  assert.ok(small.includes('appToast.label'));
   assert.ok(!small.includes('inputValue') && small.includes('localNumber:11') && small.includes('sharedName'));
   assert.equal(read('miniprogram/' + moduleSource), example);
   // 同名标识符在其他作用域来自宿主时，整个文件保留这个名称。
