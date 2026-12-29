@@ -156,15 +156,12 @@
           <section v-for="template in detail.templates" :key="template.templateId" class="list-row stack record-template">
             <strong>{{ template.templateName }}</strong>
             <div class="record-metrics">
-              <span class="chip chip-blue ui-static-badge">{{ ui.copy_4675a7e226 }}<strong>{{ template.allUnknown ? extension.unknownRatio.fill.notScored : template.score }}</strong></span>
+              <span class="chip chip-blue ui-static-badge">
+                {{ ui.copy_4675a7e226 }}
+                <strong>{{ template.scoreText }}</strong>
+                <span v-if="template.scoreNote" class="record-score-note">{{ template.scoreNote }}</span>
+              </span>
               <span class="chip chip-sky ui-static-badge">{{ ui.copy_30e235fb56 }}<strong>{{ template.weight }}</strong></span>
-              <span class="chip chip-green ui-static-badge">{{ ui.copy_01fb465b6e }}<strong>{{ template.allUnknown ? extension.unknownRatio.fill.notScored : template.weightedScore }}</strong></span>
-            </div>
-            <div v-if="template.unknownEligibleCount" class="row row-wrap">
-              <span class="chip chip-sky ui-static-badge">{{ extension.unknownRatio.results.unknownCount }} {{ template.unknownCount }}</span>
-              <span class="chip chip-sky ui-static-badge">{{ extension.unknownRatio.results.eligibleCount }} {{ template.unknownEligibleCount }}</span>
-              <span class="chip chip-sky ui-static-badge">{{ extension.unknownRatio.results.percent }} {{ template.unknownPercent }}%</span>
-              <span v-for="rule in template.unknownRatioRules || []" :key="rule.scopeType" class="chip chip-blue ui-static-badge">{{ extension.unknownRatio.scopes[rule.scopeType] }} ≤ {{ rule.maxPercent }}%</span>
             </div>
             <article v-for="question in template.questions" :key="question.questionIndex" class="detail-question stack-tight">
               <div class="panel-head">
@@ -195,6 +192,8 @@
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
 import ScoreDashboard from './ScoreDashboard.vue';
 import { overviewRowsComplete, rankOverviewRows } from '@/shared/scoreDashboard.js';
+import { scoreRecordSummary } from '@/shared/scoreFillSummary.js';
+import scoreCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
 import ScoringGuidance from './ScoringGuidance.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
@@ -578,9 +577,7 @@ async function readDetail() {
       scorerRole: showRole ? { department: row.departmentText, identity: row.identityText, workGroup: row.workGroupText } : null,
       templates: array(value.templates).map(template => {
         const questions = array(template.questions).map(question => ({ ...question, expanded: false }));
-        const allUnknown = questions.length > 0 && template.unknownCount === questions.length
-          && questions.every(question => question.isUnknown === true);
-        return { ...template, questions, allUnknown };
+        return { ...template, questions, ...scoreRecordSummary(template, scoreCopy, extension.unknownRatio.fill.notScored) };
       })
     };
   });
@@ -706,7 +703,8 @@ onBeforeUnmount(() => { disposed = true; for (const channel of Object.keys(seq))
 .record-summary .record-with-role { grid-template-columns: minmax(0, 1fr); }
 .record-summary .record-with-role > div { flex-flow: row wrap; align-items: center; column-gap: var(--ui-inline-gap); }
 .record-with-role .assignment-tags { flex-basis: 100%; }
-.record-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-inline-gap); }
+.record-metrics { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: var(--ui-inline-gap); }
+.record-score-note { font-size: var(--ui-dialog-meta-size); font-weight: 500; }
 .record-metrics strong { font-size: var(--ui-type-value); font-variant-numeric: tabular-nums; }
 .record-metrics .chip { flex-direction: column; gap: var(--ui-label-gap); text-align: center; }
 .record-template .chip, .result-record .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

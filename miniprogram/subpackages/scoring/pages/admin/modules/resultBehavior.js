@@ -4,6 +4,8 @@ const scoringExtension = require('../../../../../locales/zh-CN/scoringExtension'
 const objectiveCopy = require('../../../../../locales/zh-CN/objectiveScoring');
 const localeCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 const adminCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
+const scoreCopy = require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/score/score');
+const { scoreRecordSummary } = require('../../../../../utils/scoreFillSummary');
 const { format: localeFormat } = require('../../../../../locales/runtime');
 // Behavior: result tab — auto-extracted from admin.js
 // Zero functional changes. All methods preserved exactly.
@@ -776,8 +778,7 @@ module.exports = Behavior({
           submittedAtText: formatAuditDetailTime(detail.submittedAt, detail.submittedAtReviewStatus),
           templates: detail.templates.map((template) => ({
             ...template,
-            allUnknown: template.unknownCount === template.questions.length
-              && template.questions.every(question => question.isUnknown === true),
+            ...scoreRecordSummary(template, scoreCopy, scoringExtension.unknownRatio.fill.notScored),
             questions: template.questions.map((question) => ({
               ...question,
               expandKey: `${template.templateId}_${question.questionIndex}`,

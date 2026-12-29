@@ -74,7 +74,6 @@ module.exports = Object.freeze({
   copy_018d741992: '编辑身份类别',
   copy_01e16cdd90: '评分活动',
   copy_01ed24e9b5: "新增部门",
-  copy_01fb465b6e: "加权",
   copy_02151fbb6a: "计算方式",
   copy_02419589be: "部门",
   copy_02a2beb65d: '已设置',

@@ -5,6 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const admin = path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/admin');
+const scoreCopy = require('../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/score/score');
+const { notScored } = require('../miniprogram/locales/zh-CN/scoringExtension').unknownRatio.fill;
+const ratio = (value, max) => scoreCopy.scoreRatio.replace('{value}', value).replace('{max}', max);
 const dialog = 'components/scoreRecordDetailDialog/scoreRecordDetailDialog';
 
 // 仅使用虚构数据。列表接口没有分数和答案，进入某条记录后才获取逐题明细。
@@ -98,6 +101,10 @@ async function checkDrillDown() {
   ]);
   assert.equal(page.data.recordDetail.templates[0].unknownPercent, 33.333);
   assert.equal(page.data.recordDetail.templates[0].allUnknown, false);
+  assert.deepEqual(page.data.recordDetail.templates.map(item => [item.scoreText, item.scoreNote, item.weight]), [
+    [ratio(8, 20), scoreCopy.unknownCountNote(1), 0.6],
+    [ratio(8, 10), '', 0.4]
+  ]);
   assert.equal(page.data.recordDetail.scorerRole, null);
   const toggle = () => component.emitToggleScoreLabel.call({
     triggerEvent(type, detail) {
@@ -137,14 +144,21 @@ async function checkDrillDown() {
   });
   const open = () => page.openScoreRecordDetail(event(rows[1]));
   const showTemplate = value => async () => ({ status: 'success', recordDetail: { ...recordDetail, templates: [value] } });
-  for (const [questions, count, expected] of [
-    [[answer], 1, true], [[zero], 0, false], [[answer, zero], 1, false], [[answer], 0, false]
+  const zeroOnly = scoreCopy.scoreValue.replace('{value}', 0);
+  for (const [questions, count, expected, text, noteCount] of [
+    [[answer], 1, true, notScored, 1],
+    [[zero], 0, false, ratio(0, 10), 0],
+    [[answer, zero], 1, false, ratio(0, 10), 1],
+    [[answer], 0, false, zeroOnly, 0],
+    [[{ ...zero, maxValue: null }], 0, false, zeroOnly, 0],
+    [[{ ...zero, weight: 0.75 }, { ...zero, maxValue: 15, weight: 0.5 }, answer], 1, false, ratio(0, 15), 1]
   ]) {
     page.callCloud = showTemplate(templateWith(questions, count));
     await open();
     const shown = page.data.recordDetail.templates[0];
     assert.equal(shown.allUnknown, expected);
-    assert.deepEqual([shown.score, shown.weightedScore, shown.weight], [0, 0, template.weight]);
+    assert.deepEqual([shown.score, shown.weight, shown.scoreText, shown.scoreNote],
+      [0, template.weight, text, scoreCopy.unknownCountNote(noteCount)]);
     page.closeScoreRecordDetail();
   }
   // 明细失败时留在原名单并允许再次点击。不能展示错行数据或透传原始错误。
@@ -540,8 +554,10 @@ function checkPresentation() {
   assert.ok(detail.includes('recordDetail.excludedByRequireAll'));
   assert.ok(detail.includes('recordDetail.scorerRole.workGroup'));
   assert.ok(detail.includes('wx:if="{{question.isUnknown}}"'));
-  assert.ok(detail.includes('item.allUnknown ? scoringExtension.unknownRatio.fill.notScored : item.score'));
-  assert.ok(detail.includes('item.allUnknown ? scoringExtension.unknownRatio.fill.notScored : item.weightedScore'));
+  assert.ok(detail.includes('{{item.scoreText}}'));
+  assert.ok(detail.includes('wx:if="{{item.scoreNote}}"'));
+  assert.ok(detail.includes('{{item.weight}}'));
+  assert.doesNotMatch(detail, /item\.weightedScore|copy_01fb465b6e|item\.unknownPercent|item\.unknownEligibleCount/);
   assert.ok(detail.includes('ui-dialog-shell--grid-body'));
   assert.ok(detail.includes('ui-dialog-scroll--natural'));
   assert.match(declarations(detailStyles, '.score-label-toggle'), /min-height:\s*max\(32px, var\(--ui-compact-height\)\)/);

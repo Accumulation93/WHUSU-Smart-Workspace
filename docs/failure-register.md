@@ -3417,6 +3417,10 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - CHECK-44-17　本人和管理员局部提交未包含的字段被当成清空，旧版导入会误改未涉及字段的待审状态。保存时区分未传、显式空值和已失效字段，并复核必填、适用范围和审核状态。隔离库运行 `server/test/selfHrProfileApplicabilityIntegration.test.js` 和 `hrTableImport.test.js`，覆盖跨组织、同名不同类型、审核、回滚和重试。
 - CHECK-44-18　每人按规则累计时首交分母漏算待交任务，导致同样的 3 题先交被拒、最后交通过。保留独立百分比，按该规则选定模板的应评可选题计算。已交按有效快照，待交按现行分配，修改扣除原答卷。单份与题组限制保持独立。运行 `server/test/scoringActivityUnknownQuotaIntegration.test.js`、`scoringActivityUnknownRatioPolicy.test.js`、`scoringResultsFiltering.test.js`，覆盖首末顺序、并发最后一题、修改释放、受限范围与四种结果视图。
 
+### 2026-12-29　第 45 轮　管理端单份评分记录
+
+- CHECK-45-01　管理端并列显示模板得分、权重和加权得分，管理员看不到实际评分题目的满分，选了“不了解”还要对照多项统计。两端现按提交时的题目计算满分，排除选了“不了解”的题，保留真实零分。每个模板显示得分、满分和权重，有“不了解”才注记题数。全部选中显示“不计分”，旧记录无法核实满分时只显示已知得分。运行 `scripts/scoring-result-detail-test.js`、`web/tests/e2e/admin-results.spec.js` 和 `scripts/copy-quality-audit.js --strict`，核对多模板、小数题目权重、旧记录缺项、末题说明与废弃文案。结果汇总、客观分贡献和计分规则保持原样。
+
 ## 2026-12-29 考核成绩增量计算与并发查询
 
 - CHECK-46-01　查成绩时反复读取全场答卷和逐题答案。按组织、活动保存经过校验的答卷数据和各被评人的成绩。提交事务只标记变更，全评组未齐前保留进度和“不了解”用量，补齐、撤回、改分、客观分覆盖或权重改变后按实际受影响的范围计算。查询检查源记录、汇总和公示内容，缺损时修复，后台定期从原始数据复核。运行 `server/test/scoringProjectionIntegration.test.js`，逐项对照全量结果，覆盖旧计算迟到、并发、损坏与组织边界。不得共享权限筛选后的名单。

@@ -30,6 +30,43 @@ function addAnswer(summary, question, answer) {
   summary.ratedCount++;
 }
 
+function scoreRatioText(copy, score, max) {
+  return copy.scoreRatio.replace('{value}', score).replace('{max}', max);
+}
+
+// 管理端读取已提交的模板得分，只根据该份答卷的题目快照还原已评分满分。
+// 题目权重参与满分，模板权重仅展示。旧记录缺失或不一致时不推算分母。
+function scoreRecordSummary(template, copy, notScored) {
+  const questions = Array.isArray(template.questions) ? template.questions : [];
+  const max = scoreArithmetic.createScoreSum();
+  let unknownCount = 0;
+  let hasMax = questions.length > 0;
+  for (const question of questions) {
+    if (question.isUnknown === true) {
+      unknownCount++;
+      continue;
+    }
+    const weight = question.weight == null ? 1 : Number(question.weight);
+    if (question.maxValue == null || String(question.maxValue).trim() === '' ||
+        !Number.isFinite(Number(question.maxValue)) || !Number.isFinite(weight) || weight <= 0) {
+      hasMax = false;
+      continue;
+    }
+    max.add(Number(question.maxValue), weight);
+  }
+  const consistent = template.unknownCount == null || Number(template.unknownCount) === unknownCount;
+  const allUnknown = consistent && questions.length > 0 && unknownCount === questions.length;
+  const score = template.score;
+  let scoreText = copy.historicalScoreUnavailable;
+  if (allUnknown) scoreText = notScored;
+  else if (score != null && String(score).trim() !== '' && Number.isFinite(Number(score))) {
+    scoreText = consistent && hasMax
+      ? scoreRatioText(copy, score, max.value())
+      : copy.scoreValue.replace('{value}', score);
+  }
+  return { allUnknown, scoreText, scoreNote: consistent ? copy.unknownCountNote(unknownCount) : '' };
+}
+
 function describe(summary, copy, notScored, readOnly) {
   const { questionCount, ratedCount, unknownCount, unknownEligibleCount } = summary;
   summary.allUnknown = questionCount > 0 && unknownCount === questionCount;
@@ -44,7 +81,7 @@ function describe(summary, copy, notScored, readOnly) {
     summary.text = copy.historicalScoreUnavailable;
   } else {
     const value = complete ? summary.totalScore : copy.incompleteScore;
-    summary.text = copy.scoreRatio.replace('{value}', value).replace('{max}', summary.totalMax);
+    summary.text = scoreRatioText(copy, value, summary.totalMax);
   }
 }
 
@@ -104,4 +141,4 @@ function unknownLimitReview(result, questions, answers, formats) {
   return { index, message };
 }
 
-module.exports = { scoreFillSummary, unknownLimitReview };
+module.exports = { scoreFillSummary, scoreRecordSummary, unknownLimitReview };

@@ -129,7 +129,7 @@
 
 .detail-tag-row.detail-template-scores {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
   align-items: stretch;
 }
 
@@ -168,9 +168,16 @@
 
 .detail-metric-value {
   max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: var(--ui-type-section);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+}
+
+.detail-metric-note {
+  max-width: 100%;
+  font-size: var(--ui-dialog-meta-size);
+  font-weight: 500;
 }
 
 .score-tag-template {

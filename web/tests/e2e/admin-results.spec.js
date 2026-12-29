@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
+import scoreCopy from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
 import messages from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
 import personnel from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 import copy from '../../src/locales/zh-CN/index.js';
@@ -30,7 +31,7 @@ async function setup(page) {
     if (body.dataType === 'targetRecords') return fulfill(route, { status: 'success', targetRecordRows: [{ scorerKey: 's1', scorerName: 'Scorer One', recordId: state.revoked ? '' : 'r1', status: state.revoked ? 'pending' : 'completed', statusText: state.revoked ? messages.copy_8d112a0e5f : messages.copy_2220286f1c, scorerDepartment: 'Department A', scorerIdentityCategory: 'Identity A', scorerWorkGroup: state.roleGroup || 'Group A', submittedAt: state.revoked ? '' : '2026-01-02T03:04:05.000Z' }, { scorerKey: 's2', scorerName: 'Scorer Two', status: 'pending', statusText: messages.copy_8d112a0e5f, scorerHistoricalAssignmentUnavailable: true }] });
     if (body.dataType === 'completion') return fulfill(route, { status: 'success', stats, completionBoards: { departments: [{ groupName: 'Department A', memberCount: 2, completedCount: state.revoked ? 0 : 1 }, { groupName: 'Department B', memberCount: 0, completedCount: 0 }] }, scorerCompletionRows: [{ scorerKey: 's1', scorerName: 'Scorer One', identity: 'Identity A', workGroup: state.roleGroup || 'Group A', expectedCount: 1, submittedCount: state.revoked ? 0 : 1 }] });
     if (body.dataType === 'scorerTargets') return fulfill(route, { status: 'success', scorerTargetRows: [{ targetId: 'p1', targetName: 'Zed', targetDepartment: 'Department A', targetIdentityCategory: 'Identity A', targetWorkGroup: state.roleGroup || 'Group A', recordId: state.revoked ? '' : 'r1', status: state.revoked ? 'pending' : 'submitted', statusText: state.revoked ? messages.copy_8d112a0e5f : messages.copy_2220286f1c }] });
-    if (body.dataType === 'recordDetail') return fulfill(route, { status: 'success', recordDetail: { recordId: 'r1', scorer: { name: 'Scorer One' }, target: { name: 'Zed' }, submittedAt: '2026-01-02T03:04:05.000Z', templates: [{ templateId: 't1', templateName: 'Template A', score: 90, weight: 2, weightedScore: 180, questions: Array.from({ length: 18 }, (_, index) => ({ questionIndex: index, question: 'Question ' + (index + 1), score: index === 0 ? 0 : index === 1 ? null : 5, isUnknown: index === 1, weight: 1, maxValue: 10, scoreLabel: 'Description\nwith lines', expanded: false })) }] } });
+    if (body.dataType === 'recordDetail') return fulfill(route, { status: 'success', recordDetail: { recordId: 'r1', scorer: { name: 'Scorer One' }, target: { name: 'Zed' }, submittedAt: '2026-01-02T03:04:05.000Z', templates: [{ templateId: 't1', templateName: 'Template A', score: 80, weight: 2, weightedScore: 160, unknownCount: 1, questions: Array.from({ length: 18 }, (_, index) => ({ questionIndex: index, question: 'Question ' + (index + 1), score: index === 0 ? 0 : index === 1 ? null : 5, isUnknown: index === 1, allowUnknown: true, weight: 1, maxValue: 10, scoreLabel: 'Description\nwith lines', expanded: false })) }] } });
     throw new Error('Unexpected result request');
   });
   await page.route('**/api/revokeScoreRecord', async route => { state.writes.push(route.request().postDataJSON()); if (state.gate) await state.gate; if (state.reject) return fulfill(route, { status: 'conflict', message: 'Revoke rejected' }); state.revoked = true; return fulfill(route, { status: 'success' }); });
@@ -453,7 +454,7 @@ test('expanded last score explanation and the scorer group stay readable', async
   await expect(page.locator('.result-record .chip-green').filter({hasText:'Group A'})).toBeVisible();
 });
 
-test('detail keeps the selected same-name role and separates all unknown from zero', async ({ page }) => {
+test('detail keeps the selected same-name role and separates all unknown from zero', async ({ page }, info) => {
   await setup(page);
   const rows = ['A', 'B'].map(id => ({
     scorerKey: id, scorerName: 'Alex', recordId: 'r' + id, status: 'completed', statusText: messages.copy_2220286f1c,
@@ -461,7 +462,7 @@ test('detail keeps the selected same-name role and separates all unknown from ze
   }));
   const unknown = { questionIndex: 1, question: 'First', score: 0, isUnknown: true, allowUnknown: true, weight: 1, maxValue: 10 };
   const zero = { ...unknown, questionIndex: 2, question: 'Second', isUnknown: false };
-  const templates = [[[unknown], 1], [[zero], 0], [[unknown, zero], 1], [[unknown], 0], [[zero], 1], [[], 0]]
+  const templates = [[[unknown], 1], [[zero], 0], [[unknown, zero], 1], [[unknown], 0], [[zero], 1], [[], 0], [[{ ...zero, weight: 0.75 }, unknown], 1]]
     .map(([questions, unknownCount], index) => ({
       templateId: 't' + index, templateName: 'Form ' + index, score: 0, weightedScore: 0, weight: 0.125,
       unknownCount, unknownEligibleCount: questions.length, questions
@@ -481,18 +482,33 @@ test('detail keeps the selected same-name role and separates all unknown from ze
   await expect(dialog.locator('.record-summary .assignment-tags .chip')).toHaveText(['Department B', 'Team B', 'Role B']);
   const metrics = dialog.locator('.record-metrics');
   await expect(metrics).toHaveCount(templates.length);
+  const ratio = max => scoreCopy.scoreRatio.replace('{value}', '0').replace('{max}', max);
+  const fallback = scoreCopy.scoreValue.replace('{value}', '0');
+  const scores = [extension.unknownRatio.fill.notScored, ratio(10), ratio(10), fallback, fallback, fallback, ratio(7.5)];
   for (let i = 0; i < templates.length; i++) {
-    const score = i ? '0' : extension.unknownRatio.fill.notScored;
-    await expect(metrics.nth(i).locator('strong')).toHaveText([score, '0.125', score]);
+    await expect(metrics.nth(i).locator(':scope > *')).toHaveCount(2);
+    await expect(metrics.nth(i).locator('strong')).toHaveText([scores[i], '0.125']);
+    const note = metrics.nth(i).locator('.record-score-note');
+    if ([0, 2, 6].includes(i)) await expect(note).toHaveText(scoreCopy.unknownCountNote(1));
+    else await expect(note).toHaveCount(0);
   }
+  await page.screenshot({ path: info.outputPath('record-unknown.png') });
 });
 
-test('target and record details retain historical information, minute precision, labels and full scroll reach', async ({ page }) => {
+test('target and record details retain historical information, minute precision, labels and full scroll reach', async ({ page }, info) => {
   const state = await setup(page); await open(page); await detail(page);
   expect(state.requests.find(row => row.dataType === 'targetRecords')).toEqual({ activityId: 'a1', timezone: 8, dataType: 'targetRecords', targetId: 'p1' });
   expect(state.requests.find(row => row.dataType === 'recordDetail')).toEqual({ activityId: 'a1', timezone: 8, dataType: 'recordDetail', recordId: 'r1' });
   await expect(recordDialog(page).getByText('2026-01-02 11:04', { exact: true })).toBeVisible();
-  await expect(recordDialog(page).locator('.record-metrics .chip')).toHaveCount(3);
+  const templateMetrics = recordDialog(page).locator('.record-metrics');
+  await expect(templateMetrics.locator('.chip')).toHaveCount(2);
+  await expect(templateMetrics.locator('strong')).toHaveText([scoreCopy.scoreRatio.replace('{value}', 80).replace('{max}', 170), '2']);
+  await expect(templateMetrics.locator('.record-score-note')).toHaveText(scoreCopy.unknownCountNote(1));
+  await expect(templateMetrics.locator(':scope > *')).toHaveCount(2);
+  await expect(templateMetrics.locator(':scope > .chip-blue')).toContainText(ui.copy_4675a7e226);
+  await expect(templateMetrics.locator(':scope > .chip-sky')).toContainText(ui.copy_30e235fb56);
+  await templateMetrics.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath('record-summary.png') });
   await expect(recordDialog(page).locator('.record-summary .assignment-tags')).toHaveCount(0);
   const questions = recordDialog(page).locator('.detail-question');
   await expect(questions.first().locator('.chip-blue')).toHaveText('0 / 10');

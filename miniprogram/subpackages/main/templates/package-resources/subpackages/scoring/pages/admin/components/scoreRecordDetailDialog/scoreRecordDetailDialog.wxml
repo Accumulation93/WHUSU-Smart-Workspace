@@ -34,15 +34,12 @@
           <view class="question-card" wx:for="{{recordDetail.templates}}" wx:for-index="templateIndex" wx:key="templateId">
             <view class="detail-template-title">{{item.templateName}}</view>
             <view class="detail-tag-row detail-template-scores">
-              <view class="score-tag score-tag-template"><text>{{localeCopy.copy_4675a7e226}}</text><text class="detail-metric-value">{{item.allUnknown ? scoringExtension.unknownRatio.fill.notScored : item.score}}</text></view>
+              <view class="score-tag score-tag-template">
+                <text>{{localeCopy.copy_4675a7e226}}</text>
+                <text class="detail-metric-value">{{item.scoreText}}</text>
+                <text wx:if="{{item.scoreNote}}" class="detail-metric-note">{{item.scoreNote}}</text>
+              </view>
               <view class="score-tag score-tag-weight"><text>{{localeCopy.copy_30e235fb56}}</text><text class="detail-metric-value">{{item.weight}}</text></view>
-              <view class="score-tag score-tag-weighted"><text>{{localeCopy.copy_01fb465b6e}}</text><text class="detail-metric-value">{{item.allUnknown ? scoringExtension.unknownRatio.fill.notScored : item.weightedScore}}</text></view>
-            </view>
-            <view class="detail-tag-row" wx:if="{{item.unknownEligibleCount > 0}}">
-              <view class="ui-static-badge ui-static-badge--warning">{{scoringExtension.unknownRatio.results.unknownCount}} {{item.unknownCount}}</view>
-              <view class="ui-static-badge ui-static-badge--warning">{{scoringExtension.unknownRatio.results.eligibleCount}} {{item.unknownEligibleCount}}</view>
-              <view class="ui-static-badge ui-static-badge--warning">{{scoringExtension.unknownRatio.results.percent}} {{item.unknownPercent}}%</view>
-              <view class="ui-static-badge ui-static-badge--wrap" wx:for="{{item.unknownRatioRules}}" wx:for-item="rule" wx:key="scopeType">{{scoringExtension.unknownRatio.scopes[rule.scopeType]}} ≤ {{rule.maxPercent}}%</view>
             </view>
             <view class="detail-question compact-question" wx:for="{{item.questions}}" wx:for-item="question" wx:for-index="questionIndex" wx:key="questionIndex">
               <view class="compact-question-head">
