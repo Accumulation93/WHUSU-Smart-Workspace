@@ -3438,3 +3438,5 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - CHECK-46-08　评分活动旧字段迁移用例没有接入小程序实际的保存完成方法，测试页提交后调用失败。补齐同一个 `finishActivitySave`，每次回读时同时检查列表只刷新一次、提交状态解除。运行 `server/test/scoringGranularityRetirementIntegration.test.js`，覆盖旧字段保留与已删除两种数据库状态。评分结果筛选测试同时核对组织和乱序答案，权重测试覆盖改权重即时重算。
 
 - CHECK-46-09　工作台开发包在 CI 中为 1,613,110 字节，超过 1.5 MiB 限制 40,246 字节。生成器仅对工作台内管理模块的 JS 副本缩短局部变量名，保留原始源文件、属性名、事件、语言库、函数名和行数。遇到动态查找或不明确的作用域保留原名。生成时将别名还原后逐个比较语法树。运行 `node server/test/miniprogramPackageResources.test.js`，覆盖别名碰撞、简写、解构、内层参数、动态访问、入口归属与实际体积。主包和各分包都不得调高上限或排除所需文件。
+
+- CHECK-46-10　完整 CI 在依赖检查阶段报告 node-forge 1.4.2 的高风险公告。仅将该依赖及锁文件更新至 1.6.0，保留原有阻断规则。运行 `node scripts/dependency-audit.js`，再用 `pdfSignature`、`signingEvidenceIntegration`、`signingEvidenceProtocol`、`signingRemoteProvider`、`signingTimestampAuthority`、`auditVerificationMultiMatch` 六份测试复核文件签署、身份关联、验签与回滚。升级不修改历史文件或生产密钥。
