@@ -22,7 +22,7 @@ test('借用规则必须指定工作角色，关联类型不能互换，旧人�
 });
 test('借用规则摘要展示指定工作角色和审批方式，明确副本尚未生效', () => {
   const copy = ui.configurationCopy;
-  assert.equal(copy.bookingRuleTypes.person, '指定工作角色审批');
+  assert.equal(copy.bookingRuleTypes.person, '指定审批人');
   const view = describeConfiguration('venue.bookingRules', adapter.normalize(base), ui);
   assert.equal(view.notice, copy.draftNotice);
   const lines = view.sections.flatMap(section => section.lines);

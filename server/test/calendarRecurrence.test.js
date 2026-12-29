@@ -15,5 +15,21 @@ assert.equal(occurrences({startDate:'2000-01-01',endDate:'2000-01-01',recurrence
 assert.throws(()=>normalizeTimes({...base,startDate:'2026-02-30'},480));
 assert.throws(()=>normalizeTimes({...base,recurrence:{frequency:'daily',count:2,until:'2026-02-01'}},480));
 assert.throws(()=>normalizeTimes({...base,recurrence:{frequency:'weekly',weekdays:[0]}},480));
+const tuesday={...base,startDate:'2026-12-29',endDate:'2026-12-29'};
+const weekly=(weekdays,interval,until)=>({...tuesday,recurrence:{frequency:'weekly',weekdays,interval,until}});
+const view=require('../../shared/calendarView');
+for(const [draft,first] of [
+  [weekly([1],1,'2026-12-31'),null],
+  [weekly([1],1,'2027-01-04'),'2027-01-04'],
+  [weekly([1],2,'2027-01-10'),null],
+  [weekly([1],2,'2027-01-11'),'2027-01-11'],
+  [weekly([5,1,4],2,'2026-12-31'),'2026-12-31'],
+  [weekly([2],3,'2026-12-29'),'2026-12-29'],
+  [weekly([],1,'2026-12-31'),'2026-12-29']
+]){
+  assert.equal(view.noMatchingWeekday(draft),!first);
+  if(first)assert.equal(occurrences(draft,'2026-12-28','2027-01-12')[0].occurrenceDate,first);
+  else assert.throws(()=>normalizeTimes(draft,480),e=>e.code==='invalidSchedule');
+}
 assert.throws(()=>occurrences({},'2026-01-01','2029-01-01'));
 console.log('PASS 日程时区、跨天、全天、每日间隔、星期组合、月末、闰年、次数/截止及查询跨度校验');

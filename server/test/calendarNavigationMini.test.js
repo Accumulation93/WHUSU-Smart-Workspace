@@ -86,6 +86,28 @@ for (const end of ['until', 'count']) test('日程重复结束条件缺失时先
   assert.deepEqual(items.map(item => item.occurrenceDate), ['2026-11-02','2026-11-03']);
 });
 
+test('calendar weekly dates must include a selected weekday before saving', async () => {
+  const {instance:editor,calls,dialogs} = mount('components/calendar-editor/calendar-editor.js',
+    async () => ({status:'success',timezoneOffset:480}));
+  editor.initialize({date:'2026-12-29'});
+  await editor.load();
+  editor.field({currentTarget:{dataset:{field:'title'}},detail:{value:'Monday meeting'}});
+  editor.frequency({detail:{value:'2'}});
+  editor.weekday({currentTarget:{dataset:{value:'1'}}});
+  editor.endMode({detail:{value:'1'}});
+  const until = value => editor.ruleField({currentTarget:{dataset:{field:'until'}},detail:{value}});
+  const writes = () => calls.filter(input => input.name === 'saveCalendarEvent');
+  until('2026-12-31');
+  await editor.save();
+  assert.equal(writes().length, 0);
+  assert.ok(editor.data.copy.noMatchingWeekday);
+  assert.equal(dialogs[0].content,editor.data.copy.noMatchingWeekday);
+  until('2027-01-04');
+  await editor.save();
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0].data.recurrence.until,'2027-01-04');
+});
+
 test('calendar participant settings distinguish readonly from failure and allow retry without saving', async () => {
   let canEdit = false;
   const { instance: editor, calls, events } = mount('components/calendar-editor/calendar-editor.js', async input =>
@@ -156,6 +178,36 @@ test('calendar scope switching restores separate dates, recurrence, participants
   assert.deepEqual(Array.from(saved.reminders), [30]);
   editor.dispose();
   assert.equal(editor._scopeDrafts, null);
+});
+
+test('安排规则、编辑及详情直达时不闪普通日历，也不为规则和编辑构造日历数据', async () => {
+  for (const area of ['management', 'rules', 'edit', 'detail']) {
+    let finish;
+    const config = new Promise(resolve => { finish = resolve; });
+    const { instance: page, calls } = mount('pages/calendar/calendar.js', async ({ name }) =>
+      name === 'getCalendarConfiguration' ? config : { status: 'success', items: [] });
+    const writes = [];
+    const set = page.setData.bind(page);
+    page.setData = patch => {
+      set(patch);
+      if (page.data.activeTab === 'calendar' && !page.data.editorOptions && !page.data.detailOptions) writes.push(patch);
+    };
+    page.onLoad({ area, id: 'original' });
+    const waiting = page.load();
+    assert.equal(page.data.days.length, 0);
+    assert.equal(writes.length, 0);
+    finish({ status: 'success', permissions: { rules: true }, timezoneOffset: 480 });
+    await waiting;
+    assert.equal(writes.length, 0);
+    assert.equal(page.data.loading, false);
+    if (area === 'edit') assert.equal(page.data.editorOptions.id, 'original');
+    else if (area === 'detail') assert.equal(page.data.detailOptions.id, 'original');
+    else {
+      assert.equal(page.data.activeTab, 'rules');
+      assert.equal(page.data.rulesOptions.id, 'original');
+    }
+    assert.equal(calls.length, area === 'detail' ? 2 : 1);
+  }
 });
 
 test('切换日历页签后，即使入口配置迟到也不沿用直达参数', async () => {
@@ -353,6 +405,81 @@ test('calendar failed date changes never show the previous date under the new he
   assert.equal(page.data.resultsHeading, '2026-12-02');
   page.clear();
   assert.equal(page.data.listReady, false);
+});
+
+for (const action of ['cancel','leave']) test('calendar discards the old list only after confirmed '+action,async () => {
+  const item = {id:'event',version:1,title:'Meeting',occurrenceDate:'2026-12-30',attending:true,canCancel:true,
+    visibility:'organization',startAt:'2026-12-30T01:00:00Z',endAt:'2026-12-30T02:00:00Z',sourceKind:'manual'};
+  let acknowledged=false,failRead=false,writes=0;
+  const respond=async ({name})=>{
+    if(name==='getCalendarConfiguration')return {status:'success',timezoneOffset:480,permissions:{}};
+    if(name==='changeCalendarParticipation'){
+      writes++;
+      if(!acknowledged)throw new Error('offline');
+      return {status:'success'};
+    }
+    if(failRead)throw new Error('offline');
+    return {status:'success',items:acknowledged ? [] : [item]};
+  };
+  const {instance:page}=mount('pages/calendar/calendar.js',respond);
+  page.onLoad({date:item.occurrenceDate});
+  await page.load();
+  const {instance:detail,events}=mount('components/calendar-detail/calendar-detail.js',respond);
+  detail.data.detail=item;
+  detail.confirm({currentTarget:{dataset:{action}}});
+  await detail.execute();
+  assert.equal(events.length,0);
+  assert.equal(detail.data.notice,'offline');
+  assert.equal(page.data.visibleItems.length,1);
+  acknowledged=true;failRead=true;
+  const pending=detail.execute();
+  if(action==='leave')detail.suspend();
+  await pending;
+  if(action==='leave'){
+    assert.equal(events.length,0);
+    detail.resume();
+  }
+  assert.equal(events[0].name,'changed');
+  assert.equal(events[0].detail.action,action);
+  assert.equal(detail.data.detail,null);
+  await page.detailChanged(events[0]);
+  page.render();
+  assert.equal(page.data.visibleItems.length,0);
+  assert.equal(page.data.days.find(day=>day.selected).items.length,0);
+  assert.equal(page.data.listReady,false);
+  assert.equal(page.data.notice,action==='leave'?page.data.copy.leftReadFailed:page.data.copy.cancelledReadFailed);
+  await page.retryRead();
+  assert.equal(page.data.notice,action==='leave'?page.data.copy.leftReadFailed:page.data.copy.cancelledReadFailed);
+  failRead=false;
+  await page.retryRead();
+  assert.equal(page.data.listReady,true);
+  assert.equal(page.data.visibleItems.length,0);
+  assert.equal(page.data.notice,'');
+  assert.equal(writes,2);
+});
+
+test('calendar saved edit never reuses a stale timeline after the configuration refresh fails',async()=>{
+  const item={id:'meeting',occurrenceDate:'2026-12-30',title:'2026',sourceKind:'manual',
+    startAt:'2026-12-30T01:00:00Z',endAt:'2026-12-30T02:00:00Z'};
+  let fail=false;
+  const {instance:page}=mount('pages/calendar/calendar.js',async({name})=>{
+    if(fail)throw new Error('offline');
+    return name==='getCalendarConfiguration'?{status:'success',timezoneOffset:480}:{status:'success',items:[item]};
+  });
+  page.onLoad({date:item.occurrenceDate,mode:'week'});
+  await page.load();
+  assert.equal(page.data.days.find(day=>day.selected).timed.length,1);
+  page.editDetail({detail:{id:item.id,date:item.occurrenceDate}});
+  fail=true;
+  await page.closeEditor({type:'saved'});
+  page.search({detail:{value:'2026'}});
+  assert.equal(page.data.visibleItems.length,0);
+  assert.equal(page.data.days.find(day=>day.selected).timed.length,0);
+  assert.equal(page.data.notice,page.data.copy.savedReadFailed);
+  fail=false;
+  item.title='2026 updated';
+  await page.retryRead();
+  assert.equal(page.data.visibleItems[0].title,item.title);
 });
 
 test('calendar confirmation fixes its target, retains failed action and prevents a second hidden write', async () => {

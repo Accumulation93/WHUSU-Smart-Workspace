@@ -12,6 +12,10 @@
   box-sizing: border-box;
 }
 
+.ui-page-anchor {
+  scroll-margin-top: calc(var(--ui-navbar-height) + var(--ui-field-gap));
+}
+
 html,
 body,
 #app {
@@ -62,7 +66,6 @@ a {
   margin: 0 auto;
   padding: var(--ui-page-padding-top) var(--ui-page-padding-x)
     calc(var(--ui-page-padding-bottom) + env(safe-area-inset-bottom));
-  animation: var(--ui-animation-enter);
 }
 
 .stack {
@@ -1136,7 +1139,6 @@ textarea.field-input {
     linear-gradient(135deg, rgba(37, 99, 235, 0.98) 0%, rgba(59, 130, 246, 0.95) 42%, rgba(96, 165, 250, 0.9) 100%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0));
   box-shadow: var(--ui-hero-shadow);
-  animation: var(--ui-animation-enter);
 }
 
 .hero::before {

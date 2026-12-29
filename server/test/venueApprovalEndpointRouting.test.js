@@ -3,6 +3,7 @@ const Module = require('module');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
+const changedText = require('../../shared/locales/zh-CN/approvalDirect').directApproveChanged;
 
 function loadVenuePage(relativePath, responseFor) {
   const calls = [];
@@ -28,7 +29,7 @@ function loadVenuePage(relativePath, responseFor) {
     getErrorText(error, fallback) {
       return fallback || String(error && error.message || '');
     },
-    showShortToast() {}
+    showShortToast(payload) { events.push({ name: 'message', payload }); }
   };
 
   Module._load = function(request, parent, isMain) {
@@ -133,7 +134,7 @@ async function assertPendingPageRoute(pagePath, methodName, target, action, expe
     approvalSubmitting: false,
     loaded: true,
     pendingLoaded: true,
-    nextApproverAssignmentIds: [],
+    nextApproverAssignmentIds: ['selected-assignment'],
     lastPendingCount: 1,
     lastPendingSignature: ''
   }, {
@@ -149,6 +150,9 @@ async function assertPendingPageRoute(pagePath, methodName, target, action, expe
   assert.strictEqual(approvalCalls.length, 1, pagePath + ' 应只提交一次审批请求');
   assert.strictEqual(approvalCalls[0].name, expectedEndpoint, pagePath + ' 应按记录类型选择接口');
   assert.strictEqual(approvalCalls[0].data.id, target.id);
+  assert.deepEqual(approvalCalls[0].data.nextApproverAssignmentIds || [], action === 'approve' ? ['selected-assignment'] : []);
+  assert.strictEqual(approvalCalls[0].data.expectedStepIndex, expectedEndpoint.endsWith('Step') ? target.approvalCurrentStep : undefined);
+  if (expectedEndpoint.endsWith('Step')) assert.equal(approvalCalls[0].data.flowId, target.currentFlowId || target.approvalFlowId);
   assert.ok(loaded.calls.some(function(call) { return call.name === 'listPendingVenueApprovals'; }),
     pagePath + ' 审批成功后必须重新读取权威待办');
   assert.strictEqual(context.data.approvalSubmitting, false, pagePath + ' 完成后必须复位提交状态');
@@ -175,7 +179,48 @@ async function assertManagePageRoute(target, action, expectedEndpoint) {
   assert.strictEqual(loaded.calls.length, 1, '管理端应只提交一次审批请求');
   assert.strictEqual(loaded.calls[0].name, expectedEndpoint, '管理端应按记录类型选择接口');
   assert.strictEqual(loaded.calls[0].data.id, target.id);
+  if (expectedEndpoint.endsWith('Step')) {
+    assert.equal(loaded.calls[0].data.expectedStepIndex, target.approvalProgress.currentStep);
+    assert.equal(loaded.calls[0].data.flowId, target.approvalProgress.flowId);
+  }
   assert.strictEqual(context.data.loading, false, '管理端完成后必须复位 loading');
+}
+
+async function assertStaleApproval(pagePath, target, loadMethod) {
+  const management = !loadMethod;
+  for (const result of [
+    { status: 'success', bookingStatus: 'cancelled', idempotent: true },
+    { status: 'invalid_state', code: 'venue_approval_changed', bookingStatus: 'pending' }
+  ]) {
+    const loaded = loadVenuePage(pagePath, async ({ name }) => name === 'listPendingVenueApprovals'
+      ? { status: 'success', pending: [] } : result);
+    const context = createPageContext(loaded.pageDefinition, {
+      approvalVisible: true, approvalTarget: target, approvalAction: 'approve', pending: [target],
+      pendingLoaded: true, loaded: true, approvalPopupVisible: true, approvalPopupId: target.id,
+      approvalPopupTarget: target, approvalPopupAction: 'approve', bookings: [target]
+    }, { _isPageVisible: true, _guardApprovalContext() { return true; }, _formatTime() { return '20:00'; },
+      loadBookingsData(label) { assert.equal(label, undefined); this.reloaded = true; } });
+    if (management) await context.submitApprovalAction();
+    else await context.submitApproval();
+    assert.equal(loaded.calls.filter(item => item.name === 'approveVenueBookingStep').length, 1);
+    assert.equal(context.data[management ? 'approvalPopupVisible' : 'approvalVisible'], false);
+    assert(management ? context.reloaded : loaded.calls.some(item => item.name === 'listPendingVenueApprovals'));
+    assert.deepEqual(loaded.events, [{ name: 'message', payload: changedText }], '旧窗不可提示审批成功或通知操作完成');
+  }
+  if (management) return;
+  for (const pending of [[], [{ ...target, approvalCurrentStep: 1 }], [{ ...target, currentFlowId: 'another-flow' }]]) {
+    const loaded = loadVenuePage(pagePath, async () => ({ status: 'success', pending }));
+    const context = createPageContext(loaded.pageDefinition, {
+      approvalVisible: true, approvalTarget: target, approvalAction: 'reject', pending: [target],
+      pendingLoaded: true, loaded: true, nextApproverPickerVisible: true
+    }, { _isPageVisible: true, _guardApprovalContext() { return true; }, _formatTime() { return '20:00'; } });
+    await context[loadMethod]();
+    assert.equal(context.data.approvalVisible, false);
+    assert.equal(context.data.nextApproverPickerVisible, false);
+    await context.submitApproval();
+    assert.deepEqual(loaded.calls.map(item => item.name), ['listPendingVenueApprovals']);
+    assert.deepEqual(loaded.events, [{ name: 'message', payload: changedText }]);
+  }
 }
 
 async function assertPendingReadFailure(pagePath, loadMethod, failedKey, loadedKey) {
@@ -319,6 +364,9 @@ async function run() {
     await assertManagePageRoute(nestedLegacy, 'approve', 'approveVenueBooking');
     await assertManagePageRoute(nestedLegacy, 'reject', 'rejectVenueBooking');
     await assertManagePageRoute(nestedWithoutFlowMarker, 'approve', 'approveVenueBooking');
+    await assertStaleApproval(pendingPages[0][0], flatFlow, 'loadData');
+    await assertStaleApproval(pendingPages[1][0], flatFlow, 'loadPendingData');
+    await assertStaleApproval('miniprogram/subpackages/venue/pages/venueManage/venueManage.js', nestedFlow);
     await assertIndependentFlowDrafts();
     await assertFieldLimitedFlowsAndPublicSchedulingCandidates();
     await assertPendingReadFailure('miniprogram/subpackages/venue/components/pendingApprovals/pendingApprovals.js', 'loadData', 'loadFailed', 'loaded');

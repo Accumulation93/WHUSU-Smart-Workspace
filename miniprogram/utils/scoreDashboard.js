@@ -101,6 +101,31 @@ function scoreUnits(row) {
   return Number.isSafeInteger(score) ? score : NaN;
 }
 
+// Check the server response before local filters and visible-row windows are applied.
+function overviewRowsComplete(result) {
+  const size = (result.overviewRows || []).length;
+  const page = result.pagination || {};
+  return !page.hasMore && !(page.offset > 0) && !(page.total > size)
+    && !(result.stats && result.stats.totalMembers > size);
+}
+
+function rankOverviewRows(rows, sortMode, complete = true) {
+  const list = rows.map(row => {
+    const score = numeric(row.finalScore);
+    const hasFinalScore = row.hasFinalScore !== false && Number.isFinite(score);
+    return { ...row, hasFinalScore, finalScore: hasFinalScore ? score : null, displayRank: 0 };
+  });
+  // Keep the server's tie order. Only a scored row in a complete list receives a place.
+  list.sort((a, b) => Number(b.hasFinalScore) - Number(a.hasFinalScore) || b.finalScore - a.finalScore);
+  if (complete) list.forEach((row, i) => { if (row.hasFinalScore) row.displayRank = i + 1; });
+  const field = { name_asc: 'name', department_asc: 'department', workGroup_asc: 'workGroup' }[sortMode];
+  if (field) {
+    const compare = (a, b) => String(a || '').localeCompare(String(b || ''), 'zh-CN');
+    list.sort((a, b) => compare(a[field], b[field]) || compare(a.name, b.name));
+  }
+  return list;
+}
+
 function scorePanel(rows, copy, objectMode) {
   const scores = [];
   let sum = 0;
@@ -125,12 +150,17 @@ function scorePanel(rows, copy, objectMode) {
   });
 }
 
+function subjectiveRecordCount(row) {
+  // Historical submissions remain in the record distribution after a group change.
+  return count(row.recordCount === undefined ? row.submittedScorerCount : row.recordCount);
+}
+
 function recordPanel(rows, stats, copy, objectMode) {
   let total = 0;
   let max = 0;
   const values = [0, 0, 0, 0];
   for (const row of rows) {
-    const records = count(row.submittedScorerCount);
+    const records = subjectiveRecordCount(row);
     if (!Number.isFinite(records)) return null;
     total += records;
     max = Math.max(max, records);
@@ -194,7 +224,7 @@ function buildScoreDashboard(input, copy) {
     return [completionPanel(rows, copy, false), completionPanel(rows, copy, true)].filter(Boolean);
   }
   const panels = [receiptPanel(rows, copy, objectMode, false), scorePanel(rows, copy, objectMode)];
-  if (panels[0]) panels.push(recordPanel(rows, stats, copy, objectMode));
+  if (panels[0] || count(stats.recordCount) > 0) panels.push(recordPanel(rows, stats, copy, objectMode));
   panels.push(receiptPanel(rows, copy, objectMode, true));
   return panels.filter(Boolean);
 }
@@ -282,12 +312,12 @@ function buildScoreComparisons(input, copy) {
     const score = scoreUnits(row);
     const progress = pair(row.submittedScorerCount, row.expectedScorerCount);
     return {
-      mean: score === null ? [0, 0] : [score, 1], progress, records: [progress[0], 1],
+      mean: score === null ? [0, 0] : [score, 1], progress, records: [subjectiveRecordCount(row), 1],
       objective: objectiveCounts(row) || [NaN, NaN]
     };
   });
   if (!completion && (facts.reduce((sum, item) => sum + item.records[0], 0) !== count(stats.recordCount)
-    || !facts.some(item => item.progress[1] > 0))) delete labels.records;
+    || (!count(stats.recordCount) && !facts.some(item => item.progress[1] > 0)))) delete labels.records;
   const metrics = Object.keys(labels);
   const dimensions = [];
   for (const field of fields) {
@@ -335,4 +365,4 @@ function dashboardGradient(percent) {
   return { start: base + '78%)', end: base + Math.round(50 + peak * 8) + '%)' };
 }
 
-module.exports = { buildScoreDashboard, buildScoreComparisons, dashboardGradient };
+module.exports = { buildScoreDashboard, buildScoreComparisons, dashboardGradient, overviewRowsComplete, rankOverviewRows };

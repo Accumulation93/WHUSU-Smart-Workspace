@@ -135,24 +135,33 @@ async function project(connection, rows, actor, organizationId, access, prepared
       facts.set(row.id, { sourceOrganizationName: record.source_name, targetOrganizationName: record.target_name, current: { status: record.status } });
     }
   }
+  const publicationActivities = new Map();
   const publicationIds = idsFor(['score_results_published']);
   if (publicationIds.length) {
-    const [publications] = await connection.query(`SELECT p.id,a.name FROM result_publications p JOIN score_activities a ON a.id=p.activity_id AND a.org_id=p.org_id
+    const [publications] = await connection.query(`SELECT p.id,p.activity_id,a.name,a.visibility_json FROM result_publications p JOIN score_activities a ON a.id=p.activity_id AND a.org_id=p.org_id
       WHERE p.org_id=? AND p.id IN (?) AND p.is_published=1`, [organizationId, publicationIds]);
     const [rules] = await connection.query(`SELECT v.publication_id,v.grantee_department_id,v.grantee_identity_id,v.nature_ids,
-      a.department_id,a.identity_id,a.assignment_kind FROM pub_view_rules v JOIN membership_assignments a
+      a.department_id,a.identity_id,a.assignment_kind,a.work_group_id FROM pub_view_rules v JOIN membership_assignments a
       ON a.org_id=v.org_id AND a.department_id=v.grantee_department_id AND a.identity_id=v.grantee_identity_id AND a.status='active'
       JOIN organization_memberships m ON m.id=a.membership_id AND m.org_id=a.org_id AND m.status='active'
       WHERE v.org_id=? AND v.publication_id IN (?) AND a.id=? AND m.person_id=?
         AND EXISTS (SELECT 1 FROM pub_view_rule_clauses c WHERE c.rule_id=v.id AND c.org_id=v.org_id)`, [organizationId, publicationIds, actor.assignmentId || '', actor.personId]);
     const { matchesRuleGrantee } = require('../../scoring/services/publicationAssignments');
-    const related = new Set(rules.filter(rule => matchesRuleGrantee({
-      department_id: rule.department_id, identity_id: rule.identity_id, assignment_kind: rule.assignment_kind
-    }, rule)).map(rule => rule.publication_id));
+    const { visible } = require('../../scoring/models/activityExtension');
     const records = new Map(publications.map(value => [value.id, value]));
-    for (const row of rows.filter(value => publicationIds.includes(value.target_id))) {
-      const record = records.get(row.target_id);
-      if (record && related.has(record.id) && allowed('scoring.publishedResults', record.id, true)) facts.set(row.id, { businessTitle: record.name || '' });
+    // 只用本批已核实的有效工作角色和公示关联活动，通知中的旧地址不参与定位。
+    for (const rule of rules) {
+      const record = records.get(rule.publication_id);
+      if (!record || !record.activity_id) continue;
+      const assignment = { id: actor.assignmentId, departmentId: rule.department_id, identityCategoryId: rule.identity_id,
+        natureId: rule.assignment_kind, workGroupId: rule.work_group_id };
+      if (matchesRuleGrantee(assignment, rule) && visible(record, { active: true, assignment })
+        && allowed('scoring.currentActivity', record.activity_id, true)
+        && allowed('scoring.publishedResults', record.id, true)) publicationActivities.set(record.id, record.activity_id);
+    }
+    for (const row of rows) {
+      if (row.type !== 'score_results_published' || !publicationActivities.has(row.target_id)) continue;
+      facts.set(row.id, { businessTitle: records.get(row.target_id).name || '' });
     }
   }
   const timed = rows.filter(row => {
@@ -177,7 +186,8 @@ async function project(connection, rows, actor, organizationId, access, prepared
       }
     }
   }
-  return rows.map(row => ({ ...row, displayFacts: facts.get(row.id) || {} }));
+  return rows.map(row => ({ ...row, displayFacts: facts.get(row.id) || {},
+    ...(row.type === 'score_results_published' ? { publicationActivityId: publicationActivities.get(row.target_id) || '' } : {}) }));
 }
 
 module.exports = { eventKey, fromPrepared, project, iso };

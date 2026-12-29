@@ -177,6 +177,7 @@ async function main() {
       scoreOptionsTool: require('../src/modules/scoring/utils/scoringScoreOptions'),
       scorer: { departmentId: 'department', identityId: 'identity' },
       questionBundle: calculation.templates[0].questions,
+      createPendingCounter: require('../src/modules/scoring/services/activityUnknownBudget').createPendingCounter,
       enforceAggregateUnknownRatios: async () => null,
       submittedUnknownRatioPolicies: [],
       orgId: 'org', activityId: 'activity', scorerRecord: scorer, targetRecord: target,

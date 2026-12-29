@@ -12,30 +12,8 @@ const {
   showWorkContextModal
 } = require('../../utils/workContextPresentation');
 
-function isFlowApprovalTarget(record) {
-  const target = record && typeof record === 'object' ? record : {};
-  const progress = target.approvalProgress && typeof target.approvalProgress === 'object'
-    ? target.approvalProgress
-    : target;
-  const flowId = progress.flowId === undefined ? target.approvalFlowId : progress.flowId;
-  const currentStep = progress.currentStep === undefined
-    ? target.approvalCurrentStep
-    : progress.currentStep;
-  const stepText = currentStep === null || currentStep === undefined ? '' : String(currentStep).trim();
-  const stepIndex = Number(currentStep);
-  return Boolean(String(flowId || '').trim())
-    && Boolean(stepText)
-    && Number.isInteger(stepIndex)
-    && stepIndex >= 0;
-}
-
-function resolveVenueApprovalEndpoint(record, action) {
-  const flowManaged = isFlowApprovalTarget(record);
-  if (action === 'approve') {
-    return flowManaged ? 'approveVenueBookingStep' : 'approveVenueBooking';
-  }
-  return flowManaged ? 'rejectVenueBookingStep' : 'rejectVenueBooking';
-}
+const { venueApprovalRequest, venueApprovalOutdated, venueApprovalChanged } = require('../../utils/venueApprovalAction');
+const directApprovalCopy = require('../../package-resources/locales/zh-CN/approvalDirect');
 
 Component({
   behaviors: [require('../../../../utils/dialogFocus').dialogFocusBehavior],
@@ -267,6 +245,11 @@ Component({
           lastPendingSignature: this._buildPendingSignature(pending),
           lastUpdateTime: this._formatTime()
         });
+        if (this.data.approvalVisible && this.data.approvalAction && !this.data.approvalSubmitting
+          && venueApprovalOutdated(this.data.approvalTarget, pending)) {
+          this.closeApproval();
+          showShortToast(directApprovalCopy.directApproveChanged);
+        }
       } else this._pendingReadFailure(res);
     } catch (e) {
       if (orgSession.isRequestCurrent(this, request)) this._pendingReadFailure(e);
@@ -382,23 +365,22 @@ Component({
     }
     if (!this._guardApprovalContext(target)) return;
 
-    let endpoint = resolveVenueApprovalEndpoint(target, action);
+    const operation = venueApprovalRequest(target, action, comment);
+    operation.data.nextApproverAssignmentIds = action === 'approve' ? (this.data.nextApproverAssignmentIds || []) : [];
 
     const request = orgSession.beginRequest(this, 'pendingVenueSubmit');
     this.setData({ approvalSubmitting: true });
     try {
-      let res = await callFunction({
-        name: endpoint,
-        data: {
-          id: target.id,
-          comment: comment,
-          flowId: target.currentFlowId,
-          nextApproverAssignmentIds: action === 'approve' ? (this.data.nextApproverAssignmentIds || []) : []
-        }
-      });
+      const res = await callFunction(operation);
       if (!this._isPageVisible || !orgSession.isRequestCurrent(this, request)) return;
+      if (venueApprovalChanged(res, action)) {
+        this.setData({ approvalSubmitting: false });
+        this.closeApproval();
+        showShortToast(directApprovalCopy.directApproveChanged);
+        return this.loadData();
+      }
       if (res.status === 'success') {
-        if (action === 'approve' && isFlowApprovalTarget(target)) showShortToast(localeCopy.stepApproved, 'success');
+        if (operation.name === 'approveVenueBookingStep') showShortToast(localeCopy.stepApproved, 'success');
         this.setData({ approvalSubmitting: false });
         that.closeApproval();
 

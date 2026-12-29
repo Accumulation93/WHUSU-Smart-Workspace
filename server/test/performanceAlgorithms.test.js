@@ -121,9 +121,18 @@ async function run() {
     safeString: value => String(value || ''),
     toNumber: (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback,
     roundScore: value => Math.round(Number(value || 0) * 1000) / 1000,
+    scoreArithmetic: require('../src/modules/scoring/utils/scoreArithmetic'),
     QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION: 5,
     UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION: 7
   });
+  const detail = evaluate({
+    answers: [{ questionIndex: 1, score: 99.87 }, { questionIndex: 2, isUnknown: true }],
+    calculationSnapshot: { version: 7, rule: {}, templates: [{ templateId: 'weighted', questions: [
+      { globalQuestionIndex: 1, weight: 0.35 }, { globalQuestionIndex: 2, weight: 0.35, allowUnknown: true }
+    ] }] }
+  });
+  assert.strictEqual(detail[0].score, 34.955, '详情和导出按模板快照计算加权总分时必须保留三位小数');
+  assert.strictEqual(detail[0].unknownCount, 1);
   for (const size of [1000, 2000, 4000]) {
     let scans = 0;
     const answers = Array.from({ length: size }, (_, index) => ({ questionIndex: index + 1, score: 1 }));

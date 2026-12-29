@@ -68,6 +68,10 @@
 - `messageQueries` 合并相同范围请求、短期复用成功结果；业务成功/部分成功、退出、账号/角色切换立即清理。页面请求代次与会话快照共同阻止迟到写回。
 - 30 秒轮询只在可见页运行；手动重试传 `refresh: true`。分页请求与首屏刷新互斥或按代次作废。
 - 通知仍只在可信导航成功和服务端确认后变为已读；读取、刷新或待办缓存命中不得改写已读。
+- 同一成员在一个组织有多个有效工作角色时，申请进度、通过、驳回通知按申请人和发起时的工作角色分别查询。历史记录缺少工作角色字段时只取提交快照中的角色。普通通知仍按收件人汇总一次。列表、数量、单条及全部已读均排除已隐藏或已失效的申请通知。旧客户端的单条请求仍接受 `id` 和可选的 `organizationId`，返回该组织各有效身份合计的未读数。
+- 从审核通知打开详情时，小程序通过本次导航的 `auditSubmissionOpened` 事件核对申请编号，网页核对返回的申请编号及当前路由。两端都等匹配的详情显示后再确认已读。原页重试成功可确认一次。小程序写入结果不明时保留未读，只在同一次登录、组织和工作角色下保留两分钟的内存重试，过期及身份变更后不得重放。返回列表时，已读确认使早先的列表请求失效。若通知不在首屏，重新查询未读数。回归见 `notificationDismissalIntegration.test.js`、`auditNotificationOpenMini.test.js`、`messageBulkActionFrontend.test.js` 和 `audit-notification.spec.js`。
+- 评分公示通知的 `targetId` 仍是公示编号。列表按当前组织从已发布的公示查询活动，复核有效工作角色、活动可见范围、活动读取权限、含查看条款的公示规则与结果读取权限。通过后，`targetUrl` 携带 `subApp=scoring&activityId=…&tab=results`，不采信存储的旧地址。未通过时不返回活动名称、原说明或跳转地址。历史通知复用同一查询，无须改写记录。
+- 小程序和网页从通知进入指定活动，结果接口成功后选中公示页签。所有批次成功且对应结果已显示才确认已读。活动不可见、续页撤权、切换身份或改选活动都不把原通知标成已读。普通评分任务链接不带 `tab=results`，仍定位对应活动的评分页。回归见 `scripts/scoring-publication-access-test.js`、`server/test/notificationFacts.test.js`、`server/test/notificationDismissalIntegration.test.js` 和 `web/tests/e2e/scoring-notification.spec.js`。
 - 场地借用通知在可信导航成功后继续等待内容展示。带借用编号时须打开相应详情，旧通知无编号时须成功读取列表。小程序通过本次导航的事件通道传递 `venueBookingOpened`，再复核会话和通知目标。读取失败、目标不符、切换身份或已失效时不发送已读请求。手动重试成功只确认一次，网页遵循同一展示条件。
 - 不新增返回学号、内部诊断、SQL、缓存键或角色资料的调试响应。
 
@@ -90,6 +94,7 @@
 
 - 审核通知按精确事件键中的申请、轮次、步骤及类型查实际步骤和审批事件。`event.completedStepOrder/Name` 或 `event.rejectedStepOrder/Name/reason` 属于该事件，`current.status/stepOrder/stepName` 属于当前流程；终态不返回进行中步骤。事件无法证明时省略 `event`。现有事件未单独保存转交步骤，因此不返回 `event.nextStepOrder/Name`，也不从后续步骤或当前进度推测。
 - 场地通知返回标题、场地名称和实际起止时间。本人当前岗位的借用沿用本人记录读取；经组织关联读取场地安排时同时校验场地、安排和借用读取能力，明确管理读取仍按该条资源判断。没有读取资格时通知仍可保留类型，但不附加业务详情。
+- 场地待办与办理页使用同一套流程选择规则。多条审批路线同时开放时，`currentStepName`、`currentStepOrder` 和兼容字段 `stepOrder` 均来自当前工作角色可办理的路线。没有可办理路线的申请不计入该角色的待办数量，也不出现在列表中。
 - 资料审核通知仅为本人资料补充姓名和经核对的审核事件；迁移通知重新校验迁移读取权限，只返回来源、目标组织及 `current.status`，不把旧通知猜成迁移成功。评分待办提醒复用当前岗位的实际评分任务；公示通知还须命中同一有效岗位的公示查看规则。
 - 日程提醒复用已核验当前参会权限的实例。`startTime/endTime` 是带时区的绝对时间；全天另有 `startDate/endDateInclusive`，结束日为包含的最后一天。系统内部日程时区单位为分钟。场地来源的历史时间待核对标志传递为 `startTimeReviewStatus/endTimeReviewStatus`。
 - `deadline` 只表示当前评分配置计算的截止时刻；没有存储可信事件截止的历史通知不返回 `event.deadline`。四类待办分别补充当前步骤、姓名、时段或截止时间，保留原有平铺兼容字段。

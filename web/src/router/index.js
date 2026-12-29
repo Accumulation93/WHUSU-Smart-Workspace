@@ -237,6 +237,7 @@ export const router = createRouter({
 });
 
 router.beforeEach(async (to) => {
+  if (to.name === 'calendarEdit') to.meta.title = to.query.sourceKind ? calendarCopy.editParticipants : to.query.id ? calendarCopy.edit : calendarCopy.create;
   const status = await ensureSessionLoaded();
   if (to.meta.public) return true;
   if (status === 'authenticated' && session.needsContextSelection && to.name !== 'workRole') {

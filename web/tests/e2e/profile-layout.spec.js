@@ -2,7 +2,87 @@ import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import home from '../../src/locales/zh-CN/shared/home.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
+import personnel from '../../src/locales/zh-CN/shared/adminPersonnel.js';
 const ui = home.text;
+
+for (const mode of ['direct', 'audit']) {
+  test('profile ' + mode + ' locks pending writes, confirms the actual result and allows a read-only retry', async ({ page }) => {
+    await mockApi(page);
+    let reads = 0, writes = 0, stored = {};
+    let finish;
+    const waiting = new Promise(resolve => { finish = resolve; });
+    await page.route('**/api/getUserHrProfile', route => {
+      if (++reads === 3) return route.abort();
+      const audit = mode === 'audit';
+      const status = writes ? (audit ? 'pending' : 'approved') : 'none';
+      return route.fulfill({ json: {
+        status: 'success', template: { editMode: mode, fields: [{ id: 'memo', type: 'text', label: 'Memo' }] },
+        values: audit ? {} : stored, pendingValues: audit ? stored : {}, reviewStatus: status, auditStatus: status
+      } });
+    });
+    await page.route('**/api/submitUserHrProfile', async route => {
+      writes++;
+      stored = route.request().postDataJSON().values;
+      await waiting;
+      return route.fulfill({ json: { status: 'success', mode, feedbackVersion: 1 } });
+    });
+    await page.goto('/web/hr/profile');
+    const memo = page.getByLabel('Memo');
+    const submit = page.locator('form.card button[type=submit]');
+    await memo.fill('first');
+    await submit.click();
+    await expect.poll(() => writes).toBe(1);
+    await expect(submit).toBeDisabled();
+    await expect(memo).toBeDisabled();
+    await submit.evaluate(button => button.form.requestSubmit());
+    finish();
+    await expect(page.locator('form.card .notice-line[role=status]')).toHaveText(mode === 'audit' ? ui.profileReviewPending : ui.profileReviewApproved);
+    expect(writes).toBe(1);
+    await expect(memo).toHaveValue('first');
+    await expect(page.getByText(ui.saved, { exact: true })).toHaveCount(0);
+    await memo.fill('second');
+    await expect(page.locator('form.card .notice-line[role=status]')).toHaveCount(0);
+    await submit.click();
+    await expect(page.getByRole('alert')).toHaveText(mode === 'audit' ? ui.profileSubmittedReadFailed : ui.profileSavedReadFailed);
+    await expect(submit).toBeDisabled();
+    await page.getByRole('button', { name: ui.reloadProfile }).click();
+    await expect(memo).toBeEnabled();
+    await expect(memo).toHaveValue('second');
+    expect(writes).toBe(2);
+  });
+}
+
+test('profile changes distinguish correctable input, obsolete form and unconfirmed write', async ({ page }) => {
+  await mockApi(page);
+  let writes = 0;
+  await page.route('**/api/getUserHrProfile', route => route.fulfill({ json: {
+    status: 'success', template: { editMode: 'direct', fields: [{ id: 'memo', type: 'text', label: 'Memo' }] }, values: {}
+  } }));
+  await page.route('**/api/submitUserHrProfile', route => {
+    writes++;
+    if (writes === 3) return route.abort();
+    return route.fulfill({ status: writes === 1 ? 200 : 403, json: {
+      status: writes === 1 ? 'invalid_params' : 'forbidden', code: writes === 1 ? 'self_profile_empty' : 'self_profile_form_changed'
+    } });
+  });
+  await page.goto('/web/hr/profile');
+  const submit = page.locator('form.card button[type=submit]');
+  const memo = page.getByLabel('Memo');
+  await submit.click();
+  await expect(page.locator('form.card .notice-line[role=status]')).toHaveText(personnel.selfProfileEmpty);
+  await memo.fill('draft');
+  await submit.click();
+  await expect(page.getByRole('alert')).toHaveText(personnel.selfProfileFormChanged);
+  await expect(submit).toBeDisabled();
+  await page.getByRole('button', { name: ui.reloadProfile }).click();
+  await memo.fill('latest');
+  await submit.click();
+  await expect(page.getByRole('alert')).toHaveText(feedback.writeResultUnknown);
+  await expect(submit).toBeDisabled();
+  await expect(memo).toHaveValue('latest');
+  expect(writes).toBe(3);
+});
+
 test('profile follows native field grid and keeps the submitted values when reread fails', async ({ page }) => {
   await mockApi(page);
   let reads = 0;
@@ -27,6 +107,7 @@ test('profile follows native field grid and keeps the submitted values when rere
   await page.getByLabel('Email').fill('draft@example.com');
   await page.getByRole('button', { name: ui.saveProfile, exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText(feedback.readFailed);
+  await expect(page.locator('form.card .notice-line[role=status]')).toHaveText(ui.profileSent);
   await expect(page.getByText('Profile reload failed')).toHaveCount(0);
   await expect(page.getByLabel('Email')).toHaveValue('draft@example.com');
   await expect(page.getByRole('button', { name: ui.saveProfile, exact: true })).toBeDisabled();

@@ -70,31 +70,9 @@
 
           <!-- Full flow timeline -->
           <view wx:if="{{approvalTarget._flowTimeline && approvalTarget._flowTimeline.length}}" class="audit-flow">
-            <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              <view class="flow-left-col">
-                <view class="{{node.dotClass}}">{{node.icon}}</view>
-                <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
-              </view>
-              <view class="flow-right-col">
-                <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                  <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
-                  <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                  <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                  <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
-                    <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                    <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
-                      <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
-                      <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
-                        <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
-                      </view>
-                      <text wx:else>{{node.approverAssignmentText}}</text>
-                    </view>
-                    <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
-                    <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
-                  </view>
-                </view>
-              </view>
-            </view>
+            <block wx:for="{{approvalTarget._flowTimeline}}" wx:key="_key" wx:for-item="node">
+              <include src="../../templates/approvalFlowNode.wxml" />
+            </block>
           </view>
 
           <view class="detail-row"><text class="detail-key">{{localeCopy.copy_bbbebc1abf}}</text><text class="detail-val">{{approvalTarget.venueName}}<text wx:if="{{approvalTarget.venueLocation}}"> · {{approvalTarget.venueLocation}}</text></text></view>

@@ -248,10 +248,9 @@ async function run() {
       steps:[{name:'签章',actionType:'both',conditions:[{conditionType:'submitter'}]},
         {name:'二选一',actionType:'either',conditions:[{conditionType:'submitter'}]}],
       retainedFileIds:[current[0].id],files:[upload]};
-    const editedFiles=await post('updateAuditSubmission',editBody);
-    assert.equal(editedFiles.status,'success',JSON.stringify(editedFiles));
+    const editVersion = await require('./helpers/auditSubmissionVersionCases')(post, editBody);
     assert.equal((await admin.query('SELECT revision_round FROM audit_submission_files WHERE id=?',[current[0].id]))[0][0].revision_round,2,'编辑不改写历史文件轮次');
-    const third = await post('resubmitAudit',{submissionId:'submission-1'});
+    const third = await post('resubmitAudit',{submissionId:'submission-1',editVersion});
     assert.equal(third.status,'success',JSON.stringify(third));
     const thirdFiles=(await admin.query("SELECT * FROM audit_submission_files WHERE submission_id='submission-1' AND is_current=1 ORDER BY sort_order"))[0];
     assert.equal(thirdFiles.length,2);assert(thirdFiles.every(file=>file.revision_round===3));
@@ -414,6 +413,8 @@ async function run() {
     await admin.query('UPDATE audit_submission_signatures SET stamp_image_version=NULL, image_data=? WHERE id=?', [signedStamp, historicalStamp.id]);
     assert.equal((await readSignedStamp()).image_data, signedStamp, '旧版内联图按原字节读取');
     await require('./helpers/auditResubmitMigrationCases')({ post, admin, orgStorage, bytes, signature: payload.signatures[0] });
+    await require('./helpers/auditFirstApproverCases')({ post, admin, orgStorage, bytes });
+    await require('./helpers/liveApprovalNatureCases')({ post, admin, orgStorage });
     console.log('签署真实 HTTP/MySQL 验收通过：两遍迁移、轻量目录、岗位授权重核、非法材料不写、审批回读、最终 PDF 验签、v3 几何及重复请求');
     console.log('超管直批真实 HTTP/MySQL 验收通过：身份切换、组织隔离、签章要求、并发去重、PDF 验签、借用冲突及审批回读');
     console.log('超管普通业务 HTTP/MySQL 验收通过：本人发起和回读审核、本人申请和取消借用');

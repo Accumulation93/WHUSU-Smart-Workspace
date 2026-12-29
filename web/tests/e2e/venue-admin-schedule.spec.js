@@ -103,6 +103,49 @@ test('admin booking uses locked date, native hour and minute selection, rejects 
   expect(writes).toBe(2); expect(state.weeklyReads).toBe(2);
 });
 
+test('admin hour selection previews the first free minute and preserves the draft through save and reread', async ({ page }) => {
+  await setup(page, true, false, false);
+  let date, saved;
+  await page.route('**/api/getVenueSchedule', route => {
+    date = route.request().postDataJSON().dateTo;
+    const bookedSlots = [{ id: 'blocked', timeStart: '10:30', timeEnd: '11:30', status: 'approved', visibility: 'occupancy_only' }];
+    if (saved) bookedSlots.push({ id: 'saved', timeStart: saved.timeStart.slice(-5), timeEnd: saved.timeEnd.slice(-5),
+      title: saved.title, description: saved.description, status: 'approved', visibility: 'details' });
+    return route.fulfill({ json: { status: 'success', dailySchedules: [
+      { date, openSlots: [{ timeStart: '10:00', timeEnd: '12:00' }], bookedSlots, activitySlots: [] }
+    ] } });
+  });
+  await page.route('**/api/createAdminVenueBooking', route => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { status: 'success', id: 'saved' } });
+  });
+  await page.getByRole('button', { name: ui.copy_391b522838, exact: true }).click();
+  await expect(page.locator('.schedule-grid')).toBeVisible();
+  await page.getByRole('button', { name: date + ' 10:00', exact: true }).click();
+  const dialog = editor(page);
+  await dialog.getByLabel(ui.copy_bbb0cc00c9).fill('Meeting');
+  await dialog.getByLabel(ui.copy_90f94d6263).fill('Keep this draft');
+  const start = dialog.getByRole('group', { name: ui.copy_deb776d2af, exact: true });
+  const hour = start.getByLabel(userUi.copy_7bbe7387fa);
+  await expect(hour.locator('option')).toHaveText(['10', '11:30']);
+  await hour.selectOption({ label: '11:30' });
+  await expect(hour).toHaveValue('11');
+  await expect(start.getByLabel(userUi.copy_9feed17479)).toHaveValue('30');
+  const end = dialog.getByRole('group', { name: ui.copy_2bd6adcbb9, exact: true });
+  const endHour = end.getByLabel(userUi.copy_7bbe7387fa);
+  await expect(end).toContainText('12:00');
+  await endHour.selectOption({ label: '11:59' });
+  await end.getByLabel(userUi.copy_9feed17479).selectOption('55');
+  await expect(end.locator('span').last()).toHaveText('11:55');
+  await endHour.selectOption({ label: '12:00' });
+  await expect(end.locator('span').last()).toHaveText('12:00');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await dialog.getByRole('button', { name: ui.copy_df031d471b, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(saved).toMatchObject({ title: 'Meeting', description: 'Keep this draft', timeStart: date + 'T11:30', timeEnd: date + 'T12:00' });
+  await expect(page.locator('.schedule-grid').getByRole('button', { name: 'Meeting', exact: true })).toBeVisible();
+});
+
 test('admin booking retries unavailable day without losing fields and saved reread failure cannot duplicate the write', async ({ page }) => {
   const state = await setup(page); state.failDaily = true; let writes = 0;
   await page.route('**/api/createAdminVenueBooking', route => { writes++; state.saved = true; state.failWeekly = true; return route.fulfill({ json: { status: 'success', id: 'saved' } }); });

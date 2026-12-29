@@ -900,6 +900,17 @@ router.post('/listAllVenueBookings', async (req, res) => {
       const authorization = reference ? await canReviewVenueBooking(req, booking)
         : await venueApprovalMultiFlow.evaluateActorEligibility(booking, adminActor, orgId);
       listBooking.userCanApprove = authorization.ok;
+      // 多条候选路线的首条不一定允许当前身份审批。展示并提交同一条已授权路线。
+      if (authorization.ok) {
+        const match = venueApprovalMultiFlow.selectMatchedFlow(authorization);
+        if (match && match.flowId !== listBooking.approvalProgress.flowId) {
+          const flowSteps = venueApprovalMultiFlow.getSnapshotFlowSteps(booking, orgId, match.flowId);
+          Object.assign(listBooking.approvalProgress, {
+            flowId: match.flowId, currentStep: Number(match.st.stepIndex), totalSteps: flowSteps.length,
+            flowSteps, flowSnapshotAvailable: flowSteps.length > 0
+          });
+        }
+      }
       if (!authorization.ok && authorization.reason === venueApprovalMultiFlow.REASONS.FLOW_SNAPSHOT_MISSING) {
         listBooking.approvalBlockedReason = authorization.reason;
       }
@@ -948,7 +959,7 @@ router.post('/approveVenueBooking', async (req, res) => {
     permission.require(booking);
     if (booking.status !== 'pending') {
       await conn.rollback();
-      return res.json({ status: 'success', message: localeCopy.copy_3b95420d79, bookingStatus: booking.status, idempotent: true });
+      return res.json({ status: 'invalid_state', code: 'venue_approval_changed', message: localeCopy.copy_3b95420d79, bookingStatus: booking.status });
     }
 
     // 流程型借用只能由多流程端点处理。旧端点缺少分支状态，禁止继续按全局步数推进。
@@ -1002,7 +1013,7 @@ router.post('/approveVenueBooking', async (req, res) => {
     await notificationModel.deleteByTarget('booking', id).catch(function(error) {
       console.error('[venueAdmin] pending notification cleanup failed:', error.message);
     });
-    res.json({ status: 'success', message: localeCopy.copy_a453f693a6 });
+    res.json({ status: 'success', bookingStatus: 'approved', message: localeCopy.copy_a453f693a6 });
   } catch (e) {
     await conn.rollback();
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });
@@ -1030,7 +1041,7 @@ router.post('/rejectVenueBooking', async (req, res) => {
     permission.require(booking);
     if (booking.status !== 'pending') {
       await conn.rollback();
-      return res.json({ status: 'success', message: localeCopy.copy_3b95420d79, bookingStatus: booking.status, idempotent: true });
+      return res.json({ status: 'invalid_state', code: 'venue_approval_changed', message: localeCopy.copy_3b95420d79, bookingStatus: booking.status });
     }
 
     // 流程型借用只能由多流程端点处理，避免旧驳回接口绕过当前分支与岗位授权。
@@ -1065,7 +1076,7 @@ router.post('/rejectVenueBooking', async (req, res) => {
     await notificationModel.deleteByTarget('booking', id).catch(function(error) {
       console.error('[venueAdmin] pending notification cleanup failed:', error.message);
     });
-    res.json({ status: 'success', message: localeCopy.copy_c7b826b0c0 });
+    res.json({ status: 'success', bookingStatus: 'rejected', message: localeCopy.copy_c7b826b0c0 });
   } catch (e) {
     try { await conn.rollback(); } catch (_) {}
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: localeCopy.copy_f048be09ae });

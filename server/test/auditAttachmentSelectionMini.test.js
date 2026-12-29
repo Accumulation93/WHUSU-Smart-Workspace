@@ -35,6 +35,7 @@ function mount(editing) {
         getErrorText: local(name).getErrorText,
         async callFunction(value) {
           calls.push(value);
+          if (state.answer) return state.answer(value);
           return value.name === 'uploadAuditFile'
             ? { status: 'success', fileId: 'new', fileToken: 'file-token', fileName: value.data.fileName, mimeType: value.data.mimeType }
             : { status: 'success', id: 'saved' };
@@ -45,7 +46,9 @@ function mount(editing) {
   }, { filename: source });
   const page = { ...definition, data: { ...definition.data, canUpdateSubmission: true, submissionId: 'existing',
     submission: { status: 'withdrawn', type: 'ad_hoc', title: 'Title' }, allIdentities: [{}], allDepartments: [{}],
-    createTitle: 'Title', selectedTemplateId: 'template', createMode: 'template', files: [{ id: 'old' }], steps: [] },
+    createTitle: 'Title', selectedTemplateId: 'template', createMode: 'template', files: [{ id: 'old' }],
+    templatePreviewSteps: [{ stepIndex: 1, actionType: 'pass' }],
+    steps: [{ sortOrder: 1, round: 1, actionType: 'pass', approverType: 'identity', approverIdentityId: 'staff' }] },
     setData(value) { writes.push(value); Object.assign(this.data, value); }, ensureActiveAssignment() { return true; },
     bindDialogKeyboard() {}, refreshActiveWorkContext() {}, unbindDialogKeyboard() {}, releaseDialogScrollLock() {}, loadDetail() { calls.push('reload'); } };
   if (editing) page.enterEditMode();
@@ -55,6 +58,102 @@ function mount(editing) {
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
+
+for (const mode of ['template', 'ad_hoc']) {
+  test('新申请 ' + mode + ' 从开始上传到提交结束，附件、流程、指定人和正文与点击时一致，失败后原稿可修改重试', async () => {
+    const { page, state, calls, reads, messages, pick } = mount(false);
+    const write = mode === 'template' ? 'startAuditSubmission' : 'startAdHocAudit';
+    const event = (dataset, value) => ({ currentTarget: { dataset }, detail: { value } });
+    Object.assign(page.data, {
+      action: 'create', createMode: mode, createDesc: 'Memo',
+      flowTemplatesState: 'ready', flowTemplates: [{ id: 'template' }, { id: 'other' }],
+      templatePreviewSteps: [{ stepIndex: 1, allowApproverDesignation: true }],
+      templateStepOverrides: [{ stepIndex: 1, personHrIds: ['p'], personHrNames: ['Person'],
+        assignmentIds: ['a'], assignmentViews: [{ id: 'p', assignmentId: 'a' }] }],
+      adHocSteps: [{ approverType: 'specific_person', approverHrId: 'p', approverAssignmentId: 'a',
+        conditions: [{ conditionType: 'person', personHrIds: 'p', assignmentIds: 'a' }] }]
+    });
+    const files = ['first.pdf', 'second.pdf'].map(name => ({ name, path: '/' + name, size: 8 }));
+    const data = ['JVBERi0xLjQ=', 'JVBERi0xLjU='];
+    const reading = page.uploadFiles(files);
+    for (const bytes of data) {
+      reads.at(-1).success({ data: bytes });
+      await flush();
+    }
+    await reading;
+    const pending = [];
+    state.answer = ({ name }) => name === write || name === 'uploadAuditFile'
+      ? new Promise(resolve => pending.push(resolve)) : { status: 'invalid_params' };
+    const alter = async () => {
+      page.removeUploadedFile(event({ index: 0 }));
+      page.removeUploadedFile(event({ index: 1 }));
+      page.onTitleInput(event({}, 'Changed'));
+      page.onDescInput(event({}, 'Changed'));
+      page.onCreateModeChange(event({ mode: mode === 'template' ? 'ad_hoc' : 'template' }));
+      if (mode === 'template') {
+        page.onTemplateSelect(event({ id: 'other' }));
+        page.removeTemplateStepOverridePerson(event({ stepIndex: 1, assignmentId: 'a' }));
+        await page.openTemplateStepPersonPicker(event({ stepIndex: 1 }));
+      } else {
+        page.removeAdHocStep(event({ index: 0 }));
+        page.openAdHocStepEditor();
+        await page.openPersonPicker();
+      }
+      await page.submitAudit();
+      assert.equal(page.data.loading, true);
+      assert.equal(page.data.createTitle, 'Title');
+      assert.equal(page.data.createDesc, 'Memo');
+      assert.equal(page.data.createMode, mode);
+      assert.equal(page.data.selectedTemplateId, 'template');
+      assert.equal(page.data.templateStepOverrides[0].assignmentIds[0], 'a');
+      assert.equal(page.data.adHocSteps.length, 1);
+      assert.equal(page.data.adHocStepEditorVisible, false);
+      assert.equal(page.data.personPickerVisible, false);
+      assert.deepEqual(Array.from(page.data.uploadedFiles, f => f.fileName), ['first.pdf', 'second.pdf']);
+    };
+    page.chooseFile();
+    const first = page.submitAudit();
+    await alter();
+    pending.shift()({ status: 'invalid_params' });
+    await first;
+    assert.equal(page.data.loading, false);
+    assert.equal(messages.length, 1);
+    pick();
+    assert.equal(reads.length, 2);
+    assert.equal(calls.length, 1);
+    const retry = page.submitAudit();
+    for (let i = 0; i < 2; i++) {
+      await alter();
+      assert.equal(calls.at(-1).name, 'uploadAuditFile');
+      assert.equal(calls.at(-1).data.fileBase64, data[i]);
+      pending.shift()({ status: 'success', fileId: 'file-' + i, fileToken: 'token-' + i, fileName: files[i].name });
+      await flush();
+    }
+    await alter();
+    assert.equal(calls.length, 4);
+    assert.equal(calls.at(-1).name, write);
+    const payload = calls.at(-1).data;
+    assert.equal(payload.title, 'Title');
+    assert.equal(payload.description, 'Memo');
+    assert.deepEqual(Array.from(payload.files, f => f.fileToken), ['token-0', 'token-1']);
+    if (mode === 'template') assert.equal(payload.stepOverrides[0].assignmentIds[0], 'a');
+    else assert.equal(payload.steps[0].conditions[0].assignmentIds, 'a');
+    pending.shift()({ status: 'invalid_params' });
+    await retry;
+    assert.equal(page.data.loading, false);
+    assert.equal(messages.length, 2);
+    page.removeUploadedFile(event({ index: 0 }));
+    page.onTitleInput(event({}, 'Corrected'));
+    page.onDescInput(event({}, 'Updated'));
+    state.answer = null;
+    await page.submitAudit();
+    assert.equal(calls[4].data.fileBase64, data[1]);
+    assert.equal(calls[5].data.files.length, 1);
+    assert.equal(calls[5].data.title, 'Corrected');
+    assert.equal(calls[5].data.description, 'Updated');
+    assert.ok(calls.at(-1).endsWith('?id=saved'));
+  });
+}
 
 for (const method of ['chooseFile', 'chooseImage', 'editChooseFile', 'editChooseImage']) {
   const editing = method.startsWith('edit');

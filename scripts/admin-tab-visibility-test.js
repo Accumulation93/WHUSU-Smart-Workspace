@@ -171,19 +171,23 @@ test('内嵌与独立管理页按授权读取活动，只有任务权限时不�
   }
 });
 
-test('管理组件每次显示时读取一次当前授权，返回时处理已撤回的结果权限', async () => {
-  const state = workbench('scoring', ['scoring.results.read'], empty, true);
+test('管理组件仅接收一次同页授权，返回时重新查权限并处理撤权', async () => {
+  const state = workbench('scoring', [], empty, true);
+  let initial = { mode: 'enforced', grantedCapabilities: ['scoring.results.read'] };
+  state.host = { takeManagementAccess(subApp) {
+    assert.equal(subApp, 'scoring');
+    const current = initial;
+    initial = null;
+    return current;
+  } };
   await state.page.workbenchShow();
-  assert.equal(state.accessReads, 1);
+  assert.equal(state.accessReads, 0);
   assert.equal(state.data.activeTab, 'results');
-  assert.equal(state.calls.includes('loadScoreResults'), true);
   state.page.workbenchHide();
-  state.capabilities = [];
   state.calls.length = 0;
   await state.page.workbenchShow();
-  assert.equal(state.accessReads, 2);
+  assert.equal(state.accessReads, 1);
   assert.equal(state.data.hasPermission, false);
-  assert.equal(state.calls.includes('loadActivityList'), false);
   assert.equal(state.calls.includes('loadScoreResults'), false);
 });
 

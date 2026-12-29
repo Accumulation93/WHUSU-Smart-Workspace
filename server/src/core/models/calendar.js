@@ -182,12 +182,15 @@ async function save(input,actor,authorize) {
     await identity.lockActiveBusinessSubjects(connection,[{personId:actor.personId,organizationId:actor.organizationId,assignmentId:actor.assignmentId,requireMembership:actor.role!=='admin'}]);
     await lockOrganizationDictionaryWrites(actor.organizationId,connection);
     const data=await directory.catalog(connection,actor.organizationId,true), stored=await rules(connection,actor.organizationId);
-    const spec=occurrences.normalizeSpec(input,await timezone(connection));
     const event=input.id ? await load(connection,input.id,actor.organizationId,true) : null;
     if (event && (event.status!=='active' || event.version!==input.version)) throw new CalendarError('conflict');
     if (event && event.sourceKind!=='manual') throw new CalendarError('sourceReadOnly');
     if (event && !(await canModify(event,actor,'update',data,stored,permissions))) throw new CalendarError('forbidden');
     if (!event && permissions.eventAuthorization && !permissions.eventAuthorization.can('create',null,true)) throw new CalendarError('forbidden');
+    const scope=input.scope || 'series';
+    // 只移动一次或后续日程时，重复条件仍作用于原系列，不能拿移动后的日期当系列起点。
+    const seriesStart=event && (scope==='instance' || scope==='following') ? event.spec.startDate : input.startDate;
+    const spec=occurrences.normalizeSpec(input,await timezone(connection),seriesStart);
     const targets=input.visibility==='private' ? [{type:'self'}] : directoryPolicy.normalizeClauses(input.targets,true);
     const selected=input.visibility==='private' ? [event ? event.creatorPersonId : actor.personId] : policy.selectedPeople(targets,event ? event.creator : actor,data);
     const canArrange=permissions.eventAuthorization ? permissions.eventAuthorization.can(event ? 'update' : 'create',event) : permissions.manage;
@@ -206,7 +209,6 @@ async function save(input,actor,authorize) {
       return response;
     }
     if (event.visibility!==input.visibility) throw new CalendarError('invalidSchedule');
-    const scope=input.scope || 'series';
     if (!['series','instance','following'].includes(scope)) throw new CalendarError('invalidSchedule');
     if (scope==='series') {
       await connection.query('UPDATE calendar_events SET spec_json=?,targets_json=?,version=version+1 WHERE id=? AND org_id=?',

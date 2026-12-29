@@ -3,6 +3,57 @@ import { mockApi } from './fixtures.js';
 import home from '../../src/locales/zh-CN/shared/home.js';
 const ui = home.text;
 
+test('time before date is visible, stays local until complete and clears with either half', async ({ page }) => {
+  await mockApi(page);
+  let values = {}, reads = 0;
+  const saves = [];
+  await page.route('**/api/getUserHrProfile', route => {
+    reads++;
+    return route.fulfill({ json: { status: 'success', values, template: { editMode: 'direct', fields: [
+      { id: 'meeting', label: 'Meeting', type: 'datetime' },
+      { id: 'start', label: 'Start', type: 'datetime', required: true }
+    ] } } });
+  });
+  await page.route('**/api/submitUserHrProfile', route => {
+    values = route.request().postDataJSON().values;
+    saves.push(values);
+    return route.fulfill({ json: { status: 'success', mode: 'direct' } });
+  });
+  await page.goto('/web/hr/profile');
+  const date = page.getByLabel('Meeting · ' + ui.selectDate);
+  const time = page.getByLabel('Meeting · ' + ui.selectTime);
+  const start = page.getByLabel('Start · ' + ui.selectDate);
+  const save = page.getByRole('button', { name: ui.saveProfile });
+  await start.fill('2026-12-31');
+  await time.fill('16:30');
+  await expect(page.getByText('16:30', { exact: true })).toBeVisible();
+  await save.click();
+  await expect(date).toBeFocused();
+  expect(await date.evaluate(node => node.validationMessage)).toBe(ui.selectDate);
+  expect(saves).toEqual([]);
+  await date.fill('2026-12-31');
+  await save.click();
+  await expect.poll(() => reads).toBe(2);
+  expect(saves).toEqual([{ meeting: '2026-12-31T08:30:00Z', start: '2026-12-30T16:00:00Z' }]);
+  await expect(time).toHaveValue('16:30');
+  await time.clear();
+  await expect(date).toHaveValue('');
+  await time.fill('15:30');
+  await time.clear();
+  await date.fill('2027-01-01');
+  await expect(time).toHaveValue('00:00');
+  await date.clear();
+  await expect(time).toHaveValue('');
+  await start.clear();
+  await save.click();
+  await expect(start).toBeFocused();
+  expect(saves).toHaveLength(1);
+  await start.fill('2027-01-01');
+  await save.click();
+  await expect.poll(() => reads).toBe(3);
+  expect(saves[1]).toEqual({ meeting: '', start: '2026-12-31T16:00:00Z' });
+});
+
 test('profile dates follow native display and untouched instants retain seconds on save', async ({ page }) => {
   await mockApi(page);
   let values = { birthday: '2004.08.31', meeting: '2026-10-09T23:14:37Z', email: 'before@example.com' };

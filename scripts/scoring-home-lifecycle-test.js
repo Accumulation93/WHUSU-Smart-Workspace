@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { walkElements } = require('./lib/wxmlElements');
 
 const storage = {};
 const calls = [];
@@ -197,6 +198,9 @@ function createPage() {
   const markup = require('node:fs').readFileSync(path.resolve(root, 'miniprogram/subpackages/workspace/pages/home/home.wxml'), 'utf8')
     .split(/\s+/).join(' ');
   assert.equal(markup.split('<view class="ui-list-filter-viewport"> <scroll-view class="ui-list-filter-scroll ui-dialog-scroll--x" scroll-x').length - 1, 5);
+  assert.ok(markup.includes('class="result-group-arrow">{{expandedResultGroupClauseId === group.clauseId ?'));
+  assert.ok(markup.split('class="result-group-body ')[1].split('<view class="ranked-list">')[0]
+    .includes('wx:if="{{expandedResultGroupClauseId === group.clauseId}}"'));
 
   const readMini = file => require('node:fs').readFileSync(path.join(root, 'miniprogram', file), 'utf8');
   const pickerTemplate = readMini('components/personnel-picker/personnel-picker.wxml');
@@ -219,6 +223,16 @@ function createPage() {
   assert.ok(markup.includes('class="ui-static-badge" wx:if="{{filteredStatsData.count !== publicationMemberCount}}"'));
   assert.ok(markup.includes("filteredStatsData.count !== publicationMemberCount ? copy.publicationFilteredCount : publicationTargetKind === 'object' ? scoringExtension.objectTotal : copy.publicationCount"));
   const homeStyles = readMini('subpackages/workspace/pages/home/home.wxss');
+  const retryActions = new Set(['retryWorkspaceAccess', 'loadScoringActivities', 'retryScoreTargets']);
+  walkElements(markup, ({ name, attrs, classes }, parents) => {
+    if (name !== 'button' || !retryActions.delete(attrs.bindtap)) return;
+    assert.ok(parents.at(-1).classes.includes('card-actions'), attrs.bindtap);
+    assert.ok(classes.includes('secondary-btn') && classes.includes('ui-motion-button'), attrs.bindtap);
+    assert.ok(!classes.includes('link') && !classes.includes('ui-action-compact'), attrs.bindtap);
+    if (attrs.bindtap === 'loadScoringActivities') assert.equal(attrs.disabled, '{{scoringActivitiesLoading}}');
+  });
+  assert.equal(retryActions.size, 0, '三处重新加载操作都要保留');
+  assert.match(homeStyles, /\.targets-card \.card-actions \+ \.target-scroll\s*\{\s*margin-top:\s*var\(--ui-action-gap\)/);
   for (const selector of ['.targets-card .target-group-label', '.results-panel-card .member-detail .result-group-mode-chip']) {
     const group = homeStyles.split(selector)[1].split('}')[0];
     assert.ok(group.includes('max-width: 100%') && group.includes('overflow-wrap: anywhere'), selector);
@@ -271,6 +285,42 @@ async function flush() {
   await new Promise(resolve => setImmediate(resolve));
 }
 
+function checkResultGroupToggle() {
+  const page = createPage();
+  const groups = ['a', 'b'].map(clauseId => ({ clauseId, displayMode: 'score',
+    members: [{ assignmentId: clauseId, name: 'member-' + clauseId, finalScore: '20.000' }] }));
+  const toggle = clauseId => page.toggleResultGroup({ currentTarget: { dataset: { clauseId } } });
+  const first = { groups: groups.slice(0, 1) };
+  const open = id => assert.equal(page.data.expandedResultGroupClauseId, id);
+  page.showResultBatch(first, true);
+  open('a');
+  toggle('a');
+  open('');
+  page.showResultBatch(first, false);
+  open('');
+  toggle('a');
+  open('a');
+  toggle('a');
+  page.showResultBatch(first, true);
+  open('a');
+  page.showResultBatch({ groups }, true);
+  open('');
+  toggle('a');
+  open('a');
+  page.onResultSearchInput({ detail: { value: 'member-b' } });
+  open('b');
+  toggle('b');
+  open('');
+  toggle('b');
+  open('b');
+  page.onResultFilterClear();
+  open('a');
+  toggle('b');
+  open('b');
+  toggle('b');
+  open('');
+}
+
 async function checkResultReturn() {
   const page = createPage();
   page._isPageVisible = true;
@@ -295,6 +345,7 @@ async function checkResultReturn() {
     members[99].name = 'P100-new';
     await page.checkPublication();
     assert.deepEqual(page.data.filteredGroups[0].members.map(row => row.name), ['P97', 'P98', 'P99', 'P100-new']);
+    assert.equal(page.data.expandedResultGroupClauseId, 'C');
     page.onResultFilterWorkGroup(tap({ value: label, department: 'E' }));
     await page.checkPublication();
     assert.equal(page.data.resultWorkGroupDepartment, 'E');
@@ -392,6 +443,48 @@ async function checkPublicationBoundary(scenario) {
     page.onResultFilterGrade(tap({ value: 'A' }));
     page.onResultSearchInput({ detail: { value: 'P100' } });
     page.toggleResultGroup(tap({ clauseId: 'C' }));
+    if (scenario.startsWith('retry')) {
+      publicationResponse = async data => {
+        if (scenario === 'retryPartial' && !data.cursor) return batch(data);
+        throw new Error('offline');
+      };
+      await page.checkPublication();
+      assert.equal(page.data.publicationResultsFailed, true);
+      assert.equal(page.data.resultSearchText, 'P100');
+      const meritReads = calls.filter(name => name === 'getPublicMeritList').length;
+      if (scenario === 'retrySwitch') page.setData({ publicationActivity: { id: 'activity-2' } });
+      if (scenario === 'retryRemoved') limit = 96;
+      publicationResponse = async data => {
+        if (scenario === 'retryDenied') return { status: 'no_permission' };
+        const response = await batch(data);
+        if (scenario === 'retryMode') response.groups[0].displayMode = 'score';
+        if (scenario === 'retryKind') response.targetKind = 'object';
+        return response;
+      };
+      page.retryPublication();
+      await flush();
+      assert.equal(page.data.publicationResultsFailed, false);
+      assert.equal(page.data.publicationAccessLoading, false);
+      assert.equal(calls.filter(name => name === 'getPublicMeritList').length, meritReads);
+      if (scenario === 'retryDenied') return assertCleared();
+      if (scenario === 'retrySwitch' || scenario === 'retryMode' || scenario === 'retryKind') {
+        assert.equal(page.data.resultFilterDepartment, '');
+        assert.equal(page.data.resultFilterGrade, '');
+        assert.equal(page.data.resultSearchText, '');
+        assert.equal(page.data.filteredStatsData.count, 100);
+        return;
+      }
+      assert.equal(page.data.resultSearchText, 'P100');
+      assert.equal(page.data.resultFilterGrade, 'A');
+      const removed = scenario === 'retryRemoved';
+      assert.equal(page.data.resultFilterIdentity, removed ? '' : 'I2');
+      assert.equal(page.data.resultFilterDepartment, removed ? '' : 'E');
+      assert.equal(page.data.resultFilterWorkGroup, removed ? '' : 'W');
+      assert.equal(page.data.resultWorkGroupDepartment, removed ? '' : 'E');
+      assert.equal(page.data.filteredStatsData.count, removed ? 0 : 1);
+      if (!removed) assert.equal(page.data.filteredGroups[0].members[0].name, 'P100');
+      return;
+    }
     if (scenario === 'lastBatch' || scenario === 'interrupted') {
       if (scenario === 'interrupted') {
         let release;
@@ -470,8 +563,10 @@ async function checkBatchWorkStopsOffPage() {
 }
 
 (async function run() {
+  checkResultGroupToggle();
   await checkResultReturn();
-  for (const scenario of ['lastBatch', 'interrupted', 'pages', 'switch', 'not_bound', 'activity_not_found', 'no_permission', 'not_published']) {
+  for (const scenario of ['lastBatch', 'interrupted', 'pages', 'switch', 'not_bound', 'activity_not_found', 'no_permission', 'not_published',
+    'retry', 'retryPartial', 'retryRemoved', 'retrySwitch', 'retryDenied', 'retryMode', 'retryKind']) {
     await checkPublicationBoundary(scenario);
   }
   await checkBatchWorkStopsOffPage();
@@ -627,6 +722,27 @@ async function checkBatchWorkStopsOffPage() {
   await flush();
   assert.equal(page.data.showUserDesigPopup, false);
   assert.equal(designationWrites.length, 5);
+
+  publicationResponse = async () => ({ status: 'success', targetKind: 'person', results: [
+    { id: 'member', name: 'old-context', finalScore: 90 }
+  ] });
+  await page.checkPublication();
+  await page.switchUserTab({ currentTarget: { dataset: { tab: 'results' } } });
+  assert.equal(page.data.activeTab, 'results');
+  page.onResultSearchInput({ detail: { value: 'old-context' } });
+  assert.equal(page.data.filteredStatsData.count, 1);
+  publicationResponse = async () => { throw new Error('offline'); };
+  await page.checkPublication({ merit: false });
+  assert.equal(page.data.publicationResultsFailed, true);
+  assert.equal(page.data.resultSearchText, 'old-context');
+  publicationResponse = null;
+  page.onHide();
+  snapshot.contextId = 'new-assignment';
+  page.onShow();
+  await flush();
+  assert.equal(page.data.resultSearchText, '');
+  assert.equal(page.data.publicationResultsFailed, false);
+  assert.deepEqual(page.data.filteredResults, []);
   console.log('评分工作台返回加载与页签稳定性、评优名额及保存核对测试通过');
 })().catch((error) => {
   console.error(error);

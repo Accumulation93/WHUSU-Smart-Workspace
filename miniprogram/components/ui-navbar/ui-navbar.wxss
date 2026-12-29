@@ -78,10 +78,9 @@
 
 .ui-navbar-heading-text {
   max-width: 100%;
+  font-size: min(var(--ui-type-meta), var(--ui-navbar-title-limit));
   line-height: 1.12;
-  white-space: normal;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }

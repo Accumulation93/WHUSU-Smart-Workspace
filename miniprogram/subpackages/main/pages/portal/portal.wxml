@@ -32,7 +32,7 @@
     </view>
     <scroll-view class="notification-list message-preview-scroll" scroll-y="{{true}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{false}}">
       <view class="notification-empty" wx:if="{{todoLoading}}"><app-loading /></view>
-      <view class="message-text-action ui-motion-chip ui-action-link" wx:elif="{{todoError}}" bindtap="retryMessageOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
+      <button class="secondary-btn ui-motion-button" wx:elif="{{todoError}}" bindtap="retryMessageOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</button>
       <view class="notification-empty" wx:if="{{!todos.length && !todoLoading && !todoError && !todoPartial}}">
         <text class="notification-empty-text">{{copy.noTodos}}</text>
       </view>
@@ -82,7 +82,7 @@
     </view>
     <scroll-view class="notification-list message-preview-scroll" scroll-y="{{true}}" enhanced="{{true}}" nested-scroll-enabled="{{true}}" show-scrollbar="{{false}}">
       <view class="notification-empty" wx:if="{{notificationLoading}}"><app-loading /></view>
-      <view class="message-text-action ui-motion-chip ui-action-link" wx:elif="{{notificationError}}" bindtap="retryMessageOverview" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</view>
+      <button class="secondary-btn ui-motion-button" wx:elif="{{notificationError}}" bindtap="retryMessageOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</button>
       <view class="notification-empty" wx:if="{{!notifications.length && !notificationLoading && !notificationError && !notificationPartial}}">
         <text class="notification-empty-text">{{copy.noNotifications}}</text>
       </view>

@@ -401,11 +401,37 @@ function buildApprovalProgress(booking) {
   };
 }
 
+function validExpectedStep(body) {
+  // 已发布的客户端没有传递步骤。新客户端必须用路线和步骤一起定位。
+  return body.expectedStepIndex === undefined
+    || (Number.isSafeInteger(body.expectedStepIndex) && body.expectedStepIndex >= 0
+      && typeof body.flowId === 'string' && Boolean(body.flowId.trim()));
+}
+
+function approvalStepChanged(booking, body) {
+  if (booking.status !== 'pending') return true;
+  if (body.expectedStepIndex === undefined) return false;
+  // 调用方已锁住本次申请。不能用汇总进度替代用户打开的那条路线。
+  const state = venueApprovalMultiFlow.parseFlowState(booking);
+  const flowId = safeString(body.flowId);
+  const flow = state.flows[flowId];
+  return !flow || !flow.active || flow.superseded || flow.completed
+    || Boolean(state.selectedFlowId && state.selectedFlowId !== flowId)
+    || Number(flow.stepIndex) !== body.expectedStepIndex;
+}
+
+function changedResponse(booking) {
+  return {
+    status: 'invalid_state', code: 'venue_approval_changed', bookingStatus: booking.status,
+    message: booking.status === 'pending' ? localeCopy.copy_00853d1d28 : localeCopy.copy_3b95420d79
+  };
+}
+
 async function approveVenueBookingStep(req, res, direct) {
   const conn = await pool.getConnection();
   try {
     const id = safeString(req.body.id);
-    if (!id) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
+    if (!id || !validExpectedStep(req.body)) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
     const comment = safeString(req.body.comment);
 
     const actorResult = direct ? null : await resolveCurrentActor(req);
@@ -446,10 +472,9 @@ async function approveVenueBookingStep(req, res, direct) {
       return res.json({ status: 'not_found', message: localeCopy.copy_3508043e2a });
     }
     if (permission) permission.require(booking);
-    if (booking.status !== 'pending') {
+    if (approvalStepChanged(booking, req.body)) {
       await conn.rollback();
-      if (direct) return res.json({ status: 'invalid_state', bookingStatus: booking.status });
-      return res.json({ status: 'success', message: localeCopy.copy_3b95420d79, bookingStatus: booking.status, idempotent: true });
+      return res.json(changedResponse(booking));
     }
     const hasRequestedFlow = Boolean(booking.approval_flow_id || booking.approval_flow_state_json);
     const hasFlow = hasRequestedFlow || Boolean(booking.approval_flow_snapshot_json);
@@ -621,7 +646,8 @@ async function approveVenueBookingStep(req, res, direct) {
       activeFlowIds: prepared.summary.activeFlowIds,
       flowSummary: prepared.summary.flowSummary,
       candidateMissing: Boolean(prepared.candidateMissing),
-      ...(direct ? { directApproval: true, bookingStatus: newStatus } : {})
+      bookingStatus: newStatus,
+      ...(direct ? { directApproval: true } : {})
     });
   } catch (e) {
     await conn.rollback();
@@ -644,7 +670,7 @@ router.post('/rejectVenueBookingStep', async (req, res) => {
   const conn = await pool.getConnection();
   try {
     const id = safeString(req.body.id);
-    if (!id) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
+    if (!id || !validExpectedStep(req.body)) return res.json({ status: 'invalid_params', message: localeCopy.copy_62d2cac4df });
     const comment = safeString(req.body.comment);
 
     const actorResult = await resolveCurrentActor(req);
@@ -669,9 +695,9 @@ router.post('/rejectVenueBookingStep', async (req, res) => {
       return res.json({ status: 'not_found', message: localeCopy.copy_3508043e2a });
     }
     permission.require(booking);
-    if (booking.status !== 'pending') {
+    if (approvalStepChanged(booking, req.body)) {
       await conn.rollback();
-      return res.json({ status: 'success', message: localeCopy.copy_3b95420d79, bookingStatus: booking.status, idempotent: true });
+      return res.json(changedResponse(booking));
     }
 
     const eligibility = await venueApprovalMultiFlow.evaluateActorEligibility(booking, actor, orgId);
@@ -753,7 +779,7 @@ router.post('/rejectVenueBookingStep', async (req, res) => {
       console.error('[venueApprovalAdmin] pending notification cleanup failed:', error.message);
     });
 
-    res.json({ status: 'success', message: localeCopy.copy_c7b826b0c0 });
+    res.json({ status: 'success', bookingStatus: 'rejected', message: localeCopy.copy_c7b826b0c0 });
   } catch (e) {
     await conn.rollback();
     if (e.code === 'authorization_forbidden') return res.status(403).json({ status: 'forbidden', message: authorizationCopy.forbidden });

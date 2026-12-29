@@ -253,10 +253,6 @@
     radial-gradient(circle at 18% 88%, rgba(125, 211, 252, 0.1) 0%, transparent 22%),
     linear-gradient(135deg, #f8fbff 0%, #f1f6fc 48%, #edf3fa 100%);
 
-  /* 唯一允许的入场动画 */
-  --ui-animation-enter: glassFadeUp 0.42s ease both;
-  --ui-animation-card: glassFadeUp 0.46s ease both;
-  --ui-animation-tile: serviceCardIn 0.28s ease-out both;
   --ui-card-action-min-width: 46px;
   --ui-card-action-gap: 6px;
   --ui-card-action-divider-gap: 8px;
@@ -480,23 +476,6 @@
   :root {
     --ui-shell-sidebar-width: 256px;
     --ui-content-max-width: 1320px;
-  }
-}
-
-@keyframes glassFadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(9px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --ui-animation-enter: none;
   }
 }
 

@@ -7,7 +7,7 @@ const { inputFile } = require('../../package-resources/utils/fileIO');
 const signingAssets = require('../../../../utils/auditSigningAssets');
 const inkHistory = require('../../../../utils/auditInk');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/audit/pages/submissionDetail/submissionDetail');
-const { callFunction, getErrorText, showShortToast, formatAuditTime, formatAuditDetailTime } = require('../../../../utils/api');
+const { callFunction, createRequestId, getErrorText, showShortToast, formatAuditTime, formatAuditDetailTime } = require('../../../../utils/api');
 const { openAuditFile } = require('../../package-resources/utils/filePreview');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
@@ -15,11 +15,11 @@ const { navigateToTrustedRoute, reLaunchTrustedRoute } = require('../../../../ut
 const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const workContextView = require('../../utils/workContextView');
 const pickerModel = require('../../package-resources/components/personnel-picker/personnelPickerModel');
-const { calculateWorkflowProgress } = require('../../utils/workflowProgress');
+const { calculateWorkflowProgress, currentWorkflowSteps } = require('../../utils/workflowProgress');
 const signingDrafts = require('../../../../utils/auditSigningDrafts');
 const signingCopy = require('../../package-resources/locales/zh-CN/auditSigning');
 const directApprovalCopy = require('../../package-resources/locales/zh-CN/approvalDirect');
-const { presentAuditSubmitter, presentAuditStep, groupAuditRounds, materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial } = require('../../utils/auditStepView');
+const { presentAuditSubmitter, presentAuditStep, groupAuditRounds, isRevisionDraft, materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial } = require('../../utils/auditStepView');
 const { buildConditions } = require('../../package-resources/utils/auditConditionView');
 const conditionCopy = require('../../package-resources/locales/zh-CN/auditConditions');
 
@@ -31,6 +31,36 @@ function normalizeApprovalActionTypeForView(value) {
   return value === 'stamp' ? 'estamp' : (value || 'pass');
 }
 
+function flowText(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+// 只把摘要之外、实际能显示的记录作为详情。缺失提示和办理按钮本身不算详情。
+function prepareFlowNode(node) {
+  if (node.type === 'separator') return;
+  node.roundText = Number(node.round) > 0 ? localeCopy.roundNumber(node.round) : '';
+  node.operatorName = flowText(node.operatorName);
+  if (node.operatorName === signingCopy.actorUnknown) node.operatorName = '';
+  node.comment = flowText(node.comment);
+  if (node.type === 'lifecycle') {
+    node.flowNodeClass = 'flow-node-lifecycle';
+    const label = (node.operatorAssignmentView || {}).assignmentLabel;
+    const submitted = node.event === 'submit' || node.event === 'resubmit';
+    const formatOperator = submitted ? localeCopy.submittedWithAssignment : localeCopy.handledWithAssignment;
+    node.operatorAssignmentText = label ? formatOperator(label)
+      : submitted ? localeCopy.submissionRoleMissing : localeCopy.legacyAssignmentSnapshotUnavailable;
+    node.hasDetails = Boolean(node.operatorName || node.comment || label);
+    return;
+  }
+  node.stepText = node.stepName || (Number(node.sortOrder) > 0 ? localeCopy.stepNumber(node.sortOrder) : '');
+  const label = node.processedAssignmentView.assignmentLabel;
+  node.processedAssignmentText = label ? localeCopy.processedWithAssignment(label) : localeCopy.approvalRoleMissing;
+  node.rejectionReason = node.flowIcon === 'cross' ? flowText(node.rejectionReason) : '';
+  node.hasDetails = Boolean((node.flowIcon === 'check' || node.flowIcon === 'cross')
+    && (label || (node.directApproval && node.originalApproversText)
+      || (node.flowIcon === 'check' && node.comment) || node.rejectionReason));
+}
+
 function normalizeApprovalStepForView(step, index) {
   const conditionView = buildConditions(step, conditionCopy);
   return Object.assign({}, step || {}, {
@@ -39,6 +69,13 @@ function normalizeApprovalStepForView(step, index) {
     conditionView,
     approverDesc: conditionView.summary
   });
+}
+
+// 只改附件或步骤时主表时间可能不变。按服务端记录和顺序号比较，忽略返回数组的排列。
+function sameSubmissionRows(previous, current) {
+  if (previous.length !== current.length) return false;
+  const order = new Map(previous.map(row => [row.id, row.sortOrder]));
+  return current.every(row => order.has(row.id) && order.get(row.id) === row.sortOrder);
 }
 
 function emptyGroupOptions() {
@@ -160,6 +197,13 @@ function numberPreviewSteps(steps, first) {
   });
 }
 
+function readOnlyRevision(steps) {
+  const rows = numberPreviewSteps(steps.map(step => ({
+    name: step.stepName || step.name, actionType: step.actionType, conditionView: previewConditions(step)
+  })));
+  return { steps: rows, count: localeCopy.stepCount(rows.length) };
+}
+
 function decorateAdHocSteps(steps) {
   return numberPreviewSteps(steps.map(step => {
     if (step.conditionView) return step;
@@ -209,15 +253,11 @@ function submitterRoleTags(submitter, assignment, submission, events) {
     ...tags.filter(tag => tag.kind !== 'identity')];
 }
 
-function isRevisionDraft(step) {
-  return (step.round === 0 || step.round === '0') && step.status === 'draft';
-}
-
 function uncertainAuditWrite(result) {
   const status = result && result.status;
   const http = Number(result && result.statusCode);
   return http >= 500 || http === 408 || (!status && !(http >= 400 && http < 500))
-    || ['error', 'request_in_progress', 'unrecognized_response'].includes(status);
+    || ['error', 'network_failed', 'request_in_progress', 'unrecognized_response'].includes(status);
 }
 
 Page({
@@ -267,6 +307,8 @@ Page({
     // Create mode
     createMode: 'template', // 'template' or 'ad_hoc'
     flowTemplates: [],
+    flowTemplatesState: 'idle',
+    templatePreviewLoading: false,
     selectedTemplateId: '',
     createTitle: '',
     createDesc: '',
@@ -319,6 +361,9 @@ Page({
 
     // Edit mode (for editable submissions)
     editMode: false,
+    editConflict: null,
+    latestRevision: null,
+    hasSavedRevision: false,
     editTitle: '',
     editDesc: '',
     editType: '',        // 'template' or 'ad_hoc'
@@ -422,7 +467,8 @@ Page({
   noop() {},
   toggleFlowRound(event) {
     const index = Number(event.currentTarget.dataset.index);
-    if (this.data.flowRounds[index]) this.setData({ ['flowRounds[' + index + '].expanded']: !this.data.flowRounds[index].expanded });
+    const group = this.data.flowRounds[index];
+    if (group && group.hasDetails) this.setData({ ['flowRounds[' + index + '].expanded']: !group.expanded });
   },
 
   refreshActiveWorkContext() {
@@ -497,7 +543,9 @@ Page({
       this.refreshActiveWorkContext();
       if (this._createdSubmissionId && this.data.action === 'create') return this.openCreatedDetail();
       if (this._retryReferenceData) this.loadReferenceData();
+      this._resumeTemplateReads(false);
       if (this._signingDraft) this.restoreSigningMaterials();
+      if (this._approvalReplay && !this.data.pendingActionRead) this.showApprovalReplay();
       return;
     }
     orgSession.invalidateRequests(this);
@@ -629,25 +677,58 @@ Page({
   // Create Mode
   // ═══════════════════════════════════════════════
 
+  // 只补读离开期间错过的结果。前台失败保留原提示，用户再点模板模式时才重试。
+  _resumeTemplateReads(manual) {
+    const d = this.data;
+    if (!d.hasActiveAssignment || d.editConflict || this._pageActive === false) return;
+    if (d.editMode ? d.editType !== 'template' : d.action !== 'create' || d.createMode !== 'template') return;
+    const retry = task => task && (manual || task.hidden) && orgSession.isRequestCurrent(this, task.request);
+    if (retry(this._retryFlowTemplates)) return this.loadFlowTemplates();
+    const templateId = d.editMode ? d.editTemplateId : d.selectedTemplateId;
+    if (templateId && retry(this._retryTemplatePreview) && this._retryTemplatePreview.templateId === templateId) {
+      this.loadTemplatePreview(templateId, d.templateStepOverrides);
+    }
+  },
+
   async loadFlowTemplates() {
+    if (this.data.flowTemplatesState === 'loading') return;
+    this._retryFlowTemplates = null;
     const request = orgSession.beginRequest(this, 'availableTemplates');
+    this.setData({ flowTemplatesState: 'loading' });
+    const showTemplateLoadFailure = error => {
+      this._retryFlowTemplates = { request, hidden: this._pageActive === false };
+      this.setData({ flowTemplatesState: 'failed' });
+      if (this._pageActive !== false) showShortToast(getErrorText(error, localeCopy.copy_fbc220bedd));
+    };
     try {
       const res = await callFunction({ name: 'listAvailableFlowTemplates', data: {} });
-      if (this._pageActive === false || !orgSession.isRequestCurrent(this, request)) return;
-      if (res.status !== 'success' || !Array.isArray(res.templates)) return showShortToast(getErrorText(res, localeCopy.copy_fbc220bedd));
-      this.setData({ flowTemplates: res.templates.map(item => Object.assign({}, item, { stepCountText: localeCopy.stepCount(item.stepCount || 0) })) });
+      if (!orgSession.isRequestCurrent(this, request)) return;
+      if (this._pageActive === false || res.status !== 'success' || !Array.isArray(res.templates)) return showTemplateLoadFailure(res);
+      const flowTemplates = res.templates.map(item => Object.assign({}, item, { stepCountText: localeCopy.stepCount(item.stepCount || 0) }));
+      const patch = { flowTemplates, flowTemplatesState: 'ready' };
+      const savedId = this.data.editMode && this.data.editTemplateId;
+      if (savedId && !flowTemplates.some(item => item.id === savedId)) {
+        Object.assign(patch, { editTemplateId: '', templatePreviewSteps: [], templateStepOverrides: [] });
+      }
+      this.setData(patch);
+      if (this.data.editMode && this.data.editType === 'template' && this.data.editTemplateId) {
+        this.loadTemplatePreview(this.data.editTemplateId, this.data.templateStepOverrides);
+      }
     } catch (e) {
-      if (this._pageActive === false || !orgSession.isRequestCurrent(this, request)) return;
-      showShortToast(getErrorText(e, localeCopy.copy_fbc220bedd));
+      if (orgSession.isRequestCurrent(this, request)) showTemplateLoadFailure(e);
     }
   },
 
   onTemplateSelect(e) {
-    let id = e.currentTarget.dataset.id;
-    // Toggle: tap selected item to deselect
-    let newId = this.data.selectedTemplateId === id ? '' : id;
+    const d = this.data;
+    const id = e.currentTarget.dataset.id;
+    if (d.loading || d.editConflict || d.flowTemplatesState !== 'ready' || !d.flowTemplates.some(item => item.id === id)) return;
+    const key = d.editMode ? 'editTemplateId' : 'selectedTemplateId';
+    if (d[key] === id && this._retryTemplatePreview) return this.loadTemplatePreview(id, d.templateStepOverrides);
+    const newId = d[key] === id ? '' : id;
     this.setData({
-      selectedTemplateId: newId,
+      [key]: newId,
+      templatePreviewLoading: false,
       templatePreviewSteps: [],
       templateStepOverrides: []
     });
@@ -658,13 +739,21 @@ Page({
 
   // Load template steps preview for step-level person override
   async loadTemplatePreview(templateId, existingOverrides) {
+    this._retryTemplatePreview = null;
+    this.setData({ templatePreviewLoading: true, templatePreviewSteps: [] });
     const request = orgSession.beginRequest(this, 'templatePreview');
-    const current = () => this._pageActive !== false && orgSession.isRequestCurrent(this, request)
+    const current = () => orgSession.isRequestCurrent(this, request)
       && templateId === (this.data.editMode ? this.data.editTemplateId : this.data.selectedTemplateId);
+    const retry = error => {
+      this._retryTemplatePreview = { request, templateId, hidden: this._pageActive === false };
+      this.setData({ templatePreviewLoading: false, templatePreviewSteps: [] });
+      if (this._pageActive !== false) showShortToast(getErrorText(error, localeCopy.copy_3a89b81529));
+    };
     try {
       let res = await callFunction({ name: 'previewTemplateSteps', data: { templateId: templateId } });
       if (!current()) return;
-      if (res.status === 'success' && Array.isArray(res.steps)) {
+      if (this._pageActive === false) return retry();
+      if (res.status === 'success' && Array.isArray(res.steps) && res.steps.length) {
         const steps = res.steps.map((step, index) => ({
           stepIndex: Number(step.stepIndex || step.sortOrder) || index + 1,
           name: step.name,
@@ -689,15 +778,16 @@ Page({
           };
         });
         this.setData({
+          templatePreviewLoading: false,
           templatePreviewSteps: numberPreviewSteps(steps, overrides[0]),
           templatePreviewStepCountText: localeCopy.stepCount(steps.length),
           templateStepOverrides: overrides
         });
       } else {
-        showShortToast(getErrorText(res, localeCopy.copy_3a89b81529));
+        retry(res);
       }
     } catch (e) {
-      if (current()) showShortToast(getErrorText(e, localeCopy.copy_3a89b81529));
+      if (current()) retry(e);
     }
   },
 
@@ -726,7 +816,7 @@ Page({
 
   // Open person picker for a specific template step override
   async openTemplateStepPersonPicker(e) {
-    if (!this.ensureActiveAssignment()) return;
+    if (this.data.loading || this.data.editConflict || !this.ensureActiveAssignment()) return;
     let stepIndex = parseInt(e.currentTarget.dataset.stepIndex);
     let targetStep = (this.data.templatePreviewSteps || []).find(function(s) {
       return Number(s.stepIndex) === stepIndex;
@@ -752,9 +842,10 @@ Page({
       personPickerStepActionType: 'pass'
     });
 
-    // Load eligible approvers from server (stepIndex is 1-based in UI)
+    // 原申请只适用于保存过的模板。切换模板时按新模板的第一步读取候选。
+    const savedTemplate = this.data.editMode && this.data.submission.templateId === templateId;
     const eligibleList = await this._loadEligibleApprovers({
-      templateId, stepIndex, editSubmissionId: this.data.editMode ? this.data.submissionId : ''
+      templateId, stepIndex, editSubmissionId: savedTemplate ? this.data.submissionId : ''
     });
     if (!eligibleList) return;
     this._updatePersonPickerOptions(eligibleList);
@@ -811,6 +902,7 @@ Page({
 
   // Remove a person from a template step override
   removeTemplateStepOverridePerson(e) {
+    if (this.data.loading || this.data.editConflict) return;
     let stepIndex = parseInt(e.currentTarget.dataset.stepIndex);
     let assignmentId = e.currentTarget.dataset.assignmentId;
     let overrides = [...this.data.templateStepOverrides];
@@ -831,20 +923,25 @@ Page({
   },
 
   onCreateModeChange(e) {
+    if (this.data.loading) return;
     this.setData({ createMode: e.currentTarget.dataset.mode });
+    this._resumeTemplateReads(true);
   },
 
   onTitleInput(e) {
+    if (this.data.loading) return;
     this.setData({ createTitle: e.detail.value });
   },
 
   onDescInput(e) {
+    if (this.data.loading) return;
     this.setData({ createDesc: e.detail.value });
   },
 
   // ── Ad-hoc Step Editor ──
 
   openAdHocStepEditor() {
+    if (this.data.loading) return;
     this.setData({
       adHocStepEditorVisible: true,
       adHocStepForm: { name: '', approverType: 'identity', approverIdentityId: '', approverIdentityName: '', approverHrId: '', approverHrName: '', actionType: 'pass', scopeType: 'all', scopeDepartmentId: '', scopeDepartmentName: '', scopeWorkGroupId: '', scopeWorkGroupName: '' },
@@ -906,7 +1003,7 @@ Page({
   // ── Person picker popup (multi-select) ──
 
   async openPersonPicker() {
-    if (!this.ensureActiveAssignment()) return;
+    if (this.data.loading || !this.ensureActiveAssignment()) return;
     // 先打开弹窗，再异步加载当前组织内可指定的完整人员目录。
     this.setData({
       personPickerVisible: true,
@@ -957,6 +1054,7 @@ Page({
     const selected = this._selectedAssignmentViews(source, keys);
     for (const item of selected) {
       item.roleTags = pickerModel.roleTags({
+        assignmentNatureLabel: item.assignmentNatureLabel,
         departmentName: item.department, identityCategoryName: item.identityCategory,
         workGroupName: item.workGroup, assignmentLabel: item.assignmentLabel
       }, item.name, '', localeCopy.assignmentLabelUnavailable);
@@ -1036,6 +1134,7 @@ Page({
   },
 
   confirmPersonPicker() {
+    if (this.data.loading) return;
     // If we're in template step override mode, delegate
     if (this.data.templateOverrideStepIndex >= 0) {
       this.confirmTemplateStepPersonPicker();
@@ -1044,6 +1143,7 @@ Page({
 
     // If we're in next-step designation mode, save to designatedNextPersons
     if (this.data.personPickerMode === 'designateNext') {
+      if (this.approvalInputsLocked()) return;
       let designatedList = this.data.personPickerSelectedList;
       if (this._signingDraft && !this._signingDraft.locked) this._signingDraft.designatedNext = designatedList.slice();
       this.setData({
@@ -1092,6 +1192,7 @@ Page({
   // ── Confirm single identity step ──
 
   confirmAdHocStep() {
+    if (this.data.loading) return;
     const sf = this.data.adHocStepForm;
     const identities = this.data.allIdentities;
 
@@ -1140,6 +1241,7 @@ Page({
   },
 
   removeAdHocStep(e) {
+    if (this.data.loading) return;
     const idx = e.currentTarget.dataset.index;
     const steps = [...this.data.adHocSteps];
     steps.splice(idx, 1);
@@ -1167,13 +1269,8 @@ Page({
   },
 
   getActionLabel(actionType) {
-    actionType = normalizeApprovalActionTypeForView(actionType);
-    if (actionType === 'pass') return localeCopy.copy_8e2f75159e;
-    if (actionType === 'sign') return localeCopy.copy_49cbf30d6b;
-    if (actionType === 'estamp') return localeCopy.copy_7e6630535d;
-    if (actionType === 'either') return signingCopy.either;
-    if (actionType === 'both') return localeCopy.copy_a63d02480e;
-    return actionType || localeCopy.copy_8e2f75159e;
+    const kind = normalizeApprovalActionTypeForView(actionType);
+    return Object.prototype.hasOwnProperty.call(previewActions, kind) ? previewActions[kind] : kind;
   },
 
   inferAuditFileMime(fileName, base64) {
@@ -1293,6 +1390,7 @@ Page({
   },
 
   removeUploadedFile(e) {
+    if (this.data.loading) return;
     const idx = e.currentTarget.dataset.index;
     const uploaded = [...this.data.uploadedFiles];
     const removed = uploaded.splice(idx, 1)[0];
@@ -1315,31 +1413,70 @@ Page({
     } catch (_) { stay(); }
   },
 
+  validateSubmissionFlow(mode, templateId, steps) {
+    const d = this.data;
+    let message = '';
+    if (mode === 'ad_hoc') {
+      if (!steps.length) message = localeCopy.copy_9167c33257;
+    } else if (d.flowTemplatesState === 'loading' || d.templatePreviewLoading) {
+      return false;
+    } else if (d.flowTemplatesState === 'failed') {
+      message = localeCopy.copy_fbc220bedd;
+    } else if (d.flowTemplatesState === 'ready' && !d.flowTemplates.length) {
+      message = localeCopy.copy_ca5c78dc29;
+    } else if (!templateId) {
+      message = localeCopy.copy_0172f60994;
+    } else if (!d.templatePreviewSteps.length) {
+      message = localeCopy.copy_3a89b81529;
+    }
+    if (message) showShortToast(message);
+    return !message;
+  },
+
   async submitAudit() {
     if (this.data.loading || this.data.uploading || this._createdSubmissionId || this._pageActive === false) return;
+    if (this.data.personPickerVisible || this.data.adHocStepEditorVisible) return;
     if (!this.ensureActiveAssignment()) return;
-    const { createMode, selectedTemplateId, createTitle, uploadedFiles, adHocSteps } = this.data;
+    const { createMode, selectedTemplateId, createTitle, createDesc, uploadedFiles, adHocSteps, templateStepOverrides } = this.data;
 
     if (!createTitle) { showShortToast(localeCopy.copy_b99e01d38c); return; }
+    if (!this.validateSubmissionFlow(createMode, selectedTemplateId, adHocSteps)) return;
     if (!uploadedFiles.length) { showShortToast(localeCopy.copy_88218650ba); return; }
 
+    // 点击提交时确定整份申请。文件内容只在逻辑层持有，上传期间不再从表单取值。
+    const uploads = uploadedFiles.map(file => ({
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      fileBase64: (this._attachmentContents && this._attachmentContents[file.fileId]) || file.base64
+    }));
+    const payload = { title: createTitle, description: createDesc, files: [] };
+    if (createMode === 'template') {
+      payload.templateId = selectedTemplateId;
+      payload.stepOverrides = this.templateOverridesForWrite(templateStepOverrides);
+    } else {
+      payload.steps = adHocSteps.map(s => ({
+        name: s.name || '',
+        approverType: s.approverType,
+        approverIdentityId: s.approverIdentityId || '',
+        approverHrId: s.approverHrId || '',
+        approverAssignmentId: s.approverAssignmentId || '',
+        actionType: s.actionType || 'pass',
+        scopeType: s.scopeType || 'all',
+        scopeDepartmentId: s.scopeDepartmentId || '',
+        scopeWorkGroupId: s.scopeWorkGroupId || '',
+        conditions: Array.isArray(s.conditions) ? s.conditions.map(condition => ({ ...condition })) : []
+      }));
+    }
     this.setData({ loading: true });
+    orgSession.beginRequest(this, 'uploadedFiles');
     const request = orgSession.beginRequest(this, 'createSubmission');
     const current = () => orgSession.isRequestCurrent(this, request);
-    const serverFiles = [];
     try {
-      for (const uf of uploadedFiles) {
-        const uploadRes = await callFunction({
-          name: 'uploadAuditFile',
-          data: {
-            fileBase64: (this._attachmentContents && this._attachmentContents[uf.fileId]) || uf.base64,
-            fileName: uf.fileName,
-            mimeType: uf.mimeType
-          }
-        });
+      for (const data of uploads) {
+        const uploadRes = await callFunction({ name: 'uploadAuditFile', data });
         if (!current()) return;
         if (uploadRes.status === 'success') {
-          serverFiles.push({
+          payload.files.push({
             fileId: uploadRes.fileId,
             fileName: uploadRes.fileName,
             mimeType: uploadRes.mimeType,
@@ -1359,39 +1496,9 @@ Page({
     }
 
     try {
-      let res;
-      if (createMode === 'template') {
-        if (!selectedTemplateId) { showShortToast(localeCopy.copy_0172f60994); this.setData({ loading: false }); return; }
-        // Collect step overrides from template step preview
-        let stepOverrides = (this.data.templateStepOverrides || [])
-          .filter(function(o) { return o.personHrIds && o.personHrIds.length && o.assignmentIds && o.assignmentIds.length; })
-          .map(function(o) {
-            return { stepIndex: o.stepIndex, personHrIds: o.personHrIds, assignmentIds: o.assignmentIds };
-          });
-        res = await callFunction({
-          name: 'startAuditSubmission',
-          data: { templateId: selectedTemplateId, title: createTitle, description: this.data.createDesc, files: serverFiles, stepOverrides: stepOverrides }
-        });
-      } else {
-        if (!adHocSteps.length) { showShortToast(localeCopy.copy_9167c33257); this.setData({ loading: false }); return; }
-        // Strip display-only fields before sending
-        const cleanSteps = adHocSteps.map(s => ({
-          name: s.name || '',
-          approverType: s.approverType,
-          approverIdentityId: s.approverIdentityId || '',
-          approverHrId: s.approverHrId || '',
-          approverAssignmentId: s.approverAssignmentId || '',
-          actionType: s.actionType || 'pass',
-          scopeType: s.scopeType || 'all',
-          scopeDepartmentId: s.scopeDepartmentId || '',
-          scopeWorkGroupId: s.scopeWorkGroupId || '',
-          conditions: Array.isArray(s.conditions) ? s.conditions : []
-        }));
-        res = await callFunction({
-          name: 'startAdHocAudit',
-          data: { title: createTitle, description: this.data.createDesc, steps: cleanSteps, files: serverFiles }
-        });
-      }
+      const res = createMode === 'template'
+        ? await callFunction({ name: 'startAuditSubmission', data: payload })
+        : await callFunction({ name: 'startAdHocAudit', data: payload });
 
       if (!current()) return;
       if (res.status === 'success' && res.id) {
@@ -1417,14 +1524,18 @@ Page({
 
   async loadDetail() {
     const request = orgSession.beginRequest(this, 'submissionDetail');
+    const submissionId = this.data.submissionId;
+    const check = this._editCheck;
+    const data = { submissionId };
+    if (check && !check.rejected && check.editRequestId) {
+      data.editVersion = check.editVersion;
+      data.editRequestId = check.editRequestId;
+    }
     this.setData({ loading: true, signingReadFailed: true, detailReadError: '' });
     try {
-      const res = await callFunction({
-        name: 'getSubmissionDetail',
-        data: { submissionId: this.data.submissionId }
-      });
+      const res = await callFunction({ name: 'getSubmissionDetail', data });
       if (!orgSession.isRequestCurrent(this, request)) return;
-      if (res && res.status === 'success' && res.submission && res.submission.id) {
+      if (submissionId && res && res.status === 'success' && res.submission && res.submission.id === submissionId) {
         const submitter = presentAuditSubmitter(res.submission, res.events, localeCopy.legacySubmitterNamePlaceholder);
         const assignment = workContextView.normalizeSnapshot(submitter.snapshot);
         const submissionView = Object.assign({}, res.submission, {
@@ -1458,9 +1569,8 @@ Page({
           if ((eo.eventType === 'approve' || eo.eventType === 'reject') && eo.stepIndex != null) {
             let eoKey = (eo.round || 1) + '_' + eo.stepIndex + '_' + eo.eventType;
             eventOperatorMap[eoKey] = {
-              operatorName: eo.operatorName || '',
               operatorPersonId: eo.operatorPersonId || '',
-              comment: eo.comment || '',
+              comment: flowText(eo.comment),
               time: formatAuditTime(eo.createdAt, eo.createdAtReviewStatus),
               assignmentView: workContextView.normalizeSnapshot(eo.operatorContextSnapshot)
             };
@@ -1604,8 +1714,7 @@ Page({
             const conditionView = buildConditions(step, conditionCopy);
             const approverDesc = conditionView.summary;
 
-            let actionMap = { pass: localeCopy.copy_8e2f75159e, sign: localeCopy.copy_49cbf30d6b, estamp: localeCopy.copy_7e6630535d, either: signingCopy.either, both: localeCopy.copy_a63d02480e };
-            let actionLabel = actionMap[step.actionType] || step.actionType || localeCopy.copy_8e2f75159e;
+            const actionLabel = this.getActionLabel(step.actionType);
             let completedStepLabelMap = { pass: localeCopy.copy_8984f2dd04, sign: localeCopy.copy_3ef3c50164, estamp: localeCopy.copy_0657662c42, either: signingCopy.signedOrStamped, both: localeCopy.copy_db18a7c8cf };
             let completedStepLabel = completedStepLabelMap[step.actionType] || localeCopy.copy_8e66e528a2;
 
@@ -1662,10 +1771,9 @@ Page({
             // Look up the ACTUAL operator from the audit event (not the designated approver)
             let eventKey = (step.round || 1) + '_' + step.sortOrder + '_' + (step.status === 'approved' ? 'approve' : 'reject');
             let eventInfo = eventOperatorMap[eventKey] || {};
-            let actualOperatorName = eventInfo.operatorName || '';
             const presented = presentAuditStep(submissionView, step, res.events || [],
-              Math.max(1, ...rawSteps.map(item => Number(item.round || 1))));
-            actualOperatorName = presented.actorName;
+              maxRoundForSteps);
+            const actualOperatorName = presented.actorName;
             if (presented.state === 'active') {
               flowNodeClass = 'flow-node-active'; flowDotClass = 'flow-dot-active'; flowIcon = 'clock';
               flowStatusLabel = signingCopy.processing; flowTagClass = 'flow-tag-active';
@@ -1696,7 +1804,7 @@ Page({
               approverName: step.approverName,
               operatorName: actualOperatorName,
               directApproval: presented.directApproval,
-              originalApproversText: (step.originalApproverNames || []).join(' · '),
+              originalApproversText: (step.originalApproverNames || []).map(flowText).filter(Boolean).join(' · '),
               operatorPersonId: eventInfo.operatorPersonId || '',
               approverIdentityId: step.approverIdentityId,
               approverIdentityName: step.approverIdentityName,
@@ -1801,8 +1909,7 @@ Page({
         }
 
         // ── Compute flow progress ──
-        // “从驳回步骤继续”不会复制前面已通过的步骤；按每个步骤序号的最新
-        // 有效记录合并进度，避免重提后把已完成步骤错误清零。
+        // 进度和修改申请都以最近一次实际提交的流程为准。
         const progressState = calculateWorkflowProgress(rawSteps);
         let stepsPerRound = progressState.stepsPerRound;
         let currentRoundApproved = progressState.approvedCount;
@@ -1855,7 +1962,6 @@ Page({
         // (handles edge cases where the flowTimeline filtering skips the active step)
         let computedActiveStepId = activeApprovalStep ? activeApprovalStep.id : '';
         if (!activeApprovalStep && rawSteps.length > 0 && submissionStatus === 'in_progress') {
-          let actionMap2 = { pass: localeCopy.copy_8e2f75159e, sign: localeCopy.copy_49cbf30d6b, estamp: localeCopy.copy_7e6630535d, either: signingCopy.either, both: localeCopy.copy_a63d02480e };
           // Find max round first
           let maxRound2 = 0;
           for (let si3 = 0; si3 < rawSteps.length; si3++) {
@@ -1873,7 +1979,7 @@ Page({
                 stepName: rawStep.stepName || rawStep.name || '',
                 stepText: rawStep.stepName || rawStep.name || localeCopy.stepNumber(rawStep.sortOrder),
                 actionType: rawStep.actionType,
-                actionLabel: actionMap2[rawStep.actionType] || rawStep.actionType || localeCopy.copy_8e2f75159e,
+                actionLabel: this.getActionLabel(rawStep.actionType),
                 approverDesc: buildConditions(rawStep, conditionCopy).summary,
                 round: rawStep.round || 1,
                 conditionView: buildConditions(rawStep, conditionCopy),
@@ -1917,43 +2023,42 @@ Page({
           this._signingStepId = activeApprovalStep.id;
           this._signingDraft.pendingRead = false;
         } else if (this._signingDraft) { this._signingDraft.locked = true; this._signingDraft.pendingRead = false; }
-        flowTimeline.forEach(node => {
-          node.roundText = Number(node.round) > 0 ? localeCopy.roundNumber(node.round) : '';
-          node.stepText = node.stepName || (Number(node.sortOrder) > 0 ? localeCopy.stepNumber(node.sortOrder) : '');
-          const operatorLabel = (node.operatorAssignmentView || {}).assignmentLabel;
-          const processedLabel = (node.processedAssignmentView || {}).assignmentLabel;
-          const submitted = node.event === 'submit' || node.event === 'resubmit';
-          const formatOperator = submitted ? localeCopy.submittedWithAssignment : localeCopy.handledWithAssignment;
-          node.operatorAssignmentText = operatorLabel ? formatOperator(operatorLabel)
-            : submitted ? localeCopy.submissionRoleMissing : localeCopy.legacyAssignmentSnapshotUnavailable;
-          node.processedAssignmentText = processedLabel ? localeCopy.processedWithAssignment(processedLabel) : localeCopy.approvalRoleMissing;
+        flowTimeline.forEach(prepareFlowNode);
+        const flowRounds = groupAuditRounds(submissionView, rawSteps, serverEvents).map(group => {
+          const nodes = flowTimeline.filter(node => Number(node.round || 1) === group.round);
+          const signatures = (res.signatures || []).filter(item => Number(item.round || 1) === group.round)
+            .map(item => Object.assign({}, item, { roundText: localeCopy.roundNumber(item.round || 1), signedAtText: formatAuditDetailTime(item.signedAt, item.signedAtReviewStatus) }));
+          const hasDetails = Boolean(nodes.length || signatures.length);
+          return {
+            round: group.round, title: signingCopy.roundTitle.replace('{0}', group.round),
+            status: group.status, statusText: signingCopy.roundStates[group.status] || signingCopy.stopped,
+            signatures, nodes, hasDetails, expanded: hasDetails && group.expanded
+          };
         });
-        const pendingReason = this._unverifiedRejection;
-        const restoreReason = pendingReason && !selectedDirect && res.canApproveCurrentStep
+        const pendingReason = this._unverifiedDecision;
+        const restoreReason = pendingReason && pendingReason.reason && !selectedDirect && res.canApproveCurrentStep
           && pendingReason.submissionId === submissionView.id && pendingReason.stepId === computedActiveStepId
           && orgSession.isRequestCurrent(this, pendingReason.request);
-        this._unverifiedRejection = null;
         this._rejectionEditor = null;
         const ownsSubmission = res.userIsSubmitter && this.data.hasActiveAssignment;
         const canEdit = Boolean(ownsSubmission && res.canUpdateSubmission !== false && this.isEditableStatus(submissionStatus));
-        const previous = this.data.submission;
-        const closeEditor = this.data.editMode && (!canEdit || !previous || previous.id !== submissionView.id
-          || previous.status !== submissionStatus || previous.updatedAt !== submissionView.updatedAt
-          || previous.title !== submissionView.title || previous.description !== submissionView.description);
+        const review = this.reviewSubmissionEdit(res, allSteps, canEdit, check);
+        // 冲突对照和正常重提共用一份只读预览。只有第 0 轮已保存的步骤可标为重提方案。
+        const hasSavedRevision = canEdit && submissionStatus !== 'draft' && allSteps.length > rawSteps.length;
+        const latestRevision = review.patch.latestRevision || (hasSavedRevision
+          ? readOnlyRevision(allSteps.filter(isRevisionDraft)) : null);
+        this._submissionVersion = res.editVersion || '';
+        this._editCheck = null;
         this._resubmittedRound = 0;
         this._submitterReadError = '';
         this.setData({
-          ...(closeEditor ? this.closeEditPatch() : {}),
+          ...review.patch,
+          hasSavedRevision, latestRevision,
           signingReadFailed: false, pendingActionRead: false,
           submission: submissionView,
           rejectedStepText: Number.isInteger(Number(submissionView.previousRejectStepIndex)) && Number(submissionView.previousRejectStepIndex) > 0 ? localeCopy.rejectedAtStep(submissionView.previousRejectStepIndex) : localeCopy.rejectedStepUnknown,
           flowTimeline: flowTimeline,
-          flowRounds: groupAuditRounds(submissionView, rawSteps, serverEvents).map(group => ({
-            round: group.round, title: signingCopy.roundTitle.replace('{0}', group.round),
-            status: group.status, statusText: signingCopy.roundStates[group.status] || signingCopy.stopped,
-            signatures: (res.signatures || []).filter(item => Number(item.round || 1) === group.round).map(item => Object.assign({}, item, { roundText: localeCopy.roundNumber(item.round || 1), signedAtText: formatAuditDetailTime(item.signedAt, item.signedAtReviewStatus) })),
-            expanded: group.expanded, nodes: flowTimeline.filter(node => Number(node.round || 1) === group.round)
-          })),
+          flowRounds,
           rawStepCount: rawSteps.length,
           steps: allSteps,
           files: res.files || [],
@@ -1985,6 +2090,9 @@ Page({
           userIsAdmin: res.userIsAdmin || false,
           expandedNodeKey: ''
         });
+        this._unverifiedDecision = null;
+        if (this._approvalReplay) this.showApprovalReplay();
+        else if (review.notice && this._pageActive !== false) showShortToast(review.notice);
 
         // 阅读游标只属于当前岗位发起的申请；审批人和管理员查看详情时不写入。
         if ((res.canApproveCurrentStep || selectedDirect) && activeApprovalStep) {
@@ -2002,14 +2110,24 @@ Page({
       }
     } catch (e) {
       if (!orgSession.isRequestCurrent(this, request)) return;
-      const detailReadError = this._submitterReadError || (this.data.pendingActionRead ? signingCopy.pendingRead
-        : this._unverifiedRejection ? feedbackCopy.writeResultUnknown
+      const detailReadError = this._submitterReadError || (this._approvalReplay ? localeCopy.approvalAlreadyHandled
+        : this.data.pendingActionRead ? signingCopy.pendingRead
+        : this._unverifiedDecision ? localeCopy.copy_0531ed9e78
         : e && e.status === 'not_found' ? feedbackCopy.resourceUnavailable
           : getErrorText(e, feedbackCopy.readFailed) || feedbackCopy.readFailed);
       this.setData({ detailReadError });
       if (this._pageActive !== false) showShortToast(detailReadError);
     } finally {
-      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false });
+      if (orgSession.isRequestCurrent(this, request)) this.setData({ loading: false }, () => {
+        if (this._submissionOpened || !this._pageActive || !orgSession.isRequestCurrent(this, request)
+          || this.data.signingReadFailed || this.data.detailReadError || !this.data.submission
+          || this.data.submission.id !== submissionId || this.data.submissionId !== submissionId) return;
+        const channel = this.getOpenerEventChannel && this.getOpenerEventChannel();
+        if (channel && typeof channel.emit === 'function') {
+          this._submissionOpened = true;
+          channel.emit('auditSubmissionOpened', submissionId);
+        }
+      });
     }
   },
 
@@ -2062,13 +2180,19 @@ Page({
     this.setData({ approvalVisible: false, approvalAction: '', approvalStepId: '', rejectionReason: original });
   },
 
+  approvalInputsLocked() {
+    const { loading, pendingActionRead, signingReadFailed, directApproving } = this.data;
+    return loading || pendingActionRead || signingReadFailed || directApproving;
+  },
+
   onApprovalCommentInput(e) {
+    if (this.approvalInputsLocked()) return;
     if (this._signingDraft && !this._signingDraft.locked) this._signingDraft.comment = e.detail.value;
     this.setData({ approvalComment: e.detail.value });
   },
 
   onRejectionReasonInput(e) {
-    if (this.data.loading || this.data.pendingActionRead || this.data.signingReadFailed) return;
+    if (this.approvalInputsLocked()) return;
     if (this.data.approvalVisible && !this.isRejectionEditorCurrent()) return;
     this.setData({ rejectionReason: e.detail.value });
   },
@@ -2079,6 +2203,7 @@ Page({
 
   // Open signature source picker for a specific file
   addSignatureForFile(e) {
+    if (this.approvalInputsLocked()) return;
     const { fileId, fileName } = e.currentTarget.dataset;
     this.setData({
       sigSourceFileId: fileId,
@@ -2116,7 +2241,7 @@ Page({
   },
 
   onSelectSavedSignature(e) {
-    if (!this.data.sigSourcePickerVisible || this._pageActive === false) return;
+    if (this.approvalInputsLocked() || !this.data.sigSourcePickerVisible || this._pageActive === false) return;
     const request = this._signatureSourceRequest;
     const row = this.data.mySignatures.find(item => item.id === e.currentTarget.dataset.sigId);
     if (!request || !orgSession.isRequestCurrent(this, request) || !row
@@ -2125,7 +2250,6 @@ Page({
     const sigImage = row.imageData;
     let fileId = this.data.sigSourceFileId;
     let sigs = this.signingMaterials();
-    let newSigIdx = sigs.length;
     let newSig = {
       _idx: 'sig_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       fileId: fileId,
@@ -2150,7 +2274,7 @@ Page({
 
     // Auto-open placement popup for positioning (autoOpened: cancel removes the sig)
     wx.nextTick(() => {
-      that._openPlacementForIdx(newSigIdx, true);
+      that._openPlacementForIdx(newSig._idx, true);
     });
   },
 
@@ -2225,6 +2349,7 @@ Page({
     return preview;
   },
   openSigningWorkspace(fileId, mode, active, autoOpened) {
+    if (this.approvalInputsLocked()) return;
     const draft = this.ensureSigningDraft(), file = (this.data.files || []).find(item => item.id === fileId);
     if (!draft || !file || draft.locked || draft.pendingRead) return;
     const rollback = autoOpened && this._materialRollback || inkHistory.clone(draft);
@@ -2252,7 +2377,6 @@ Page({
 
     let newIdx = '_sig_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     let sigs = this.signingMaterials();
-    let newSigIdx = sigs.length;
     let newSig = {
       _idx: newIdx,
       fileId: fileId,
@@ -2277,7 +2401,7 @@ Page({
 
     // Auto-open placement popup for this new signature (autoOpened: cancel removes it)
     wx.nextTick(() => {
-      that._openPlacementForIdx(newSigIdx, true);
+      that._openPlacementForIdx(newSig._idx, true);
     });
   },
 
@@ -2289,10 +2413,10 @@ Page({
     return text;
   },
 
-  // Utility: open placement popup for a pending signature at given index
-  // autoOpened: true when auto-opened after creating a new signature (cancel removes it)
-  _openPlacementForIdx(idx, autoOpened) {
-    const selected = (this.data.pendingSignatures || [])[idx];
+  // 草稿按图层顺序保存，页面倒序展示并按文件分组。定位和移除都只认该材料的标识。
+  _openPlacementForIdx(materialId, autoOpened) {
+    if (this.approvalInputsLocked()) return;
+    const selected = this.data.pendingSignatures.find(item => item._idx === materialId);
     if (!selected) return showActionIssue('changed');
     this.openSigningWorkspace(selected.fileId, String(selected._idx).startsWith('ink_') ? 'pen' : 'move', selected._idx, autoOpened);
   },
@@ -2356,7 +2480,7 @@ Page({
   // ── Next-step person designation ──
 
   async openDesignateNextPersonPicker() {
-    if (!this.ensureActiveAssignment()) return;
+    if (this.approvalInputsLocked() || !this.ensureActiveAssignment()) return;
     if (!this.data.nextStepInfo || this.data.nextStepInfo.allowApproverDesignation !== true) {
       showShortToast(localeCopy.copy_97d569974c);
       return;
@@ -2400,6 +2524,7 @@ Page({
   },
 
   removeDesignatedNextPerson(e) {
+    if (this.approvalInputsLocked()) return;
     let assignmentId = e.currentTarget.dataset.assignmentId;
     let list = (this.data.designatedNextPersons || []).filter(function(p) { return p.assignmentId !== assignmentId; });
     if (this._signingDraft && !this._signingDraft.locked) this._signingDraft.designatedNext = list;
@@ -2412,6 +2537,7 @@ Page({
 
   // Open stamp picker for a specific file
   addStampForFile(e) {
+    if (this.approvalInputsLocked()) return;
     let fileId = e.currentTarget.dataset.fileId;
     let fileName = e.currentTarget.dataset.fileName;
     this.setData({
@@ -2485,14 +2611,14 @@ Page({
     const stampAssignmentId = e.currentTarget.dataset.stampAssignmentId;
     const directStepId = this.data.directStepId;
     const stampScope = orgSession.getSnapshot(), selectedFileId = this.data.stampPickFileId;
-    if (this.data.stampImageBusy) return;
+    if (this.data.stampImageBusy || this.approvalInputsLocked()) return;
     this._preparedSigningPreview = this.prepareSigningPreview(selectedFileId);
     this.setData({ stampImageBusy: true, stampNotice: '' });
     try {
       const response = directStepId
         ? await callFunction({ name: 'listDirectApprovalStamps', data: { stampId, stampAssignmentId } })
         : (await signingAssets.stamp(this.ensureSigningDraft(), stampId)).response;
-      if (!orgSession.isCurrent(stampScope) || !this.data.stampPickerVisible || selectedFileId !== this.data.stampPickFileId
+      if (this.approvalInputsLocked() || !orgSession.isCurrent(stampScope) || !this.data.stampPickerVisible || selectedFileId !== this.data.stampPickFileId
         || directStepId !== this.data.directStepId) return;
       if (directStepId && response.stamp) response.imageData = response.stamp.imageData;
       if (response.status !== 'success' || !response.imageData) throw new Error('stamp_unavailable');
@@ -2505,7 +2631,6 @@ Page({
     finally { if (orgSession.isCurrent(stampScope) && this._pageActive) this.setData({ stampImageBusy: false }); }
     let fileId = this.data.stampPickFileId;
     let sigs = this.signingMaterials();
-    let newSigIdx = sigs.length;
     let newStampSig = {
       _idx: 'stamp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
       fileId: fileId,
@@ -2530,28 +2655,27 @@ Page({
 
     // Auto-open placement popup (autoOpened: cancel removes the stamp)
     wx.nextTick(() => {
-      that._openPlacementForIdx(newSigIdx, true);
+      that._openPlacementForIdx(newStampSig._idx, true);
     });
   },
 
   // Remove a pending signature/stamp
   removePendingSign(e) {
-    let idx = parseInt(e.currentTarget.dataset.sigIdx);
-    let sigs = this.signingMaterials();
-    if (idx >= 0 && idx < sigs.length && this._signingDraft) {
-      const material = sigs[idx], draft = this._signingDraft, file = signingDrafts.store.file(draft, material.fileId);
-      const id = String(material._idx).startsWith('ink_') ? material.inkLayerId || material._idx.slice(('ink_' + material.fileId + '_').length) : material._idx;
-      inkHistory.deleteLayer(file.history, draft.materials, material.page || 1, id);
-      file.exports = file.exports.filter(item => item._idx !== material._idx);
-    }
+    const draft = this._signingDraft;
+    if (this.approvalInputsLocked() || !draft || draft.locked) return;
+    const material = this.signingMaterials().find(item => item._idx === e.currentTarget.dataset.materialId);
+    if (!material) return showActionIssue('changed');
+    const file = signingDrafts.store.file(draft, material.fileId);
+    const id = String(material._idx).startsWith('ink_') ? material.inkLayerId || material._idx.slice(('ink_' + material.fileId + '_').length) : material._idx;
+    inkHistory.deleteLayer(file.history, draft.materials, material.page || 1, id);
+    file.exports = file.exports.filter(item => item._idx !== material._idx);
     this.setData({ pendingSignatures: this.signingMaterialViews(), approvalWarning: '' });
     this.updateApprovalWarning();
   },
 
   // Open placement popup (called from "调整位置" button on pending signatures)
   openPlacement(e) {
-    let idx = parseInt(e.currentTarget.dataset.sigIdx);
-    this._openPlacementForIdx(idx);
+    this._openPlacementForIdx(e.currentTarget.dataset.materialId);
   },
 
   // Load file preview (image or PDF page) from server
@@ -2914,8 +3038,9 @@ Page({
 
   // Toggle flow node detail expansion
   toggleFlowNode(e) {
-    let key = e.currentTarget.dataset.nodeKey;
-    let current = this.data.expandedNodeKey;
+    const key = e.currentTarget.dataset.nodeKey;
+    if (!key || !this.data.flowTimeline.some(node => node._key === key && node.hasDetails)) return;
+    const current = this.data.expandedNodeKey;
     this.setData({ expandedNodeKey: current === key ? '' : key });
   },
 
@@ -2941,7 +3066,7 @@ Page({
 
   async submitDirectApproval() {
     const { directSteps, directMaterialSteps, files, submissionId } = this.data;
-    if (!directSteps.length || this.data.directApproving || this.data.loading || this.data.signingReadFailed || this.data.approvalVisible) return;
+    if (this._pageActive === false || !directSteps.length || this.approvalInputsLocked() || this.data.approvalVisible) return;
     const plans = directMaterialSteps.map(step => {
       const draft = this.openStepDraft(step, files, true);
       return { step, draft, materials: materialsOfAuditDraft(draft) };
@@ -2957,30 +3082,28 @@ Page({
       return;
     }
     const request = orgSession.beginRequest(this, 'auditDirectApproval');
-    const current = () => orgSession.isRequestCurrent(this, request);
+    const current = () => orgSession.isRequestCurrent(this, request) && this.data.submissionId === submissionId;
     this.setData({ directApproving: true, directApprovalNotice: '' });
     try {
       const answer = await new Promise(resolve => appToast.showModal({ title: directApprovalCopy.directApproveAction,
         content: directApprovalCopy.audit.directApproveConfirm, confirmText: directApprovalCopy.directApproveAction,
         success: resolve, fail: () => resolve({ confirm: false }) }));
-      if (!answer.confirm || !current()) return;
+      if (!answer.confirm || this._pageActive === false || !current()) return;
       for (const item of plans) {
         await inkHistory.prepareSignatureWidths(item.materials, files, (file, page) => signingAssets.preview(item.draft, file, page));
       }
-      if (!current()) return;
+      if (this._pageActive === false || !current()) return;
       const selectedStamp = plans.flatMap(item => item.materials).find(item => item.signatureType === 'stamp');
       const result = await callFunction({ name: 'directApproveSubmission', data: { submissionId, stepId: directSteps[0].id,
         comment: this.data.approvalComment, stampAssignmentId: selectedStamp ? selectedStamp.stampAssignmentId : '',
-        stepMaterials: plans.map(item => ({ stepId: item.step.id, signatures: item.materials.map(auditMaterialInput) })) } });
+        stepMaterials: plans.map(item => ({ stepId: item.step.id, signatures: item.materials.map(auditMaterialInput) })) } })
+        .catch(error => error);
       if (!current()) return;
-      if (result.status !== 'success') {
-        this.setData({ directApprovalNotice: getErrorText(result, directApprovalCopy.directApproveChanged) });
-        return;
+      if (!result || result.status !== 'success') {
+        return this.handleDecisionFailure(result, { request, submissionId, direct: true });
       }
       plans.forEach(item => { item.draft.locked = true; item.draft.pendingRead = true; });
-      if (this._signingDraft) this._signingDraft.locked = true;
-      this.setData({ pendingActionRead: true });
-      await this.loadDetail();
+      await this.readAfterDecision(result);
     } catch (error) {
       if (current()) this.setData({ directApprovalNotice: getErrorText(error, directApprovalCopy.directApproveChanged) });
     } finally { if (current()) this.setData({ directApproving: false }); }
@@ -2994,8 +3117,7 @@ Page({
 
   async submitStepDecision(action) {
     if (this._pageActive === false || !this.ensureActiveAssignment()) return;
-    if (this.data.loading || this.data.signingReadFailed || this.data.pendingActionRead || this.data.directApproving
-      || this.data.directStepId || (this._signingDraft && this._signingDraft.locked)) return;
+    if (this.approvalInputsLocked() || this.data.directStepId || (this._signingDraft && this._signingDraft.locked)) return;
     if (action !== 'approve' && action !== 'reject') return showActionIssue('invalid');
     const submissionId = this.data.submissionId;
     let stepId = this.data.activeApprovalStepId;
@@ -3081,47 +3203,56 @@ Page({
             designatedNextPersonIds: designatedPersons,
             designatedNextAssignmentIds: designatedAssignments
           }
-        });
+        }).catch(error => error);
       } else {
         res = await callFunction({
           name: 'rejectStep',
           data: { submissionId, stepId, rejectionReason: reason }
-        });
+        }).catch(error => error);
       }
 
       if (!current()) return;
       if (res && res.status === 'success') {
-        if (this._signingDraft) { this._signingDraft.locked = true; this._signingDraft.pendingRead = true; }
-        this._rejectionEditor = null;
-        this.setData({ pendingActionRead: true, approvalVisible: false, approvalAction: '', approvalStepId: '',
-          approvalComment: '', rejectionReason: '', designatedNextPersons: [], nextStepInfo: null });
-        require('../../../../utils/eventBus').emit('approval:done');
-        await this.loadDetail();
-      } else if (action === 'reject') {
-        this.handleRejectionFailure(res, { request, submissionId, stepId, reason });
-      } else if (!this.handleWorkContextFailure(res)) showShortToast(res.message || localeCopy.copy_0531ed9e78);
+        await this.readAfterDecision(res);
+      } else {
+        this.handleDecisionFailure(res, { request, submissionId, stepId, reason: action === 'reject' ? reason : '' });
+      }
     } catch (err) {
-      if (!current()) return;
-      if (action === 'reject' && !this.data.pendingActionRead) {
-        this.handleRejectionFailure(err, { request, submissionId, stepId, reason });
-      } else if (!this.handleWorkContextFailure(err)) {
-        showShortToast(getErrorText(err, localeCopy.copy_0531ed9e78));
+      if (current() && this._pageActive !== false && !this.handleWorkContextFailure(err)) {
+        showShortToast(getErrorText(err, feedbackCopy.writeRejected));
       }
     } finally {
       if (current() && this.data.loading) this.setData({ loading: false });
     }
   },
 
-  handleRejectionFailure(result, pending) {
+  readAfterDecision(result) {
+    if (this._signingDraft) { this._signingDraft.locked = true; this._signingDraft.pendingRead = true; }
+    this._approvalReplay = result.idempotent === true;
+    this._rejectionEditor = null;
+    this.setData({ pendingActionRead: true, approvalVisible: false, approvalAction: '', approvalStepId: '',
+      approvalComment: '', rejectionReason: '', designatedNextPersons: [], nextStepInfo: null });
+    require('../../../../utils/eventBus').emit('approval:done');
+    return this.loadDetail();
+  },
+
+  showApprovalReplay() {
+    if (this._pageActive === false) return;
+    this._approvalReplay = false;
+    showShortToast(localeCopy.approvalAlreadyHandled);
+  },
+
+  handleDecisionFailure(result, pending) {
     if (uncertainAuditWrite(result)) {
-      // 只允许读回确认。刷新后仍是本人同一待办时，才恢复驳回草稿。
-      this._unverifiedRejection = pending;
+      // 只有写请求本身的回执不明才锁定，准备签署材料失败仍可修改。
+      this._unverifiedDecision = pending;
       this._rejectionEditor = null;
       this.setData({ approvalVisible: false, approvalAction: '', approvalStepId: '', signingReadFailed: true,
-        detailReadError: feedbackCopy.writeResultUnknown });
-      if (this._pageActive !== false) showShortToast(feedbackCopy.writeResultUnknown);
+        detailReadError: localeCopy.copy_0531ed9e78 });
+      if (this._pageActive !== false) showShortToast(localeCopy.copy_0531ed9e78);
     } else if (this._pageActive !== false && !this.handleWorkContextFailure(result)) {
-      showShortToast(getErrorText(result, feedbackCopy.writeRejected));
+      if (pending.direct) this.setData({ directApprovalNotice: getErrorText(result, directApprovalCopy.directApproveChanged) });
+      else showShortToast(getErrorText(result, feedbackCopy.writeRejected));
     }
   },
 
@@ -3135,12 +3266,57 @@ Page({
   },
 
   // 撤回或驳回后，保存的修改在第 0 轮。历史轮次仅作展示，不能再拼入新流程。
-  editableSubmissionSteps() {
-    const steps = this.data.steps || [];
+  editableSubmissionSteps(steps = this.data.steps || []) {
     const drafts = steps.filter(isRevisionDraft);
-    if (drafts.length) return drafts;
-    const latest = steps.reduce((round, step) => Math.max(round, Number(step.round) || 1), 1);
-    return steps.filter(step => (Number(step.round) || 1) === latest);
+    return drafts.length ? drafts : currentWorkflowSteps(steps);
+  },
+
+  reviewSubmissionEdit(result, steps, canEdit, check) {
+    const d = this.data;
+    const previous = d.submission;
+    const latest = result.submission;
+    const rejected = check && check.rejected;
+    const closed = () => ({ patch: d.editMode ? this.closeEditPatch() : { latestRevision: null },
+      notice: rejected ? localeCopy.submissionLocked : '' });
+    if (!canEdit || !previous || previous.id !== latest.id) return closed();
+    const staleResubmit = rejected && check.action === 'resubmit';
+    if (staleResubmit && latest.status === 'draft') return { patch: { latestRevision: null }, notice: directApprovalCopy.directApproveChanged };
+    if (!d.editMode && !staleResubmit) return { patch: { latestRevision: null } };
+
+    const activeSteps = this.editableSubmissionSteps(steps);
+    if (d.editMode) {
+      // 新版仅凭这一次保存的回执收起草稿。版本变化也可能来自另一台设备。
+      if (check && !rejected && check.editRequestId && result.editApplied === true) return closed();
+      const changed = previous.status !== latest.status || previous.updatedAt !== latest.updatedAt
+        || previous.title !== latest.title || previous.description !== latest.description
+        || previous.type !== latest.type || previous.templateId !== latest.templateId
+        || !sameSubmissionRows(d.files, result.files || [])
+        || !sameSubmissionRows(this.editableSubmissionSteps(), activeSteps);
+      if (!d.editConflict && !rejected) {
+        if (!this._draftVersion) return changed ? closed() : { patch: {} };
+        if (!changed && this._draftVersion === result.editVersion) return { patch: {} };
+      }
+    }
+
+    const latestRevision = readOnlyRevision(activeSteps);
+    if (staleResubmit) return { patch: { latestRevision }, notice: localeCopy.resubmitConflict };
+    if (d.editConflict) return { patch: { latestRevision } };
+    const localTemplate = d.flowTemplates.find(item => item.id === d.editTemplateId);
+    const editConflict = {
+      templateName: localTemplate && localTemplate.name || '',
+      files: d.editFiles.concat(d.editNewFiles).map(file => file.fileName)
+    };
+    return { patch: { latestRevision, editConflict },
+      notice: check && check.editRequestId ? localeCopy.editConflictUncertain : localeCopy.editConflict };
+  },
+
+  canReuseFirstDesignation(steps) {
+    const submission = this.data.submission;
+    if (submission.type !== 'template' || !steps.length) return false;
+    if (isRevisionDraft(steps[0]) || submission.status === 'pending' || submission.status === 'draft') return true;
+    // 主动撤回仅保留本轮的首步指定。驳回后再撤回、旧版接续均不得带回上一轮的指定。
+    if (submission.status !== 'withdrawn' || Number(submission.previousRejectStepIndex) > 0) return false;
+    return !steps.some(step => step.status === 'rejected' || Number(step.round) > Number(steps[0].round));
   },
 
   _getExistingTemplateStepOverrides(steps) {
@@ -3182,7 +3358,7 @@ Page({
 
   submitterActionAllowed(action) {
     const d = this.data;
-    if (d.loading || d.detailReadError || d.pendingActionRead || d.signingReadFailed || d.directApproving
+    if (d.loading || d.editConflict || d.detailReadError || d.pendingActionRead || d.signingReadFailed || d.directApproving
       || d.editUploading || d.editMode !== (action === 'save') || this._withdrawReview) return false;
     const withdraw = action === 'withdraw';
     if (!(withdraw ? d.canWithdrawSubmission : d.canUpdateSubmission)) {
@@ -3209,15 +3385,17 @@ Page({
 
     orgSession.beginRequest(this, 'editNewFiles');
     this._attachmentContents = null;
-    const existingTemplateOverrides = submission.type === 'template'
+    this._draftVersion = this._submissionVersion;
+    const existingTemplateOverrides = this.canReuseFirstDesignation(steps)
       ? this._getExistingTemplateStepOverrides(steps)
       : [];
     this.setData({
       editMode: true,
+      ...(!this.data.hasSavedRevision && { latestRevision: null }),
       editTitle: submission.title || '',
       editDesc: submission.description || '',
       editType: submission.type || 'template',
-      editTemplateId: submission.templateId || '',
+      editTemplateId: submission.type === 'template' ? submission.templateId || '' : '',
       editStepCountText: localeCopy.stepCount(submission.type === 'ad_hoc' ? steps.length : 0),
       templatePreviewSteps: [],
       templateStepOverrides: existingTemplateOverrides,
@@ -3245,44 +3423,74 @@ Page({
       editUploading: false,
       editNewFiles: []
     });
-    if (submission.type === 'template' && submission.templateId) {
-      this.loadTemplatePreview(submission.templateId, existingTemplateOverrides);
-    }
+    if (this.data.editType === 'template') this.openEditTemplates();
   },
 
   closeEditPatch() {
     orgSession.beginRequest(this, 'editNewFiles');
+    orgSession.beginRequest(this, 'availableTemplates');
     orgSession.beginRequest(this, 'templatePreview');
+    this._retryFlowTemplates = null;
+    this._retryTemplatePreview = null;
     this._attachmentContents = null;
-    return { editMode: false, editUploading: false, editNewFiles: [], editFiles: [], editSteps: [],
+    this._draftVersion = '';
+    return { editMode: false, editConflict: null, editUploading: false, editNewFiles: [], editFiles: [], editSteps: [],
+      flowTemplates: [], flowTemplatesState: 'idle', templatePreviewLoading: false,
       editTitle: '', editDesc: '', editTemplateId: '', templatePreviewSteps: [], templateStepOverrides: [],
       editStepEditorVisible: false, editPersonPickerVisible: false, personPickerVisible: false };
   },
 
   cancelEdit() {
-    if (this.data.loading || !this.data.editMode) return;
+    if (this.data.loading || !this.data.editMode || this.data.editConflict || this.data.detailReadError) return;
     this.setData(this.closeEditPatch());
   },
 
+  async discardConflictDraft() {
+    const conflict = this.data.editConflict;
+    if (!conflict || this.data.loading || this._discardingDraft) return;
+    const request = orgSession.beginRequest(this, 'discardDraft');
+    this._discardingDraft = true;
+    try {
+      const answer = await appToast.showModal({
+        title: localeCopy.discardDraftTitle, content: localeCopy.discardDraftConfirm,
+        confirmText: localeCopy.discardDraft, cancelText: localeCopy.copy_06dbb49961
+      });
+      if (answer.confirm && this._pageActive !== false && this.data.editConflict === conflict
+        && orgSession.isRequestCurrent(this, request)) this.setData(this.closeEditPatch());
+    } finally {
+      this._discardingDraft = false;
+    }
+  },
+
   onEditTitleInput(e) {
+    if (this.data.loading || this.data.editConflict) return;
     this.setData({ editTitle: e.detail.value });
   },
 
   onEditDescInput(e) {
+    if (this.data.loading || this.data.editConflict) return;
     this.setData({ editDesc: e.detail.value });
   },
 
   onEditTypeChange(e) {
+    if (this.data.loading || this.data.editConflict || !this.data.editMode) return;
     const editType = e.currentTarget.dataset.type;
+    const wasTemplate = this.data.editType === 'template';
     this.setData({ editType: editType });
-    if (editType === 'template' && this.data.editTemplateId) {
-      this.loadTemplatePreview(this.data.editTemplateId, this.data.templateStepOverrides);
-    }
+    if (editType === 'template' && (wasTemplate || !this.data.templatePreviewSteps.length)) this.openEditTemplates();
+  },
+
+  openEditTemplates() {
+    const d = this.data;
+    if (d.flowTemplatesState === 'loading' || d.templatePreviewLoading) return;
+    if (d.flowTemplatesState !== 'ready') return this.loadFlowTemplates();
+    if (d.editTemplateId) this.loadTemplatePreview(d.editTemplateId, d.templateStepOverrides);
   },
 
   // ── Edit: Ad-hoc step editor ──
 
   openEditStepEditor() {
+    if (this.data.loading || this.data.editConflict) return;
     this.setData({
       editStepEditorVisible: true,
       editStepForm: { name: '', approverType: 'identity', approverIdentityId: '', approverIdentityName: '', approverHrId: '', approverHrName: '', actionType: 'pass', scopeType: 'all', scopeDepartmentId: '', scopeDepartmentName: '', scopeWorkGroupId: '', scopeWorkGroupName: '' },
@@ -3361,6 +3569,7 @@ Page({
   // ── Edit: Person picker ──
 
   async openEditPersonPicker() {
+    if (this.data.loading || this.data.editConflict) return;
     if (!this.ensureActiveAssignment()) return;
     this.setData({
       editPersonPickerVisible: true,
@@ -3474,6 +3683,7 @@ Page({
   },
 
   removeEditStep(e) {
+    if (this.data.loading || this.data.editConflict) return;
     let idx = e.currentTarget.dataset.index;
     let steps = [...this.data.editSteps];
     steps.splice(idx, 1);
@@ -3483,7 +3693,7 @@ Page({
   // ── Edit: File management ──
 
   editChooseFile() {
-    if (this.data.loading || this.data.editUploading) return;
+    if (this.data.loading || this.data.editConflict || this.data.editUploading) return;
     const request = orgSession.beginRequest(this, 'editNewFiles');
     let that = this;
     inputFile({
@@ -3494,7 +3704,7 @@ Page({
   },
 
   editChooseImage() {
-    if (this.data.loading || this.data.editUploading) return;
+    if (this.data.loading || this.data.editConflict || this.data.editUploading) return;
     const request = orgSession.beginRequest(this, 'editNewFiles');
     let that = this;
     inputFile({ type: 'image',
@@ -3511,10 +3721,12 @@ Page({
   },
 
   uploadEditFiles(tempFiles, request) {
+    if (this.data.editConflict) return;
     return this.addAuditAttachments(tempFiles, 'editNewFiles', 'editUploading', request);
   },
 
   removeEditFile(e) {
+    if (this.data.loading || this.data.editConflict) return;
     let idx = e.currentTarget.dataset.index;
     let files = [...this.data.editFiles];
     files.splice(idx, 1);
@@ -3522,6 +3734,7 @@ Page({
   },
 
   removeEditNewFile(e) {
+    if (this.data.loading || this.data.editConflict) return;
     let idx = e.currentTarget.dataset.index;
     let files = [...this.data.editNewFiles];
     const removed = files.splice(idx, 1)[0];
@@ -3530,7 +3743,7 @@ Page({
   },
 
   // 请求和权威详情回读共用同一把锁。编辑中不能直接提交旧版本。
-  async writeSubmission(request, action, operation, unknownText) {
+  async writeSubmission(request, action, operation, unknownText, version) {
     const current = () => orgSession.isRequestCurrent(this, request);
     if (!this.data.loading) this.setData({ loading: true });
     let result;
@@ -3554,13 +3767,22 @@ Page({
       return;
     }
     if (uncertainAuditWrite(result)) {
+      if (version && version.editRequestId) this._editCheck = version;
       this._submitterReadError = unknownText;
       this.setData({ loading: false, signingReadFailed: true, detailReadError: unknownText });
       if (this._pageActive !== false) showShortToast(unknownText);
       return;
     }
+    if (version && version.editVersion && result.status === 'state_changed') {
+      this._editCheck = { action, rejected: true };
+      this._submitterReadError = localeCopy.conflictReadFailed;
+      return this.loadDetail();
+    }
     this.setData({ loading: false });
     if (this.handleWorkContextFailure(result)) return;
+    if (result.status === 'first_approver_unavailable' && (action === 'save' || action === 'resubmit')) {
+      return showShortToast(action === 'save' ? signingCopy.saveApproverUnavailable : signingCopy.resubmitApproverUnavailable);
+    }
     if (action === 'resubmit' && result.status === 'original_required') {
       const files = this.data.files || [];
       const index = files.findIndex(file => result.originalFileId && file.id === result.originalFileId);
@@ -3575,16 +3797,20 @@ Page({
     }
   },
 
-  templateOverridesForWrite(rows) {
-    return rows.filter(item => item.personHrIds.length && item.assignmentIds.length)
-      .map(({ stepIndex, personHrIds, assignmentIds }) => ({ stepIndex, personHrIds, assignmentIds }));
+  templateOverridesForWrite(rows = []) {
+    return rows.filter(item => item.personHrIds && item.personHrIds.length && item.assignmentIds && item.assignmentIds.length)
+      .map(({ stepIndex, personHrIds, assignmentIds }) => ({
+        stepIndex, personHrIds: personHrIds.slice(), assignmentIds: assignmentIds.slice()
+      }));
   },
 
   async saveEdit() {
     if (!this.submitterActionAllowed('save') || !this.ensureActiveAssignment()) return;
     const title = this.data.editTitle.trim();
     if (!title) { showShortToast(localeCopy.copy_b99e01d38c); return; }
+    if (!this.validateSubmissionFlow(this.data.editType, this.data.editTemplateId, this.data.editSteps)) return;
     const request = orgSession.beginRequest(this, 'submitterAction');
+    const version = this._draftVersion ? { editVersion: this._draftVersion, editRequestId: 'audit-edit-' + createRequestId() } : {};
     this.setData({ loading: true });
     try {
       // Upload new files first
@@ -3650,10 +3876,10 @@ Page({
         name: 'updateAuditSubmission',
         data: {
           submissionId: this.data.submissionId, title, description: this.data.editDesc,
-          type: this.data.editType, templateId: this.data.editTemplateId || '',
-          stepOverrides, steps: stepsData, files: serverNewFiles, retainedFileIds
+          type: this.data.editType, templateId: this.data.editType === 'template' ? this.data.editTemplateId : '',
+          stepOverrides, steps: stepsData, files: serverNewFiles, retainedFileIds, ...version
         }
-      }), localeCopy.copy_215e3c57da);
+      }), localeCopy.copy_215e3c57da, version);
     } catch (error) {
       if (!orgSession.isRequestCurrent(this, request)) return;
       this.setData({ loading: false });
@@ -3664,13 +3890,13 @@ Page({
   async resubmit() {
     if (!this.submitterActionAllowed('resubmit') || !this.ensureActiveAssignment()) return;
     const request = orgSession.beginRequest(this, 'submitterAction');
+    const version = this._submissionVersion ? { editVersion: this._submissionVersion } : {};
     const steps = this.editableSubmissionSteps();
-    const saved = this.data.submission.status === 'pending' || steps.some(isRevisionDraft);
-    const stepOverrides = this.data.submission.type === 'template' && saved
+    const stepOverrides = this.canReuseFirstDesignation(steps)
       ? this.templateOverridesForWrite(this._getExistingTemplateStepOverrides(steps)) : [];
     return this.writeSubmission(request, 'resubmit', () => callFunction({
-      name: 'resubmitAudit', data: { submissionId: this.data.submissionId, stepOverrides }
-    }), localeCopy.copy_e6f444764d);
+      name: 'resubmitAudit', data: { submissionId: this.data.submissionId, stepOverrides, ...version }
+    }), localeCopy.copy_e6f444764d, version);
   },
 
   // ── File preview ──

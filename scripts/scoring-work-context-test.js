@@ -68,8 +68,54 @@ assert(syncSource.includes('keyboardCollapsed: manual || !!this.data.submissionR
 const focusStart = scoreSource.indexOf('focusQuestion: function (e)');
 const focusEnd = scoreSource.indexOf('\n  onKeyboardTap:', focusStart);
 const focusSource = scoreSource.slice(focusStart, focusEnd);
-assert(focusSource.includes('showShortToast(localeCopy.historicalReadOnlyTap)'), '历史只读评分点击时必须给出明确反馈');
 assert(focusSource.includes('this.syncCurrentQuestion(index)'));
+
+// 活动结束与历史题目不完整是两个不同的只读原因。点击时须沿用本页的实际提示。
+const requireScore = require('node:module').createRequire(path.join(root, 'miniprogram/subpackages/scoring/pages/score/score.js'));
+const activityEnded = requireScore('../../../../locales/zh-CN/home').text.activityEndedReadOnly;
+const notices = [];
+let page, form;
+require('node:vm').runInNewContext(scoreSource, {
+  Page(definition) { page = definition; },
+  require(id) {
+    if (!id.endsWith('/api')) return requireScore(id);
+    return {
+      showShortToast(text) { notices.push(text); },
+      callFunction({ name, success }) {
+        assert.strictEqual(name, 'getScoreFormData');
+        success({ result: form });
+      }
+    };
+  }
+});
+page.setData = patch => Object.assign(page.data, patch);
+page._setupStickyObserver = () => {};
+page.targetId = 'target';
+const tap = dataset => ({ currentTarget: { dataset } });
+for (const [reason, expected] of [
+  ['activity_ended', activityEnded],
+  ['historical_snapshot_degraded', page.data.localeCopy.historicalReadOnly]
+]) {
+  const degraded = reason === 'historical_snapshot_degraded';
+  form = {
+    status: 'success', readOnly: true, readOnlyReason: reason, existingRecord: { id: 'saved' },
+    currentActivity: { id: 'act', endDate: '2024-01-03' },
+    templateBundle: { degraded, questions: [
+      { templateId: 't', questionIndex: 1, allowUnknown: true, score: '8', minValue: 0, maxValue: 10, startValue: 0, stepValue: 1 },
+      { templateId: 't', questionIndex: 2, scoreOptions: degraded ? [] : [0, 5, 10], score: '5' }
+    ] }
+  };
+  page.loadScoreForm();
+  assert.strictEqual(page.data.existingRecordText, expected);
+  page.focusQuestion(tap({ index: 0 }));
+  page.focusQuestion(tap({ index: 0, openKeyboard: true }));
+  if (!degraded) page.onDiscreteScoreTap(tap({ index: 1, value: '10' }));
+  // 只读时不渲染“不了解”，迟到的旧点击也不能改分。
+  page.toggleUnknown(tap({ index: 0 }));
+  assert.deepStrictEqual(notices.splice(0), Array(degraded ? 3 : 4).fill(expected), reason);
+  assert.deepStrictEqual(Array.from(page.data.questionList, q => q.score), ['8', '5']);
+  assert.strictEqual(page.data.questionList[0].isUnknown, false);
+}
 
 assert(scoreTemplateSource.includes('class="ui-static-badge ui-static-badge--muted" wx:if="{{readOnly}}">{{localeCopy.historicalReadOnlyShort}}'));
 assert(scoreTemplateSource.includes('class="ui-question-heading"'));

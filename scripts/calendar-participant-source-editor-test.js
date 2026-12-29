@@ -72,6 +72,8 @@ assert.equal(JSON.stringify(input), beforeInput);
 
 // 读取实际 WXML 的祖先条件，防止确认后收起编辑区时把名单和失效提示一起藏起来。
 const markup = fs.readFileSync(filename.slice(0, -3) + '.wxml', 'utf8');
+assert(!markup.includes('copy.participantSourcesHelp'));
+assert(markup.includes('copy.staleReferences') && markup.includes('relations.legacyScopeHelp'));
 const audit = fs.readFileSync(path.resolve(__dirname, 'ui-audit.js'), 'utf8');
 const scanner = {};
 vm.runInNewContext(audit.slice(audit.indexOf('function tokenizeWxml('), audit.indexOf('function scanWxml(')), scanner);

@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const publicationStats = require('../utils/scoringPublicationStats');
 
 const FIRST_BATCH = 32;
 const FOLLOWING_BATCH = 64;
@@ -51,23 +52,9 @@ function pageOf(groups, cursor) {
   }
   const page = { offset, total, next: end < total ? { revision, offset: end } : null };
   if (!offset) {
-    let sum = 0;
-    let max = -Infinity;
-    const hasGrades = groups.some(group => group.displayMode === 'grade'
-      || group.members.some(member => member.displayFacts?.gradeName));
-    for (const group of groups) {
-      if (hasGrades) break;
-      for (const member of group.members) {
-        const score = Number(member.finalScore);
-        sum += score;
-        max = Math.max(max, score);
-      }
-    }
-    page.stats = {
-      count: total,
-      maxScore: total && !hasGrades ? max.toFixed(1) : '--',
-      avgScore: total && !hasGrades ? (sum / total).toFixed(1) : '--'
-    };
+    const unique = publicationStats.summary(groups);
+    // 旧端比较 count 和分页行数判断是否筛选，新端使用按任职或对象汇总的独立统计。
+    page.stats = { count: total, maxScore: unique.maxScore, avgScore: unique.avgScore, unique };
   }
   return { groups: window, page };
 }

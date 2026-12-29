@@ -17,6 +17,5 @@ module.exports = Object.freeze({
   copy_bbbebc1abf: "场地",
   copy_c1965e0690: "身份类别",
   copy_c5d9511809: "说明",
-  copy_ce30bda5a2: "借用人",
-  copy_dcadcebf08: "审批时间"
+  copy_ce30bda5a2: "借用人"
 });

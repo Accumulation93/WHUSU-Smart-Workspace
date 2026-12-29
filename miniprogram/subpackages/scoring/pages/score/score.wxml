@@ -28,10 +28,17 @@
   </view>
 
   <!-- 草稿保护会固定根页面，题卡因此始终使用独立滚动区。 -->
-  <scroll-view id="score-scroll" class="score-scroll" scroll-y enhanced="{{true}}" bounces="{{false}}" show-scrollbar="{{true}}" scroll-top="{{questionScrollTop}}" bindtouchstart="onQuestionTouchStart">
+  <scroll-view id="score-scroll" class="score-scroll" scroll-y enhanced="{{true}}" bounces="{{false}}" show-scrollbar="{{true}}" scroll-top="{{questionScrollTop}}" scroll-with-animation="{{questionSlide}}" bindtouchstart="onQuestionTouchStart">
   <view class="page {{readOnly ? 'page-readonly' : ''}}">
   <workspace-hero class="workspace-hero-host" app-name="{{localeCopy.copy_aa4f0ed6cd}}" page-name="{{localeCopy.copy_0c1a3a9fd9}} · {{localeCopy.copy_1f4d77229c}}"></workspace-hero>
-  <view class="card"><scoring-activity-select activities="{{scoringActivities}}" value="{{currentActivity.id || ''}}" disabled="{{loading || submitting}}" bindchange="onScoringActivityChange" /></view>
+  <view class="card">
+    <app-loading wx:if="{{scoringActivitiesLoading && !scoringActivities.length}}" text="{{scoringExtension.activityLoading}}" />
+    <scoring-activity-select wx:elif="{{!scoringActivitiesError || scoringActivities.length}}" activities="{{scoringActivities}}" value="{{currentActivity.id || ''}}" disabled="{{loading || submitting || scoringActivitiesLoading}}" bindchange="onScoringActivityChange" />
+    <block wx:if="{{scoringActivitiesError}}">
+      <view class="load-error-text">{{scoringActivitiesError}}</view>
+      <button class="secondary-btn load-error-action ui-motion-button" disabled="{{submitting || scoringActivitiesLoading}}" bindtap="loadScoringActivities" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{localeCopy.retryLoad}}</button>
+    </block>
+  </view>
   <view class="card" wx:if="{{submissionNotice}}"><view class="load-error-text">{{submissionNotice}}</view></view>
 
 
@@ -92,7 +99,7 @@
       </view>
       <view class="empty-text" wx:if="{{readOnly && questionList.length === 0}}">{{localeCopy.historicalRecordEmpty}}</view>
       <block wx:for="{{questionList}}" wx:key="id">
-        <view class="template-chip ui-static-badge ui-static-badge--wrap" wx:if="{{item.showTemplateHeader}}">
+        <view class="score-template-title ui-object-name" wx:if="{{item.showTemplateHeader}}">
           {{item.templateSortOrder}}. {{item.templateName}}
         </view>
         <view class="template-rule-chip-row" wx:if="{{item.showTemplateHeader && item.templateUnknownRatioRules.length}}">
@@ -118,6 +125,10 @@
             <view class="score-rule-fact"><view class="score-fact-label">{{scoringExtension.unknownRatio.fill.questionWeight}}</view><view class="score-fact-value">{{item.questionWeight}}</view></view>
             <view class="score-rule-fact" wx:if="{{!item.isDiscrete}}"><view class="score-fact-label">{{localeCopy.startValue}}</view><view class="score-fact-value">{{item.startValue}}</view></view>
             <view class="score-rule-fact" wx:if="{{!item.isDiscrete}}"><view class="score-fact-label">{{localeCopy.stepValue}}</view><view class="score-fact-value">{{item.stepValue}}</view></view>
+          </view>
+          <view class="score-rule-facts" wx:if="{{item.reviewConflict}}">
+            <view class="score-rule-fact"><view class="score-fact-label">{{scoringExtension.scoreReview.latest}}</view><view class="score-fact-value">{{item.reviewLatest === null ? scoringExtension.unknownRatio.fill.selected : fmt.one(localeCopy.scoreValue, item.reviewLatest)}}</view></view>
+            <view class="score-rule-fact"><view class="score-fact-label">{{scoringExtension.scoreReview.draft}}</view><view class="score-fact-value">{{item.isUnknown ? scoringExtension.unknownRatio.fill.selected : (item.errorText ? item.score : fmt.one(localeCopy.scoreValue, item.score))}}</view></view>
           </view>
           <view class="score-option-section" wx:if="{{item.isDiscrete && !submissionReview}}">
             <view class="score-option-heading">{{scoringExtension.scoreOptions.fill.label}}</view>
@@ -157,6 +168,7 @@
               class="unknown-option ui-choice {{item.isUnknown ? 'is-selected' : ''}} ui-motion-chip"
               aria-role="checkbox" aria-checked="{{item.isUnknown}}"
               data-index="{{index}}"
+              data-was-unknown="{{item.isUnknown === true}}"
               catchtap="toggleUnknown"
               hover-class="{{readOnly ? 'none' : 'ui-press-chip'}}"
               hover-start-time="0"
@@ -227,7 +239,7 @@
         <text class="kb-nav-arrow">◀</text>
         <text class="kb-nav-label">{{localeCopy.copy_e00c90cadd}}</text>
       </view>
-      <view wx:if="{{submissionReview}}" class="kb-nav-btn kb-nav-btn-submit kb-review-action {{submitting ? 'kb-nav-btn-disabled' : ''}} ui-motion-chip ui-action-primary" aria-role="button" aria-disabled="{{submitting}}" data-question-index="{{currentQuestionIndex}}" catchtap="submitScore" hover-class="{{submitting ? 'none' : 'ui-press-chip'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
+      <view wx:if="{{submissionReview}}" class="kb-nav-btn kb-nav-btn-submit kb-review-action {{submitting ? 'kb-nav-btn-disabled' : ''}} ui-motion-chip ui-action-primary" aria-role="button" aria-disabled="{{submitting}}" data-question-index="{{currentQuestionIndex}}" data-review="{{submissionReview}}" catchtap="submitScore" hover-class="{{submitting ? 'none' : 'ui-press-chip'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
         <app-loading wx:if="{{submitting}}" compact="{{true}}" />
         <text wx:else class="kb-nav-label">{{submissionActionText}}</text>
       </view>

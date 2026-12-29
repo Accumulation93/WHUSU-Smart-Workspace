@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { mockApi } from './fixtures.js';
 import directoryCopy from '../../src/locales/zh-CN/shared/contactDirectory.js';
 import commonCopy from '../../src/locales/zh-CN/shared/common.js';
+import contextCopy from '../../src/locales/zh-CN/shared/generated/subpackages/org/pages/identitySwitch/identitySwitch.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
@@ -37,16 +38,16 @@ test('native navigation balances short titles and keeps the full brand clear of 
     require: () => ({ brandName })
   });
   const capsuleInset = 110;
-  for (const width of [320, 360, 390, 519, 520, 768, 1280]) {
+  for (const width of [320, 360, 375, 390, 519, 520, 768, 900, 1280]) {
     await page.setViewportSize({ width, height: 820 });
     const css = styles('miniprogram/app.wxss', width) + styles(base + '.wxss', width);
     const rows = [];
-    for (const title of [brandName.slice(-2), brandName.slice(-4).repeat(2)]) {
+    for (const title of [brandName.slice(-2), contextCopy.navigationTitle, brandName.slice(-4).repeat(2)]) {
       for (const back of [false, true]) {
         const heading = definition.methods.computeHeading.call({ data: { title } }, { windowWidth: width, capsuleInset }, 'back', back);
         rows.push(`<div class="ui-navbar-bar" style="height:44px">
           ${back ? '<div class="ui-navbar-back"></div>' : ''}
-          <div class="ui-navbar-heading" style="left:${heading.left}px;right:${capsuleInset}px">
+          <div class="ui-navbar-heading" style="left:${heading.left}px;right:${capsuleInset}px;--ui-navbar-title-limit:${heading.fit}px">
             <div class="ui-navbar-heading-balance" style="width:${heading.balance}px"></div>
             <div class="ui-navbar-heading-content">
               <span class="ui-navbar-heading-text">${heading.text}</span>
@@ -64,11 +65,13 @@ test('native navigation balances short titles and keeps the full brand clear of 
       return {
         left: box.left, right: box.right, middle: (box.left + box.right) / 2,
         inset: bar.querySelector('.ui-navbar-back')?.getBoundingClientRect().right || 0,
+        lines: Math.round(box.height / parseFloat(getComputedStyle(text).lineHeight)),
         clipped: text.scrollWidth > text.clientWidth + 1 || text.scrollHeight > text.clientHeight + 1,
         top: box.top - area.top, bottom: area.bottom - bar.querySelector('.ui-navbar-heading-hint').getBoundingClientRect().bottom
       };
     }));
     for (const [index, pos] of positions.entries()) {
+      expect(pos.lines, String(width)).toBe(1);
       expect(pos.clipped, String(width)).toBe(false);
       expect(pos.left).toBeGreaterThanOrEqual(pos.inset + 6);
       expect(pos.right).toBeLessThanOrEqual(width - capsuleInset + 0.5);
@@ -124,7 +127,7 @@ for (const width of [390, 768, 1280]) {
         <page><div style="height:88px"></div><view class="page">
         <workspace-hero class="workspace-hero-host"><view class="hero">Workspace</view></workspace-hero>
         <view id="tabs" class="${classes}" style="${inline}">${tabs}</view>
-        ${mode === 'directory' ? '<contact-directory><view class="directory-stack"><view id="content" class="directory-card">Directory</view></view></contact-directory>' : `<view class="panel panel-active"><view id="content" class="card ${mode}-card">Content</view></view>`}
+        ${mode === 'directory' ? '<contact-directory><view class="directory-stack"><view id="content" class="directory-card">Directory</view></view></contact-directory>' : `<view class="panel-active"><view id="content" class="card ${mode}-card">Content</view></view>`}
         <view style="height:1600px"></view></view></page>`);
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.locator('#tabs').evaluate(async el => { await Promise.all(el.getAnimations().map(animation => animation.finished)); });

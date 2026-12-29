@@ -96,10 +96,10 @@ async function listVenueItems(actor, orgId, countOnly, reference) {
         orgId
       );
       if (!authorization.ok) continue;
-      const summary = authorization.summary || { flowSummary: [] };
-      const firstActive = (summary.flowSummary || []).find((item) => item.active && !item.completed);
-      currentStepName = safeString(firstActive && firstActive.stepName);
-      if (firstActive && Number.isInteger(firstActive.stepIndex) && firstActive.stepIndex >= 0) currentStepOrder = firstActive.stepIndex + 1;
+      const match = venueApprovalMultiFlow.selectMatchedFlow(authorization, authorization.summary.selectedFlowId);
+      if (!match || !match.step) continue;
+      currentStepName = safeString(match.step.name);
+      currentStepOrder = Number(match.st.stepIndex) + 1;
       applicant = authorization.applicantHrInfo || applicant;
     } else {
       const applicantAssignment = await memo('bookingApplicant:' + orgId + ':' + booking.id, () => resolveBookingApplicantAssignment(booking));
@@ -109,6 +109,7 @@ async function listVenueItems(actor, orgId, countOnly, reference) {
       applicant = toRuleProfile(applicantAssignment);
     }
     if (countOnly) { items.push({ id: 'venue:' + safeString(booking.id), category: 'venue' }); continue; }
+    const stepOrder = currentStepOrder || Number(booking.approval_current_step) + 1;
     items.push({
       id: 'venue:' + safeString(booking.id),
       type: 'todo',
@@ -116,11 +117,11 @@ async function listVenueItems(actor, orgId, countOnly, reference) {
       displayFacts: { businessTitle: safeString(booking.title), venueName: safeString(booking.venue_name),
         applicantName: safeString(applicant && applicant.name), currentStepName, currentStepOrder,
         startTime: require('../../../utils/dateTime').toIsoUtc(booking.time_start), endTime: require('../../../utils/dateTime').toIsoUtc(booking.time_end),
-        stepOrder: Number.isFinite(Number(booking.approval_current_step)) ? Number(booking.approval_current_step) + 1 : null },
+        stepOrder: Number.isFinite(stepOrder) ? stepOrder : null },
       title: safeString(booking.title || localeCopy.copy_592351d93c),
       description: localeCopy.copy_d18a11f195 + safeString(booking.venue_name || localeCopy.copy_de00c3e48a) +
         localeCopy.copy_70c04ce8e3 + safeString((applicant && applicant.name) || localeCopy.copy_de00c3e48a) +
-        ' · ' + safeString(currentStepName || (localeCopy.copy_93c50c01c0 + (Number(booking.approval_current_step) + 1) + localeCopy.copy_493a127a99)),
+        ' · ' + safeString(currentStepName || (localeCopy.copy_93c50c01c0 + stepOrder + localeCopy.copy_493a127a99)),
       category: 'venue',
       targetType: 'booking',
       targetId: safeString(booking.id),

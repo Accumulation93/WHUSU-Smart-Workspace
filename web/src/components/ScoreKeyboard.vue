@@ -20,7 +20,12 @@
           </div>
         </div>
         <div v-else class="keyboard-numpad">
-          <button v-for="key in keys" :key="key" type="button" class="btn btn-secondary" :disabled="disabled" @click="$emit('input', key)">{{ key === 'backspace' ? '⌫' : key }}</button>
+          <button v-for="key in digits" :key="key" type="button" class="btn btn-secondary" :disabled="disabled" @click="$emit('input', key)">{{ key }}</button>
+          <div class="keyboard-edit-keys">
+            <button v-if="allowsNegativeScore(question)" type="button" class="btn btn-secondary" :disabled="disabled"
+              :aria-label="extension.scoreKeyboard.toggleSign" @click="$emit('input', '-')">{{ extension.scoreKeyboard.signKey }}</button>
+            <button v-for="key in editKeys" :key="key" type="button" class="btn btn-secondary" :disabled="disabled" @click="$emit('input', key)">{{ key === 'backspace' ? '⌫' : key }}</button>
+          </div>
         </div>
       </template>
     </template>
@@ -31,13 +36,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
-import { quickScores } from '@/runtime/scoringInput.js';
+import { allowsNegativeScore, quickScores } from '@/runtime/scoringInput.js';
 const props = defineProps({ question: { type: Object, required: true }, value: { type: String, default: '' }, index: Number, count: Number, collapsed: Boolean, disabled: Boolean, unknown: Boolean });
 const emit = defineEmits(['navigate', 'submit', 'collapse', 'expand', 'quick', 'input', 'height']);
 const surface = ref(null);
 const mode = ref('quick');
 const scores = computed(() => quickScores(props.question));
-const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'backspace'];
+const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const editKeys = ['.', '0', 'backspace'];
 const scoreRows = computed(() => {
   const count = Math.ceil(scores.value.length / 5);
   if (!count) return [];
@@ -66,6 +72,8 @@ onBeforeUnmount(() => { observer?.disconnect(); emit('height', 0); });
 .keyboard-value { padding-inline: var(--ui-score-key-gap); }
 .keyboard-numpad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-score-key-gap); padding: var(--ui-score-key-padding); }
 .keyboard-numpad .btn { min-height: var(--ui-score-number-height); }
+.keyboard-edit-keys { display: flex; grid-column: span 3; gap: var(--ui-score-key-gap); }
+.keyboard-edit-keys .btn { flex: 1; min-width: 0; padding-inline: var(--ui-score-key-gap); }
 .keyboard-expand { width: 100%; }
 .keyboard-toggle { gap: var(--ui-score-key-gap); }
 .keyboard-toggle-track { width: var(--ui-score-switch-width); height: var(--ui-score-switch-height); border-radius: var(--ui-score-switch-height); background: var(--ui-score-switch-off); flex-shrink: 0; padding: var(--ui-score-switch-inset); display: flex; }
@@ -78,7 +86,7 @@ onBeforeUnmount(() => { observer?.disconnect(); emit('height', 0); });
   .keyboard-numpad .btn { min-height: var(--ui-score-key-height); padding-block: var(--ui-compact-padding-y); }
 }
 @media (max-width: 519px) and (max-height: 390px) {
-  .score-controls { max-height: calc((100dvh - var(--score-inset-bottom)) * 0.52); }
+  .score-controls { max-height: calc((100dvh - var(--score-inset-bottom)) * 0.44); }
   .keyboard-numpad { grid-template-columns: repeat(6, minmax(0, 1fr)); padding-bottom: 0; }
 }
 @media (min-width: 520px) and (max-width: 899px) and (max-height: 560px) and (min-aspect-ratio: 3/2) {

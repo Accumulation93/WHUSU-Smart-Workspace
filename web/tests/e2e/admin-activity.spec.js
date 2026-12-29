@@ -25,16 +25,17 @@ test('activity guidance separates visibility from scoring rights and follows con
   const modeLabel = page.getByText(ui.copy_dbeac75f6f, { exact: true }).and(page.locator('.field-label'));
   await expect(modeLabel).toBeVisible();
   await expect(modeLabel.locator('..').locator('.scoring-guidance')).toHaveCount(0);
-  const relationTable = page.locator('.scoring-guidance--table');
-  await expect(relationTable.locator('.scoring-guidance-row')).toHaveCount(2);
-  await expect(relationTable).not.toContainText(extension.visibilityRules.activityValue);
-  for (const key of ['scoring', 'results']) {
-    await expect(relationTable).toContainText(extension.visibilityRules[key]);
-    await expect(relationTable).toContainText(extension.visibilityRules[key + 'Value']);
-  }
-  await expect(page.getByText(extension.visibilityHelp, { exact: true })).toHaveCount(0);
+  await expect(modeLabel.locator('..').locator('.chip')).toHaveCount(0);
+  await expect(modeLabel.locator('..')).toContainText(ui.copy_9fc4793280);
+  const guidance = page.getByText(extension.visibilityHelp, { exact: true });
+  await expect(guidance).toBeVisible();
+  await expect(page.locator('.scoring-guidance')).toHaveText([extension.visibilityHelp]);
   await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('specified');
   await expect(page.locator('.scoring-guidance--warning')).toHaveText(extension.visibilityGroups.nobodyHelp);
+  const groupHelp = page.getByText(extension.visibilityGroups.groupHelp, { exact: true });
+  await expect(groupHelp).toHaveCount(0);
+  await page.getByRole('button', { name: extension.visibilityGroups.add, exact: true }).click();
+  await expect(groupHelp).toBeVisible();
   await page.getByRole('combobox', { name: extension.visibility, exact: true }).selectOption('all');
   await expect(page.locator('.scoring-guidance--warning')).toHaveCount(0);
   await expect(page.getByRole('switch', { name: extension.location.enabled })).toHaveCount(0);
@@ -42,13 +43,13 @@ test('activity guidance separates visibility from scoring rights and follows con
   for (const help of await page.locator('.scoring-guidance').all()) {
     const layout = await help.evaluate(element => {
       const style = getComputedStyle(element);
-      return { border: parseFloat(style.borderLeftWidth), padding: parseFloat(style.paddingLeft), overflow: element.scrollWidth > element.clientWidth };
+      return { border: parseFloat(style.borderLeftWidth), background: style.backgroundColor, overflow: element.scrollWidth > element.clientWidth };
     });
-    expect(layout.border).toBeGreaterThan(0);
-    expect(layout.padding).toBeGreaterThanOrEqual(8);
+    expect(layout.border).toBe(0);
+    expect(layout.background).toBe('rgba(0, 0, 0, 0)');
     expect(layout.overflow).toBe(false);
   }
-  await relationTable.scrollIntoViewIfNeeded();
+  await guidance.scrollIntoViewIfNeeded();
   await page.screenshot({ path: '../tmp/scoring-guidance-' + testInfo.project.name + '.png', fullPage: true });
   await page.getByRole('combobox', { name: extension.targetKind, exact: true }).selectOption('object');
   await expect(modeLabel).toHaveCount(0);

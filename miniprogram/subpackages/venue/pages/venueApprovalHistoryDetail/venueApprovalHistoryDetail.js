@@ -2,7 +2,7 @@ const localeCopy = require('../../package-resources/locales/zh-CN/generated/subp
 const { callFunction, getErrorText, showShortToast } = require('../../../../utils/api');
 const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const orgSession = require('../../../../utils/orgSession');
-const { prepareVenueBookingDetail } = require('../../utils/venueBookingDetail');
+const { prepareVenueBookingDetail, watchBookingStatuses } = require('../../utils/venueBookingDetail');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 
@@ -58,8 +58,11 @@ Page({
     this.setData({ bookingId: String((options && options.id) || '').trim() });
   },
 
-  onHide() { orgSession.invalidateRequests(this); },
-  onUnload() { orgSession.invalidateRequests(this); },
+  onHide() {
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
+    orgSession.invalidateRequests(this);
+  },
+  onUnload() { this.onHide(); },
 
   onShow() {
     const organizationState = orgSession.consume(this);
@@ -71,6 +74,7 @@ Page({
   },
 
   async loadDetail() {
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
     if (!this.data.bookingId) {
       this.setData({ loading: false, detail: null, errorText: feedback.resourceUnavailable });
       showShortToast(feedback.resourceUnavailable);
@@ -93,8 +97,8 @@ Page({
         return;
       }
 
-      const detail = this._prepareDetail(res.detail);
-      this.setData({ detail: detail });
+      watchBookingStatuses(this, [this._prepareDetail(res.detail)], () => orgSession.isRequestCurrent(this, request),
+        ([detail]) => this.setData({ detail }));
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) {
         const message = getErrorText(error, localeCopy.copy_6425d55335);

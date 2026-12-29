@@ -10,7 +10,8 @@ async function main() {
   const database = 'notification_dismissal_test_' + process.pid + '_' + Date.now();
   const username = 'notice_' + process.pid;
   const password = crypto.randomBytes(24).toString('hex');
-  const admin = await mysql.createConnection({host:'127.0.0.1',port:3362,user:process.env.TEST_DB_ADMIN_USER || 'root',password:process.env.TEST_DB_ADMIN_PASSWORD || '',multipleStatements:true});
+  const port = Number(process.env.DEPLOY_TEST_DB_PORT || 3362);
+  const admin = await mysql.createConnection({host:'127.0.0.1',port,user:process.env.TEST_DB_ADMIN_USER || 'root',password:process.env.TEST_DB_ADMIN_PASSWORD || '',multipleStatements:true});
   let pool, server;
   try {
     await admin.query('CREATE DATABASE `' + database + '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
@@ -35,6 +36,7 @@ async function main() {
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261216103000_scoring_unknown_ratio_policies.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261217120000_scoring_activity_unknown_ratio_policies.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261224150000_scoring_objective_items.sql'), 'utf8'));
+    await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261228170800_audit_stamp_image_versions.sql'), 'utf8'));
     const migration = fs.readFileSync(path.join(__dirname,'../db/deploy/20261019200000_notification_person_dismissals.sql'),'utf8');
     await admin.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261019210000_unified_calendar.sql'),'utf8'));
     // 按迁移的客户端分隔符逐段执行，触发器正文保持完整。
@@ -50,7 +52,7 @@ async function main() {
     }
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261122170000_authorization_grant_sources.sql'), 'utf8'));
     await applyMemberRelationshipRoleMigration(admin);
-    Object.assign(process.env,{DB_HOST:'127.0.0.1',DB_PORT:'3362',DB_NAME:database,DB_USER:username,DB_PASSWORD:password,AUTH_IDENTITY_SECRET:'notification-dismissal-test-secret-32bytes'});
+    Object.assign(process.env,{DB_HOST:'127.0.0.1',DB_PORT:String(port),DB_NAME:database,DB_USER:username,DB_PASSWORD:password,AUTH_IDENTITY_SECRET:'notification-dismissal-test-secret-32bytes'});
     pool = require('../src/config/db');
     await require('../src/core/models/cacheVersions').ensureReady();
     const model = require('../src/modules/audit/models/notification');
@@ -157,8 +159,40 @@ async function main() {
     await admin.query("UPDATE audit_submissions SET status='rejected' WHERE id='audit-life'");
     await notifyAudit('rejected-2',2,1,'rejected');
     await assertAudit(['rejected-2']);
+    // 同一收件人的当前工作角色没有发起这份申请。切回其他身份也只能用原工作角色打开。
+    const otherRole = { ...user, assignmentId: 'second-job' };
+    contexts.push({ ...contexts[0], contextId: 'other-context', isCurrentContext: true, actor: otherRole });
+    await create('dual-system', user, 'dual-system');
+    await assertAudit(['rejected-2', 'dual-system']);
+    const twoRoles = (await post('listNotifications')).items;
+    assert.equal(twoRoles.find(item => item.id === 'rejected-2').contextId, 'ctx0');
+    assert.equal(twoRoles.find(item => item.id === 'dual-system').contextId, 'other-context');
+    assert.equal((await orgStorage.run('org', () => model.markRead('rejected-2', otherRole))).found, false);
+    await admin.query("UPDATE audit_submissions SET submitted_assignment_id=NULL,submitted_context_snapshot=JSON_OBJECT('assignmentId','job') WHERE id='audit-life'");
+    const oldRecord = (await post('listNotifications', { refresh: true })).items.find(item => item.id === 'rejected-2');
+    assert.equal(oldRecord.contextId, 'ctx0');
+    assert.equal(oldRecord.displayFacts.businessTitle, '消息事实申请');
+    contexts[0].actor = { ...user, assignmentId: 'another-job' };
+    await assertAudit(['dual-system']);
+    contexts[0].actor = user;
+    await create('dual-single', user, 'dual-single');
+    const single = await post('markNotificationRead', { id: 'dual-single', organizationId: 'org' });
+    assert.equal(single.status, 'success');
+    assert.equal(single.changed, true);
+    assert.equal(single.unreadCount, 2);
+    const afterSingle = await post('listNotifications');
+    assert.equal(afterSingle.unreadCount, single.unreadCount);
+    assert.equal(afterSingle.items.find(item => item.id === 'dual-single').isRead, true);
+    assert.equal(afterSingle.items.find(item => item.id === 'rejected-2').isRead, false);
+    assert.equal((await post('markNotificationRead', { id: 'dual-single' })).changed, false);
+    await post('deleteNotification', { id: 'dual-single', organizationId: 'org' });
+    assert.equal((await post('markAllNotificationsRead', { organizationId: 'org' })).changedCount, 2);
+    assert.equal((await post('getNotificationUnreadCount')).count, 0);
+    await post('deleteNotification', { id: 'dual-system', organizationId: 'org' });
+    contexts.pop();
     await admin.query("UPDATE audit_submissions SET status='withdrawn' WHERE id='audit-life'");
     await assertAudit([]);
+    assert.equal((await post('markNotificationRead', { id: 'rejected-2', organizationId: 'org' })).status, 'not_found');
     await admin.query("INSERT INTO audit_submission_steps(id,submission_id,org_id,sort_order,round,status,processed_at) VALUES ('life-r3','audit-life','org',1,3,'approved',NOW())");
     await admin.query("UPDATE audit_submissions SET status='approved' WHERE id='audit-life'");
     await notifyAudit('approved-3',3,1,'approved');
@@ -193,10 +227,15 @@ async function main() {
         VALUES ('pub-rule','pub','pub-dept','pub-identity','org',JSON_ARRAY('staff'));
       INSERT INTO pub_view_rule_clauses(id,rule_id,scope_type,org_id) VALUES ('pub-clause','pub-rule','own_results','org')`);
     await notify('published','score_results_published','result_publication','pub'); await assertAudit(['published']);
-    assert.equal((await post('listNotifications')).items[0].displayFacts.businessTitle,'评分');
+    const published = (await post('listNotifications')).items[0];
+    assert.equal(published.displayFacts.businessTitle,'评分');
+    assert.equal(published.targetId, 'pub');
+    assert.equal(published.targetUrl, '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=score&tab=results');
     await admin.query("UPDATE pub_view_rules SET nature_ids=JSON_ARRAY('volunteer') WHERE id='pub-rule'");
     await assertAudit(['published']);
-    assert.deepEqual((await post('listNotifications')).items[0].displayFacts,{});
+    const restricted = (await post('listNotifications')).items[0];
+    assert.deepEqual(restricted.displayFacts,{});
+    assert.equal(restricted.targetUrl, '');
     await admin.query("UPDATE result_publications SET is_published=0 WHERE id='pub'"); await assertAudit([]);
     await notify('score-start','score_activity_started','score_activity','score'); await assertAudit([]);
     // 日程按同一业务读取函数核对名单、取消、改期和结束，而不是只检查通知存在。

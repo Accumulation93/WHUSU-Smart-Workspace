@@ -124,22 +124,26 @@ function safeSheetName(value) {
   return String(value || 'Sheet1').replace(/[\\/*?:[\]]/g, '_').slice(0, 31) || 'Sheet1';
 }
 
-async function buildWorkbookBuffer(sheetName, rows) {
+function normalizeTableRows(rows, { preserveNumbers = false } = {}) {
   if (!Array.isArray(rows) || !rows.length) throw invalidWorkbook(tableCopy.rowsMissing);
   if (rows.length > MAX_TOTAL_ROWS) throw invalidWorkbook(tableCopy.exportRowsTooMany);
   let totalCells = 0;
-  const normalizedRows = rows.map((row) => {
+  return rows.map((row) => {
     const values = Array.isArray(row) ? row : [];
     if (values.length > MAX_COLUMNS) throw invalidWorkbook(tableCopy.exportColumnsTooMany);
     totalCells += values.length;
     if (totalCells > MAX_TOTAL_CELLS) throw invalidWorkbook(tableCopy.exportDataTooMuch);
     return values.map((value) => {
+      if (preserveNumbers && Number.isFinite(value)) return value;
       const text = value == null ? '' : String(value);
       if (text.length > MAX_CELL_LENGTH) throw invalidWorkbook(tableCopy.exportCellTooLong);
       return text;
     });
   });
+}
 
+async function buildWorkbookBuffer(sheetName, rows, options) {
+  const normalizedRows = normalizeTableRows(rows, options);
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'WHUSU Smart Workspace';
   workbook.created = new Date(0);
@@ -161,5 +165,6 @@ module.exports = {
   assertXlsxArchive,
   decodeWorkbookBase64,
   parseWorkbookTables,
+  normalizeTableRows,
   buildWorkbookBuffer
 };

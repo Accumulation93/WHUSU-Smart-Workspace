@@ -13,7 +13,6 @@ const directoryControlsWxss = fs.readFileSync(path.join(adminRoot, 'components',
 const deletionDialogWxml = fs.readFileSync(path.join(adminRoot, 'components', 'hrPermanentDeletionDialog', 'hrPermanentDeletionDialog.wxml'), 'utf8');
 const hrBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'hrInfoBehavior.js'), 'utf8');
 const authBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'authPersonnelBehavior.js'), 'utf8');
-const resultBehavior = fs.readFileSync(path.join(adminRoot, 'modules', 'resultBehavior.js'), 'utf8');
 const adminPageJs = fs.readFileSync(path.join(pageRoot, 'admin.js'), 'utf8');
 assert.match(adminPageJs, /behaviors: \[adminWorkbenchBehavior\]/);
 const adminJs = adminPageJs + fs.readFileSync(path.join(adminRoot, 'adminWorkbenchBehavior.js'), 'utf8');
@@ -146,8 +145,8 @@ test('认证码和恢复码撤销冻结目标并统一经过受控确认', () =>
 });
 
 test('姓名和学号仅由全局账号治理者通过受控纠错修改', () => {
-  assert.match(wxml, /disabled="\{\{!canGlobalAccountManage \|\| detailHrReadOnly\}\}" data-field="_name"/);
-  assert.match(wxml, /disabled="\{\{!canGlobalAccountManage \|\| detailHrReadOnly\}\}" data-field="_studentId"/);
+  assert.match(wxml, /disabled="\{\{!canGlobalAccountManage \|\| detailHrReadOnly \|\| savingDetailHr\}\}" data-field="_name"/);
+  assert.match(wxml, /disabled="\{\{!canGlobalAccountManage \|\| detailHrReadOnly \|\| savingDetailHr\}\}" data-field="_studentId"/);
   assert.match(hrBehavior, /onDetailBasicFieldInput\(e\) \{\s+if \(!this\.data\.canGlobalAccountManage \|\| this\.data\.detailHrReadOnly\) return showActionIssue\('forbidden'\);/);
   assert.match(hrBehavior, /if \(personnelViewModel\.hasBasicIdentityChange[^{]+\{\s*if \(!this\.data\.canGlobalAccountManage\) return showActionIssue\('forbidden'\);[\s\S]*?previewPersonIdentityCorrection/);
 });
@@ -258,15 +257,7 @@ test('永久删除必须经过引用预检且彻底删除要求学号确认', ()
   assert.match(wxml, /assignmentItem\.historical[\s\S]*localeCopy\.hrHistoricalPosition/);
 });
 
-test('列表与详情时间使用共享精度且全局复核状态不污染具体记录', () => {
-  assert.match(
-    resultBehavior,
-    /submittedAtText: formatAuditTime\(normalizedItem\.submittedAt, normalizedItem\.submittedAtReviewStatus\)/
-  );
-  assert.match(
-    resultBehavior,
-    /const detail = result && result\.status === 'success' && result\.recordDetail;[\s\S]*?submittedAtText: formatAuditDetailTime\(\s*detail\.submittedAt,\s*detail\.submittedAtReviewStatus\s*\)/
-  );
+test('列表与详情时间使用共享精度且全局复核状态不污染具体记录', async t => {
   assert.match(
     submissionDetailJs,
     /signedAtText: formatAuditDetailTime\(item\.signedAt, item\.signedAtReviewStatus\)/
@@ -276,6 +267,8 @@ test('列表与详情时间使用共享精度且全局复核状态不污染具�
     /lastSeenText: item\.lastSeenAt\s*\? formatAuditDetailTime\(item\.lastSeenAt, item\.lastSeenAtReviewStatus\)/
   );
 
+  const prior = dateTime.getSystemTimezoneConfig();
+  t.after(() => dateTime.setSystemTimezoneConfig(prior.offset, prior.version, prior.reviewRequired, prior.reviewVersion));
   dateTime.setSystemTimezoneConfig(8, 'test-version', true, 'review-version');
   const utcSample = new Date(Date.UTC(2026, 7, 23, 11, 10, 16)).toISOString();
   assert.equal(dateTime.formatListTime(utcSample), '2026-08-23 19:10');
@@ -283,6 +276,46 @@ test('列表与详情时间使用共享精度且全局复核状态不污染具�
     dateTime.formatListTime(utcSample, { reviewStatus: 'review_required' }),
     /时间待核对/
   );
+
+  const session = require('../../../../../utils/orgSession');
+  t.mock.method(session, 'getSnapshot', () => ({}));
+  t.mock.method(session, 'isCurrent', () => true);
+  const listTime = t.mock.method(dateTime, 'formatListTime');
+  const detailTime = t.mock.method(dateTime, 'formatDetailTime');
+  const { target, targetRecordRows, recordDetail } = require('../../../../../../scripts/scoring-result-detail-test').fixture();
+  const oldBehavior = global.Behavior;
+  global.Behavior = definition => definition;
+  let methods;
+  try {
+    methods = require('../modules/resultBehavior').methods;
+  } finally {
+    if (oldBehavior === undefined) delete global.Behavior;
+    else global.Behavior = oldBehavior;
+  }
+  const records = targetRecordRows.slice(0, 2);
+  records[0].submittedAtReviewStatus = 'review_required';
+  const page = {
+    ...methods,
+    data: { currentActivityId: 'a', systemConfig: { timezone: 8 } },
+    setData(patch) { Object.assign(this.data, patch); },
+    async callCloud(name, params) {
+      assert.equal(name, 'getScoreResults');
+      if (params.dataType === 'targetRecords') return { status: 'success', targetRecordRows: records };
+      assert.equal(params.dataType, 'recordDetail');
+      return { status: 'success', recordDetail: { ...recordDetail, recordId: params.recordId, submittedAt: utcSample,
+        submittedAtReviewStatus: params.recordId === records[1].recordId ? 'review_required' : '' } };
+    }
+  };
+  const label = ' · ' + require('../../../../../locales/zh-CN/time').historicalTimezoneReviewRequired;
+  await page.loadTargetScoreRecords(target.id, target);
+  assert.deepEqual(page.data.targetRecordRows.map(row => row.submittedAtText), ['2026-12-01 10:41' + label, '2026-12-01 10:41']);
+  assert.equal(listTime.mock.callCount(), 2);
+  for (const row of records) {
+    await page.openScoreRecordDetail({ currentTarget: { dataset: row } });
+    assert.equal(page.data.recordDetail.submittedAtText, '2026-08-23 19:10' + (row === records[1] ? label : ''));
+    page.closeScoreRecordDetail();
+  }
+  assert.equal(detailTime.mock.callCount(), 2);
 });
 
 test('系统时区变化会刷新真实当前页而不是遍历空钩子', () => {

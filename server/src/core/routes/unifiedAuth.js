@@ -122,10 +122,10 @@ async function requireAdminPermission(req, permissionKey) {
       ? await governanceAuthorization.readAccountOperations(reference, { personId: safeString(req.body?.personId) })
       : null;
     if (accountOperations && !accountOperations.read) {
-      if (!accountOperations.resetPassphrase) {
+      if (!accountOperations.resetPassphrase && !accountOperations.revokeSession) {
         throw new identityModel.IdentityError('permission_denied', localeCopy.copy_79c2622548, 403);
       }
-      capability = 'auth.accounts.resetPassphrase';
+      capability = accountOperations.revokeSession ? 'auth.accounts.revokeSession' : 'auth.accounts.resetPassphrase';
     }
     const actor = await governanceAuthorization.authorize(reference, capability);
     return { ...req.authContext, adminLevel: actor.isSuper ? 'super_admin' : 'admin',
@@ -670,11 +670,28 @@ router.post('/admin/auth/security', async (req, res) => {
     }
     const accountExists = Boolean(account.account_id);
     const { accountOperations } = actor;
-    // 只获授重置时不查询设备、会话或绑定信息，返回前按实际账号复核授权。
+    // 单项授权只返回对应操作所需的字段。结束登录仅展示本组织的可撤销会话。
     if (accountOperations && !accountOperations.read) {
-      const passphraseSet = accountExists && await identityModel.getPassphraseStatus(account.account_id);
-      await actor.recheckGovernance({ personId: account.person_id, accountId: account.account_id });
-      return res.json({ status: 'success', accountExists, passphraseSet, canGlobalManage: false, accountOperations });
+      const detail = { status: 'success', accountExists, canGlobalManage: false };
+      if (accountOperations.resetPassphrase) {
+        detail.passphraseSet = accountExists && await identityModel.getPassphraseStatus(account.account_id);
+      }
+      if (accountOperations.revokeSession) {
+        const sessions = accountExists ? await identityModel.listRevocableSessions(
+          account.account_id, actor.organizationId, req.authSession.id
+        ) : [];
+        detail.sessions = sessions.map(item => ({ id: safeString(item.id),
+          deviceLabel: item.device_model || item.device_platform || localeCopy.copy_6378c3f013,
+          lastSeenAt: item.last_seen_at || null }));
+      }
+      const latest = await governanceAuthorization.readAccountOperations(req.unifiedAuthorization.reference,
+        { personId: account.person_id, accountId: account.account_id });
+      if (!latest || (accountOperations.resetPassphrase && !latest.resetPassphrase)
+        || (accountOperations.revokeSession && !latest.revokeSession)) {
+        throw new identityModel.IdentityError('permission_denied', localeCopy.copy_79c2622548, 403);
+      }
+      detail.accountOperations = latest;
+      return res.json(detail.sessions ? await withSystemTimezone(detail) : detail);
     }
     let canGlobalManage = true;
     if (req.unifiedAuthorization?.reference) {
@@ -717,6 +734,7 @@ router.post('/admin/auth/security/sessions/revoke', async (req, res) => {
     const actor = await requireAdminPermission(req, 'auth.accounts.global_manage');
     const body = req.body || {};
     const account = await resolveMemberAccount(req, body.personId);
+    const scopedOrg = actor.unifiedAuthorization && actor.adminLevel !== 'super_admin' ? actor.organizationId : undefined;
     if (Object.prototype.hasOwnProperty.call(body, 'deviceKey')) {
       const deviceKey = typeof body.deviceKey === 'string' ? body.deviceKey.trim() : '';
       if (deviceKey !== '' && !DEVICE_KEY_PATTERN.test(deviceKey)) {
@@ -725,11 +743,14 @@ router.post('/admin/auth/security/sessions/revoke', async (req, res) => {
       const revokedCount = await pool.withTransaction(async (connection) => {
         if (actor.authorizeLegacyGovernance) await actor.authorizeLegacyGovernance(connection);
         if (actor.authorizeGovernance) await actor.authorizeGovernance(connection, { personId: account.person_id, accountId: account.account_id });
+        if (scopedOrg !== undefined) await governanceAuthorization.check(connection, req.unifiedAuthorization.reference,
+          'auth.accounts.read', { personId: account.person_id, accountId: account.account_id });
         const changed = await identityModel.revokeSessionsByDeviceKey(
           account.account_id,
           deviceKey,
           req.authSession.id,
-          connection
+          connection,
+          scopedOrg
         );
         await identityModel.appendAuditEvent({
           connection,
@@ -763,7 +784,8 @@ router.post('/admin/auth/security/sessions/revoke', async (req, res) => {
         account.account_id,
         sessionId,
         req.authSession.id,
-        connection
+        connection,
+        scopedOrg
       );
       await identityModel.appendAuditEvent({
         connection,
@@ -1008,8 +1030,9 @@ router.get('/admin/auth/recoveries', async (req, res) => {
 
 router.post('/admin/auth/recoveries', async (req, res) => {
   try {
-    const actor = await requireAdminPermission(req, 'auth.accounts.recover');
     const action = safeString(req.body && req.body.action) || 'list';
+    const actor = action === 'list' || action === 'eligible_accounts'
+      ? await requireAdminPermission(req, 'auth.accounts.recover') : null;
     if (action === 'list') {
       const orgId = governanceOrganization(actor, req.body && req.body.organizationId);
       const rows = await identityModel.listRecoveryRequests(orgId, { limit: req.body && req.body.limit, exactOrganization: Boolean(actor.authorizeGovernance) });
@@ -1026,6 +1049,7 @@ router.post('/admin/auth/recoveries', async (req, res) => {
     }
     if (action === 'issue_codes') {
       const globalActor = await requireAdminPermission(req, 'auth.accounts.global_manage');
+      if (!globalActor.unifiedAuthorization) await requireAdminPermission(req, 'auth.accounts.recover');
       const orgId = governanceOrganization(globalActor, req.body && req.body.organizationId);
       const results = await identityModel.issueAdminRecoveryCodes(
         req.body && req.body.accountIds,
@@ -1037,6 +1061,7 @@ router.post('/admin/auth/recoveries', async (req, res) => {
     }
     if (action === 'revoke_codes') {
       const globalActor = await requireAdminPermission(req, 'auth.accounts.global_manage');
+      if (!globalActor.unifiedAuthorization) await requireAdminPermission(req, 'auth.accounts.recover');
       const orgId = governanceOrganization(globalActor, req.body && req.body.organizationId);
       const result = await identityModel.revokeAdminRecoveryCodes(
         req.body && req.body.accountIds,
@@ -1048,6 +1073,7 @@ router.post('/admin/auth/recoveries', async (req, res) => {
     }
     if (action === 'approve') {
       const globalActor = await requireAdminPermission(req, 'auth.accounts.global_manage');
+      if (!globalActor.unifiedAuthorization) await requireAdminPermission(req, 'auth.accounts.recover');
       await identityModel.approveRecovery(
         req.body && req.body.recoveryRequestId,
         globalActor,
@@ -1063,9 +1089,9 @@ router.post('/admin/auth/recoveries', async (req, res) => {
 
 router.post('/admin/auth/accounts', async (req, res) => {
   try {
-    const actor = await requireAdminPermission(req, 'auth.accounts.recover');
     const action = safeString(req.body && req.body.action) || 'list';
     if (action === 'list') {
+      const actor = await requireAdminPermission(req, 'auth.accounts.recover');
       const orgId = governanceOrganization(actor, req.body && req.body.organizationId);
       const rows = await scopedGovernanceRows(actor, await identityModel.listAccounts(orgId,
         { limit: req.body && req.body.limit, search: req.body && req.body.search }));
@@ -1087,6 +1113,8 @@ router.post('/admin/auth/accounts', async (req, res) => {
     }
     if (action === 'freeze' || action === 'unfreeze') {
       const globalActor = await requireAdminPermission(req, 'auth.accounts.global_manage');
+      // 旧管理身份仍须同时具备恢复和全局管理权限。统一授权按冻结操作单独校验。
+      if (!globalActor.unifiedAuthorization) await requireAdminPermission(req, 'auth.accounts.recover');
       const result = await identityModel.setAccountFrozen(
         req.body && req.body.personId,
         action === 'freeze',

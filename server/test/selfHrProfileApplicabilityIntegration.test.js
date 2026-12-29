@@ -7,6 +7,8 @@ const path = require('node:path');
 const test = require('node:test');
 const express = require('express');
 const mysql = require('mysql2/promise');
+const { protocolResponse } = require('../src/utils/publicMessage');
+const copy = require('../src/locales/zh-CN/adminPersonnel');
 
 test('本人补充资料合并本组织有效岗位，真实保存回读且保留失权字段', async () => {
   const port = Number(process.env.DEPLOY_TEST_DB_PORT || 3362);
@@ -64,16 +66,18 @@ test('本人补充资料合并本组织有效岗位，真实保存回读且保�
       req.authAccount = { id: context.personId === 'person-a' ? 'account-a' : 'account-b', personId: context.personId };
       if (managementPermission) {
         req.admin = { id: 'admin-fixture' };
-        req.adminPermissions = { permissions: { 'hr.profile_templates.select': true } };
+        req.adminPermissions = { permissions: { 'hr.profile_templates.select': true, 'hr.people': true } };
       }
+      const json = res.json.bind(res);
+      res.json = body => json(protocolResponse(body, req.get('X-Response-Format')));
       req.logger = { error: (...args) => console.error(...args) };
       orgStorage.run(context.organizationId, next);
     });
     app.use('/api', require('../src/core/routes/hrProfile'));
     listener = await new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });
-    async function call(endpoint, body = {}) {
+    async function call(endpoint, body = {}, headers = {}) {
       const response = await fetch(`http://127.0.0.1:${listener.address().port}/api/${endpoint}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+        method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body)
       });
       return { code: response.status, data: await response.json() };
     }
@@ -85,13 +89,123 @@ test('本人补充资料合并本组织有效岗位，真实保存回读且保�
     const submitted = { phone: '123456', email: 'a@example.test', qq: '321' };
     assert.equal((await call('submitUserHrProfile', { values: submitted })).data.status, 'success');
     assert.deepEqual((await call('getUserHrProfile')).data.values, submitted);
+
+    // 打开表单时 QQ 暂不可见，提交前管理员恢复适用范围。旧页面只提交看得到的字段。
+    async function setQqScope(rules) {
+      managementPermission = true;
+      const { snapshotId, version } = (await call('getHrProfileFieldApplicability')).data;
+      const saved = await call('saveHrProfileFieldApplicability', {
+        snapshotId, version, fieldIds: ['qq'], operation: 'replace', rules
+      });
+      managementPermission = false;
+      assert.equal(saved.data.status, 'success');
+    }
+    async function qqRows() {
+      const [rows] = await admin.query("SELECT id, is_pending, field_value FROM hr_profile_record_values WHERE org_id='org-main' AND field_id='qq' ORDER BY is_pending");
+      return rows;
+    }
+    const originalQq = await qqRows();
+    await setQqScope([{ departmentId: ['dep-b'], identityCategoryId: ['identity-c'] }]);
+    const draft = (await call('getUserHrProfile')).data.values;
+    assert.deepEqual(draft, { phone: submitted.phone, email: submitted.email });
+    await setQqScope([{ departmentId: ['dep-c'] }]);
+    assert.deepEqual((await call('getUserHrProfile')).data.values, submitted);
+    const edited = { ...draft, phone: '654321' };
+    assert.equal((await call('submitUserHrProfile', { values: edited })).data.status, 'success');
+    assert.deepEqual((await call('getUserHrProfile')).data.values, { ...submitted, ...edited });
+    assert.deepEqual(await qqRows(), originalQq);
+
+    // 显式清空仍有效，旧客户端传空字符串或 null 均可。
+    for (const blank of ['', null]) {
+      assert.equal((await call('submitUserHrProfile', { values: { qq: blank } })).data.status, 'success');
+      assert.deepEqual((await call('getUserHrProfile')).data.values, { ...edited, qq: '' });
+      assert.equal((await call('submitUserHrProfile', { values: { qq: submitted.qq } })).data.status, 'success');
+    }
+    const codes = { 'X-Response-Format': 'codes-v1' };
+    for (const values of [{}, [], null]) {
+      const rejected = await call('submitUserHrProfile', { values });
+      assert.equal(rejected.data.status, 'invalid_params');
+      assert.equal(rejected.data.message, copy.selfProfileEmpty);
+      assert.deepEqual((await call('submitUserHrProfile', { values }, codes)).data,
+        { status: 'invalid_params', code: 'self_profile_empty', feedbackVersion: 1 });
+    }
+    await admin.query("UPDATE org_hr_profile_template_snapshot_fields SET required=1 WHERE id='qq'");
+    for (const values of [edited, { ...submitted, phone: 'blocked', removed: 'old-template' }]) {
+      assert.equal((await call('submitUserHrProfile', { values })).data.message, copy.selfProfileFormChanged);
+      assert.deepEqual((await call('submitUserHrProfile', { values }, codes)).data,
+        { status: 'invalid_params', code: 'self_profile_form_changed', feedbackVersion: 1 });
+    }
+    assert.equal((await call('submitUserHrProfile', { values: { ...edited, qq: '' } })).data.status, 'invalid_params');
+    await admin.query("UPDATE org_hr_profile_template_snapshot_fields SET required=0 WHERE id='qq'");
+    assert.equal((await call('submitUserHrProfile', { values: { phone: 'blocked', qq: [] } })).data.status, 'invalid_params');
+    assert.deepEqual((await call('getUserHrProfile')).data.values, { ...submitted, ...edited });
+    // 写审核历史失败时，已执行的局部删除与插入必须完整回滚。
+    const beforeRollback = await qqRows();
+    await admin.query(`CREATE TRIGGER fail_profile_event BEFORE INSERT ON hr_profile_review_events
+      FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'profile rollback test'`);
+    try {
+      assert.equal((await call('submitUserHrProfile', { values: { qq: '' } })).code, 500);
+      assert.deepEqual(await qqRows(), beforeRollback);
+    } finally {
+      await admin.query('DROP TRIGGER fail_profile_event');
+    }
     await admin.query("UPDATE org_hr_profile_template_snapshots SET edit_mode='audit' WHERE id='snapshot'");
+    assert.equal((await call('submitUserHrProfile', { values: edited })).data.status, 'success');
+    assert.deepEqual((await call('getUserHrProfile')).data.pendingValues, edited);
+    assert.equal((await call('submitUserHrProfile', { values: { qq: '' } })).data.status, 'success');
+    const pendingClear = (await call('getUserHrProfile')).data;
+    assert.deepEqual(pendingClear.pendingValues, { ...edited, qq: '' });
+    assert.equal(pendingClear.values.qq, submitted.qq);
     assert.equal((await call('submitUserHrProfile', { values: { ...submitted, qq: 'new-pending' } })).data.status, 'success');
+    const bothQq = await qqRows();
+    assert.equal((await call('submitUserHrProfile', { values: edited })).data.status, 'success');
+    const pending = (await call('getUserHrProfile')).data;
+    assert.deepEqual(pending.values, { ...submitted, ...edited });
+    assert.deepEqual(pending.pendingValues, { ...edited, qq: 'new-pending' });
+    assert.deepEqual(await qqRows(), bothQq);
+
+    // 旧管理端只维护单个生效项时，同名不同类型、其他组织与待审值均按字段编号隔离。
+    await admin.query(`INSERT INTO org_hr_profile_template_snapshots(id,org_id,edit_mode) VALUES ('other-snapshot','org-other','direct');
+      INSERT INTO org_hr_profile_template_snapshot_fields(id,snapshot_id,sort_order,label,type) VALUES
+        ('qq-num','snapshot',6,'QQ号','number'),('other-qq','other-snapshot',1,'QQ号','text');
+      INSERT INTO hr_profile_records(id,hr_id,template_snapshot_id,audit_status,org_id)
+        VALUES ('other-record','hr-other','other-snapshot','approved','org-other');
+      INSERT INTO hr_profile_record_values(id,record_id,is_pending,field_id,field_value,org_id)
+        VALUES ('other-value','other-record',0,'other-qq','5678','org-other')`);
+    const person = { hrId: 'hr-a', name: '甲', studentId: 'A01' };
+    managementPermission = true;
+    assert.equal((await call('saveHrPersonFull', { ...person, profileValues: { 'qq-num': '123' } })).data.status, 'success');
+    const obsolete = { ...person, profileValues: { phone: 'blocked', 'other-qq': 'blocked' } };
+    assert.equal((await call('saveHrPersonFull', obsolete)).data.message, copy.memberProfileFormChanged);
+    assert.deepEqual((await call('saveHrPersonFull', obsolete, codes)).data,
+      { status: 'invalid_params', code: 'member_profile_form_changed', feedbackVersion: 1 });
+    managementPermission = false;
+    assert.equal((await call('submitUserHrProfile', { values: { phone: 'blocked', 'other-qq': '' } })).data.status, 'invalid_params');
+    const partial = (await call('getUserHrProfile')).data;
+    assert.deepEqual(partial.values, { ...pending.values, 'qq-num': '123' });
+    assert.deepEqual(partial.pendingValues, pending.pendingValues);
+    assert.equal(partial.reviewStatus, 'pending');
+    assert.deepEqual(await qqRows(), bothQq);
+    const [[other]] = await admin.query("SELECT field_value FROM hr_profile_record_values WHERE org_id='org-other' AND id='other-value'");
+    assert.equal(other.field_value, '5678');
+    await admin.query("UPDATE org_hr_profile_template_snapshot_fields SET is_active=0 WHERE id='qq-num'");
+
+    // 切回直接保存后，仍适用但未提交的待审字段不能被撤销。
+    await admin.query(`UPDATE org_hr_profile_template_snapshots SET edit_mode='direct' WHERE id='snapshot';
+      UPDATE org_hr_profile_template_snapshot_fields SET required=1 WHERE id='phone'`);
+    assert.equal((await call('submitUserHrProfile', { values: draft })).data.status, 'success');
+    const restored = (await call('getUserHrProfile')).data;
+    assert.equal(restored.reviewStatus, 'pending');
+    assert.equal(restored.isComplete, true);
+    assert.deepEqual(restored.values, submitted);
+    assert.deepEqual(restored.pendingValues, { qq: 'new-pending' });
+    assert.deepEqual(await qqRows(), bothQq);
 
     await admin.query("UPDATE membership_assignments SET status='inactive' WHERE id='job-c'");
-    await admin.query("UPDATE org_hr_profile_template_snapshots SET edit_mode='direct' WHERE id='snapshot'");
     context = { ...context, contextId: 'context-b', assignmentId: 'job-b' };
-    assert.equal((await call('submitUserHrProfile', { values: { ...submitted, phone: 'blocked' } })).code, 403);
+    const forbidden = await call('submitUserHrProfile', { values: { ...submitted, phone: 'blocked' } }, codes);
+    assert.equal(forbidden.code, 403);
+    assert.equal(forbidden.data.code, 'self_profile_form_changed');
     assert.equal((await call('getUserHrProfile')).data.values.phone, submitted.phone);
     assert.equal((await call('submitUserHrProfile', { values: { phone: 'approved-direct', email: 'a@example.test' } })).data.status, 'success');
     const checked = await call('getUserHrProfile');

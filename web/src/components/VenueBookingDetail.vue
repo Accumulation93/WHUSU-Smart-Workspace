@@ -18,8 +18,9 @@ import { computed } from 'vue';
 import VenueFlowTimeline from './VenueFlowTimeline.vue';
 import CalendarSourceParticipants from './CalendarSourceParticipants.vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/venue/components/venueBookingDetail/venueBookingDetail.js';
-import { venueProgress, venueStatusLabel, venueTimeRange } from '@/runtime/venuePresentation.js';
-const props = defineProps({ booking: { type: Object, required: true } });
+import { useVenueStatuses, venueProgress, venueTimeRange } from '@/runtime/venuePresentation.js';
+const props = defineProps({ booking: { type: Object, required: true }, labelOf: Function });
+const venueStatusLabel = props.labelOf || useVenueStatuses(() => [props.booking]).labelOf;
 const progress = computed(() => venueProgress(props.booking.approvalProgress));
 const fields = computed(() => {
   const b = props.booking;

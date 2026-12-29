@@ -35,11 +35,16 @@ function getQuickScores(minValue, maxValue, startValue, stepValue) {
   return values.map(value => String(value / 1000));
 }
 
+export function allowsNegativeScore(question) {
+  return !question.isDiscrete && question.minValue < 0 && question.startValue < 0;
+}
+
 export function scoreKey(value, key) {
   const current = String(value ?? '').trim();
   if (key === 'backspace') return current.slice(0, -1);
-  if (key === '.') return current === '' || current === '-' ? '0.' : current.includes('.') ? current : current + '.';
+  if (key === '.') return current === '' || current === '-' ? current + '0.' : current.includes('.') ? current : current + '.';
   if (key === '-') return current.startsWith('-') ? current.slice(1) : '-' + current;
   if (!/^\d$/.test(key)) return current;
+  if (current === '-0') return '-' + key;
   return current === '0' ? key : current + key;
 }

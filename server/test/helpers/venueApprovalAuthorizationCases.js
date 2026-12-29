@@ -2,6 +2,29 @@
 
 const assert = require('node:assert/strict');
 const express = require('express');
+const { venueApprovalRequest } = require('../../../shared/venueApprovalAction');
+
+async function createReviewer(db, key) {
+  const account = { id: key + '-account', personId: key + '-person' };
+  const session = { id: key + '-session' };
+  const assignment = key + '-assignment';
+  await db.query(`INSERT INTO persons(id,name,student_id,normalized_student_id) VALUES (?,?,?,?);
+    INSERT INTO accounts(id,person_id) VALUES (?,?);
+    INSERT INTO hr_info(id,name,student_id,org_id) VALUES (?,?,?,'dir-auth');
+    INSERT INTO organization_memberships(id,person_id,org_id,legacy_hr_id) VALUES (?,?,'dir-auth',?);
+    INSERT INTO identities(id,name,org_id) VALUES (?,?,'dir-auth');
+    INSERT INTO membership_assignments(id,membership_id,org_id,assignment_kind,department_id,identity_id)
+      VALUES (?,?,'dir-auth','staff','dir-department',?)`,
+  [account.personId, key, key, key, account.id, account.personId, key + '-hr', key, key,
+    key + '-member', account.personId, key + '-hr', key, key, assignment, key + '-member', key]);
+  const contexts = await require('../../src/core/models/unifiedIdentity').listContexts(account.id, db);
+  const context = contexts.find(item => item.assignmentId === assignment);
+  assert(context);
+  await db.query(`INSERT INTO auth_sessions(id,account_id,openid_hash,context_id,context_type,context_subject_id,organization_id,role,token_version,expires_at)
+    VALUES (?,?,'',?,'assignment',?,'dir-auth','user',1,UTC_TIMESTAMP()+INTERVAL 1 DAY)`,
+  [session.id, account.id, context.contextId, assignment]);
+  return { account, session, context };
+}
 
 module.exports = async function venueApprovalAuthorizationCases(db) {
   const identity = require('../../src/core/models/unifiedIdentity');
@@ -36,11 +59,12 @@ module.exports = async function venueApprovalAuthorizationCases(db) {
     [id, id, JSON.stringify(assignmentService.toAssignmentSnapshot(assignment)), JSON.stringify(definition)]);
   }
   await db.query("UPDATE venue_bookings SET time_start=UTC_TIMESTAMP()+INTERVAL 12 DAY,time_end=UTC_TIMESTAMP()+INTERVAL 13 DAY WHERE id='permission-reject'");
+  let reviewer;
   const app = express(); app.use(express.json());
   app.use((req, res, next) => {
-    req.authAccount = { id: 'dir-account', personId: 'dir-person' };
-    req.authSession = { id: activeContext === context ? reference.sessionId : 'venue-admin-session' };
-    req.authContext = activeContext;
+    req.authAccount = reviewer ? reviewer.account : { id: 'dir-account', personId: 'dir-person' };
+    req.authSession = reviewer ? reviewer.session : { id: activeContext === context ? reference.sessionId : 'venue-admin-session' };
+    req.authContext = reviewer ? reviewer.context : activeContext;
     require('../../src/utils/orgContext').orgStorage.run('dir-auth', next);
   });
   app.use('/api', require('../../src/middleware/adminPermission').adminPermissionMiddleware);
@@ -199,6 +223,79 @@ module.exports = async function venueApprovalAuthorizationCases(db) {
     const flowOptions = await call('getVenueApprovalFlowOptions', { venueId: 'permission-venue' });
     assert.equal(flowOptions.status, 'success', JSON.stringify(flowOptions));
     assert(Array.isArray(flowOptions.flows));
+
+    // 旧客户端不传期望步骤仍能正常审批，但已取消的记录不能再报成功。
+    for (const endpoint of ['approveVenueBooking', 'rejectVenueBooking', 'approveVenueBookingStep', 'rejectVenueBookingStep']) {
+      const cancelled = await call(endpoint, { id: 'permission-approve', flowId: 'permission-flow' });
+      assert.equal(cancelled.code, 'venue_approval_changed', JSON.stringify(cancelled));
+      assert.equal(cancelled.bookingStatus, 'cancelled');
+      assert.notEqual(cancelled.status, 'success');
+    }
+
+    // 同部门两人都能初审，其中一人兼任复核。打开同一条待办后分别操作。
+    const first = await createReviewer(db, 'venue-head');
+    const second = await createReviewer(db, 'venue-chair');
+    const flows = [{ id: 'venue-dept', name: '部门审批' }, { id: 'venue-other', name: '另一条路线' }];
+    const dept = { id: 'venue-first', name: '初审', approval_mode: 'hr_rule', rules: [
+      { department_scope: 'same', work_group_scope: 'all', identity_scope: 'all' }
+    ] };
+    const chair = { id: 'venue-final', name: '复核', approval_mode: 'hr_rule', rules: [
+      { department_scope: 'all', work_group_scope: 'all', identity_scope: 'specific', specific_identity_id: 'venue-chair' }
+    ] };
+    const snapshot = flowService.buildFlowDefinitionSnapshot(flows, {
+      'venue-dept': [dept, chair], 'venue-other': [chair]
+    }, '', 'dir-auth', assignmentService.toRuleProfile(assignment));
+    for (const [id, days] of [['stale-approval', 16], ['alternate-route', 19]]) {
+      await db.query(`INSERT INTO venue_bookings(id,venue_id,user_hr_id,creator_person_id,creator_org_id,approval_org_id,
+        creator_assignment_id,title,time_start,time_end,status,approval_flow_id,approval_total_steps,approval_current_step,
+        creator_context_snapshot,approval_flow_snapshot_json,approval_flow_state_json,approval_snapshots_json)
+        VALUES (?,'permission-venue','dir-hr','dir-person','dir-auth','dir-auth','dir-assignment',?,
+          UTC_TIMESTAMP()+INTERVAL ? DAY,UTC_TIMESTAMP()+INTERVAL ? DAY,'pending','venue-dept',2,0,?,?,?,'[]')`,
+      [id, id, days, days + 1, JSON.stringify(assignmentService.toAssignmentSnapshot(assignment)),
+        JSON.stringify(snapshot), JSON.stringify(flowService.buildInitialFlowState(flows))]);
+    }
+    const read = async () => (await db.query("SELECT * FROM venue_bookings WHERE id='stale-approval'"))[0][0];
+    const send = (row, action, comment) => {
+      const { name, data } = venueApprovalRequest(row, action, comment);
+      if (action === 'approve') data.nextApproverAssignmentIds = [];
+      return call(name, data);
+    };
+    reviewer = second;
+    const rows = await call('listPendingVenueApprovals');
+    const old = rows.pending.find(item => item.id === 'stale-approval');
+    assert.equal(old.currentFlowId, 'venue-dept');
+    assert.equal(old.approvalCurrentStep, 0);
+    reviewer = first;
+    const initial = (await call('listPendingVenueApprovals')).pending.find(item => item.id === old.id);
+    const accepted = await send(initial, 'approve', '初审通过');
+    assert.equal(accepted.status, 'success', JSON.stringify(accepted));
+    assert.equal(accepted.processedStepCount, 1);
+    const beforeStale = await read();
+    assert.equal(beforeStale.status, 'pending');
+    assert.equal(beforeStale.approval_current_step, 1);
+    reviewer = second;
+    for (const action of ['approve', 'reject']) {
+      const stale = await send(old, action, '过期的初审意见');
+      assert.equal(stale.code, 'venue_approval_changed', JSON.stringify(stale));
+      const superseded = await send({ ...old, currentFlowId: 'venue-other' }, action, '过期路线');
+      assert.equal(superseded.code, 'venue_approval_changed', JSON.stringify(superseded));
+      assert.equal((await call(venueApprovalRequest(old, action).name, {
+        id: old.id, flowId: old.currentFlowId, expectedStepIndex: null
+      })).status, 'invalid_params');
+    }
+    assert.deepEqual(await read(), beforeStale, '旧窗口不能改写审批结果、进度或意见');
+    const latest = (await call('listPendingVenueApprovals')).pending.find(item => item.id === old.id);
+    assert.equal(latest.approvalCurrentStep, 1);
+    assert.equal((await send(latest, 'approve', '复核通过')).bookingStatus, 'approved');
+    const complete = await read();
+    assert.equal(complete.status, 'approved');
+    assert.deepEqual(flowService.parseSnapshots(complete.approval_snapshots_json).map(item => [item.approverAssignmentId, item.comment]),
+      [[first.context.assignmentId, '初审通过'], [second.context.assignmentId, '复核通过']]);
+    const other = rows.pending.find(item => item.id === 'alternate-route');
+    assert.equal((await send({ ...other, currentFlowId: 'venue-other' }, 'reject', '另一条路线驳回')).bookingStatus, 'rejected');
+    const [[rejectedRoute]] = await db.query("SELECT * FROM venue_bookings WHERE id='alternate-route'");
+    assert.equal(rejectedRoute.status, 'rejected');
+    assert.equal(JSON.parse(rejectedRoute.approval_flow_state_json).rejection.flowId, 'venue-other');
   } finally {
     await new Promise(resolve => listener.close(resolve));
     await db.query("DELETE FROM authorization_rules WHERE id='venue-review-deny'");

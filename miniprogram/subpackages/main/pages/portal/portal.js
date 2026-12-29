@@ -69,6 +69,8 @@ function notificationActionAllowed(page) {
 
 async function writeNotification(page, request) {
   page._notificationWriting = request;
+  // 列表已经在本地改过。离页后即使写入失败，也要允许原列表在返回时回填。
+  page._notificationFingerprint = '';
   try {
     return await callFunction(request);
   } finally {
@@ -777,22 +779,27 @@ Page({
     if (patch.todos || patch.notifications) this.setData(patch);
   },
 
-  async loadMessageOverview(refresh) {
+  async loadMessageOverview(refresh, remainingUnread) {
     if (this._notificationWriting) return;
-    if (this._messageOverviewLoading) {
+    const notificationsOnly = remainingUnread > 0;
+    if (this._messageOverviewLoading && !notificationsOnly) {
       if (refresh === true) { this._messageRefreshQueued = true; this._messageOverviewQueued = true; }
       if (this._messageOverviewRevision !== (this._messageRevision || 0)) this._messageOverviewQueued = true;
       return;
     }
+    // 允许通知先返回后立即操作，补读不能等待或作废仍在读取的待办。
+    const alongsideTodos = this._messageOverviewLoading;
     this._messageOverviewLoading = true;
-    const request = orgSession.beginRequest(this, 'portalMessages');
+    const request = orgSession.beginRequest(this, alongsideTodos ? 'portalRemainingUnread' : 'portalMessages');
     const revision = this._messageRevision || 0;
     this._messageOverviewRevision = revision;
     const current = isNotification => this._isPageVisible && orgSession.isRequestCurrent(this, request)
       && (!isNotification || revision === (this._messageRevision || 0));
-    this.setData({ todoLoading: !this.data.todos.length, notificationLoading: !this.data.notifications.length, notificationRefreshing: true });
+    this.setData(notificationsOnly
+      ? { notificationCount: remainingUnread, notificationRefreshing: true }
+      : { todoLoading: !this.data.todos.length, notificationLoading: !this.data.notifications.length, notificationRefreshing: true });
     try {
-      await Promise.all([false, true].map(async (isNotification) => {
+      await Promise.all((notificationsOnly ? [true] : [false, true]).map(async (isNotification) => {
         const prefix = isNotification ? 'notification' : 'todo';
         try {
           const res = await require('../../../../utils/messageQueries').load(isNotification ? 'listNotifications' : 'listTodos', { limit: 6, refresh: refresh === true });
@@ -828,12 +835,12 @@ Page({
       }));
     } catch (error) {
     } finally {
-      const ownsQueue = orgSession.isRequestCurrent(this, request);
+      const ownsQueue = !alongsideTodos && orgSession.isRequestCurrent(this, request);
       const shouldReload = ownsQueue && this._messageOverviewQueued;
       if (ownsQueue) {
         this._messageOverviewLoading = false;
         this._messageOverviewQueued = false;
-        this.setData({ todoLoading: false, notificationLoading: false, notificationRefreshing: false });
+        if (current(true)) this.setData({ todoLoading: false, notificationLoading: false, notificationRefreshing: false });
       }
       if (shouldReload && this._isPageVisible && this.data.hasUser) {
         const forceRefresh = this._messageRefreshQueued === true;
@@ -904,27 +911,11 @@ Page({
     navigateToTrustedRoute('/subpackages/message/pages/messageCenter/messageCenter?tab=' + tab);
   },
 
-  pendingReadStorageKey(organizationId) {
-    return 'pendingNotificationReads:' + (organizationId || orgSession.getSnapshot().orgId || '') +
-      ':' + (this.data.activeRole || '');
-  },
-
   async retryPendingNotificationReads() {
-    const key = this.pendingReadStorageKey();
-    const ids = wx.getStorageSync(key) || [];
-    if (!Array.isArray(ids) || !ids.length) return;
-    const failed = [];
-    for (const id of ids) {
-      try {
-        const result = await callFunction({
-          name: 'markNotificationRead',
-          data: { id: id, organizationId: orgSession.getSnapshot().orgId || '' }
-        });
-        if (result.status !== 'success') throw new Error(result.message || copy.messages.readFailed);
-      }
-      catch (_) { failed.push(id); }
+    if (await notificationReceipt.retryPendingReads(orgSession, callFunction) && this._isPageVisible) {
+      this._messageRevision = (this._messageRevision || 0) + 1;
+      this.loadMessageOverview(true);
     }
-    if (failed.length) wx.setStorageSync(key, failed); else wx.removeStorageSync(key);
   },
 
   retryMessageOverview() {
@@ -932,24 +923,17 @@ Page({
     return this.loadMessageOverview(true);
   },
 
-  queuePendingNotificationRead(item) {
-    try {
-      const key = this.pendingReadStorageKey(item.organizationId);
-      const queued = wx.getStorageSync(key) || [];
-      if (Array.isArray(queued) && queued.indexOf(item.id) === -1) {
-        queued.push(item.id);
-        wx.setStorageSync(key, queued);
-      }
-    } catch (_) {}
-  },
-
   async confirmNotificationOpened(item) {
-    if (!item || !item.id) return;
+    const confirmed = await notificationReceipt.confirmRead(item, orgSession, callFunction,
+      () => showShortToast(messageCenter.messages.notificationReadUnknown));
+    if (!confirmed || !this._isPageVisible) return;
+    // 切换工作角色后首批通知可能比详情回执更晚返回，不能让旧未读数覆盖本次确认。
+    this._messageRevision = (this._messageRevision || 0) + 1;
     const current = (this.data.notifications || []).find(function(row) {
-      return row.id === item.id;
+      return row.id === item.id && row.organizationId === item.organizationId;
     });
+    if (this._messageOverviewLoading || !current) this.loadMessageOverview(true);
     if (current && !current.isRead) {
-      this._messageRevision = (this._messageRevision || 0) + 1;
       this.setData({
         notifications: this.data.notifications.map(function(row) {
           return row.id === item.id
@@ -958,15 +942,6 @@ Page({
         }),
         notificationCount: Math.max(0, this.data.notificationCount - 1)
       });
-    }
-    try {
-      const result = await callFunction({
-        name: 'markNotificationRead',
-        data: { id: item.id, organizationId: item.organizationId }
-      });
-      if (result.status !== 'success') throw new Error(result.message || copy.messages.readFailed);
-    } catch (_) {
-      this.queuePendingNotificationRead(item);
     }
   },
 
@@ -1066,9 +1041,9 @@ Page({
   async activateMessageTarget(item, type) {
     try {
       await this.activateMessageContext(item);
-      this._activeOrgSnapshot = orgSession.getSnapshot();
+      this._activeOrgSnapshot = notificationReceipt.activatedSession(item, orgSession.getSnapshot());
       if (type === 'notification' && !item.isRead) {
-        notificationReceipt.stage(item, orgSession.getSnapshot());
+        notificationReceipt.stage(item, this._activeOrgSnapshot);
       }
       const launched = reLaunchPortalThenNavigate(item.targetUrl, {
         fail: function() { notificationReceipt.clear(item.id); }
@@ -1087,9 +1062,9 @@ Page({
     this.setData({ messageSwitchLoading: true });
     try {
       await this.activateMessageContext(pending.item);
-      this._activeOrgSnapshot = orgSession.getSnapshot();
+      this._activeOrgSnapshot = notificationReceipt.activatedSession(pending.item, orgSession.getSnapshot());
       if (pending.type === 'notification' && !pending.item.isRead) {
-        notificationReceipt.stage(pending.item, orgSession.getSnapshot());
+        notificationReceipt.stage(pending.item, this._activeOrgSnapshot);
       }
       this._pendingMessageNavigation = null;
       this.setData({
@@ -1223,13 +1198,20 @@ Page({
       notifications: previous.notifications.map(function(item) { return Object.assign({}, item, { isRead: true }); }),
       notificationCount: 0
     });
+    let result;
     try {
-      const result = await writeNotification(this, { name: 'markAllNotificationsRead', data: {} });
+      result = await writeNotification(this, { name: 'markAllNotificationsRead', data: {} });
       if (!result || result.status !== 'success' || isPartialBulkResult(result)) {
         return showNotificationFailure(this, current, previous, result);
       }
     } catch (error) {
       return showNotificationFailure(this, current, previous, error);
+    }
+    if (result.unreadCount > 0 && current()) {
+      await this.loadMessageOverview(true, result.unreadCount);
+      if (current() && (this.data.notificationError || this.data.notificationPartial)) {
+        appToast.showModal({ title: home.text.completed, content: feedback.readFailed, showCancel: false });
+      }
     }
   },
 

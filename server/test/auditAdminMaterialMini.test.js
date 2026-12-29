@@ -153,3 +153,82 @@ test('印章选择、读取和转码只能写回原编辑对象，取消重建�
   assert.equal(page._stampImageData, 'historical');
   assert.equal(calls.length, 0);
 });
+
+function progressStep(round, sortOrder, status, facts = {}) {
+  return { id: 's' + round + '-' + sortOrder, round, sortOrder, status, actionType: 'pass', ...facts };
+}
+
+async function openProgress(status, currentStepIndex, steps, events = []) {
+  const { page, calls, state, notices } = mount();
+  state.answer = () => ({ status: 'success', submission: { id: 'case', status, currentStepIndex }, steps, events });
+  await page.viewAuditProgress({ currentTarget: { dataset: { id: 'case' } } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, 'getAuditProgress');
+  assert.equal(calls[0].body.submissionId, 'case');
+  assert.deepEqual(notices, []);
+  assert.equal(page.data.auditSubmissionDetailVisible, true);
+  return Array.from(page.data.auditSubmissionDetail.flowTimeline);
+}
+
+test('管理端按实际轮次展示办理结果、当前步骤及尚未到达的步骤', async () => {
+  const timeline = await openProgress('in_progress', 2, [
+    progressStep(2, 3, 'pending'), progressStep(1, 2, 'superseded'), progressStep(2, 2, 'pending'),
+    progressStep(1, 1, 'approved'), progressStep(2, 1, 'approved'), progressStep(2, 4, 'pending')
+  ], [
+    { id: 'a', eventType: 'submit', round: 1 },
+    { id: 'b', eventType: 'withdraw', round: 1, createdAt: '2026-12-23T04:30:00Z' },
+    { id: 'c', eventType: 'resubmit', round: 2 }
+  ]);
+  assert.deepEqual(timeline.map(node => node.event || node.id || node.type),
+    ['submit', 's1-1', 's1-2', 'withdraw', 'resubmit', 's2-1', 's2-2', 'separator', 's2-3', 's2-4']);
+  assert.deepEqual(timeline.filter(row => row.type === 'step').map(row => row.flowStatusLabel),
+    ['已通过', '已终止', '已通过', '待处理', '未到达', '未到达']);
+  assert.equal(timeline[3].time, '2026-12-23 12:30');
+  assert.equal(timeline[4].subLabel, '第 2 轮');
+  assert.equal(timeline[6].flowNodeClass, 'flow-node-active');
+  assert.equal(timeline[7].label, '还有 2 个步骤待处理。');
+  assert.equal(timeline[8].processedAtText, '');
+});
+
+test('管理端不会把待重提草稿、已终止或已驳回的旧步骤当成通过', async () => {
+  for (const status of ['withdrawn', 'rejected', 'approved']) {
+    const steps = [
+      progressStep(1, 1, 'approved'), progressStep(1, 2, 'rejected', { rejectionReason: '附件不全' }),
+      progressStep(1, 3, 'superseded'), progressStep(2, 1, 'pending')
+    ];
+    if (status === 'approved') steps.push(progressStep(3, 1, 'approved'));
+    else steps.push(progressStep(0, 1, 'draft'), progressStep('0', 2, 'draft'));
+    const timeline = await openProgress(status, 1, steps);
+    const rows = timeline.filter(row => row.type === 'step');
+    const outcomes = ['已通过', '已驳回', '已终止', '已终止'];
+    if (status === 'approved') outcomes.push('已通过');
+    assert.deepEqual(rows.map(row => row.flowStatusLabel), outcomes);
+    assert.equal(rows[1].rejectionReason, '附件不全');
+    assert.equal(rows[2].flowIcon, 'number');
+    assert.equal(timeline.some(row => row.type === 'separator'), false);
+  }
+  const pending = await openProgress('pending', 1, [progressStep(1, 1, 'pending')]);
+  assert.equal(pending[0].flowStatusLabel, '未开始');
+});
+
+test('管理端办理时间按系统时区显示，跨日和跨年保留待核对标记', async () => {
+  const time = require('../../miniprogram/utils/dateTime');
+  const original = time.getSystemTimezoneConfig();
+  try {
+    for (const [offset, first, last] of [
+      [-12, '2026-12-31 05:30', '2026-12-31 15:30'],
+      [0, '2026-12-31 17:30', '2027-01-01 03:30'],
+      [8, '2027-01-01 01:30', '2027-01-01 11:30'],
+      [12, '2027-01-01 05:30', '2027-01-01 15:30']
+    ]) {
+      time.setSystemTimezoneConfig(offset);
+      const rows = await openProgress('rejected', 2, [
+        progressStep(1, 1, 'approved', { processedAt: '2026-12-31T17:30:00Z' }),
+        progressStep(1, 2, 'rejected', { processedAt: '2027-01-01T03:30:00Z', processedAtReviewStatus: 'review_required' })
+      ]);
+      assert.deepEqual(rows.map(row => row.processedAtText), [first, last + ' · 时间待核对']);
+    }
+  } finally {
+    time.setSystemTimezoneConfig(original.offset, original.version, original.reviewRequired, original.reviewVersion);
+  }
+});

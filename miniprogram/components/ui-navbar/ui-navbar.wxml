@@ -17,7 +17,7 @@
     >
       <ui-icon name="chevron-left" tone="primary" sizeRole="row-leading" ariaLabel="{{backAria}}" />
     </view>
-    <view class="ui-navbar-heading" style="left: {{headingLeft}}px; right: {{capsuleInset}}px;">
+    <view class="ui-navbar-heading" style="left: {{headingLeft}}px; right: {{capsuleInset}}px; --ui-navbar-title-limit: {{headingFit}}px;">
       <view class="ui-navbar-heading-balance" aria-hidden="true" style="width: {{headingBalance}}px;"></view>
       <view class="ui-navbar-heading-content">
         <text class="ui-navbar-heading-text">{{headingText}}</text>

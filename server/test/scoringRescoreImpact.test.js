@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 process.env.DB_USER ||= 'test-only';
 process.env.DB_PASSWORD ||= 'test-only';
 const rescoreImpact = require('../src/modules/scoring/services/rescoreImpact');
+const mixedTemplates = require('../src/modules/scoring/models/mixedTemplates');
 
 const rule = {
   id: 'rule-1',
@@ -135,6 +136,28 @@ const input = overrides => Object.assign({
   );
   assert.equal(weightOnly, null, '仅修改模板权重时不得作废已有评分');
 
+  const inspect = overrides => rescoreImpact.inspectRuleEdit(
+    connection, 'org-1', 'rule-1', rescoreImpact.ruleBasisFromInput(input(overrides))
+  );
+  const original = clauses[0];
+  const subjective = { ...input().clauses[0], scopeType: 'identity_only', targetIdentityId: 'committee' };
+  clauses[0] = { ...original, scope_type: 'identity_only', target_identity_id: 'committee' };
+  const objectiveConfig = { mode: 'objective', templateId: 'other', weight: 1 };
+  const objective = { ...subjective, scopeType: 'identity_only', targetIdentityId: 'student',
+    templateConfigs: [objectiveConfig] };
+  assert.equal(await inspect({ clauses: [objective, subjective] }), null, '新增独立客观范围不得影响原主观记录');
+  assert.equal(await inspect({ clauses: [{ ...subjective,
+    templateConfigs: [objectiveConfig, ...subjective.templateConfigs] }] }), null);
+  clauses.push({ ...clauses[0], id: 'clause-objective', scope_type: 'identity_only', target_identity_id: 'student' });
+  assert.equal(await inspect({ clauses: [subjective] }), null, '删除独立客观范围不得影响原主观记录');
+  assert.equal(await inspect({ clauses: [subjective, { ...objective, targetIdentityId: 'other' }] }), null);
+  assert.equal((await inspect({ clauses: [objective] })).recordCount, 3, '移除原主观模板仍需确认');
+  assert.equal((await inspect({ clauses: [subjective], allowSelfAssessment: false })).recordCount, 3);
+  assert.equal((await inspect({ clauses: [{ ...subjective, requireAllComplete: true }] })).recordCount, 3);
+  assert.equal((await inspect({ clauses: [subjective], scorerSelection: 'assignments', scorerAssignmentIds: ['job'] })).recordCount, 3);
+  clauses.pop();
+  clauses[0] = original;
+
   const changedRule = await rescoreImpact.inspectRuleEdit(
     connection, 'org-1', 'rule-1',
     rescoreImpact.ruleBasisFromInput(input({
@@ -170,6 +193,39 @@ const input = overrides => Object.assign({
   assert.equal(combined.targetCount, 2);
   assert.equal(combined.ruleCount, 2);
   records.pop();
+  const items = [
+    { id: 'item-a', rule_id: 'rule-1', activity_id: 'activity-1', revision: 1, target_kind: 'person', target: 'job' },
+    { id: 'item-b', rule_id: 'rule-1', activity_id: 'activity-1', revision: 4, target_kind: 'person', target: 'job-b' }
+  ];
+  const entryConnection = {
+    async query(sql, params) {
+      if (sql.includes('FROM score_objective_items i')) return [items];
+      if (sql.includes('FROM result_publications')) return [[]];
+      if (sql.includes('FROM score_objective_values')) {
+        assert.deepEqual(params, ['org-1', [...new Set(items.map(item => item.activity_id))], items.map(item => item.id)]);
+        return [items.map(item => ({ item_id: item.id, target_id: item.target, imported_by: 'account-1',
+          person_id: 'person-1' }))];
+      }
+      return connection.query(sql, params);
+    }
+  };
+  const edit = () => rescoreImpact.inspectTemplateEdit(entryConnection, 'org-1', 'template-1',
+    oldQuestions, [{ ...oldQuestions[0], question: '调整题目' }]);
+  const mixed = await edit();
+  assert.deepEqual([mixed.recordCount, mixed.objectiveCount, mixed.ruleCount, mixed.scorerCount, mixed.targetCount],
+    [4, 2, 1, 1, 4], '多个客观项和主观答卷必须按所属规则、自然人、被评岗位分别去重');
+  const linked = await mixedTemplates.records(entryConnection, 'org-1', items);
+  assert.deepEqual(linked.map(row => [row.scorer_person_id, row.target_subject_key, row.revision_number]),
+    [['person-1', 'assignment:job', 1], ['person-1', 'assignment:job-b', 4]]);
+  const combinedRule = rescoreImpact.withObjectiveChanges(added, 'rule-1', linked, [objective]);
+  assert.deepEqual([combinedRule.scorerCount, combinedRule.recordCount, combinedRule.targetCount], [1, 5, 4]);
+  assert.deepEqual(combinedRule.recordIds, added.recordIds);
+  items[1].revision++;
+  assert.notEqual((await edit()).rescoreToken, mixed.rescoreToken, '重录客观分后需要重新核对旧确认');
+  items.push({ id: 'standalone', activity_id: 'activity-2', revision: 1, target_kind: 'object', target: 'job' });
+  const independent = await edit();
+  assert.equal(independent.ruleCount, 2);
+  assert.equal(independent.targetCount, 5, '对象与同编号的岗位不能合并');
   const groups = names => rescoreImpact.ruleBasisFromInput(input({ clauses: [{
     ...input().clauses[0], scopeType: 'object_groups', groupNames: names
   }] }));

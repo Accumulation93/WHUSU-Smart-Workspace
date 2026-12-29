@@ -41,6 +41,7 @@ Page({
 
   _pollTimer: null,
   _isPageVisible: true,
+  _pendingRevision: '',
 
   onShow() {
     this._isPageVisible = true;
@@ -48,6 +49,7 @@ Page({
     if (!organizationState.snapshot.token) return reLaunchTrustedRoute('/subpackages/main/pages/login/login');
     if (organizationState.changed) {
       orgSession.invalidateRequests(this);
+      this._pendingRevision = '';
       this.setData({ pending: [], lastPendingCount: 0, lastUpdateTime: '', loading: false, loadError: '' });
     }
     this.refreshActiveWorkContext();
@@ -101,15 +103,17 @@ Page({
   },
 
   async checkForUpdates() {
-    if (this.data.loading || this.data.loadError) return;
-    const request = orgSession.beginRequest(this, 'pendingApprovalCount');
+    if (!this._isPageVisible || !this.data.hasActiveAssignment || this.data.loading || this.data.loadError) return;
+    // 手动刷新开始后，之前发出的轮询不能再触发一次读取。
+    const request = orgSession.beginRequest(this, 'pendingApprovals');
     try {
       const res = await callFunction({ name: 'checkPendingCount', data: {} });
-      // 数量相同不代表列表相同。更新时间仅在实际取回完整列表后变化。
-      if (orgSession.isRequestCurrent(this, request) && !this.data.loading && !this.data.loadError
-        && res.status === 'success' && res.count !== this.data.lastPendingCount) {
-        return this.loadData();
-      }
+      if (!orgSession.isRequestCurrent(this, request) || !res || res.status !== 'success') return;
+      const first = this.data.pending[0];
+      const changed = res.pendingRevision
+        ? res.pendingRevision !== this._pendingRevision
+        : first && first.createdAt && res.latestAt && res.latestAt !== first.createdAt;
+      if (res.count !== this.data.lastPendingCount || changed) return this.loadData();
     } catch (e) {
       // Silently ignore poll failures to avoid spamming user with toast
     }
@@ -133,6 +137,7 @@ Page({
           row.eligibleContextTexts = row.eligibleContextLabels.map(localeCopy.canProcessWithRole);
           return row;
         });
+        this._pendingRevision = res.pendingRevision || '';
         this.setData({
           pending: pending,
           lastPendingCount: pending.length,

@@ -69,7 +69,11 @@
                   </template>
                 </span>
               </div>
-              <div class="score-value-row">
+              <div class="score-value-row" @focusin="focusAnswer($event, question)">
+              <div v-if="hasConflict(question)" class="row row-wrap score-comparison" role="status">
+                <span class="chip chip-orange">{{ reviewCopy.latest }} {{ reviewScore(question, baseline, unknownBaseline) }}</span>
+                <span class="chip chip-blue">{{ reviewCopy.draft }} {{ reviewScore(question, answers, unknownAnswers) }}</span>
+              </div>
                 <span v-if="answerError?.question.id === question.id" class="score-answer-error" role="alert">{{ answerError.message }}</span>
                 <div v-if="question.isDiscrete && !form.readOnly" class="discrete-score-options">
                   <button v-for="option in question.scoreOptions" :key="option" type="button" class="btn btn-secondary discrete-score-option compact-choice" :class="{ 'discrete-score-selected': !unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option) }" :disabled="editingBlocked" :aria-pressed="!unknownAnswers[question.id] && answers[question.id] === scoreOptionsTool.formatScoreNumber(option)" @click.stop="chooseDiscrete(question, scoreOptionsTool.formatScoreNumber(option))">{{ scoreOptionsTool.formatScoreNumber(option) }}</button>
@@ -88,7 +92,6 @@
                   :disabled="form.readOnly || editingBlocked"
                   :value="answers[question.id]"
                   :placeholder="scoreCopy.copy_c30bcbbda9"
-                  @focus="focusQuestion(question, false)"
                   @input="onAnswerInput(question, $event)"
                 />
                 <span v-else-if="form.readOnly && unknownAnswers[question.id]" class="value">{{ extension.unknownRatio.fill.selected }}</span>
@@ -145,7 +148,7 @@
         {{ copy.scoring.actionBackToTasks }}
       </button>
     </section>
-    <GlassDialog v-if="submissionFeedback" compact :title="review?.payload ? feedbackCopy.unknownTitle : feedbackCopy.incompleteTitle" @close="dismissFeedback">
+    <GlassDialog v-if="submissionFeedback" compact :title="feedbackTitle" @close="dismissFeedback">
       <p class="dialog-desc break-all" role="alert">{{ submissionFeedback }}</p>
       <template #footer>
         <button type="button" class="btn btn-secondary" @click="dismissFeedback">{{ review ? copy.common.cancel : copy.common.confirm }}</button>
@@ -169,8 +172,10 @@ import { assignmentFor } from '@/runtime/scoringAssignment.js';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
 import feedbackCopy from '@/locales/zh-CN/shared/requestFeedback.js';
 import { scoreKey } from '@/runtime/scoringInput.js';
+import { scoringActivityLocation } from '@/runtime/scoringNavigation.js';
 import scoreOptionsTool from '@/shared/scoringScoreOptions.js';
-import { scoreFillSummary } from '@/shared/scoreFillSummary.js';
+import { scoreFillSummary, unknownLimitReview } from '@/shared/scoreFillSummary.js';
+import { reviewScoreRevision, scoreReviewValue } from '@/shared/scoreRevisionReview.js';
 import ScoreSummaryValue from '@/components/ScoreSummaryValue.vue';
 import copy from '@/locales/zh-CN/index.js';
 import scoreCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/score/score.js';
@@ -187,10 +192,16 @@ const form = ref(null);
 const loading = ref(true);
 const submitting = ref(false);
 const submissionFeedback = ref('');
+let rejectedQuestion = null;
 const review = ref(null);
+const reviewCopy = extension.scoreReview;
+const revisionLoaded = ref(false);
 const editingBlocked = computed(() => submitting.value || !!review.value || !!submissionFeedback.value);
-const reviewLabel = computed(() => review.value?.payload ? feedbackCopy.refreshAction : copy.scoring.actionBackToTasks);
-const reviewMessage = computed(() => !review.value?.payload ? copy.scoring.revisionConflict
+const feedbackTitle = computed(() => review.value?.payload ? feedbackCopy.unknownTitle
+  : revisionLoaded.value ? copy.common.notice : feedbackCopy.incompleteTitle);
+const reviewLabel = computed(() => review.value?.revision ? reviewCopy.check
+  : review.value?.payload ? feedbackCopy.refreshAction : copy.scoring.actionBackToTasks);
+const reviewMessage = computed(() => !review.value?.payload ? review.value?.message || copy.scoring.revisionConflict
   : submitting.value ? feedbackCopy.checkingWriteResult : feedbackCopy.writeResultUnknown);
 const activities = ref([]);
 const loadNotice = ref('');
@@ -210,9 +221,22 @@ function comparableScore(value) {
   const text = String(value ?? '').trim();
   return text && Number.isFinite(Number(text)) ? Number(text) : text;
 }
-const dirty = computed(() => !!form.value && !form.value.readOnly
-  && (Object.keys(answers.value).some(key => comparableScore(answers.value[key]) !== comparableScore(baseline.value[key]))
-    || Object.keys(unknownAnswers.value).some(key => Boolean(unknownAnswers.value[key]) !== Boolean(unknownBaseline.value[key]))));
+function isUnknownAnswer(question, selected) {
+  return question.allowUnknown === true && !!selected[question.id];
+}
+function changedAnswer(question) {
+  const unknown = isUnknownAnswer(question, unknownAnswers.value);
+  return unknown !== isUnknownAnswer(question, unknownBaseline.value)
+    || (!unknown && comparableScore(answers.value[question.id]) !== comparableScore(baseline.value[question.id]));
+}
+const dirty = computed(() => !!form.value && !form.value.readOnly && questions.value.some(changedAnswer));
+function hasConflict(question) {
+  return question.reviewConflict && changedAnswer(question);
+}
+function reviewScore(question, scores, unknown) {
+  if (isUnknownAnswer(question, unknown)) return extension.unknownRatio.fill.selected;
+  return scores[question.id] ? scoreCopy.scoreValue.replace('{value}', scores[question.id]) : '';
+}
 let generation = 0;
 let disposed = false;
 const scope = () => [session.context?.organizationId, session.context?.contextId, route.params.id, route.query.activityId].join('|');
@@ -265,6 +289,7 @@ const summaries = computed(() => scoreFillSummary(questions.value, (question, in
 }, scoreCopy, extension.unknownRatio.fill.notScored, form.value?.readOnly));
 
 let trackedQuestion = null;
+let jumpBehavior = 'instant';
 let revealFrame = 0;
 function currentControl(element, id) {
   return unknownAnswers.value[id]
@@ -280,19 +305,26 @@ function revealQuestion(element, control) {
   const available = window.innerHeight - top - parseFloat(style.scrollMarginBottom);
   const content = element.querySelector('.list-row-main');
   const row = control.closest('.score-value-row');
+  const options = control.closest('.discrete-score-options');
+  if (options && options.scrollHeight > options.clientHeight) {
+    const box = options.getBoundingClientRect();
+    const choice = control.getBoundingClientRect();
+    if (choice.top < box.top) options.scrollTop += choice.top - box.top;
+    else if (choice.bottom > box.bottom) options.scrollTop += choice.bottom - box.bottom;
+  }
   const room = Math.floor(available - element.offsetHeight + content.offsetHeight);
   element.style.setProperty('--score-question-space', room + 'px');
   if (element.offsetHeight <= available) {
-    window.scrollBy({ top: element.getBoundingClientRect().top - top, behavior: 'instant' });
+    window.scrollBy({ top: element.getBoundingClientRect().top - top, behavior: jumpBehavior });
     return;
   }
   const anchor = row && row.offsetHeight <= available ? row : control;
   const error = row?.querySelector('.score-answer-error');
   if (anchor === control && error && control.matches('.discrete-score-option')) {
-    error.scrollIntoView({ block: 'start' });
+    error.scrollIntoView({ block: 'start', behavior: jumpBehavior });
     return;
   }
-  anchor.scrollIntoView({ block: anchor === row ? 'end' : 'nearest' });
+  anchor.scrollIntoView({ block: anchor === row ? 'end' : 'nearest', behavior: jumpBehavior });
 }
 
 function scheduleReveal() {
@@ -301,7 +333,8 @@ function scheduleReveal() {
     revealFrame = 0;
     if (!trackedQuestion || disposed || keyboardCollapsed.value || editingBlocked.value || currentQuestion.value !== trackedQuestion) return;
     const element = questionElements[trackedQuestion.id];
-    revealQuestion(element, currentControl(element, trackedQuestion.id));
+    const active = document.activeElement;
+    revealQuestion(element, element?.contains(active) ? active : currentControl(element, trackedQuestion.id));
   });
 }
 function viewportChanged() {
@@ -310,22 +343,31 @@ function viewportChanged() {
   scheduleReveal();
 }
 function manualScroll(event) {
-  if (!event.target?.closest?.('.score-controls')) trackedQuestion = null;
+  if (!trackedQuestion || event.target?.closest?.('.score-controls')) return;
+  trackedQuestion = null;
+  if (jumpBehavior === 'smooth') window.scrollTo({ top: window.scrollY, behavior: 'instant' });
 }
 
-async function focusQuestion(question, scroll = true, selectScore = false) {
+function focusAnswer(event, question) {
+  if (currentQuestion.value === question && !keyboardCollapsed.value) return;
+  if (!event.target.matches('input, :focus-visible')) return;
+  focusQuestion(question, { scroll: false });
+  scheduleReveal();
+}
+
+async function focusQuestion(question, { scroll = true, selectScore = false, animate = true } = {}) {
   if (form.value?.readOnly || editingBlocked.value) return;
   const index = questions.value.indexOf(question);
   if (index < 0) return;
-  const changed = currentQuestion.value !== question;
   trackedQuestion = question;
+  jumpBehavior = animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant';
   currentIndex.value = index;
   keyboardCollapsed.value = false;
   if (!scroll) return;
   await nextTick();
   if (disposed || editingBlocked.value || currentQuestion.value !== question || trackedQuestion !== question) return;
   const element = questionElements[question.id];
-  if (changed) element.querySelector('.list-row-main').scrollTop = 0;
+  element.querySelector('.list-row-main').scrollTop = 0;
   const control = currentControl(element, question.id);
   control?.focus({ preventScroll: true });
   if (selectScore && control?.tagName === 'INPUT') control.select();
@@ -351,7 +393,7 @@ function inputKey(key) {
   clearAnswerError(currentQuestion.value);
   const input = questionElements[id]?.querySelector('input');
   const wasUnknown = unknownAnswers.value[id];
-  const replace = wasUnknown || (input && input.selectionStart === 0 && input.selectionEnd === input.value.length);
+  const replace = wasUnknown || (key !== '-' && input && input.selectionStart === 0 && input.selectionEnd === input.value.length);
   if (input && replace) input.setSelectionRange(input.value.length, input.value.length);
   unknownAnswers.value = { ...unknownAnswers.value, [id]: false };
   answers.value = { ...answers.value, [id]: scoreKey(replace ? '' : answers.value[id], key) };
@@ -376,13 +418,13 @@ function physicalKey(event, question = currentQuestion.value) {
   if (editingBlocked.value || form.value?.readOnly || event.ctrlKey || event.metaKey || event.altKey) return;
   const isInput = event.target.tagName === 'INPUT';
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || (isInput && event.key === 'Enter')) {
-    if (question !== currentQuestion.value) focusQuestion(question, false);
+    if (question !== currentQuestion.value) focusQuestion(question, { scroll: false });
     event.preventDefault();
     if (event.key === 'ArrowUp' || (event.key === 'Enter' && event.shiftKey)) navigateQuestion(-1);
     else if (event.key === 'Enter' && currentIndex.value === questions.value.length - 1) submit();
     else navigateQuestion(1);
   } else if (!isInput && !question.isDiscrete && (/^[\d.-]$/.test(event.key) || event.key === 'Backspace')) {
-    if (question !== currentQuestion.value) focusQuestion(question, false);
+    if (question !== currentQuestion.value) focusQuestion(question, { scroll: false });
     event.preventDefault(); inputKey(event.key === 'Backspace' ? 'backspace' : event.key);
   }
 }
@@ -396,12 +438,13 @@ function onAnswerInput(question, event) {
 
 function toggleUnknown(question) {
   if (editingBlocked.value || form.value?.readOnly || question.allowUnknown !== true) return;
-  unknownAnswers.value = {
-    ...unknownAnswers.value,
-    [question.id]: !unknownAnswers.value[question.id]
-  };
+  const index = questions.value.indexOf(question);
+  if (index < 0) return;
+  const selected = !unknownAnswers.value[question.id];
+  unknownAnswers.value = { ...unknownAnswers.value, [question.id]: selected };
   clearAnswerError(question);
-  focusQuestion(question, true, !unknownAnswers.value[question.id]);
+  const next = selected && questions.value[index + 1];
+  focusQuestion(next || question, { selectScore: !selected });
 }
 
 function goWorkRole() {
@@ -409,12 +452,39 @@ function goWorkRole() {
 }
 
 function goBack() {
-  router.push({ name: 'scoringTasks', query: { activityId: activity.value.id || route.query.activityId } });
+  router.push({ name: 'scoringTasks', ...scoringActivityLocation(route, activity.value.id || route.query.activityId) });
 }
 
 function switchActivity(id) {
   if (loading.value || submitting.value || !activities.value.some(row => row.id === id)) return;
-  router.push({ name: 'scoringTasks', query: { activityId: id } });
+  router.push({ name: 'scoringTasks', ...scoringActivityLocation(route, id) });
+}
+
+function seedAnswers(result, comparison) {
+  form.value = result;
+  answerError.value = null;
+  const seeded = {};
+  const seededUnknown = {};
+  const merged = {};
+  const mergedUnknown = {};
+  questions.value.forEach((question, index) => {
+    const row = comparison?.rows[index];
+    const id = question.id;
+    question.questionWeight = Number(question.questionWeight) || 1;
+    question.isDiscrete = scoreOptionsTool.storedScoreOptions(question.scoreOptions).length > 0;
+    question.reviewConflict = !!row?.conflict;
+    seeded[id] = question.isUnknown ? '' : String(question.score ?? '');
+    seededUnknown[id] = question.isUnknown === true;
+    merged[id] = row?.keepDraft ? answers.value[id] : seeded[id];
+    mergedUnknown[id] = row?.keepDraft ? unknownAnswers.value[id] : seededUnknown[id];
+  });
+  answers.value = merged;
+  unknownAnswers.value = mergedUnknown;
+  baseline.value = seeded;
+  unknownBaseline.value = seededUnknown;
+  currentIndex.value = comparison ? Math.max(0, comparison.index)
+    : Math.max(0, questions.value.findIndex(q => !seededUnknown[q.id] && seeded[q.id] === ''));
+  keyboardCollapsed.value = false;
 }
 
 async function load() {
@@ -439,27 +509,7 @@ async function load() {
     const endDate = String(result.currentActivity?.endDate || '').slice(0, 10);
     const ended = Boolean(result.existingRecord && /^\d{4}-\d{2}-\d{2}$/.test(endDate)
       && formatAbsoluteDate(new Date()) > endDate);
-    form.value = ended ? { ...result, readOnly: true } : result;
-    answerError.value = null;
-    const questions = (result.templateBundle && result.templateBundle.questions) || [];
-    questions.forEach(question => {
-      question.questionWeight = Number(question.questionWeight) || 1;
-      question.isDiscrete = scoreOptionsTool.storedScoreOptions(question.scoreOptions).length > 0;
-    });
-    const seeded = {};
-    const seededUnknown = {};
-    questions.forEach((question) => {
-      seeded[question.id] = question.isUnknown === true || question.score === undefined || question.score === null || question.score === ''
-        ? ''
-        : String(question.score);
-      seededUnknown[question.id] = question.isUnknown === true;
-    });
-    answers.value = seeded;
-    unknownAnswers.value = seededUnknown;
-    baseline.value = { ...seeded };
-    unknownBaseline.value = { ...seededUnknown };
-    currentIndex.value = Math.max(0, questions.findIndex(question => !seededUnknown[question.id] && seeded[question.id] === ''));
-    keyboardCollapsed.value = false;
+    seedAnswers(ended ? { ...result, readOnly: true } : result);
   } catch (error) {
     if (!current()) return;
     form.value = null;
@@ -468,7 +518,7 @@ async function load() {
     if (current()) {
       loading.value = false;
       await nextTick();
-      if (current() && currentQuestion.value) focusQuestion(currentQuestion.value);
+      if (current() && currentQuestion.value) focusQuestion(currentQuestion.value, { animate: false });
     }
   }
 }
@@ -499,7 +549,7 @@ function validate() {
   const list = [];
   for (let index = 0; index < questions.length; index += 1) {
     const question = questions[index];
-    if (question.allowUnknown === true && unknownAnswers.value[question.id]) {
+    if (isUnknownAnswer(question, unknownAnswers.value)) {
       list.push({ questionIndex: index + 1, score: 0, isUnknown: true });
       continue;
     }
@@ -557,27 +607,50 @@ function finishSubmission() {
   review.value = null;
   baseline.value = { ...answers.value };
   unknownBaseline.value = { ...unknownAnswers.value };
-  router.replace({ name: 'scoringTasks', query: { activityId: activity.value.id },
+  router.replace({ name: 'scoringTasks', ...scoringActivityLocation(route, activity.value.id),
     state: { submittedScoreTarget: route.params.id } });
 }
 
-async function checkSubmission(payload) {
+function revisionConflict(payload) {
+  review.value = payload.checkRecordRevision ? { revision: payload, message: reviewCopy.conflict } : {};
+  submissionFeedback.value = reviewMessage.value;
+}
+
+function reviewLatest(result, payload) {
+  if (result.status !== 'success') {
+    submissionFeedback.value = reviewCopy.failed;
+    return;
+  }
+  const comparison = reviewScoreRevision(result, payload, questions.value, questions.value.map(scoreReviewValue));
+  if (!comparison) {
+    review.value = { message: reviewCopy.changed };
+    submissionFeedback.value = reviewCopy.changed;
+    return;
+  }
+  seedAnswers(result, comparison);
+  review.value = null;
+  revisionLoaded.value = true;
+  submissionFeedback.value = comparison.index >= 0 ? reviewCopy.ready : reviewCopy.updated;
+}
+
+async function checkSubmission(payload, revision = false) {
   const expected = scope();
   const current = () => !disposed && expected === scope() && session.status === 'authenticated';
-  review.value = { payload };
+  if (!revision) review.value = { payload };
   submitting.value = true;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 15000);
   try {
     const result = await callApi('getScoreFormData', { targetId: payload.targetId, activityId: payload.activityId }, { signal: controller.signal });
     if (!current()) return;
+    if (revision) return reviewLatest(result, payload);
     if (result.status === 'success' && savedAnswersMatch(result, payload)) {
       finishSubmission();
       return;
     }
     submissionFeedback.value = feedbackCopy.writeResultUnknown;
   } catch {
-    if (current()) submissionFeedback.value = feedbackCopy.writeResultUnknown;
+    if (current()) submissionFeedback.value = revision ? reviewCopy.failed : feedbackCopy.writeResultUnknown;
   } finally {
     window.clearTimeout(timer);
     if (current()) submitting.value = false;
@@ -587,28 +660,27 @@ async function checkSubmission(payload) {
 function reviewAction() {
   if (submitting.value || !review.value) return;
   submissionFeedback.value = '';
-  if (review.value.payload) checkSubmission(review.value.payload);
+  if (review.value.revision) checkSubmission(review.value.revision, true);
+  else if (review.value.payload) checkSubmission(review.value.payload);
   else goBack();
 }
 
-function rejectionMessage(result) {
+function rejectionMessage(result, submittedAnswers) {
   if (String(result.code || result.status).startsWith('scoring_location_')) return feedbackCopy.writeRejected;
-  if (result.status === 'unknown_ratio_exceeded') {
-    const format = extension.unknownRatio.fill.exceeded[result.scopeType];
-    if (typeof format === 'function') return format({
-      templateName: String(result.templateName || ''),
-      unknownCount: Number(result.unknownCount || 0),
-      eligibleCount: Number(result.unknownEligibleCount || 0),
-      actualPercent: Number(result.unknownPercent || 0),
-      limitPercent: Number(result.unknownRatioLimit || 0)
-    });
+  const limit = unknownLimitReview(result, questions.value, submittedAnswers, extension.unknownRatio.fill.exceeded);
+  if (limit) {
+    rejectedQuestion = questions.value[limit.index];
+    return limit.message;
   }
   return errorText(result, copy.scoring.submitFailed);
 }
 
 function dismissFeedback() {
+  const question = rejectedQuestion || currentQuestion.value;
+  rejectedQuestion = null;
+  revisionLoaded.value = false;
   submissionFeedback.value = '';
-  if (!review.value && currentQuestion.value) focusQuestion(currentQuestion.value);
+  if (!review.value && question) focusQuestion(question);
 }
 
 async function submit() {
@@ -618,13 +690,24 @@ async function submit() {
   const validation = validate();
   if (!validation.ok) {
     answerError.value = validation.ratio ? null : validation;
-    focusQuestion(validation.question, !validation.ratio);
+    focusQuestion(validation.question, { scroll: !validation.ratio });
     if (validation.ratio) submissionFeedback.value = validation.message;
     return;
   }
   submitting.value = true;
   answerError.value = null;
   const record = existingRecord.value;
+  const conflicts = questions.value.filter(hasConflict).length;
+  if (conflicts) {
+    const accepted = await confirmAction({ title: reviewCopy.check,
+      body: reviewCopy.confirm.replace('{count}', String(conflicts)),
+      confirmText: copy.common.confirm, cancelText: copy.common.cancel });
+    if (!current()) return;
+    if (!accepted) {
+      submitting.value = false;
+      return;
+    }
+  }
   const payload = {
     scorerId: (form.value.scorer && form.value.scorer.id) || '',
     scorerAssignmentId: (form.value.scorer && form.value.scorer.assignmentId) || '',
@@ -633,6 +716,7 @@ async function submit() {
     activityName: activity.value.name,
     templateConfigSignature: form.value.rule && form.value.rule.templateConfigSignature,
     answers: validation.answers,
+    ...(record ? { checkRecordRevision: true } : {}),
     existingRecordId: record ? record.id : '',
     existingRecordRevision: record ? record.revisionNumber : 0
   };
@@ -643,16 +727,14 @@ async function submit() {
     if (!current()) return;
     if (result.status === 'success') finishSubmission();
     else if (result.status === 'score_revision_conflict' || result.code === 'score_revision_conflict') {
-      review.value = {};
-      submissionFeedback.value = copy.scoring.revisionConflict;
+      revisionConflict(payload);
     } else if (!result.status || ['error', 'unrecognized_response', 'request_in_progress'].includes(result.status)) {
       await checkSubmission(payload);
-    } else submissionFeedback.value = rejectionMessage(result);
+    } else submissionFeedback.value = rejectionMessage(result, payload.answers);
   } catch (error) {
     if (!current() || (error.silent && !controller.signal.aborted)) return;
     if (error.code === 'score_revision_conflict') {
-      review.value = {};
-      submissionFeedback.value = copy.scoring.revisionConflict;
+      revisionConflict(payload);
     } else if (!error.statusCode || error.statusCode === 408 || error.statusCode >= 500) await checkSubmission(payload);
     else submissionFeedback.value = errorText(error, copy.scoring.submitFailed);
   } finally {
@@ -679,7 +761,7 @@ window.visualViewport?.addEventListener('resize', viewportChanged);
 window.addEventListener('wheel', manualScroll, { passive: true });
 window.addEventListener('touchmove', manualScroll, { passive: true });
 viewportChanged();
-watch(scope, () => { review.value = null; submissionFeedback.value = ''; form.value = null; answers.value = {}; unknownAnswers.value = {}; baseline.value = {}; unknownBaseline.value = {}; answerError.value = null; submitting.value = false; load(); }, { immediate: true });
+watch(scope, () => { review.value = null; revisionLoaded.value = false; rejectedQuestion = null; submissionFeedback.value = ''; form.value = null; answers.value = {}; unknownAnswers.value = {}; baseline.value = {}; unknownBaseline.value = {}; answerError.value = null; submitting.value = false; load(); }, { immediate: true });
 onBeforeUnmount(() => {
   disposed = true;
   generation++;
@@ -693,8 +775,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.score-page { max-width: var(--ui-score-page-width); animation: none; }
-.score-page-editable .score-question-panel { animation: none; }
+.score-page { max-width: var(--ui-score-page-width); }
 .score-page-editable { padding-bottom: calc(var(--ui-page-padding-bottom) + var(--score-keyboard-height) + var(--score-inset-bottom)); }
 .score-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-field-gap); text-align: center; }
 .score-info-full { grid-column: 1 / -1; }
@@ -705,11 +786,15 @@ onBeforeUnmount(() => {
 .score-rule-line { display: flex; flex-wrap: wrap; column-gap: var(--ui-field-gap); }
 .score-rule-line > span { max-width: 100%; overflow-wrap: anywhere; }
 .score-question { flex-direction: column; align-items: stretch; cursor: pointer; }
-.score-question-current > .list-row-main { max-height: max(3lh, var(--score-question-space, 100dvh)); overflow-y: auto; }
+.score-question-current > .list-row-main { max-height: max(1lh, var(--ui-static-badge-height), var(--score-question-space, 100dvh)); overflow-y: auto; }
 .score-question-current > .list-row-main > * { flex-shrink: 0; }
+.score-question .ui-question-heading { align-items: flex-start; }
+.score-question .ui-question-title { min-height: var(--ui-static-badge-height); align-content: center; }
 .score-question, .score-value-row, .score-value-row :is(input, button) { scroll-margin-top: calc(var(--ui-navbar-height) + var(--ui-card-gap)); scroll-margin-bottom: calc(var(--score-keyboard-height) + var(--ui-card-gap) + var(--score-inset-bottom)); }
 .score-value-row { display: flex; align-items: center; gap: var(--ui-inline-gap); flex-wrap: wrap; }
+.score-comparison { flex: 1 1 100%; min-width: 0; }
 .discrete-score-options { display: flex; flex-wrap: wrap; gap: var(--ui-score-key-gap); flex: 1 1 100%; min-width: 0; }
+.score-question-current .discrete-score-options { overflow-y: auto; max-height: max(var(--ui-field-control-height), calc((100dvh - var(--ui-navbar-height) - var(--score-inset-bottom)) / 3)); }
 .discrete-score-option { flex: 1 1 var(--ui-field-control-height); min-width: min-content; max-width: 100%; padding-inline: var(--ui-label-gap); }
 
 .score-answer-error { flex: 1 1 100%; min-width: 0; text-align: center; overflow-wrap: anywhere; color: var(--ui-danger); font-size: var(--ui-type-meta); line-height: var(--ui-leading-control); scroll-margin-top: inherit; }

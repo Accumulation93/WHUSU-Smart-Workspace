@@ -16,12 +16,12 @@ function workbench(subApp, capabilities, directory = empty, embeddedWorkbench = 
   const file = path.join(admin, 'adminWorkbenchBehavior.js');
   const localRequire = createRequire(file);
   const calls = [];
-  const state = { capabilities, directory, session, calls, accessReads: 0, mode: 'enforced',
-    profile: { id: 'one', adminLevel: 'admin' } };
+  const state = { capabilities, directory, session, calls, accessReads: 0 };
   const context = {
     module: { exports: {} }, Behavior: value => value, clearTimeout, setTimeout,
+    getCurrentPages: () => state.host ? [state.host] : [],
     require(name) {
-      if (name.endsWith('/authContext')) return { getRuntimeProfile: () => state.profile, refreshCatalog: async () => {} };
+      if (name.endsWith('/authContext')) return { getRuntimeProfile: () => ({ id: 'one', adminLevel: 'admin' }) };
       if (name.endsWith('/orgSession')) return {
         getSnapshot: () => state.session, isCurrent: value => value === state.session,
         consume: () => ({ snapshot: state.session, changed: true }), invalidateRequests() {}
@@ -30,7 +30,7 @@ function workbench(subApp, capabilities, directory = empty, embeddedWorkbench = 
         readCurrentAuthorizationAccess: async () => {
           state.accessReads++;
           if (state.accessError) throw state.accessError;
-          return { mode: state.mode, grantedCapabilities: state.capabilities };
+          return { mode: 'enforced', grantedCapabilities: state.capabilities };
         }
       };
       if (name.endsWith('/api')) return { callFunction({ name }) { calls.push(name); return state.directory; } };

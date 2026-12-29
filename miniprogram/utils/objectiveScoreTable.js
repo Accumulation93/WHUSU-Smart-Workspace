@@ -1,6 +1,7 @@
 'use strict';
 
 const optionTool = require('./scoringScoreOptions');
+const scoreArithmetic = require('./scoreArithmetic');
 
 function text(value) {
   return String(value == null ? '' : value).trim();
@@ -16,19 +17,20 @@ function parseAnswers(values, questions) {
   const fail = invalidIndex => ({ answers: [], score: null, invalidIndex });
   if (!Array.isArray(values) || !Array.isArray(questions) || !questions.length || values.length !== questions.length) return fail(0);
   const answers = [];
-  let total = 0;
+  const total = scoreArithmetic.createScoreSum();
   for (let i = 0; i < questions.length; i++) {
     const value = values[i];
     const q = questions[i];
     const score = typeof value === 'number' || typeof value === 'string' ? optionTool.parseNumber(value) : null;
-    if (score === null || score < q.minValue || score > q.maxValue) return fail(i);
+    const weight = Number(q && q.weight);
+    if (score === null || !Number.isFinite(weight) || weight <= 0 || score < q.minValue || score > q.maxValue) return fail(i);
     if (q.scoreOptions && q.scoreOptions.length) {
       if (!q.scoreOptions.includes(score)) return fail(i);
     } else if (Math.round((score - q.startValue) * 100) % Math.round(q.stepValue * 100) !== 0) return fail(i);
     answers.push(score);
-    total += score * q.weight;
+    total.add(score, weight);
   }
-  return { answers, score: Math.round((total + Math.sign(total) * Number.EPSILON) * 1000) / 1000, invalidIndex: -1 };
+  return { answers, score: total.value(), invalidIndex: -1 };
 }
 
 // 名单列逐项导出，不能回退到可能包含内部标识的 label。避免电子表格将名称、题目解释成公式。
@@ -40,6 +42,49 @@ function safeCell(value) {
 function entryType(target, copy) {
   return Object.prototype.hasOwnProperty.call(copy.sourceTypes, target.sourceType)
     ? copy.sourceTypes[target.sourceType] : copy.customEntry;
+}
+
+// 派生任务的候选已按当前录入人裁剪。人事调整不改变评分版本，不能再用旧名单取交集。
+// 独立配置项的管理员可能收到完整目录，仍须在录入时按手工选定的范围筛选。
+function entryScopeMatches(item, targets) {
+  if (!item.ruleId || item.scope !== 'selected') return true;
+  const ids = new Set(item.targetIds);
+  return ids.size === targets.length && targets.every(row => ids.delete(row.id)
+    && (!item.scopeField || text(row[item.scopeField]) === item.scopeLabel));
+}
+
+function refreshedEntry(items, item, targets) {
+  const latest = items.find(row => row.id === item.id && row.activityId === item.activityId);
+  return latest && latest.ruleId === item.ruleId && latest.canImport && latest.revision === item.revision
+    && latest.locked === item.locked && entryScopeMatches(latest, targets) ? latest : null;
+}
+
+// 分数共用同一版本。遇到版本冲突时仅接受同一份任务的新版本，不能把旧答案套进另一份题目或名单。
+function sameEntryTask(item, latest, activity, nextActivity, data) {
+  if (!nextActivity || nextActivity.locked || nextActivity.id !== activity.id || nextActivity.targetKind !== activity.targetKind
+    || !latest || !latest.canImport || latest.locked || !Number.isSafeInteger(latest.revision)
+    || latest.revision <= item.revision || latest.revision !== data.revision) return false;
+  const fields = ['id', 'activityId', 'ruleId', 'clauseId', 'categoryId', 'name', 'templateId', 'templateSignature', 'scope', 'weight'];
+  if (fields.some(key => latest[key] !== item[key])
+    || JSON.stringify(latest.questions || []) !== JSON.stringify(item.questions || [])) return false;
+  const ids = new Set(item.targetIds);
+  return Array.isArray(latest.targetIds) && ids.size === latest.targetIds.length
+    && latest.targetIds.every(id => ids.delete(id)) && entryScopeMatches(latest, data.targets);
+}
+
+// 只复用已核实的原行。单人录入从原名单取核对码，批量录入复查每条已解析行的核对码。
+function reviewEntryRows(rows, targets, manualTarget) {
+  const byId = new Map(targets.map(row => [row.id, row]));
+  const entries = [];
+  let overwritten = 0;
+  for (const row of rows) {
+    const target = byId.get(row.targetId);
+    const code = manualTarget ? manualTarget.matchCode : row.matchCode;
+    if (!target || !/^R[A-F0-9]{16}$/.test(code) || target.matchCode !== code) return null;
+    if (target.score != null) overwritten++;
+    entries.push({ ...target, incoming: row.score, incomingAnswers: row.answers });
+  }
+  return { entries, overwritten };
 }
 
 function entryRows(targets, copy, targetKind) {
@@ -126,4 +171,4 @@ function parseRows(table, copy, questions, targets, targetKind) {
   return rows.length ? { rows, error: '' } : reject(copy.invalidTable);
 }
 
-module.exports = { buildRows, parseRows, parseDecimal, parseAnswers, entryRows };
+module.exports = { buildRows, parseRows, parseDecimal, parseAnswers, entryRows, entryScopeMatches, refreshedEntry, sameEntryTask, reviewEntryRows };

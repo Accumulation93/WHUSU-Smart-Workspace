@@ -33,7 +33,74 @@ objectIds:form.clauseScopeType==='specific_objects'?form.clauseObjectIds||[]:[],
 groupNames:form.clauseScopeType==='object_groups'?form.clauseGroupNames||[]:[]
 };
 }
-function draftSignature(page){return JSON.stringify([page.data.publicationForm,page.data.pubViewRuleForm,page.data.pubMeritRuleForm]);}
+function draftSignature(page){
+return{
+published:!!page.data.publicationForm.isPublished,
+view:JSON.stringify(page.data.pubViewRuleForm),
+merit:JSON.stringify(page.data.pubMeritRuleForm)
+};
+}
+
+function hasPublicationDraft(page){
+const saved=page._publicationDraftSignature;
+if(!saved)return false;
+const draft=draftSignature(page);
+return draft.published!==saved.published||draft.view!==saved.view||draft.merit!==saved.merit;
+}
+
+
+function currentPublication(page){
+const form=page.data.publicationForm;
+const snapshot=orgSession.getSnapshot();
+const visibility=page._pageVisibilityGeneration;
+const tab=page.data.activeTab;
+return()=>page._pageVisible!==false&&page._pageVisibilityGeneration===visibility
+&&page.data.activeTab===tab&&page.data.publicationForm===form&&orgSession.isCurrent(snapshot);
+}
+function confirmRuleDeletion(page,content,remove,batchSize){
+const current=currentPublication(page);
+const activityId=page.data.publicationForm.activityId;
+appToast.showModal({
+title:batchSize?localeCopy.copy_1338b7f36a:localeCopy.copy_7f31eec657,
+content,
+success:async res=>{
+if(!res.confirm|| !current()|| !requirePublicationWrite(page,'delete'))return;
+try{
+const result=await remove();
+if(!current())return;
+if(result.status!=='success')throw createResultError(result);
+const title=batchSize?localeFormat(localeCopy.copy_813300cf46,[result.count||batchSize]):localeCopy.copy_5398fec054;
+appToast.showToast({title,icon:'success'});
+}catch(error){
+if(!current())return;
+appToast.showToast({title:getErrorText(error,localeCopy.copy_076bb5d383),icon:'none'});
+if(!batchSize)return;
+}
+await page.loadPublicationData(activityId);
+}
+});
+}
+
+async function generatePublicationRules(page,loadingKey,generate){
+if((page.data.loadingMap||{})[loadingKey]|| !requirePublicationWrite(page,'update'))return;
+const{id,activityId}=page.data.publicationForm;
+if(!id)return appToast.showToast({title:localeCopy.copy_477934f658,icon:'none'});
+const current=currentPublication(page);
+page.setLoading(loadingKey,true);
+try{
+const result=await generate(id);
+if(!current())return;
+if(result.status!=='success')throw createResultError(result);
+const parts=[];
+if(result.createdCount>0)parts.push(localeFormat(localeCopy.copy_d50cdab568,[result.createdCount]));
+if(result.skippedCount>0)parts.push(localeFormat(localeCopy.copy_01ed9fb4f4,[result.skippedCount]));
+appToast.showToast({title:parts.length?parts.join('，'):localeCopy.copy_2b3035d391,icon:'success'});
+await page.loadPublicationData(activityId);
+}catch(e){
+if(current())appToast.showToast({title:getErrorText(e,localeCopy.copy_9662ceba48),icon:'none'});
+}finally{page.setLoading(loadingKey,false);}
+}
+
 function natureFields(page,form){
 const value=form||{},natures=page.data.publicationNatures||[],identities=page.data.identityList||[];
 const selected=value.natureIds||[],clauseSelected=value.clauseNatureIds||[];
@@ -102,6 +169,57 @@ showActionIssue(changed?'changed':'forbidden');
 return false;
 }
 
+
+function filteredPublicationRules(key,rows,filters){
+const all=localeCopy.copy_31d4595959;
+return{
+[key+'Filters']:filters,
+[key+'ListView']:rows.filter(row=>
+(filters.department===all||row.granteeDepartment===filters.department)&&
+(filters.identity===all||row.granteeIdentity===filters.identity)),
+[key+'SelectedIds']:{},
+[key+'AllSelected']:false
+};
+}
+
+function publicationRuleState(key,rows,previous){
+const all=localeCopy.copy_31d4595959;
+const options=field=>[all,...Array.from(new Set(rows.map(row=>row[field]).filter(Boolean)))
+.sort((a,b)=>a.localeCompare(b,'zh-CN'))];
+const departments=options('granteeDepartment');
+const identities=options('granteeIdentity');
+return{
+[key+'List']:rows,
+[key+'FilterOptions']:{departments,identities},
+...filteredPublicationRules(key,rows,{
+department:previous&&departments.includes(previous.department)?previous.department:all,
+identity:previous&&identities.includes(previous.identity)?previous.identity:all
+})
+};
+}
+
+function changePublicationFilter(page,key,event){
+const field=event.currentTarget.dataset.field;
+const options=page.data[key+'FilterOptions'][field==='identity'?'identities':'departments'];
+const value=options[Number(event.detail.value)];
+if(!value||page.data[key+'Filters'][field]===value)return;
+page.setData(filteredPublicationRules(key,page.data[key+'List'],{...page.data[key+'Filters'],[field]:value}));
+}
+
+function selectPublicationRules(page,key,action,id){
+const rows=page.data[key+'ListView'];
+if(!rows.length||(!canPublish(page,'update')&& !canPublish(page,'delete')))return;
+if(action==='one'&& !rows.some(row=>row.id===id))return;
+const previous=page.data[key+'SelectedIds'];
+const selected={};
+for(const row of rows){
+const checked=action==='all'? !page.data[key+'AllSelected']
+:(action==='reverse'||row.id===id)? !previous[row.id]:previous[row.id];
+if(checked)selected[row.id]=true;
+}
+page.setData({[key+'SelectedIds']:selected,[key+'AllSelected']:rows.every(row=>selected[row.id])});
+}
+
 function emptyMeritSummaryState(){
 return{
 meritSummaryGroups:[],
@@ -165,7 +283,7 @@ retryPublicationData(){
 if(this.data.publicationCandidatesLoadFailed)return this.loadPublicationActivityOptions();
 return this.loadPublicationData(this.data.publicationForm.activityId);
 },
-async loadPublicationActivityOptions(){
+async loadPublicationActivityOptions(submitted){
 const request=orgSession.beginRequest(this,'publicationActivityOptions');
 this.setData({publicationsLoading:true,publicationCanCreate:false,publicationAccess:{},
 publicationCandidatesLoadFailed:false,publicationLoadFailed:false});
@@ -187,11 +305,13 @@ const previous=String(this.data.publicationForm.activityId||'');
 const selected=options.find(activity=>activity.id===previous)
 ||options.find(activity=>activity.id===currentActivityId)||options[0];
 const activityId=selected?selected.id:'';
+const savedHere=submitted&&submitted.activityId===activityId&&previous===activityId;
 this.setData({
 publicationActivityOptions:options,
-publicationForm:{id:'',activityId,activityName:selected?selected.name:'',isPublished:false}
+publicationForm:{id:'',activityId,activityName:selected?selected.name:'',
+isPublished:savedHere?this.data.publicationForm.isPublished:false}
 });
-await this.loadPublicationData(activityId);
+await this.loadPublicationData(activityId,savedHere?submitted:undefined);
 }catch(e){
 if(orgSession.isRequestCurrent(this,request)){
 this.setData({publicationCandidatesLoadFailed:true,publicationLoadFailed:true,
@@ -201,7 +321,7 @@ publicationActivityOptions:[],publicationExportOnly:false});
 if(orgSession.isRequestCurrent(this,request))this.setData({publicationsLoading:false});
 }
 },
-async loadPublicationData(activityId){
+async loadPublicationData(activityId,submitted){
 const request=orgSession.beginRequest(this,'publicationData');
 const selectedActivityId=String(activityId||'');
 this.setData({publicationAccess:{},publicationCanCreate:false,publicationExportOnly:false,expandedPublicationRuleId:''});
@@ -226,9 +346,13 @@ designationList:[],
 publicationAssignmentCandidates:[],publicationObjectCandidates:[],publicationObjectGroups:[],
 ...emptyMeritSummaryState()
 });
+this._publicationDraftSignature=canCreate?draftSignature(this):'';
 return;
 }
-if(this._publicationLoadedActivity!==selectedActivityId|| !orgSession.isCurrent(this._publicationLoadedSession))this.setData(Object.assign(emptyMeritSummaryState(),{pubViewRuleList:[],pubViewRuleListView:[],pubMeritRuleList:[],pubMeritRuleListView:[],designationList:[],publicationAssignmentCandidates:[]}));
+const sameActivity=this._publicationLoadedActivity===selectedActivityId&&orgSession.isCurrent(this._publicationLoadedSession);
+let savedPublished=false;
+let previousDraft;
+if(!sameActivity)this.setData(Object.assign(emptyMeritSummaryState(),{pubViewRuleList:[],pubViewRuleListView:[],pubMeritRuleList:[],pubMeritRuleListView:[],designationList:[],publicationAssignmentCandidates:[]}));
 this.setLoading('publications',true);
 try{
 const result=await this.callCloud('getResultPublication',{activityId});
@@ -238,6 +362,12 @@ if(result.status==='success'){
 this._publicationLoadedActivity=selectedActivityId;
 this._publicationLoadedSession=orgSession.getSnapshot();
 const pub=result.publication;
+savedPublished= !!(pub&&pub.isPublished);
+const before=this.data.publicationForm;
+previousDraft=sameActivity&&pub&&pub.id===before.id&&this._publicationDraftSignature;
+const editable=this.data.authorizationEnforced?result.access&&result.access.update:this.data.canUpdatePublications;
+const keepToggle=editable&&(submitted?before.isPublished!==submitted.isPublished
+:previousDraft&&before.isPublished!==previousDraft.published);
 const targetKind=result.targetKind||candidate&&candidate.targetKind||'person';
 const objectCandidates=publicationObjects(result,pickerList);
 this.setData({publicationTargetKind:targetKind,publicationObjectCandidates:objectCandidates,publicationObjectGroups:[...new Set(objectCandidates.map(item=>item.groupName).filter(Boolean))],viewScopeOptions:targetKind==='object'?objectScopes:utils.VIEW_SCOPE_OPTIONS,meritScopeOptions:targetKind==='object'?objectScopes:meritScopeOptions('all_people')});
@@ -251,16 +381,12 @@ publicationAccess:this.data.authorizationEnforced?result.access||{}:{
 update:this.data.canUpdatePublications===true,delete:this.data.canDeletePublications===true,
 export:this.data.canExportPublications===true
 },
-publicationForm:pub?{id:pub.id,activityId:pub.activityId,activityName:this.data.publicationForm.activityName,isPublished:!!pub.isPublished}:{id:'',activityId,activityName:this.data.publicationForm.activityName,isPublished:false},
-pubViewRuleList:viewRules,pubViewRuleListView:viewRules,
-pubMeritRuleList:meritRules,pubMeritRuleListView:meritRules,
+publicationForm:pub?{id:pub.id,activityId:pub.activityId,activityName:before.activityName,isPublished:keepToggle?before.isPublished:savedPublished}:{id:'',activityId,activityName:before.activityName,isPublished:false},
+...publicationRuleState('pubViewRule',viewRules,sameActivity&&this.data.pubViewRuleFilters),
+...publicationRuleState('pubMeritRule',meritRules,sameActivity&&this.data.pubMeritRuleFilters),
 designationList:result.meritListDesignations||[],
-publicationAssignmentCandidates:pickerList(result.assignmentCandidates),
-pubViewRuleSelectedIds:{},pubViewRuleAllSelected:false,
-pubMeritRuleSelectedIds:{},pubMeritRuleAllSelected:false
+publicationAssignmentCandidates:pickerList(result.assignmentCandidates)
 });
-this.rebuildPubViewRuleFilters(viewRules);
-this.rebuildPubMeritRuleFilters(meritRules);
 this.setData({pubViewRuleForm:natureFields(this,this.data.pubViewRuleForm),pubMeritRuleForm:natureFields(this,this.data.pubMeritRuleForm)});
 if(pub)await this.loadMeritListSummary(activityId);
 }else{
@@ -274,9 +400,14 @@ this.setData({publicationLoadFailed:true});
 if(orgSession.isRequestCurrent(this,request)){
 this.setLoading('publications',false);
 const publicationId=this.data.publicationForm.id;
-if(publicationId&&this.data.pubViewRuleForm.publicationId!==publicationId)this.startNewPubViewRule();
-if(publicationId&&this.data.pubMeritRuleForm.publicationId!==publicationId)this.startNewPubMeritRule();
-this._publicationDraftSignature=draftSignature(this);
+if(publicationId&&canPublish(this,'update')){
+if(this.data.pubViewRuleForm.publicationId!==publicationId)this.startNewPubViewRule();
+if(this.data.pubMeritRuleForm.publicationId!==publicationId)this.startNewPubMeritRule();
+}
+
+if(!this.data.publicationLoadFailed){
+this._publicationDraftSignature={...(previousDraft||draftSignature(this)),published:savedPublished};
+}
 }
 },
 
@@ -425,10 +556,10 @@ async onPublicationActivityChange(e){
 const idx=parseInt(e.detail.value,10);
 const activity=this.data.publicationActivityOptions[idx];
 if(activity&&activity.id!==this.data.publicationForm.activityId){
-const expected=orgSession.getSnapshot();
-if(this._publicationDraftSignature&&draftSignature(this)!==this._publicationDraftSignature){
+const current=currentPublication(this);
+if(hasPublicationDraft(this)){
 const confirmed=await new Promise(resolve=>appToast.showModal({title:extension.switchActivityTitle,content:extension.switchActivityConfirm,confirmText:extension.confirmSwitch,cancelText:extension.cancelSwitch,success:result=>resolve(!!result.confirm),fail:()=>resolve(false)}));
-if(!confirmed|| !orgSession.isCurrent(expected))return;
+if(!confirmed|| !current())return;
 }
 const activityId=activity.id||'';
 
@@ -452,69 +583,27 @@ await this.loadPublicationData(activityId);
 onPublicationToggle(e){this.setData({'publicationForm.isPublished':!!e.detail.value});},
 
 async savePublication(){
-if(!requirePublicationWrite(this,this.data.publicationForm.id?'update':'create'))return;
+if((this.data.loadingMap||{}).savePublication|| !requirePublicationWrite(this,this.data.publicationForm.id?'update':'create'))return;
 const form=this.data.publicationForm;
 if(!form.activityId){appToast.showToast({title:localeCopy.copy_21368b3e76,icon:'none'});return;}
-const expected=orgSession.getSnapshot();
+const current=currentPublication(this);
+const submitted={activityId:form.activityId,isPublished:form.isPublished};
 this.setLoading('savePublication',true);
 try{
-const result=await this.callCloud('saveResultPublication',{activityId:form.activityId,isPublished:form.isPublished});
+const result=await this.callCloud('saveResultPublication',submitted);
+if(!current())return;
 if(result.status==='success'){
 appToast.showToast({title:localeCopy.copy_0aacec2714,icon:'success'});
-if(orgSession.isCurrent(expected)&&this.data.publicationForm.activityId===form.activityId){
-if(this.data.authorizationEnforced&& !form.id)await this.loadPublicationActivityOptions();
-else await this.loadPublicationData(form.activityId);
-}
+if(this.data.authorizationEnforced&& !form.id)await this.loadPublicationActivityOptions(submitted);
+else await this.loadPublicationData(form.activityId,submitted);
 }else{appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_215e3c57da),icon:'none'});}
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});}
-this.setLoading('savePublication',false);
+}catch(e){
+if(current())appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});
+}finally{this.setLoading('savePublication',false);}
 },
 
-
-
-rebuildPubViewRuleFilters(list){
-const depts=new Set();const idents=new Set();
-(list||[]).forEach(r=>{if(r.granteeDepartment)depts.add(r.granteeDepartment);if(r.granteeIdentity)idents.add(r.granteeIdentity);});
-this.setData({
-pubViewRuleFilterOptions:{departments:[localeCopy.copy_31d4595959,...Array.from(depts).sort((a,b)=>a.localeCompare(b,'zh-CN'))],identities:[localeCopy.copy_31d4595959,...Array.from(idents).sort((a,b)=>a.localeCompare(b,'zh-CN'))]},
-pubViewRuleListView:list||[]
-});
-},
-
-rebuildPubMeritRuleFilters(list){
-const depts=new Set();const idents=new Set();
-(list||[]).forEach(r=>{if(r.granteeDepartment)depts.add(r.granteeDepartment);if(r.granteeIdentity)idents.add(r.granteeIdentity);});
-this.setData({
-pubMeritRuleFilterOptions:{departments:[localeCopy.copy_31d4595959,...Array.from(depts).sort((a,b)=>a.localeCompare(b,'zh-CN'))],identities:[localeCopy.copy_31d4595959,...Array.from(idents).sort((a,b)=>a.localeCompare(b,'zh-CN'))]},
-pubMeritRuleListView:list||[]
-});
-},
-
-onPubViewRuleFilterChange(e){
-const field=e.currentTarget.dataset.field;
-const optionKey=field==='identity'?'identities':'departments';
-const options=(this.data.pubViewRuleFilterOptions||{})[optionKey]||[localeCopy.copy_31d4595959];
-const value=options[Number(e.detail.value)]||localeCopy.copy_31d4595959;
-const next={...this.data.pubViewRuleFilters,[field]:value};
-this.setData({pubViewRuleFilters:next});
-let list=this.data.pubViewRuleList||[];
-if(next.department&&next.department!==localeCopy.copy_31d4595959)list=list.filter(r=>r.granteeDepartment===next.department);
-if(next.identity&&next.identity!==localeCopy.copy_31d4595959)list=list.filter(r=>r.granteeIdentity===next.identity);
-this.setData({pubViewRuleListView:list,pubViewRuleSelectedIds:{},pubViewRuleAllSelected:false});
-},
-
-onPubMeritRuleFilterChange(e){
-const field=e.currentTarget.dataset.field;
-const optionKey=field==='identity'?'identities':'departments';
-const options=(this.data.pubMeritRuleFilterOptions||{})[optionKey]||[localeCopy.copy_31d4595959];
-const value=options[Number(e.detail.value)]||localeCopy.copy_31d4595959;
-const next={...this.data.pubMeritRuleFilters,[field]:value};
-this.setData({pubMeritRuleFilters:next});
-let list=this.data.pubMeritRuleList||[];
-if(next.department&&next.department!==localeCopy.copy_31d4595959)list=list.filter(r=>r.granteeDepartment===next.department);
-if(next.identity&&next.identity!==localeCopy.copy_31d4595959)list=list.filter(r=>r.granteeIdentity===next.identity);
-this.setData({pubMeritRuleListView:list,pubMeritRuleSelectedIds:{},pubMeritRuleAllSelected:false});
-},
+onPubViewRuleFilterChange(e){changePublicationFilter(this,'pubViewRule',e);},
+onPubMeritRuleFilterChange(e){changePublicationFilter(this,'pubMeritRule',e);},
 
 
 
@@ -535,26 +624,33 @@ revealScoringEditor(this,'#scoring-view-rule-editor');
 },
 
 async savePubViewRule(){
-if(!requirePublicationWrite(this,'update'))return;
+if((this.data.loadingMap||{}).savePubViewRule|| !requirePublicationWrite(this,'update'))return;
+const current=currentPublication(this);
 const f=this.data.pubViewRuleForm;
-if(!await this.confirmPublicationNatures(f)||this.data.pubViewRuleForm!==f|| !requirePublicationWrite(this,'update'))return;
+if(!await this.confirmPublicationNatures(f)|| !current()||this.data.pubViewRuleForm!==f
+||(this.data.loadingMap||{}).savePubViewRule|| !requirePublicationWrite(this,'update'))return;
 if(!f.granteeDepartmentId|| !f.granteeIdentityId){appToast.showToast({title:localeCopy.viewerScopeRequired,icon:'none'});return;}
 if(!f.publicationId||f.publicationId!==this.data.publicationForm.id){appToast.showToast({title:localeCopy.copy_0dff72de43,icon:'none'});return;}
+const submitted=JSON.stringify(f);
 this.setLoading('savePubViewRule',true);
 try{
 const result=await this.callCloud('savePubViewRule',{id:f.id,natureIds:f.natureIds,publicationId:f.publicationId,granteeDepartmentId:f.granteeDepartmentId,granteeIdentityId:f.granteeIdentityId,clauses:f.clauses.map(c=>({objectIds:c.objectIds||[],groupNames:c.groupNames||[],natureIds:c.natureIds,scopeType:c.scopeType,targetIdentityId:c.targetIdentityId,displayMode:c.displayMode||'score',gradeBands:c.displayMode==='grade'?(c.gradeBands||[]):[]}))});
-if(result.status==='success'){appToast.showToast({title:localeCopy.copy_0aacec2714,icon:'success'});this.startNewPubViewRule();this.loadPublicationData(this.data.publicationForm.activityId);}
-else{appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_215e3c57da),icon:'none'});}
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});}
-this.setLoading('savePubViewRule',false);
+if(!current())return;
+if(result.status!=='success')throw createResultError(result);
+appToast.showToast({title:localeCopy.copy_0aacec2714,icon:'success'});
+if(this.data.pubViewRuleForm===f&&JSON.stringify(f)===submitted)this.startNewPubViewRule();
+else if(this.data.pubViewRuleForm===f&& !f.id&&result.id)this.setData({'pubViewRuleForm.id':result.id});
+await this.loadPublicationData(this.data.publicationForm.activityId);
+}catch(e){
+if(current())appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});
+}finally{this.setLoading('savePubViewRule',false);}
 },
 
 async deletePubViewRule(e){
 if(!requirePublicationWrite(this,'delete'))return;
 const ruleId=e.currentTarget.dataset.id;
 if(!ruleId)return;
-const that=this;
-appToast.showModal({title:localeCopy.copy_7f31eec657,content:localeCopy.copy_1c746ef3fb,success:async(res)=>{if(!res.confirm)return;try{const r=await that.callCloud('deletePubViewRule',{ruleId});if(r.status==='success'){appToast.showToast({title:localeCopy.copy_5398fec054,icon:'success'});that.loadPublicationData(that.data.publicationForm.activityId);}else{appToast.showToast({title:getErrorText(createResultError(r),localeCopy.copy_076bb5d383),icon:'none'});}}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_076bb5d383),icon:'none'});}}});
+confirmRuleDeletion(this,localeCopy.copy_1c746ef3fb,()=>this.callCloud('deletePubViewRule',{ruleId}));
 },
 
 
@@ -634,29 +730,16 @@ onPubViewRuleDeptChange(e){const dept=this.data.departmentList[parseInt(e.detail
 onPubViewRuleIdentChange(e){const ident=this.data.pubViewRuleForm.applicableIdentities[parseInt(e.detail.value,10)];if(ident)this.setData({'pubViewRuleForm.granteeIdentityId':ident.id,'pubViewRuleForm.granteeIdentity':ident.name});},
 
 
-togglePubViewRuleSelection(e){if(!canPublish(this,'update')&& !requirePublicationWrite(this,'delete'))return;const id=e.currentTarget.dataset.id;const map={...this.data.pubViewRuleSelectedIds};map[id]= !map[id];const allSel=this.data.pubViewRuleListView.every(r=>map[r.id]);this.setData({pubViewRuleSelectedIds:map,pubViewRuleAllSelected:allSel});},
-toggleSelectAllPubViewRules(){const allSel= !this.data.pubViewRuleAllSelected;const map={};if(allSel)this.data.pubViewRuleListView.forEach(r=>{map[r.id]=true;});this.setData({pubViewRuleSelectedIds:map,pubViewRuleAllSelected:allSel});},
-reverseSelectPubViewRules(){const map={};this.data.pubViewRuleListView.forEach(r=>{map[r.id]= !this.data.pubViewRuleSelectedIds[r.id];});this.setData({pubViewRuleSelectedIds:map,pubViewRuleAllSelected:this.data.pubViewRuleListView.every(r=>map[r.id])});},
+togglePubViewRuleSelection(e){selectPublicationRules(this,'pubViewRule','one',e.currentTarget.dataset.id);},
+toggleSelectAllPubViewRules(){selectPublicationRules(this,'pubViewRule','all');},
+reverseSelectPubViewRules(){selectPublicationRules(this,'pubViewRule','reverse');},
 
 async batchDeletePubViewRules(){
 if(!requirePublicationWrite(this,'delete'))return;
 const ids=Object.keys(this.data.pubViewRuleSelectedIds).filter(id=>this.data.pubViewRuleSelectedIds[id]);
 if(!ids.length){appToast.showToast({title:localeCopy.copy_fe25ffc934,icon:'none'});return;}
-const that=this;
-appToast.showModal({title:localeCopy.copy_1338b7f36a,content:localeFormat(localeCopy.copy_80406a7947,[ids.length]),success:async(res)=>{
-if(!res.confirm)return;
-try{
-const result=await that.callCloud('batchDeletePubViewRules',{ruleIds:ids});
-if(result.status==='success'){
-appToast.showToast({title:localeFormat(localeCopy.copy_813300cf46,[result.count||ids.length]),icon:'success'});
-}else{
-appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_076bb5d383),icon:'none'});
-}
-}catch(error){
-appToast.showToast({title:getErrorText(error,localeCopy.copy_076bb5d383),icon:'none'});
-}
-await that.loadPublicationData(that.data.publicationForm.activityId);
-}});
+confirmRuleDeletion(this,localeFormat(localeCopy.copy_80406a7947,[ids.length]),
+()=>this.callCloud('batchDeletePubViewRules',{ruleIds:ids}),ids.length);
 },
 
 
@@ -678,26 +761,33 @@ revealScoringEditor(this,'#scoring-merit-rule-editor');
 },
 
 async savePubMeritRule(){
-if(!requirePublicationWrite(this,'update'))return;
+if((this.data.loadingMap||{}).savePubMeritRule|| !requirePublicationWrite(this,'update'))return;
+const current=currentPublication(this);
 const f=this.data.pubMeritRuleForm;
-if(!await this.confirmPublicationNatures(f)||this.data.pubMeritRuleForm!==f|| !requirePublicationWrite(this,'update'))return;
+if(!await this.confirmPublicationNatures(f)|| !current()||this.data.pubMeritRuleForm!==f
+||(this.data.loadingMap||{}).savePubMeritRule|| !requirePublicationWrite(this,'update'))return;
 if(!f.granteeDepartmentId|| !f.granteeIdentityId){appToast.showToast({title:localeCopy.meritDesignatorScopeRequired,icon:'none'});return;}
 if(!f.publicationId||f.publicationId!==this.data.publicationForm.id){appToast.showToast({title:localeCopy.copy_0dff72de43,icon:'none'});return;}
+const submitted=JSON.stringify(f);
 this.setLoading('savePubMeritRule',true);
 try{
 const result=await this.callCloud('savePubMeritRule',{id:f.id,natureIds:f.natureIds,publicationId:f.publicationId,granteeDepartmentId:f.granteeDepartmentId,granteeIdentityId:f.granteeIdentityId,clauses:f.clauses.map(c=>({objectIds:c.objectIds||[],groupNames:c.groupNames||[],natureIds:c.natureIds,scopeType:c.scopeType,targetIdentityId:c.targetIdentityId,quotaLimit:c.quotaLimit,requireExactQuota:c.requireExactQuota}))});
-if(result.status==='success'){appToast.showToast({title:localeCopy.copy_0aacec2714,icon:'success'});this.startNewPubMeritRule();this.loadPublicationData(this.data.publicationForm.activityId);}
-else{appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_215e3c57da),icon:'none'});}
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});}
-this.setLoading('savePubMeritRule',false);
+if(!current())return;
+if(result.status!=='success')throw createResultError(result);
+appToast.showToast({title:localeCopy.copy_0aacec2714,icon:'success'});
+if(this.data.pubMeritRuleForm===f&&JSON.stringify(f)===submitted)this.startNewPubMeritRule();
+else if(this.data.pubMeritRuleForm===f&& !f.id&&result.id)this.setData({'pubMeritRuleForm.id':result.id});
+await this.loadPublicationData(this.data.publicationForm.activityId);
+}catch(e){
+if(current())appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});
+}finally{this.setLoading('savePubMeritRule',false);}
 },
 
 async deletePubMeritRule(e){
 if(!requirePublicationWrite(this,'delete'))return;
 const ruleId=e.currentTarget.dataset.id;
 if(!ruleId)return;
-const that=this;
-appToast.showModal({title:localeCopy.copy_7f31eec657,content:localeCopy.copy_323c50bf75,success:async(res)=>{if(!res.confirm)return;try{const r=await that.callCloud('deletePubMeritRule',{ruleId});if(r.status==='success'){appToast.showToast({title:localeCopy.copy_5398fec054,icon:'success'});that.loadPublicationData(that.data.publicationForm.activityId);}else{appToast.showToast({title:getErrorText(createResultError(r),localeCopy.copy_076bb5d383),icon:'none'});}}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_076bb5d383),icon:'none'});}}});
+confirmRuleDeletion(this,localeCopy.copy_323c50bf75,()=>this.callCloud('deletePubMeritRule',{ruleId}));
 },
 
 
@@ -734,73 +824,28 @@ onPubMeritRuleDeptChange(e){const dept=this.data.departmentList[parseInt(e.detai
 onPubMeritRuleIdentChange(e){const ident=this.data.pubMeritRuleForm.applicableIdentities[parseInt(e.detail.value,10)];if(ident)this.setData({'pubMeritRuleForm.granteeIdentityId':ident.id,'pubMeritRuleForm.granteeIdentity':ident.name});},
 
 
-togglePubMeritRuleSelection(e){if(!canPublish(this,'update')&& !requirePublicationWrite(this,'delete'))return;const id=e.currentTarget.dataset.id;const map={...this.data.pubMeritRuleSelectedIds};map[id]= !map[id];const allSel=this.data.pubMeritRuleListView.every(r=>map[r.id]);this.setData({pubMeritRuleSelectedIds:map,pubMeritRuleAllSelected:allSel});},
-toggleSelectAllPubMeritRules(){const allSel= !this.data.pubMeritRuleAllSelected;const map={};if(allSel)this.data.pubMeritRuleListView.forEach(r=>{map[r.id]=true;});this.setData({pubMeritRuleSelectedIds:map,pubMeritRuleAllSelected:allSel});},
-reverseSelectPubMeritRules(){const map={};this.data.pubMeritRuleListView.forEach(r=>{map[r.id]= !this.data.pubMeritRuleSelectedIds[r.id];});this.setData({pubMeritRuleSelectedIds:map,pubMeritRuleAllSelected:this.data.pubMeritRuleListView.every(r=>map[r.id])});},
+togglePubMeritRuleSelection(e){selectPublicationRules(this,'pubMeritRule','one',e.currentTarget.dataset.id);},
+toggleSelectAllPubMeritRules(){selectPublicationRules(this,'pubMeritRule','all');},
+reverseSelectPubMeritRules(){selectPublicationRules(this,'pubMeritRule','reverse');},
 
 async batchDeletePubMeritRules(){
 if(!requirePublicationWrite(this,'delete'))return;
 const ids=Object.keys(this.data.pubMeritRuleSelectedIds).filter(id=>this.data.pubMeritRuleSelectedIds[id]);
 if(!ids.length){appToast.showToast({title:localeCopy.copy_fe25ffc934,icon:'none'});return;}
-const that=this;
-appToast.showModal({title:localeCopy.copy_1338b7f36a,content:localeFormat(localeCopy.copy_80406a7947,[ids.length]),success:async(res)=>{
-if(!res.confirm)return;
-try{
-const result=await that.callCloud('batchDeletePubMeritRules',{ruleIds:ids});
-if(result.status==='success'){
-appToast.showToast({title:localeFormat(localeCopy.copy_813300cf46,[result.count||ids.length]),icon:'success'});
-}else{
-appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_076bb5d383),icon:'none'});
-}
-}catch(error){
-appToast.showToast({title:getErrorText(error,localeCopy.copy_076bb5d383),icon:'none'});
-}
-await that.loadPublicationData(that.data.publicationForm.activityId);
-}});
+confirmRuleDeletion(this,localeFormat(localeCopy.copy_80406a7947,[ids.length]),
+()=>this.callCloud('batchDeletePubMeritRules',{ruleIds:ids}),ids.length);
 },
 
 
 
 async generatePubViewRules(){
-if(!requirePublicationWrite(this,'update'))return;
-const pubId=this.data.publicationForm.id;
-if(!pubId){appToast.showToast({title:localeCopy.copy_477934f658,icon:'none'});return;}
-this.setLoading('generatePubViewRules',true);
-try{
-const result=await this.callCloud('generatePubViewRules',{publicationId:pubId});
-if(result.status==='success'){
-const parts=[];
-if(result.createdCount>0)parts.push(localeFormat(localeCopy.copy_d50cdab568,[result.createdCount]));
-if(result.skippedCount>0)parts.push(localeFormat(localeCopy.copy_01ed9fb4f4,[result.skippedCount]));
-const msg=parts.length>0?parts.join('，'):localeCopy.copy_2b3035d391;
-appToast.showToast({title:msg,icon:'success'});
-this.loadPublicationData(this.data.publicationForm.activityId);
-}else{
-appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_9662ceba48),icon:'none'});
-}
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_9662ceba48),icon:'none'});}
-this.setLoading('generatePubViewRules',false);
+return generatePublicationRules(this,'generatePubViewRules',
+publicationId=>this.callCloud('generatePubViewRules',{publicationId}));
 },
 
 async generatePubMeritRules(){
-if(!requirePublicationWrite(this,'update'))return;
-const pubId=this.data.publicationForm.id;
-if(!pubId){appToast.showToast({title:localeCopy.copy_477934f658,icon:'none'});return;}
-this.setLoading('generatePubMeritRules',true);
-try{
-const result=await this.callCloud('generatePubMeritRules',{publicationId:pubId});
-if(result.status==='success'){
-const parts=[];
-if(result.createdCount>0)parts.push(localeFormat(localeCopy.copy_d50cdab568,[result.createdCount]));
-if(result.skippedCount>0)parts.push(localeFormat(localeCopy.copy_01ed9fb4f4,[result.skippedCount]));
-const msg=parts.length>0?parts.join('，'):localeCopy.copy_2b3035d391;
-appToast.showToast({title:msg,icon:'success'});
-this.loadPublicationData(this.data.publicationForm.activityId);
-}else{
-appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_9662ceba48),icon:'none'});
-}
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_9662ceba48),icon:'none'});}
-this.setLoading('generatePubMeritRules',false);
+return generatePublicationRules(this,'generatePubMeritRules',
+publicationId=>this.callCloud('generatePubMeritRules',{publicationId}));
 },
 
 
@@ -944,21 +989,22 @@ if(picker.limit&&assignmentIds.length>picker.limit){
 const copy=isObject(this)?extension.objectAwardSelection:awardCopy;
 return appToast.showToast({title:copy.selectFewer.replace('{extra}',assignmentIds.length-picker.limit),icon:'none'});
 }
+const current=currentPublication(this);
 this.setLoading('saveDesignations',true);
 try{
 const result=await this.callCloud('saveMeritListDesignations',{clauseId,publicationId:pubId,...(isObject(this)?{designationObjectIds:assignmentIds}:{designationAssignmentIds:assignmentIds})});
-if(this._publicationPicker!==picker||this.data.publicationForm.id!==pubId)return;
+if(!current()||this._publicationPicker!==picker||this.data.publicationForm.id!==pubId)return;
 if(result.status==='success'){
 const copy=isObject(this)?extension.objectAwardSelection:awardCopy;
 appToast.showToast({title:copy.saveSuccess,icon:'success'});
 this.setLoading('saveDesignations',false);
 this.closeDesignationPicker();
-await this.loadPublicationData(this.data.publicationForm.activityId);
+await this.loadPublicationData(activityId);
 }else{
 appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_215e3c57da),icon:'none'});
 }
 }catch(e){
-if(this._publicationPicker===picker&& !e.silent)appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});
+if(current()&&this._publicationPicker===picker&& !e.silent)appToast.showToast({title:getErrorText(e,localeCopy.copy_215e3c57da),icon:'none'});
 }finally{
 if(this._publicationPicker===picker)this.setLoading('saveDesignations',false);
 }
@@ -995,9 +1041,9 @@ const form=this.data.pubViewRuleForm;
 const templateClauses=(form.clauses||[]).map(c=>({objectIds:c.objectIds||[],groupNames:c.groupNames||[],natureIds:c.natureIds,scopeType:c.scopeType,targetIdentityId:c.targetIdentityId,displayMode:c.displayMode||'score',gradeBands:c.displayMode==='grade'?(c.gradeBands||[]):[]}));
 const selected=(this.data.pubViewRuleList||[]).filter(item=>this.data.pubViewRuleSelectedIds[item.id]);
 if(!selected.length){appToast.showToast({title:localeCopy.copy_78e3986a7f,icon:'none'});return;}
-const expected=orgSession.getSnapshot();
-if(!await confirmReplaceRules(selected,false)|| !orgSession.isCurrent(expected)||this.data.publicationForm.id!==pubId||this.data.pubBatchRunning|| !requirePublicationWrite(this,'update'))return;
-if(!await this.confirmPublicationBatchNatures(form,selected)|| !orgSession.isCurrent(expected)||this.data.pubViewRuleForm!==form|| !requirePublicationWrite(this,'update'))return;
+const current=currentPublication(this);
+if(!await confirmReplaceRules(selected,false)|| !current()||this.data.publicationForm.id!==pubId||this.data.pubBatchRunning|| !requirePublicationWrite(this,'update'))return;
+if(!await this.confirmPublicationBatchNatures(form,selected)|| !current()||this.data.pubViewRuleForm!==form||this.data.pubBatchRunning|| !requirePublicationWrite(this,'update'))return;
 this.setData({pubBatchRunning:true});
 this.setLoading('batchSavePubViewRules',true);
 try{
@@ -1010,14 +1056,16 @@ granteeIdentityId:item.granteeIdentityId,
 clauses:templateClauses
 }));
 const result=await this.callCloud('batchSavePubViewRules',{rules});
+if(!current())return;
 if(result.status==='success'){
 appToast.showToast({title:localeFormat(localeCopy.copy_9d5c7b0e2b,[result.count||selected.length]),icon:'success'});
 }else{
 appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_0531ed9e78),icon:'none'});
 }
 await this.loadPublicationData(this.data.publicationForm.activityId);
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_0531ed9e78),icon:'none'});}
-finally{
+}catch(e){
+if(current())appToast.showToast({title:getErrorText(e,localeCopy.copy_0531ed9e78),icon:'none'});
+}finally{
 this.setLoading('batchSavePubViewRules',false);
 this.setData({pubBatchRunning:false});
 }
@@ -1034,9 +1082,9 @@ const form=this.data.pubMeritRuleForm;
 const templateClauses=(form.clauses||[]).map(c=>({objectIds:c.objectIds||[],groupNames:c.groupNames||[],natureIds:c.natureIds,scopeType:c.scopeType,targetIdentityId:c.targetIdentityId,quotaLimit:c.quotaLimit||0,requireExactQuota:c.requireExactQuota||false}));
 const selected=(this.data.pubMeritRuleList||[]).filter(item=>this.data.pubMeritRuleSelectedIds[item.id]);
 if(!selected.length){appToast.showToast({title:localeCopy.copy_78e3986a7f,icon:'none'});return;}
-const expected=orgSession.getSnapshot();
-if(!await confirmReplaceRules(selected,true)|| !orgSession.isCurrent(expected)||this.data.publicationForm.id!==pubId||this.data.pubBatchRunning|| !requirePublicationWrite(this,'update'))return;
-if(!await this.confirmPublicationBatchNatures(form,selected)|| !orgSession.isCurrent(expected)||this.data.pubMeritRuleForm!==form|| !requirePublicationWrite(this,'update'))return;
+const current=currentPublication(this);
+if(!await confirmReplaceRules(selected,true)|| !current()||this.data.publicationForm.id!==pubId||this.data.pubBatchRunning|| !requirePublicationWrite(this,'update'))return;
+if(!await this.confirmPublicationBatchNatures(form,selected)|| !current()||this.data.pubMeritRuleForm!==form||this.data.pubBatchRunning|| !requirePublicationWrite(this,'update'))return;
 this.setData({pubBatchRunning:true});
 this.setLoading('batchSavePubMeritRules',true);
 try{
@@ -1049,14 +1097,16 @@ granteeIdentityId:item.granteeIdentityId,
 clauses:templateClauses
 }));
 const result=await this.callCloud('batchSavePubMeritRules',{rules});
+if(!current())return;
 if(result.status==='success'){
 appToast.showToast({title:localeFormat(localeCopy.copy_9d5c7b0e2b,[result.count||selected.length]),icon:'success'});
 }else{
 appToast.showToast({title:getErrorText(createResultError(result),localeCopy.copy_0531ed9e78),icon:'none'});
 }
 await this.loadPublicationData(this.data.publicationForm.activityId);
-}catch(e){appToast.showToast({title:getErrorText(e,localeCopy.copy_0531ed9e78),icon:'none'});}
-finally{
+}catch(e){
+if(current())appToast.showToast({title:getErrorText(e,localeCopy.copy_0531ed9e78),icon:'none'});
+}finally{
 this.setLoading('batchSavePubMeritRules',false);
 this.setData({pubBatchRunning:false});
 }

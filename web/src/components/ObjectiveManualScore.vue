@@ -9,7 +9,7 @@
     <span v-if="target.description" class="field-hint break-all">{{ target.description }}</span>
     <div class="row row-wrap">
       <strong class="break-all">{{ activity.name }}</strong>
-      <strong class="break-all">{{ item.name }}</strong>
+      <strong class="break-all">{{ ui.scopedName(item.name, item.scopeLabel) }}</strong>
       <span class="chip chip-sky ui-static-badge">{{ ui.currentScore }} {{ target.score ?? ui.missing }}</span>
     </div>
     <template v-if="questions.length">

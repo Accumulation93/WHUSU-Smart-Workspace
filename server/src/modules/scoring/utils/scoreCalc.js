@@ -4,6 +4,8 @@
  */
 const crypto = require('crypto');
 const { safeString, toNumber, roundScore } = require('../../../utils/helpers');
+const scoreArithmetic = require('./scoreArithmetic');
+const { countPendingQuestions } = require('./unknownRatioActivity');
 const { questionBasisSignature, scoringBasisSignature } = require('./questionBasis');
 const natureCondition = require('./natureCondition');
 const participantScope = require('./participantScope');
@@ -29,17 +31,23 @@ const {
 
 function applyCalcMethod(scores, weight, method, trimH, trimL) {
   if (!scores.length) return { averageScore: 0, contributionScore: 0, hasScore: false };
+  let selected = scores;
   if (method === 'trim_extremes') {
     const totalTrim = (trimH || 0) + (trimL || 0);
     if (scores.length <= totalTrim) return { averageScore: 0, contributionScore: 0, hasScore: false };
     const sorted = scores.slice().sort((a, b) => a - b);
-    const trimmed = sorted.slice(trimL || 0, scores.length - (trimH || 0));
-    if (!trimmed.length) return { averageScore: 0, contributionScore: 0, hasScore: false };
-    const average = trimmed.reduce((sum, value) => sum + value, 0) / trimmed.length;
-    return { averageScore: roundScore(average), contributionScore: roundScore(average * weight), hasScore: true };
+    selected = sorted.slice(trimL || 0, scores.length - (trimH || 0));
   }
-  const average = scores.reduce((sum, value) => sum + value, 0) / scores.length;
-  return { averageScore: roundScore(average), contributionScore: roundScore(average * weight), hasScore: true };
+  // 整卷去极值仍按未舍入均分乘权重，不能先将均分取整到三位。
+  const sum = scoreArithmetic.createScoreSum();
+  const weighted = weight === 1 ? null : scoreArithmetic.createScoreSum();
+  for (const score of selected) {
+    sum.add(score);
+    if (weighted) weighted.add(score, weight);
+  }
+  const averageScore = sum.value(selected.length);
+  const contributionScore = weighted ? weighted.value(selected.length) : averageScore;
+  return { averageScore, contributionScore, hasScore: true };
 }
 
 function calculateGroupResult(item) {
@@ -48,16 +56,16 @@ function calculateGroupResult(item) {
   if (item.method === 'trim_extremes' && !item.unknownCount) {
     return applyCalcMethod(item.scores, item.weight, item.method, item.trimHigh, item.trimLow);
   }
-  let total = 0;
+  const total = scoreArithmetic.createScoreSum();
   let hasScore = false;
   for (const bucket of item.questionBuckets.values()) {
     const result = applyCalcMethod(bucket.scores, 1, item.method, item.trimHigh, item.trimLow);
     if (!result.hasScore) continue;
-    total += result.averageScore * bucket.weight;
+    total.add(result.averageScore, bucket.weight);
     hasScore = true;
   }
-  const averageScore = roundScore(total);
-  return { averageScore, contributionScore: roundScore(averageScore * item.weight), hasScore };
+  const averageScore = total.value();
+  return { averageScore, contributionScore: scoreArithmetic.weightedScore(averageScore, item.weight), hasScore };
 }
 
 function normalizeCalculationAnswer(value) {
@@ -163,7 +171,7 @@ function validateCalculationAnswers(snapshot, source, expectedCount) {
 
 function calculateTemplateAnswer(template, answers, snapshotVersion) {
   const weightedQuestions = Number(snapshotVersion) >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
-  let score = 0;
+  const score = scoreArithmetic.createScoreSum();
   let unknownCount = 0;
   let unknownEligibleCount = 0;
   for (const question of template.questions || []) {
@@ -175,13 +183,13 @@ function calculateTemplateAnswer(template, answers, snapshotVersion) {
       unknownCount += 1;
       continue;
     }
-    score += answer.score * weight;
+    score.add(answer.score, weight);
   }
   const unknownPercent = unknownEligibleCount
     ? roundScore((unknownCount / unknownEligibleCount) * 100)
     : 0;
   return {
-    score: roundScore(score),
+    score: score.value(),
     unknownCount,
     unknownEligibleCount,
     unknownPercent
@@ -826,13 +834,18 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
         if (target.key) scorerExpectedSets.get(scorerId).add(target.key);
       });
     }
-    if (candidate.requireAll && completion.missing) {
+    const inactive = candidate.requireAll && completion.missing;
+    // 已保存的问卷即使暂不计分，也占用累计额度。其余统计仍只接受已生效的问卷。
+    const policies = inactive
+      ? candidate.unknownRatioPolicies.filter(isCumulativePolicy)
+      : candidate.unknownRatioPolicies;
+    appendUnknownRatioPolicyRows(unknownRatioPolicyRows, policies,
+      scorerId, targetId, candidate.ruleId, candidate.templates);
+    if (inactive) {
       addDiagnostic(diagnostics, recordId, 'required_targets_incomplete', diagnosticRecordIds);
       continue;
     }
     acceptedTargetIds.add(targetId);
-    appendUnknownRatioPolicyRows(unknownRatioPolicyRows, candidate.unknownRatioPolicies,
-      scorerId, targetId, candidate.ruleId, candidate.templates);
     for (const template of candidate.templates) {
       // 模板权重按“规则 + 模板”维护。同一模板出现在两条规则中时，
       // 两份评价不能混进一组后套用其中一条规则的权重。
@@ -901,9 +914,12 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
       current.contributorWeight = roundScore(current.contributorWeight + item.weight);
       current.contributedKeys.add(item.ruleId + '::' + item.templateId);
     }
+    // 逐题平均、去极值和舍入均会改变均分，答卷原始合计须直接累加各份模板分。
+    const sum = scoreArithmetic.createScoreSum();
+    for (const score of scores) sum.add(score);
     calculationGroups.push({
       ...group, ...result, recordCount: scores.length,
-      sumScore: roundScore(result.averageScore * scores.length),
+      sumScore: sum.value(),
       unknownPercent: item.unknownEligibleCount
         ? roundScore(item.unknownCount / item.unknownEligibleCount * 100) : 0
     });
@@ -923,7 +939,7 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
         finalScore: 0, contributorCount: 0, contributorWeight: 0, contributedKeys: new Set()
       };
       const score = item.scores.get(targetId) ?? null;
-      const contributionScore = score === null ? null : roundScore(score * item.weight);
+      const contributionScore = score === null ? null : scoreArithmetic.weightedScore(score, item.weight);
       if (!current.objectiveItems) current.objectiveItems = [];
       current.objectiveItems.push({ itemId: item.id, categoryName: item.categoryName || '', name: item.name, weight: item.weight, score, contributionScore });
       if (score !== null) {
@@ -1004,12 +1020,13 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
   };
 }
 
-function buildUnknownRatioSummary(groups) {
+function buildUnknownRatioSummary(groups, ruleExceeded = new Map(), restricted = false) {
   const templates = new Map();
   const categories = new Map();
   for (const group of groups || []) {
     const templateId = safeString(group.templateId);
-    const rules = group.unknownRatioRules || [];
+    const rules = restricted ? (group.unknownRatioRules || []).filter(rule => !isCumulativePolicy(rule))
+      : group.unknownRatioRules || [];
     const summaryKey = templateId + '::' + JSON.stringify(rules);
     if (!templates.has(summaryKey)) {
       templates.set(summaryKey, {
@@ -1060,9 +1077,10 @@ function buildUnknownRatioSummary(groups) {
         actualCount: item.unknownCount,
         actualEligibleCount: item.unknownEligibleCount,
         actualPercent: ratio(item),
-        exceeded: ['all_scorers', 'scorer_total'].includes(rule.scopeType)
-          && item.unknownEligibleCount
-          && ratio(item) > Number(rule.maxPercent) + 1e-8
+        exceeded: rule.scopeType === 'scorer_total' && ruleExceeded.has(rule.policyId)
+          ? ruleExceeded.get(rule.policyId)
+          : ['all_scorers', 'scorer_total'].includes(rule.scopeType)
+            && item.unknownEligibleCount && ratio(item) > Number(rule.maxPercent) + 1e-8
       }))
     })),
     scorerCategories: [...categories.values()]
@@ -1076,6 +1094,10 @@ function buildUnknownRatioSummary(groups) {
         unknownPercent: ratio(item)
       }))
   };
+}
+
+function isCumulativePolicy(policy) {
+  return policy.scopeType === 'scorer_total' || policy.scopeType === 'scorer_activity_total';
 }
 
 // 速览与明细复用同一份按评分人、对象和规则拆分的统计，累计限制不能按单份判断。
@@ -1109,14 +1131,19 @@ function appendUnknownRatioPolicyRows(rows, policies, scorerId, targetId, ruleId
   }
 }
 
-function buildUnknownRatioPolicySummary(rows, activityEligiblePlan) {
+function buildUnknownRatioPolicySummary(rows, activityEligiblePlan, ruleExceeded) {
   const policies = new Map();
   for (const row of Array.isArray(rows) ? rows : []) {
     const policyId = safeString(row && row.policyId);
     if (!policyId) continue;
-    if (row.scopeType === 'scorer_activity_total' && activityEligiblePlan === null) continue;
-    if (!policies.has(policyId)) {
-      policies.set(policyId, {
+    if (isCumulativePolicy(row) && activityEligiblePlan === null) continue;
+    // 重存同一规则会重建政策编号。仅对范围完整的规则累计按实际配置分组，保留原编号供展示。
+    const policyKey = row.scopeType === 'scorer_total' && row.ruleId && !row.clauseId
+      && Array.isArray(row.templateIds) && row.templateIds.length
+      ? JSON.stringify([row.scopeType, row.ruleId, row.templateIds.slice().sort(), Number(row.maxPercent)])
+      : 'id:' + policyId;
+    if (!policies.has(policyKey)) {
+      policies.set(policyKey, {
         policyId,
         scopeType: safeString(row.scopeType),
         clauseId: safeString(row.clauseId),
@@ -1130,7 +1157,11 @@ function buildUnknownRatioPolicySummary(rows, activityEligiblePlan) {
         scorerStats: new Map()
       });
     }
-    const policy = policies.get(policyId);
+    const policy = policies.get(policyKey);
+    if (ruleExceeded && policy.scopeType === 'scorer_total') {
+      if (!policy.ids) policy.ids = new Set();
+      policy.ids.add(policyId);
+    }
     policy.unknownCount += Number(row.unknownCount || 0);
     policy.unknownEligibleCount += Number(row.unknownEligibleCount || 0);
     policy.recordCount += 1;
@@ -1140,7 +1171,7 @@ function buildUnknownRatioPolicySummary(rows, activityEligiblePlan) {
       const stats = policy.scorerStats.get(scorerId) || { unknownCount: 0, unknownEligibleCount: 0 };
       stats.unknownCount += Number(row.unknownCount || 0);
       stats.unknownEligibleCount += Number(row.unknownEligibleCount || 0);
-      if (policy.scopeType === 'scorer_activity_total' && activityEligiblePlan) {
+      if (activityEligiblePlan) {
         if (!stats.submittedTargets) stats.submittedTargets = new Set();
         stats.submittedTargets.add(safeString(row.targetId));
       }
@@ -1151,14 +1182,15 @@ function buildUnknownRatioPolicySummary(rows, activityEligiblePlan) {
     ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
     : 0;
   return [...policies.values()].map((item) => {
-    if (item.scopeType === 'scorer_activity_total' && activityEligiblePlan) {
+    if (isCumulativePolicy(item) && activityEligiblePlan) {
       // 已交对象沿用提交时的题目快照，其他对象补上当前应评题量。各评分人的额度独立。
       for (const [scorerId, stats] of item.scorerStats) {
-        for (const [targetId, eligible] of activityEligiblePlan.get(scorerId) || []) {
-          if (stats.submittedTargets.has(targetId)) continue;
-          stats.unknownEligibleCount += eligible;
-          item.unknownEligibleCount += eligible;
-        }
+        const byRule = item.scopeType === 'scorer_total';
+        const pending = byRule && (!item.ruleId || item.clauseId || !item.templateIds.length) ? 0
+          : countPendingQuestions(activityEligiblePlan.get(scorerId), stats.submittedTargets,
+            byRule ? item.ruleId : null, item.templateIds);
+        stats.unknownEligibleCount += pending;
+        item.unknownEligibleCount += pending;
       }
     }
     const scorerStats = [...item.scorerStats.values()];
@@ -1172,6 +1204,8 @@ function buildUnknownRatioPolicySummary(rows, activityEligiblePlan) {
         || (['all_scorers', 'scorer_category'].includes(item.scopeType)
           && item.unknownEligibleCount > 0
           && ratio(item) > item.maxPercent + 1e-8);
+    // 模板明细保留提交时的原编号，但不能用局部题量判定整条规则是否超限。
+    if (item.ids) for (const id of item.ids) ruleExceeded.set(id, exceeded);
     return {
       policyId: item.policyId,
       scopeType: item.scopeType,
@@ -1196,12 +1230,20 @@ function buildUnknownRatioSummaryForTargets(groups, policyRows, targetIds, activ
   const filteredGroups = allowed
     ? (Array.isArray(groups) ? groups : []).filter(group => allowed.has(safeString(group && group.targetId)))
     : (Array.isArray(groups) ? groups : []);
-  const summary = buildUnknownRatioSummary(filteredGroups);
-  const filteredPolicyRows = allowed
-    ? (Array.isArray(policyRows) ? policyRows : []).filter(row => allowed.has(safeString(row && row.targetId)))
-    : (Array.isArray(policyRows) ? policyRows : []);
-  summary.policies = buildUnknownRatioPolicySummary(filteredPolicyRows, activityEligiblePlan);
-  return summary;
+  const rows = Array.isArray(policyRows) ? policyRows : [];
+  // 筛选只决定展示哪些评分人的哪项额度。保留其在同一累计范围内已交的其他问卷。
+  const key = row => row.scopeType === 'scorer_total'
+    ? JSON.stringify([row.scorerId, row.ruleId]) : row.scorerId;
+  const selectedScorers = allowed && activityEligiblePlan
+    ? new Set(rows.filter(row => isCumulativePolicy(row) && allowed.has(safeString(row.targetId))).map(key))
+    : null;
+  const filteredPolicyRows = allowed ? rows.filter(row =>
+    selectedScorers && isCumulativePolicy(row)
+      ? selectedScorers.has(key(row))
+      : allowed.has(safeString(row.targetId))) : rows;
+  const ruleExceeded = new Map();
+  const policies = buildUnknownRatioPolicySummary(filteredPolicyRows, activityEligiblePlan, ruleExceeded);
+  return { ...buildUnknownRatioSummary(filteredGroups, ruleExceeded, activityEligiblePlan === null), policies };
 }
 
 /**

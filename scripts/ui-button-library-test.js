@@ -25,7 +25,7 @@ const palette = new Map([
 const role = /^(?:(?:primary|secondary|danger|approve|reject|dialog|sigpad)-btn|ui-action-(?:compact|link|icon|quiet|muted|success|primary|danger|close|warning)|ui-text-action)$/;
 const choice = /^(?:tab|feature-tab|app-view-tab|identity-code-tab|chip|duration-chip|ui-(?:choice(?:-mode|-row)?|list-filter-chip)|(?:applicability|authorization|selection|score|unknown|sigpad-width|hr-profile-export-format|audit-designation|activity-period-mode)-option(?:-card|-choice)?|import-category|personnel-picker-card)$/;
 const surface = /^(?:(?:time-)?kb-|time-keyboard|tt-|calendar-date|csv-mapping-col|score-display|person-link|picker-display|picker-value|flow-node|placement-canvas)/;
-const action = /(?:^|-)(?:btn|button|action|close|remove|clear|retry|delete|link)(?:-|$)|^(?:portal-nav-exit|nav-arrow|ui-navbar-back|mark-all-read|personnel-picker-expand|score-label-toggle|audit-template-toggle|hr-template-option-move)$/;
+const action = /(?:^|-)(?:btn|button|action|close|remove|clear|retry|delete|link)(?:-|$)|^(?:portal-nav-exit|nav-arrow|ui-navbar-back|mark-all-read|personnel-picker-expand|score-label-toggle|hr-template-option-move)$/;
 const visual = /^(?:background(?:-.+)?|color|font(?:-family|-weight)?|border(?:-.+)?|box-shadow|text-shadow|outline(?:-.+)?|filter|opacity|--ui-(?:action|disabled|secondary-text|button)(?!-gap)[\w-]*)$/i;
 
 // 内联 WXS 与 Mustache 中可能含“小于号 + 标识符”。不把它们当作标签。
@@ -38,7 +38,7 @@ function *elements(source) {
       continue;
     }
     const expression = source.startsWith('{{', i);
-    if (!expression && (source[i] !== '<' || !/[a-z]/i.test(source[i + 1]))) continue;
+    if (!expression && (source[i] !== '<' || !/[a-z/]/i.test(source[i + 1]))) continue;
     const start = i;
     let quote = '';
     for (i++; i < source.length; i++) {
@@ -68,14 +68,25 @@ function attributes(tag) {
   return attrs;
 }
 
-function inventory(source, file = 'fixture.wxml') {
+function inventory(source, file = 'fixture.wxml', report = () => {}) {
   const rows = [];
+  const compactParents = [];
   for (const { raw, index } of elements(source)) {
+    if (raw.startsWith('</')) {
+      compactParents.pop();
+      continue;
+    }
+    const attrs = attributes(raw);
+    const css = attrs.class || '';
+    // 让标题和步骤数保留正文布局。小按钮只能包自己的内容，不能包住整段模板信息。
+    const compact = compactParents.at(-1) || /(?:^|\s)ui-action-compact(?:\s|$)/.test(css);
+    if (!raw.endsWith('/>')) compactParents.push(compact);
+    if (compact && /(?:^|\s)(?:list-main|list-name|list-title|section-title|template-title|audit-template-heading)(?:\s|$)/.test(css)) {
+      report(file, lineAt(source, index), '列表标题或摘要误用紧凑按钮外观 ' + css);
+    }
     const tag = /^<(button|view|text|image)(?=[\s/>])/.exec(raw)?.[1];
     if (!tag) continue;
-    const attrs = attributes(raw);
     const tap = Object.keys(attrs).find(name => /^(?:capture-)?(?:catch|bind):?(?:tap|longpress|longtap)$/.test(name));
-    const css = attrs.class || '';
     const native = tag === 'button';
     if (!native && !tap && !/\bui-motion-button\b/.test(css)) continue;
     const staticNames = css.replace(/\{\{[\s\S]*?\}\}/g, ' ').trim().split(/\s+/).filter(Boolean);
@@ -214,6 +225,10 @@ function smokeTest() {
     'bindtouchstart="onDialogFieldTouchStart" bindtouchend="onDialogFieldTouchEnd" bindtouchcancel="onDialogFieldTouchCancel">' +
     '<button class="secondary-btn" bindtap="cancel"/></view><view class="ui-dialog-scroll-content" bindtap="save"/>');
   assert.deepEqual(dialog.map(row => row.type), ['surface', 'native', 'simulated']);
+  const wrapped = [];
+  inventory('<view class="ui-action-compact"><block wx:if="{{count > 0}}"><ui-icon/><view class="list-name"/></block></view>' +
+    '<view class="list-name"/><text class="ui-action-compact"/>', 'heading.wxml', (...args) => wrapped.push(args));
+  assert.equal(wrapped.length, 1);
   const css = rules('/* fixture */ @media(min-width:520px) {\n.bar > button.primary-btn:hover,.remove-btn { background: #d9eaff; width: 50% } }');
   assert.equal(css[0].line, 2);
   assert.equal(owner(css[0].selectors[0], sample), sample[0]);
@@ -234,10 +249,21 @@ const files = fs.readdirSync(root, { recursive: true }).map(name => name.split(p
   .filter(name => !name.split('/').includes('package-resources'));
 const templates = files.filter(name => name.endsWith('.wxml'));
 const styles = files.filter(name => name.endsWith('.wxss'));
-const rows = templates.flatMap(file => inventory(read(file), file));
-const buttons = rows.filter(row => ['native', 'simulated'].includes(row.type));
 const issues = [], review = [];
 const add = (list, file, line, reason) => list.push('miniprogram/' + file + ':' + line + ' ' + reason);
+const rows = templates.flatMap(file => inventory(read(file), file, (name, line, reason) => add(issues, name, line, reason)));
+const buttons = rows.filter(row => ['native', 'simulated'].includes(row.type));
+// 标题和右侧小按钮都能展开，按压其中一处不能让整张卡片跟着缩放。
+const templateFile = 'subpackages/scoring/pages/admin/adminWorkbenchAudit.wxml';
+const templateControls = rows.filter(row => row.file === templateFile);
+const toggles = templateControls.filter(row => row.tap === 'toggleAuditTemplateExpand');
+if (toggles.length !== 2 || !toggles.some(row => row.type === 'surface' && row.names.has('audit-template-toggle'))
+  || !toggles.some(row => row.type === 'simulated' && row.names.has('ui-action-compact'))) {
+  add(issues, templateFile, 1, '审核模板需保留独立可点的标题区和紧凑展开按钮');
+}
+if (templateControls.some(row => row.names.has('audit-template-list-item') || row.names.has('audit-template-header'))) {
+  add(issues, templateFile, 1, '审核模板外层禁止绑定整体按压');
+}
 const shared = new Set();
 const tokens = new Map();
 const sheets = new Map(styles.map(file => [file, rules(read(file))]));

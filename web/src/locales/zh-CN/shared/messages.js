@@ -30,6 +30,7 @@ const sharedModule = Object.freeze({
     switchOrganizationAndWorkContext: '切换组织与工作角色后查看',
     targetOrganization: '目标组织',
     notificationReadFailed: '标记已读失败，请重试',
+    notificationReadUnknown: '暂时无法确认通知是否已标为已读。请返回通知列表查看。',
     selectWorkContext: '请重新选择工作角色',
     selectOrganization: '请重新选择组织',
     switchFailed: '切换失败，请重试',

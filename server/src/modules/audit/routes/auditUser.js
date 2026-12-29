@@ -1,6 +1,7 @@
 const localeCopy = require('../../../locales/zh-CN/generated/modules/audit/routes/auditUser');
 const governanceCopy = require('../../../locales/zh-CN/adminGovernance');
 const express = require('express');
+const { createHash } = require('node:crypto');
 const router = express.Router();
 const fs = require('fs');
 const { safeString, generateId } = require('../../../utils/helpers');
@@ -18,6 +19,7 @@ const submissionStepModel = require('../models/auditSubmissionStep');
 const submissionFileModel = require('../models/auditSubmissionFile');
 const submissionSignatureModel = require('../models/auditSubmissionSignature');
 const auditEventModel = require('../models/auditEvent');
+const { validEditCheck, submissionEditVersion, editEventId } = require('../services/auditSubmissionVersion');
 const signingEvidenceModel = require('../models/signingEvidence');
 const { prepareEvidence } = require('../services/approvalSigningEvidence');
 const { SigningProtocolError } = require('../utils/signingProtocol');
@@ -107,6 +109,13 @@ function normalizeStepOverrides(rawOverrides) {
   });
 }
 
+class DesignatedApproverUnavailable extends Error {
+  constructor(code) {
+    super(localeCopy.copy_db47f6c08b);
+    this.code = code;
+  }
+}
+
 async function narrowTemplateStepConditions(conditions, personHrIds, assignmentIds, submitterInfo, orgId, db) {
   const requestedIds = [...new Set((Array.isArray(personHrIds) ? personHrIds : [])
     .map(function(id) { return safeString(id); }).filter(Boolean))];
@@ -131,11 +140,7 @@ async function narrowTemplateStepConditions(conditions, personHrIds, assignmentI
     personHrIds: requestedIds,
     assignmentIds: requestedAssignmentIds
   }, assignments);
-  if (!binding.ok) {
-    const invalidBindingError = new Error(localeCopy.copy_db47f6c08b);
-    invalidBindingError.code = binding.reason;
-    throw invalidBindingError;
-  }
+  if (!binding.ok) throw new DesignatedApproverUnavailable(binding.reason);
 
   const selectedAssignmentSet = new Set(requestedAssignmentIds);
   const selectedAssignments = assignments.filter(function(assignment) {
@@ -145,7 +150,7 @@ async function narrowTemplateStepConditions(conditions, personHrIds, assignmentI
     return matchesAnyCondition(originalConditions, assignment, submitterInfo);
   });
   if (eligibleAssignments.length !== requestedAssignmentIds.length) {
-    throw new Error(localeCopy.copy_db47f6c08b);
+    throw new DesignatedApproverUnavailable('approver_ineligible');
   }
 
   const assignmentsByHrId = new Map();
@@ -158,7 +163,7 @@ async function narrowTemplateStepConditions(conditions, personHrIds, assignmentI
   const narrowedConditions = [];
   for (let i = 0; i < requestedIds.length; i++) {
     const selectedPersonAssignments = assignmentsByHrId.get(requestedIds[i]) || [];
-    if (!selectedPersonAssignments.length) throw new Error(localeCopy.copy_db47f6c08b);
+    if (!selectedPersonAssignments.length) throw new DesignatedApproverUnavailable('invalid_person_assignment_binding');
     narrowedConditions.push({
       conditionType: 'person',
       personHrIds: requestedIds[i],
@@ -268,6 +273,20 @@ async function lockAuditAssignmentIds(connection, assignmentIds, organizationId)
   await unifiedIdentityModel.lockActiveBusinessSubjects(connection, ids.map(function(assignmentId) {
     return { organizationId, assignmentId };
   }));
+}
+
+// 只识别指定人选的失效。申请人身份、模板和事务异常仍走各自的处理路径。
+async function lockFirstApproverSelection(connection, override, orgId) {
+  if (!override) return;
+  try {
+    await lockAuditAssignmentIds(connection, override.assignmentIds, orgId);
+  } catch (error) {
+    if (error instanceof unifiedIdentityModel.IdentityError
+      && (error.code === 'assignment_not_found' || error.code === 'work_context_required')) {
+      throw new DesignatedApproverUnavailable(error.code);
+    }
+    throw error;
+  }
 }
 
 function buildAuditOperatorContext(req, assignment) {
@@ -395,8 +414,23 @@ router.post('/listMySubmissions', async (req, res) => {
   }
 });
 
-// checkPendingCount — Lightweight poll: returns count + latest timestamp only
-// Used by the mini-program for periodic background refresh without loading full list
+async function visiblePendingSteps(req, actorContext) {
+  const steps = await submissionStepModel.getPendingByApprover(actorContext.actor, actorContext.assignment);
+  const reference = require('../../../core/services/authorizationManagement').referenceFromRequest(req);
+  return auditManagementAuthorization.filterRelatedSubmissions(
+    actorContext.orgId, reference, steps, item => item.submission_id, { pending: true }
+  );
+}
+
+function pendingRevision(steps) {
+  // 只比较已授权的待审步骤。同一秒创建的多条记录返回顺序可能不同。
+  const rows = steps.map(step => JSON.stringify([
+    step.id, step.submission_id, step.round, step.sort_order, step.action_type,
+    step.title, step.submission_number, step.created_at
+  ])).sort();
+  return createHash('sha256').update(rows.join('\n')).digest('hex');
+}
+
 router.post('/checkPendingCount', async (req, res) => {
   try {
     const actorContext = await resolveAuditAssignmentActor(req);
@@ -404,13 +438,11 @@ router.post('/checkPendingCount', async (req, res) => {
       const actorResult = actorContext.actorResult;
       return res.json({ status: actorResult.status || 'forbidden', message: actorResult.message || localeCopy.copy_4e84385ce1 });
     }
-    const steps = await submissionStepModel.getPendingByApprover(actorContext.actor, actorContext.assignment);
-    const reference = require('../../../core/services/authorizationManagement').referenceFromRequest(req);
-    const visible = await auditManagementAuthorization.filterRelatedSubmissions(await getCurrentOrgId(), reference, steps, item => item.submission_id, { pending: true });
+    const visible = await visiblePendingSteps(req, actorContext);
     const count = visible.length;
     const latestAt = count > 0 ? visible[0].created_at : null;
 
-    res.json({ status: 'success', count, latestAt });
+    res.json({ status: 'success', count, latestAt, pendingRevision: pendingRevision(visible) });
   } catch (e) {
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -424,7 +456,7 @@ router.post('/listPendingApprovals', async (req, res) => {
       const actorResult = actorContext.actorResult;
       return res.json({ status: actorResult.status || 'forbidden', message: actorResult.message || localeCopy.copy_4e84385ce1 });
     }
-    const steps = await submissionStepModel.getPendingByApprover(actorContext.actor, actorContext.assignment);
+    const steps = await visiblePendingSteps(req, actorContext);
 
     // Load submitter names
     const submitterIds = [...new Set(steps.map((s) => s.submitted_by))];
@@ -451,9 +483,7 @@ router.post('/listPendingApprovals', async (req, res) => {
       stepConditionsJson: s.step_conditions_json || null
     }));
 
-    const reference = require('../../../core/services/authorizationManagement').referenceFromRequest(req);
-    const visible = await auditManagementAuthorization.filterRelatedSubmissions(await getCurrentOrgId(), reference, result, item => item.submissionId, { pending: true });
-    res.json({ status: 'success', pending: visible });
+    res.json({ status: 'success', pending: result, pendingRevision: pendingRevision(steps) });
   } catch (e) {
     res.json({ status: 'error', message: safeString(e.message) });
   }
@@ -999,6 +1029,21 @@ function buildStepConditionsDisplay(conditionsJson, maps) {
   return { displayParts, approverDesc, conditionFacts: require('../utils/auditConditionFacts').conditionFacts(conditions, maps) };
 }
 
+const editableStatuses = ['draft', 'pending', 'rejected', 'withdrawn'];
+
+// 申请人的可修改详情和超时回读共用一个只读快照，版本只由该次返回的记录生成。
+// 审批人等普通查看路径不增加事务，权限判定仍使用下方的实际申请和当前工作角色。
+async function readEditSnapshot(submissionId) {
+  return pool.withTransaction(async conn => {
+    const submission = await submissionModel.getById(submissionId, conn);
+    if (!submission) return null;
+    const steps = await submissionStepModel.getBySubmissionId(submissionId, conn);
+    const events = await auditEventModel.getBySubmissionId(submissionId, conn);
+    const files = await submissionFileModel.getBySubmissionId(submissionId, conn);
+    return { submission, steps, events, files };
+  });
+}
+
 // getSubmissionDetail
 router.post('/getSubmissionDetail', async (req, res) => {
   try {
@@ -1024,14 +1069,22 @@ router.post('/getSubmissionDetail', async (req, res) => {
     const submissionId = safeString(req.body.submissionId);
     if (!submissionId) return res.json({ status: 'invalid_params', message: localeCopy.copy_fa1dcca5ac });
 
-    const submission = await submissionModel.getById(submissionId);
+    if (!validEditCheck(req.body)) return res.json({ status: 'invalid_params' });
+    let submission = await submissionModel.getById(submissionId);
     if (!submission) return res.json({ status: 'not_found', message: localeCopy.copy_780fb113f1 });
 
-    const steps = await submissionStepModel.getBySubmissionId(submissionId);
+    let snapshot;
+    if ((editableStatuses.includes(submission.status) || req.body.editRequestId)
+      && detailAssignment && submissionMatchesSubmitterAssignment(submission, detailAssignment.assignment_id)) {
+      snapshot = await readEditSnapshot(submissionId);
+      if (!snapshot) return res.json({ status: 'not_found', message: localeCopy.copy_780fb113f1 });
+      submission = snapshot.submission;
+    }
+    const steps = snapshot ? snapshot.steps : await submissionStepModel.getBySubmissionId(submissionId);
     // 审批历史入口的访问依据是实际审批事件，而不是当前待处理步骤。
     // 身份条件审批可能没有把当前人写进 approver_hr_id，且记录打开时当前步骤已经推进，
     // 只检查 pending step 会把本人已经处理过的记录错误拦截为“没有查看权限”。
-    const events = await auditEventModel.getBySubmissionId(submissionId);
+    const events = snapshot ? snapshot.events : await auditEventModel.getBySubmissionId(submissionId);
     const hasHistoricalApprovalEvent = events.some(function(event) {
       return event.event_type === 'approve' || event.event_type === 'reject'
         ? eventMatchesAssignment(event, steps, detailAssignment && detailAssignment.assignment_id)
@@ -1102,7 +1155,7 @@ router.post('/getSubmissionDetail', async (req, res) => {
       ? auditDirectApproval.remainingSteps(steps, submission, currentPendingStep.id) : [];
     const directApprovalSteps = auditDirectApproval.describe(directSteps);
 
-    const files = await submissionFileModel.getBySubmissionId(submissionId);
+    const files = snapshot ? snapshot.files : await submissionFileModel.getBySubmissionId(submissionId);
     const currentFileIds = new Set(files.map(function(file) { return safeString(file.id); }));
     const signatures = (await submissionSignatureModel.getBySubmissionId(submissionId))
       .filter(function(signature) { return currentFileIds.has(safeString(signature.file_id)); });
@@ -1203,7 +1256,7 @@ router.post('/getSubmissionDetail', async (req, res) => {
     if (finalDetailDecision && !finalDetailDecision.allowed) {
       return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
     }
-    let canUpdateSubmission = isSubmitter && ['draft', 'pending', 'rejected', 'withdrawn'].includes(submission.status);
+    let canUpdateSubmission = isSubmitter && editableStatuses.includes(submission.status);
     let canWithdrawSubmission = isSubmitter && ['in_progress', 'rejected'].includes(submission.status);
     if (authorizationReference && canUpdateSubmission) {
       canUpdateSubmission = (await auditManagementAuthorization.readDecision(orgId, authorizationReference,
@@ -1213,9 +1266,12 @@ router.post('/getSubmissionDetail', async (req, res) => {
       canWithdrawSubmission = (await auditManagementAuthorization.readDecision(orgId, authorizationReference,
         'audit.submissions', 'cancel', submissionId, { businessGranted: true })).allowed;
     }
+    const requestedEdit = isSubmitter && req.body.editRequestId ? editEventId(submission, req.body) : null;
     res.json({
       status: 'success',
       userIsSubmitter: isSubmitter,
+      ...(canUpdateSubmission ? { editVersion: submissionEditVersion(submission, steps, files) } : {}),
+      ...(requestedEdit ? { editApplied: events.some(e => e.event_type === 'edit' && e.id === requestedEdit) } : {}),
       userIsApprover: isApprover,
       canApproveCurrentStep,
       canDirectApprove: directApprovalSteps.length > 0,
@@ -2214,7 +2270,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
       return res.json({ status: 'forbidden', message: localeCopy.copy_3c5d3583a9 });
     }
 
-    const editableStatuses = ['draft', 'pending', 'rejected', 'withdrawn'];
+    if (!validEditCheck(req.body)) return res.json({ status: 'invalid_params' });
     if (!editableStatuses.includes(submission.status)) {
       return res.json({ status: 'invalid_state', message: localeCopy.copy_62614a6df0 });
     }
@@ -2313,9 +2369,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
       }
       submitterForEdit = editorAssignment;
     }
-    await lockAuditAssignmentIds(conn, requestedOverrides.flatMap(function(item) {
-      return item.assignmentIds;
-    }), orgId);
+    await lockFirstApproverSelection(conn, requestedOverrides[0], orgId);
 
     const lockedSubmission = await submissionModel.getByIdForUpdate(submissionId, conn);
     if (!lockedSubmission) {
@@ -2341,6 +2395,17 @@ router.post('/updateAuditSubmission', async (req, res) => {
     }
     submission = lockedSubmission;
 
+    // 加锁读取，不能使用事务较早阶段的普通查询快照。未带版本的旧客户端
+    // 仍按原附件约定保存，显式传入的空值或错误格式已在事务前拒绝。
+    const oldSteps = await submissionStepModel.getBySubmissionIdForUpdate(submissionId, conn);
+    const updateFiles = retainedFileIds !== null || (uploadedFiles && uploadedFiles.length);
+    const currentFiles = req.body.editVersion || updateFiles
+      ? await submissionFileModel.getBySubmissionId(submissionId, conn, true) : [];
+    if (req.body.editVersion && req.body.editVersion !== submissionEditVersion(submission, oldSteps, currentFiles)) {
+      await conn.rollback();
+      return res.json({ status: 'state_changed' });
+    }
+
     // Update submission metadata
     await submissionModel.update(submissionId, {
       title,
@@ -2349,8 +2414,6 @@ router.post('/updateAuditSubmission', async (req, res) => {
       templateId: newType === 'template' ? newTemplateId : null,
     }, conn);
 
-    // 历史步骤必须与申请行在同一事务内锁定，避免审批动作与编辑并发改写证据。
-    const oldSteps = await submissionStepModel.getBySubmissionIdForUpdate(submissionId, conn);
     let editEventRound = 1;
     for (let osi = 0; osi < oldSteps.length; osi++) {
       if (Number(oldSteps[osi].round) > 0) {
@@ -2482,9 +2545,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
     // 兼容旧客户端：旧版本会固定提交 files: [] 表示“附件不变”，只有存在
     // 新附件时才沿用其“整组替换”语义；新客户端则通过 retainedFileIds
     // 明确提交完整目标集合。
-    if (retainedFileIds !== null || (uploadedFiles && uploadedFiles.length)) {
-      const allFiles = await submissionFileModel.getAllBySubmissionId(submissionId, conn, true);
-      const currentFiles = allFiles.filter(function(file) { return Number(file.is_current) === 1; });
+    if (updateFiles) {
       const currentIds = new Set(currentFiles.map(function(file) { return safeString(file.id); }));
       if ((retainedFileIds || []).some(function(fileId) { return !currentIds.has(fileId); })) {
         const invalidFileError = new Error(localeCopy.submissionFileInvalid);
@@ -2524,7 +2585,7 @@ router.post('/updateAuditSubmission', async (req, res) => {
     }
 
     // Insert edit event
-    await auditEventModel.create(generateId(), {
+    await auditEventModel.create(req.body.editRequestId ? editEventId(submission, req.body) : generateId(), {
       ...buildAuditOperatorContext(req, editorAssignment),
       submissionId,
       eventType: 'edit',
@@ -2539,6 +2600,9 @@ router.post('/updateAuditSubmission', async (req, res) => {
     res.json({ status: 'success', message: localeCopy.copy_8e809d8090 });
   } catch (e) {
     await conn.rollback();
+    if (e instanceof DesignatedApproverUnavailable) {
+      return res.json({ status: 'first_approver_unavailable', message: signingUiCopy.saveApproverUnavailable });
+    }
     if (e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
     res.json({ status: safeString(e.status) || 'error', message: safeString(e.message) });
   } finally {
@@ -2573,6 +2637,7 @@ router.post('/resubmitAudit', async (req, res) => {
     )) {
       return res.json({ status: 'forbidden', message: localeCopy.copy_568eb6a072 });
     }
+    if (!validEditCheck(req.body)) return res.json({ status: 'invalid_params' });
     if (submission.status !== 'rejected' && submission.status !== 'withdrawn' && submission.status !== 'pending') {
       return res.json({ status: 'invalid_state', message: localeCopy.copy_debdfa4054 });
     }
@@ -2601,9 +2666,7 @@ router.post('/resubmitAudit', async (req, res) => {
       await conn.rollback();
       return res.json({ status: 'forbidden', message: localeCopy.copy_568eb6a072 });
     }
-    await lockAuditAssignmentIds(conn, requestedOverrides.flatMap(function(item) {
-      return item.assignmentIds;
-    }), orgId);
+    await lockFirstApproverSelection(conn, requestedOverrides[0], orgId);
 
     const lockedSubmission = await submissionModel.getByIdForUpdate(submissionId, conn);
     if (!lockedSubmission) {
@@ -2631,6 +2694,15 @@ router.post('/resubmitAudit', async (req, res) => {
     }
     submission = lockedSubmission;
 
+    const allSteps = await submissionStepModel.getBySubmissionIdForUpdate(submissionId, conn);
+    if (req.body.editVersion) {
+      const currentFiles = await submissionFileModel.getBySubmissionId(submissionId, conn, true);
+      if (req.body.editVersion !== submissionEditVersion(submission, allSteps, currentFiles)) {
+        await conn.rollback();
+        return res.json({ status: 'state_changed' });
+      }
+    }
+
     // Optional updates during resubmission
     const newTitle = safeString(req.body.title);
     const newDescription = safeString(req.body.description);
@@ -2642,7 +2714,6 @@ router.post('/resubmitAudit', async (req, res) => {
     }
 
 
-    const allSteps = await submissionStepModel.getBySubmissionIdForUpdate(submissionId, conn);
     if (!allSteps.length) {
       throw new Error(localeCopy.copy_f428da1450);
     }
@@ -2669,22 +2740,30 @@ router.post('/resubmitAudit', async (req, res) => {
     const draftSteps = allSteps.filter(function(step) {
       return Number(step.round) === 0 && safeString(step.status) === 'draft';
     });
-    const latestStepBySortOrder = {};
+    // 编辑草稿和最后一轮各自定义完整流程，历史轮次的末尾步骤可能已经被删掉。
     const sourceSteps = draftSteps.length
       ? draftSteps
-      : allSteps.filter(function(step) { return Number(step.round) > 0; });
-    sourceSteps
-      .slice()
-      .sort(function(a, b) {
-        if ((a.round || 1) !== (b.round || 1)) return (a.round || 1) - (b.round || 1);
-        return String(a.id).localeCompare(String(b.id));
-      })
-      .forEach(function(s) {
-        latestStepBySortOrder[s.sort_order] = s;
-      });
-    const canonicalSteps = Object.keys(latestStepBySortOrder)
-      .map(function(k) { return latestStepBySortOrder[k]; })
-      .sort(function(a, b) { return a.sort_order - b.sort_order; });
+      : allSteps.filter(step => Number(step.round) === maxExistingRound);
+    // 旧版从驳回环节接续，锁定查询已按轮次、序号排序。只沿相邻驳回记录
+    // 取回当时通过的前置步骤配置，仍从第一步重新审核。
+    if (!draftSteps.length && sourceSteps.length && Number(sourceSteps[0].sort_order) > 1) {
+      const history = new Map();
+      for (const step of allSteps) {
+        const round = Number(step.round);
+        if (!history.has(round)) history.set(round, []);
+        history.get(round).push(step);
+      }
+      for (let round = maxExistingRound - 1; round > 0; round--) {
+        const first = Number(sourceSteps[0].sort_order);
+        if (first === 1) break;
+        const previous = history.get(round) || [];
+        if (!previous.some(step => Number(step.sort_order) === first && step.status === 'rejected')) break;
+        const prefix = previous.filter(step => Number(step.sort_order) < first);
+        if (prefix.some(step => step.status !== 'approved')) break;
+        sourceSteps.unshift(...prefix);
+      }
+    }
+    const canonicalSteps = sourceSteps.sort((a, b) => a.sort_order - b.sort_order);
     if (!canonicalSteps.length || canonicalSteps.some((step, index) => Number(step.sort_order) !== index + 1)) {
       throw new Error(localeCopy.copy_f428da1450);
     }
@@ -2800,6 +2879,9 @@ router.post('/resubmitAudit', async (req, res) => {
     if (!committed) {
       await conn.rollback();
       if (roundFiles && !commitAttempted) roundFiles.rollback();
+      if (!commitAttempted && e instanceof DesignatedApproverUnavailable) {
+        return res.json({ status: 'first_approver_unavailable', message: signingUiCopy.resubmitApproverUnavailable });
+      }
     }
     if (!committed && e.code === 'authorization_forbidden') return res.json({ status: 'forbidden', message: localeCopy.copy_534ae184dc });
     res.json(committed ? { status: 'success', resubmitMode: 'fresh' }
@@ -3423,7 +3505,7 @@ router.post('/listEligibleApprovers', async (req, res) => {
     // 自定义流程的“指定人员添加”需要完整目录；目录仍严格限制在当前组织，
     // 不复用管理员专用的 listHrInfo 接口。
     if (req.body && req.body.all === true && !submissionId && !templateId) {
-      const allAssignments = await listActiveAssignments(orgId);
+      const allAssignments = await listActiveAssignments(orgId, { includeNatureLabel: true });
       return res.json({ status: 'success', approvers: groupEligibleCandidates(allAssignments) });
     }
 
@@ -3448,20 +3530,8 @@ router.post('/listEligibleApprovers', async (req, res) => {
       });
     }
 
-    // 候选范围始终从当前组织的有效岗位目录计算。
-    // Check if all conditions are effectively "all" (identity_scope with all scopes = 'all')
-    const allAreOpen = conditions.every(function(c) {
-      if (c.conditionType !== 'identity_scope') return false;
-      return (c.departmentScope || 'all') === 'all' &&
-             (c.workGroupScope || 'all') === 'all' &&
-             (c.identityScope || 'all') === 'all';
-    });
-    if (allAreOpen) {
-      const allAssignments = await listActiveAssignments(orgId);
-      return res.json({ status: 'success', approvers: groupEligibleCandidates(allAssignments) });
-    }
-
-    const allAssignments = await listActiveAssignments(orgId);
+    // 即使部门、职能组和身份都不限，也可能只允许某类工作角色性质。
+    const allAssignments = await listActiveAssignments(orgId, { includeNatureLabel: true });
     const eligibleAssignments = allAssignments.filter(function(assignment) {
       return matchesAnyCondition(conditions, assignment, submitterInfo);
     });

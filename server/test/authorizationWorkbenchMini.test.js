@@ -9,6 +9,7 @@ const authorizationCopy = require('../../shared/locales/zh-CN/authorization');
 
 function home({ role = 'user', profile = { name: '成员甲' } } = {}) {
   const filename = path.resolve(__dirname, '../../miniprogram/subpackages/workspace/pages/home/home.js');
+  const session = { role, version: 1 };
   let definition, finish;
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
     Page(value) { definition = value; },
@@ -17,14 +18,18 @@ function home({ role = 'user', profile = { name: '成员甲' } } = {}) {
       if (name.endsWith('/authorizationAccess')) return { readCurrentAuthorizationAccess: () => new Promise(resolve => { finish = resolve; }) };
       if (name.endsWith('/authorizationAccessView')) return require('../../shared/authorizationAccessView');
       if (name.endsWith('/deviceMetadataReport')) return { cancel() {} };
-      if (name.endsWith('/orgSession')) return { getSnapshot: () => ({ role }), invalidateRequests() {} };
+      if (name.endsWith('/orgSession')) return {
+        getSnapshot: () => ({ ...session }),
+        isCurrent: snapshot => snapshot.role === session.role && snapshot.version === session.version,
+        invalidateRequests() {}
+      };
       if (name.endsWith('/authContext')) return { getRuntimeProfile: requested => requested === role ? profile : null };
       return {};
     }
   }, { filename });
   const page = { ...definition, data: JSON.parse(JSON.stringify(definition.data)), _isPageVisible: true,
     setData(patch) { Object.assign(this.data, patch); }, loadAuditBadgeCounts() {}, loadAuditVerificationAccess() {} };
-  return { page, finish: value => finish(value) };
+  return { page, session, finish: value => finish(value) };
 }
 
 test('原人事、审核、评分页面按明确授权出现管理页签，业务关系权限不冒充管理权', async () => {
@@ -62,6 +67,17 @@ test('超级管理员使用同一业务工作台时保留深色身份卡并按�
   assert.equal(page.data.heroTone, 'admin');
   const ordinary = home(); ordinary.page.refreshCurrentUser();
   assert.equal(ordinary.page.data.heroTone, 'blue');
+});
+
+test('授权请求期间切换会话，迟到授权不能显示管理入口', async () => {
+  const { page, session, finish } = home();
+  page._subApp = 'hr';
+  const pending = page.loadManagementAccess();
+  session.version++;
+  finish({ mode: 'enforced', role: 'user', grantedCapabilities: ['hr.people.read'] });
+  await pending;
+  assert.equal(page.data.canManageSubApp, false);
+  assert.equal(page.takeManagementAccess('hr'), null);
 });
 
 test('页面隐藏后迟到授权不能恢复管理内容，触底只转发给当前工作台', async () => {

@@ -160,7 +160,8 @@ const flowManagementCopy = require('../../package-resources/locales/zh-CN/venueF
 const controlLayoutCopy = require('../../package-resources/locales/zh-CN/controlLayout');
 const adminTimeSelection = require('../../utils/adminTimeSelection');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
-const { prepareVenueBookingDetail, validBookingRows, buildScheduleBooking, formatActivityTimeRange } = require('../../utils/venueBookingDetail');
+const { prepareVenueBookingDetail, validBookingRows, buildScheduleBooking, formatActivityTimeRange,
+  watchBookingStatuses, watchScheduleBooking } = require('../../utils/venueBookingDetail');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const {
   getSystemDate,
@@ -216,30 +217,7 @@ function ruleResource(type, flow) {
     : flow ? 'venue.approvals' : 'venue.bookingRules';
 }
 
-function isFlowApprovalTarget(record) {
-  const target = record && typeof record === 'object' ? record : {};
-  const progress = target.approvalProgress && typeof target.approvalProgress === 'object'
-    ? target.approvalProgress
-    : target;
-  const flowId = progress.flowId === undefined ? target.approvalFlowId : progress.flowId;
-  const currentStep = progress.currentStep === undefined
-    ? target.approvalCurrentStep
-    : progress.currentStep;
-  const stepText = currentStep === null || currentStep === undefined ? '' : String(currentStep).trim();
-  const stepIndex = Number(currentStep);
-  return Boolean(String(flowId || '').trim())
-    && Boolean(stepText)
-    && Number.isInteger(stepIndex)
-    && stepIndex >= 0;
-}
-
-function resolveVenueApprovalEndpoint(record, action) {
-  const flowManaged = isFlowApprovalTarget(record);
-  if (action === 'approve') {
-    return flowManaged ? 'approveVenueBookingStep' : 'approveVenueBooking';
-  }
-  return flowManaged ? 'rejectVenueBookingStep' : 'rejectVenueBooking';
-}
+const { venueApprovalRequest, venueApprovalOutdated, venueApprovalChanged } = require('../../utils/venueApprovalAction');
 
 // Synchronous scroll tracking (NOT in this.data — setData is async, can't rely on it)
 let _timetableScrollTop = 0;
@@ -293,22 +271,6 @@ function timeToMin(t) {
   if (!t) return 0;
   const parts = String(t).split(':');
   return (parseInt(parts[0])||0)*60 + (parseInt(parts[1])||0);
-}
-
-/** Compute display status from db status + time comparison */
-function computeDisplayStatus(item) {
-  if (item.status === 'pending') return 'pending';
-  if (item.status === 'rejected') return 'rejected';
-  if (item.status === 'cancelled') return 'cancelled';
-  if (item.status === 'approved') {
-    const now = new Date();
-    const timeStart = new Date(item.timeStart.replace(' ', 'T'));
-    const timeEnd = new Date(item.timeEnd.replace(' ', 'T'));
-    if (now < timeStart) return 'approved';
-    if (now >= timeEnd) return 'completed';
-    return 'inUse';
-  }
-  return item.status;
 }
 
 function calcBlock(timeStart, timeEnd) {
@@ -697,6 +659,7 @@ module.exports = Behavior({
   },
 
   managementHide() {
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
     this._activityParticipantGeneration = (this._activityParticipantGeneration || 0) + 1;
     this._activityParticipantOriginal = '';
     this._authorizationVisible = false;
@@ -705,7 +668,7 @@ module.exports = Behavior({
       venueSaving: false, deletingVenue: '', venueLoadFailed: false, editId: '', editName: '', editLocation: '', editDesc: '',
       rulesVenueId: '', rulesVenueName: '', rulesLoading: false, rulesFailed: false, flowFlagSaving: false,
       bookingsLoaded: false, bookingsLoadFailed: false, bookingsLoading: false,
-      directApprovingBooking: '', deletingVenueBooking: '', bookingDetail: null, approvalPopupTarget: null,
+      directApprovingBooking: '', deletingVenueBooking: '', bookingDetailVisible: false, bookingDetail: null, approvalPopupTarget: null,
       approvalPopupVisible: false, approvalPopupId: '', approvalPopupComment: '',
       editing: false, rulesVisible: false, ruleEditorVisible: false, purposeVisible: false, activityParticipantPickerVisible: false, ruleSaving: false,
       activityParticipantState: 'unused', activityParticipantCanEdit: false, activityParticipantMetadata: {}, activityParticipantTargets: [], activityParticipantVersion: 0,
@@ -728,6 +691,7 @@ module.exports = Behavior({
   },
 
   async preparePermissionsAndLoad() {
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
     if (this.data.permissionLoadFailed) this.setData({ permissionLoadFailed: false });
     const organizationState = orgSession.consume(this);
     this._orgContextVersion = organizationState.snapshot.version;
@@ -892,6 +856,8 @@ module.exports = Behavior({
   switchTab(e) {
     const tab = e.currentTarget.dataset.tab;
     if (tab === this.data.activeTab || !this.data.visibleTabs.some(item => item.key === tab)) return;
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
+    if (this.data.activeTab === 'bookings') orgSession.beginRequest(this, 'manageBookings');
     this.setData({ activeTab: tab });
     if (tab === 'bookings') {
       this.loadBookingsData();
@@ -1960,6 +1926,7 @@ module.exports = Behavior({
 
   async loadBookingsData(savedTitle) {
     if (this._authorizationVisible === false) return;
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
     const request = orgSession.beginRequest(this, 'manageBookings');
     this.setData({ bookingsLoading: true });
     try {
@@ -2001,21 +1968,42 @@ module.exports = Behavior({
       // Merge: pending at top (deduped), then time-filtered non-pending
       const pendingIds = new Set(pendingList.map(b => b.id));
       const nonPending = timeList.filter(b => !pendingIds.has(b.id));
-      let merged = [...pendingList, ...nonPending];
-
-      // Compute display status and approval percent for each booking
-      let bookings = merged.map(prepareVenueBookingDetail);
-
-      // 全部保留日期外待审批，指定状态则只展示与卡片标签相同的记录。
-      if (filterStatus) {
-        bookings = bookings.filter(b => b.displayStatus === filterStatus);
+      const merged = [...pendingList, ...nonPending].map(prepareVenueBookingDetail);
+      // 三种时间状态都取回 approved 全集。定时判断必须包含当前被筛掉的记录。
+      const current = () => this._authorizationVisible && this.data.hasPermission
+        && this.data.activeTab === 'bookings' && orgSession.isRequestCurrent(this, request);
+      watchBookingStatuses(this, merged, current, (rows, changes) => {
+        if (!changes) {
+          const bookings = filterStatus ? rows.filter(row => row.displayStatus === filterStatus) : rows;
+          this.setData({ bookings, bookingsLoaded: true, bookingsLoading: false, bookingsLoadFailed: false });
+          return;
+        }
+        const patch = {};
+        if (filterStatus) {
+          const bookings = rows.filter(row => row.displayStatus === filterStatus);
+          if (bookings.length !== this.data.bookings.length || bookings.some((row, i) => row.id !== this.data.bookings[i].id)) {
+            patch.bookings = bookings;
+          }
+        }
+        for (const index of changes) {
+          const row = rows[index];
+          if (!filterStatus) patch['bookings[' + index + ']'] = row;
+          if (this.data.bookingDetailVisible && this.data.bookingDetail && this.data.bookingDetail.id === row.id) {
+            patch.bookingDetail = row;
+          }
+        }
+        if (Object.keys(patch).length) this.setData(patch);
+      });
+      if (this.data.approvalPopupVisible && !this.data.loading
+        && venueApprovalOutdated(this.data.approvalPopupTarget, this.data.bookings)) {
+        this.closeApprovalPopup();
+        showShortToast(directApprovalCopy.directApproveChanged);
       }
-
-      this.setData({ bookings, bookingsLoaded: true, bookingsLoading: false, bookingsLoadFailed: false });
     } catch (e) {
       if (!orgSession.isRequestCurrent(this, request)) return;
       const forbidden = e.status === 'forbidden' || e.statusCode === 403;
-      this.setData({ bookingsLoadFailed: true, bookingsLoading: false, ...(forbidden ? { bookings: [] } : {}) });
+      this.setData({ bookingsLoadFailed: true, bookingsLoading: false,
+        ...(forbidden ? { bookings: [], bookingDetailVisible: false, bookingDetail: null } : {}) });
       if (!e.silent) showVenueReadFailure(savedTitle, forbidden ? feedback.forbidden : feedback.readFailed);
     }
   },
@@ -2094,21 +2082,21 @@ module.exports = Behavior({
     if (!this._bookingListReady() || !this.data.approvalPopupVisible || this.data.loading) return;
     if (!approvalPopupId || !approvalPopupAction) return showActionIssue('changed');
 
-    const target = approvalPopupTarget
-      || this.data.bookings.find(function(booking) { return booking.id === approvalPopupId; });
-    if (!target) return showActionIssue('changed');
+    if (!approvalPopupTarget || approvalPopupTarget.id !== approvalPopupId) return showActionIssue('changed');
 
-    const endpoint = resolveVenueApprovalEndpoint(target, approvalPopupAction);
+    const operation = venueApprovalRequest(approvalPopupTarget, approvalPopupAction, approvalPopupComment);
     const label = approvalPopupAction === 'approve'
-      ? (endpoint === 'approveVenueBookingStep' ? localeCopy.bookingApprovalStepPassed : localeCopy.bookingApproved)
+      ? (operation.name === 'approveVenueBookingStep' ? localeCopy.bookingApprovalStepPassed : localeCopy.bookingApproved)
       : localeCopy.bookingRejected;
 
     this.setData({ loading: true });
     try {
-      const res = await callFunction({
-        name: endpoint,
-        data: { id: approvalPopupId, comment: approvalPopupComment }
-      });
+      const res = await callFunction(operation);
+      if (venueApprovalChanged(res, approvalPopupAction)) {
+        this.closeApprovalPopup();
+        showShortToast(directApprovalCopy.directApproveChanged);
+        return this.loadBookingsData();
+      }
       if (res.status === 'success') {
         this.closeApprovalPopup();
         this.loadBookingsData(label);
@@ -2144,7 +2132,9 @@ module.exports = Behavior({
   },
   closeVenueSchedule() {
     if (this.data.adminBookingVisible || this.data.adminBookingSaving) return;
-    this.setData({ scheduleVisible: false, bookingDetailVisible: false, activityDetailVisible: false, activityDetail: null, expandedNodeKey: '' }); },
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
+    this.setData({ scheduleVisible: false, bookingDetailVisible: false, bookingDetail: null, activityDetailVisible: false, activityDetail: null, expandedNodeKey: '' });
+  },
 
   onTimetableScroll(e) {
     _timetableScrollTop = e.detail.scrollTop || 0;
@@ -2266,8 +2256,9 @@ module.exports = Behavior({
       return;
     }
     // 与借用记录列表一致的详情组装：状态与审批进度时间轴
-    const detail = prepareVenueBookingDetail(block.booking);
-    this.setData({ bookingDetailVisible: true, bookingDetail: detail, expandedNodeKey: '' });
+    watchScheduleBooking(this, prepareVenueBookingDetail(block.booking), () => this._authorizationVisible
+      && this.data.scheduleVisible && this.data.bookingDetailVisible
+      && (!this._activeOrgSnapshot || orgSession.isCurrent(this._activeOrgSnapshot)));
   },
 
   onActivityCycleDateChange(e) {
@@ -2343,7 +2334,10 @@ module.exports = Behavior({
     showShortToast(controlLayoutCopy.timeRangeUnavailable);
   },
 
-  closeBookingDetail() { this.setData({ bookingDetailVisible: false, expandedNodeKey: '' }); },
+  closeBookingDetail() {
+    if (this.data.scheduleVisible && this._stopBookingStatusClock) this._stopBookingStatusClock();
+    this.setData({ bookingDetailVisible: false, bookingDetail: null, expandedNodeKey: '' });
+  },
 
   viewActivityScheduleDetail(activity) {
     if (!activity) return;
@@ -2434,8 +2428,9 @@ module.exports = Behavior({
     const prefix = handle === 'start' ? 'adminStart' : 'adminEnd';
     const index = Number(e.detail.value);
     const hour = this.data[prefix + 'Hours'][field === 'hour' ? index : this.data[prefix + 'HourIdx']];
-    const minute = field === 'minute' ? index : this.data[prefix + 'MinIdx'];
-    if (!hour || !Number.isInteger(minute) || minute < 0 || minute > 59) return;
+    if (!hour) return;
+    const minute = field === 'minute' ? index : hour.minute;
+    if (!Number.isInteger(minute) || minute < 0 || minute > 59) return;
     this._applyAdminTime(handle, adminTimeSelection.time(hour.value * 60 + minute), false);
   },
 

@@ -56,7 +56,6 @@ page {
   box-shadow:
     0 24rpx 54rpx rgba(37, 99, 235, 0.22),
     inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-  animation: glassFadeUp 0.42s ease both;
 }
 
 
@@ -135,16 +134,6 @@ page {
   backdrop-filter: blur(24rpx);
   -webkit-backdrop-filter: blur(24rpx);
   box-sizing: border-box;
-  animation: glassFadeUp 0.46s ease both;
-}
-
-.panel {
-  opacity: 1;
-  animation: panelGlowIn 0.32s ease both;
-}
-
-.panel-active {
-  opacity: 1;
 }
 
 .activity-card {
@@ -751,32 +740,6 @@ page {
   word-break: break-word;
 }
 
-@keyframes glassFadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(18rpx);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes panelGlowIn {
-  from {
-    opacity: 0;
-    transform: translateY(10rpx);
-    filter: saturate(0.92);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-    filter: saturate(1);
-  }
-}
-
 @media (max-width: 360px) {
   .page {
     padding-left: 20rpx;
@@ -834,7 +797,6 @@ page {
 /* 结果面板卡片 */
 .results-panel-card {
   padding-bottom: 24rpx;
-  animation: glassFadeUp 0.42s ease both;
 }
 
 /* 统计摘要条 */
@@ -930,7 +892,6 @@ page {
   backdrop-filter: blur(20rpx); -webkit-backdrop-filter: blur(20rpx);
   box-sizing: border-box;
   transition: transform 0.20s ease, box-shadow 0.24s ease;
-  animation: glassFadeUp 0.38s ease both;
 }
 .rank-card:active {
   transform: none !important;
@@ -1057,7 +1018,6 @@ page {
 }
 .merit-card-item {
   width: calc(50% - 8rpx); box-sizing: border-box;
-  animation: glassFadeUp 0.38s ease both;
 }
 .merit-card-inner {
   display: flex; align-items: center; gap: 16rpx;
@@ -1325,7 +1285,6 @@ page {
 .audit-step-dot-active {
   background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
   color: #fff; box-shadow: 0 8rpx 20rpx rgba(37,99,235,0.22);
-  animation: stepPulse 2s ease-in-out infinite;
 }
 .audit-step-dot-pending {
   background: linear-gradient(135deg, rgba(226,232,240,0.92) 0%, rgba(203,213,225,0.84) 100%);
@@ -1334,10 +1293,6 @@ page {
 .audit-step-dot-rejected {
   background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
   color: #fff; box-shadow: 0 8rpx 20rpx rgba(239,68,68,0.18);
-}
-@keyframes stepPulse {
-  0%, 100% { box-shadow: 0 8rpx 20rpx rgba(37,99,235,0.22); }
-  50% { box-shadow: 0 8rpx 32rpx rgba(37,99,235,0.38); }
 }
 .audit-step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6rpx; }
 .audit-step-title { color: #0f172a; font-size: var(--ui-type-emphasis); font-weight: 700; line-height: 1.4; }
@@ -1481,7 +1436,7 @@ page {
   border: 1rpx solid rgba(255,255,255,0.60);
   box-shadow: 0 14rpx 30rpx rgba(15,23,42,0.05), inset 0 1rpx 0 rgba(255,255,255,0.76);
   backdrop-filter: blur(20rpx); -webkit-backdrop-filter: blur(20rpx);
-  box-sizing: border-box; animation: glassFadeUp 0.42s ease both;
+  box-sizing: border-box;
 }
 
 /* ── Audit button bar ── */
@@ -1605,7 +1560,7 @@ page {
 }
 .flow-dot-active {
   background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
-  color: #fff; animation: flowPulse 2s ease-in-out infinite;
+  color: #fff;
   box-shadow: 0 4rpx 16rpx rgba(37,99,235,0.28);
 }
 .flow-dot-pending {
@@ -1617,11 +1572,6 @@ page {
   color: #fff; font-size: var(--ui-type-caption);
   box-shadow: 0 4rpx 14rpx rgba(239,68,68,0.22);
 }
-@keyframes flowPulse {
-  0%, 100% { box-shadow: 0 4rpx 16rpx rgba(37,99,235,0.28); }
-  50% { box-shadow: 0 4rpx 28rpx rgba(37,99,235,0.45); }
-}
-
 /* ── Vertical connector line (actual <view>, not ::before) ── */
 .flow-connector {
   flex: 1; width: 3rpx; min-height: 24rpx; border-radius: 3rpx;
@@ -2212,7 +2162,6 @@ page {
   gap: 18rpx;
 }
 
-.profile-account-note,
 .profile-credential-note {
   margin-top: 5rpx;
   color: #64748b;

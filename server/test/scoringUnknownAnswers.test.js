@@ -159,8 +159,9 @@ assert(scoringSource.includes('currentStats.unknownCount <= plan.previousRecordC
   '规则收紧后应允许补充正常答案降低累计比例');
 assert(scoringSource.includes("SELECT id FROM rate_target_rules WHERE id = ? AND org_id = ? FOR UPDATE"),
   '累计比例检查前必须锁定评分人规则，避免并发提交共同超额');
-assert(scoringSource.includes('scoreRecordModel.getRuleCalculationBatch'),
-  '累计比例必须按小批次读取历史评分快照，避免单次大查询超时');
+assert(scoringSource.includes('scoreRecordModel.getScorerActivityCalculationBatch')
+  && !scoringSource.includes('scoreRecordModel.getRuleCalculationBatch'),
+  '两种累计限制必须按本人分批读取，不能扫描同规则全部评分人的答卷');
 assert(scoringSource.includes('const batchSize = 256'),
   '历史累计统计的分批读取规模必须保持有界');
 assert(scoringSource.includes('safeString(validation.snapshot.scorer.subjectKey) !== safeString(scorerSubjectKey)'),
@@ -170,7 +171,8 @@ assert(!scoringSource.includes('selectedInfoByCount'),
 assert(!scoringSource.includes('unknownRatioRuleModel.getByTemplateIds'));
 assert(scoringSource.includes('policiesForClause(ruleFull'));
 const scoreCalcSource = fs.readFileSync(path.join(root, 'src/modules/scoring/utils/scoreCalc.js'), 'utf8');
-assert(scoreCalcSource.includes('answer.score * weight'), '逐题权重必须在求和前乘入');
+assert.strictEqual(calculateTemplateAnswer(template, new Map([[1, 4], [2, 3]]),
+  QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION).score, 11, '逐题权重必须在求和前乘入');
 assert(scoreCalcSource.includes('unknownRatioSummary'));
 const copySource = fs.readFileSync(path.join(root, 'src/core/models/scoringTemplateCopy.js'), 'utf8');
 assert(copySource.includes('allow_unknown'));

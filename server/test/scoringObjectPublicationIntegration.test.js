@@ -8,6 +8,38 @@ const path = require('node:path');
 const Module = require('node:module');
 const mysql = require('mysql2/promise');
 const express = require('express');
+const publicationCopy = require('../src/locales/zh-CN/generated/modules/scoring/routes/publications');
+
+async function checkPublicationGrades(call, base, scores) {
+  scores.set('object-a', { finalScore: 89.992 });
+  scores.set('object-b', { finalScore: 90 });
+  const numeric = await call('getPublicResults', { activityId: 'objects' });
+  assert.equal(numeric.groups[0].members[0].finalScore, '89.992');
+
+  // 配置顺序不同于分数顺序，80 分重叠，79.78 至 79.80 刻意留空。
+  const gradeBands = [
+    [90, 100, 'A'], [79.80, 80, 'First'], [80, 89.99, 'B'], [0, 79.78, 'C'], [-10, -0.01, 'D']
+  ].map(([minScore, maxScore, gradeName]) => ({ minScore, maxScore, gradeName }));
+  const result = await call('savePubViewRule', { ...base, clauses: [{ scopeType: 'all_objects', displayMode: 'grade', gradeBands }] });
+  assert.equal(result.status, 'success', JSON.stringify(result));
+  for (const [left, right, expected, batch] of [
+    [89.992, 90, ['B', 'A'], false],
+    [89.999, 89.99, ['B', 'B'], true],
+    [-0.001, 0, ['D', 'C'], false],
+    [79.799, 80, ['', 'First'], true],
+    [-10.001, 100.001, ['', ''], false],
+    [89.991, null, ['B'], true]
+  ]) {
+    scores.set('object-a', { finalScore: left });
+    scores.set('object-b', { finalScore: right, hasFinalScore: right !== null });
+    const response = await call('getPublicResults', { activityId: 'objects', batch });
+    assert.equal(response.status, 'success', JSON.stringify(response));
+    const rows = response.groups[0].members.slice().sort((a, b) => a.objectId.localeCompare(b.objectId));
+    assert.deepEqual(rows.map(row => row.displayFacts.gradeName), expected);
+    assert.deepEqual(rows.map(row => row.grade), expected.map(name => name || publicationCopy.copy_201bb379be));
+    assert.ok(rows.every(row => !Object.hasOwn(row, 'finalScore') && !Object.hasOwn(row, 'sortScore')));
+  }
+}
 
 test('object publication HTTP saves, scoped designations and frozen history persist atomically', async () => {
   const host = process.env.DEPLOY_TEST_DB_HOST || '127.0.0.1';
@@ -48,6 +80,7 @@ test('object publication HTTP saves, scoped designations and frozen history pers
     const actor = { id: 'viewer', assignment_id: 'viewer', person_id: 'person', legacy_hr_id: 'hr', name: 'Viewer',
       assignment_kind: 'staff', department_id: 'department', identity_id: 'identity', org_id: 'org' };
     // Authentication and the personnel directory are fixed fixtures; database writes and scope evaluation use production code.
+    const scores = new Map([['object-a', { finalScore: 91 }], ['object-b', { finalScore: 82 }]]);
     const overrides = {
       '../../../core/services/adminRequestContext': { async resolveRequestAdmin() { return { id: 'admin', name: 'Admin', admin_level: 'super_admin' }; } },
       '../../../core/services/authorizationReference': { referenceFromRequest() { return null; } },
@@ -55,7 +88,7 @@ test('object publication HTTP saves, scoped designations and frozen history pers
       '../services/participants': { ...participantService, async listParticipants() { return [actor]; }, async resolveActorParticipant() { return actor; } },
       '../../../core/services/authenticatedContext': { getAuthenticatedContext() { return { role: 'user', personId: 'person', assignmentId: 'viewer' }; } },
       '../../../core/services/currentActor': { async resolveCurrentActor() { return { ok: true, actor: { type: 'user', personId: 'person', assignmentId: 'viewer' } }; } },
-      '../services/publicationSummary': { async readPrepared() { return { finalScoreMap: new Map([['object-a', { finalScore: 91 }], ['object-b', { finalScore: 82 }]]), historicalTargets: [], diagnostics: { acceptedRecords: 2, reasons: {} } }; } },
+      '../services/publicationSummary': { async readPrepared() { return { finalScoreMap: scores, historicalTargets: [], diagnostics: { acceptedRecords: 2, reasons: {} } }; } },
       '../../../core/models/unifiedIdentity': { async lockActiveBusinessSubjects(_connection, rows) { assert.deepEqual(rows, []); } }
     };
     Module._load = function(request, parent, isMain) {
@@ -157,6 +190,7 @@ test('object publication HTTP saves, scoped designations and frozen history pers
     assert.equal(response.status, 'invalid_params');
     response = await call('saveMeritListDesignations', { publicationId: 'pub', clauseIds: [merit.id], designationObjectIds: ['object-a'] });
     assert.equal(response.status, 'success', JSON.stringify(response));
+    await checkPublicationGrades(call, base, scores);
   } finally {
     Module._load = originalLoad;
     if (listener) await new Promise(resolve => listener.close(resolve));

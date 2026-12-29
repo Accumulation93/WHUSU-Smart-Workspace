@@ -9,7 +9,6 @@
 
       <form class="card stack" @submit.prevent="onSubmit">
         <div class="section-title">{{ copy.login.loginTitle }}</div>
-        <p class="muted">{{ copy.login.passwordNote }}</p>
 
         <div v-if="notice && !failureText && !submitting" class="notice-line">{{ notice }}</div>
 

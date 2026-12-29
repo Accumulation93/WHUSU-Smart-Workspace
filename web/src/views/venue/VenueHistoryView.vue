@@ -9,7 +9,7 @@
     />
     <VenueNav active="history" @enter="load">
 
-    <section class="card stack">
+    <section ref="historyPanel" class="card stack">
       <div class="panel-head">
         <div class="stack-tight">
           <span class="section-title">{{ copy.venue.historyTitle }}</span>
@@ -51,10 +51,12 @@ import bookingCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/comp
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatTimeRange } from '@/runtime/dateTime.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
-import { venueStatusLabel } from '@/runtime/venuePresentation.js';
+import { useVenueStatuses } from '@/runtime/venuePresentation.js';
 
 const router = useRouter();
 const items = ref([]);
+const historyPanel = ref(null);
+const { labelOf: venueStatusLabel } = useVenueStatuses(() => historyPanel.value ? items.value : []);
 const loading = ref(true);
 const loadNotice = ref('');
 let generation = 0;

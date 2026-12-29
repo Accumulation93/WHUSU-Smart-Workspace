@@ -2,6 +2,8 @@ const showActionIssue = require('../../package-resources/utils/actionFeedback');
 const copy = require('../../../../locales/zh-CN/identityCard');
 const authorizationCopy = require('../../../../locales/zh-CN/authorization');
 const common = require('../../../../locales/zh-CN/common');
+const { backToPortal } = require('../../../../locales/zh-CN/home').text;
+const { reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
 const heroCopy = require('../../../../locales/zh-CN/generated/components/workspace-hero/workspace-hero');
 const { callFunction, createResultError, createLocalError, getErrorText } = require('../../../../utils/api');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
@@ -30,7 +32,7 @@ function presentCard(value) {
 }
 Page({
   data: { copy, common, saveLabel: authorizationCopy.save, policyDeniedLabel: authorizationCopy.forbidden, navigationTitle: copy.navigationTitle, navTopPx: 0, publicView: false, card: null, valid: false, loading: false, qrLoading: false, image: '', verificationImage: '', miniProgramImage: '', codeMode: 'verification', notice: '',
-    policyAllowed: false, policy: null, canUpdatePolicy: false, policyLoading: false, policySaving: false, policyDirty: false, policyNotice: '' },
+    backToPortal, policyDenied: false, policyAllowed: false, policy: null, canUpdatePolicy: false, policyLoading: false, policySaving: false, policyDirty: false, policyNotice: '' },
   onLoad(options) {
     this._envVersion = 'release';
     try { this._envVersion = wx.getAccountInfoSync().miniProgram.envVersion || 'release'; } catch (_) {}
@@ -63,12 +65,13 @@ Page({
     eventBus.off('org:changed', this._contextChanged);
   },
   onResize() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); },
+  goPortal() { reLaunchTrustedRoute('/subpackages/main/pages/portal/portal'); },
   clear() {
     orgSession.invalidateRequests(this);
     this._savedPolicy = null;
     this._policySnapshot = null;
     this._hiddenPolicy = null;
-    this.clearCard({ policyAllowed: false, policy: null, canUpdatePolicy: false, policyLoading: false, policySaving: false, policyDirty: false, policyNotice: '' });
+    this.clearCard({ policyDenied: false, policyAllowed: false, policy: null, canUpdatePolicy: false, policyLoading: false, policySaving: false, policyDirty: false, policyNotice: '' });
   },
   releaseImages() {
     (this._imagePaths || []).filter(filePath => filePath !== this._retainedImagePath).forEach(filePath => wx.getFileSystemManager().unlink({ filePath, fail: function() {} }));
@@ -99,28 +102,31 @@ Page({
     }
     this.setData(state);
   },
+  denyPolicy() {
+    this._hiddenPolicy = null;
+    this._savedPolicy = null;
+    this._policySnapshot = null;
+    this.setData({ policyDenied: true, policyAllowed: false, policy: null, canUpdatePolicy: false, policyDirty: false, policyNotice: '' });
+  },
   async loadPolicy() {
     if (this.data.policySaving || this._token) return;
     const request = orgSession.beginRequest(this, 'identityCardPolicy');
     const current = () => orgSession.isRequestCurrent(this, request);
-    this.setData({ policyLoading: true, policyNotice: '' });
+    this.setData({ policyLoading: true, policyNotice: '', policyDenied: false });
     try {
       const access = await readCurrentAuthorizationAccess();
       if (!current()) return;
       const allowed = !!access && ['identity.cardPolicy.read', 'identity.cardPolicy.update']
         .some(capability => access.grantedCapabilities.includes(capability));
-      if (!allowed) {
-        this._hiddenPolicy = null;
-        this.setData({ policyAllowed: false, policy: null, canUpdatePolicy: false, policyDirty: false });
-        return;
-      }
+      if (!allowed) return this.denyPolicy();
       this.setData({ policyAllowed: true });
       const result = await callFunction({ name: 'getIdentityCardPolicy', data: {} });
       if (!current()) return;
       if (result.status !== 'success') throw createResultError(result, copy.management.loadFailed);
       this.applyPolicy(result);
-    } catch (_) {
+    } catch (error) {
       if (current() && (this.data.managementOnly || this.data.policyAllowed)) {
+        if (error && (error.statusCode === 403 || error.code === 'authorization_forbidden')) return this.denyPolicy();
         this.setData({ policy: null, canUpdatePolicy: false, policyNotice: copy.management.loadFailed });
         showActionIssue('read');
       }

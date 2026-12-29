@@ -531,6 +531,68 @@ test('calendar failed inline editor remains cancellable and copied rules open on
 });
 
 
+for(const action of ['cancel','leave']) test('calendar failed refresh after confirmed '+action,async({page},info)=>{
+  await setup(page);
+  const item={id:'event',version:1,title:'December meeting',occurrenceDate:'2026-12-30',attending:true,canCancel:true,
+    visibility:'organization',startAt:'2026-12-30T01:00:00Z',endAt:'2026-12-30T02:00:00Z',sourceKind:'manual',participants:[]};
+  let changed=false,failRead=false,writes=0;
+  await page.route('**/api/getCalendar',route=>failRead ? route.abort('failed') :
+    route.fulfill({json:{status:'success',items:changed?[]:[item]}}));
+  await page.route('**/api/changeCalendarParticipation',route=>{
+    writes++;
+    if(writes===1)return route.abort('failed');
+    changed=true;failRead=true;
+    return route.fulfill({json:{status:'success'}});
+  });
+  await page.goto('/web/calendar?date='+item.occurrenceDate);
+  const card=page.getByRole('button',{name:/December meeting/});
+  await card.click();
+  await page.getByRole('button',{name:action==='leave'?copy.leave:copy.cancelEvent,exact:true}).click();
+  const confirm=page.getByRole('button',{name:action==='leave'?copy.confirmLeave:copy.confirmedCancel,exact:true});
+  await confirm.click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+  await expect(card).toHaveCount(1);
+  await confirm.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const alert=page.getByRole('alert');
+  await expect(alert).toBeVisible();
+  await expect(alert).toBeInViewport({ratio:1});
+  await page.screenshot({path:info.outputPath(action+'-read-failed.png'),fullPage:true});
+  await expect(card).toHaveCount(0);
+  await expect(alert).toContainText(action==='leave'?copy.leftReadFailed:copy.cancelledReadFailed);
+  failRead=false;
+  await alert.getByRole('button',{name:copy.refresh,exact:true}).click();
+  await expect(page.getByText(copy.empty,{exact:true})).toBeVisible();
+  await expect(card).toHaveCount(0);
+  expect(writes).toBe(2);
+});
+
+test('calendar saved edit clears the stale timeline and retries only the read',async({page})=>{
+  const calls=await setup(page);
+  const day='2026-12-30';
+  const item={id:'meeting',occurrenceDate:day,version:1,title:'Weekly meeting',sourceKind:'manual',visibility:'private',
+    startAt:day+'T01:00:00Z',endAt:day+'T02:00:00Z',canUpdate:true,targets:[{type:'self'}],
+    form:{title:'Weekly meeting',startDate:day,endDate:day,startTime:'09:00',endTime:'10:00',recurrence:{frequency:'none'}}};
+  let failRead=false;
+  await page.route('**/api/getCalendar',route=>failRead?route.abort('failed'):route.fulfill({json:{status:'success',items:[item]}}));
+  await page.goto('/web/calendar?date='+day);
+  const button=name=>page.getByRole('button',{name,exact:true});
+  await button(copy.week).click();
+  await page.getByRole('button',{name:/Weekly meeting/}).click();
+  await button(copy.edit).click();
+  await page.getByLabel(copy.name,{exact:true}).fill('Updated meeting');
+  failRead=true;
+  await button(copy.save).click();
+  const alert=page.getByRole('alert');
+  await expect(alert).toContainText(copy.savedReadFailed);
+  await expect(page.locator('.calendar-event')).toHaveCount(0);
+  failRead=false;
+  item.title='Updated meeting';
+  await button(copy.refresh).click();
+  await expect(page.getByRole('button',{name:/Updated meeting/})).toBeVisible();
+  expect(calls.filter(call=>call.name==='saveCalendarEvent')).toHaveLength(1);
+});
+
 test('calendar participation confirmation keeps errors visible and freezes its target',async({page},testInfo)=>{
   await setup(page);
   const item={id:'confirmation-meeting',version:7,occurrenceDate:'2026-11-14',title:'Confirmation target',startAt:'2026-11-14T01:00:00Z',endAt:'2026-11-14T02:00:00Z',sourceKind:'manual',visibility:'organization',attending:true,canUpdate:true,canCancel:true,participants:[]};
@@ -698,6 +760,7 @@ test('calendar source editor cannot submit read only participant settings and ca
   });
   await page.route('**/api/saveCalendarParticipants',route=>{writes.push(route.request().postDataJSON());return route.fulfill({json:{status:'success'}});});
   await page.goto('/web/calendar/edit?sourceKind=venue_activity&sourceId=activity');
+  await expect(page.locator('.shell-heading')).toContainText(copy.editParticipants);
   const editor=page.locator('.calendar-editor');
   await expect(editor.getByRole('status')).toHaveText(copy.participantSettingsReadOnly);
   await expect(editor.locator('form')).toHaveCount(0);
@@ -822,6 +885,49 @@ test('calendar list clears the previous month when loading the new month fails',
   await expect(page.locator('.calendar-results-heading')).toContainText('2026-12');
   await expect(page.getByRole('button',{name:copy.retry,exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:/November only/})).toHaveCount(0);
+});
+
+test('calendar weekly schedule needs a selected weekday before the end',async({page},info)=>{
+  const calls=await setup(page);
+  await page.goto('/web/calendar/edit?date=2026-12-29');
+  await expect(page.locator('.shell-heading')).toContainText(copy.create);
+  await page.getByLabel(copy.name,{exact:true}).fill('Monday meeting');
+  await page.getByRole('combobox',{name:copy.recurrence,exact:true}).selectOption('weekly');
+  await page.locator('.calendar-weekdays label').first().click();
+  await page.getByLabel(copy.repeatEnd,{exact:true}).selectOption('until');
+  const cutoff=page.getByLabel(copy.until,{exact:true});
+  await cutoff.fill('2026-12-31');
+  const save=page.getByRole('button',{name:copy.save,exact:true});
+  const writes=()=>calls.filter(call=>call.name==='saveCalendarEvent');
+  await save.click();
+  const alert=page.locator('.calendar-editor [role="alert"]');
+  await expect(alert).toHaveText(copy.noMatchingWeekday);
+  await page.screenshot({path:info.outputPath('weekly.png')});
+  expect(writes()).toHaveLength(0);
+  await expect(alert).toBeInViewport({ratio:1});
+  await cutoff.fill('2027-01-04');
+  await save.click();
+  await expect.poll(()=>writes().length).toBe(1);
+  expect(writes()[0].body.recurrence).toMatchObject({frequency:'weekly',weekdays:[1],until:'2027-01-04'});
+});
+
+test('calendar moves the final occurrence into January and keeps the original deadline',async({page})=>{
+  const calls=await setup(page);
+  const recurrence={frequency:'daily',interval:1,weekdays:[],until:'2026-12-31'};
+  const item={id:'year-end',version:2,occurrenceDate:'2026-12-31',visibility:'private',targets:[{type:'self'}],canUpdate:true,sourceKind:'manual',
+    title:'Year end',startAt:'2026-12-31T01:00:00.000Z',endAt:'2026-12-31T02:00:00.000Z',allDay:false,
+    form:{title:'Year end',startDate:'2026-12-29',endDate:'2026-12-29',startTime:'09:00',endTime:'10:00',recurrence,reminders:[5]}};
+  await page.route('**/api/getCalendar',route=>route.fulfill({json:{status:'success',items:[item]}}));
+  await page.goto('/web/calendar/edit?id=year-end&date=2026-12-31');
+  await expect(page.locator('.shell-heading')).toContainText(copy.edit);
+  for(const label of [copy.startDate,copy.endDate])await page.getByLabel(label,{exact:true}).fill('2027-01-01');
+  const cutoff=page.getByLabel(copy.until,{exact:true});
+  await expect(cutoff).toBeDisabled();
+  await expect(cutoff).toHaveValue('2026-12-31');
+  await page.getByRole('button',{name:copy.save,exact:true}).click();
+  const writes=()=>calls.filter(call=>call.name==='saveCalendarEvent');
+  await expect.poll(()=>writes().length).toBe(1);
+  expect(writes()[0].body).toMatchObject({id:item.id,scope:'instance',occurrenceDate:item.occurrenceDate,startDate:'2027-01-01',endDate:'2027-01-01',recurrence});
 });
 
 for (const saveScope of ['instance','following','series']) test('calendar scope drafts preserve unsaved fields and save only '+saveScope,async({page})=>{

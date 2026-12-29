@@ -121,7 +121,12 @@ Page({
       options.workGroupId = options.workGroupId.filter(item => !item.id || (groups.get(item.id) || {}).departmentId === departmentId);
     }
     const filterLabels = { schemeId: ui.allocation.filterRole, application: ui.allocation.filterApplication, state: ui.allocation.filterState, scope: ui.allocation.filterScope, effect: ui.allocation.filterEffect, natureId: ui.nature, departmentId: ui.department, identityCategoryId: ui.identityCategory, workGroupId: ui.workGroup };
-    this.setData({ allocationFilterFields: Object.keys(filterLabels).map((key, index) => ({ key, label: filterLabels[key], options: options[key], more: index > 3, index: Math.max(0, options[key].findIndex(item => item.id === this.data.allocationFilters[key])) })),
+    // 先按原顺序区分常用和高级条件，再去掉只有“全部”的行。
+    const allocationFilterFields = Object.keys(filterLabels).map((key, index) => ({
+      key, label: filterLabels[key], options: options[key], more: index > 3,
+      index: Math.max(0, options[key].findIndex(item => item.id === this.data.allocationFilters[key]))
+    })).filter(field => field.options.length > 1);
+    this.setData({ allocationFilterFields,
       allocationResultText: ui.allocation.resultCount(allocations.length, this._state.rules.length), hasAllocationFilters: Object.values(this.data.allocationFilters).some(Boolean),
       hasPublishedSchemes: this._state.schemes.some(item => item.publishedVersion && item.publishedCapabilities.length),
       hasEditableAllocations: this._state.rules.some(item => item.canEdit !== false),

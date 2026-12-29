@@ -1,8 +1,13 @@
 'use strict';
 
+const scoreArithmetic = require('./scoreArithmetic');
+
 // 填写页满分包含待评题，只排除允许且已选“不了解”的题。模板权重及最终换算由正式计分处理。
 function emptySummary() {
-  return { totalScore: 0, totalMax: 0, ratedCount: 0, questionCount: 0, unknownCount: 0, unknownEligibleCount: 0 };
+  return {
+    totalScore: scoreArithmetic.createScoreSum(), totalMax: scoreArithmetic.createScoreSum(),
+    ratedCount: 0, questionCount: 0, unknownCount: 0, unknownEligibleCount: 0
+  };
 }
 
 function round(value) {
@@ -17,10 +22,11 @@ function addAnswer(summary, question, answer) {
     return;
   }
   const weight = Number(question.questionWeight || 1);
-  summary.totalMax += Number(question.maxValue) * weight;
+  summary.totalMax.add(Number(question.maxValue), weight);
   const value = answer.score;
-  if (answer.unknown || value == null || String(value).trim() === '' || !Number.isFinite(Number(value))) return;
-  summary.totalScore += round(Number(value) * weight);
+  if (answer.unknown || (typeof value !== 'number' && typeof value !== 'string') ||
+      String(value).trim() === '' || !Number.isFinite(Number(value))) return;
+  summary.totalScore.add(Number(value), weight);
   summary.ratedCount++;
 }
 
@@ -29,8 +35,8 @@ function describe(summary, copy, notScored, readOnly) {
   summary.allUnknown = questionCount > 0 && unknownCount === questionCount;
   summary.unknownPercent = unknownEligibleCount ? round(unknownCount / unknownEligibleCount * 100) : 0;
   const complete = questionCount > 0 && ratedCount + unknownCount === questionCount;
-  summary.totalScore = complete ? round(summary.totalScore) : null;
-  summary.totalMax = round(summary.totalMax);
+  summary.totalScore = complete ? summary.totalScore.value() : null;
+  summary.totalMax = summary.totalMax.value();
   summary.note = copy.unknownCountNote(unknownCount);
   if (summary.allUnknown) {
     summary.text = notScored;
@@ -63,4 +69,39 @@ function scoreFillSummary(questions, answerOf, copy, notScored, readOnly) {
   return { groups, total };
 }
 
-module.exports = { scoreFillSummary };
+// 只解释服务端已经拒绝的提交，不在填写页重算跨答卷的额度。
+function unknownLimitReview(result, questions, answers, formats) {
+  if (!result || result.status !== 'unknown_ratio_exceeded' || typeof formats[result.scopeType] !== 'function') return null;
+  const scope = result.scopeType;
+  const activity = scope === 'scorer_activity_total';
+  let ids = [];
+  if (['record', 'scorer_category', 'all_scorers'].includes(scope)) {
+    ids = [result.templateId];
+  } else if (['clause_templates', 'clause_all', 'scorer_total'].includes(scope)) {
+    // scorer_total 的 templateId 是策略编号，templateName 也不能代表整组模板。
+    ids = Array.isArray(result.selectedTemplateIds) ? result.selectedTemplateIds : [];
+  } else if (!activity) return null;
+
+  const selected = new Set(ids.filter(id => typeof id === 'string' && id.trim()));
+  const index = questions.findIndex((question, i) => question.allowUnknown === true
+    && (activity || selected.has(question.templateId))
+    && answers[i] && answers[i].questionIndex === i + 1 && answers[i].isUnknown === true);
+  let templateNames = [];
+  if (scope === 'clause_templates' && selected.size && selected.size === ids.length) {
+    const names = new Map(questions.map(q => [q.templateId, String(q.templateName || '').trim()]));
+    const all = Array.from(names.values());
+    const matched = ids.map(id => names.get(id));
+    if (matched.every(name => name && all.indexOf(name) === all.lastIndexOf(name))) templateNames = matched;
+  }
+  const message = formats[scope]({
+    templateNames,
+    templateName: String(result.templateName || ''),
+    unknownCount: Number(result.unknownCount || 0),
+    eligibleCount: Number(result.unknownEligibleCount || 0),
+    actualPercent: Number(result.unknownPercent || 0),
+    limitPercent: Number(result.unknownRatioLimit || 0)
+  });
+  return { index, message };
+}
+
+module.exports = { scoreFillSummary, unknownLimitReview };

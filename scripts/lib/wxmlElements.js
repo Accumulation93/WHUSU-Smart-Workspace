@@ -14,7 +14,7 @@ function skipExpression(source, start) {
   return source.length;
 }
 
-function walkElements(source, visit) {
+function walkElements(source, visit, { includeWxsHeaders = false } = {}) {
   const stack = [];
   let i = 0;
   const space = () => { while (i < source.length && /\s/.test(source[i])) i++; };
@@ -61,12 +61,14 @@ function walkElements(source, visit) {
       if (stack.length && stack[stack.length - 1].name === name) stack.pop();
       continue;
     }
+    const node = { name, attrs, start, end: i, classes: String(attrs.class || '').split(/\s+/) };
     if (name === 'wxs' && !single) {
+      // 模板编译需要外部模块的声明。脚本正文始终跳过，不将字符串中的标签当作节点。
+      if (includeWxsHeaders) visit(node, stack);
       const end = source.indexOf('</wxs>', i);
       i = end < 0 ? source.length : end + 6;
       continue;
     }
-    const node = { name, attrs, start, end: i, classes: String(attrs.class || '').split(/\s+/) };
     visit(node, stack);
     if (!single && name !== 'input' && name !== 'image' && name !== 'icon') stack.push(node);
   }

@@ -1,6 +1,7 @@
 'use strict';
 const { pageKeyboardBehavior } = require('../../../../utils/pageKeyboard');
 const ui = require('../../../../locales/zh-CN/authorization');
+const { backToPortal } = require('../../../../locales/zh-CN/home').text;
 const personnelPicker = require('../../../../locales/zh-CN/personnelPicker');
 const { groupLabels } = require('../../package-resources/utils/workGroupLabels');
 const { normalizeOptions, roleTags, roleRows } = require('../../package-resources/components/personnel-picker/personnelPickerModel');
@@ -14,7 +15,7 @@ const { configurationCopyBatchOptions } = require('../../../../utils/authorizati
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { formatDetailTime } = require('../../../../utils/dateTime');
 const { describeConfiguration, copiedConfigurationDestination, copyReferenceOptions, copyDepartmentOptions } = require('../../utils/organizationCopyPresentation');
-const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
+const { navigateToTrustedRoute, reLaunchTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { dialogKeyboardBehavior } = require('../../../../utils/dialogKeyboard');
 const text = ui.configurationCopy, batchText = text.batch, detailText = { nature: natureText, scoring: scoringText, unknownRatio: scoringExtension.unknownRatio, scoreOptions: scoringExtension.scoreOptions };
 function keyOf(item) { return item.kind + ':' + (item.sourceRecordId || item.id); }
@@ -62,13 +63,14 @@ function displayBatch(item) {
 }
 Page({
   behaviors: [dialogKeyboardBehavior, pageKeyboardBehavior],
-  data: { ui, text, batchText, navTopPx: 0, tone: 'blue', tabs: [], tab: 'source', items: [], groups: [], organizations: [],
+  data: { ui, text, batchText, backToPortal, accessDenied: false, navTopPx: 0, tone: 'blue', tabs: [], tab: 'source', items: [], groups: [], organizations: [],
     dialogLockKeys: ['sharing', 'organizationPicker', 'picker', 'confirmation'], organizationPicker: false, shareScrollTarget: '', organizationPickerValue: [], selectedOrganizations: [], shareUnknown: false,
     query: '', selectedOnly: false, allVisibleSelected: false, next: '', selectedCount: 0, selectedText: '', targetCount: 0, targetText: '', maxItems: 100, maxTargets: 100,
     sharing: false, shareItems: [], shareCountText: '', ready: false, loading: false, busy: false, notice: '', copyErrorItem: null, batchDraft: null, detailItems: [], detailReady: false, complete: false,
     picker: null, pickerOptions: [], pickerValue: [], confirmation: null, confirmationDanger: false, confirmationText: '', status: '', statuses: [], statusIndex: 0 },
   onLoad: function() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); this.resetPrivate(); this.bindDialogKeyboard(); },
   onResize: function() { this.setData({ navTopPx: getNavigationBarMetrics().totalHeight }); },
+  goPortal: function() { reLaunchTrustedRoute('/subpackages/main/pages/portal/portal'); },
   onShow: function() {
     this.bindDialogKeyboard();
     const state = orgSession.consume(this);
@@ -92,7 +94,7 @@ Page({
   call: async function(name, data) { const result = await callFunction({ name, data }); if (result.status !== 'success') throw createResultError(result, ui.operationFailed); return result; },
   load: async function(more, resume) {
     more = more === true;
-    const request = orgSession.beginRequest(this, 'configurationCopy'); this.setData({ loading: true, ready: false, notice: '', copyErrorItem: null });
+    const request = orgSession.beginRequest(this, 'configurationCopy'); this.setData({ loading: true, ready: false, notice: '', copyErrorItem: null, accessDenied: false });
     try {
       const access = await readCurrentAuthorizationAccess(); if (!this.current(request)) return;
       const options = configurationCopyBatchOptions(access, this.data.tab);
@@ -102,8 +104,9 @@ Page({
         this._allItems = []; this._selected = {}; this._sourceExpanded = {}; this._shareRecovery = null;
         more = false;
       }
-      this.setData(Object.assign(switched ? emptyDirectory() : {}, { tabs: options.tabs, tab: options.tab }));
-      if (!options.tab) throw createLocalError(ui.forbidden);
+      this.setData(Object.assign(switched ? emptyDirectory() : {}, { tabs: options.tabs, tab: options.tab },
+        options.tab ? {} : { accessDenied: true, notice: ui.forbidden }));
+      if (!options.tab) return;
       // 回到后台前的接收草稿时，先复核当前权限，仍可接收才读取草稿。
       if (resume && options.tab === 'incoming') return this.openDraft(resume);
       let after = more ? this.data.next : '', result, received = [];
@@ -127,7 +130,12 @@ Page({
         this.setData({ sharing: true, shareItems: this._shareRecovery.items, shareCountText: batchText.itemCount(this._shareRecovery.items.length) });
         this._shareRecovery = null; this.renderTargets();
       }
-    } catch (error) { if (this.current(request)) this.setData({ notice: getErrorText(error, ui.operationFailed) }); }
+    } catch (error) {
+      if (!this.current(request)) return;
+      if (error && (error.statusCode === 403 || error.code === 'authorization_forbidden')) {
+        this.setData(Object.assign(emptyDirectory(), { tabs: [], accessDenied: true, notice: ui.forbidden }));
+      } else this.setData({ notice: getErrorText(error, ui.operationFailed) });
+    }
     finally { if (this.current(request)) this.setData({ loading: false }); }
   },
   renderList: function() {

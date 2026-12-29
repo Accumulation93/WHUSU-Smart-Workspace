@@ -1,6 +1,5 @@
 <template>
   <section class="calendar-condition-stack">
-    <p v-if="participants" class="muted">{{ copy.participantSourcesHelp }}</p>
     <div v-for="(clause,index) in modelValue" :id="'calendar-source-' + index" :key="index" class="list-row calendar-condition-card">
       <template v-if="participants">
         <template v-if="activeIndex !== index && sameNames[index]">

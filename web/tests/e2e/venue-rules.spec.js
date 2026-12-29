@@ -614,6 +614,27 @@ test('booking window retains independent modes, validates order and rereads the 
   await day.fill('2'); await page.getByRole('button', { name: ui.copy_ac9827b75d, exact: true }).click(); await expect(day).toHaveValue('2'); expect(writes).toBe(1);
 });
 
+test('venue flow describes alternatives once and only for steps with multiple groups', async ({ page }, info) => {
+  const state = await setup(page);
+  const rule = { natureIds: ['staff'], department_scope: 'all', work_group_scope: 'all', identity_scope: 'all' };
+  state.flows = [{ id: 'flow', name: 'Flow', steps: [
+    { name: 'Review A', approval_mode: 'hr_rule', rules: [rule] },
+    { name: 'Review B', approval_mode: 'hr_rule', rules: [rule, { ...rule, department_scope: 'specific', specific_department_id: 'd1' }] }
+  ] }];
+  await ruleTab(page, ui.rulesTabApproval).click();
+  await page.locator('.approval-row').getByRole('button', { name: ui.copy_e040ae3016, exact: true }).click();
+  const cards = page.getByRole('dialog').last().locator('.step-card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().locator('.condition-summary')).toHaveCount(1);
+  await expect(cards.first()).not.toContainText(ui.copy_96aab98a23);
+  await expect(cards.last().locator('.condition-summary')).toHaveCount(2);
+  await expect(cards.last().getByText(ui.copy_96aab98a23, { exact: true })).toHaveCount(1);
+  await expect(cards.last().locator('.condition-summary').last()).toContainText('Long department name');
+  for (const [index, card] of (await cards.all()).entries()) {
+    await card.screenshot({ path: info.outputPath('condition-groups-' + (index + 1) + '.png'), animations: 'disabled', scale: 'css' });
+  }
+});
+
 test('flow steps and specific conditions write back only after confirmation and save exact rule IDs', async ({ page }, testInfo) => {
   const state = await setup(page); let writes = 0;
   await page.route('**/api/saveVenueApprovalWholeFlow', route => {

@@ -339,7 +339,8 @@ Module._load = originalLoad;
   const scorers = ['scorer-1', 'scorer-2', 'scorer-3'];
   const scoreRows = [
     ['target-a', 4, 8, null],
-    ['target-b', null, null, null]
+    ['target-b', null, null, null],
+    ['target-c', 0, 1, 10]
   ];
   for (const [targetId, first, second, third] of scoreRows) {
     const values = [first, second, third];
@@ -369,6 +370,29 @@ Module._load = originalLoad;
     '某题全部选择“不了解”时该题不计分，不能借用同职能组其他对象的平均分');
   assert.equal(computed.finalScoreMap.get('target-a').hasFinalScore, true);
   assert.equal(computed.finalScoreMap.get('target-b').hasFinalScore, true);
+  const { groups } = await scoreCalc.listScoreCalculationGroups('activity-1', 'org-1');
+  assert.deepEqual(groups.map(({ sumScore, averageScore }) => [sumScore, averageScore]),
+    [[42, 10], [30, 10], [41, 11]],
+    '原始合计必须保留被去掉的极值，逐题或整卷去极值只影响均分');
+  const weightedTemplate = template('template-1', {
+    questions: [{ ...question(1, true), weight: 2 }, question(2, true)]
+  });
+  records = [];
+  answers = [];
+  for (const [targetId, values] of [['by-question', [[null, 10], [6, 10]]], ['rounded', [[0, 0], [0, 0], [0, 1]]]]) {
+    values.forEach((valuesByQuestion, index) => {
+      const recordId = targetId + '-' + index;
+      records.push(record(recordId, snapshot({ recordId, scorerId: scorers[index], targetId, templates: [weightedTemplate] })));
+      valuesByQuestion.forEach((value, i) => answers.push({
+        record_id: recordId, question_index: i + 1, score: value ?? 0, is_unknown: value === null ? 1 : 0
+      }));
+    });
+  }
+  planRows[0].weight = 0.5;
+  const weightedGroups = await scoreCalc.listScoreCalculationGroups('activity-1', 'org-1');
+  assert.deepEqual(weightedGroups.groups.map(({ sumScore, averageScore, contributionScore }) =>
+    [sumScore, averageScore, contributionScore]),
+  [[32, 22, 11], [1, 0.333, 0.167]], '原始合计按题权重计分，不乘模板权重，也不能用已舍入的均分倒推');
 
   // 兼容升级前已存在的混合题本，禁止混算或读取时删除。
   participantRows = [

@@ -129,6 +129,7 @@ function selectedAssignmentViews(persons, selectedAssignmentIds, unavailableLabe
         assignmentId,
         assignmentLabel: safeString(assignment.assignmentLabel) || safeString(unavailableLabel),
         assignmentNature: safeString(assignment.assignmentNature),
+        assignmentNatureLabel: safeString(assignment.assignmentNatureLabel),
         departmentId: safeString(assignment.departmentId),
         department: safeString(assignment.department),
         identityCategoryId: safeString(assignment.identityCategoryId),

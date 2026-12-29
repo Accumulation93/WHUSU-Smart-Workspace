@@ -85,12 +85,15 @@
     </view>
 
     <view class="card objective-card" wx:elif="{{selectedItem}}">
-      <view class="section-title">{{selectedItem.name}}</view>
+      <view class="section-title">{{selectedItem.displayName}}</view>
       <view class="objective-label">{{selectedItem.progress}}</view>
       <view class="field-hint">{{copy.resultHint}}</view>
       <block wx:if="{{manual}}">
         <block wx:for="{{[manual.entrySession]}}" wx:for-item="entrySession" wx:key="*this">
           <view class="list-title">{{manual.title}}</view>
+          <view class="objective-facts">
+            <view class="ui-static-badge ui-static-badge--score">{{copy.currentScore}} {{manual.currentScore == null ? copy.missing : manual.currentScore}}</view>
+          </view>
           <view class="field-hint" wx:if="{{manual.description}}">{{manual.description}}</view>
           <view class="ui-role-tags" wx:if="{{manual.tags.length}}">
             <text wx:for="{{manual.tags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
@@ -147,7 +150,7 @@
           <input bindtouchstart="onPageFieldTouch" class="field-input" value="{{search}}" placeholder="{{activity.targetKind === 'assignment' ? peopleSearch : objectSearch}}" disabled="{{busy}}" bindinput="searchScores" cursor-spacing="24" id="page-scores-search" adjust-position="{{false}}" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" data-page-pane="{{personal ? 'objective' : ''}}" />
           <view class="field-hint" wx:if="{{!scoreRows.length}}">{{search ? noMatchingObjects : copy.noTargets}}</view>
         </view>
-        <view class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
+        <view id="objective-score-row-{{index}}" class="objective-row" wx:for="{{scoreRows}}" wx:key="id">
           <view class="list-title">{{item.label}}</view>
           <view class="field-hint" wx:if="{{item.description}}">{{item.description}}</view>
           <view class="ui-role-tags" wx:if="{{item.tags.length}}">
@@ -176,7 +179,7 @@
           <view class="list-title">{{item.name}}</view>
           <view class="objective-facts">
             <view class="ui-static-badge ui-static-badge--info">{{copy.weight}} {{item.weight}}</view>
-            <view class="ui-static-badge">{{item.scope === 'all' ? copy.allTargets : copy.selectedTargets}}</view>
+            <view class="ui-static-badge">{{item.scopeLabel || (item.scope === 'all' ? copy.allTargets : copy.selectedTargets)}}</view>
           </view>
           <view class="objective-label">{{item.templateName ? item.templateName + ' ' : ''}}{{item.questionCount}}</view>
           <view class="field-hint" wx:if="{{item.progress}}">{{item.progress}}</view>

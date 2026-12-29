@@ -15,6 +15,7 @@ function fixture() {
     if (name.endsWith('/api')) return { async callFunction(request) { calls.push(request); return { status: 'success' }; } };
     if (name.endsWith('/orgSession')) return { beginRequest: () => ({}), isRequestCurrent: () => true };
     if (name.endsWith('/scoringPublicationView')) return require('../../shared/scoringPublicationView');
+    if (name.endsWith('/scoringPublicationStats')) return require(path.resolve(path.dirname(file), name));
     if (name.includes('/locales/')) return require(path.resolve(path.dirname(file), name));
     return {};
   } };
@@ -39,6 +40,54 @@ test('native publication renders and filters objects while preserving person mod
   page.showResultBatch({ targetKind: 'person', groups: [] }, true);
   assert.equal(page.data.publicationTargetKind, 'person');
 });
+test('public summary filters assignments independently of repeated scope rows and restores after clearing', () => {
+  const { page } = fixture();
+  const rows = ['100.000', '20.000'].map((finalScore, i) => ({
+    assignmentId: 'a' + i, personId: 'person', name: 'Member', finalScore,
+    displayFacts: { identityCategoryName: i ? 'Trainee' : 'Committee' }
+  }));
+  const groups = [
+    { clauseId: 'd', scopeType: 'same_department_all', displayMode: 'score', memberCount: 2, members: rows },
+    { clauseId: 's', scopeType: 'own_results', displayMode: 'score', memberCount: 1, members: rows.slice(0, 1) }
+  ];
+  const expected = { count: 2, maxScore: '100.0', avgScore: '60.0' };
+  const legacy = { total: 3, offset: 0, next: null, stats: { count: 3, maxScore: '100.0', avgScore: '73.3' } };
+  for (const pagination of [undefined, legacy, { ...legacy, stats: { ...legacy.stats, unique: expected } }]) {
+    page.showResultBatch({ groups, page: pagination }, true);
+    assert.equal(page.data.publicationMemberCount, 2);
+    assert.deepEqual(page.data.filteredStatsData, expected);
+    assert.deepEqual(Array.from(page.data.filteredGroups, group => group.memberCount), [2, 1]);
+    page.onResultFilterIdentity({ currentTarget: { dataset: { value: 'Committee' } } });
+    assert.deepEqual(Array.from(page.data.filteredGroups, group => group.memberCount), [1, 1]);
+    assert.deepEqual(page.data.filteredStatsData, { count: 1, maxScore: '100.0', avgScore: '100.0' });
+    page.showResultBatch({ groups, page: pagination }, true, true);
+    assert.equal(page.data.filteredStatsData.count, 1);
+    page.onResultFilterClear();
+    assert.deepEqual(page.data.filteredStatsData, expected);
+  }
+});
+
+test('native grade filters count objects once and do not add overlapping grade labels together', () => {
+  const { page } = fixture();
+  const object = (objectId, gradeName) => ({ objectId, name: 'Object', displayFacts: { gradeName } });
+  for (const ownGrade of ['Excellent', 'Pass']) {
+    const groups = [
+      { clauseId: 'all', scopeType: 'all_objects', displayMode: 'grade', members: [object('1', 'Excellent'), object('2', '')] },
+      { clauseId: 'some', scopeType: 'specific_objects', displayMode: 'grade', members: [object('1', ownGrade)] }
+    ];
+    page.showResultBatch({ targetKind: 'object', groups }, true);
+    const distribution = page.data.gradeDistribution;
+    assert.equal(page.data.publicationMemberCount, 2);
+    assert.equal(distribution.length, ownGrade === 'Pass' ? 3 : 2);
+    assert.ok(distribution.every(row => row.count === 1 && row.overlaps === (ownGrade === 'Pass')));
+    page.onResultFilterGrade({ currentTarget: { dataset: { value: ownGrade } } });
+    assert.deepEqual(page.data.filteredStatsData, { count: 1, maxScore: '--', avgScore: '--' });
+    assert.equal(page.data.filteredGroups.length, ownGrade === 'Pass' ? 1 : 2);
+    page.onResultFilterClear();
+    assert.equal(page.data.filteredStatsData.count, 2);
+  }
+});
+
 test('native object award selector submits object ids and keeps person assignment payload', async () => {
   const { page, calls } = fixture();
   page.data.publicationActivity = { id: 'activity' };

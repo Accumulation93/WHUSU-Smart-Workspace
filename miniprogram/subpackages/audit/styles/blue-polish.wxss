@@ -204,18 +204,6 @@ textarea {
   padding: 32rpx 0;
 }
 
-.card-loading-spinner {
-  width: 40rpx; height: 40rpx;
-  border: 5rpx solid rgba(37, 99, 235, 0.16);
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  animation: auditSpin 0.7s linear infinite;
-}
-
-@keyframes auditSpin {
-  to { transform: rotate(360deg); }
-}
-
 .list-actions {
   display: flex;
   flex-shrink: 0;

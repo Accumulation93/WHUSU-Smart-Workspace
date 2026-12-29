@@ -3,7 +3,7 @@ const recurrence = require('./calendarRecurrence');
 const { CalendarError } = recurrence;
 const DAY = 86400000;
 
-function normalizeSpec(input, offset) {
+function normalizeSpec(input, offset, seriesStart) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CalendarError('invalidSchedule');
   function text(value, length, required) {
     if (typeof value !== 'string' || Array.from(value.trim()).length > length || (required && !value.trim())) throw new CalendarError('invalidSchedule');
@@ -11,7 +11,7 @@ function normalizeSpec(input, offset) {
   }
   const reminders = input.reminders === undefined ? [] : input.reminders;
   if (!Array.isArray(reminders) || reminders.length > 5 || reminders.some(value=>!Number.isInteger(value) || value < 0 || value > 10080)) throw new CalendarError('invalidSchedule');
-  const times = recurrence.normalizeTimes(input,offset);
+  const times = recurrence.normalizeTimes(input,offset,seriesStart);
   return Object.assign(times,{title:text(input.title,120,true),description:text(input.description || '',4000,false),
     location:text(input.location || '',240,false),reminders:Array.from(new Set(reminders)).sort((a,b)=>a-b)});
 }

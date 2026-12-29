@@ -1,6 +1,7 @@
 const localeCopy = require('../../locales/zh-CN/generated/core/routes/hrProfile');
 const retiredCopy = require('../../locales/zh-CN/generated/core/routes/admin');
 const personnelCopy = require('../../locales/zh-CN/core/personnel');
+const adminPersonnelCopy = require('../../locales/zh-CN/adminPersonnel');
 const authorizationCopy = require('../../locales/zh-CN/authorization');
 const { authorizationError } = require('../services/authorizationError');
 const { format: localeFormat } = require('../../locales/runtime');
@@ -185,7 +186,7 @@ function validateFieldValue(field, rawValue, isAdmin) {
 
 function profileCompleteness(fields, effectiveValues, pendingValues, auditStatus) {
   const source = auditStatus === 'pending' && Object.keys(pendingValues || {}).length
-    ? pendingValues
+    ? { ...effectiveValues, ...pendingValues }
     : effectiveValues;
   const missingRequiredFieldIds = (fields || [])
     .filter((field) => field.required)
@@ -312,7 +313,8 @@ router.post('/getUserHrProfile', async (req, res) => {
 router.post('/submitUserHrProfile', async (req, res) => {
   try {
     const openid = ''; // 历史列不再写入微信身份；本人由统一账号与成员关系确定。
-    const values = req.body.values && typeof req.body.values === 'object' ? req.body.values : {};
+    const values = req.body.values && typeof req.body.values === 'object' && !Array.isArray(req.body.values)
+      ? req.body.values : {};
     const subject = await resolveSelfHrProfileSubject(req);
     if (subject.status !== 'success') return res.json(subject);
     const { hr, personId, organizationId: orgId } = subject;
@@ -322,56 +324,48 @@ router.post('/submitUserHrProfile', async (req, res) => {
       const template = await profileTemplateModel.getActiveSnapshot(connection, orgId, true);
       if (!template) return { status: 'missing_template', message: localeCopy.copy_8e41ad7690 };
 
-    const editMode = template.edit_mode || 'direct';
-    if (editMode === 'readonly') return { status: 'readonly', message: localeCopy.copy_a3d05cdf3f };
+      const editMode = template.edit_mode || 'direct';
+      if (editMode === 'readonly') return { status: 'readonly', message: localeCopy.copy_a3d05cdf3f };
 
       const templateFields = await profileFieldModel.getByTemplateId(template.id, connection);
       const fields = await profileApplicability.forMember(templateFields, hr.id, orgId, connection);
       const applicableIds = new Set(fields.map(field => field.id));
       if (templateFields.some(field => !applicableIds.has(field.id) && (!fields.length || Object.hasOwn(values, field.id)))) {
-        return { status: 'forbidden', message: localeCopy.copy_f048be09ae };
+        return { status: 'forbidden', code: 'self_profile_form_changed', message: adminPersonnelCopy.selfProfileFormChanged };
       }
-    if (!fields.length) return { status: 'success', mode: editMode };
-    const normalizedFields = fields.map((f) => ({
-      id: f.id, label: f.label, type: f.type, required: !!f.required,
-      minLength: f.min_length, maxLength: f.max_length,
-      numberRule: f.number_rule, allowDecimal: !!f.allow_decimal,
-      minDigits: f.min_digits, maxDigits: f.max_digits,
-      minValue: f.min_value, maxValue: f.max_value,
-      options: f.options_json ? JSON.parse(f.options_json) : []
-    }));
+      const submittedIds = Object.keys(values);
+      if (!submittedIds.length) {
+        return { status: 'invalid_params', code: 'self_profile_empty', message: adminPersonnelCopy.selfProfileEmpty };
+      }
+      if (submittedIds.some(id => !applicableIds.has(id) || (values[id] !== null && typeof values[id] === 'object'))
+          || fields.some(field => field.required && !Object.hasOwn(values, field.id))) {
+        return { status: 'invalid_params', code: 'self_profile_form_changed', message: adminPersonnelCopy.selfProfileFormChanged };
+      }
+      // 表单打开后适用范围可能扩大。缺少键表示本次未填该项，只有显式传空才清除。
+      const normalizedValues = {};
+      for (const row of fields) {
+        if (!Object.hasOwn(values, row.id)) continue;
+        const field = profileFieldResponse(row, false);
+        const rawValue = values[field.id];
+        const err = validateFieldValue(field, rawValue);
+        if (err) return { status: 'invalid_params', message: err };
+        let value = rawValue == null ? '' : String(rawValue).trim();
+        if (field.type === 'date' && value) value = normalizeDateValue(value) || value;
+        if (field.type === 'datetime' && value) value = normalizeDateTimeValue(value) || value;
+        normalizedValues[field.id] = value;
+      }
 
-    const normalizedValues = {};
-    const activeFieldIds = normalizedFields.map((field) => field.id);
-    for (const field of normalizedFields) {
-      const rawValue = values[field.id];
-      const err = validateFieldValue(field, rawValue);
-      if (err) return { status: 'invalid_params', message: err };
-      normalizedValues[field.id] = rawValue == null ? '' : String(rawValue).trim();
-      if (field.type === 'date' && normalizedValues[field.id]) {
-        const normalized = normalizeDateValue(normalizedValues[field.id]);
-        if (normalized) normalizedValues[field.id] = normalized;
-      }
-      if (field.type === 'datetime' && normalizedValues[field.id]) {
-        normalizedValues[field.id] = normalizeDateTimeValue(normalizedValues[field.id]) || normalizedValues[field.id];
-      }
-    }
-
-    const nowUtc = nowMysqlUtc();
-    // 本人提交在入口就要求必填齐全；这里再兜一次状态口径，保证“必填没填完”永远不会变成已生效。
-    const completeness = profileCompleteness(normalizedFields, normalizedValues, {}, 'none');
-    const submitStatus = editMode === 'audit'
-      ? 'pending'
-      : (completeness.isComplete ? 'approved' : 'none');
+      const nowUtc = nowMysqlUtc();
+      const submitStatus = editMode === 'audit' ? 'pending' : 'approved';
       const existing = await profileRecordModel.getByHrId(hr.id, connection, orgId, true);
       const recordId = existing ? existing.id : generateId();
       if (existing) {
-        const pendingOutsideScope = editMode !== 'audit' && existing.audit_status === 'pending'
+        const preservePending = editMode !== 'audit' && existing.audit_status === 'pending'
           && (await profileValueModel.getByRecordIdAndPending(recordId, 1, connection, orgId, true))
-            .some(value => !applicableIds.has(value.field_id));
+            .some(value => !Object.hasOwn(normalizedValues, value.field_id));
         await profileRecordModel.update(existing.id, {
           template_snapshot_id: template.id,
-          ...(pendingOutsideScope ? {} : {
+          ...(preservePending ? {} : {
             audit_status: submitStatus,
             rejection_reason: '',
             requested_at: editMode === 'audit' ? nowUtc : existing.requested_at,
@@ -392,11 +386,11 @@ router.post('/submitUserHrProfile', async (req, res) => {
       }
       const targetPending = editMode === 'audit' ? 1 : 0;
       await profileValueModel.removeByRecordIdAndPendingFields(
-        recordId, targetPending, activeFieldIds, connection, orgId
+        recordId, targetPending, submittedIds, connection, orgId
       );
       if (editMode !== 'audit') {
         await profileValueModel.removeByRecordIdAndPendingFields(
-          recordId, 1, activeFieldIds, connection, orgId
+          recordId, 1, submittedIds, connection, orgId
         );
       }
       // 批量写入：字段多时只发少量多值语句，事务内的语句数不再随字段数线性增长。
@@ -1023,9 +1017,8 @@ router.post('/saveHrPersonFull', async (req, res) => {
       const normalizedValues = {};
       for (const [fieldId, rawValue] of Object.entries(profileValues)) {
         const field = fieldMap.get(fieldId);
-        if (!field) {
-          if (reference) return res.json({ status: 'invalid_params', message: localeCopy.copy_2941385e2b });
-          continue;
+        if (!field || (rawValue !== null && typeof rawValue === 'object')) {
+          return res.json({ status: 'invalid_params', code: 'member_profile_form_changed', message: adminPersonnelCopy.memberProfileFormChanged });
         }
         const err = validateFieldValue(field, rawValue, true);
         if (err) return res.json({ status: 'invalid_params', message: err });
@@ -1055,7 +1048,7 @@ router.post('/saveHrPersonFull', async (req, res) => {
         await authorize(hrId, 'hr.people.update', Object.keys(normalizedValues).map(id => 'profile:' + id));
         const existing = await profileRecordModel.getByHrId(hrId, connection, orgId, true);
         const recordId = existing ? existing.id : generateId();
-        const currentRows = reference && existing
+        const currentRows = existing
           ? await profileValueModel.getByRecordIdAndPending(existing.id, 0, connection, orgId, true) : [];
         const effectiveValues = Object.assign({}, Object.fromEntries(currentRows.filter(row => fieldMap.has(row.field_id)).map(row => [row.field_id, row.field_value])), normalizedValues);
         const completeness = profileCompleteness(normalizedFields, effectiveValues, {}, 'none');
@@ -1076,7 +1069,7 @@ router.post('/saveHrPersonFull', async (req, res) => {
           : (completeness.isComplete ? 'approved' : 'none');
         if (existing) {
           await profileValueModel.removeByRecordIdAndPendingFields(
-            existing.id, 0, reference ? Object.keys(normalizedValues) : normalizedFields.map((field) => field.id), connection, orgId
+            existing.id, 0, Object.keys(normalizedValues), connection, orgId
           );
           await profileRecordModel.update(existing.id, {
             templateSnapshotId: template.id,

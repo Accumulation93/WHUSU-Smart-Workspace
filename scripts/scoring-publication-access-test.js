@@ -14,7 +14,7 @@ require(home);
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const results = name => ({ status: 'success', results: name ? [{ name, finalScore: 95 }] : [] });
 
-function fixture(canViewResults) {
+function fixture(canViewResults, options) {
   const session = { role: 'user', orgId: 'org', orgName: 'Org', contextId: 'first', token: 'test',
     authState: { context: { role: 'user' }, profile: { name: 'A' } } };
   global.getApp = () => ({ globalData: { __authSessionSnapshot: session } });
@@ -47,12 +47,84 @@ function fixture(canViewResults) {
     assert.fail(name);
   };
   const page = { ...definition, data: JSON.parse(JSON.stringify(definition.data)),
-    setData(patch) { Object.assign(this.data, patch); } };
+    setData(patch, done) { Object.assign(this.data, patch); if (done) done(); } };
   const resume = async () => { page.onHide(); page.onShow(); await flush(); };
-  page.onLoad({ subApp: 'scoring' });
+  if (options) page.onLoad(options);
+  else page.onLoad({ subApp: 'scoring' });
   page.onShow();
   return { page, publications, session, activity, state, resume, notices, titles };
 }
+
+function openNotification() {
+  const { EventEmitter } = require('node:events');
+  const { whenOpened } = require('../miniprogram/utils/notificationNavigationReceipt');
+  const targetUrl = '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=b&tab=results';
+  const opened = fixture(false, Object.fromEntries(new URLSearchParams(targetUrl.split('?')[1])));
+  const eventChannel = new EventEmitter();
+  const reads = [];
+  opened.page.getOpenerEventChannel = () => eventChannel;
+  whenOpened({ id: 'notice', targetUrl, contextId: 'first', organizationId: 'org' }, { eventChannel }, item => reads.push(item.id));
+  return { ...opened, reads };
+}
+
+test('从通知进入非当前活动，公示加载失败后可以重试，实际显示后才确认一次已读', async () => {
+  const { page, publications, reads } = openNotification();
+  await flush();
+  assert.equal(publications[0].activityId, 'b');
+  assert.notEqual(page.data.activeTab, 'results');
+  assert.deepEqual(reads, []);
+  publications[0].reply({ status: 'error' }, 500);
+  await flush();
+  assert.deepEqual(reads, []);
+  page.retryWorkspaceAccess();
+  assert.equal(publications[1].activityId, 'b');
+  publications[1].reply(results('B'));
+  await flush();
+  assert.equal(page.data.activeTab, 'results');
+  assert.equal(page.data.filteredResults[0].name, 'B');
+  assert.deepEqual(reads, ['notice']);
+  page.onScoringActivityChange({ detail: { activityId: 'a' } });
+  await flush();
+  assert.equal(publications[2].activityId, 'a');
+  assert.deepEqual(page.data.filteredResults, []);
+  publications[2].reply({ status: 'not_published' });
+  await flush();
+  assert.equal(page.data.activeTab, 'scoring');
+  assert.deepEqual(reads, ['notice']);
+  page.onHide();
+  const normal = fixture(false);
+  await flush();
+  assert.equal(normal.publications[0].activityId, 'a');
+  normal.page.onHide();
+});
+
+test('通知目的活动已撤下、撤权、换岗或续页中失效时，不保留名单，不提前标为已读', async () => {
+  const { noViewPermission, notPublished } = require('../shared/locales/zh-CN/scoringPublication');
+  for (const reason of ['no_permission', 'not_published', 'revoked', 'role']) {
+    const { page, publications, reads, notices, session } = openNotification();
+    await flush();
+    if (reason === 'revoked') {
+      publications[0].reply({ ...results('B'), page: { next: 'cursor', total: 2 } });
+      await flush();
+      assert.deepEqual(reads, []);
+      publications[1].reply({ status: 'forbidden' }, 403);
+    } else if (reason === 'role') {
+      page.onHide();
+      session.contextId = 'other';
+      page.onShow();
+      await flush();
+      assert.equal(publications[1].activityId, 'a');
+      publications[0].reply(results('B'));
+      publications[1].reply({ status: 'not_published' });
+    } else publications[0].reply({ status: reason });
+    await flush();
+    assert.deepEqual(notices, reason === 'role' ? [] : [reason === 'not_published' ? notPublished : noViewPermission]);
+    assert.notEqual(page.data.activeTab, 'results');
+    assert.deepEqual(page.data.filteredResults, []);
+    assert.deepEqual(reads, []);
+    page.onHide();
+  }
+});
 
 test('返回同一活动时复核新增的查看权，目录本身不能授予查看权', async () => {
   const { page, activity, publications, resume } = fixture(false);

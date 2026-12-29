@@ -10,12 +10,15 @@ function harness(api, grantedCapabilities = ['venue.purposes.share', 'venue.purp
   const file = path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.js');
   const localRequire = createRequire(file);
   let definition, epoch = 0;
-  const scrolls = [], keyboardListeners = new Set();
+  const scrolls = [], routes = [], keyboardListeners = new Set();
   const wxApi = { pageScrollTo(value) { scrolls.push(value); }, onKeyboardHeightChange(callback) { keyboardListeners.add(callback); }, offKeyboardHeightChange(callback) { keyboardListeners.delete(callback); } };
   const versions = new Map();
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     Page(value) { definition = value; }, wx: wxApi,
     require(name) {
+      if (name.endsWith('/utils/trustedNavigation')) return {
+        ...localRequire(name), reLaunchTrustedRoute: url => routes.push(url)
+      };
       if (name.endsWith('/utils/authorizationAccess')) return { readCurrentAuthorizationAccess: async () => ({ mode: 'enforced', grantedCapabilities }) };
       if (name.endsWith('/utils/dialogKeyboard')) return require('./helpers/dialogKeyboardFixture')(localRequire.resolve(name), wxApi);
       if (name.endsWith('/utils/api')) return { callFunction: api, getErrorText: error => error.message, showShortToast() {}, createLocalError: message => new Error(message), createResultError: result => Object.assign(new Error(result.status), { code: result.status }) };
@@ -29,7 +32,7 @@ function harness(api, grantedCapabilities = ['venue.purposes.share', 'venue.purp
       return localRequire(name);
     }
   }, { filename: file });
-  const page = Object.assign({}, ...(definition.behaviors || []).map(behavior => behavior.methods), definition, { scrolls, keyboardListeners, data: JSON.parse(JSON.stringify(definition.data)), setData(values) {
+  const page = Object.assign({}, ...(definition.behaviors || []).map(behavior => behavior.methods), definition, { scrolls, routes, keyboardListeners, data: JSON.parse(JSON.stringify(definition.data)), setData(values) {
     for (const [key, value] of Object.entries(values)) {
       const parts = key.replace(/\[(\d+)\]/g, '.$1').split('.'); let target = this.data;
       for (const part of parts.slice(0, -1)) target = target[part];
@@ -39,7 +42,7 @@ function harness(api, grantedCapabilities = ['venue.purposes.share', 'venue.purp
   page.onLoad(); page._active = true;
   return page;
 }
-test('组织复制页首次加载和无权限时隐藏空页签，重试有权限时保留空列表入口', async () => {
+test('组织复制无权限引导回门户，角色恢复授权后保留空列表入口', async () => {
   const template = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/org/pages/organizationCopy/organizationCopy.wxml'), 'utf8');
   assert.ok(template.includes('class="tabs-card workspace-primary-tabs" wx:if="{{tabs.length > 1}}"'));
   assert.ok(template.includes('wx:if="{{tabs.length === 1}}" class="permission-section-title">{{text[tab]}}'));
@@ -53,10 +56,19 @@ test('组织复制页首次加载和无权限时隐藏空页签，重试有权�
   assert.equal(page.data.tabs.length, 0);
   await loading;
   assert.equal(page.data.notice, page.data.ui.forbidden);
+  assert.equal(page.data.accessDenied, true);
+  const denied = template.indexOf('wx:if="{{accessDenied}}"');
+  const retry = template.indexOf('<button wx:else', denied);
+  assert.ok(denied >= 0 && retry > denied);
+  assert.ok(template.slice(denied, retry).includes('bindtap="goPortal"'));
+  assert.ok(template.slice(retry).includes('bindtap="retry"'));
+  page.goPortal();
+  assert.deepEqual(page.routes, ['/subpackages/main/pages/portal/portal']);
   assert.equal(page.data.tabs.length, 0);
   assert.deepEqual(calls, []);
   permissions.push('venue.purposes.receive');
-  await page.retry();
+  await page.onShow();
+  assert.equal(page.data.accessDenied, false);
   assert.deepEqual(Array.from(page.data.tabs), ['incoming']);
   assert.equal(page.data.tab, 'incoming');
   page.changeTab({currentTarget: {dataset: {tab: 'outgoing'}}});
@@ -68,6 +80,26 @@ test('组织复制页首次加载和无权限时隐藏空页签，重试有权�
   await page.load();
   assert.equal(page.data.tabs.length, 0);
   assert.deepEqual(calls, ['incoming']);
+});
+
+test('组织复制工作区读取被拒和网络失败提供不同操作，失败后可重试', async () => {
+  let count = 0;
+  const page = harness(async () => {
+    count++;
+    if (count === 1) throw Object.assign(new Error('revoked'), {statusCode: 403});
+    if (count === 2) throw new Error('offline');
+    return {status:'success', items:[], next:''};
+  });
+  await page.load();
+  assert.equal(page.data.accessDenied, true);
+  assert.equal(page.data.tabs.length, 0);
+  await page.onShow();
+  assert.equal(page.data.accessDenied, false);
+  assert.equal(page.data.notice, 'offline');
+  await page.retry();
+  assert.equal(page.data.ready, true);
+  assert.equal(page.data.notice, '');
+  assert.equal(count, 3);
 });
 
 function recipientPicker(page) {
@@ -895,13 +927,13 @@ test('接收映射保留岗位编号、重名组和历史原文，切换对象�
 });
 
 test('同名人员映射逐岗回显职能组，重读与清空均保留自然人编号含义', async () => {
-  const role = (id, departmentName, workGroupName) => ({
-    id, assignmentId:id, name:'Member', identityCategoryName:'Manager', departmentName,
+  const role = (id, departmentName, workGroupName, assignmentNatureName) => ({
+    id, assignmentId:id, name:'Member', identityCategoryName:'Manager', departmentName, assignmentNatureName,
     departmentId:departmentName, workGroupId:'g-'+id, workGroupName,
     assignmentLabel:['Manager', departmentName, workGroupName].join(' · ')
   });
   const people = [
-    { id:'p1', personId:'p1', name:'Member', assignments:[role('j1','A','A · Staff'),role('j2','B','Staff')] },
+    { id:'p1', personId:'p1', name:'Member', assignments:[role('j1','A','A · Staff','Regular'),role('j2','B','Staff','Part time')] },
     { id:'p2', personId:'p2', name:'Member', assignments:[role('j3','A','Staff')] }
   ];
   const batch = { ...incoming(), items:[{ id:'rule', kind:'hr.directoryRules', name:'Rule',
@@ -920,10 +952,10 @@ test('同名人员映射逐岗回显职能组，重读与清空均保留自然�
   pick('p1');
   assert.equal(selected().selectedLabel,'Member');
   assert.equal(page.applicationItems()[0].references.source,'p1');
-  assert.deepEqual(roles(), [['j1','A',caption,'Manager'],['j2','B','Staff','Manager']]);
+  assert.deepEqual(roles(), [['j1','Regular','A',caption,'Manager'],['j2','Part time','B','Staff','Manager']]);
   people.reverse();
   await page.openDraft(batch,true);
-  assert.deepEqual(roles(), [['j1','A',caption,'Manager'],['j2','B','Staff','Manager']]);
+  assert.deepEqual(roles(), [['j1','Regular','A',caption,'Manager'],['j2','Part time','B','Staff','Manager']]);
   open();
   assert.equal(page.data.pickerValue[0].personId, 'p1');
   pick('j2');

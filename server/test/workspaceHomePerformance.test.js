@@ -49,7 +49,8 @@ function fixture(options = {}) {
         const capabilities = [...grantedCapabilities, 'audit.submissions.read', 'audit.submissions.approve', 'contacts.entries.read'];
         return { mode: 'enforced', role: 'user', capabilities, grantedCapabilities };
       } };
-      if (name.endsWith('/objectiveDirectory') || name.includes('/locales/') || name.endsWith('/authorizationAccessView') || name.endsWith('/hrProfileStatusView')) {
+      if (name.endsWith('/workGroupScope') || name.endsWith('/scoringPublicationView') || name.endsWith('/scoringPublicationStats') || name.endsWith('/objectiveDirectory')
+        || name.includes('/locales/') || name.endsWith('/authorizationAccessView') || name.endsWith('/hrProfileStatusView')) {
         return fromHome(name);
       }
       return {};
@@ -178,6 +179,182 @@ const directory = items => ({ status: 'success', activities: [{ id: 'first' }], 
 const entry = { activityId: 'first', id: 'objective', canImport: true, targetCount: 1, importedCount: 1 };
 const access = (capabilities = [], grants = []) => ({ mode: 'enforced', role: 'user',
   capabilities: [...capabilities, ...grants], grantedCapabilities: grants });
+
+function pendingEntry(params) {
+  const pending = {};
+  const request = ({ name, success, complete }) => new Promise(resolve => {
+    pending[name] = result => {
+      if (success) success({ result });
+      if (complete) complete();
+      resolve(result);
+    };
+  });
+  const state = fixture({ respond: request, access: () => request({ name: 'access' }) });
+  const { page } = state;
+  const screens = [];
+  const write = page.setData;
+  page.setData = patch => {
+    write(patch);
+    const { activeTab, hasUser, isAdminRole } = page.data;
+    if (activeTab && hasUser && !isAdminRole && screens.at(-1) !== activeTab) screens.push(activeTab);
+  };
+  page.onLoad(params);
+  page.onShow();
+  return { ...state, pending, screens };
+}
+
+test('直接打开管理与通讯录时，先到的个人数据不能触发一次普通页展示', async () => {
+  for (const [subApp, grant] of [['scoring', 'scoring.activities.read'], ['audit', 'audit.templates.read'], ['hr', 'hr.people.read']]) {
+    const { pending, screens, page } = pendingEntry({ subApp, area: 'management' });
+    if (subApp === 'scoring') {
+      pending.listAccessibleScoreActivities({ status: 'success', list: [] });
+      pending.listObjectiveScoreItems(directory([entry]));
+    }
+    if (subApp === 'audit') pending.getAuditVerificationAccess({ status: 'success', canVerify: true });
+    await flush();
+    assert.deepEqual(screens, [], subApp);
+    assert.deepEqual(keys(page), []);
+    pending.access(access([], [grant]));
+    await flush();
+    assert.deepEqual(screens, ['management'], subApp);
+    assert.deepEqual(page.takeManagementAccess(subApp).grantedCapabilities, [grant]);
+    assert.equal(page.takeManagementAccess(subApp), null);
+  }
+  const { pending, screens, page } = pendingEntry({ subApp: 'hr', tab: 'directory' });
+  assert.deepEqual(screens, []);
+  pending.access(access(['contacts.entries.read']));
+  await flush();
+  assert.deepEqual(screens, ['directory']);
+  assert.equal(page.data.directoryAvailable, true);
+});
+
+test('仅管理人员从评分进入时，授权、空活动和客观目录的任意返回顺序都只展示管理', async () => {
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    const { page, pending, screens, count } = pendingEntry({ subApp: 'scoring' });
+    const complete = {
+      a: () => pending.access(access([], ['scoring.tasks.read'])),
+      b: () => pending.listAccessibleScoreActivities({ status: 'success', list: [] }),
+      c: () => pending.listObjectiveScoreItems(directory([]))
+    };
+    for (const step of order) {
+      complete[step]();
+      await flush();
+    }
+    assert.deepEqual(screens, ['management'], order);
+    assert.deepEqual(keys(page), ['management']);
+    assert.deepEqual(page.takeManagementAccess('scoring').grantedCapabilities, ['scoring.tasks.read'], order);
+    for (const name of ['getCurrentAuthorizationAccess', 'listAccessibleScoreActivities', 'listObjectiveScoreItems']) {
+      assert.equal(count(name), 1);
+    }
+  }
+});
+
+test('首次管理授权不跨子应用、切页、离页或换岗复用，等待过久也重新读取', async () => {
+  for (const change of ['subApp', 'tab', 'hide', 'context', 'version', 'expired']) {
+    const { page, pick, snapshot, pending } = pendingEntry({ subApp: 'hr', area: 'management' });
+    pending.access(access([], ['hr.people.read']));
+    await flush();
+    assert.equal(page.data.activeTab, 'management');
+    if (change === 'tab') {
+      await pick('profile');
+      await pick('management');
+    }
+    if (change === 'hide') page.onHide();
+    if (change === 'context') snapshot.contextId = 'second';
+    if (change === 'version') snapshot.version++;
+    if (change === 'expired') page._initialManagementAccess.expires = 0;
+    assert.equal(page.takeManagementAccess(change === 'subApp' ? 'audit' : 'hr'), null, change);
+  }
+});
+
+test('管理直达先核权，失败保留重试，明确拒绝才转到现有评分任务', async () => {
+  for (const retry of [false, true]) {
+    const { page, pending, screens, count } = pendingEntry({ subApp: 'scoring', area: 'management' });
+    pending.listAccessibleScoreActivities({ status: 'success', list: [{ id: 'first' }] });
+    await flush();
+    pending.getRateTargets({ status: 'success', targets: [{ id: 'a', targetKind: 'object' }] });
+    pending.access(Promise.reject(retry ? new Error('offline') : { statusCode: 403 }));
+    await flush();
+    if (retry) {
+      assert.ok(page.data.managementAccessError);
+      assert.equal(page.data.managementResolved, false);
+      assert.deepEqual(screens, []);
+      page.retryWorkspaceAccess();
+      pending.access(access([], ['scoring.tasks.read']));
+      await flush();
+      assert.equal(page.data.managementAccessError, '');
+      assert.equal(count('getCurrentAuthorizationAccess'), 2);
+      assert.deepEqual(screens, ['management']);
+    } else {
+      assert.deepEqual(screens, ['scoring']);
+      assert.equal(page.data.canManageSubApp, false);
+    }
+  }
+});
+
+test('换岗恢复客观数据时，先返回的新岗位个人任务不能抢先展示', async () => {
+  const { page, snapshot, pending, screens } = pendingEntry({ subApp: 'scoring' });
+  pending.listAccessibleScoreActivities({ status: 'success', list: [] });
+  pending.listObjectiveScoreItems(directory([entry]));
+  pending.access(access());
+  await flush();
+  assert.equal(page.data.activeTab, 'objective');
+  page.onHide();
+  screens.length = 0;
+  snapshot.contextId = 'second';
+  page.onShow();
+  pending.access(access([], ['scoring.activities.read']));
+  pending.listAccessibleScoreActivities({ status: 'success', list: [{ id: 'first' }] });
+  await flush();
+  pending.getRateTargets({ status: 'success', targets: [{ id: 'a', targetKind: 'object' }] });
+  assert.deepEqual(screens, []);
+  pending.listObjectiveScoreItems(directory([entry]));
+  await flush();
+  assert.deepEqual(screens, ['objective']);
+});
+
+test('多活动没有主观任务时，公示未返回前不临时切到只用于选活动的评分页', async () => {
+  const { page, pending, screens } = pendingEntry({ subApp: 'scoring' });
+  pending.access(access([], ['scoring.tasks.read']));
+  pending.listAccessibleScoreActivities({ status: 'success', list: [{ id: 'first' }, { id: 'second' }] });
+  pending.listObjectiveScoreItems(directory([entry]));
+  await flush();
+  pending.getRateTargets({ status: 'success', targets: [] });
+  pending.getPublicResults({ status: 'success', results: [] });
+  pending.getPublicMeritList({ status: 'not_published' });
+  await flush();
+  assert.deepEqual(keys(page), ['objective', 'results', 'management']);
+  assert.deepEqual(screens, ['objective']);
+});
+
+test('评分入口按个人任务、客观目录和公示选择一次，双权限保留手动切换，返回复核撤权', async () => {
+  for (const target of ['scoring', 'objective', 'results', 'management']) {
+    const { page, pending, screens, pick } = pendingEntry({ subApp: 'scoring' });
+    pending.access(access(['scoring.participation.read'], ['scoring.activities.read']));
+    pending.listAccessibleScoreActivities({ status: 'success', list: [{ id: 'first' }] });
+    await flush();
+    assert.deepEqual(screens, []);
+    pending.listObjectiveScoreItems(directory(target === 'objective' ? [entry] : []));
+    pending.getRateTargets({ status: 'success', targets: target === 'scoring' ? [{ id: 'a', targetKind: 'object' }] : [] });
+    await flush();
+    if (target === 'scoring') {
+      assert.equal(page.data.activeTab, 'scoring');
+      await pick('management');
+    }
+    pending.getPublicResults({ status: target === 'results' ? 'success' : 'not_published', results: [] });
+    pending.getPublicMeritList({ status: 'not_published' });
+    await flush();
+    assert.deepEqual(screens, target === 'scoring' ? ['scoring', 'management'] : [target]);
+    if (target !== 'scoring') continue;
+    page.onHide();
+    page.onShow();
+    assert.equal(page.data.activeTab, 'management');
+    pending.access(access(['scoring.participation.read']));
+    await flush();
+    assert.equal(page.data.activeTab, 'scoring');
+    assert.equal(page.data.canManageSubApp, false);
+  }
+});
 
 test('个人客观目录按可录入项和所属活动显示，兼容旧数据、已完成和历史记录', async () => {
   let response;

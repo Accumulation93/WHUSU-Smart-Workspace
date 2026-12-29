@@ -6,7 +6,6 @@ import venueCopy from '../../src/locales/zh-CN/shared/generated/subpackages/venu
 const fixtureCopy = {
   copy_20f94d2c18: venueCopy.copy_20f94d2c18,
   copy_a9a18dd6e8: venueCopy.copy_a9a18dd6e8,
-  copy_9c9358d025: venueCopy.copy_9c9358d025,
   copy_09614cef6c: venueCopy.copy_09614cef6c,
   copy_f7597cecf5: venueCopy.copy_f7597cecf5,
   copy_d37b64cc9d: venueCopy.copy_d37b64cc9d
@@ -137,10 +136,6 @@ for (const size of [{ width: 320, height: 568 }, { width: 390, height: 667 }, { 
         heading.className = 'rule-editor-header-copy';
         title.replaceWith(heading);
         heading.append(title);
-        const note = document.createElement('view');
-        note.className = 'rule-editor-header-note';
-        note.textContent = copy.copy_9c9358d025;
-        heading.append(note);
         document.querySelector('#close').textContent = copy.copy_09614cef6c;
         const footer = document.querySelector('.ui-dialog-footer');
         footer.classList.add('rule-save-bar', 'rule-editor-popup-footer');

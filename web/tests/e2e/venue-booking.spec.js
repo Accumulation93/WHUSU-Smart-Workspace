@@ -15,7 +15,11 @@ async function setup(page, options) {
   await page.route('**/api/getVenueSchedule', route => route.fulfill({ json: { status: 'success', dailySchedules: [{ openSlots: [{ timeStart: '09:00', timeEnd: '18:00' }], bookedSlots: [{ timeStart: '12:00', timeEnd: '13:00' }], activitySlots: [] }] } }));
   await page.route('**/api/getVenueApprovalFlowOptions', route => route.fulfill({ json: { status: 'success', allowUserSelect: true, flows: [{ id: 'flow-1', name: 'Flow A', allowDesignateFirst: true }] } }));
   await page.route('**/api/listVenueBookingPurposes', route => route.fulfill({ json: { status: 'success', purposes: [{ id: 'purpose-1', text: 'Meeting' }] } }));
-  await page.route('**/api/listVenueApproverCandidates', route => route.fulfill({ json: { status: 'success', candidates: [{ name: 'Approver', assignmentId: 'assignment-2', assignmentLabel: 'Role B' }] } }));
+  await page.route('**/api/listVenueApproverCandidates', route => route.fulfill({ json: { status: 'success', candidates: [
+    { name: 'Approver', assignmentId: 'assignment-1', assignmentLabel: 'Role A', assignmentKind: 'unlabelled-kind' },
+    { name: 'Approver', assignmentId: 'assignment-2', assignmentLabel: 'Role B',
+      assignment: { assignmentId: 'assignment-2', assignmentKind: 'kind-b', assignmentNatureLabel: 'Part time', departmentName: 'Office' } }
+  ] } }));
   await page.route('**/api/createVenueBooking', route => {
     request = route.request().postDataJSON(); saved.push({ id: 'new-booking', ...request });
     return route.fulfill({ json: { status: 'success', id: 'new-booking' } });
@@ -45,7 +49,120 @@ test('member without a work assignment cannot submit an ordinary venue booking',
   await expect(page.getByRole('button', { name: ui.copy_183fdf9907, exact: true })).toBeDisabled();
 });
 
-test('booking opens in place with schedule, purpose, flow and first approver', async ({ page }) => {
+for (const scenario of ['occupied', 'retry-occupied', 'retry-free', 'super-admin']) {
+  test(`booking from a weekly time slot respects the selected start and role: ${scenario}`, async ({ page }) => {
+    const admin = scenario === 'super-admin';
+    const state = await setup(page, admin ? { activeContextId: 'ctx-admin', contextPatch: { adminLevel: 'super_admin', assignmentId: '' } } : {});
+    await page.clock.setFixedTime(new Date('2035-01-01T00:00:00Z'));
+    const occupied = scenario.endsWith('occupied');
+    const retry = scenario.startsWith('retry-');
+    let failOnce = retry;
+    await page.route('**/api/getVenueSchedule', route => {
+      const { dateFrom, dateTo } = route.request().postDataJSON();
+      const singleDay = dateFrom === dateTo;
+      if (failOnce && singleDay) { failOnce = false; return route.abort('failed'); }
+      return route.fulfill({ json: { status: 'success', dailySchedules: [{ date: dateFrom,
+        openSlots: [{ timeStart: '09:00', timeEnd: '18:00' }], activitySlots: [],
+        bookedSlots: singleDay && occupied ? [{ timeStart: '10:30', timeEnd: '11:30', visibility: 'occupancy_only' }] : []
+      }] } });
+    });
+    await page.goto('/web/venue/bookings');
+    await page.getByRole('button', { name: ui.copy_391b522838, exact: true }).click();
+    const week = page.getByRole('dialog', { name: 'Room A', exact: true });
+    await week.getByRole('button', { name: '›', exact: true }).click();
+    await week.getByRole('button', { name: '2035-01-08 10:30', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: ui.copy_2b262b7940 + ' · Room A' });
+    const submit = dialog.getByRole('button', { name: ui.copy_02ef2f799d });
+    if (retry) {
+      await expect(submit).toBeDisabled();
+      await dialog.getByRole('button', { name: copy.common.retry, exact: true }).click();
+    }
+    await expect(dialog.getByLabel(ui.copy_39fcaa02ad)).toHaveValue('2035-01-08');
+    const start = dialog.locator('.time-display').first();
+    const end = dialog.locator('.time-display').last();
+    await expect(start).toContainText('10:30');
+    await dialog.getByRole('button', { name: 'Meeting', exact: true }).click();
+    await dialog.getByLabel(ui.copy_3bc010171a).selectOption('flow-1');
+    if (occupied) {
+      await expect(dialog.getByRole('alert')).toHaveText(ui.occupiedRange('10:30'));
+      await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 0.99 });
+      await expect(submit).toBeDisabled();
+      await expect(dialog.locator('.time-check')).toHaveCount(0);
+      await expect(dialog.locator('.booking-selection')).toHaveCount(0);
+      await expect(end.getByRole('button', { name: ui.copy_7bbe7387fa })).toBeDisabled();
+      await expect(dialog.getByRole('button', { name: ui.copy_52cc321ea5, exact: true })).toBeDisabled();
+      await submit.dispatchEvent('click');
+      expect(state.saved).toHaveLength(0);
+      await start.getByRole('button', { name: ui.copy_7bbe7387fa }).click();
+      const keyboard = dialog.locator('.time-keyboard');
+      for (const digit of ['1', '1']) await keyboard.getByRole('button', { name: digit, exact: true }).click();
+      await keyboard.getByRole('button', { name: ui.copy_bd24ac5b0c, exact: true }).click();
+    }
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    await expect(start).toContainText(occupied ? '11:30' : '10:30');
+    await expect(end).toContainText(occupied ? '12:30' : '11:30');
+    await submit.click();
+    await expect.poll(state.reads).toBe(1);
+    expect(state.saved).toHaveLength(1);
+    expect(state.request()).toMatchObject({ timeStart: occupied ? '2035-01-08T11:30' : '2035-01-08T10:30',
+      timeEnd: occupied ? '2035-01-08T12:30' : '2035-01-08T11:30' });
+  });
+}
+
+const slot = (timeStart, timeEnd) => ({ timeStart, timeEnd });
+const limited = { openAdvanceMode: 'duration', openAdvanceMinutes: 135, deadlineAdvanceMode: 'duration', deadlineAdvanceMinutes: 134 };
+for (const scenario of [
+  { name: 'five-minute gap', booked: [slot('09:00', '10:15'), slot('10:20', '12:00')], expected: ['10:15', '10:20'] },
+  { name: 'activity and booking', activities: [slot('09:00', '10:15')], booked: [slot('10:45', '12:00')], expected: ['10:15', '10:45'] },
+  { name: 'adjacent opening times', open: [slot('10:20', '10:28'), slot('10:15', '10:20')], expected: ['10:15', '10:28'] },
+  { name: 'only start inside advance window', window: limited, expected: ['10:15', '11:15'] },
+  { name: 'deadline reached', window: limited, open: [slot('10:00', '10:15')] },
+  { name: 'window not open', window: limited, open: [slot('10:16', '10:30')] },
+  { name: 'cutoff with room to round', window: { deadlineAdvanceMode: 'duration', deadlineAdvanceMinutes: 134 }, expected: ['10:20', '11:20'] },
+  { name: 'last minute', open: [slot('23:58', '24:00')], expected: ['23:58', '23:59'] }
+]) {
+  test('booking minute boundaries: ' + scenario.name, async ({ page }, info) => {
+    await page.clock.setFixedTime(new Date('2035-01-15T00:00:00Z'));
+    const state = await setup(page);
+    await page.route('**/api/listVenuesForBooking', route => route.fulfill({ json: { status: 'success',
+      venues: [{ id: 'venue-1', name: 'Room A', bookingWindow: scenario.window }] } }));
+    await page.route('**/api/getVenueSchedule', route => route.fulfill({ json: { status: 'success', dailySchedules: [{
+      openSlots: scenario.open || [slot('09:00', '12:00')], bookedSlots: scenario.booked || [], activitySlots: scenario.activities || []
+    }] } }));
+    await page.goto('/web/venue/bookings');
+    await page.getByRole('button', { name: ui.copy_183fdf9907, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const submit = dialog.getByRole('button', { name: ui.copy_02ef2f799d });
+    const times = dialog.locator('.time-display');
+    await expect(times).toHaveCount(2);
+    if (!scenario.expected) {
+      await expect(dialog.getByRole('alert')).toHaveText(ui.copy_824768a506);
+      await expect(submit).toBeDisabled();
+      expect(state.saved).toHaveLength(0);
+      return;
+    }
+    const [start, end] = scenario.expected;
+    await expect(times.first()).toContainText(start);
+    await expect(times.last()).toContainText(end);
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    if (scenario.name === 'five-minute gap') {
+      await dialog.screenshot({ path: info.outputPath('five-minute-default.png'), scale: 'css', animations: 'disabled' });
+    }
+    if (scenario.name === 'last minute') {
+      await dialog.getByRole('button', { name: ui.copy_c3a847252e, exact: true }).click();
+      await expect(dialog.getByRole('alert')).toHaveText(ui.copy_6491116806);
+      await expect(times.last()).toContainText(end);
+    }
+    await dialog.getByRole('button', { name: 'Meeting', exact: true }).click();
+    await dialog.getByLabel(ui.copy_3bc010171a).selectOption('flow-1');
+    await submit.click();
+    await expect.poll(state.reads).toBe(1);
+    expect(state.saved).toHaveLength(1);
+    expect(state.request()).toMatchObject({ timeStart: '2035-01-15T' + start, timeEnd: '2035-01-15T' + end });
+  });
+}
+
+test('booking opens in place with schedule, purpose, flow and first approver', async ({ page }, info) => {
   const state = await setup(page);
   await page.goto('/web/venue/bookings');
   await expect(page.getByRole('button', { name: ui.copy_183fdf9907, exact: true })).toHaveCSS('color', 'rgb(248, 250, 255)');
@@ -63,12 +180,22 @@ test('booking opens in place with schedule, purpose, flow and first approver', a
   await dialog.getByRole('button', { name: ui.copy_6986f4a5fd }).click();
   const selection = page.getByRole('dialog', { name: ui.copy_0522689efc });
   const candidate = selection.locator('.personnel-option');
+  await expect(candidate).toHaveCount(2);
+  await expect(candidate.first().locator('.chip-orange')).toHaveText(relations.natureMissing);
+  await expect(selection).not.toContainText('unlabelled-kind');
+  await selection.getByRole('combobox', { name: relations.nature, exact: true }).selectOption('Part time');
+  await expect(candidate).toHaveCount(1);
   await expect(candidate.locator('.list-row-title')).toHaveText('Approver');
-  await expect(candidate.locator('.chip-orange')).toHaveText(relations.natureMissing);
+  await expect(candidate.locator('.chip-orange')).toHaveText('Part time');
   await expect(candidate.locator('.chip-role')).toHaveText('Role B');
+  await selection.screenshot({ path: info.outputPath('first-approver-filter.png'), scale: 'css', animations: 'disabled' });
   await candidate.click();
   await expect(candidate).toHaveAttribute('aria-pressed', 'true');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
+  const table = dialog.locator('.readonly-person-table');
+  await expect(table.locator('.chip-orange')).toHaveText('Part time');
+  await expect(table.locator('.chip-blue')).toHaveText('Office');
+  await table.screenshot({ path: info.outputPath('first-approver.png'), scale: 'css', animations: 'disabled' });
   await dialog.getByRole('button', { name: ui.copy_02ef2f799d }).click();
   await expect.poll(state.reads).toBe(1);
   expect(state.request()).toMatchObject({ venueId: 'venue-1', title: 'Meeting', timeStart: '2035-10-10T09:00', timeEnd: '2035-10-10T10:00', flowId: 'flow-1', firstApproverAssignmentIds: ['assignment-2'] });

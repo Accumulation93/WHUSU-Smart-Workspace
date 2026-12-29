@@ -33,7 +33,7 @@ const sharedModule = Object.freeze({
   copy_7e6630535d: '盖章',
   copy_7f31eec657: '确认删除',
   copy_8351ecc192: '暂时无法确认文件验证权限是否已撤销。请刷新授权列表，核对这名成员的权限。',
-  copy_8e2f75159e: '通过',
+  copy_8e2f75159e: '审批',
   copy_8e51c9c0df: '印章已创建',
   copy_93eb240494: '请填写申请编号',
   copy_9baefe7c49: '未到达',
@@ -58,7 +58,9 @@ const sharedModule = Object.freeze({
   copy_e0922834ac: '请先选择一名成员',
   copy_e32406217a: '要删除这个审核模板吗？删除后无法恢复，也不能再用它发起申请。',
   copy_e52119b17e: '申请详情未能加载，请返回列表重新打开。',
-  copy_e5d78a79f7: '请选择负责审批的工作角色。',
+  copy_e5d78a79f7: '请选择审批人。',
+  starterRequired: '请选择可发起申请的成员。',
+  verificationGranteeRequired: '请选择要授予文件验证权限的成员。',
   copy_efc8493bdc: '审核模板已删除',
   copy_f262abee38: '选择人员'
 });

@@ -553,7 +553,9 @@ function checkPresentation() {
   assert.ok(list.includes('score-review-list'));
   assert.equal(list.split('wx:for="{{item.resultTags}}"').length - 1, 2);
   assert.equal(list.split('list-card result-drill-panel').length - 1, 2);
-  assert.match(declarations(listStyles, '.list-card.result-drill-panel'), /animation:\s*none/);
+  for (const selector of ['.list-card', '.result-drill-panel']) {
+    assert.doesNotMatch(declarations(listStyles, selector), /animation(?:-name)?:\s*(?!\s*none)\S/);
+  }
   assert.ok(list.includes('wx:if="{{item.hasFinalScore}}" class="score-label"'));
   assert.match(declarations(listStyles, '.large-scroll'), /max-height:\s*44vh/);
   const selector = '.result-table.ui-data-grid--complex > .result-table-head.ui-data-row--header';

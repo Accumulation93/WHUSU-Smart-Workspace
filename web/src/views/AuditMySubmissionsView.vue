@@ -19,7 +19,7 @@
       <div class="row row-wrap">
         <button v-if="canCreate" type="button" class="btn-quiet" @click="goCreate">{{ copy.audit.actionCreate }}</button>
         <button type="button" class="btn-quiet" @click="goSignatures">{{ copy.audit.signatureTitle }}</button>
-        <button v-if="canRead" type="button" class="btn-quiet" :disabled="loading" @click="load">{{ copy.audit.actionRefresh }}</button>
+        <button v-if="canRead" type="button" class="btn-quiet" :disabled="loading || appending || marking" @click="load">{{ copy.audit.actionRefresh }}</button>
       </div>
 
       <template v-if="canRead">
@@ -40,7 +40,7 @@
 
       <div v-if="loading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <div v-else-if="!loadNotice && !rows.length" class="empty-state">{{ copy.audit.emptySubmissions }}</div>
-      <div v-else-if="rows.length" class="list">
+      <div v-if="rows.length" class="list">
         <div v-for="row in rows" :key="row.id" class="list-row">
           <span v-if="row.isUnread" class="unread-dot" aria-hidden="true"></span>
           <div class="list-row-main">
@@ -57,10 +57,16 @@
         </div>
       </div>
 
+      <p v-if="moreNotice" class="notice-line" role="status">{{ moreNotice }}</p>
+      <button v-if="hasMore" type="button" class="btn btn-secondary" :disabled="loading || appending || marking" @click="loadMore">
+        <AppLoading v-if="appending" :text="copy.common.loading" />
+        <template v-else>{{ moreNotice ? signing.retry : signing.more }}</template>
+      </button>
       <button
         v-if="rows.length && unreadCount > 0"
         type="button"
         class="btn btn-secondary"
+        :disabled="loading || appending || marking"
         @click="markAllRead"
       >
         {{ copy.audit.markAllRead }}
@@ -77,15 +83,17 @@ import { useRouter } from 'vue-router';
 import AuditNav from '@/components/AuditNav.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
+import signing from '@/locales/zh-CN/shared/auditSigning.js';
+import { useAuditList } from '@/runtime/useAuditList.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { listTimeText, statusLabel, statusTone } from '@/runtime/audit.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 const router = useRouter();
 const status = ref('');
-const rows = ref([]);
-const loading = ref(true);
-const loadNotice = ref('');
+const marking = ref(false);
+const { rows, loading, appending, loadNotice, moreNotice, hasMore, load, loadMore } =
+  useAuditList('listMySubmissions', 'submissions', status);
 
 const statusOptions = computed(() => [
   { value: '', label: copy.audit.statusAll },
@@ -114,28 +122,6 @@ function goWorkRole() {
   router.push({ name: 'workRole' });
 }
 
-let generation = 0;
-async function load() {
-  const request = ++generation;
-  const context = session.context;
-  const current = () => request === generation && context === session.context;
-  loading.value = true;
-  loadNotice.value = '';
-  try {
-    const payload = {};
-    if (status.value) payload.status = status.value;
-    const result = requireSuccess(await callApi('listMySubmissions', payload), copy.audit.loadFailed);
-    if (!current()) return;
-    rows.value = Array.isArray(result.submissions) ? result.submissions : [];
-  } catch (error) {
-    if (!current()) return;
-    rows.value = [];
-    loadNotice.value = errorText(error, copy.audit.loadFailed);
-  } finally {
-    if (current()) loading.value = false;
-  }
-}
-
 function selectStatus(value) {
   if (status.value === value) return;
   status.value = value;
@@ -155,12 +141,19 @@ function openDetail(id) {
 }
 
 async function markAllRead() {
+  if (marking.value || loading.value || appending.value) return;
+  const originalRows = rows.value;
+  const context = session.context;
+  marking.value = true;
   loadNotice.value = '';
   try {
     requireSuccess(await callApi('markAllSubmissionsRead', {}), copy.audit.loadFailed);
+    if (originalRows !== rows.value || context !== session.context) return;
     rows.value = rows.value.map((row) => Object.assign({}, row, { isUnread: false }));
   } catch (error) {
-    loadNotice.value = errorText(error, copy.audit.loadFailed);
+    if (originalRows === rows.value && context === session.context) loadNotice.value = errorText(error, copy.audit.loadFailed);
+  } finally {
+    marking.value = false;
   }
 }
 

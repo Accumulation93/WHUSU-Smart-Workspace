@@ -1,4 +1,5 @@
 const assert = require('assert');
+const fs = require('node:fs');
 
 const storage = {};
 const requests = [];
@@ -71,6 +72,14 @@ function createPage() {
 
 async function run() {
   assert(pageDefinition, '登录页必须成功注册');
+  const login = require.resolve('../miniprogram/subpackages/main/pages/login/login').slice(0, -3);
+  const markup = fs.readFileSync(login + '.wxml', 'utf8');
+  const styles = fs.readFileSync(login + '.wxss', 'utf8');
+  assert(!markup.includes('copy.passwordNote'), '口令弹窗不重复讲解输入项');
+  for (const key of ['studentId', 'passphrase', 'passwordBindingNote', 'passwordBindingBlockedNote', 'verificationNote', 'recoveryNote']) {
+    assert(markup.includes('copy.' + key), key);
+  }
+  assert.doesNotMatch(styles, /\.sheet-note\s*\{[^}]*(?:background|border)\b/);
   const page = createPage();
   storage.authLoginNotice = '登录已过期，请重新登录';
   page.onLoad();

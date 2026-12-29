@@ -27,13 +27,34 @@ test('object rule uses assignment IDs and object IDs without requiring target id
 test('object rule clause keeps object/group selection through editor and rejects empty scope',()=>{
  const h=harness('ruleBehavior');h.page.data.ruleObjects=[{id:'o1',name:'One',groupName:'Group'}];h.page.openNewRuleClauseEditor();assert.equal(h.page.data.ruleForm.clauseScope,'all_objects');Object.assign(h.page.data.ruleForm,{clauseScope:'specific_objects',clauseObjectIds:[],clauseTemplateConfigs:[config]});let built=utils.buildRuleClausesForSave(h.page.data.ruleForm);assert.equal(built.ok,false);h.page.data.ruleForm.clauseObjectIds=['o1'];built=utils.buildRuleClausesForSave(h.page.data.ruleForm);assert.equal(built.ok,true);assert.deepEqual(built.clauses[0].objectIds,['o1']);assert.equal(built.clauses[0].natureIds,null);h.page.data.ruleForm.clauses=built.clauses;h.page.editRuleClause({currentTarget:{dataset:{index:0}}});assert.deepEqual(Array.from(h.page.data.ruleForm.clauseObjectIds),['o1']);
 });
-test('cancel visibility picker preserves prior IDs; confirmed empty visibility is valid',()=>{
- const h=harness('activityBehavior');h.page.data.activityForm.visibility={mode:'specified',assignmentIds:['assignment']};h.page.closeActivityVisibility();assert.deepEqual(h.page.data.activityForm.visibility.assignmentIds,['assignment']);h.page.confirmActivityVisibility({detail:{items:[]}});assert.deepEqual(Array.from(h.page.data.activityForm.visibility.assignmentIds),[]);
+test('cancel visibility picker preserves prior IDs; confirmed empty visibility is valid',async()=>{
+ const {page}=harness('activityBehavior');
+ page.data.activityForm.visibility={mode:'specified',assignmentIds:['assignment']};
+ page.callCloud=async()=>({status:'success',assignments:[{assignmentId:'assignment'}]});
+ await page.openActivityVisibility();
+ page.closeActivityVisibility();
+ page.confirmActivityVisibility({detail:{items:[]}});
+ assert.deepEqual(page.data.activityForm.visibility.assignmentIds,['assignment']);
+ await page.openActivityVisibility();
+ page.confirmActivityVisibility({detail:{items:[]}});
+ assert.deepEqual(Array.from(page.data.activityForm.visibility.assignmentIds),[]);
 });
 test('source pagination collects all pages and deduplicates already selected systems',async()=>{
- const h=harness('activityBehavior');h.page.data.activitySourceTypes=[{value:'venue.resources'}];h.page.data.activityForm.objects=[{name:'One',sourceType:'venue.resources',sourceId:'v1'}];let count=0;h.page.callCloud=async(name,body)=>{count++;assert.equal(name,'getScoreObjectCandidates');return {status:'success',items:[{sourceType:'venue.resources',sourceId:count===1?'v1':'v2',name:'Venue'}],hasMore:count===1,nextAfter:count===1?'next':''};};await h.page.loadActivitySourceObjects({detail:{value:0}});assert.equal(count,2);assert.equal(h.page.data.activitySourceObjects.length,2);h.page.confirmActivitySourcePicker({detail:{ids:['v1','v2']}});assert.equal(h.page.data.activityForm.objects.length,2);assert.equal(h.page.data.activityForm.objects[1].sourceId,'v2');
+ const h=harness('activityBehavior');h.page.onActivityKind({detail:{value:1}});h.page.data.activitySourceTypes=[{value:'venue.resources'}];h.page.data.activityForm.objects=[{name:'One',sourceType:'venue.resources',sourceId:'v1'}];let count=0;h.page.callCloud=async(name,body)=>{count++;assert.equal(name,'getScoreObjectCandidates');return {status:'success',items:[{sourceType:'venue.resources',sourceId:count===1?'v1':'v2',name:'Venue'}],hasMore:count===1,nextAfter:count===1?'next':''};};await h.page.loadActivitySourceObjects({detail:{value:0}});assert.equal(count,2);assert.equal(h.page.data.activitySourceObjects.length,2);h.page.confirmActivitySourcePicker({detail:{ids:['v1','v2']}});assert.equal(h.page.data.activityForm.objects.length,2);assert.equal(h.page.data.activityForm.objects[1].sourceId,'v2');
 });
-test('failed source load never opens picker or erases current objects',async()=>{const h=harness('activityBehavior');h.page.data.activitySourceTypes=[{value:'venue.resources'}];h.page.data.activityForm.objects=[{id:'saved',name:'Saved'}];h.page.callCloud=async()=>({status:'forbidden'});await h.page.loadActivitySourceObjects({detail:{value:0}});assert.equal(h.page.data.activitySourcePicker,false);assert.equal(h.page.data.activityForm.objects.length,1);assert.equal(h.page.data.activitySourceLoading,false);});
+test('failed source load never opens picker or erases current objects',async()=>{
+ const {page}=harness('activityBehavior');
+ page.onActivityKind({detail:{value:1}});
+ page.data.activitySourceTypes=[{value:'venue.resources'}];
+ page.data.activityForm.objects=[{id:'saved',name:'Saved'}];
+ let requested=0;
+ page.callCloud=async()=>{requested++;return {status:'forbidden'};};
+ await page.loadActivitySourceObjects({detail:{value:0}});
+ assert.equal(requested,1);
+ assert.equal(page.data.activitySourcePicker,false);
+ assert.equal(page.data.activityForm.objects.length,1);
+ assert.equal(page.data.activitySourceLoading,false);
+});
 
 test('activity component forwards original input datasets and saves through the existing behavior',async()=>{
  const filename=path.resolve(__dirname,'../../miniprogram/subpackages/scoring/pages/admin/components/activityPanel/activityPanel.js');let component;
@@ -63,10 +84,14 @@ test('late visibility summaries cannot overwrite another activity or a reset dra
  const pending=h.page.editActivity({currentTarget:{dataset:{index:0}}});h.page.resetActivityForm();resolve({status:'success',assignments:[{assignmentId:'valid',name:'Old result'}]});await pending;assert.equal(h.page.data.activityForm.id,'');assert.equal(h.page.data.activityVisiblePeople.length,0);assert.equal(h.page.data.activityCandidates.length,0);
  const pendingSession=h.page.editActivity({currentTarget:{dataset:{index:0}}});h.invalidate();resolve({status:'success',assignments:[{assignmentId:'valid',name:'Old session'}]});await pendingSession;assert.notEqual(h.page.data.activityVisiblePeople[0].name,'Old session');
 });
-test('activity and rule work role tables preserve real picker-normalized position fields',()=>{
+test('activity and rule work role tables preserve real picker-normalized position fields',async()=>{
  const pickerModel=require('../../miniprogram/components/personnel-picker/personnelPickerModel');
  const raw={id:'assignment',assignmentId:'assignment',personId:'person',name:'Known',identity:'Member',identityCategory:'Member',department:'Department',workGroup:'Group'};
- const normalized=pickerModel.normalizeOptions([raw],'assignment');const activity=harness('activityBehavior');activity.page.confirmActivityVisibility({detail:{items:normalized}});
+ const normalized=pickerModel.normalizeOptions([raw],'assignment');const activity=harness('activityBehavior');
+ activity.page.data.activityForm.visibility={mode:'specified',assignmentIds:[]};
+ activity.page.callCloud=async()=>({status:'success',assignments:[raw]});
+ await activity.page.openActivityVisibility();
+ activity.page.confirmActivityVisibility({detail:{items:normalized}});
  const position=activity.page.data.activityVisiblePeople[0].positions[0];assert.equal(position.identityCategory,'Member');assert.equal(position.department,'Department');assert.equal(position.workGroup,'Group');assert.deepEqual(Array.from(activity.page.data.activityForm.visibility.assignmentIds),['assignment']);
  const rule=harness('ruleBehavior');rule.page.data.ruleAssignments=[raw];rule.page.data.ruleForm.scorerAssignmentIds=['assignment','missing'];rule.page.refreshRuleNatureChoices();assert.equal(rule.page.data.ruleScorerPeople[0].positions[0].identityCategory,'Member');assert.equal(rule.page.data.ruleScorerPeople[1].positions.length,0);assert.ok(rule.page.data.ruleScorerPeople[1].positionNotice);assert.deepEqual(rule.page.data.ruleForm.scorerAssignmentIds,['assignment','missing']);
 });

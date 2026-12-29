@@ -23,13 +23,20 @@ const visibleSql = `NOT EXISTS (SELECT 1 FROM notification_dismissals dismissed
 
 // 通知是当前业务状态的提醒，历史审批过程仍由申请详情保存。
 // 按业务轮次和已处理步骤判断，不能按投递时间判断：Outbox 可能延迟或乱序到达。
-const lifecycleSql = `(type NOT IN ('submission_progress', 'submission_approved', 'submission_rejected') OR (
+const submissionTypes = "type IN ('submission_progress', 'submission_approved', 'submission_rejected')";
+const lifecycleSql = `(NOT (${submissionTypes}) OR (
   target_type = 'submission' AND EXISTS (
     SELECT 1 FROM audit_submissions current_submission
     JOIN audit_submission_steps current_step
       ON current_step.submission_id = current_submission.id AND current_step.org_id = current_submission.org_id
     WHERE current_submission.id = notifications.target_id COLLATE utf8mb4_unicode_ci
       AND current_submission.org_id = notifications.org_id COLLATE utf8mb4_unicode_ci
+      AND (notifications.recipient_type = 'admin' OR (
+        current_submission.submitted_by = notifications.recipient_id COLLATE utf8mb4_unicode_ci
+        AND COALESCE(NULLIF(current_submission.submitted_assignment_id, '') COLLATE utf8mb4_unicode_ci,
+          CASE WHEN JSON_VALID(current_submission.submitted_context_snapshot) THEN
+            JSON_UNQUOTE(JSON_EXTRACT(current_submission.submitted_context_snapshot, '$.assignmentId')) COLLATE utf8mb4_unicode_ci
+          END) = ?))
       AND ((notifications.type = 'submission_progress' AND current_submission.status = 'in_progress' AND current_step.status = 'approved')
         OR (notifications.type = 'submission_approved' AND current_submission.status = 'approved' AND current_step.status = 'approved')
         OR (notifications.type = 'submission_rejected' AND current_submission.status = 'rejected' AND current_step.status = 'rejected'))
@@ -147,8 +154,11 @@ async function listAuthorized(connection, actor, options) {
   const personId = requirePerson(actor);
   const access = await authorization.prepare(connection, actor, orgId, options.authorizationReference);
   const scope = access.scope('read');
-  const active = await lifecycle.prepare(actor, orgId, access.calendarPermissions, connection, options.authorizationReference);
-  const params = [orgId, actor.type, actor.id, 'pending_approval', RETENTION_DAYS, personId, JSON.stringify(active.calendar), JSON.stringify(active.scoring), ...scope.params];
+  const active = options.submissionsOnly ? { expiresAt: Infinity }
+    : await lifecycle.prepare(actor, orgId, access.calendarPermissions, connection, options.authorizationReference);
+  const resources = options.submissionsOnly ? submissionTypes : resourceLifecycleSql;
+  const params = [orgId, actor.type, actor.id, 'pending_approval', RETENTION_DAYS, personId, actor.assignmentId || null,
+    ...(options.submissionsOnly ? [] : [JSON.stringify(active.calendar), JSON.stringify(active.scoring)]), ...scope.params];
   const boundarySql = hasBoundary
     ? ' AND (created_at < ? OR (created_at = ? AND id < ?))'
     : '';
@@ -161,7 +171,7 @@ async function listAuthorized(connection, actor, options) {
               MIN(created_at) AS oldest_created_at
          FROM notifications
         WHERE org_id = ? AND recipient_type = ? AND recipient_id = ?
-          AND type <> ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND ${visibleSql} AND ${lifecycleSql} AND ${resourceLifecycleSql} AND ${scope.sql}`,
+          AND type <> ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND ${visibleSql} AND ${lifecycleSql} AND ${resources} AND ${scope.sql}`,
       params
     ),
     options.countOnly ? Promise.resolve([[], []]) : connection.query(
@@ -169,7 +179,7 @@ async function listAuthorized(connection, actor, options) {
               is_read, created_at
          FROM notifications
         WHERE org_id = ? AND recipient_type = ? AND recipient_id = ?
-          AND type <> ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND ${visibleSql} AND ${lifecycleSql} AND ${resourceLifecycleSql} AND ${scope.sql}
+          AND type <> ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) AND ${visibleSql} AND ${lifecycleSql} AND ${resources} AND ${scope.sql}
           ${boundarySql}
         ORDER BY created_at DESC, id DESC
         LIMIT ?`,
@@ -196,25 +206,20 @@ async function getUnreadCountForRecipient(actor, options = {}) {
 
 async function markRead(notificationId, actor, options = {}) {
   const orgId = await getCurrentOrgId();
+  const personId = requirePerson(actor);
   const result = await pool.withTransaction(async connection => {
     const access = await authorization.prepare(connection, actor, orgId, options.authorizationReference);
     const scope = access.scope('read');
-    const [updateResult] = await connection.query(
-    `UPDATE notifications SET is_read = 1
-      WHERE id = ? AND org_id = ? AND recipient_type = ? AND recipient_id = ? AND is_read = 0 AND ${scope.sql}`,
-    [notificationId, orgId, actor.type, actor.id, ...scope.params]
-  );
-  if (updateResult.affectedRows > 0) {
-    return { found: true, changed: true };
-  }
-  const [rows] = await connection.query(
-    `SELECT is_read FROM notifications
-      WHERE id = ? AND org_id = ? AND recipient_type = ? AND recipient_id = ? AND ${scope.sql} LIMIT 1`,
-    [notificationId, orgId, actor.type, actor.id, ...scope.params]
-  );
+    const where = `id = ? AND org_id = ? AND recipient_type = ? AND recipient_id = ?
+      AND ${options.submissionsOnly ? submissionTypes : '1 = 1'}
+      AND ${visibleSql} AND ${lifecycleSql} AND ${scope.sql}`;
+    const params = [notificationId, orgId, actor.type, actor.id, personId, actor.assignmentId || null, ...scope.params];
+    const [updateResult] = await connection.query(`UPDATE notifications SET is_read = 1 WHERE ${where} AND is_read = 0`, params);
+    if (updateResult.affectedRows > 0) return { found: true, changed: true };
+    const [rows] = await connection.query(`SELECT is_read FROM notifications WHERE ${where} LIMIT 1`, params);
     return { found: rows.length > 0, changed: false };
   });
-  return { ...result, unreadCount: result.found ? await getUnreadCountForRecipient(actor, options) : null };
+  return { ...result, unreadCount: result.found && !options.deferCount ? await getUnreadCountForRecipient(actor, options) : null };
 }
 
 async function deleteById(notificationId, actor, options = {}) {
@@ -237,13 +242,15 @@ async function deleteById(notificationId, actor, options = {}) {
 
 async function markAllRead(actor, options = {}) {
   const orgId = await getCurrentOrgId();
+  const personId = requirePerson(actor);
   const changedCount = await pool.withTransaction(async connection => {
     const access = await authorization.prepare(connection, actor, orgId, options.authorizationReference);
     const scope = access.scope('read');
     const [result] = await connection.query(
     `UPDATE notifications SET is_read = 1
-      WHERE org_id = ? AND recipient_type = ? AND recipient_id = ? AND type <> ? AND is_read = 0 AND ${scope.sql}`,
-    [orgId, actor.type, actor.id, 'pending_approval', ...scope.params]
+      WHERE org_id = ? AND recipient_type = ? AND recipient_id = ? AND type <> ? AND is_read = 0
+        AND ${options.submissionsOnly ? submissionTypes : '1 = 1'} AND ${visibleSql} AND ${lifecycleSql} AND ${scope.sql}`,
+    [orgId, actor.type, actor.id, 'pending_approval', personId, actor.assignmentId || null, ...scope.params]
   );
     return result.affectedRows;
   });

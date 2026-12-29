@@ -129,4 +129,7 @@ export default Object.freeze({
   signatureDefaultSet: src_signatureManager.copy_ce2b164f35,
   signatureSaveFailed: src_web.audit.signatureSaveFailed,
   signatureHint: src_web.audit.signatureHint,
+  withdrawRejectedConfirmBody: src_web.audit.withdrawRejectedConfirmBody,
+  rejectedResubmitHint: src_web.audit.rejectedResubmitHint,
+  withdrawnResubmitHint: src_web.audit.withdrawnResubmitHint,
 });

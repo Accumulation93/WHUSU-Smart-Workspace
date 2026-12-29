@@ -30,9 +30,22 @@ function resetTaskSelection(page) {
   };
 }
 
-function requestFilters(data) {
+function requestFilters(data, keyword) {
   const selected = data.filterOptions.workGroups[data.workGroupIndex];
-  return { ...data.filters, department: data.filters.department === all && selected.departmentName || data.filters.department, keyword: data.keyword };
+  return { ...data.filters, department: data.filters.department === all && selected.departmentName || data.filters.department, keyword };
+}
+
+function cancelKeywordSearch(page) {
+  if (page._keywordTimer == null) return;
+  clearTimeout(page._keywordTimer);
+  page._keywordTimer = null;
+}
+
+function exportQuery(page) {
+  const query = page._taskQuery;
+  const { tasksReady, activityId, activityLoading, activityBusy } = page.data;
+  return tasksReady && !activityLoading && !activityBusy && query && query.activityId === activityId
+    && orgSession.isCurrent(query.snapshot) ? query : null;
 }
 
 function reportReadFailure(error) {
@@ -197,8 +210,10 @@ Page({
   },
 
   async loadActivities() {
+    cancelKeywordSearch(this);
+    orgSession.beginRequest(this, 'scorerTasks');
     const request = orgSession.beginRequest(this, 'taskActivities');
-    this.setData({ activityLoading: true, activityError: '', tasksReady: false });
+    this.setData({ activityLoading: true, activityError: '', loading: false, tasksReady: false });
     try {
       const result = await this.callCloud('listAccessibleScoreActivities', { purpose: 'tasks' });
       if (!orgSession.isRequestCurrent(this, request)) return;
@@ -249,6 +264,7 @@ Page({
   },
 
   onHide() {
+    cancelKeywordSearch(this);
     this._resumeTasks = this.data.activityLoading ? 'activities' : this.data.loading ? 'list' : '';
     orgSession.invalidateRequests(this);
     this.setData({ loading: false, activityLoading: false, pendingPopupVisible: false,
@@ -256,6 +272,7 @@ Page({
   },
 
   onUnload() {
+    cancelKeywordSearch(this);
     orgSession.invalidateRequests(this);
   },
 
@@ -274,7 +291,8 @@ Page({
     });
   },
 
-  async loadData() {
+  async loadData(search) {
+    cancelKeywordSearch(this);
     if (!this.data.activityId) {
       appToast.showToast({
         title: localeCopy.copy_c0d3210812,
@@ -285,10 +303,12 @@ Page({
   
     const request = orgSession.beginRequest(this, 'scorerTasks');
     const activityId = this.data.activityId;
-    const filters = requestFilters(this.data);
+    const keyword = typeof search === 'string' ? search : this.data.keyword;
+    const filters = requestFilters(this.data, keyword);
     const unfiltered = filters.department === all && filters.identity === all && filters.workGroup === all && !filters.keyword;
   
     this.setData({
+      keyword,
       loading: true,
       tasksReady: false,
       scorerRows: []
@@ -345,6 +365,8 @@ Page({
         patch.filterOptions = { departments: buildOptions(available.departments), identities: buildOptions(available.identities),
           workGroups: workGroupScope.scopedFilter(this._taskWorkGroups, all, null, all).options };
       }
+      // 导出只使用完整读完的这批名单的查询条件，包括同名职能组对应的部门。
+      this._taskQuery = { activityId, filters, snapshot: request.snapshot };
       this.setData(patch);
     } catch (error) {
       if (orgSession.isRequestCurrent(this, request)) {
@@ -378,13 +400,25 @@ Page({
   },
 
   onKeywordInput(e) {
-    this.setData({
-      keyword: String(e.detail.value || '').trim()
-    });
+    const keyword = String(e.detail.value || '').trim();
+    if (keyword === this.data.keyword || !this.data.activityId || this.data.activityLoading) return;
+    if (!keyword) return this.loadData('');
+
+    // 输入时就停用上一批，防止等待搜索期间旧请求续页或恢复导出。
+    cancelKeywordSearch(this);
+    const request = orgSession.beginRequest(this, 'scorerTasks');
+    this.setData({ keyword, loading: true, tasksReady: false, scorerRows: [] });
+    this._keywordTimer = setTimeout(() => {
+      this._keywordTimer = null;
+      if (orgSession.isRequestCurrent(this, request)) this.loadData();
+    }, 250);
   },
 
-  onKeywordConfirm() {
-    this.loadData();
+  onKeywordConfirm(e) {
+    if (!this.data.activityId || this.data.activityLoading) return;
+    const keyword = e && e.detail ? String(e.detail.value || '').trim() : this.data.keyword;
+    if (keyword === this.data.keyword && this._keywordTimer == null && (this.data.loading || this.data.tasksReady)) return;
+    return this.loadData(keyword);
   },
 
   async openPendingPopup(e) {
@@ -431,15 +465,15 @@ Page({
   noop() {},
 
   exportCurrentViewUnified(e) {
-    if (this.data.activityBusy || !this.data.activityId) return;
+    const query = exportQuery(this);
+    if (!query) return;
     const reportType = e.currentTarget.dataset.report;
-    const activityId = this.data.activityId;
     const request = orgSession.beginRequest(this, 'scorerTaskExportChoice');
     const _this = this;
     appToast.showActionSheet({
       itemList: [localeCopy.copy_7ffcbc33aa, localeCopy.copy_5503123f4c],
       success: function (res) {
-        if (!orgSession.isRequestCurrent(_this, request) || _this.data.activityId !== activityId || _this.data.activityBusy) return;
+        if (!orgSession.isRequestCurrent(_this, request) || exportQuery(_this) !== query) return;
         const format = res.tapIndex === 0 ? 'csv' : 'excel';
         _this._doExportCurrentView(reportType, format);
       }
@@ -447,15 +481,18 @@ Page({
   },
 
   async _doExportCurrentView(reportType, format) {
+    const query = exportQuery(this);
+    if (!query) return;
     const request = orgSession.beginRequest(this, 'scorerTaskExport:' + reportType);
     this.setExportLoading(reportType, true);
 
     try {
       const result = await this.callCloud('exportScorerTaskStatus', {
-        activityId: this.data.activityId,
-        filters: requestFilters(this.data),
+        activityId: query.activityId,
+        filters: query.filters,
         reportType,
-        format
+        format,
+        exportEncoding: format === 'csv' ? 'csv-utf8-bom' : 'xlsx-numeric'
       });
 
       if (!orgSession.isRequestCurrent(this, request)) return;

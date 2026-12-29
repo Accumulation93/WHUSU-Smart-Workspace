@@ -26,7 +26,8 @@
     <button class="secondary-btn" bindtap="retryOverview" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{performanceCopy.retry}}</button>
   </view>
 
-  <view class="card message-card">
+  <app-loading wx:if="{{!messagePanelReady}}" text="{{copy.loading}}" />
+  <view class="card message-card" wx:else>
     <view class="message-card-head">
       <view class="section-title">{{activeTab === 'todos' ? copy.currentTodos : copy.allNotifications}}</view>
       <view class="message-actions" wx:if="{{activeTab === 'notifications' && notificationTotal && !notificationLoading && !notificationError && !notificationPartial}}">

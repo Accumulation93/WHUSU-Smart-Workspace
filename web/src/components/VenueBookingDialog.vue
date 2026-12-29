@@ -21,7 +21,7 @@
           <span v-for="(block, index) in blocks" :key="index" :class="'booking-block ' + block.state" :style="block.style" />
           <span v-if="start && end" class="booking-selection" :style="spanStyle(toMinute(start), toMinute(end))" />
         </div>
-        <button v-for="handle in ['start', 'end']" :key="handle" type="button" class="booking-handle" :class="handle"
+        <button v-for="handle in startReady ? ['start', 'end'] : ['start']" :key="handle" type="button" class="booking-handle" :class="handle"
           :style="{ left: 'clamp(var(--ui-control-height), ' + (toMinute(handle === 'start' ? start : end) || 0) / 14.4 + '%, calc(100% - var(--ui-control-height)))' }"
           :aria-label="handle === 'start' ? native.copy_deb776d2af : native.copy_2bd6adcbb9"
           :disabled="submitting" @pointerdown="beginDrag($event, handle)" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"
@@ -36,16 +36,16 @@
       <div class="field"><span class="field-label">{{ native.copy_deb776d2af }}</span>
         <div class="time-display field-input" role="group" :aria-label="native.copy_deb776d2af">
           <button type="button" class="btn-quiet" :disabled="submitting" :aria-label="native.copy_7bbe7387fa" @click="openKeyboard('start', 'hour')">{{ start.split(':')[0] || '--' }}</button><span>:</span>
-          <button type="button" class="btn-quiet" :disabled="submitting" :aria-label="native.copy_9feed17479" @click="openKeyboard('start', 'minute')">{{ start.split(':')[1] || '--' }}</button><span v-if="start" class="time-check">✓</span>
+          <button type="button" class="btn-quiet" :disabled="submitting" :aria-label="native.copy_9feed17479" @click="openKeyboard('start', 'minute')">{{ start.split(':')[1] || '--' }}</button><span v-if="startReady" class="time-check">✓</span>
         </div>
       </div>
       <div class="field"><span class="field-label">{{ native.copy_552d783261 }}</span><div class="row row-wrap">
-        <button v-for="item in durations" :key="item.minutes" type="button" class="btn-quiet" :disabled="submitting || !start" @click="setTime('end', toTime(Math.min(1440, toMinute(start) + item.minutes)))">{{ item.label }}</button>
+        <button v-for="item in durations" :key="item.minutes" type="button" class="btn-quiet" :disabled="submitting || !startReady" @click="setTime('end', toTime(Math.min(1440, toMinute(start) + item.minutes)))">{{ item.label }}</button>
       </div></div>
       <div class="field"><span class="field-label">{{ native.copy_2bd6adcbb9 }}</span>
         <div class="time-display field-input" role="group" :aria-label="native.copy_2bd6adcbb9">
-          <button type="button" class="btn-quiet" :disabled="submitting || !start" :aria-label="native.copy_7bbe7387fa" @click="openKeyboard('end', 'hour')">{{ end.split(':')[0] || '--' }}</button><span>:</span>
-          <button type="button" class="btn-quiet" :disabled="submitting || !start" :aria-label="native.copy_9feed17479" @click="openKeyboard('end', 'minute')">{{ end.split(':')[1] || '--' }}</button><span v-if="end" class="time-check">✓</span>
+          <button type="button" class="btn-quiet" :disabled="submitting || !startReady" :aria-label="native.copy_7bbe7387fa" @click="openKeyboard('end', 'hour')">{{ end.split(':')[0] || '--' }}</button><span>:</span>
+          <button type="button" class="btn-quiet" :disabled="submitting || !startReady" :aria-label="native.copy_9feed17479" @click="openKeyboard('end', 'minute')">{{ end.split(':')[1] || '--' }}</button><span v-if="end" class="time-check">✓</span>
         </div>
       </div>
     </template>
@@ -93,8 +93,10 @@ import copy from '@/locales/zh-CN/index.js';
 import { callApi, requireSuccess, errorText, createRequestId } from '@/runtime/api.js';
 import { session } from '@/runtime/session.js';
 import { canSubmitVenueBooking, venueWriteNeedsReview } from '@/runtime/venueBookingAccess.js';
+import { venueApproverDetails, venueApproverRow } from '@/runtime/venuePresentation.js';
 import { formatListTime } from '@/runtime/dateTime.js';
-import { toMinute, toTime, startAllowed, rangeError } from '@/runtime/venueTime.js';
+import { toMinute, toTime, startAllowed, startError, rangeError, firstBookingStart } from '@/runtime/venueTime.js';
+import { choose as chooseTime } from '@/shared/venueAdminTimeSelection.js';
 import { showToast } from '@/runtime/notify.js';
 const props = defineProps({ venue: { type: Object, required: true }, initialDate: String, initialTime: String });
 const emit = defineEmits(['close', 'saved']);
@@ -109,14 +111,13 @@ const loading = ref(false); const submitting = ref(false); const ready = ref(fal
 const dayError = ref(''); const referenceError = ref(''); const referencesLoading = ref(false);
 const purposes = ref([]); const flows = ref([]); const flowId = ref(''); const allowSelect = ref(false);
 const selected = ref([]); const candidates = ref([]); const pickerVisible = ref(false); const candidatesLoading = ref(false);
-const selectedRows = computed(() => selected.value.map(person => ({ ...person, positions: [{
-  label: person.assignmentLabel || '', identityCategory: person.identity || '', department: person.department || '', workGroup: person.workGroup || ''
-}] })));
+const selectedRows = computed(() => selected.value.map(venueApproverRow));
 const track = ref(null); const requestId = createRequestId();
 const keyboard = ref(null);
 const canSubmitBooking = computed(() => canSubmitVenueBooking(session.context));
+const startReady = computed(() => !!start.value && startAllowed(day.value, date.value, toMinute(start.value), props.venue.bookingWindow));
 const submitBlocked = computed(() => submitting.value || !!unresolved.value || candidatesLoading.value || loading.value
-  || referencesLoading.value || !!dayError.value || !day.value?.openSlots?.length || !ready.value || !canSubmitBooking.value);
+  || referencesLoading.value || !!dayError.value || !startReady.value || !end.value || !ready.value || !canSubmitBooking.value);
 let disposed = false; let sequence = 0; let drag = null; let animationFrame = 0;
 let timeFocus;
 const context = session.context?.contextId;
@@ -128,19 +129,16 @@ const blocks = computed(() => ['openSlots', 'bookedSlots', 'activitySlots'].flat
 function setTime(handle, value) {
   const minute = toMinute(value);
   if (handle === 'start') {
-    if (!startAllowed(day.value, date.value, minute, props.venue.bookingWindow)) { notice.value = native.copy_6491116806; return false; }
-    let to = toMinute(end.value);
-    if (!Number.isFinite(to) || rangeError(day.value, date.value, value, end.value, props.venue.bookingWindow)) {
-      to = Math.min(1440, minute + 60);
-      while (to > minute && rangeError(day.value, date.value, value, toTime(to), props.venue.bookingWindow)) to -= 10;
-    }
-    start.value = value; end.value = to > minute ? toTime(to) : '';
+    const error = startError(day.value, date.value, minute, props.venue.bookingWindow);
+    if (error) { notice.value = error; return false; }
+    const chosen = chooseTime(day.value, value, end.value, true);
+    start.value = value; end.value = chosen?.end || '';
   } else {
     const error = rangeError(day.value, date.value, start.value, value, props.venue.bookingWindow);
     if (error) { notice.value = error; return false; }
     end.value = value;
   }
-  notice.value = ''; return true;
+  notice.value = end.value ? '' : native.copy_9dc5c7d79f; return true;
 }
 function shift(handle, delta) { setTime(handle, toTime(Math.max(0, Math.min(1440, toMinute(handle === 'start' ? start.value : end.value) + delta)))); }
 function openKeyboard(handle, field) { timeFocus = document.activeElement; keyboard.value = { handle, field }; }
@@ -158,16 +156,20 @@ function moveDrag(event) {
 function endDrag() { if (drag?.minute !== undefined) setTime(drag.handle, toTime(drag.minute)); drag = null; }
 async function loadDay() {
   const request = ++sequence; loading.value = true; start.value = ''; end.value = ''; day.value = null;
-  keyboard.value = null; dayError.value = '';
+  keyboard.value = null; dayError.value = ''; notice.value = '';
   try {
     const result = requireSuccess(await callApi('getVenueSchedule', { venueId: props.venue.id, dateFrom: date.value, dateTo: date.value }));
     if (!current() || request !== sequence) return;
     if (!Array.isArray(result.dailySchedules)) throw new Error();
     day.value = result.dailySchedules?.[0] || null;
-    if (request === 1 && props.initialTime && setTime('start', props.initialTime)) return;
-    for (let minute = 0; minute < 1440; minute += 10) {
-      if (startAllowed(day.value, date.value, minute, props.venue.bookingWindow)) { setTime('start', toTime(minute)); break; }
+    if (!day.value?.openSlots?.length) return;
+    if (props.initialTime && date.value === props.initialDate) {
+      if (!setTime('start', props.initialTime)) start.value = props.initialTime;
+      return;
     }
+    const initial = firstBookingStart(day.value, date.value, props.venue.bookingWindow);
+    if (initial) setTime('start', initial);
+    else notice.value = native.copy_824768a506;
   } catch (error) { if (current() && request === sequence) dayError.value = errorText(error); }
   finally { if (current() && request === sequence) loading.value = false; }
 }
@@ -178,10 +180,11 @@ async function chooseApprovers() {
   try {
     const result = requireSuccess(await callApi('listVenueApproverCandidates', { venueId: props.venue.id, flowId: selectedFlow }));
     if (!current() || selectedFlow !== flowId.value) return;
-    candidates.value = (result.candidates || []).map(person => ({ assignmentId: person.assignmentId, name: person.name,
-      departmentId: person.assignment?.departmentId, workGroupId: person.assignment?.workGroupId,
-      assignmentLabel: person.assignmentLabel || person.assignment?.assignmentLabel, department: person.assignment?.departmentName,
-      identity: person.assignment?.identityCategoryName, workGroup: person.assignment?.workGroupName })).filter(person => person.assignmentId);
+    candidates.value = (result.candidates || []).map(person => ({
+      assignmentId: person.assignmentId, name: person.name,
+      assignmentLabel: person.assignmentLabel || person.assignment?.assignmentLabel,
+      ...venueApproverDetails(person.assignment || person)
+    })).filter(person => person.assignmentId);
     pickerVisible.value = true;
   } catch (error) { if (current() && selectedFlow === flowId.value) notice.value = errorText(error); }
   finally { candidatesLoading.value = false; }

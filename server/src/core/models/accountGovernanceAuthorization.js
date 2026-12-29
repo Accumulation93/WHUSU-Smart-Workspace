@@ -10,7 +10,14 @@ const CATALOG = require('../services/authorizationCatalog').CATALOG;
 const PERSON_RESOURCES = new Set(['auth.accounts', 'auth.identity', 'auth.recovery']);
 const ACCOUNT_OPERATIONS = ['read', 'freeze', 'unbindWechat', 'resetPassphrase', 'revokePassphrase',
   'revokeSession', 'manageRecoveryCode', 'approveRecovery'];
+const LEGACY_DUAL_PERMISSIONS = new Set(['auth.accounts.freeze', 'auth.accounts.manageRecoveryCode', 'auth.accounts.approveRecovery']);
 function forbidden() { throw authorizationError('authorization_forbidden'); }
+
+function hasAccountEntry(session, capability) {
+  if (session.hasExplicitEntry(capability)) return true;
+  return capability !== 'auth.accounts.read' && session.hasExplicitEntry('auth.accounts.update')
+    && (!LEGACY_DUAL_PERMISSIONS.has(capability) || session.hasExplicitEntry('auth.recovery.update'));
+}
 
 async function targetDirectory(connection, organizationId, personIds) {
   if (!personIds.length) return new Map();
@@ -48,8 +55,14 @@ function targetAllowed(session, capability, actor, target, record) {
     const check = key => session.check({ capability: key, resource: { ...primary, assignment }, businessAllowed: true });
     const decision = check(capability);
     if (resourceType === 'auth.accounts' && !['read', 'update'].includes(CATALOG.get(capability).action)) {
-      // 历史合并动作继续识读；新动作的显式禁止仍阻断该请求。
-      return [decision, check('auth.accounts.update')];
+      const legacy = check('auth.accounts.update');
+      // 单项授权按实际成员判断。旧的合并授权仍须同时命中恢复权限，禁止规则优先。
+      if (legacy.allowed && LEGACY_DUAL_PERMISSIONS.has(capability)) {
+        const recovery = session.check({ capability: 'auth.recovery.update',
+          resource: { ...primary, type: 'auth.recovery', assignment }, businessAllowed: true });
+        return [decision, recovery];
+      }
+      return [decision, legacy];
     }
     return [decision];
   });
@@ -58,11 +71,9 @@ function targetAllowed(session, capability, actor, target, record) {
 }
 
 function accountOperations(session, actor, target, record) {
-  const legacyWrite = session.hasExplicitEntry('auth.accounts.update');
   return Object.fromEntries(ACCOUNT_OPERATIONS.map(action => {
     const capability = 'auth.accounts.' + action;
-    const hasCandidate = session.hasExplicitEntry(capability) || (action !== 'read' && legacyWrite);
-    return [action, hasCandidate && targetAllowed(session, capability, actor, target, record)];
+    return [action, hasAccountEntry(session, capability) && targetAllowed(session, capability, actor, target, record)];
   }));
 }
 
@@ -88,13 +99,12 @@ async function check(connection, reference, capability, target = {}) {
     if (target.personId) {
       const directory = await targetDirectory(connection, actor.organizationId, [target.personId]);
       const record = directory.get(target.personId);
-      // 重置请求只提交人员主键。与详情及目录一致，按该成员真实的账号判断记录范围。
-      const subject = capability === 'auth.accounts.resetPassphrase' && !target.accountId
+      // 重置口令、冻结和解冻只提交人员主键，按目录中同一账号判断记录范围。
+      const subject = (capability === 'auth.accounts.resetPassphrase' || capability === 'auth.accounts.freeze') && !target.accountId
         ? { ...target, accountId: record?.accountId } : target;
       if (!targetAllowed(session, capability, actor, subject, record)) forbidden();
-    } else if (target.accountId || (!session.hasExplicitEntry(capability)
-      && (resourceType !== 'auth.accounts' || CATALOG.get(capability).action === 'read'
-        || !session.hasExplicitEntry('auth.accounts.update')))) forbidden();
+    } else if (target.accountId || !(resourceType === 'auth.accounts'
+      ? hasAccountEntry(session, capability) : session.hasExplicitEntry(capability))) forbidden();
     return actor;
   }
   if (resourceType === 'auth.accounts' && CATALOG.get(capability).action !== 'read') capability = 'auth.accounts.update';

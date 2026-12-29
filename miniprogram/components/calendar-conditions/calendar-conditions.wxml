@@ -9,7 +9,6 @@
   </view>
 </template>
 <view class="calendar-condition-stack">
-  <view wx:if="{{participants}}" class="calendar-condition-note">{{copy.participantSourcesHelp}}</view>
   <view wx:for="{{rows}}" wx:key="index" wx:for-item="row" id="calendar-source-{{row.index}}" class="calendar-condition-card">
     <block wx:if="{{participants && row.type !== 'people'}}">
       <view wx:for="{{row.summary}}" wx:for-item="line" wx:key="*this" class="calendar-condition-note">{{line}}</view>

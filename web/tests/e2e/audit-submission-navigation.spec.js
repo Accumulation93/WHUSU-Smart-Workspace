@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import copy from '../../src/locales/zh-CN/index.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
 import signing from '../../src/locales/zh-CN/shared/auditSigning.js';
+import nativeCopy from '../../src/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
 import { mockApi, submissionDetail, callsOf } from './fixtures.js';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -126,4 +127,98 @@ test('retry after a successful rejection only rereads detail', async ({ page }) 
   await expect(button(page, copy.audit.actionReject)).toHaveCount(0);
   expect(reads).toBe(3);
   expect(callsOf(api.calls, 'rejectStep')).toHaveLength(1);
+});
+
+for (const reject of [false, true]) {
+  const action = reject ? 'rejectStep' : 'approveStep';
+  test(action + ' replay shows the other device’s decision and never claims to save the new text', async ({ page }) => {
+    await mockApi(page);
+    const requests = [];
+    const key = reject ? 'rejectionReason' : 'comment';
+    const status = reject ? 'rejected' : 'approved';
+    let reads = 0;
+    await page.route('**/api/getSubmissionDetail', route => {
+      reads++;
+      if (reject && reads === 2) return route.fulfill({ status: 503, json: { status: 'error' } });
+      const data = submissionDetail({ canApproveCurrentStep: reads === 1 });
+      if (reads > 1) {
+        data.submission.status = data.steps[1].status = status;
+        data.steps[1][key] = 'Other device';
+      }
+      return route.fulfill({ json: data });
+    });
+    await page.route('**/api/' + action, route => {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json: { status: 'success', idempotent: true } });
+    });
+    await page.goto(detailUrl);
+    const field = page.getByLabel(reject ? copy.audit.rejectReasonLabel : copy.audit.approveCommentLabel);
+    await field.fill('My change');
+    await button(page, reject ? copy.audit.actionReject : copy.audit.actionApprove).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText(nativeCopy.approvalAlreadyHandled);
+    if (reject) {
+      await expect(field).toBeDisabled();
+      await button(page, signing.retry).click();
+    }
+    await expect(alert).toHaveText(nativeCopy.approvalAlreadyHandled);
+    await expect(alert).toBeInViewport();
+    await expect(button(page, signing.retry)).toHaveCount(0);
+    await expect(field).toHaveCount(0);
+    await expect(page.getByText('Other device', { exact: true })).toBeVisible();
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ submissionId: 'submission-1', stepId: 'step-2', [key]: 'My change' });
+    expect(reads).toBe(reject ? 3 : 2);
+  });
+}
+
+test('approval timeout locks the draft until a detail refresh confirms it is still actionable', async ({ page }) => {
+  const api = await mockApi(page);
+  let writes = 0;
+  await page.route('**/api/approveStep', route => {
+    writes++;
+    return route.fulfill({ status: 408, json: {} });
+  });
+  await page.goto(detailUrl);
+  const field = page.getByLabel(copy.audit.approveCommentLabel);
+  await field.fill('First comment');
+  await button(page, copy.audit.actionApprove).click();
+  await expect(page.getByRole('alert')).toContainText(nativeCopy.copy_0531ed9e78);
+  await expect(field).toBeDisabled();
+  await expect(button(page, copy.audit.actionApprove)).toBeDisabled();
+  await expect(button(page, copy.audit.actionReject)).toBeDisabled();
+  await button(page, signing.retry).click();
+  await expect(field).toBeEnabled();
+  await expect(field).toHaveValue('First comment');
+  expect(writes).toBe(1);
+  expect(callsOf(api.calls, 'getSubmissionDetail')).toHaveLength(2);
+});
+
+test('a timed-out rejection only retains the reason for the same pending step', async ({ page }) => {
+  await mockApi(page);
+  const data = submissionDetail();
+  const first = data.steps[1];
+  data.steps.push({ ...first, id: 'step-3', sortOrder: 2, stepName: 'Next review' });
+  await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: data }));
+  let writes = 0;
+  await page.route('**/api/rejectStep', route => {
+    writes++;
+    return route.abort('timedout');
+  });
+  await page.goto(detailUrl);
+  const field = page.getByLabel(copy.audit.rejectReasonLabel);
+  await field.fill('Only for this step');
+  await button(page, copy.audit.actionReject).click();
+  await expect(field).toBeDisabled();
+  await button(page, signing.retry).click();
+  await expect(field).toBeEnabled();
+  await expect(field).toHaveValue('Only for this step');
+  await button(page, copy.audit.actionReject).click();
+  await expect(field).toBeDisabled();
+  first.status = 'approved';
+  data.submission.currentStepIndex = 2;
+  await button(page, signing.retry).click();
+  await expect(field).toBeEnabled();
+  await expect(field).toHaveValue('');
+  expect(writes).toBe(2);
 });

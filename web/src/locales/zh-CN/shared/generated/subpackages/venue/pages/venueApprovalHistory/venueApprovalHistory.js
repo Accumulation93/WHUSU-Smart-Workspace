@@ -3,7 +3,7 @@
 
 const sharedModule = Object.freeze({
   applicantAssignment: '提交时的工作角色',
-  copy_0804df041f: '这里只显示你以当前工作角色审批过的本组织借用申请。',
+  copy_0804df041f: '仅显示你在本组织以当前角色审批过的申请。',
   copy_100eaafa28: "查看借用详情和审批进展",
   copy_2220286f1c: '已完成',
   copy_2b8b8bf904: '当前组织',
@@ -18,11 +18,9 @@ const sharedModule = Object.freeze({
   copy_9639901862: '借用申请',
   copy_9ba3b8c8a9: "场地借用",
   copy_aa4f0ed6cd: "WHUSU智慧工作台",
-  copy_ad310c8780: '使用中',
   copy_ce171a2581: '已通过',
   copy_e52119b17e: '审批记录未能加载，请重试',
   copy_f3a46d24ad: '切换工作角色可查看你以其他角色审批的记录。',
-  copy_fd4601c1f9: '已取消',
   navigationTitle: "审批历史 - WHUSU智慧工作台"
 });
 

@@ -76,7 +76,6 @@ module.exports = Object.freeze({
   objectDescription: '说明',
   objectGroup: '分组',
   objectGroupOptional: '分组（可选）',
-  objectGroupHelp: '同组对象可一起选择。',
   noGroup: '未分组',
   allGroups: '全部分组',
   objectSearch: '搜索对象名称或说明',
@@ -87,6 +86,7 @@ module.exports = Object.freeze({
   noMatchingObjects: '没有符合当前条件的评分对象',
   objectNameRequired: '请填写对象名称',
   objectDeleteConfirm: '确认移除这个评分对象吗？保存活动后才会生效。已被引用的对象不能移除。',
+  removeObjectsBeforePerson: '活动中还有原来的评分对象，暂时不能改为“人员”。请切回“非人员对象”核对。',
   objectDraftHelp: '对象随活动一起保存。',
   objectCount: '共 {count} 项对象',
   objectCountValue: '{count} 项对象',
@@ -107,7 +107,7 @@ module.exports = Object.freeze({
   objectSaveUnknown: '暂时无法确认对象是否已保存，请先刷新查看。',
   objectSavedReadFailed: '对象已保存，但列表尚未刷新，请重新加载。',
   scorerScope: '谁可以评分',
-  scorerByConditions: '按工作角色条件',
+  scorerByConditions: '按条件',
   scorerByAssignments: '指定工作角色',
   chooseScorers: '选择评分人',
   participantScope: Object.freeze({
@@ -130,7 +130,7 @@ module.exports = Object.freeze({
     assignmentCount: count => `已选 ${count} 人`,
     values: names => names.join('、'),
     summary: parts => parts.join(' · '),
-    targetsRequired: '请选择被评分人的工作角色。',
+    targetsRequired: '请选择被评分人。',
     incomplete: '请补全指定条件，或改选“不限”。',
     unavailable: '部分选项已不可用，请重新选择。',
     overlap: '被评范围有重叠，请调整条件或名单。',
@@ -149,9 +149,9 @@ module.exports = Object.freeze({
   chooseObjectGroups: '选择分组',
   objectsRequired: '请选择评分对象',
   objectGroupsRequired: '请选择对象分组',
-  scorersRequired: '请选择评分人的工作角色',
+  scorersRequired: '请选择评分人',
   unavailableAssignment: '暂时无法确认的工作角色',
-  unavailableAssignmentHelp: '此工作角色已不在可选名单中。原选择已保留，可重选或移除。',
+  unavailableAssignmentHelp: '暂时无法确认原选人员的工作角色，请重新选择或移除。',
   objectRules: '评分对象规则',
   objectScopeTitle: '当前评分对象范围',
   addObjectScopeRule: '新增对象范围规则',
@@ -168,10 +168,10 @@ module.exports = Object.freeze({
   visibilityAll: '本组织所有有效工作角色',
   visibilityRestricted: '指定范围',
   visibilityAssignments: '指定工作角色',
-  visibilityConditions: '按工作角色条件',
+  visibilityConditions: '按条件',
   visibilityGroups: Object.freeze({
-    unionHelp: '被指定或符合任一组条件的工作角色可见。',
-    groupHelp: '同一工作角色须满足组内各项条件。同一项多选时，符合一个即可。',
+    unionHelp: '当前工作角色在指定名单中或符合任意一组条件时，即可查看活动。',
+    groupHelp: '同一工作角色须满足组内所有条件。同一类选了多项时，符合一项即可。',
     title: '条件组 {index}',
     add: '添加条件组',
     remove: '移除',
@@ -181,19 +181,11 @@ module.exports = Object.freeze({
     unavailableOption: '暂未查到的选项',
     chooseAssignments: '选择工作角色',
     emptyGroupError: '请为第 {index} 组至少选择一项条件，或移除这一组。',
-    nobodyHelp: '没有设置条件或指定工作角色。保存后，普通用户将看不到这项活动。',
+    nobodyHelp: '未设置条件，也未指定工作角色。保存后，普通用户将看不到这项活动。',
     invalidSelection: '部分条件或工作角色已不可用，请重新选择活动可见范围。'
   }),
   visibilityNobody: '暂无工作角色可查看',
   visibilityHelp: '活动可见范围不决定评分和查看结果的权限。',
-  visibilityRules: {
-    activity: '活动可见范围',
-    activityValue: '由本处设置决定。',
-    scoring: '评分资格',
-    scoringValue: '由评分规则决定。',
-    results: '结果查看范围',
-    resultsValue: '由结果查看规则决定。'
-  },
   visibilityRequired: '请选择可查看活动的工作角色；不选择时，普通用户将无法查看这项活动。',
   visibilityNobodyHelp: '未选择工作角色。保存后，普通用户将无法查看这项活动。',
   visibilitySaved: '可见范围已保存',
@@ -279,6 +271,17 @@ module.exports = Object.freeze({
     viewFailed: '暂时无法显示这个地点，请稍后重试。',
     openSettings: '前往设置'
   }),
+  scoreReview: Object.freeze({
+    conflict: '这份评分已更新，本次未提交。请先核对最新评分。',
+    check: '核对最新评分',
+    failed: '最新评分未能加载。本页内容已保留，请重试。',
+    changed: '题目或评分记录已变化，无法继续提交。请重新打开评分任务。',
+    latest: '已提交',
+    draft: '本页填写',
+    ready: '已加载最新评分，并保留本页修改。请核对后再提交。',
+    updated: '已加载最新评分',
+    confirm: '有 {count} 题在两处改成了不同的答案。确认按本页填写的内容提交吗？'
+  }),
   unknownRatio: Object.freeze({
     scopes: Object.freeze({
       record: '单次评分表',
@@ -362,7 +365,13 @@ module.exports = Object.freeze({
         scorer_category: (facts = {}) => '本次评分未保存。计入本次后，与你同部门、同身份类别的评分人在“' + facts.templateName + '”中累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
         all_scorers: (facts = {}) => '本次评分未保存。计入本次后，全体评分人在“' + facts.templateName + '”中累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
         clause_all: (facts = {}) => '本次评分未保存。当前对象的主观模板共 ' + facts.eligibleCount + ' 题可选“不了解”，你选了 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
-        clause_templates: (facts = {}) => '本次评分未保存。指定模板合计有 ' + facts.eligibleCount + ' 题可选“不了解”，你选了 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过单次上限 ' + facts.limitPercent + '%。请给这些模板中能判断的题打分后再提交。',
+        clause_templates: (facts = {}) => {
+          const names = Array.isArray(facts.templateNames) ? facts.templateNames : [];
+          const scope = names.length ? '「' + names.join('」、「') + '」' : '指定模板';
+          return '评分未保存。' + scope + (names.length === 1 ? '有 ' : '合计有 ') + facts.eligibleCount
+            + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过 '
+            + facts.limitPercent + '% 的上限。请给能判断的题打分后再提交。';
+        },
         scorer_total: (facts = {}) => '本次评分未保存。计入本次后，你在这条规则下累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。',
         scorer_activity_total: (facts = {}) => '本次评分未保存。计入本次后，你在整个活动中累计有 ' + facts.eligibleCount + ' 题可选“不了解”，已选 ' + facts.unknownCount + ' 题（' + facts.actualPercent + '%），超过上限 ' + facts.limitPercent + '%。请给能判断的题打分后再提交。'
       })
@@ -414,7 +423,7 @@ module.exports = Object.freeze({
   }),
   errors: Object.freeze({
     activityUnavailable: '这项评分活动已不存在，或当前工作角色无权查看。',
-    targetKindLocked: '这项活动已有评分规则、评分记录或结果公示，不能更改评分对象类型。',
+    targetKindLocked: '活动已有评分设置、评分记录或结果公示，不能更改评分对象类型。',
     objectReferenced: '这个对象已被规则、评分记录或入选结果引用，不能移除。',
     objectDuplicate: '本活动已有同名自定义对象，请换一个名称。',
     sourceDuplicate: '这个系统对象已在本活动中，无需重复添加。',

@@ -23,7 +23,7 @@ async function run() {
     const definitions = [
       'organizations (id VARCHAR(64) PRIMARY KEY)',
       "authorization_organizations (org_id VARCHAR(64) PRIMARY KEY, mode VARCHAR(24) NOT NULL DEFAULT 'shadow', revision BIGINT UNSIGNED NOT NULL DEFAULT 1)",
-      'assignment_natures (org_id VARCHAR(64), id VARCHAR(32), PRIMARY KEY(org_id,id))',
+      'assignment_natures (org_id VARCHAR(64), id VARCHAR(32), name VARCHAR(100), PRIMARY KEY(org_id,id))',
       'persons (id VARCHAR(64) PRIMARY KEY, name VARCHAR(100), student_id VARCHAR(64), status VARCHAR(24))',
       'organization_memberships (id VARCHAR(64) PRIMARY KEY, org_id VARCHAR(64), person_id VARCHAR(64), status VARCHAR(24))',
       'departments (id VARCHAR(64) PRIMARY KEY, org_id VARCHAR(64), name VARCHAR(100))',
@@ -72,8 +72,15 @@ async function run() {
     try { model = require('../src/modules/audit/models/stampAssignmentGrant'); } finally { Module._load = originalLoad; }
     const actor = { assignment_id: 'a1', person_id: 'p1', org_id: 'o1' };
     assert.deepStrictEqual(await model.getAuthorizedStamps(actor), []);
+    await db.query("INSERT INTO assignment_natures VALUES ('o2','staff','兼职')");
+    const legacy = await model.listCandidates();
+    assert.deepStrictEqual(legacy.map(row => row.assignmentId), ['a1', 'a2', 'a3']);
+    assert(legacy.every(row => row.assignmentNatureLabel === undefined), '本组织未配置名称时保留岗位，不借用其他组织的名称');
+    await db.query("INSERT INTO assignment_natures VALUES ('o1','staff','专职')");
     const candidates = await model.listCandidates();
     assert.deepStrictEqual(candidates.map(row => row.assignmentId).sort(), ['a1', 'a2', 'a3']);
+    assert(candidates.every(row => row.assignmentNature === 'staff' && row.assignmentNatureLabel === '专职'
+      && !Object.hasOwn(row, 'assignment_nature_label')));
     assert(!JSON.stringify(candidates).includes('student') && !JSON.stringify(candidates).includes('test-private'));
     assert.strictEqual((await model.replaceForStamp('s1', ['a1', 'a1', 'a3'])).status, 'success');
     assert.strictEqual((await model.listGrants()).length, 2, '去重且同名人员保持独立');
@@ -106,6 +113,7 @@ async function run() {
       assert.deepStrictEqual(await model.getAuthorizedStamps(actor, ['s2'], connection), []);
     });
     orgId = 'o2';
+    assert.deepStrictEqual((await model.listCandidates()).map(row => [row.assignmentId, row.assignmentNatureLabel]), [['a4', '兼职']]);
     assert.deepStrictEqual(await model.getAuthorizedStamps(actor), []);
     assert.deepStrictEqual(await model.listGrants(), []);
     assert.strictEqual((await model.replaceForStamp('s1', ['a4'])).status, 'stamp_not_found');

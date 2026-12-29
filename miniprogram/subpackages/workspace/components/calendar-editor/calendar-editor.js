@@ -115,10 +115,13 @@ Component({
     if(this._visible===false||this._writeInFlight||this._confirmingSave||this.data.busy||this.data.loading||this.data.saved||this.data.failed)return;
     if(this.data.readonly)return showActionIssue('forbidden');
     const rule=this.data.draft.recurrence;
-    if(!this.data.sourceKind && rule.frequency!=='none'){
+    if(!this.data.sourceKind && rule.frequency!=='none' && (!this.data.draft.id || this.data.draft.scope==='series')){
       const badUntil=this.data.endMode===1 && (!rule.until || rule.until<this.data.draft.startDate);
       const badCount=this.data.endMode===2 && (!Number.isInteger(rule.count) || rule.count<1 || rule.count>1000);
       if(badUntil || badCount)return appToast.showModal({title:feedback.incompleteTitle,content:copy.invalidSchedule,showCancel:false});
+      if(this.data.endMode===1 && view.noMatchingWeekday(this.data.draft)){
+        return appToast.showModal({title:feedback.incompleteTitle,content:copy.noMatchingWeekday,showCancel:false});
+      }
     }
     if (this.data.sourceKind || this.data.draft.visibility === 'organization') {
       const targets = this.data.draft.targets || [];

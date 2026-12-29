@@ -31,6 +31,9 @@ test('editing a template from a long list reveals the populated editor in the vi
   const {state}=await setup(page);state.list=Array.from({length:20},(_,index)=>({...initial()[0],id:'t'+index,name:'Template '+index}));
   await page.goto('/web/admin?subApp=scoring&tab=templates');
   const target=page.locator('.list-row').filter({has:page.getByText('Template 19',{exact:true})});
+  const count=target.locator('.ui-static-badge');
+  await expect(count).toBeVisible();
+  expect(await count.evaluate(element=>element.offsetWidth<element.parentElement.clientWidth/2)).toBe(true);
   await target.getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();
   const name=page.getByLabel(ui.copy_a8f6e57e29,{exact:true});await expect(name).toHaveValue('Template 19');await expect(name).toBeInViewport({ratio:1});
   await page.locator('.question-expand').click();await expect(page.getByLabel(ui.copy_f7736be7ba)).toHaveValue('Question A');expect(state.writes).toHaveLength(0);

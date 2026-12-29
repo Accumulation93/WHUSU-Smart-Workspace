@@ -68,6 +68,10 @@ test('long participant lists scroll without expanding controls or losing closing
 
 test('participant conditions keep compact actions and preserve selection after save',async({page},info)=>{
   await mockApi(page);
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/api/getCalendarConfiguration',route=>route.fulfill({json:{status:'success',permissions:{},timezoneOffset:480}}));
+  await page.route('**/api/getCalendar',route=>route.fulfill({json:{status:'success',items:[]}}));
   const config={status:'success',version:2,canEdit:true,participants:[],targets:[{type:'people',personIds:[]}],people:[{personId:'p',name:'Member A',assignments:[]}],departments:[{id:'d',name:'Department A'}],identities:[],workGroups:[],natures:[{id:'staff',name:'Staff'}]};
   const writes=[];
   await page.route('**/api/getCalendarParticipants',r=>r.fulfill({json:config}));
@@ -76,6 +80,7 @@ test('participant conditions keep compact actions and preserve selection after s
   await page.goto(url);
   const editor=page.locator('.calendar-condition-stack');
   await expect(editor).toBeVisible();
+  await expect(editor.locator(':scope > p.muted')).toHaveCount(0);
   await expect(page.getByRole('heading',{name:copy.participants,exact:true})).toHaveCount(1);
   const widths=await editor.locator('.calendar-condition-toolbar').evaluate(el=>({width:el.clientWidth,parent:el.parentElement.clientWidth,padding:parseFloat(getComputedStyle(el.parentElement).paddingLeft)+parseFloat(getComputedStyle(el.parentElement).paddingRight)}));
   expect(Math.abs(widths.width-(widths.parent-widths.padding))).toBeLessThan(2);
@@ -100,6 +105,8 @@ test('participant conditions keep compact actions and preserve selection after s
   await page.screenshot({path:info.outputPath('participant-editor.png'),animations:'disabled'});
   await page.getByRole('button',{name:copy.save,exact:true}).click();
   await expect(page).toHaveURL(/\/web\/calendar$/);
+  await expect(page.locator('.calendar-grid')).toBeVisible();
+  expect(errors).toEqual([]);
   expect(writes).toHaveLength(1);expect(writes[0].targets[0].personIds).toEqual(['p']);expect(writes[0].targets[1].departmentIds).toEqual(['d']);
   expect(writes[0].targets[1].natureIds).toEqual(['staff']);
   await page.goto(url);await expect(page.locator('.calendar-condition-card').first().getByText(copy.participantPeopleSummary(1,'Member A'),{exact:true})).toBeVisible();

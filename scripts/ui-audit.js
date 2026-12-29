@@ -201,6 +201,13 @@ function scanCompactVisualContract() {
     while ((ruleMatch = rulePattern.exec(source))) {
       const selector = ruleMatch[1].trim().replace(/\s+/g, ' ');
       const declarations = ruleMatch[2];
+      const motion = declarations.match(/(?:^|;)\s*animation(?:-name)?\s*:\s*([^;}]+)/i);
+      // 消息浮层不属于随页面挂载的卡片。
+      const toast = selector === '.app-toast-card' && relative(file) === 'miniprogram/components/app-toast/app-toast.wxss';
+      if (motion && !toast && !/^none\b/.test(motion[1]) &&
+        /(?:^|[.\s-])(?:page|card|hero|panel|tabs|list|workbench)(?:$|[.\s,:-])/.test(selector)) {
+        findings.push({ file: relative(file), selector, message: '页面、面板、卡片和页签不使用入场动画' });
+      }
       const radiusMatch = declarations.match(/border-radius\s*:\s*([^;}]+)/i);
       if (radiusMatch && !selector.includes('::')) {
         const val = radiusMatch[1].trim().replace(/!important/gi, '').trim();
@@ -739,7 +746,7 @@ function scanStaticInlineStyles(file) {
   const source = fs.readFileSync(file, 'utf8');
   const findings = [];
   for (const match of source.matchAll(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/g)) {
-    if (/\{\{/.test(match[2])) continue;
+    if (/\{\{/.test(match[2]) && !/(?:^|;)\s*animation(?:-name)?\s*:/i.test(match[2])) continue;
     findings.push({
       file: relative(file),
       line: lineAt(source, match.index),
@@ -923,6 +930,7 @@ function scanVenueFlowVisibilityContract() {
   const flowMarkupFiles = [
     auditDetailFile,
     venueDetailFile,
+    path.join(MINI_ROOT, 'subpackages', 'venue', 'templates', 'approvalFlowContent.wxml'),
     path.join(MINI_ROOT, 'subpackages', 'venue', 'components', 'pendingApprovals', 'pendingApprovals.wxml'),
     path.join(MINI_ROOT, 'subpackages', 'venue', 'pages', 'venueBooking', 'venueBooking.wxml'),
     path.join(MINI_ROOT, 'subpackages', 'venue', 'pages', 'venueManage', 'venueManagementContent.wxml')

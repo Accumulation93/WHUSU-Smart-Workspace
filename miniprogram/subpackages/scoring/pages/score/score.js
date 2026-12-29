@@ -15,7 +15,17 @@ const { getSystemDate } = require('../../../../utils/dateTime');
 const scoreOptionsTool = require('../../package-resources/utils/scoringScoreOptions');
 
 const participantTags = require('../participantTags');
-const { scoreFillSummary } = require('../../package-resources/utils/scoreFillSummary');
+const { scoreFillSummary, unknownLimitReview } = require('../../package-resources/utils/scoreFillSummary');
+const { scoreReviewValue, reviewScoreRevision } = require('../../utils/scoreRevisionReview');
+const reviewCopy = scoringExtension.scoreReview;
+
+function previousScoringTasks() {
+  const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : [];
+  const tasks = pages[pages.length - 2];
+  return tasks && tasks.route === 'subpackages/workspace/pages/home/home' &&
+    tasks.data.managementSubApp === 'scoring' && tasks.data.activeTab === 'scoring' &&
+    tasks.data.activeRole === 'user' && orgSession.isCurrent(tasks._orgContextSnapshot) ? tasks : null;
+}
 
 function decorateParticipant(item) {
   const row = Object.assign({}, item || {});
@@ -171,19 +181,6 @@ function normalizeQuestion(item) {
   };
 }
 
-function unknownRatioExceededText(result) {
-  const scopeType = String(result && result.scopeType || '');
-  const format = scoringExtension.unknownRatio.fill.exceeded[scopeType];
-  if (typeof format !== 'function') return '';
-  return format({
-    templateName: String(result.templateName || ''),
-    unknownCount: Number(result.unknownCount || 0),
-    eligibleCount: Number(result.unknownEligibleCount || 0),
-    actualPercent: Number(result.unknownPercent || 0),
-    limitPercent: Number(result.unknownRatioLimit || 0)
-  });
-}
-
 function computeSummaries(questionList, readOnly = false) {
   const { groups, total } = scoreFillSummary(questionList, question => ({
     unknown: question.isUnknown === true,
@@ -222,13 +219,24 @@ function isCurrentPanelTap(page, event) {
   return !!dataset && Number(dataset.questionIndex) === page.data.currentQuestionIndex;
 }
 
+// 换题总是从题头读起。只有直接操作录分区才跟随输入和错误提示。
+function jumpToQuestion(page, index) {
+  page.syncCurrentQuestion(index);
+  page.scrollToQuestion(index);
+}
+
 function turnQuestion(page, event, offset) {
   // 只读和加载状态下不渲染翻题栏，旧按键不能打断阅读或移动下一张表单。
   if (page.data.readOnly || page.data.loading || page.data.loadFailed || !isCurrentPanelTap(page, event)) return;
   const index = page.data.currentQuestionIndex + offset;
   if (index < 0 || index >= page.data.questionList.length) return;
-  page.syncCurrentQuestion(index);
-  page.scrollToQuestion(index);
+  jumpToQuestion(page, index);
+}
+
+function questionViewportTop(pane, sticky, navTopPx) {
+  const navBottom = Math.max(pane.top, navTopPx || 0);
+  // 吸顶条进场前可能仍在导航后方，按展开后的实际高度预留一次。
+  return sticky ? Math.max(navBottom + sticky.height, sticky.bottom) : navBottom;
 }
 
 function showReadOnlyNotice(data) {
@@ -271,6 +279,8 @@ Page({
     showStickyTarget: false,
     currentActivity: null,
     scoringActivities: [],
+    scoringActivitiesLoading: false,
+    scoringActivitiesError: '',
     scoringExtension,
     submissionNotice: '',
     scoreDraftDirty: false,
@@ -278,6 +288,7 @@ Page({
     unknownRatioPolicies: [],
     questionList: [],
     questionScrollTop: 0,
+    questionSlide: true,
     currentQuestionIndex: 0,
     currentQuestion: null,
     quickScoreRows: [],
@@ -422,6 +433,8 @@ Page({
     const returning = this._pageActive === false;
     this._pageActive = true;
     if (!orgSession.consume(this).changed) {
+      // 后台丢弃的活动目录独立补读，不能重新请求答卷覆盖本地改分。
+      if (returning && this.data.scoringActivitiesLoading) this.loadScoringActivities();
       const scroll = this._questionScroll;
       if (returning && scroll && scroll.pending && scroll.index === this.data.currentQuestionIndex) {
         this.scrollToQuestion(scroll.index, scroll.onlyIfCovered);
@@ -486,18 +499,21 @@ Page({
 
   async loadScoringActivities() {
     const request = orgSession.beginRequest(this, 'scoreActivityDirectory');
+    this.setData({ scoringActivitiesLoading: true, scoringActivitiesError: '' });
     try {
       const response = await callFunction({ name: 'listAccessibleScoreActivities', data: {} });
       if (!this._pageActive || !orgSession.isRequestCurrent(this, request)) return;
       if (response.status !== 'success' || !Array.isArray(response.list)) throw new Error('invalid_activity_directory');
-      this.setData({ scoringActivities: response.list });
+      this.setData({ scoringActivities: response.list, scoringActivitiesLoading: false });
     } catch (error) {
-      if (this._pageActive && orgSession.isRequestCurrent(this, request)) this.setData({ scoringActivities: [], submissionNotice: scoringExtension.activityLoadFailed });
+      if (this._pageActive && orgSession.isRequestCurrent(this, request)) {
+        this.setData({ scoringActivitiesLoading: false, scoringActivitiesError: scoringExtension.activityLoadFailed });
+      }
     }
   },
 
   async onScoringActivityChange(event) {
-    if (!this._pageActive || this.data.loading || this.data.submitting || this._activityRedirect) return;
+    if (!this._pageActive || this.data.loading || this.data.submitting || this.data.scoringActivitiesLoading || this._activityRedirect) return;
     const id = event.detail.activityId;
     if (id === this.activityId || !(this.data.scoringActivities || []).some(row => row.id === id)) return;
     const snapshot = orgSession.getSnapshot();
@@ -510,16 +526,25 @@ Page({
       const attempt = {};
       this._activityRedirect = attempt;
       this._disableDraftGuard();
+      const tasks = previousScoringTasks();
+      const previousId = tasks && tasks._requestedScoringActivityId;
       // 只在实际离页时放弃答卷。跳转失败后重新挂载离页保护，保留原答案与修订号。
       const fail = () => wx.nextTick(() => {
         if (this._activityRedirect !== attempt || !orgSession.isCurrent(snapshot)) return;
+        if (tasks && tasks._requestedScoringActivityId === id) tasks._requestedScoringActivityId = previousId;
         this._activityRedirect = null;
         this._syncDraftGuard(this.data.questionList);
         if (this._pageActive) showActivityOpenFailure();
         else this._activityOpenFailed = true;
       });
       try {
-        wx.redirectTo({ url: '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=' + encodeURIComponent(id), fail });
+        if (tasks) {
+          // 由原名单的 onShow 统一重读新活动及权限，不另开一层名单。
+          tasks._requestedScoringActivityId = id;
+          wx.navigateBack({ fail });
+        } else {
+          wx.redirectTo({ url: '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=' + encodeURIComponent(id), fail });
+        }
       } catch (_) {
         fail();
       }
@@ -693,6 +718,7 @@ Page({
           : computeSummaries(rawQuestionList, readOnly);
         let questionList = summaries.questionList;
         self._scoreBaselineSignature = createScoreSignature(questionList);
+        self._scoreReviewBaseline = hasExistingRecord ? questionList.map(scoreReviewValue) : null;
         self._disableDraftGuard();
 
         let initialIndex = 0;
@@ -771,6 +797,7 @@ Page({
     const original = this.data.questionList[index];
     if (!original) return;
     const question = { ...original, ...nextValues };
+    if (question.reviewLatest !== undefined) question.reviewConflict = scoreReviewValue(question) !== question.reviewLatest;
     question.errorText = validateQuestion(question).errorText;
     const warningChanged = nextValues && nextValues.score !== undefined && question.errorText &&
       question.errorText !== original.errorText;
@@ -780,6 +807,11 @@ Page({
     questions[index] = question;
     const { questionList, ...data } = computeSummaries(questions);
     data['questionList[' + index + ']'] = questionList[index];
+    if (question.isUnknown !== original.isUnknown && this._unknownNoticeTemplates &&
+        this._unknownNoticeTemplates.has(question.templateId)) {
+      this._unknownNoticeTemplates = null;
+      data.submissionNotice = '';
+    }
     for (const group of data.templateSummaries) {
       const last = group.lastIndex;
       if (last !== index && (index >= group.firstIndex && index <= last || !questions[last].showTemplateFooter)) {
@@ -802,31 +834,30 @@ Page({
   },
 
   toggleUnknown: function (e) {
-    if (this._pageActive === false || this.data.submitting || this.data.submissionReview) return;
-    if (this.data.readOnly) return showShortToast(this.data.existingRecordText || localeCopy.historicalReadOnlyTap);
-    const index = Number(e.currentTarget.dataset.index);
+    if (this._pageActive === false || this.data.submitting || showReadOnlyNotice(this.data)) return;
+    const { index: rowIndex, wasUnknown } = e.currentTarget.dataset;
+    const index = Number(rowIndex);
     const question = this.data.questionList[index];
     if (!question || question.allowUnknown !== true) return;
-    this.updateQuestion(index, {
-      isUnknown: question.isUnknown !== true,
-      touched: true
-    });
+    const selecting = question.isUnknown !== true;
+    if (wasUnknown === selecting) return;
+    this.updateQuestion(index, { isUnknown: selecting, touched: true });
+    if (selecting && index + 1 < this.data.questionList.length) {
+      return jumpToQuestion(this, index + 1);
+    }
     this.syncCurrentQuestion(index);
     this.scrollToQuestion(index, true);
   },
 
   focusQuestion: function (e) {
-    if (this._pageActive === false || this.data.submitting || this.data.submissionReview) return;
-    if (this.data.readOnly) {
-      showShortToast(localeCopy.historicalReadOnlyTap);
-      return;
-    }
+    if (this._pageActive === false || this.data.submitting || showReadOnlyNotice(this.data)) return;
     let index = Number(e.currentTarget.dataset.index);
     const question = this.data.questionList[index];
     if (!Number.isInteger(index) || !question) return;
-    if (e.currentTarget.dataset.openKeyboard && !question.isDiscrete) this._manualKeyboardCollapsed = false;
+    if (!e.currentTarget.dataset.openKeyboard) return jumpToQuestion(this, index);
+    if (!question.isDiscrete) this._manualKeyboardCollapsed = false;
     this.syncCurrentQuestion(index);
-    this.scrollToQuestion(index, !!e.currentTarget.dataset.openKeyboard);
+    this.scrollToQuestion(index, true);
   },
 
   onKeyboardTap: function (e) {
@@ -1065,11 +1096,7 @@ Page({
   },
 
   onDiscreteScoreTap: function (e) {
-    if (this._pageActive === false || this.data.submitting || this.data.submissionReview) return;
-    if (this.data.readOnly) {
-      showShortToast(localeCopy.historicalReadOnlyTap);
-      return;
-    }
+    if (this._pageActive === false || this.data.submitting || showReadOnlyNotice(this.data)) return;
     const index = Number(e.currentTarget.dataset.index);
     const rawValue = e.currentTarget.dataset.value;
     const value = rawValue == null ? '' : String(rawValue);
@@ -1147,6 +1174,7 @@ Page({
   submitScore: async function (e) {
     let self = this;
     if (self._activityRedirect || !isCurrentPanelTap(self, e)) return;
+    if (e && e.currentTarget.dataset.review && e.currentTarget.dataset.review !== self.data.submissionReview) return;
     if (self.data.submissionReview === 'conflict') {
       const guard = self.data.scoreDraftDirty && self.selectComponent('#score-leave-guard');
       if (guard) guard.askToLeave();
@@ -1166,15 +1194,14 @@ Page({
     let validation = self.validateAnswers();
     if (!validation.ok) {
       if (Number.isInteger(validation.firstInvalidIndex) && validation.firstInvalidIndex >= 0) {
-        self.setData({ currentQuestionIndex: validation.firstInvalidIndex, keyboardCollapsed: false });
-        self.syncCurrentQuestion();
-        // 手动收起时仍保留收起状态，但提交定位必须露出出错的分值和提示。
-        self.scrollToQuestion(validation.firstInvalidIndex, true);
+        // 错因由下方的提示框说明，不能为了露出题末提示而把题号推到吸顶条后面。
+        jumpToQuestion(self, validation.firstInvalidIndex);
       }
       appToast.showToast({ title: validation.message, icon: 'none' });
       return;
     }
 
+    self._unknownNoticeTemplates = null;
     self.setData({ submitting: true, submissionNotice: '' });
     const scorer = self.data.scorer || {};
     const target = self.data.target || {};
@@ -1189,6 +1216,7 @@ Page({
       existingRecordId: self.data.existingRecordId || '',
       existingRecordRevision: self.data.existingRecordRevision || 0
     };
+    if (payload.existingRecordId) payload.checkRecordRevision = true;
     const questions = self.data.questionList;
     const attempt = { scope: self._activeOrgSnapshot, resume: null };
     self._scoreSubmission = attempt;
@@ -1209,19 +1237,30 @@ Page({
       else run();
     }
 
-    function rejectSubmission(content, review) {
+    function rejectSubmission(content, review, questionIndex = -1) {
       self._scoreSubmission = null;
       const unknown = review === 'unknown';
       const patch = { submitting: false, submissionNotice: content };
       if (review) {
         self._questionScroll = null;
         patch.submissionReview = review;
-        patch.submissionActionText = unknown ? feedbackCopy.refreshAction : navbarCopy.backAria;
+        patch.submissionActionText = review === 'revision' ? reviewCopy.check :
+          unknown ? feedbackCopy.refreshAction : navbarCopy.backAria;
         patch.physicalInputFocus = false;
         patch.keyboardCollapsed = true;
       }
       self.setData(patch);
-      appToast.showModal({ title: unknown ? feedbackCopy.unknownTitle : feedbackCopy.incompleteTitle, content, showCancel: false });
+      const dialog = { title: unknown ? feedbackCopy.unknownTitle : feedbackCopy.incompleteTitle, content, showCancel: false };
+      if (questionIndex >= 0) {
+        dialog.success = () => {
+          const question = self.data.questionList[questionIndex];
+          if (self._pageActive === false || self.data.submitting || self.data.readOnly || self._activityRedirect
+            || (attempt.scope && !orgSession.isCurrent(attempt.scope))
+            || !question || question.id !== questions[questionIndex].id || !question.isUnknown) return;
+          jumpToQuestion(self, questionIndex);
+        };
+      }
+      appToast.showModal(dialog);
     }
 
     function submitted(updated, checked) {
@@ -1234,6 +1273,11 @@ Page({
         self.redirectHome(() => foreground(stayOnResult));
       }
       function leave() {
+        // 仅将已确认的目标交给直接上级名单。名单恢复时再核对组织、活动和所选行。
+        const tasks = previousScoringTasks();
+        if (tasks && typeof tasks.rememberScoreSubmission === 'function') {
+          tasks.rememberScoreSubmission(payload.activityId, self.targetId, payload.targetId);
+        }
         wx.navigateBack({ fail: () => foreground(returnToTasks) });
       }
       function release() {
@@ -1252,12 +1296,37 @@ Page({
       release();
     }
 
-    function verify() {
+    function reviewLatest(result) {
+      if (!result || result.status !== 'success') return rejectSubmission(reviewCopy.failed, 'revision');
+      const review = reviewScoreRevision(result, payload, questions, self._scoreReviewBaseline);
+      if (!review) return rejectSubmission(reviewCopy.changed, 'conflict');
+      const latest = result.templateBundle.questions.map(normalizeQuestion);
+      const merged = latest.map((item, i) => {
+        const row = review.rows[i];
+        if (!row.keepDraft) return item;
+        return { ...item, isUnknown: questions[i].isUnknown, score: questions[i].score,
+          ...(row.conflict ? { reviewConflict: true, reviewLatest: row.latest } : {}) };
+      });
+      self._scoreSubmission = null;
+      self._scoreBaselineSignature = createScoreSignature(latest);
+      self._scoreReviewBaseline = review.rows.map(row => row.latest);
+      self.setData({
+        ...computeSummaries(merged), existingRecordRevision: review.revision,
+        unknownRatioPolicies: result.rule.unknownRatioPolicies || [],
+        submissionReview: '', submissionActionText: '', submitting: false,
+        scoreDraftDirty: isScoreDraftDirty(merged, self._scoreBaselineSignature)
+      });
+      jumpToQuestion(self, review.index >= 0 ? review.index : self.data.currentQuestionIndex);
+      appToast.showModal({ content: review.index >= 0 ? reviewCopy.ready : reviewCopy.updated, showCancel: false });
+    }
+
+    function verify(revision = false) {
       let handled = false;
       function readBack(result) {
         if (handled) return;
         handled = true;
         foreground(() => {
+          if (revision) return reviewLatest(result);
           if (confirmsScoreSubmission(result || {}, payload, questions)) submitted(payload.existingRecordRevision > 0, true);
           else rejectSubmission(localeCopy.copy_8831c65b75, 'unknown');
         });
@@ -1272,9 +1341,24 @@ Page({
     }
 
     // 结果仍未确认时，刷新只核对原答案，不重复写入。
-    if (self.data.submissionReview === 'unknown') {
-      verify();
+    if (self.data.submissionReview) {
+      verify(self.data.submissionReview === 'revision');
       return;
+    }
+    const conflicts = questions.filter(q => q.reviewConflict).length;
+    if (conflicts) {
+      self.setData({ physicalInputFocus: false });
+      const accepted = await new Promise(resolve => appToast.showModal({
+        title: reviewCopy.check, content: reviewCopy.confirm.replace('{count}', String(conflicts)),
+        success: answer => resolve(answer.confirm), fail: () => resolve(false)
+      }));
+      if (!accepted || !current()) {
+        if (self._scoreSubmission === attempt) {
+          self._scoreSubmission = null;
+          self.setData({ submitting: false });
+        }
+        return;
+      }
     }
     let handled = false;
     function response(result, httpStatus) {
@@ -1290,7 +1374,8 @@ Page({
       }
       foreground(() => {
         if (conflict) {
-          rejectSubmission(feedbackCopy.conflict, 'conflict');
+          if (payload.checkRecordRevision) rejectSubmission(reviewCopy.conflict, 'revision');
+          else rejectSubmission(feedbackCopy.conflict, 'conflict');
           return;
         }
         if (!httpStatus && result.status === 'success') {
@@ -1307,10 +1392,16 @@ Page({
           self._promptWorkContext(result.message);
           return;
         }
-        const unknownRatioText = result.status === 'unknown_ratio_exceeded'
-          ? unknownRatioExceededText(result)
-          : '';
-        rejectSubmission(unknownRatioText || result.message || feedbackCopy.writeRejected);
+        const limit = unknownLimitReview(result, questions, payload.answers, scoringExtension.unknownRatio.fill.exceeded);
+        if (!limit) return rejectSubmission(result.message || feedbackCopy.writeRejected);
+        // 仅记录本次拒绝所涉及的模板。旧响应无法定位时，不猜测范围或重算跨答卷比例。
+        if (limit.index >= 0) {
+          const ids = result.scopeType === 'scorer_activity_total'
+            ? questions.map(q => q.templateId)
+            : Array.isArray(result.selectedTemplateIds) ? result.selectedTemplateIds : [questions[limit.index].templateId];
+          self._unknownNoticeTemplates = new Set(ids);
+        }
+        rejectSubmission(limit.message, '', limit.index);
       });
     }
     callFunction({
@@ -1354,9 +1445,7 @@ Page({
           request.pending = false;
           if (!current() || this.data.readOnly || !card || !pane || !scroll) return;
           // 原生返回保护出现时 page 的滚动偏移会归零。定位和偏移始终取自同一题卡区。
-          // 吸顶条进场前可能仍在导航后方，按展开后的实际高度预留一次。
-          const navBottom = Math.max(pane.top, this.data.navTopPx || 0);
-          const start = sticky ? Math.max(navBottom + sticky.height, sticky.bottom) : navBottom;
+          const start = questionViewportTop(pane, sticky, this.data.navTopPx);
           const editing = onlyIfCovered && !this.data.submissionReview;
           // 大字号下若三行刚好放得下，仅收紧滚动预留，让分值和提示同时可见。
           const free = editing && warning && display ? pane.bottom - start - (warning.bottom - display.top) : 0;
@@ -1368,11 +1457,11 @@ Page({
           let delta = card.top - top;
           if (!editing) {
             // 翻题从题号、题名、满分开始读。只在题头仍完整可见时收紧卡片上沿空白。
-            const limit = heading ? Math.max(delta, heading.top - start - 2) : delta;
+            const limit = heading ? Math.max(delta, heading.top - top) : delta;
             const row = [warning, unknown, display, heading].find(item => item && item.bottom - bottom <= limit);
             if (row) delta = Math.max(delta, row.bottom - bottom);
           } else {
-            // 主动编辑、切键盘或校验时才追踪输入区，已经可见时保持手动滚动位置。
+            // 主动编辑或切键盘时才追踪输入区，已经可见时保持手动滚动位置。
             const fits = card.height <= available;
             const focus = display || card;
             let end = focus.bottom;
@@ -1384,11 +1473,19 @@ Page({
             delta = fits ? delta - (available - card.height) / 2 : Math.max(delta, end - bottom);
           }
           const scrollTop = Math.max(0, scroll.scrollTop + delta);
-          if (Math.abs(scrollTop - scroll.scrollTop) < 1) return;
+          if (Math.abs(scrollTop - scroll.scrollTop) < 1) {
+            if (!editing) this._checkSticky(request);
+            return;
+          }
           const apply = () => {
             if (!current()) return;
-            this.setData({ questionScrollTop: scrollTop }, () => {
-              if (current()) this._checkSticky();
+            this.setData({ questionScrollTop: scrollTop, questionSlide: !editing }, () => {
+              if (!current()) return;
+              if (editing) return this._checkSticky();
+              // 等原生滑动完成再量题头，避免中途纠偏打断滑动。手动接管后不再定位。
+              this._schedule(() => {
+                if (current()) this._checkSticky(request);
+              }, 380);
             });
           };
           // 手动滑走后再次点击同题，须先同步原生实际位置，否则同值绑定不会触发定位。
@@ -1399,16 +1496,31 @@ Page({
     });
   },
 
-  _checkSticky: function () {
-    let self = this;
-    if (!self.data.target || !self.data.target.name) return;
-    wx.createSelectorQuery()
-      .select('.target-name-anchor')
-      .boundingClientRect(function (rect) {
-        if (rect) {
-          self.setData({ showStickyTarget: rect.bottom <= self.data.navTopPx });
+  _checkSticky: function (jump) {
+    const hasTarget = !!(this.data.target && this.data.target.name);
+    if (!hasTarget && !jump) return;
+    const query = wx.createSelectorQuery().select('.target-name-anchor').boundingClientRect();
+    if (jump) {
+      query.select('#question-' + jump.index + ' .ui-question-heading').boundingClientRect()
+        .select('.target-sticky').boundingClientRect()
+        .select('#score-scroll').boundingClientRect()
+        .select('#score-scroll').scrollOffset();
+    }
+    query.exec(([anchor, heading, sticky, pane, scroll]) => {
+      if (!this._pageActive || (jump && this._questionScroll !== jump)) return;
+      const patch = {};
+      if (hasTarget && anchor && this.data.showStickyTarget !== (anchor.bottom <= this.data.navTopPx)) {
+        patch.showStickyTarget = anchor.bottom <= this.data.navTopPx;
+      }
+      // 首次渲染、校验提示插入或吸顶条换行后，以原生滚动结果复核一次。只纠正遮挡，不追着手势滚动。
+      if (jump && heading && pane && scroll && this.data.currentQuestionIndex === jump.index) {
+        const overlap = questionViewportTop(pane, sticky, this.data.navTopPx) + 8 - heading.top;
+        if (overlap > 1 && scroll.scrollTop > 0) {
+          patch.questionScrollTop = Math.max(0, scroll.scrollTop - overlap);
+          patch.questionSlide = false;
         }
-      })
-      .exec();
+      }
+      if (Object.keys(patch).length) this.setData(patch);
+    });
   }
 });

@@ -16,7 +16,7 @@ export function cancelMessageReceipt(receipt) {
   if (!receipt || pending === receipt) pending = null;
 }
 
-export async function completeMessageReceipt(route) {
+export function messageReceiptForRoute(route) {
   const receipt = pending;
   if (!receipt) return;
   if (Date.now() > receipt.expires || receipt.contextId !== session.context?.contextId
@@ -24,6 +24,12 @@ export async function completeMessageReceipt(route) {
   if (route.name !== receipt.destination.name
     || Object.entries(receipt.destination.params || {}).some(([key, value]) => String(route.params[key]) !== String(value))
     || Object.entries(receipt.destination.query || {}).some(([key, value]) => String(route.query[key]) !== String(value))) return;
+  return receipt;
+}
+
+export async function completeMessageReceipt(route) {
+  const receipt = messageReceiptForRoute(route);
+  if (!receipt) return;
   pending = null;
   try {
     requireSuccess(await callApi('markNotificationRead', { id: receipt.id, organizationId: receipt.organizationId }));

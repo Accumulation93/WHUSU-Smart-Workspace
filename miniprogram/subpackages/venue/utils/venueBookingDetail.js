@@ -13,11 +13,10 @@ const STATUS_LABELS = {
   cancelled: localeCopy.copy_fd4601c1f9
 };
 
-function computeDisplayStatus(item) {
+function computeDisplayStatus(item, now = Date.now()) {
   if (!item) return '';
   if (item.status === 'pending' || item.status === 'rejected' || item.status === 'cancelled') return item.status;
   if (item.status === 'approved') {
-    const now = Date.now();
     const timeStart = parseAbsoluteTime(item.fullTimeStart || item.timeStart);
     const timeEnd = parseAbsoluteTime(item.fullTimeEnd || item.timeEnd);
     if (timeStart === null || timeEnd === null) return 'approved';
@@ -26,6 +25,70 @@ function computeDisplayStatus(item) {
     return 'inUse';
   }
   return item.status || '';
+}
+
+// “我的借用”两个入口都按完整起止时间判定操作资格。旧记录没有时间时保留展示状态。
+function prepareMyBooking(item) {
+  const timed = (item.fullTimeStart || item.timeStart) && (item.fullTimeEnd || item.timeEnd);
+  const detail = prepareVenueBookingDetail({
+    ...item, displayStatus: timed ? computeDisplayStatus(item) : item.displayStatus
+  });
+  detail._canCancel = detail.canCancel !== false && (detail.displayStatus === 'pending' || detail.displayStatus === 'approved');
+  detail._canEnd = detail.canEnd !== false && detail.displayStatus === 'inUse';
+  return detail;
+}
+
+function nextBookingStatusDelay(bookings, now = Date.now()) {
+  let next = Infinity;
+  for (const booking of bookings) {
+    if (booking.status !== 'approved') continue;
+    const start = parseAbsoluteTime(booking.fullTimeStart || booking.timeStart);
+    const end = parseAbsoluteTime(booking.fullTimeEnd || booking.timeEnd);
+    if (start > now) next = Math.min(next, start);
+    if (end > now) next = Math.min(next, end);
+  }
+  return next === Infinity ? null : Math.min(next - now + 20, 2147483000);
+}
+
+// 每个可见页面只等最近的起止时刻。首次交付完整列表，之后仅报告显示状态改变的行。
+// 用同一时刻计算状态和下一次等待，避免整理长列表期间恰好错过边界。
+function watchBookingStatuses(page, rows, isCurrent, render) {
+  if (page._stopBookingStatusClock) page._stopBookingStatusClock();
+  function refresh(initial) {
+    const now = Date.now();
+    const changes = [];
+    rows = rows.map((row, index) => {
+      if (row.status !== 'approved' || !(row.fullTimeStart || row.timeStart) || !(row.fullTimeEnd || row.timeEnd)) return row;
+      const displayStatus = computeDisplayStatus(row, now);
+      if (displayStatus === row.displayStatus) return row;
+      changes.push(index);
+      return { ...row, displayStatus, _statusLabel: STATUS_LABELS[displayStatus] };
+    });
+    if (initial || changes.length) render(rows, initial ? null : changes);
+    const delay = nextBookingStatusDelay(rows, now);
+    if (delay === null || !isCurrent()) return;
+    const stop = () => {
+      clearTimeout(timer);
+      page._stopBookingStatusClock = null;
+    };
+    const timer = setTimeout(() => {
+      if (page._stopBookingStatusClock !== stop) return;
+      page._stopBookingStatusClock = null;
+      if (isCurrent()) refresh(false);
+    }, Math.max(0, delay - (Date.now() - now)));
+    page._stopBookingStatusClock = stop;
+  }
+  refresh(true);
+}
+
+function watchScheduleBooking(page, booking, isCurrent) {
+  watchBookingStatuses(page, [booking], isCurrent, ([detail]) => {
+    if (page.data.bookingDetailVisible) {
+      if (detail !== page.data.bookingDetail) page.setData({ bookingDetail: detail });
+      return;
+    }
+    page.setData({ bookingDetailVisible: true, bookingDetail: detail, expandedNodeKey: '' });
+  });
 }
 
 function scheduleInstant(value) {
@@ -149,4 +212,5 @@ function validBookingRows(rows) {
   });
 }
 
-module.exports = { validBookingRows, computeDisplayStatus, prepareVenueBookingDetail, buildScheduleBooking, formatActivityOccurrence, formatActivityTimeRange };
+module.exports = { validBookingRows, computeDisplayStatus, prepareVenueBookingDetail, prepareMyBooking, nextBookingStatusDelay,
+  watchBookingStatuses, watchScheduleBooking, buildScheduleBooking, formatActivityOccurrence, formatActivityTimeRange };

@@ -200,7 +200,13 @@ async function main() {
   editor.activate();
   await new Promise(resolve => setImmediate(resolve));
   editor.edit({ currentTarget: { dataset: {} } });
+  await editor.save();
+  assert.equal(editor.data.notice, editor.data.copy.nameRequired);
+  editor.nameInput({ detail: { value: 'x'.repeat(81) } });
+  assert.equal(editor.data.notice, editor.data.copy.nameTooLong);
   editor.nameInput({ detail: { value: 'Unrestricted nature' } });
+  assert.equal(editor.data.notice, '');
+  assert.equal(editor.data.validationAnchor, '');
   const audience = { section: 'audience', index: 0 };
   editor.typeChange({ currentTarget: { dataset: audience }, detail: { value: 1 } });
   await editor.save();
@@ -209,10 +215,15 @@ async function main() {
   assert.equal(editor.data.validationAnchor, 'directory-clause-audience-0');
   assert.notEqual(editor.data.notice, '');
   await editor.toggleChoice({ currentTarget: { dataset: { ...audience, key: 'departmentIds', id: 'd' } } });
+  assert.equal(editor.data.notice, '');
+  assert.equal(editor.data.validationAnchor, '');
   await editor.toggleChoice({ currentTarget: { dataset: { ...audience, key: 'natureIds', id: 'staff' } } });
   editor.clearNature({ currentTarget: { dataset: audience } });
   await editor.save();
   assert.notEqual(editor.data.notice, '');
+  const serverFailure = editor.data.notice;
+  editor.refreshEditor();
+  assert.equal(editor.data.notice, serverFailure);
   assert.ok(editor.data.draft);
   assert.equal(editor.data.busy, false);
   await editor.save();
@@ -225,6 +236,41 @@ async function main() {
   const writes = [];
   const assignedRule = { enabled: true, version: 1, audience: [{ type: 'people', personIds: ['p'] }],
     targets: [{ type: 'self' }], fieldIds: [] };
+  const rows = Array.from({ length: 12 }, (_, index) => ({ ...assignedRule, id: 'r' + index, name: 'Rule ' + index }));
+  const selectedAnchors = [], editorRequests = [];
+  const returningAdmin = fixture(async input => {
+    editorRequests.push(input.name);
+    if (input.name === 'getContactDirectoryConfiguration') return { ...config, rules: rows };
+    assert.equal(input.name, 'saveContactDirectoryRule');
+    const rule = { ...input.data, id: 'new', version: 1 };
+    rows.push(rule);
+    return { status: 'success', rule };
+  });
+  const adminEditor = returningAdmin.component;
+  adminEditor.createSelectorQuery = () => ({
+    select(selector) { selectedAnchors.push(selector); this.element = true; return this; },
+    boundingClientRect() { return this; }, selectViewport() { return this; }, scrollOffset() { return this; },
+    exec(cb) { cb(this.element ? [{ top:100 }, { scrollTop:0 }] : [{ scrollTop:2891 }]); }
+  });
+  adminEditor.activate();
+  await new Promise(resolve => setImmediate(resolve));
+  adminEditor.edit({ currentTarget: { dataset: { id: 'r11' } } });
+  adminEditor.cancel();
+  assert.equal(returningAdmin.scrolls.at(-1).scrollTop, 2891);
+  adminEditor.edit({ currentTarget: { dataset: {} } });
+  adminEditor.nameInput({ detail: { value: 'New rule' } });
+  await adminEditor.save();
+  assert.equal(adminEditor.data.notice, adminEditor.data.copy.audiencePeopleRequired);
+  adminEditor.openPeople(condition);
+  adminEditor.confirmPeople({ detail: { keys: ['p'] } });
+  assert.equal(adminEditor.data.notice, '');
+  adminEditor.toggleFields();
+  assert.equal(adminEditor.data.notice, '');
+  await adminEditor.save();
+  assert.deepEqual(editorRequests, ['getContactDirectoryConfiguration', 'saveContactDirectoryRule', 'getContactDirectoryConfiguration']);
+  assert.equal(adminEditor.data.rules[12].audience[0].personIds[0], 'p');
+  assert.equal(selectedAnchors.at(-1), '#directory-rule-row-new');
+  adminEditor.clearPrivate();
   const limited = fixture(async input => {
     if (input.name === 'getContactDirectoryConfiguration') return {
       ...config, canCreate: false, rules: [
@@ -396,12 +442,14 @@ async function main() {
   assert.equal(lazy.component.data.selectedTags.length, 0);
   assert.equal(lazyCalls.length, 1);
   const opening=lazy.component.openContact({currentTarget:{dataset:{key:'entry'}}});
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(lazy.component.data.detailLoading,true);
   lazy.component.clearPrivate();
   finishDetail({status:'success',contact:{...basic,fields:[{label:'电话',type:'phone',value:'13800138000'}]}}); await opening;
   assert.equal(lazy.component.data.contact,null);
   lazy.component.activate(); await new Promise(resolve=>setImmediate(resolve));
   const secondOpen=lazy.component.openContact({currentTarget:{dataset:{key:'entry'}}});
+  await new Promise(resolve=>setImmediate(resolve));
   finishDetail({status:'success',contact:{...basic,fields:[{label:'电话',type:'phone',value:'13800138000'}]}}); await secondOpen;
   assert(lazy.component.data.contact.copyText.includes('电话：13800138000'));
   assert.equal(lazy.component.data.hasDetailFields, true);
@@ -416,6 +464,53 @@ async function main() {
   list.data.admin = false;
   list.activate(); await new Promise(resolve=>setImmediate(resolve));
   const choice = key => ({ currentTarget:{ dataset:{key} } });
+  const returnCalls = [];
+  let pendingContact;
+  const returning = fixture(async ({ data }) => {
+    returnCalls.push(data.key || 'list');
+    if (data.key) {
+      if (returnCalls.length === 2) return { status:'success', contact:first };
+      if (returnCalls.length === 3) return new Promise(resolve => { pendingContact = resolve; });
+      return { status:'directory_contactUnavailable', message:'unavailable' };
+    }
+    return { status:'success', groups:[{ key:'org', items:returnCalls.length === 1 ? [first,last] : [last] }] };
+  });
+  const reader = returning.component;
+  reader.data.admin = false;
+  reader.activate();
+  await new Promise(resolve => setImmediate(resolve));
+  reader.search({detail:{value:'Office'}});
+  reader.toggleTag(choice('nature:staff'));
+  reader.toggleTag(choice('department:a'));
+  reader.createSelectorQuery = () => ({
+    select() { this.element = true; return this; }, boundingClientRect() { return this; },
+    selectViewport() { return this; }, scrollOffset() { return this; },
+    exec(cb) { cb(this.element ? [{ top:100 }, { scrollTop:0 }] : [{ scrollTop:3250 }]); }
+  });
+  await reader.openContact(choice('a'));
+  reader.returnToDirectory();
+  assert.equal(reader.data.detailKey, '');
+  assert.equal(reader.data.query, 'Office');
+  assert.deepEqual(Array.from(reader.data.selectedTags), ['nature:staff','department:a']);
+  assert.equal(returning.scrolls.at(-1).scrollTop, 3250);
+  const delayed = reader.openContact(choice('a'));
+  await new Promise(resolve => setImmediate(resolve));
+  reader.returnToDirectory();
+  pendingContact({status:'success',contact:first});
+  await delayed;
+  assert.equal(reader.data.contact, null);
+  assert.deepEqual(returnCalls,['list','a','a']);
+  await reader.openContact(choice('a'));
+  assert.equal(reader.data.contact, null);
+  assert.equal(reader.data.groups.length, 0);
+  assert.ok(reader.data.detailNotice);
+  reader.returnToDirectory();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(returnCalls,['list','a','a','a','list']);
+  assert.deepEqual(Array.from(reader.data.selectedTags),['nature:staff']);
+  assert.equal(reader.data.query, 'Office');
+  assert.equal(reader.data.groups[0].items[0].key, 'b');
+  reader.clearPrivate();
   for (const key of ['nature:staff','department:a','workGroup:g1']) list.toggleTag(choice(key));
   await list.openContact(choice('a'));
   assert.deepEqual(list.data.contact.related[0].assignment, {
@@ -485,11 +580,17 @@ async function main() {
   assert.equal(direct.component.data.hasRelatedPositions, true);
   await direct.component.openContact({currentTarget:{dataset:{key:'other'}}});
   assert.equal(directCalls[1].data.key,'other'); assert.equal(direct.component.data.contact.key,'other');
+  direct.component.returnToDirectory();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(directCalls[2].data.summaryOnly,true);
   direct.component.clearPrivate();
   assert.equal(direct.component.data.contact,null);
-  assert.equal(directCalls.length,2);
+  assert.equal(directCalls.length,3);
+  direct.component.activate(); await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(directCalls[3].data.summaryOnly,true);
+  direct.component.clearPrivate();
   direct.component.properties.initialKey=''; direct.component.activate(); await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(directCalls[2].data.summaryOnly,true);
+  assert.equal(directCalls[4].data.summaryOnly,true);
   direct.component.clearPrivate();
   console.log('PASS 小程序真实保存参数、人员确认、删除取消/确认、处理提示、隐藏清理和迟到响应丢弃');
 }

@@ -31,8 +31,10 @@ const members = [
   member('target'), member('outside', { department_id: 'different' })
 ];
 const operators = [{ kind: 'assignment', id: 'scorer' }, { kind: 'admin', id: 'manager' }, { kind: 'assignment', id: 'inactive' }];
-let activity, item, canManage, scores;
+let activity, item, canManage, scores, extraItems, extraObjects;
 beforeEach(() => {
+  extraItems = [];
+  extraObjects = [];
   activity = { id: activityId, org_id: org, name: 'Activity', target_kind: 'person' };
   item = { id: 'item', activity_id: activityId, rule_id: 'derived', revision: 2, weight: 1, importer_kind: 'rule',
     entry_config: { templateId: 'template', scorer: { scorerSelection: 'assignments', scorerAssignmentIds: ['scorer'] },
@@ -64,14 +66,14 @@ const db = {
     if (sql.includes('FROM scoring_publication_materializations')) return [[{ payload: {
       scores: [['target', { finalScore: 40, hasFinalScore: true }]], historicalTargets: [], diagnostics: {}
     } }]];
-    if (sql.includes('FROM score_objective_items')) return [[item]];
+    if (sql.includes('FROM score_objective_items')) return [[item, ...extraItems]];
     if (sql.includes('FROM membership_assignments')) return [members];
     if (sql.includes('FROM assignment_natures')) return [[{ id: 'staff', name: 'Staff' }]];
     if (sql.includes('FROM admin_grants')) return [[{ id: 'manager', name: 'Manager' }]];
     if (sql.includes('FROM score_objective_values')) return [scores];
     if (sql.includes('FROM score_question_templates')) return [[{ source_id: 'template', source_name: 'Template',
       question: 'Question', min_value: 0, start_value: 0, max_value: 100, step_value: 1 }]];
-    if (sql.includes('FROM score_activity_objects')) return [[{ id: 'obj', name: 'Object', group_name: 'Group', source_type: 'custom' }]];
+    if (sql.includes('FROM score_activity_objects')) return [[{ id: 'obj', name: 'Object', group_name: 'Group', source_type: 'custom' }, ...extraObjects]];
     throw new Error(sql);
   }
 };
@@ -253,6 +255,43 @@ test('按岗位身份限定的派生任务，目录与录入候选范围一致�
   item.entry_config.scorer.scorerIdentityId = 'missing';
   assert.deepEqual((await listing()).items, []);
   assert.equal((await options()).status, 'forbidden');
+});
+
+test('同名客观任务仅按当前可见全体成员区分，不泄露未获授权名单或内部编号', async () => {
+  const other = members[3];
+  const initial = { ...other };
+  const sibling = { ...item, id: 'second', entry_config: { ...item.entry_config,
+    clause: { scopeType: 'assignments', targetAssignmentIds: [other.id] } } };
+  const hidden = { ...sibling, id: 'hidden', entry_config: { ...sibling.entry_config,
+    scorer: { scorerSelection: 'assignments', scorerAssignmentIds: ['other-role'] } } };
+  extraItems.push(hidden);
+  assert.equal((await listing()).items[0].scopeLabel, undefined);
+  extraItems.push(sibling);
+  try {
+    Object.assign(other, { identity_id: 'second-type', identity: 'Student', department: 'Other' });
+    const named = (await listing()).items;
+    assert.deepEqual(named.map(row => [row.name, row.scopeField, row.scopeLabel]),
+      [['Template', 'identity', 'Identity'], ['Template', 'identity', 'Student']]);
+    assert.doesNotMatch(JSON.stringify(named), /student_?id|PRIVATE-|second-type|hidden/i);
+    other.identity = initial.identity;
+    assert.deepEqual((await listing()).items.map(row => row.scopeLabel), ['Department', 'Other']);
+    Object.assign(other, { department: initial.department, work_group_id: 'second-group', work_group: 'Group B' });
+    assert.deepEqual((await listing()).items.map(row => row.scopeLabel), ['Group', 'Group B']);
+    sibling.entry_config.clause.targetAssignmentIds = ['target', other.id];
+    assert.deepEqual((await listing()).items.map(row => row.scopeLabel), [copy.listNumber(1), copy.listNumber(2)]);
+  } finally {
+    Object.assign(other, initial);
+  }
+});
+
+test('同名对象录入任务以可见的对象组区分', async () => {
+  activity.target_kind = 'object';
+  item.entry_config.clause = { scopeType: 'object_groups', groupNames: ['Group'] };
+  extraObjects.push({ id: 'obj2', name: 'Other', group_name: 'North', source_type: 'custom' });
+  extraItems.push({ ...item, id: 'second', entry_config: { ...item.entry_config,
+    clause: { scopeType: 'object_groups', groupNames: ['North'] } } });
+  assert.deepEqual((await listing()).items.map(row => [row.scopeLabel, row.targetIds]),
+    [['Group', ['obj']], ['North', ['obj2']]]);
 });
 
 test('评分标准响应删除嵌套学号，源数据保持不变', async () => {

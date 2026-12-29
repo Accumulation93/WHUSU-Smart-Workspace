@@ -370,4 +370,52 @@ test('评分页显示规则级比例并说明累计超限的适用范围', async
   await expect(page.getByText(extension.unknownRatio.fill.exceeded.scorer_total({
     unknownCount: 2, eligibleCount: 4, actualPercent: 50, limitPercent: 25
   }), { exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: copy.common.confirm }).click();
+  await expect(page.locator('.score-question').nth(1)).toHaveClass(/score-question-current/);
+});
+
+test('template quota selects an applicable unknown answer only after dismissal and preserves the revision', async ({page}) => {
+  const form = scoreForm();
+  const [first, second] = form.templateBundle.questions;
+  form.existingRecord = { id: 'saved', revisionNumber: 2, templateConfigSignature: 'sig-1' };
+  form.templateBundle.questions = [
+    { ...first, allowUnknown: true, isUnknown: true, score: 0 },
+    { ...second, allowUnknown: false, score: 8 },
+    { ...first, id: 'B-1', templateId: 'B', templateName: 'Beta', allowUnknown: true, score: 7 },
+    { ...second, id: 'B-2', templateId: 'B', templateName: 'Beta', allowUnknown: true, score: 9 }
+  ];
+  form.rule.unknownRatioPolicies = [{ policyId: 'only-b', scopeType: 'clause_templates', templateIds: ['B'], maxPercent: 40 }];
+  const settings = { form, submitResponse: {
+    status: 'unknown_ratio_exceeded', scopeType: 'clause_templates', policyId: 'only-b',
+    selectedTemplateIds: ['B'], templateName: 'Beta', unknownCount: 1, unknownEligibleCount: 2,
+    unknownPercent: 50, unknownRatioLimit: 40
+  } };
+  const calls = await mockScoring(page, settings);
+  await login(page);
+  await page.goto(`${WEB_BASE}/scoring/fill/hr-2`);
+  const list = page.locator('.score-question');
+  await expect(list.nth(1).locator('.unknown-answer-button')).toHaveCount(0);
+  await list.nth(2).locator('.unknown-answer-button').click();
+  await expect(list.nth(3)).toHaveClass(/score-question-current/);
+  const submit = page.locator('.keyboard-actions .btn-primary');
+  await submit.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Beta');
+  await expect(list.nth(3)).toHaveClass(/score-question-current/);
+  await dialog.getByRole('button', { name: copy.common.confirm }).click();
+  await expect(list.nth(2)).toHaveClass(/score-question-current/);
+  await expect(list.nth(2).locator('.unknown-answer-button')).toBeFocused();
+  const writes = () => calls.filter(call => call.name === 'submitScoreRecord');
+  expect(writes()).toHaveLength(1);
+  settings.submitResponse = { status: 'success', updated: true };
+  await list.nth(2).locator('.unknown-answer-button').click();
+  await list.nth(2).locator('.score-input').fill('0');
+  await submit.click();
+  await expectScoringLocation(page, `${WEB_BASE}/scoring/tasks`, 'activity-1');
+  expect(writes()).toHaveLength(2);
+  expect(writes()[1].body).toMatchObject({
+    existingRecordId: 'saved', existingRecordRevision: 2,
+    answers: [{ score: 0, isUnknown: true }, { score: 8, isUnknown: false },
+      { score: 0, isUnknown: false }, { score: 9, isUnknown: false }]
+  });
 });

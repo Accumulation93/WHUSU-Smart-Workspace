@@ -7,6 +7,14 @@ function alias(value) {
   return value;
 }
 
+// 仅实时选人目录读取性质名称，按组织和性质联合主键匹配，旧岗位未配置时保留原行。
+function assignmentNatureLabelSql(value) {
+  const table = alias(value);
+  return `(SELECT n.name FROM assignment_natures n
+    WHERE n.org_id = ${table}.org_id COLLATE utf8mb4_unicode_ci
+      AND n.id = ${table}.assignment_kind COLLATE utf8mb4_unicode_ci) AS assignment_nature_label`;
+}
+
 // 别名只能来自静态模型SQL；兼容期不改变旧岗位计算，启用后按真实关联判断。
 function assignmentPredicate(value) {
   const table = alias(value);
@@ -25,4 +33,4 @@ async function isEnabled(connection, organizationId) {
   return Boolean(rows.length && Number(rows[0].enabled) === 1);
 }
 
-module.exports = { assignmentPredicate, isEnabled };
+module.exports = { assignmentPredicate, assignmentNatureLabelSql, isEnabled };

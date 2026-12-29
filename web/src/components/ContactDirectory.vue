@@ -28,7 +28,7 @@
       <section v-for="group in filtered" :key="group.key" class="stack">
         <div><span class="chip chip-blue directory-group-label">{{ group.name }}</span></div>
         <div class="directory-grid">
-          <article v-for="item in group.items" :id="'contact-' + item.key" :key="item.key" class="list-row person-summary-row directory-position" role="button" tabindex="0" @click="openContact(item.key)" @keydown.enter.prevent="openContact(item.key)" @keydown.space.prevent="openContact(item.key)">
+          <article v-for="item in group.items" :id="'contact-' + item.key" :key="item.key" class="list-row person-summary-row directory-position ui-page-anchor" role="button" tabindex="0" @click="openContact(item.key)" @keydown.enter.prevent="openContact(item.key)" @keydown.space.prevent="openContact(item.key)">
             <div class="info-head">
               <strong>{{ item.name }}</strong>
 
@@ -38,12 +38,23 @@
         </div>
       </section>
     </template>
-    <section v-else ref="detailPanel" class="stack">
-      <div class="card directory-identity"><div class="stack-tight"><span class="muted">{{ copy.details }}</span><h2 class="section-title">{{ contact?.name }}</h2><span v-if="contact?.hasAssignment === false" class="muted">{{ copy.noPosition }}</span><AssignmentTags v-else-if="contact" class="directory-tags" :assignment="contact" :work-group-label="contact.workGroupLabel" /></div><button v-if="!detailLoading && !detailNotice" class="btn btn-secondary directory-icon-action" :aria-label="copy.copyContact" :title="copy.copyContact" @click="copyValue(contact.copyText)"><UiIcon name="copy" size-role="context-leading" /></button></div>
+    <section v-else ref="detailPanel" class="stack directory-detail ui-page-anchor">
+      <div class="card stack-tight directory-identity">
+        <div class="info-head">
+          <span class="muted">{{ copy.details }}</span>
+          <button class="btn btn-secondary ui-action-compact" type="button" @click="returnToDirectory">{{ copy.returnToDirectory }}</button>
+        </div>
+        <div v-if="contact?.name" class="info-head">
+          <h2 class="section-title">{{ contact.name }}</h2>
+          <button v-if="!detailLoading && !detailNotice" class="btn btn-secondary directory-icon-action" :aria-label="copy.copyContact" :title="copy.copyContact" @click="copyValue(contact.copyText)"><UiIcon name="copy" size-role="context-leading" /></button>
+        </div>
+        <span v-if="contact?.hasAssignment === false" class="muted">{{ copy.noPosition }}</span>
+        <AssignmentTags v-else-if="contact" class="directory-tags" :assignment="contact" :work-group-label="contact.workGroupLabel" />
+      </div>
       <AppLoading v-if="detailLoading" :text="copy.loadingDetail" />
       <p v-if="copyNotice" class="notice-line" role="status">{{ copyNotice }}</p>
       <p v-if="detailNotice" class="notice-line" role="alert">{{ detailNotice }}</p>
-      <div v-if="detailNotice" class="card-actions"><button class="btn btn-secondary" @click="openContact(detailKey)">{{ copy.retry }}</button></div>
+      <div v-if="detailNotice && contact" class="card-actions"><button class="btn btn-secondary" @click="openContact(detailKey)">{{ copy.retry }}</button></div>
       <template v-if="!detailLoading && !detailNotice">
         <div class="directory-fields">
           <div v-for="(field, index) in contact.fields" :key="index" class="card directory-field" :class="{'directory-field-phone': field.phone}">
@@ -82,7 +93,7 @@ const props = defineProps({ initialKey: { type: String, default: '' } });
 const groups = ref([]), query = ref(''), selectedTags = ref([]), loading = ref(false), notice = ref('');
 const contact = ref(null), detailKey = ref(''), detailLoading = ref(false), detailNotice = ref(''), detailPanel = ref(null);
 const copyNotice = ref(''), tagFilter = ref(null);
-let detailGeneration = 0;
+let detailGeneration = 0, directoryPosition = null, returnedKey = '';
 const groupDepartments = computed(() => {
   const directory = new Map();
   for (const group of groups.value) {
@@ -104,6 +115,7 @@ const tagGroups = computed(() => {
   }).filter(category => category.options.length);
 });
 watch(tagGroups, categories => {
+  if (!groups.value.length) return;
   const available = new Set(categories.flatMap(category => category.options.map(item => item.key)));
   const next = selectedTags.value.filter(key => available.has(key));
   if (next.length !== selectedTags.value.length) selectedTags.value = next;
@@ -151,19 +163,42 @@ async function openContact(key) {
   const basic = groups.value.flatMap(group => group.items).find(item => item.key === key) || (retry || key === props.initialKey || contact.value?.related?.some(item => item.key === key) ? { key, name: '', related: [] } : null);
   if (!basic) return;
   const request = ++detailGeneration, expected = scope();
+  if (!detailKey.value && groups.value.length) directoryPosition = { key, top: window.scrollY };
   detailKey.value = key; contact.value = basic; detailLoading.value = true; detailNotice.value = ''; copyNotice.value = '';
-  await nextTick(); detailPanel.value?.scrollIntoView({ block: 'start' });
   const current = () => !disposed && !document.hidden && request === detailGeneration && expected === scope();
+  await nextTick();
+  if (!current()) return;
+  detailPanel.value?.scrollIntoView({ block: 'start' });
   try {
     const result = requireSuccess(await callApi('getContactDirectory', { key }));
     if (current()) {
-      if (!result.contact) throw createLocalError(copy.contactUnavailable);
+      if (!result.contact) throw Object.assign(createLocalError(copy.contactUnavailable), { status: 'directory_contactUnavailable' });
       contact.value = view.decorateContact(result.contact, dateFormatter, copy, pickerCopy.groupWithDepartment, groups.value);
     }
-  } catch (error) { if (current()) detailNotice.value = errorText(error, copy.loadFailed); }
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 'directory_contactUnavailable' || error.code === 'directory_contactUnavailable' || error.status === 'forbidden' || error.statusCode === 403) {
+      directoryPosition = null; groups.value = []; contact.value = null;
+    }
+    detailNotice.value = errorText(error, copy.loadFailed);
+  }
   finally { if (current()) detailLoading.value = false; }
 }
-function clearDetail() { detailGeneration++; contact.value = null; detailKey.value = ''; detailLoading.value = false; detailNotice.value = ''; copyNotice.value = ''; }
+function clearDetail() { detailGeneration++; directoryPosition = null; contact.value = null; detailKey.value = ''; detailLoading.value = false; detailNotice.value = ''; copyNotice.value = ''; }
+async function returnToDirectory() {
+  if (!detailKey.value) return;
+  const position = directoryPosition;
+  returnedKey = props.initialKey;
+  clearDetail();
+  if (!position) {
+    window.scrollTo({ top: 0 });
+    return load();
+  }
+  await nextTick();
+  if (disposed || detailKey.value || document.hidden) return;
+  document.getElementById('contact-' + position.key)?.focus({ preventScroll: true });
+  window.scrollTo({ top: position.top });
+}
 function toggleTag(key) {
   selectedTags.value = selectedTags.value.includes(key)
     ? selectedTags.value.filter(value => value !== key)
@@ -180,10 +215,10 @@ async function locate(key) {
   selectedTags.value = view.tagsForPosition(target, selectedTags.value);
   clearDetail(); query.value = ''; await nextTick(); document.getElementById('contact-' + key)?.scrollIntoView({ block: 'center' });
 }
-function activate() { if (/^[a-f0-9]{96}$/.test(props.initialKey)) openContact(props.initialKey); else load(); }
+function activate() { if (props.initialKey !== returnedKey && /^[a-f0-9]{96}$/.test(props.initialKey)) openContact(props.initialKey); else load(); }
 function visibility() { generation++; clearDetail(); groups.value = []; query.value = ''; clearTags(); if (!document.hidden) activate(); }
 document.addEventListener('visibilitychange', visibility);
-watch([scope, () => props.initialKey], () => { generation++; clearDetail(); groups.value = []; query.value = ''; clearTags(); activate(); }, { immediate: true });
+watch([scope, () => props.initialKey], () => { generation++; returnedKey = ''; clearDetail(); groups.value = []; query.value = ''; clearTags(); activate(); }, { immediate: true });
 onBeforeUnmount(() => { disposed = true; generation++; clearDetail(); groups.value = []; clearTags(); document.removeEventListener('visibilitychange', visibility); });
 </script>
 <style scoped>
@@ -201,9 +236,9 @@ onBeforeUnmount(() => { disposed = true; generation++; clearDetail(); groups.val
 .tag-clear { justify-self: start; }
 .directory-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-field-gap); }
 .directory-position { cursor: pointer; }
-.directory-identity, .directory-field { display: flex; justify-content: space-between; align-items: center; gap: var(--ui-field-gap); margin: 0; }
-.directory-identity > div, .directory-field-content { min-width: 0; flex: 1; }
-.directory-identity .section-title { overflow-wrap: anywhere; }
+.directory-field { display: flex; justify-content: space-between; align-items: center; gap: var(--ui-field-gap); margin: 0; }
+.directory-field-content { min-width: 0; flex: 1; }
+.directory-identity .section-title { min-width: 0; overflow-wrap: anywhere; }
 .related-position { margin-top: var(--ui-inline-gap); }
 .directory-tags, .directory-field-actions { display: flex; flex-wrap: wrap; gap: var(--ui-field-gap); }
 .directory-fields { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--ui-card-gap); }

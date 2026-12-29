@@ -278,7 +278,6 @@ textarea {
   box-shadow:
     0 24rpx 48rpx rgba(37, 99, 235, 0.18),
     inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-  animation: glassFadeUp 0.42s cubic-bezier(0.16, 0.84, 0.28, 1) both;
 }
 
 .hero {
@@ -1505,15 +1504,6 @@ button:active,
   min-height: 120rpx;
 }
 
-.card-loading-spinner {
-  width: 40rpx;
-  height: 40rpx;
-  border: 5rpx solid rgba(59,130,246,0.16);
-  border-top-color: #3b82f6;
-  border-radius: 50%;
-  animation: uiSpin 0.72s linear infinite;
-}
-
 .page-footer {
   display: flex;
   flex-direction: column;
@@ -1537,15 +1527,6 @@ button:active,
   color: #506380;
   font-size: var(--ui-type-control);
   font-weight: 650;
-}
-
-@keyframes glassFadeUp {
-  from { opacity: 0; transform: translateY(18rpx) scale(0.994); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes uiSpin {
-  to { transform: rotate(360deg); }
 }
 
 /* Pad 竖屏 */
@@ -3106,7 +3087,6 @@ page .stat-card-tip,
 page .rule-tag,
 page .score-tag,
 page .score-label-toggle,
-page .template-chip,
 page .year-chip,
 page .tl-tag,
 page .grade-band-bubble,
@@ -3213,7 +3193,6 @@ page .pending-refresh-btn {
   page .rule-tag,
   page .score-tag,
   page .score-label-toggle,
-  page .template-chip,
   page .year-chip,
   page .tl-tag,
   page .grade-band-bubble,
@@ -3320,7 +3299,6 @@ page .pending-refresh-btn {
   page .rule-tag,
   page .score-tag,
   page .score-label-toggle,
-  page .template-chip,
   page .year-chip,
   page .tl-tag,
   page .grade-band-bubble,

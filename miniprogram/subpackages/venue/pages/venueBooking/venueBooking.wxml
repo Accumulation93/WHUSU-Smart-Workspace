@@ -35,7 +35,7 @@ module.exports = { hour: hour, min: min };
     <view class="empty-text">{{venueAccessError}}</view>
     <button class="secondary-btn ui-motion-button" bindtap="retryVenueAccess" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{bookingRetryText}}</button>
   </view>
-  <view class="venue-workspace-panel" wx:elif="{{activeTab === 'browse'}}">
+  <view class="venue-workspace-panel" wx:elif="{{activeTab === 'browse' && venueTabs.browse}}">
     <view class="card">
       <view class="card-loading-overlay" wx:if="{{loading}}"><app-loading compact="{{true}}" /></view>
       <view class="section-title">{{localeCopy.copy_b210c95498}}</view>
@@ -44,7 +44,7 @@ module.exports = { hour: hour, min: min };
         <text class="work-context-notice-action ui-action-link ui-motion-chip" bindtap="goWorkContextSwitch" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{localeCopy.switchWorkContext}}</text>
       </view>
       <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll" scroll-y>
-        <view class="empty-state" wx:if="{{!venues.length}}">
+        <view class="empty-state" wx:if="{{!loading && !venues.length}}">
           <view class="empty-text">{{localeCopy.copy_a60fcec226}}</view>
         </view>
         <view class="venue-card" wx:for="{{venues}}" wx:key="id">
@@ -66,10 +66,12 @@ module.exports = { hour: hour, min: min };
     </view>
   </view>
 
+  <app-loading wx:elif="{{activeTab === 'browse'}}" />
+
   <!-- ═══════════════════ BOOKINGS TAB ═══════════════════ -->
   <view class="venue-workspace-panel" wx:if="{{activeTab === 'bookings'}}">
     <view class="card">
-      <view class="card-loading-overlay" wx:if="{{myBookingsLoading}}"><app-loading compact="{{true}}" /></view>
+      <view class="card-loading-overlay" wx:if="{{myBookingsLoading || myBookingActionPending}}"><app-loading compact="{{true}}" /></view>
       <view class="section-title">{{localeCopy.copy_decce2c059}}</view>
       <scroll-view show-scrollbar="{{true}}" bounces="{{true}}" class="inner-scroll" scroll-y>
         <view wx:if="{{myBookingsError}}" class="stack-tight">
@@ -88,10 +90,10 @@ module.exports = { hour: hour, min: min };
           <view class="booking-item-meta">{{item.timeRangeText}}</view>
           <view class="booking-item-meta" wx:if="{{item.description}}">{{item.description}}</view>
           <view class="booking-item-meta" wx:if="{{item.approvalComment}}"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{item.approvalComment}}</view>
-          <view class="booking-item-foot" wx:if="{{item.canCancel !== false && (item.displayStatus === 'pending' || item.displayStatus === 'approved')}}">
+          <view class="booking-item-foot" wx:if="{{item._canCancel}}">
             <text class="link danger ui-motion-chip ui-action-compact ui-action-danger" data-id="{{item.id}}" catchtap="cancelMyBooking" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_059dd7bc2c}}</text>
           </view>
-          <view class="booking-item-foot" wx:if="{{item.canEnd !== false && item.displayStatus === 'inUse'}}">
+          <view class="booking-item-foot" wx:if="{{item._canEnd}}">
             <button class="secondary-btn booking-end-action ui-motion-button ui-action-compact" data-id="{{item.id}}" catchtap="endMyBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_591a108272}}</button>
           </view>
         </view>
@@ -267,7 +269,8 @@ module.exports = { hour: hour, min: min };
             </picker>
           </view>
           <!-- Selected summary -->
-          <view wx:if="{{bookingTimeStart && bookingTimeEnd}}" class="time-summary">
+          <view wx:if="{{bookingTimeIssue}}" class="field-hint">{{bookingTimeIssue}}</view>
+          <view wx:elif="{{bookingTimeStart && bookingTimeEnd}}" class="time-summary">
             <view class="time-summary-icon"><ui-icon name="clock" tone="primary" size="28" ariaLabel="{{localeCopy.copy_91fd6d9600}}" /></view>
             <text class="time-summary-text">{{bookingTimeStart}} → {{bookingTimeEnd}}</text>
             <text class="time-summary-dur">（{{_durationText}}）</text>
@@ -285,11 +288,11 @@ module.exports = { hour: hour, min: min };
               <!-- Start handle (above bar) -->
               <view class="tl-handle-wrap tl-handle-start" style="left:{{_timelineWidth ? startHandleX * 100 / _timelineWidth : 0}}%;" data-handle="start"
                     bindtouchstart="onHandleTouchStart" catchtouchmove="onHandleTouchMove" bindtouchend="onHandleTouchEnd">
-                <view class="tl-tag tl-tag-start">{{bookingTimeStart ? bookingTimeStart + localeCopy.copy_c51e10955c : localeCopy.copy_c51e10955c}}</view>
+                <view class="tl-tag tl-tag-start">{{timeStartInput}}{{localeCopy.copy_c51e10955c}}</view>
                 <text class="tl-arrow tl-arrow-down">▼</text>
               </view>
               <!-- End handle (below bar) -->
-              <view class="tl-handle-wrap tl-handle-end" style="left:{{_timelineWidth ? endHandleX * 100 / _timelineWidth : 0}}%;" data-handle="end"
+              <view wx:if="{{bookingTimeStart}}" class="tl-handle-wrap tl-handle-end" style="left:{{_timelineWidth ? endHandleX * 100 / _timelineWidth : 0}}%;" data-handle="end"
                     bindtouchstart="onHandleTouchStart" catchtouchmove="onHandleTouchMove" bindtouchend="onHandleTouchEnd">
                 <text class="tl-arrow tl-arrow-up">▲</text>
                 <view class="tl-tag tl-tag-end">{{bookingTimeEnd ? bookingTimeEnd + localeCopy.copy_ed57cd26dc : localeCopy.copy_ed57cd26dc}}</view>
@@ -297,9 +300,9 @@ module.exports = { hour: hour, min: min };
             </view>
             <view class="timeline-ticks"><text wx:for="{{localeCopy.timelineTicks}}" wx:key="*this">{{item}}</text></view>
             <view class="timeline-legend">
-              <text class="tl-leg"><view class="tl-dot free"></view>{{localeCopy.copy_eb3a2a30a8}}</text>
-              <text class="tl-leg"><view class="tl-dot booked"></view>{{localeCopy.copy_a8a6082fe6}}</text>
-              <text class="tl-leg"><view class="tl-dot activity"></view>{{localeCopy.copy_49eedaa56d}}</text>
+              <view class="tl-leg"><view class="tl-dot free"></view>{{localeCopy.copy_eb3a2a30a8}}</view>
+              <view class="tl-leg"><view class="tl-dot booked"></view>{{localeCopy.copy_a8a6082fe6}}</view>
+              <view class="tl-leg"><view class="tl-dot activity"></view>{{localeCopy.copy_49eedaa56d}}</view>
             </view>
           </view>
 
@@ -314,9 +317,9 @@ module.exports = { hour: hour, min: min };
             <view wx:elif="{{timelineBlocks.length}}" class="time-section-new">
               <!-- Custom keyboard display -->
               <view class="time-kb-display-row ui-field-control">
-                <view class="time-kb-display-box {{_kbTarget === 'startHour' && _kbVisible ? 'time-kb-display-active' : ''}} ui-motion-chip" data-target="startHour" catchtap="onKbOpen" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{fmt.hour(bookingTimeStart)}}</view>
+                <view class="time-kb-display-box {{_kbTarget === 'startHour' && _kbVisible ? 'time-kb-display-active' : ''}} ui-motion-chip" data-target="startHour" catchtap="onKbOpen" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{fmt.hour(timeStartInput)}}</view>
                 <text class="time-kb-display-colon">:</text>
-                <view class="time-kb-display-box {{_kbTarget === 'startMin' && _kbVisible ? 'time-kb-display-active' : ''}} ui-motion-chip" data-target="startMin" catchtap="onKbOpen" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{fmt.min(bookingTimeStart)}}</view>
+                <view class="time-kb-display-box {{_kbTarget === 'startMin' && _kbVisible ? 'time-kb-display-active' : ''}} ui-motion-chip" data-target="startMin" catchtap="onKbOpen" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{fmt.min(timeStartInput)}}</view>
                 <text wx:if="{{bookingTimeStart}}" class="time-valid-badge">✓</text>
               </view>
             </view>
@@ -332,7 +335,7 @@ module.exports = { hour: hour, min: min };
           </view>
 
           <!-- ★ End time ★ -->
-          <view class="field" wx:if="{{timelineBlocks.length}}">
+          <view class="field" wx:if="{{timelineBlocks.length && !bookingTimeIssue}}">
             <view class="field-label">{{localeCopy.copy_2bd6adcbb9}} <text class="required">*</text></view>
             <view wx:if="{{bookingTimeStart}}" class="time-section-new">
               <view class="time-kb-display-row ui-field-control">
@@ -368,7 +371,7 @@ module.exports = { hour: hour, min: min };
         </view>
       </scroll-view>
       <view class="button-row booking-form-actions ui-dialog-footer">
-        <button class="primary-btn ui-motion-button" disabled="{{loading || bookingSaving || bookingScheduleLoading || !timelineBlocks.length || bookingFlowLoading || bookingFlowFailed || firstApproverLoading || _kbVisible}}" catchtap="submitBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading || bookingSaving || bookingScheduleLoading || bookingFlowLoading}}" />{{localeCopy.copy_02ef2f799d}}</button>
+        <button class="primary-btn ui-motion-button" disabled="{{loading || bookingSaving || bookingScheduleLoading || !timelineBlocks.length || !bookingTimeStart || !bookingTimeEnd || bookingTimeIssue || bookingFlowLoading || bookingFlowFailed || firstApproverLoading || _kbVisible}}" catchtap="submitBooking" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading || bookingSaving || bookingScheduleLoading || bookingFlowLoading}}" />{{localeCopy.copy_02ef2f799d}}</button>
       </view>
     </view>
     </view>
@@ -397,31 +400,9 @@ module.exports = { hour: hour, min: min };
 
           <!-- Full flow timeline -->
           <view wx:if="{{approvalTarget._flowTimeline && approvalTarget._flowTimeline.length}}" class="audit-flow">
-            <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-              <view class="flow-left-col">
-                <view class="{{node.dotClass}}">{{node.icon}}</view>
-                <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
-              </view>
-              <view class="flow-right-col">
-                <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                  <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
-                  <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                  <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                  <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
-                    <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                    <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
-                      <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
-                      <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
-                        <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
-                      </view>
-                      <text wx:else>{{node.approverAssignmentText}}</text>
-                    </view>
-                    <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
-                    <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
-                  </view>
-                </view>
-              </view>
-            </view>
+            <block wx:for="{{approvalTarget._flowTimeline}}" wx:key="_key" wx:for-item="node">
+              <include src="../../templates/approvalFlowNode.wxml" />
+            </block>
           </view>
 
           <view class="detail-row"><text class="detail-key">{{localeCopy.copy_bbbebc1abf}}</text><text class="detail-val">{{approvalTarget.venueName}}<text wx:if="{{approvalTarget.venueLocation}}"> · {{approvalTarget.venueLocation}}</text></text></view>

@@ -154,8 +154,10 @@ function targetFor(file, pkg, mapping) {
   if (file === SHARED_WORKBENCH_ROOT + 'adminWorkbenchStyles.wxss' && mapping.get(file).length > 1) {
     return 'subpackages/main/styles' + RESOURCE_DIR + file;
   }
-  // 工作台页面和嵌入式管理组件共用静态模板，WXS 和组件注册仍分别由两个宿主管理。
-  if (file === SHARED_WORKBENCH_ROOT + 'adminWorkbenchContent.wxml') {
+  // include 片段单独解析 WXS。共用的等第脚本与模板同目录，两个宿主也引用这一份。
+  if (file === SHARED_WORKBENCH_ROOT + 'adminWorkbenchContent.wxml'
+    || file === SHARED_WORKBENCH_ROOT + 'adminWorkbenchAudit.wxml'
+    || file === SHARED_WORKBENCH_ROOT + 'gradeBand.wxs') {
     return 'subpackages/main/templates' + RESOURCE_DIR + file;
   }
   return pkg + RESOURCE_DIR + file;

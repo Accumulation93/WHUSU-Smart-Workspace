@@ -46,8 +46,9 @@ function decorateAccount(item) {
 function decorateGovernanceRow(item, selected) {
   const hasGovernance = Boolean(item && item.auth);
   const auth = Object.assign({}, item && item.auth || {});
-  const bindStatus = String(item && item.wxBindStatus
-    || (auth.hasActiveBinding ? 'bound' : 'unbound'));
+  const bindingFromAuth = typeof auth.hasActiveBinding === 'boolean'
+    ? (auth.hasActiveBinding ? 'bound' : 'unbound') : 'unknown';
+  const bindStatus = String(item && item.wxBindStatus || bindingFromAuth);
   let accountState = 'unknown';
   let accountStateText = localeCopy.accountStateUnknown;
   let accountStateClass = 'unbound-chip';
@@ -400,10 +401,7 @@ module.exports = Behavior({
       const selected = new Set(this.data.selectedHrMemberIds || []);
       return (profileRows || []).map((row) => {
         const governance = governanceByHrId && governanceByHrId.get(String(row.id || ''));
-        if (!governance) return this.applyHrGovernancePermissions(
-          decorateGovernanceRow(row, selected.has(String(row.id || '')))
-        );
-        return this.applyHrGovernancePermissions(decorateGovernanceRow(Object.assign({}, row, governance, {
+        const merged = governance ? Object.assign({}, row, governance, {
           id: row.id,
           hrId: row.id,
           name: row.name,
@@ -420,9 +418,12 @@ module.exports = Behavior({
           assignmentCount: row.assignmentCount,
           auditStatus: row.auditStatus,
           reviewStatus: row.reviewStatus,
-          auditStatusText: describeProfile(row, homeCopy).statusText,
           isComplete: row.isComplete
-        }), selected.has(String(row.id || ''))));
+        }) : row;
+        const member = decorateGovernanceRow(merged, selected.has(String(row.id || '')));
+        // 审核状态只取人事接口实际授予的字段，账号目录缺失时也沿用同一份结果。
+        member.auditStatusText = describeProfile(row, homeCopy).statusText;
+        return this.applyHrGovernancePermissions(member);
       });
     },
 
@@ -433,12 +434,18 @@ module.exports = Behavior({
       const globalManage = this.data.canGlobalAccountManage && (!enforced || current.canGlobalAccountManage === true);
       const recover = current.accountOperations ? current.accountOperations.manageRecoveryCode === true
         : globalManage && (!enforced || (this.data.canRecoverAccounts && current.canRecoverAccount === true));
+      const unbind = current.membershipStatus !== 'left' && (current.accountOperations
+        ? current.accountOperations.unbindWechat === true : globalManage);
       const authorized = Object.assign({}, current, {
         canIssueVerification: Boolean(verify && current.canIssueVerification),
         canRevokeVerification: Boolean(verify && current.canRevokeVerification),
         canIssueRecovery: Boolean(recover && current.canIssueRecovery),
         canRevokeRecovery: Boolean(recover && current.canRevokeRecovery),
-        canUnbindWechat: Boolean((current.accountOperations ? current.accountOperations.unbindWechat : globalManage) && current.canUnbindWechat)
+        canUnbindWechat: Boolean(unbind && current.canUnbindWechat),
+        wechatBindingText: unbind && current.accountId
+          ? current.wxBindStatus === 'bound' ? localeCopy.copy_171e9799a7
+            : current.wxBindStatus === 'unbound' ? localeCopy.copy_ba9b0425fd : localeCopy.bindingStatusUnknown
+          : ''
       });
       const canSelect = Boolean(row && row.membershipStatus !== 'left' && (
         authorized.canIssueVerification || authorized.canRevokeVerification
@@ -459,7 +466,7 @@ module.exports = Behavior({
     canLoadHrAccountSecurity(row) {
       if (!row || !row.personId) return false;
       const operations = row.accountOperations;
-      return operations ? ['read', 'unbindWechat', 'resetPassphrase', 'revokePassphrase', 'revokeSession'].some(action => operations[action] === true)
+      return operations ? ['read', 'resetPassphrase', 'revokeSession'].some(action => operations[action] === true)
         : this.data.canGlobalAccountManage;
     },
 
@@ -580,19 +587,28 @@ module.exports = Behavior({
           auth: Object.assign({}, row.auth || {}, target.patch)
         }), row.selected));
       };
-      this._hrProfileRawRows = (this._hrProfileRawRows || []).map(apply);
-      this._hrProfileFilteredRows = (this._hrProfileFilteredRows || []).map(apply);
-      const actionState = this.buildHrMemberActionState(
-        this._hrProfileFilteredRows,
-        this.data.selectedHrMemberIds || []
-      );
-      const detail = this.data.detailHrGovernance;
-      const updates = Object.assign({}, actionState, detailUpdates);
-      (this.data.hrProfileRows || []).forEach((row, index) => {
-        if (patchByPerson.has(String(row.personId || ''))) updates['hrProfileRows[' + index + ']'] = apply(row);
+      const changedRows = new Map();
+      let statusChanged = false;
+      this._hrProfileRawRows = (this._hrProfileRawRows || []).map(row => {
+        const updated = apply(row);
+        if (updated !== row) {
+          changedRows.set(row.id, updated);
+          if (row.accountState !== updated.accountState || row.wxBindStatus !== updated.wxBindStatus) statusChanged = true;
+        }
+        return updated;
       });
-      if (detail && patchByPerson.has(String(detail.personId || ''))) {
+      const updates = Object.assign(this.buildHrGovernanceListUpdates(changedRows, statusChanged), detailUpdates);
+      const detail = this.data.detailHrGovernance;
+      const change = detail && patchByPerson.get(String(detail.personId || ''));
+      if (change) {
         updates.detailHrGovernance = apply(detail);
+        updates.detailHrGovernance.selected = updates.selectedHrMemberIds.includes(String(detail.id || ''));
+        const security = this.data.detailHrSecurity;
+        if (change.patch.activeSessionCount === 0 && security && security.personId === detail.personId) {
+          updates['detailHrSecurity.sessions'] = [];
+          updates['detailHrSecurity.devices'] = [];
+          if (change.rowPatch.wxBindStatus) updates['detailHrSecurity.bindingStatus'] = change.rowPatch.wxBindStatus;
+        }
       }
       this.setData(updates);
     },
@@ -1298,10 +1314,17 @@ module.exports = Behavior({
       try {
         const result = await callFunction({ name: 'admin/auth/security', data: { personId } });
         if (!current()) return;
-        if (!result || result.status !== 'success' || typeof result.passphraseSet !== 'boolean') {
+        const operations = result && result.accountOperations;
+        const sessionOnly = operations && operations.revokeSession === true && !operations.read && !operations.resetPassphrase
+          && Array.isArray(result.sessions);
+        if (!result || result.status !== 'success' || (!sessionOnly && typeof result.passphraseSet !== 'boolean')) {
           this.setData({ detailHrSecurity: null, detailHrSecurityFailed: true });
           return;
         }
+        const directoryAuth = this.data.detailHrGovernance.auth || {};
+        const passphraseSet = sessionOnly
+          ? (operations.revokePassphrase && typeof directoryAuth.hasPassphrase === 'boolean' ? directoryAuth.hasPassphrase : null)
+          : result.passphraseSet;
         const sessions = (result.sessions || []).map(function(item) {
           return Object.assign({}, item, {
             lastSeenText: item.lastSeenAt
@@ -1339,7 +1362,7 @@ module.exports = Behavior({
             accountExists: Boolean(result.accountExists),
             accountOperations: result.accountOperations || null,
             bindingStatus: result.bindingStatus || '',
-            passphraseSet: result.passphraseSet,
+            passphraseSet,
             sessions,
             devices
           }
@@ -1578,8 +1601,12 @@ module.exports = Behavior({
       const security = this.data.detailHrSecurity || {};
       const device = (security.devices || []).find(function(item) { return item._rowKey === rowKey; });
       if (this.data.authActionLoadingKey) return;
-      if (!device || !personId) return showActionIssue('changed');
+      if (!device || !personId || security.personId !== personId) return showActionIssue('changed');
       const targetSessionId = String(device.sessionId || '');
+      const request = orgSession.beginRequest(this, 'memberDeviceRevoke');
+      const detailId = this._hrPersonDetailRequestId;
+      const current = () => orgSession.isRequestCurrent(this, request) && this._hrPersonDetailRequestId === detailId
+        && this.data.showHrPersonDetail && (this.data.detailHrGovernance || {}).personId === personId;
       this.setData({ authActionLoadingKey: 'member-device-revoke' });
       try {
         const result = await callFunction({
@@ -1588,20 +1615,24 @@ module.exports = Behavior({
             ? { personId, sessionId: targetSessionId }
             : { personId, deviceKey: String(device.deviceKey || '') }
         });
+        if (!current()) return;
         if (!result || result.status !== 'success') {
           throw createResultError(result);
         }
         const removedCount = Math.max(Number(result.revokedCount || (targetSessionId ? 1 : 0)), 1);
         const devices = (security.devices || []).filter(function(item) { return item._rowKey !== rowKey; });
-        this.setData({
-          'detailHrSecurity.devices': devices,
-          'detailHrGovernance.auth.activeSessionCount': Math.max(Number(this.data.detailHrGovernance.auth.activeSessionCount || 0) - removedCount, 0)
-        });
+        const changes = { 'detailHrSecurity.devices': devices };
+        if (targetSessionId) changes['detailHrSecurity.sessions'] = (security.sessions || []).filter(item => String(item.id) !== targetSessionId);
+        const auth = this.data.detailHrGovernance.auth || {};
+        if (typeof auth.activeSessionCount === 'number') {
+          changes['detailHrGovernance.auth.activeSessionCount'] = Math.max(auth.activeSessionCount - removedCount, 0);
+        }
+        this.setData(changes);
         showShortToast(targetSessionId ? localeCopy.endSessionDone : localeCopy.signOutDeviceDone, 'success');
       } catch (error) {
-        showShortToast(getErrorText(error, localeCopy.copy_bff49f783f));
+        if (current()) showShortToast(getErrorText(error, localeCopy.copy_bff49f783f));
       } finally {
-        this.setData({ authActionLoadingKey: '' });
+        if (orgSession.isRequestCurrent(this, request)) this.setData({ authActionLoadingKey: '' });
       }
     },
 
@@ -1781,10 +1812,10 @@ module.exports = Behavior({
           updates.selectedAuthAccountIds = (this.data.selectedAuthAccountIds || [])
             .filter((accountId) => accountId !== (currentRow && currentRow.accountId));
         }
-        if (Object.keys(updates).length) this.setData(updates);
-        this.patchHrGovernance(personId, nextStatus === 'frozen'
-          ? { status: nextStatus, activeSessionCount: 0 }
-          : { status: nextStatus });
+        const patch = nextStatus === 'frozen'
+          ? { status: nextStatus, activeSessionCount: 0, pendingRecoveryId: '' }
+          : { status: nextStatus };
+        this.patchHrGovernanceBatch([{ personId, patch }], updates);
         showShortToast(frozen ? localeCopy.copy_5b583a7975 : localeCopy.copy_4defd9babd, 'success');
       } catch (error) {
         showShortToast(getErrorText(error, localeCopy.copy_89be75a701));

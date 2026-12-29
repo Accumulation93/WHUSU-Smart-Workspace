@@ -260,6 +260,15 @@ return!page.data.authorizationEnforced
 ||(page.data.actionCapabilities||{})['scoring.rules.'+action]===true;
 }
 
+function requireRuleSelection(page){
+const data=page.data;
+if(data.loadingMap&&data.loadingMap.rules)return false;
+const allowed=data.authorizationEnforced?canChangeRule(page,'update')
+:data.isSuperAdmin||(data.user&&data.user.permissions||{})['scoring.rules']===true;
+if(!allowed)showActionIssue('forbidden');
+return allowed;
+}
+
 module.exports=Behavior({
 data:{ruleTemplateModes:['subjective','objective'],ruleCommon,ruleActivityUnknownRatioMaxPercent:'',ruleScorerSelectionOptions:[scopeCopy.conditions,scopeCopy.assignments],ruleWorkGroups:[],rulePickingTarget:false,ruleTargetPeople:[],ruleScorerRows:[],ruleTargetRows:[],ruleTargetSummaries:[],ruleScorerPicker:false,ruleObjectPicker:false,ruleCriterionTitle:'',ruleAssignments:[],ruleScorerOptions:[],ruleScorerValue:[],ruleScorerPeople:[],ruleObjectOptions:[],ruleObjectValue:[],ruleObjectNames:[],ruleGroupSummary:'',ruleObjects:[],ruleRelations:relations,ruleNatureList:[],ruleScorerNatureOptions:[],ruleTargetNatureOptions:[],ruleScorerIdentities:[],ruleTargetIdentities:[]},
 methods:{
@@ -495,6 +504,7 @@ selectedRuleIds:safeSelectedRuleIds,
 selectedRuleIdMap,
 visibleRuleAllSelected,
 ruleFilters:nextFilters,
+ruleFiltersActive:nextFilters.department!==localeCopy.copy_31d4595959||nextFilters.identity!==localeCopy.copy_31d4595959,
 ruleFilterOptions:filterOptions
 });
 },
@@ -851,9 +861,8 @@ this.setRuleListState(this.data.ruleList,this.data.selectedRuleIds,emptyRuleFilt
 toggleRuleSelection(e){
 const{id}=e.currentTarget.dataset;
 const targetId=String(id||'').trim();
-if(!targetId){
-return;
-}
+if(!targetId|| !requireRuleSelection(this))return;
+if(!this.data.ruleListView.some(row=>String(row.id)===targetId))return showActionIssue('changed');
 
 const selectedRuleIds=new Set((this.data.selectedRuleIds||[]).map((item)=>String(item)));
 if(selectedRuleIds.has(targetId)){
@@ -867,6 +876,7 @@ this.setRuleListState(this.data.ruleList,nextSelectedRuleIds,this.data.ruleFilte
 },
 
 toggleSelectAllRules(){
+if(!requireRuleSelection(this))return;
 const visibleRuleIds=(this.data.ruleListView||[]).map((item)=>item.id).filter(Boolean);
 if(!visibleRuleIds.length){
 return;
@@ -885,6 +895,7 @@ this.setRuleListState(this.data.ruleList,[...selectedSet],this.data.ruleFilters)
 },
 
 reverseSelectVisibleRules(){
+if(!requireRuleSelection(this))return;
 const visibleRuleIds=(this.data.ruleListView||[]).map((item)=>item.id).filter(Boolean);
 if(!visibleRuleIds.length){
 return;

@@ -15,7 +15,13 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 
 const MANIFEST = [
+  { source: 'shared/scoreArithmetic.js', targets: [
+    { path: 'miniprogram/utils/scoreArithmetic.js' },
+    { path: 'web/src/shared/scoreArithmetic.js', format: 'esm' },
+    { path: 'server/src/modules/scoring/utils/scoreArithmetic.js' }
+  ] },
   { source: 'shared/scoreFillSummary.js', targets: [{ path: 'miniprogram/utils/scoreFillSummary.js' }, { path: 'web/src/shared/scoreFillSummary.js', format: 'esm' }] },
+  { source: 'shared/scoreRevisionReview.js', targets: [{ path: 'miniprogram/subpackages/scoring/utils/scoreRevisionReview.js' }, { path: 'web/src/shared/scoreRevisionReview.js', format: 'esm' }] },
   { source: 'shared/workGroupLabels.js', targets: [{ path: 'miniprogram/utils/workGroupLabels.js' }, { path: 'web/src/shared/workGroupLabels.js', format: 'esm' }] },
   { source: 'shared/hrTemplateValidationView.js', targets: [{ path: 'miniprogram/utils/hrTemplateValidationView.js' }, { path: 'web/src/shared/hrTemplateValidationView.js', format: 'esm' }] },
   { source: 'shared/venueFactsView.js', targets: [{ path: 'miniprogram/utils/venueFactsView.js' }, { path: 'web/src/shared/venueFactsView.js', format: 'esm' }] },
@@ -23,6 +29,11 @@ const MANIFEST = [
   { source: 'shared/hrImportIssueView.js', targets: [{ path: 'miniprogram/utils/hrImportIssueView.js' }, { path: 'web/src/shared/hrImportIssueView.js', format: 'esm' }] },
   { source: 'shared/messageFactsView.js', targets: [{ path: 'miniprogram/utils/messageFactsView.js' }, { path: 'web/src/shared/messageFactsView.js', format: 'esm' }] },
   { source: 'shared/scoringPublicationView.js', targets: [{ path: 'miniprogram/utils/scoringPublicationView.js' }, { path: 'web/src/shared/scoringPublicationView.js', format: 'esm' }] },
+  { source: 'shared/scoringPublicationStats.js', targets: [
+    { path: 'miniprogram/subpackages/workspace/utils/scoringPublicationStats.js' },
+    { path: 'web/src/shared/scoringPublicationStats.js', format: 'esm' },
+    { path: 'server/src/modules/scoring/utils/scoringPublicationStats.js' }
+  ] },
   { source: 'shared/scoreDashboard.js', targets: [{ path: 'miniprogram/utils/scoreDashboard.js' }, { path: 'web/src/shared/scoreDashboard.js', format: 'esm' }] },
   { source: 'shared/scoringObjectChoices.js', targets: [{ path: 'miniprogram/utils/scoringObjectChoices.js' }, { path: 'web/src/shared/scoringObjectChoices.js', format: 'esm' }] },
   { source: 'shared/locales/zh-CN/objectiveScoring.js', targets: [{ path: 'server/src/locales/zh-CN/objectiveScoring.js' }] },
@@ -64,6 +75,7 @@ const MANIFEST = [
     source: 'shared/auditStepView.js',
     targets: [
       { path: 'miniprogram/subpackages/audit/utils/auditStepView.js' },
+      { path: 'miniprogram/subpackages/scoring/pages/admin/modules/auditStepView.js' },
       { path: 'web/src/shared/auditStepView.js', format: 'esm' }
     ]
   },
@@ -80,6 +92,13 @@ const MANIFEST = [
     targets: [
       { path: 'miniprogram/utils/auditInk.js' },
       { path: 'web/src/shared/auditInk.js', format: 'esm' }
+    ]
+  },
+  {
+    source: 'shared/venueApprovalAction.js',
+    targets: [
+      { path: 'miniprogram/subpackages/venue/utils/venueApprovalAction.js' },
+      { path: 'web/src/shared/venueApprovalAction.js', format: 'esm' }
     ]
   },
   {

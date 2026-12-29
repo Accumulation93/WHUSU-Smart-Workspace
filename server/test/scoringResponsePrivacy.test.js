@@ -80,6 +80,7 @@ async function request(endpoint,body,role='admin',org='org-a'){
   const detailWorkbook=new ExcelJS.Workbook();await detailWorkbook.xlsx.load(Buffer.from(detailExport.fileContent,'base64'));
   const detailValues=JSON.stringify(detailWorkbook.worksheets[0].getRow(2).values);
   assert(detailValues.includes('Question'));assert(detailValues.includes('2026-10-13 06:32'));assert.equal(exportRecord.submitted_at,now);
+  await checkScoringExports();
   assert.equal((await request('getScoreResults',{activityId:activity.id},'none')).status,'forbidden');
   assert.equal((await request('getScoreResults',{activityId:activity.id},'admin','org-b')).status,'activity_not_found');
   for(const name of ['results','scoring','publications']){
@@ -88,3 +89,96 @@ async function request(endpoint,body,role='admin',org='org-a'){
   console.log('两类管理员的真实评分 HTTP 响应和三种 XLSX 导出不含学号，源数据与缓存不被修改，通过');
  }finally{await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});
+
+async function checkScoringExports() {
+  const download = (options, role, org) => request('exportScoreResults', {
+    activityId: activity.id, reportType: 'detail', ...options
+  }, role, org);
+  const excel = { format: 'excel', exportEncoding: 'xlsx-numeric' };
+  const csv = { format: 'csv', exportEncoding: 'csv-utf8-bom' };
+  const read = async (options = excel) => {
+    const file = await download(options);
+    assert.equal(file.status, 'success', file.message);
+    assert.equal(file.extension, 'xlsx');
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(Buffer.from(file.fileContent, 'base64'));
+    return workbook.worksheets[0];
+  };
+  const columns = require('../src/locales/zh-CN/generated/modules/scoring/routes/results');
+  const ratios = require('../src/locales/zh-CN/scoringExtension').unknownRatio.results;
+  const value = (sheet, header, row = 2) => {
+    const index = sheet.getRow(1).values.indexOf(header);
+    assert(index > 0, header);
+    return sheet.getRow(row).getCell(index).value;
+  };
+  const overview = await read({ ...excel, reportType: 'overview' });
+  assert.equal(value(overview, columns.copy_80528cd2d0), 8);
+  assert.equal(typeof value(overview, columns.copy_80528cd2d0, 3), 'string');
+  for (const options of [{ format: 'csv' }, { format: 'csv', exportEncoding: 'xlsx-numeric' },
+    { format: 'excel', exportEncoding: 'csv-utf8-bom' }]) {
+    assert.equal(value(await read(options), columns.copy_011a01321b), '8');
+  }
+  snapshot.version = 7;
+  snapshot.scorer.context.name = '0011';
+  snapshot.target.context.name = '=1+2';
+  snapshot.rule.unknownRatioPolicies = [
+    { policyId: 'both', scopeType: 'clause_all', templateIds: ['t1', 't2'], maxPercent: 20 }
+  ];
+  snapshot.templates = ['t1', 't2'].map((templateId, i) => ({
+    templateId, templateName: 'Template ' + i, weight: 0.5, sortOrder: i,
+    questions: [1, 2, 3].map(n => ({
+      globalQuestionIndex: 3 * i + n, question: n === 1 ? 'A,"B"\nC' : 'Q' + n,
+      allowUnknown: true, maxValue: 10, weight: 0.25
+    }))
+  }));
+  exportAnswers.length = 0;
+  [0, 0, 8, -1.25, 3, 9].forEach((score, i) => exportAnswers.push({
+    record_id: 'record-a', question_index: i + 1, score, is_unknown: i === 0
+  }));
+  const detail = await read();
+  assert.equal(detail.rowCount, 7);
+  assert.equal(value(detail, columns.copy_b74f5017ad), '0011');
+  assert.equal(value(detail, columns.copy_de4dcf6fb4), '=1+2');
+  assert.equal(value(detail, columns.copy_011a01321b), '');
+  assert.equal(value(detail, columns.copy_011a01321b, 3), 0);
+  assert.equal(value(detail, columns.copy_011a01321b, 5), -1.25);
+  assert.equal(value(detail, ratios.questionWeight), 0.25);
+  assert.equal(value(detail, columns.copy_e3cee0beef), 0.5);
+  assert.equal(value(detail, ratios.unknownCount), 1);
+  assert.equal(value(detail, ratios.eligibleCount), 3);
+  assert.equal(value(detail, ratios.percent), 33.333);
+  assert.equal(value(detail, ratios.percent, 5), 0);
+  assert.equal(value(detail, ratios.recordLimit), '');
+  assert.equal(value(detail, ratios.recordLimit, 5), '');
+  for (const role of ['admin', 'super_admin']) {
+    for (const reportType of ['overview', 'detail', 'completion']) {
+      const file = await download({ ...csv, reportType }, role);
+      assert.equal(file.status, 'success', file.message);
+      assert.equal(file.extension, 'csv');
+      assert(file.fileContent.startsWith('\uFEFF'));
+      assert.doesNotMatch(file.fileContent, /学号|PRIVATE-|SECOND_SECRET/);
+      if (reportType === 'detail') {
+        assert(file.fileContent.includes("'=1+2"));
+        assert(file.fileContent.includes('"A,""B""\nC"'));
+        assert(file.fileContent.includes(',-1.25,'));
+      }
+    }
+  }
+  assert.equal((await download(csv, 'none')).status, 'forbidden');
+  assert.equal((await download(csv, 'admin', 'org-b')).status, 'activity_not_found');
+  snapshot.rule.unknownRatioPolicies[0] = {
+    policyId: 'only-t1', scopeType: 'clause_templates', templateIds: ['t1'], maxPercent: 40
+  };
+  assert.equal(value(await read(), ratios.recordLimit), 40);
+  snapshot.templates.pop();
+  exportAnswers.length = 3;
+  snapshot.rule.unknownRatioPolicies[0].scopeType = 'clause_all';
+  assert.equal(value(await read(), ratios.recordLimit), 40);
+  snapshot.version = 6;
+  snapshot.templates[0].unknownRatioRules = [{ scopeType: 'record', maxPercent: 50 }];
+  assert.equal(value(await read(), ratios.recordLimit), 50);
+  exportAnswers.forEach(row => { row.question_index--; });
+  const oldIndices = await read();
+  assert.equal(value(oldIndices, ratios.unknownCount), 1);
+  assert.equal(value(oldIndices, columns.copy_011a01321b, 4), 8);
+}

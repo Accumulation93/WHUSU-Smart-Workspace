@@ -97,6 +97,10 @@
   margin: 0;
 }
 
+.targets-card .card-actions + .target-scroll {
+  margin-top: var(--ui-action-gap);
+}
+
 .targets-card .target-group-label,
 .results-panel-card .member-detail .result-group-mode-chip {
   box-sizing: border-box;

@@ -29,8 +29,15 @@
     "statusInUse": { "module": "zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking.js", "segments": ["copy_ad310c8780"] },
     "bookingAssignment": { "module": "zh-CN/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings.js", "segments": ["bookingAssignment"] }
   },
-  "audit.js": { "signatureRequiredBody": null, "designateRequiredBody": null },
+  "audit.js": {
+    "signatureRequiredBody": null,
+    "designateRequiredBody": null,
+    "withdrawRejectedConfirmBody": { "module": "zh-CN/web.js", "segments": ["audit", "withdrawRejectedConfirmBody"] },
+    "rejectedResubmitHint": { "module": "zh-CN/web.js", "segments": ["audit", "rejectedResubmitHint"] },
+    "withdrawnResubmitHint": { "module": "zh-CN/web.js", "segments": ["audit", "withdrawnResubmitHint"] }
+  },
   "login.js": {
+    "passwordNote": null,
     "studentId": { "module": "zh-CN/login.js", "segments": ["view", "studentId"] },
     "studentIdPlaceholder": { "module": "zh-CN/login.js", "segments": ["view", "studentIdPlaceholder"] },
     "titleClaim": { "module": "zh-CN/login.js", "segments": ["view", "titleClaim"] }

@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const copy = require('../../shared/locales/zh-CN/scoreDashboard');
 const appToast = require('../../miniprogram/utils/appToast');
+const resultCopy = require('../../shared/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
 
 // 独立管理页和内嵌工作台共用这组行为。只替代微信宿主和网络，保留实际加载、筛选、排序和明细方法。
 global.Behavior = definition => definition;
@@ -134,6 +135,59 @@ test('成绩统计覆盖首批 50 项以外的真零分和缺评，切换后保�
   ]);
 });
 
+test('名次取筛选后的全部成绩，切换排序和追加显示不改名次，同分沿用服务端顺序', async () => {
+  const subset = [row('X', 0, { department: 'E' }), row('Xn', -3, { department: 'E' }), row('Xm', null, { department: 'E' })];
+  const rows = [row('Z', 98), row('Y1', 90), row('Y2', 90),
+    ...Array.from({ length: 50 }, (_, i) => row('A' + i, 55)), ...subset];
+  const page = fixture([...Array.from({ length: 5 }, () => overview(rows)), overview(subset)]);
+  const list = () => page.data.scoreResultsView.overviewRows;
+  const find = id => list().find(person => person.id === id);
+  await page.loadScoreResults();
+  const ranks = () => ['Z', 'Y1', 'Y2', 'X', 'Xn', 'Xm'].map(id => [find(id).rankTone, find(id).displayRank]);
+  const expected = [['gold', 1], ['silver', 2], ['bronze', 3], ['normal', 54], ['normal', 55], ['normal', 0]];
+  assert.deepEqual(ranks(), expected);
+  await page.filter('sortMode', 1);
+  assert.match(list()[0].id, /^A/);
+  assert.equal(page.data.scoreResultsView.overviewVisibleRows.some(item => item.rankTone === 'gold'), false);
+  assert.deepEqual(ranks(), expected);
+  const reset = page.data.resultOverviewScrollTop;
+  assert.ok(reset >= 0 && reset < 1);
+  page.loadMoreOverviewRows();
+  assert.equal(page.data.scoreResultsView.overviewVisibleRows.find(item => item.id === 'Z').rankTone, 'gold');
+  page._scoreResultsLoadedAt = 0;
+  await page.loadScoreResults({ reuseExisting: true });
+  assert.equal(page.data.resultOverviewRenderedCount, rows.length);
+  assert.equal(page.data.resultOverviewScrollTop, reset);
+  for (const index of [2, 3]) {
+    const before = page.data.resultOverviewScrollTop;
+    await page.filter('sortMode', index);
+    assert.notEqual(page.data.resultOverviewScrollTop, before);
+    assert.equal(page.data.resultOverviewRenderedCount, 50);
+    assert.deepEqual(ranks(), expected);
+  }
+  const before = page.data.resultOverviewScrollTop;
+  await page.filter('department', page.data.resultFilterOptions.departments.indexOf('E'));
+  assert.notEqual(page.data.resultOverviewScrollTop, before);
+  assert.equal(find('X').rankTone, 'gold');
+  assert.equal(find('Xn').rankTone, 'silver');
+  assert.equal(find('Xm').rankDisplay, '—');
+  assert.equal(page.calls.length, 6);
+  assert.ok(rows.every(item => item.displayRank === undefined));
+});
+
+test('结果仅返回一页时仍能查看成绩，但不能用一页的顺序冒充总名次', async () => {
+  const result = overview([row('Z', 98)]);
+  const page = fixture([{ ...result, pagination: { total: 2, hasMore: true, offset: 0 } },
+    { ...result, pagination: { total: 2, hasMore: false, offset: 1 } }]);
+  for (let i = 0; i < 2; i++) {
+    await page.loadScoreResults();
+    const current = page.data.scoreResultsView.overviewRows[0];
+    assert.equal(current.finalScoreDisplay, '98.000');
+    assert.equal(current.rankDisplay, '—');
+    assert.equal(current.rankTone, 'normal');
+  }
+});
+
 test('同名职能组按所属部门筛选，看板、排序和原导出沿用同一批结果及条件', async t => {
   t.mock.method(appToast, 'showToast', () => {});
   const other = row('A', 0, { department: 'E' });
@@ -163,6 +217,55 @@ test('同名职能组按所属部门筛选，看板、排序和原导出沿用�
   assert.deepEqual(page.calls[2].filters, filters);
   assert.deepEqual(page.calls[3].filters, filters);
   assert.equal(page.calls[3].reportType, 'overview');
+  assert.equal(page.calls[3].exportEncoding, 'csv-utf8-bom');
+});
+
+test('两处评分导出按返回扩展名保存，CSV 只编码一次，旧服务的 Excel 保留原字节', async t => {
+  const { buildScoringExport } = require('../src/modules/scoring/utils/scoreExport');
+  const table = [{ label: '姓名', key: 'name' }, { label: '分值', key: 'score' }];
+  const csv = await buildScoringExport('Result', table, [{ name: '张,甲', score: 0 }], {
+    format: 'csv', exportEncoding: 'csv-utf8-bom'
+  });
+  const legacy = { extension: 'xlsx', fileContent: 'UEsDBAo=' };
+  const expected = Buffer.from('\uFEFF姓名,分值\r\n"张,甲",0', 'utf8').toString('base64');
+  const replies = [csv, legacy, csv, legacy].map(file => ({ ...file, status: 'success', fileName: 'Result' }));
+  const writes = [], shares = [];
+  t.mock.method(appToast, 'showActionSheet', async () => ({ tapIndex: 0 }));
+  const results = fixture(replies, { canExportScoreResults: true });
+  const originals = { wx: global.wx, Buffer: global.Buffer, atob: global.atob, btoa: global.btoa };
+  let tasks;
+  try {
+    global.wx = {
+      ...originals.wx, env: { USER_DATA_PATH: '/local' },
+      getFileSystemManager: () => ({ writeFile(options) { writes.push(options); options.success(); } }),
+      shareFileMessage(options) { shares.push(options.fileName); options.success(); }
+    };
+    global.Behavior = definition => definition;
+    global.Page = definition => {
+      tasks = { ...definition, data: { ...definition.data, activityId: 'a' },
+        calls: results.calls, callCloud: results.callCloud, setData(values) { Object.assign(this.data, values); } };
+    };
+    require('../../miniprogram/subpackages/scoring/pages/scorerTasks/scorerTasks');
+    global.Buffer = global.atob = global.btoa = undefined;
+    await results._doExportScoreResults('overview', 'csv');
+    await results._doExportScoreResults('detail', 'csv');
+    replies.unshift({ status: 'success', scorers: [{ scorerKey: 's', scorerName: 'A', pendingCount: 1, expectedCount: 1 }] });
+    await tasks.loadData();
+    assert.equal(tasks.data.tasksReady, true);
+    await tasks._doExportCurrentView('detail', 'csv');
+    await tasks._doExportCurrentView('summary', 'excel');
+    await new Promise(resolve => setImmediate(resolve));
+  } finally {
+    Object.assign(global, originals);
+    delete global.Behavior;
+    delete global.Page;
+  }
+  assert.equal(results.calls[2].name, 'getScorerTaskStatus');
+  assert.deepEqual(results.calls.filter(row => row.name !== 'getScorerTaskStatus').map(row => row.exportEncoding),
+    ['csv-utf8-bom', 'csv-utf8-bom', 'csv-utf8-bom', 'xlsx-numeric']);
+  assert.deepEqual(writes.map(file => file.data), [expected, legacy.fileContent, expected, legacy.fileContent]);
+  assert(writes.every(file => file.encoding === 'base64'));
+  assert.deepEqual(shares, ['Result.csv', 'Result.xlsx', 'Result.csv', 'Result.xlsx']);
 });
 
 const completion = {
@@ -223,6 +326,240 @@ test('只有任务权限时不能读取成绩，展开部门后切换看板不�
   assert.deepEqual(page.calls.map(call => [call.dataType, call.departmentName]), [
     ['completion', undefined], ['completion', 'D']
   ]);
+});
+
+const render = () => new Promise(resolve => setImmediate(resolve));
+
+test('切换姓名排序后暂离页签，返回重读有效数据，迟到的旧结果和二次切换不影响排序', async () => {
+  let finish;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const rows = overview([row('Z', 95), row('A', 78)]);
+  const list = { status: 'success', list: [people], currentActivityId: people.id };
+  const page = fixture([rows, delayed, list, list, rows, list, list]);
+  await page.loadScoreResults();
+  const pending = page.filter('sortMode', 1);
+  const switchAwayAndReturn = async () => {
+    page.switchTab(event({ tab: 'activities' }));
+    await render();
+    page.switchTab(event({ tab: 'results' }));
+    await render();
+  };
+  assert.ok(page.data.loadingMap.results);
+  await switchAwayAndReturn();
+  finish(overview([row('old', 99)]));
+  await pending;
+  assert.ok(page.data.resultDashboard);
+  assert.equal(page.data.resultFilters.sortMode, 'name_asc');
+  assert.deepEqual(page.data.scoreResultsView.overviewVisibleRows.map(item => item.name), ['A', 'Z']);
+  assert.equal(page.data.loadingMap.results, false);
+  await switchAwayAndReturn();
+  assert.equal(page.calls.filter(call => call.name === 'getScoreResults').length, 3);
+  assert.ok(page.data.resultDashboard);
+  assert.ok(page.data.resultFilterOptions.departments.includes('D'));
+});
+
+test('对象活动暂离后保留完成情况和可见部门筛选，授权减少时清掉被隐藏的筛选', async t => {
+  const capabilities = ['scoring.results.read', 'scoring.tasks.read', 'scoring.tasks.export', 'scoring.results.export'];
+  const original = global.getCurrentPages;
+  t.after(() => {
+    if (original) global.getCurrentPages = original;
+    else delete global.getCurrentPages;
+  });
+  global.getCurrentPages = () => [{ takeManagementAccess: () => ({ mode: 'enforced', grantedCapabilities: capabilities }) }];
+  t.mock.method(appToast, 'showToast', () => {});
+  const list = { status: 'success', list: [objects], currentActivityId: objects.id };
+  const objectRows = overview([row('t', 90, { targetKind: 'object', groupName: 'G' })], objects);
+  const tasks = { ...completion, activity: objects };
+  const filtered = { ...tasks, completionBoards: { departments: [tasks.completionBoards.departments[1]] } };
+  const page = fixture([list, objectRows, tasks, filtered, list, filtered, { status: 'error' }, list, objectRows], {
+    embeddedWorkbench: true, currentActivityId: objects.id, currentActivityTargetKind: 'object', resultTargetKind: 'object',
+    departmentList: [{ id: 'd', name: 'D' }, { id: 'e', name: 'E' }]
+  });
+  page._subApp = 'scoring';
+  page.bindDialogKeyboard = page.unbindDialogKeyboard = () => {};
+  await page.workbenchShow();
+  const data = page.data;
+  const all = data.resultFilters.department;
+  await page.filter('viewMode', 1);
+  await page.filter('department', data.resultFilterOptions.departments.indexOf('E'));
+  page.workbenchHide();
+  await page.workbenchShow();
+  assert.equal(data.resultFilters.viewMode, 'completion');
+  assert.equal(data.resultFilters.department, 'E');
+  assert.ok(data.resultFilterOptions.departments.includes('E'));
+  assert.equal(page.calls.at(-1).dataType, 'completion');
+  await page._doExportScoreResults('completion', 'csv');
+  assert.equal(page.calls.at(-1).name, 'exportScoreResults');
+  assert.equal(page.calls.at(-1).filters.department, 'E');
+  page.workbenchHide();
+  capabilities.splice(1, 2);
+  await page.workbenchShow();
+  assert.equal(data.canReadScoreTasks, false);
+  assert.equal(data.resultFilters.viewMode, 'overview');
+  assert.equal(data.resultFilters.department, all);
+  assert.equal(page.calls.at(-1).dataType, 'overview');
+  assert.equal(page.calls.at(-1).filters.department, all);
+});
+
+test('无独立目录时重新读取授权范围，保留有效职能组，被移除后直接复用剩余名单', async t => {
+  t.mock.method(appToast, 'showToast', () => {});
+  const first = row('d', 80);
+  const next = row('e', 90, { department: 'E' });
+  const both = overview([first, next]);
+  const single = overview([next]);
+  const page = fixture([both, single, both, single, { status: 'error' }, overview([first])], { canExportScoreResults: true });
+  const data = page.data;
+  const all = data.resultFilters.department;
+  await page.loadScoreResults();
+  await page.filter('workGroup', data.resultFilterOptions.workGroups.findIndex(item => item.departmentName === 'E'));
+  const resume = async () => {
+    page.clearScoreResultsState(null, { keepFilters: true });
+    page._pageVisibilityGeneration++;
+    await page.loadScoreResults();
+  };
+  await resume();
+  assert.deepEqual(data.resultFilterOptions.departments, [all, 'D', 'E']);
+  assert.equal(data.resultFilters.department, 'E');
+  assert.equal(data.resultFilters.workGroup, 'G');
+  assert.deepEqual(data.scoreResultsView.overviewRows.map(item => item.id), ['e']);
+  await page._doExportScoreResults('overview', 'csv');
+  assert.equal(page.calls.at(-1).name, 'exportScoreResults');
+  assert.deepEqual(page.calls.at(-1).filters, page.calls[1].filters);
+  await resume();
+  assert.equal(page.calls.length, 6);
+  assert.equal(data.resultFilters.department, all);
+  assert.equal(data.resultFilters.workGroup, all);
+  assert.deepEqual(data.resultFilterOptions.departments, [all, 'D']);
+  assert.deepEqual(data.scoreResultsView.overviewRows.map(item => item.id), ['d']);
+});
+
+test('后台返回补读候选时再次离开，迟到的目录不能发起第二次读取或写回内容', async () => {
+  let finish;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const page = fixture([delayed]);
+  page.data.resultFilters.department = 'D';
+  const pending = page.loadScoreResults();
+  assert.ok(page.data.loadingMap.results);
+  page.clearScoreResultsState(null, { keepFilters: true });
+  page._pageVisibilityGeneration++;
+  finish(overview([row('d', 80)]));
+  await pending;
+  assert.equal(page.calls.length, 1);
+  assert.equal(page.data.loadingMap.results, false);
+  assert.equal(page.data.resultDashboard, null);
+  assert.equal(page._resultChoices, null);
+});
+
+function completionForScorer(done) {
+  return {
+    status: 'success', activity: people, stats: { totalMembers: 1, completedMembers: done },
+    scorerCompletionRows: [{ scorerKey: 's', scorerName: 'S', department: 'D', identity: 'I', workGroup: 'G',
+      expectedCount: 1, submittedCount: done, pendingCount: 1 - done }],
+    completionBoards: { departments: [{ groupName: 'D', memberCount: 1, completedCount: done, expectedTotal: 1, submittedTotal: done }] }
+  };
+}
+
+const targetTasks = recordId => ({ status: 'success', scorerTargetRows: [
+  { targetId: 't', targetName: 'T', status: recordId ? 'submitted' : 'pending', recordId }
+] });
+const records = recordId => ({ status: 'success', targetRecordRows: [
+  { scorerKey: 's', scorerName: 'S', status: recordId ? 'completed' : 'pending', recordId }
+] });
+const detail = { status: 'success', recordDetail: {
+  recordId: 'r', scorer: { name: 'S' }, target: { name: 'T' },
+  templates: [{ templateId: 'a', questions: [{ questionIndex: 1, score: 10 }] }]
+} };
+const revoke = { detail: { id: 'r' } };
+
+async function recordFixture(t, view, responses) {
+  const board = view === 'completion';
+  const initial = board ? [completionForScorer(1), completionForScorer(1), targetTasks('r')]
+    : [overview([row('t', 10)]), records('r')];
+  const page = fixture([...initial, detail, ...responses], { canRevokeScoreRecords: true });
+  const dialogs = [];
+  t.mock.method(appToast, 'showModal', options => {
+    dialogs.push(options);
+    if (options.success) options.success({ confirm: true });
+  });
+  t.mock.method(appToast, 'showToast', () => {});
+  if (board) {
+    await page.filter('viewMode', 1);
+    await page.toggleDepartmentScorers(event({ groupName: 'D' }));
+    await page.openScorerTargetPopup(event({ scorerKey: 's' }));
+    await page.openScorerTargetRecordDetail(event({ recordId: 'r' }));
+  } else {
+    await page.loadScoreResults();
+    await page.openTargetScoreRecords(event({ targetId: 't' }));
+    await page.openScoreRecordDetail(event({ recordId: 'r' }));
+  }
+  assert.equal(page.data.recordDetail.recordId, 'r');
+  return { page, dialogs };
+}
+
+test('从完成情况撤销后保留部门和弹窗，只重读一次主看板及一次任务，不再打开已撤销的问卷', async t => {
+  const { page } = await recordFixture(t, 'completion', [{ status: 'success' }, completionForScorer(0), targetTasks('')]);
+  await Promise.all([page.revokeScoreRecord(revoke), page.revokeScoreRecord(revoke)]);
+  const data = page.data;
+  assert.equal(data.scoreResultsView.completionBoards.departments[0].completionText, '0/1');
+  assert.equal(data.selectedCompletionDepartment, 'D');
+  assert.equal(data.departmentScorerRows[0].completionText, '0/1');
+  assert.equal(data.scorerTargetPopupVisible, true);
+  assert.equal(data.scorerTargetPopupRows[0].status, 'pending');
+  assert.equal(data.scorerTargetPopupRows[0].recordId, '');
+  assert.equal(data.recordDetailPopupVisible, false);
+  await page.openScorerTargetRecordDetail(event({ recordId: 'r' }));
+  assert.deepEqual(page.calls[4], { name: 'revokeScoreRecord', recordId: 'r' });
+  assert.deepEqual(page.calls.slice(5).map(item => item.dataType), ['completion', 'scorerTargets']);
+});
+
+test('撤销成功而任务仍返回旧记录，关闭失效弹窗并说明刷新失败，重试可查看新提交', async t => {
+  const { page, dialogs } = await recordFixture(t, 'completion', [
+    { status: 'success' }, completionForScorer(0), targetTasks('r'), targetTasks('new')
+  ]);
+  await page.revokeScoreRecord(revoke);
+  assert.equal(page.data.scorerTargetPopupVisible, false);
+  assert.deepEqual(page.data.scorerTargetPopupRows, []);
+  assert.equal(page.data.departmentScorerRows[0].completionText, '0/1');
+  assert.equal(dialogs[1].title, resultCopy.copy_d08849e510);
+  assert.equal(dialogs[1].content, resultCopy.copy_e52119b17e);
+  await page.openScorerTargetPopup(event({ scorerKey: 's' }));
+  assert.equal(page.data.scorerTargetPopupRows[0].recordId, 'new');
+});
+
+test('从被评人撤销后主看板读取失败，不用先前的人员和成绩重新打开明细', async t => {
+  const { page, dialogs } = await recordFixture(t, 'overview', [{ status: 'success' }, { status: 'error' }]);
+  await page.revokeScoreRecord(revoke);
+  assert.equal(page.data.selectedResultTarget, null);
+  assert.equal(page.data.resultDashboard, null);
+  assert.deepEqual(page.data.targetRecordRows, []);
+  assert.equal(page.calls.at(-1).dataType, 'overview');
+  assert.equal(dialogs[1].title, resultCopy.copy_d08849e510);
+  assert.equal(dialogs[1].content, resultCopy.copy_c59ab1ce4a);
+});
+
+test('撤销后读回期间主动关闭部门，不再次展开评分人弹窗', async t => {
+  let finish;
+  const delayed = new Promise(resolve => { finish = resolve; });
+  const { page } = await recordFixture(t, 'completion', [{ status: 'success' }, delayed]);
+  const pending = page.revokeScoreRecord(revoke);
+  await render();
+  assert.equal(page.data.scorerTargetPopupLoading, true);
+  assert.deepEqual(page.data.scorerTargetPopupRows, []);
+  page.closeDepartmentScorers();
+  finish(completionForScorer(0));
+  await pending;
+  assert.equal(page.calls.length, 6);
+  assert.equal(page.data.selectedCompletionDepartment, '');
+  assert.equal(page.data.scorerTargetPopupVisible, false);
+  assert.equal(page.data.scoreResultsView.completionBoards.departments[0].completionText, '0/1');
+});
+
+test('从被评人撤销后刷新评分名单，不把同时重交的有效记录改为待评', async t => {
+  const { page } = await recordFixture(t, 'overview', [{ status: 'success' }, overview([row('t', 85)]), records('new')]);
+  await page.revokeScoreRecord(revoke);
+  assert.equal(page.data.selectedResultTarget.finalScore, 85);
+  assert.equal(page.data.targetRecordRows[0].recordId, 'new');
+  assert.equal(page.data.targetRecordRows[0].canViewDetail, true);
 });
 
 test('清空结果后迟到的请求不能恢复看板，空目录不沿用前一次统计', async () => {

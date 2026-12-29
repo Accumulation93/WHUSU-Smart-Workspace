@@ -44,7 +44,6 @@
     inset 0 1rpx 0 rgba(255, 255, 255, 0.82);
   backdrop-filter: blur(22rpx);
   -webkit-backdrop-filter: blur(22rpx);
-  animation: glassFadeUp 0.48s ease both;
 }
 
 .task-table-head,
@@ -220,7 +219,6 @@
   -webkit-backdrop-filter: blur(24rpx);
   box-sizing: border-box;
   transition: transform 0.22s ease, box-shadow 0.24s ease;
-  animation: glassFadeUp 0.34s ease both;
 }
 
 .popup-header {

@@ -92,6 +92,9 @@ import venueCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/
 import native from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/pendingVenueApprovals/pendingVenueApprovals.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { venueWriteNeedsReview } from '@/runtime/venueBookingAccess.js';
+import { venueApproverDetails, venueApproverRow } from '@/runtime/venuePresentation.js';
+import { venueApprovalRequest, venueApprovalChanged } from '@/shared/venueApprovalAction.js';
+import directCopy from '@/locales/zh-CN/shared/approvalDirect.js';
 import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
 import { showToast } from '@/runtime/notify.js';
 import { formatListTime, formatTimeRange } from '@/runtime/dateTime.js';
@@ -116,9 +119,7 @@ const candidatesLoading = ref(false);
 const pickerVisible = ref(false);
 const candidates = ref([]);
 const selected = ref([]);
-const selectedRows = computed(() => selected.value.map(person => ({ ...person, positions: [{
-  label: person.assignmentLabel || '', identityCategory: person.identity || '', department: person.department || '', workGroup: person.workGroup || ''
-}] })));
+const selectedRows = computed(() => selected.value.map(venueApproverRow));
 let generation = 0;
 let polling;
 let disposed = false;
@@ -182,10 +183,7 @@ async function openPicker() {
     candidates.value = (result.candidates || []).flatMap(person => (person.assignments?.length ? person.assignments : [person.assignment || person]).map(assignment => ({
       assignmentId: assignment.assignmentId || person.assignmentId,
       name: person.name, assignmentLabel: assignment.assignmentLabel || person.assignmentLabel,
-      departmentId: assignment.departmentId, workGroupId: assignment.workGroupId,
-      department: assignment.departmentName || assignment.department,
-      identity: assignment.identityCategoryName || assignment.identityName,
-      workGroup: assignment.workGroupName || assignment.workGroup
+      ...venueApproverDetails(assignment)
     }))).filter(item => item.assignmentId);
     pickerVisible.value = true;
   } catch (error) { if (!disposed && target.value === current && context === session.context?.contextId) actionError.value = errorText(error); }
@@ -196,20 +194,24 @@ async function submitApproval() {
   if (submitting.value || candidatesLoading.value || needsReview.value || loading.value || loadNotice.value || !loaded.value || !action.value || current?.canProcessInCurrentContext !== true) return;
   const request = generation;
   const context = session.context?.contextId;
-  const flow = Boolean(current.approvalFlowId) && current.approvalCurrentStep !== null
-    && current.approvalCurrentStep !== undefined && Number.isInteger(Number(current.approvalCurrentStep)) && Number(current.approvalCurrentStep) >= 0;
-  const endpoint = (action.value === 'approve' ? 'approveVenueBooking' : 'rejectVenueBooking') + (flow ? 'Step' : '');
+  const operation = venueApprovalRequest(current, action.value, comment.value);
+  operation.data.nextApproverAssignmentIds = canDesignate.value ? selected.value.map(item => item.assignmentId) : [];
   submitting.value = true;
   actionError.value = '';
   try {
-    requireSuccess(await callApi(endpoint, { id: current.id, comment: comment.value,
-      flowId: current.currentFlowId, nextApproverAssignmentIds: canDesignate.value ? selected.value.map(item => item.assignmentId) : [] }));
+    const result = await callApi(operation.name, operation.data);
     if (request !== generation || context !== session.context?.contextId) return;
+    if (venueApprovalChanged(result, action.value)) {
+      needsReview.value = true;
+      actionError.value = directCopy.directApproveChanged;
+      return;
+    }
+    requireSuccess(result);
     const approved = action.value === 'approve';
     target.value = null;
     await load();
     if (disposed || context !== session.context?.contextId) return;
-    if (approved && flow) showToast(native.stepApproved);
+    if (operation.name === 'approveVenueBookingStep') showToast(native.stepApproved);
     else if (loadNotice.value) showToast(approved ? native.approvalPassed : native.approvalRejected);
   } catch (error) {
     if (request !== generation || context !== session.context?.contextId) return;

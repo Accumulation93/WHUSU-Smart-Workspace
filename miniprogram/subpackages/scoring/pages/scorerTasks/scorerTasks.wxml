@@ -27,6 +27,7 @@
         <ui-icon name="search" tone="muted" sizeRole="row-leading" />
         <input bindtouchstart="onPageFieldTouch"
           class="ui-list-filter-input"
+          disabled="{{activityLoading || !activityId}}"
           value="{{keyword}}"
           bindinput="onKeywordInput"
           bindconfirm="onKeywordConfirm"
@@ -35,21 +36,21 @@
         />
         </view>
       </view>
-      <view class="ui-list-filter ui-list-filter-stack">
-        <list-filter-row id="task-department-filter" label="{{localeCopy.copy_7ee1272d5b}}" range="{{filterOptions.departments}}" value="{{pk.idx(filterOptions.departments, filters.department)}}" data-field="department" bindchange="onFilterChange" />
-        <list-filter-row id="task-identity-filter" label="{{localeCopy.copy_c1965e0690}}" range="{{filterOptions.identities}}" value="{{pk.idx(filterOptions.identities, filters.identity)}}" data-field="identity" bindchange="onFilterChange" />
-        <list-filter-row id="task-group-filter" label="{{localeCopy.copy_303b7a8611}}" range="{{filterOptions.workGroups}}" range-key="label" value="{{workGroupIndex}}" data-field="workGroup" data-department="{{filters.department}}" bindchange="onFilterChange" />
+      <view wx:if="{{filterOptions.departments.length > 1 || filterOptions.identities.length > 1 || filterOptions.workGroups.length > 1}}" class="ui-list-filter ui-list-filter-stack">
+        <list-filter-row wx:if="{{filterOptions.departments.length > 1}}" id="task-department-filter" label="{{localeCopy.copy_7ee1272d5b}}" range="{{filterOptions.departments}}" value="{{pk.idx(filterOptions.departments, filters.department)}}" data-field="department" bindchange="onFilterChange" />
+        <list-filter-row wx:if="{{filterOptions.identities.length > 1}}" id="task-identity-filter" label="{{localeCopy.copy_c1965e0690}}" range="{{filterOptions.identities}}" value="{{pk.idx(filterOptions.identities, filters.identity)}}" data-field="identity" bindchange="onFilterChange" />
+        <list-filter-row wx:if="{{filterOptions.workGroups.length > 1}}" id="task-group-filter" label="{{localeCopy.copy_303b7a8611}}" range="{{filterOptions.workGroups}}" range-key="label" value="{{workGroupIndex}}" data-field="workGroup" data-department="{{filters.department}}" bindchange="onFilterChange" />
       </view>
       <view class="button-row compact-row scorer-filter-actions">
-        <button class="secondary-btn ui-motion-button" disabled="{{loading}}" bindtap="loadData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_8029e5c326}}</button>
+        <button class="secondary-btn ui-motion-button" disabled="{{loading || activityLoading || !activityId}}" bindtap="loadData" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{loading}}" />{{localeCopy.copy_8029e5c326}}</button>
       </view>
     </view>
 
     <view class="edit-box">
       <view class="list-title">{{localeCopy.copy_b0bf25e2b8}}</view>
       <view class="button-row scorer-export-actions">
-        <button class="secondary-btn ui-motion-button" disabled="{{exportLoadingMap.summary}}" data-report="summary" bindtap="exportCurrentViewUnified" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{exportLoadingMap.summary}}" />{{localeCopy.copy_3f8bff9fcf}}</button>
-        <button class="secondary-btn ui-motion-button" disabled="{{exportLoadingMap.detail}}" data-report="detail" bindtap="exportCurrentViewUnified" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{exportLoadingMap.detail}}" />{{localeCopy.copy_e47f95e658}}</button>
+        <button class="secondary-btn ui-motion-button" disabled="{{!tasksReady || activityLoading || activityBusy}}" data-report="summary" bindtap="exportCurrentViewUnified" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{exportLoadingMap.summary}}" />{{localeCopy.copy_3f8bff9fcf}}</button>
+        <button class="secondary-btn ui-motion-button" disabled="{{!tasksReady || activityLoading || activityBusy}}" data-report="detail" bindtap="exportCurrentViewUnified" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}"><app-loading compact="{{true}}" active="{{exportLoadingMap.detail}}" />{{localeCopy.copy_e47f95e658}}</button>
       </view>
     </view>
 

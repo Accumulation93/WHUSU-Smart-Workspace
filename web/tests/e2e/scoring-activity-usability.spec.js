@@ -139,6 +139,40 @@ test('activity fields keep the page font and center short descriptions without c
   }
 });
 
+test('switching panels during an assignment lookup abandons the picker and restores the selected people', async ({page}, info) => {
+  const state = await setup(page);
+  state.rows = [{id:'activity-1',name:'Mixed visibility',targetKind:'person',
+    visibility:{mode:'specified',assignmentIds:['a1'],conditionGroups:[{departmentIds:['d1']}]}}];
+  await page.goto('/web/admin?subApp=scoring');
+  await edit(page);
+  const selected = page.locator('.readonly-person-table');
+  await expect(selected).toContainText('Person One');
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/getScoreActivityCandidates', async route => {
+    await pending;
+    await route.fulfill({json:{status:'success',dictionaries,assignments:[]}});
+  }, {times:1});
+  const request = page.waitForRequest('**/api/getScoreActivityCandidates');
+  await page.getByRole('button',{name:extension.visibilityGroups.chooseAssignments,exact:true}).click();
+  await request;
+  await expect(page.getByRole('button',{name:ui.copy_189d8358eb,exact:true})).toBeDisabled();
+  await expect(page.getByRole('combobox',{name:extension.visibility,exact:true})).toBeDisabled();
+  await page.getByRole('tab',{name:ui.copy_5a49161fd7,exact:true}).click();
+  const response = page.waitForResponse('**/api/getScoreActivityCandidates');
+  release();
+  await response;
+  await page.getByRole('tab',{name:ui.copy_5aa4cb13ec,exact:true}).click();
+  await expect(page.getByRole('button',{name:ui.copy_189d8358eb,exact:true})).toBeEnabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(selected).toContainText('Person One');
+  await selected.screenshot({path:info.outputPath('restored-people.png'),scale:'css'});
+  await save(page);
+  await expect.poll(()=>state.writes.length).toBe(1);
+  expect(state.writes[0].visibility).toMatchObject({mode:'specified',assignmentIds:['a1'],conditionGroups:[{departmentIds:['d1']}]});
+  expect(state.writes[0]).not.toHaveProperty('objects');
+});
+
 test('visibility groups and assigned roles survive saving and empty groups cannot broaden access',async({page},testInfo)=>{
   const state=await setup(page);
   await page.goto('/web/admin?subApp=scoring');

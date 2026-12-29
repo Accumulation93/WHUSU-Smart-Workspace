@@ -5,7 +5,7 @@
   <view class="empty-card" wx:if="{{permissionLoadFailed}}">
     <button class="secondary-btn ui-motion-button" bindtap="preparePermissionsAndLoad" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{flowManagementCopy.retry}}</button>
   </view>
-  <app-loading wx:elif="{{!pendingPermissionReady}}" compact="{{true}}" />
+  <app-loading wx:elif="{{!pendingPermissionReady}}" />
   <view class="empty-card" wx:if="{{pendingPermissionReady && !hasPermission}}">
     <view class="empty-title">{{localeCopy.copy_bd8dff5ca7}}</view>
     <view class="empty-desc">{{localeCopy.copy_0de5656de5}}</view>
@@ -355,7 +355,6 @@
       <view class="popup-header rule-editor-popup-header ui-dialog-header">
         <view class="rule-editor-header-copy">
           <view class="popup-title">{{ruleEditId ? localeCopy.copy_20f94d2c18 : localeCopy.copy_766176221d}}{{ruleEditorType === 'open' ? localeCopy.copy_6e6ee2b747 : (ruleEditorType === 'activity' ? localeCopy.copy_acd4c5c171 : localeCopy.copy_a9a18dd6e8)}}</view>
-          <view wx:if="{{ruleEditorType === 'booking'}}" class="rule-editor-header-note">{{localeCopy.copy_9c9358d025}}</view>
         </view>
         <text class="popup-close ui-motion-chip" data-rule-revision="{{ruleEditorRevision}}" catchtap="closeRuleEditor" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">{{localeCopy.copy_09614cef6c}}</text>
       </view>
@@ -542,8 +541,8 @@
                   <view class="flow-step-rules-summary">
                     <text wx:if="{{item.approvalMode === 'admin_any' || !item.rules || !item.rules.length}}" class="flow-step-admin-note">{{localeCopy.copy_b856d92ba6}}</text>
                     <block wx:else>
+                      <view wx:if="{{item.rules.length > 1}}" class="flow-condition-preview-label">{{localeCopy.copy_96aab98a23}}</view>
                       <view class="flow-condition-preview" wx:for="{{item.rules}}" wx:key="index" wx:for-item="rule">
-                        <view class="flow-condition-preview-label">{{localeCopy.copy_96aab98a23}}</view>
                         <view class="flow-condition-preview-values">
                           <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{natureCopy.nature}}</text><text class="flow-condition-preview-value">{{rule._natureValue}}</text></view>
                           <view class="flow-condition-preview-field"><text class="flow-condition-preview-key">{{localeCopy.copy_02419589be}}</text><text class="flow-condition-preview-value">{{rule._departmentValue}}</text></view>
@@ -792,31 +791,9 @@
           <text class="audit-flow-progress-text">{{bookingDetail.approvalProgress.isRejected ? localeCopy.copy_5d5af942c5 : (bookingDetail.approvalProgress.isApproved ? localeCopy.copy_2220286f1c : (bookingDetail.approvalProgress.currentStep + '/' + bookingDetail.approvalProgress.totalSteps))}}</text>
         </view>
         <view wx:if="{{bookingDetail._flowTimeline && bookingDetail._flowTimeline.length}}" class="audit-flow audit-flow--spaced">
-          <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{bookingDetail._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-            <view class="flow-left-col">
-              <view class="{{node.dotClass}}">{{node.icon}}</view>
-              <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
-            </view>
-            <view class="flow-right-col">
-              <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
-                <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
-                  <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                  <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
-                    <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
-                    <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
-                      <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
-                    </view>
-                    <text wx:else>{{node.approverAssignmentText}}</text>
-                  </view>
-                  <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
-                  <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
-                </view>
-              </view>
-            </view>
-          </view>
+          <block wx:for="{{bookingDetail._flowTimeline}}" wx:key="_key" wx:for-item="node">
+            <include src="../../templates/approvalFlowNode.wxml" />
+          </block>
         </view>
       </view>
       </scroll-view>
@@ -860,7 +837,7 @@
           </view>
           <view class="field"><view class="field-label">{{localeCopy.copy_deb776d2af}}</view>
             <view wx:if="{{adminStartHours.length}}" class="time-picker-row">
-              <picker range="{{adminStartHours}}" range-key="label" value="{{adminStartHourIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminStartHourChange"><view class="time-val">{{adminStartHours[adminStartHourIdx] ? adminStartHours[adminStartHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
+              <picker range="{{adminStartHours}}" range-key="pickerLabel" value="{{adminStartHourIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminStartHourChange"><view class="time-val">{{adminStartHours[adminStartHourIdx] ? adminStartHours[adminStartHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
               <text class="time-sep">:</text>
               <picker range="{{ALL_MINUTES}}" range-key="label" value="{{adminStartMinIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminStartMinChange"><view class="time-val">{{ALL_MINUTES[adminStartMinIdx] ? ALL_MINUTES[adminStartMinIdx].label : localeCopy.minutePlaceholder}}</view></picker>
               <text wx:if="{{adminBookingTimeStart}}" class="time-result">{{adminBookingTimeStart}}</text>
@@ -869,7 +846,7 @@
           </view>
           <view class="field"><view class="field-label">{{localeCopy.copy_2bd6adcbb9}}</view>
             <view wx:if="{{adminEndHours.length}}" class="time-picker-row">
-              <picker range="{{adminEndHours}}" range-key="label" value="{{adminEndHourIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminEndHourChange"><view class="time-val">{{adminEndHours[adminEndHourIdx] ? adminEndHours[adminEndHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
+              <picker range="{{adminEndHours}}" range-key="pickerLabel" value="{{adminEndHourIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminEndHourChange"><view class="time-val">{{adminEndHours[adminEndHourIdx] ? adminEndHours[adminEndHourIdx].label : localeCopy.hourPlaceholder}}</view></picker>
               <text class="time-sep">:</text>
               <picker range="{{ALL_MINUTES}}" range-key="label" value="{{adminEndMinIdx}}" disabled="{{adminBookingSaving}}" bindchange="onAdminEndMinChange"><view class="time-val">{{ALL_MINUTES[adminEndMinIdx] ? ALL_MINUTES[adminEndMinIdx].label : localeCopy.minutePlaceholder}}</view></picker>
               <text wx:if="{{adminBookingTimeEnd}}" class="time-result">{{adminBookingTimeEnd}}</text>
@@ -955,31 +932,9 @@
               <text class="audit-flow-progress-text">{{approvalPopupTarget.approvalProgress.isRejected ? localeCopy.copy_5d5af942c5 : (approvalPopupTarget.approvalProgress.isApproved ? localeCopy.copy_2220286f1c : (approvalPopupTarget.approvalProgress.currentStep + '/' + approvalPopupTarget.approvalProgress.totalSteps))}}</text>
             </view>
             <view wx:if="{{approvalPopupTarget._flowTimeline && approvalPopupTarget._flowTimeline.length}}" class="audit-flow audit-flow--spaced">
-              <view class="{{node.nodeClass}} {{node.hasDetails && expandedNodeKey === node._key ? 'flow-node-expanded' : ''}} ui-motion-chip" wx:for="{{approvalPopupTarget._flowTimeline}}" wx:key="_key" wx:for-item="node" catchtap="toggleFlowNode" data-node-key="{{node.hasDetails ? node._key : ''}}" hover-class="{{node.hasDetails ? 'ui-press-chip' : 'none'}}" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}">
-                <view class="flow-left-col">
-                  <view class="{{node.dotClass}}">{{node.icon}}</view>
-                  <view class="flow-connector" wx:if="{{!node.isLast}}"></view>
-                </view>
-                <view class="flow-right-col">
-                  <view class="flow-info {{node.hasDetails && expandedNodeKey === node._key ? 'flow-info-expanded' : ''}}">
-                    <view class="flow-info-title">{{node.stepName}}<text class="ui-static-badge ui-static-badge--step-{{node.state}} flow-step-status-tag--inline">{{node.label}}</text></view>
-                    <view class="flow-info-desc" wx:if="{{node.meta}}">{{node.meta}}</view>
-                    <view wx:if="{{node.hasDetails}}" class="flow-expand-hint">{{expandedNodeKey === node._key ? localeCopy.copy_4edcf754ff : localeCopy.copy_baec508307}}</view>
-                    <view wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail">
-                      <view wx:if="{{node.approverName}}" class="flow-detail-processed-text"><text class="flow-detail-label">{{node.approverLabel || localeCopy.copy_866290fa02}}</text><person-link name="{{node.approverName}}" person-id="{{node.approverPersonId}}" assignment-id="{{node.approverAssignmentId}}" /></view>
-                      <view wx:if="{{node.approverAssignmentText}}" class="flow-detail-processed-meta">
-                        <text class="flow-detail-label">{{localeCopy.approverAssignment}}</text>
-                        <view wx:if="{{node.approverAssignmentTags.length}}" class="ui-role-tags">
-                          <text wx:for="{{node.approverAssignmentTags}}" wx:for-item="tag" wx:key="kind" class="ui-role-tag ui-role-tag-{{tag.kind}}">{{tag.text}}</text>
-                        </view>
-                        <text wx:else>{{node.approverAssignmentText}}</text>
-                      </view>
-                      <view wx:if="{{node.approvedAtText}}" class="flow-detail-processed-meta"><text class="flow-detail-label">{{localeCopy.copy_dcadcebf08}}</text>{{node.approvedAtText}}</view>
-                      <view wx:if="{{node.comment}}" class="flow-detail-comment"><text class="flow-detail-label">{{localeCopy.copy_3b3b392755}}</text>{{node.comment}}</view>
-                    </view>
-                  </view>
-                </view>
-              </view>
+              <block wx:for="{{approvalPopupTarget._flowTimeline}}" wx:key="_key" wx:for-item="node">
+                <include src="../../templates/approvalFlowNode.wxml" />
+              </block>
             </view>
           </view>
           <view class="field field--approval-comment">

@@ -6,10 +6,21 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const test = require('node:test');
 const applyScoreData = require('./lib/applyScoreData');
+const { walkElements } = require('./lib/wxmlElements');
 
 const filename = path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/score/score.js');
 const localRequire = createRequire(filename);
 const rect = (top, height, left = 16, right = 359) => ({ top, height, bottom: top + height, left, right });
+let animation;
+walkElements(fs.readFileSync(filename.replace(/\.js$/, '.wxml'), 'utf8'), node => {
+  if (node.attrs.id === 'score-scroll') animation = node.attrs['scroll-with-animation'];
+});
+function scrollAnimated(data) {
+  if (typeof animation === 'string' && animation.startsWith('{{')) {
+    return Boolean(vm.runInNewContext(animation.slice(2, -2), { ...data }));
+  }
+  return animation === true || animation === 'true';
+}
 
 function setup() {
   const layout = {
@@ -18,31 +29,49 @@ function setup() {
     card: rect(300, 258), display: rect(460, 38), unknown: rect(505, 40)
   };
   const ticks = [], callbacks = [], moves = [], requests = [], messages = [];
-  let page;
+  const timers = new Map();
+  let nextTimer = 0;
+  let page, renderedScrollTop;
   const wx = {
-    nextTick(callback) { ticks.push(callback); },
+    nextTick(callback) {
+      const offset = renderedScrollTop;
+      ticks.push(() => {
+        renderedScrollTop = offset;
+        callback();
+        renderedScrollTop = undefined;
+      });
+    },
     getWindowInfo() { return { windowWidth: layout.width, windowHeight: layout.height }; },
     pageScrollTo() { assert.fail('草稿保护期间不能依赖根页面滚动'); },
     createSelectorQuery() {
       let selector;
       const results = [];
       return {
-        select(value) { selector = value; return this; },
+        select(value) {
+          selector = value;
+          if (value.startsWith('#question-')) {
+            assert.equal(value.split(' ')[0], '#question-' + page.data.currentQuestionIndex, '迟到的滚动不能再测量上一题');
+          }
+          return this;
+        },
         boundingClientRect() {
           const key = selector.startsWith('#question-') ? selector.split(' ')[1] : selector;
-          const node = { '.target-sticky': 'sticky',
+          const node = { '.target-sticky': 'sticky', '.target-name-anchor': 'anchor',
             '.ui-question-heading': 'heading',
             '.score-display': 'display', '.unknown-option-row': 'unknown', '.score-warning': 'warning' }[key] || 'card';
           const bottom = layout.keyboard && layout.keyboard.left < layout.card.right
             ? layout.keyboard.top : layout.height;
           const paneTop = layout.paneTop ?? layout.nav;
-          const target = node === 'heading' && !layout.heading ? rect(layout.card.top + 12, 32) : layout[node];
+          let target = node === 'heading' && !layout.heading ? rect(layout.card.top + 12, 32) : layout[node];
+          if (target && renderedScrollTop != null && selector.startsWith('#question-')) {
+            target = rect(target.top - (renderedScrollTop - layout.scrollTop), target.height, target.left, target.right);
+          }
           results.push(key === '#score-scroll' ? rect(paneTop, bottom - paneTop) : target);
           return this;
         },
         scrollOffset() {
           assert.equal(selector, '#score-scroll');
-          results.push({ scrollTop: layout.scrollTop });
+          results.push({ scrollTop: renderedScrollTop ?? layout.scrollTop });
           return this;
         },
         exec(done) { callbacks.push(() => done(results)); }
@@ -50,7 +79,12 @@ function setup() {
     }
   };
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
-    wx, setTimeout, clearTimeout, Page(value) { page = value; },
+    wx, Page(value) { page = value; },
+    setTimeout(callback, delay) {
+      timers.set(++nextTimer, { callback, delay });
+      return nextTimer;
+    },
+    clearTimeout(handle) { timers.delete(handle); },
     require(id) {
       if (id.endsWith('/orgSession')) return { consume: () => ({ changed: false }) };
       if (id.endsWith('/appToast')) return { showToast: options => messages.push(options) };
@@ -62,18 +96,34 @@ function setup() {
   page.setData = (patch, done) => {
     applyScoreData(page.data, patch);
     if (typeof patch.questionScrollTop === 'number' && patch.questionScrollTop !== layout.scrollTop) {
-      moves.push({ scrollTop: patch.questionScrollTop });
+      moves.push({ scrollTop: patch.questionScrollTop, animated: scrollAnimated(page.data) });
     }
-    if (done) done();
+    // setData 完成后，复测取原生层已滚动的题卡位置。每个用例保留原始坐标用于断言。
+    if (done) {
+      renderedScrollTop = patch.questionScrollTop;
+      done();
+      renderedScrollTop = undefined;
+    }
   };
   page._pageActive = true;
   Object.assign(page.data, { navTopPx: layout.nav, currentQuestionIndex: 0, questionList: [{}, {}, {}], loading: false });
-  function flush() {
-    while (ticks.length) ticks.shift()();
-    while (callbacks.length) callbacks.shift()();
+  function flush(settle = true) {
+    let turns = 0;
+    while (ticks.length || callbacks.length || (settle && timers.size)) {
+      assert.ok(++turns < 100, '跳题不应反复触发滚动测量');
+      if (ticks.length) ticks.shift()();
+      else if (callbacks.length) callbacks.shift()();
+      else {
+        const [handle, timer] = Array.from(timers).sort((a, b) => a[1].delay - b[1].delay)[0];
+        timers.delete(handle);
+        renderedScrollTop = page.data.questionScrollTop;
+        timer.callback();
+        renderedScrollTop = undefined;
+      }
+    }
     return moves.length ? moves.at(-1).scrollTop - layout.scrollTop : 0;
   }
-  return { page, layout, ticks, callbacks, moves, requests, messages, flush };
+  return { page, layout, ticks, callbacks, moves, requests, messages, timers, flush };
 }
 
 test('long decimal choices keep their order in one grid, then reset on a regular question', () => {
@@ -201,7 +251,14 @@ test('题头与录入区刚好能放下时先收紧内边距，放不下时不�
   page.goToNext();
   const delta = flush();
   assert.equal(layout.unknown.bottom - delta, 369);
-  assert.ok(layout.heading.top - delta >= 104);
+  assertHeadingVisible(layout, delta);
+  // 只有再压缩题头上方 3px 才能挤进最后一行，必须优先保证题头的间距。
+  layout.unknown = rect(542, 32);
+  page.goToPrevious();
+  assertHeadingVisible(layout, flush());
+  layout.unknown = rect(537, 32);
+  page.goToNext();
+  flush();
   layout.warning = rect(580, 36);
   layout.card = rect(300, 330);
   page.goToNext();
@@ -213,21 +270,22 @@ test('题头与录入区刚好能放下时先收紧内边距，放不下时不�
   assert.equal(layout.card.top - flush(), 110);
 });
 
-test('点已能看到的录分框或不了解时，题卡上沿略被遮挡也不跳动', () => {
+test('已能看到的录分框和取消不了解，题卡上沿略被遮挡也不跳动', () => {
   const { page, layout, moves, flush } = setup();
   Object.assign(layout, { card: rect(100, 230), display: rect(212, 38), unknown: rect(259, 40) });
-  page.data.questionList[0] = { allowUnknown: true, score: '1', stepValue: 1, minValue: 0, maxValue: 10, startValue: 0 };
+  page.data.questionList[0] = { allowUnknown: true, isUnknown: true, score: '1', stepValue: 1, minValue: 0, maxValue: 10, startValue: 0 };
   page.syncCurrentQuestion(0);
   page.focusQuestion({ currentTarget: { dataset: { index: 0, openKeyboard: true } } });
   flush();
   page.toggleUnknown({ currentTarget: { dataset: { index: 0 } } });
   flush();
-  assert.equal(page.data.questionList[0].isUnknown, true);
+  assert.equal(page.data.questionList[0].isUnknown, false);
+  assert.equal(page.data.currentQuestionIndex, 0);
   assert.equal(moves.length, 0);
 });
 
-test('快捷分自动前进、撤销不了解后连翻及点击长题都能看见完整题头', () => {
-  for (const mode of ['quick', 'unknown', 'tap']) {
+test('快捷分和不了解自动前进、撤销不了解后连翻及点击长题都平滑移到完整题头', () => {
+  for (const mode of ['quick', 'unknown', 'cancel', 'tap']) {
     const { page, layout, flush, moves, ticks, callbacks } = setup();
     Object.assign(layout, { card: rect(310, 720), heading: rect(323, 68), display: rect(885, 48), unknown: rect(954, 46) });
     page.data.questionList = [0, 1, 2].map(() => ({ templateId: 'T', score: '', allowUnknown: true,
@@ -237,7 +295,13 @@ test('快捷分自动前进、撤销不了解后连翻及点击长题都能看�
     if (mode === 'tap') page.focusQuestion({ currentTarget: { dataset: { index: 1 } } });
     if (mode === 'unknown') {
       page.toggleUnknown({ currentTarget: { dataset: { index: 0 } } });
+      assert.equal(page.data.questionList[0].isUnknown, true);
+    }
+    if (mode === 'cancel') {
       page.toggleUnknown({ currentTarget: { dataset: { index: 0 } } });
+      page.toggleUnknown({ currentTarget: { dataset: { index: 0 } } });
+      assert.equal(page.data.questionList[0].isUnknown, false);
+      assert.equal(page.data.currentQuestionIndex, 0);
       page.goToNext();
       while (ticks.length) ticks.shift()();
       page.goToNext();
@@ -249,6 +313,7 @@ test('快捷分自动前进、撤销不了解后连翻及点击长题都能看�
     assert.equal(page.data.currentQuestionIndex, 1, mode);
     assert.equal(layout.heading.top - flush(), 123, mode);
     assert.equal(moves.length, 1, mode);
+    assert.equal(moves[0].animated, true, mode);
   }
 });
 
@@ -298,6 +363,9 @@ test('large type and short screens leave space for the editing badge, scores and
     return blocks.map(text => text.slice(0, text.indexOf('}'))).join('\n');
   };
   const display = block('.score-display');
+  for (const selector of ['.card', '.question-card']) {
+    assert.doesNotMatch(block(selector), /animation:\s*glassFadeUp\b/, '入场时题卡和父容器的纵向位移都会改变跳题测量');
+  }
   const side = 'minmax(var(--score-indicator-width), 1fr)';
   assert.ok(display.includes('grid-template-columns: ' + side + ' auto ' + side + ';'));
   assert.match(display, /--score-indicator-width:\s*calc\(4 \* var\(--ui-type-caption\) \+ 2 \* var\(--score-indicator-inset\)\)/);
@@ -311,7 +379,19 @@ test('large type and short screens leave space for the editing badge, scores and
   // 320px 放大 150% 时，连续英文模板名不能撑宽正文，-100.25 的末位不能落到下一行。
   const template = fs.readFileSync(path.join(path.dirname(filename), 'score.wxml'), 'utf8');
   const badges = fs.readFileSync(path.resolve(__dirname, '../miniprogram/styles/static-badges.wxss'), 'utf8');
-  assert.ok(template.includes('class="template-chip ui-static-badge ui-static-badge--wrap"'));
+  assert.ok(template.includes('class="score-template-title ui-object-name"'));
+  assert.ok(template.includes('{{item.templateSortOrder}}. {{item.templateName}}'));
+  assert.match(block('.score-template-title'), /max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere/);
+  assert.doesNotMatch(block('.score-template-title'), /background|border/);
+  assert.doesNotMatch(block('.score-description'), /background|border/);
+  assert.match(block('.score-description-text'), /white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere/);
+  assert.ok(template.includes('{{item.scoreLabel}}') && template.includes('{{target.description}}'));
+  for (const name of ['ui-static-badge--index', 'ui-static-badge--score', 'ui-static-badge--wrap']) assert.ok(template.includes(name));
+  const detail = path.resolve(path.dirname(filename), '../admin/components/scoreRecordDetailDialog/scoreRecordDetailDialog');
+  const detailStyle = fs.readFileSync(detail + '.wxss', 'utf8');
+  assert.match(detailStyle, /\.score-label-box\s*\{[^}]*white-space:\s*pre-wrap;[^}]*overflow-wrap:\s*anywhere/);
+  assert.doesNotMatch(detailStyle, /\.score-label-box\s*\{[^}]*(?:background|border)\b/);
+  assert.ok(fs.readFileSync(detail + '.wxml', 'utf8').includes('{{question.scoreLabel}}'));
   assert.match(badges, /\.ui-static-badge\s*\{[^}]*box-sizing:\s*border-box;/);
   assert.match(badges, /\.ui-static-badge--wrap\s*\{[^}]*max-width:\s*100%;[^}]*overflow-wrap:\s*anywhere/);
   const phone = styles.split('@media (max-width: 369px)')[1].split('\n}')[0];
@@ -447,7 +527,117 @@ test('按键反馈期间退到后台，回来后不会一直亮着上一题的�
   assert.equal(page._clearKeyTimer, null);
 });
 
-test('收起按键后从页尾提交时仍回到漏填长题的分数和错误提示，重开按键后提示依然可见', async () => {
+function assertHeadingVisible(layout, delta) {
+  const top = Math.max(layout.paneTop ?? layout.nav, layout.nav);
+  const stripBottom = layout.sticky ? Math.max(top + layout.sticky.height, layout.sticky.bottom) : top;
+  const bottom = layout.keyboard && layout.keyboard.left < layout.card.right ? layout.keyboard.top : layout.height;
+  assert.ok(layout.heading.top - delta >= stripBottom + 8,
+    `题号上沿 ${layout.heading.top - delta}，吸顶条底部 ${stripBottom}`);
+  assert.ok(layout.heading.bottom - delta <= bottom - 1, '题干最后一行应在按键区上方');
+}
+
+test('首次打开、修改既有记录和实体键盘连续翻题都从可见的题头开始', () => {
+  for (const existingRecord of [null, { id: 'old', revisionNumber: 2 }]) {
+    const { page, layout, requests, flush, moves } = setup();
+    page.targetId = 'row';
+    page._physicalKeyboardEnabled = true;
+    page.flashKey = () => {};
+    page._setupStickyObserver = () => {};
+    page._schedule = callback => callback();
+    page.loadScoreForm();
+    const questions = ['0', '', '1'].map((score, i) => ({
+      templateId: 't', questionIndex: i + 1, minValue: 0, maxValue: 10, stepValue: 1, startValue: 0, score
+    }));
+    requests[0].success({ result: { status: 'success', existingRecord, templateBundle: { questions } } });
+    Object.assign(layout, { card: rect(520, 960), heading: rect(534, 82), display: rect(1330, 42), unknown: null });
+    assert.equal(page.data.currentQuestionIndex, 1);
+    assertHeadingVisible(layout, flush());
+    for (const [key, shiftKey, expected] of [
+      ['ArrowDown', false, 2], ['ArrowUp', false, 1], ['Enter', true, 0], ['Enter', false, 1]
+    ]) {
+      const before = moves.length;
+      const dataset = { questionIndex: page.data.currentQuestionIndex, inputSession: page.data.physicalInputSession };
+      const event = { currentTarget: { dataset }, detail: { key, shiftKey } };
+      page.onPhysicalInputFocus(event);
+      page.onPhysicalKeyDown(event);
+      assert.equal(page.data.currentQuestionIndex, expected, key);
+      assertHeadingVisible(layout, flush());
+      assert.equal(moves.length, before + 1);
+    }
+  }
+});
+
+test('原生滚动完成后姓名条多出一行时，恢复完整题头且不覆盖用户手动滚动', () => {
+  for (const manual of [false, true]) {
+    const { page, layout, ticks, callbacks, moves, flush } = setup();
+    page.data.target = { name: 'A' };
+    Object.assign(layout, {
+      card: rect(380, 850), heading: rect(394, 68), display: rect(1030, 44), unknown: rect(1082, 42)
+    });
+    page.goToNext();
+    ticks.shift()();
+    // 首次测量已经完成。原生层回传的实际位置包含新提示和换行后的姓名条。
+    Object.assign(layout, {
+      sticky: rect(64, 66), anchor: rect(-50, 20), card: rect(372, 850), heading: rect(386, 68)
+    });
+    callbacks.shift()();
+    assert.equal(moves[0].animated, true);
+    flush(false);
+    assert.equal(moves.length, 1, '滚动动画还在进行时不应按中间位置校正题头');
+    if (manual) page.onQuestionTouchStart();
+    const delta = flush();
+    if (manual) {
+      assert.equal(delta, 270);
+      assert.equal(page.data.questionScrollTop, 720);
+    } else {
+      assertHeadingVisible(layout, delta);
+      assert.equal(delta, 248);
+      assert.equal(moves[1].animated, false, '短距离纠偏不应再次启动整段动画');
+      assert.equal(page.data.showStickyTarget, true);
+    }
+    assert.equal(moves.length, manual ? 1 : 2);
+  }
+});
+
+test('不了解自动翻题时的延后复核不能抢回新题、用户手势或已离开的页面', () => {
+  for (const interrupt of ['next', 'manual', 'hide']) {
+    const { page, layout, timers, requests, moves, flush } = setup();
+    page.data.questionList[0] = { allowUnknown: true, minValue: 0, startValue: 0, maxValue: 10, score: '' };
+    page.syncCurrentQuestion(0);
+    Object.assign(layout, { card: rect(360, 860), heading: rect(373, 64), display: rect(1050, 44) });
+    page.toggleUnknown({ currentTarget: { dataset: { index: 0 } } });
+    assert.equal(page.data.currentQuestionIndex, 1);
+    flush(false);
+    assert.equal(moves.length, 1);
+    assert.equal(moves[0].animated, true);
+    assert.ok(Array.from(timers.values()).some(timer => timer.delay > 0), '滚动后应复查题头');
+    // 让前一次跳题的延后测量看到足以触发二次位移的遮挡。
+    layout.sticky = rect(64, 76);
+    if (interrupt === 'manual') page.onQuestionTouchStart();
+    else if (interrupt === 'hide') page.onHide();
+    else page.goToNext();
+    const delta = flush();
+    assert.equal(moves.length, interrupt === 'next' ? 2 : 1);
+    assert.equal(page.data.currentQuestionIndex, interrupt === 'next' ? 2 : 1);
+    if (interrupt === 'next') assertHeadingVisible(layout, delta);
+    assert.equal(requests.length, 0);
+    assert.equal(timers.size, 0);
+  }
+});
+
+test('没有姓名条且首次无需移动时，原生布局变化后仍能移出被盖住的首行', () => {
+  const { page, layout, ticks, callbacks, flush, moves } = setup();
+  Object.assign(layout, { sticky: null, card: rect(72, 900), heading: rect(84, 56),
+    display: rect(800, 40), unknown: null });
+  page.goToNext();
+  ticks.shift()();
+  layout.heading = rect(50, 56);
+  callbacks.shift()();
+  assertHeadingVisible(layout, flush());
+  assert.equal(moves.length, 1);
+});
+
+test('收起按键后从页尾提交时露出漏填长题的题头，主动展开按键才转到分数和错误提示', async () => {
   const { page, layout, requests, messages, flush } = setup();
   page.data.questionList = ['0', '', '1'].map((score, i) => ({
     templateId: 't', questionIndex: i + 1, minValue: 0, maxValue: 10, stepValue: 1, startValue: 0, score
@@ -456,6 +646,7 @@ test('收起按键后从页尾提交时仍回到漏填长题的分数和错误�
   page.collapseKeyboard();
   layout.scrollTop = 2400;
   layout.card = rect(-1760, 1300);
+  layout.heading = rect(-1744, 66);
   layout.display = rect(-660, 42);
   layout.unknown = rect(-610, 42);
   layout.warning = rect(-560, 42);
@@ -465,7 +656,8 @@ test('收起按键后从页尾提交时仍回到漏填长题的分数和错误�
   assert.equal(messages.length, 1);
   assert.equal(page.data.currentQuestionIndex, 1);
   assert.equal(page.data.keyboardCollapsed, true);
-  assert.equal(layout.warning.bottom - flush(), 607);
+  assertHeadingVisible(layout, flush());
+  assert.ok(page.data.questionList[1].errorText);
   layout.keyboard = rect(390, 277, 0, 375);
   page.expandKeyboard();
   assert.equal(page.data.keyboardCollapsed, false);
@@ -481,6 +673,49 @@ test('收起按键后从页尾提交时仍回到漏填长题的分数和错误�
   page.scrollToQuestion(1, true);
   assert.equal(layout.unknown.bottom - flush(), 382);
 });
+
+for (const mode of ['提交按钮', '实体回车', '原生确认', '不了解超限', '离散题漏答', '只遮第一行']) {
+  test(`${mode}校验失败时，首个问题的题号、题干和满分必须同时可见`, async () => {
+    const { page, layout, requests, messages, moves, flush } = setup();
+    const physical = mode === '实体回车' || mode === '原生确认';
+    const unknown = mode === '不了解超限';
+    const discrete = mode === '离散题漏答';
+    page.data.questionList = ['0', '', '1'].map((score, index) => ({
+      templateId: 't', templateName: 'T', questionIndex: index + 1, minValue: 0, maxValue: 10, stepValue: 1,
+      startValue: 0, score, isDiscrete: index === 1 && discrete, allowUnknown: true, isUnknown: index === 1 && unknown,
+      templateUnknownRatioRules: unknown ? [{ scopeType: 'record', maxPercent: 20 }] : []
+    }));
+    page._physicalKeyboardEnabled = physical;
+    page.flashKey = () => {};
+    page.syncCurrentQuestion(2);
+    Object.assign(layout, {
+      scrollTop: 1800, sticky: rect(64, 62), card: rect(-1100, 960), heading: rect(-1085, 77),
+      display: rect(-332, 40), unknown: rect(-282, 44), warning: unknown ? null : rect(-224, 64)
+    });
+    if (discrete) layout.keyboard = rect(615, 52, 0, 375);
+    if (mode === '只遮第一行') {
+      // 分数框、不了解、提示均已可见，但首行在姓名条下方，提交不能沿用编辑定位。
+      Object.assign(layout, { card: rect(91, 285), heading: rect(105, 65),
+        display: rect(214, 40), unknown: rect(262, 42), warning: rect(310, 46) });
+    }
+    const event = { currentTarget: { dataset: { questionIndex: 2, inputSession: page.data.physicalInputSession } },
+      detail: { key: 'Enter', keyCode: 13 } };
+    if (physical) {
+      page.onPhysicalInputFocus(event);
+      if (mode === '实体回车') page.onPhysicalKeyDown(event);
+      else page.onPhysicalConfirm(event);
+    } else await page.submitScore(event);
+    assert.equal(requests.length, 0);
+    assert.equal(messages.length, 1);
+    assert.equal(page.data.currentQuestionIndex, 1);
+    assert.equal(page.data.keyboardCollapsed, discrete);
+    assertHeadingVisible(layout, flush());
+    assert.equal(moves.length, 1);
+    assert.equal(moves[0].animated, true);
+    if (unknown) assert.ok(!page.data.questionList[1].errorText, '仅超过不了解比例，题目本身仍是有效答案');
+    else assert.ok(page.data.questionList[1].errorText);
+  });
+}
 
 test('加载失败时连点重试只读取一次，迟到的点击不能清空已经输入的分数', () => {
   const { page, requests } = setup();
@@ -524,7 +759,7 @@ test('长题撤销不了解后退格与键入时，错误提示跟随分值显�
     assert.equal(check.ok, true);
     assert.equal(check.answers[1].isUnknown, i % 2 === 0);
     assert.equal(check.answers[1].score, i % 2 === 0 ? 0 : -0.25);
-    flush();
+    if (i % 2 === 1) flush();
   }
   assert.equal(moves.length, 0);
   layout.warning = rect(368, 56);

@@ -73,7 +73,6 @@
       </view>
 
         <view wx:elif="{{stage === 'password'}}">
-          <view class="sheet-note">{{copy.passwordNote}}</view>
           <view class="field" id="login-student">
             <view class="field-label">{{copy.studentId}}</view>
             <input id="field-login-2" data-kb="login" data-kb-group="login-student" focus="{{dialogTouchFocusId === 'field-login-2'}}"

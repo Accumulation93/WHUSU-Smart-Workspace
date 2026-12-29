@@ -6,8 +6,6 @@ const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/sco
 const{format:localeFormat}=require('../../../../../locales/runtime');
 const fieldMatching=require('../../../../../utils/hrFieldMatching');
 const scoreOptionsTool=require('../../../../../utils/scoringScoreOptions');
-const{describeProfile}=require('../../../../../utils/hrProfileStatusView');
-const homeCopy=require('../../../../../../../../locales/zh-CN/home').text;
 const{getErrorText:getApiErrorText}=require('../../../../../../../../utils/api');
 const{
 normalizeDateLiteral,
@@ -933,10 +931,17 @@ sortMode:'name_asc'
 };
 }
 
+function hrDirectoryQueryOptions(rows){
+const hasStudentId=rows.some(row=>row.studentId);
+return{
+searchFields:hasStudentId?HR_PROFILE_SEARCH_FIELDS:HR_PROFILE_SEARCH_FIELDS.filter(item=>item.value!=='studentId'),
+sortModes:hasStudentId?HR_PROFILE_SORT_OPTIONS:HR_PROFILE_SORT_OPTIONS.filter(item=>item.value!=='student_id_asc')
+};
+}
+
 function emptyHrProfileFilterOptions(){
 return{
-searchFields:HR_PROFILE_SEARCH_FIELDS,
-sortModes:HR_PROFILE_SORT_OPTIONS,
+...hrDirectoryQueryOptions([]),
 membershipStatuses:[],
 positionStates:[],
 assignmentNatures:[],
@@ -948,6 +953,12 @@ completenessStates:[],
 accountStates:[],
 bindingStates:[]
 };
+}
+
+function getHrProfileReviewStatus(item){
+
+if(item.reviewStatus!==undefined)return item.reviewStatus||'';
+return item.auditStatus==='none'?'':item.auditStatus||'';
 }
 
 function getHrProfileStatusOrder(auditStatus){
@@ -1020,8 +1031,7 @@ const sortOptions=(optionMap)=>Array.from(optionMap.values()).sort((a,b)=>(
 String(a.label).localeCompare(String(b.label),'zh-CN')||String(a.value).localeCompare(String(b.value))
 ));
 return{
-searchFields:HR_PROFILE_SEARCH_FIELDS,
-sortModes:HR_PROFILE_SORT_OPTIONS,
+...hrDirectoryQueryOptions(rows),
 membershipStatuses:[option('active',localeCopy.hrMembershipActive),option('left',localeCopy.hrMembershipLeft)],
 positionStates:[option('with_position',localeCopy.hrWithPosition),option('without_position',localeCopy.hrWithoutPosition)],
 assignmentNatures:sortOptions(assignmentNatures),
@@ -1041,7 +1051,9 @@ option('frozen',localeCopy.hrAccountFrozen),
 option('unbound',localeCopy.hrAccountUnbound),
 option('unknown',localeCopy.hrAccountUnknown)
 ],
-bindingStates:[option('bound',localeCopy.hrBindingBound),option('unbound',localeCopy.hrBindingUnbound)]
+bindingStates:rows.some(row=>row.wxBindStatus==='bound'||row.wxBindStatus==='unbound')
+?[option('bound',localeCopy.hrBindingBound),option('unbound',localeCopy.hrBindingUnbound)]
+:[]
 };
 }
 
@@ -1061,10 +1073,10 @@ const matchesAssignment=tuple=>includesSelected('assignmentNatures',tuple.assign
 const filtered=(rows||[]).filter((item)=>{
 if(!includesSelected('membershipStatuses',item.membershipStatus||'active'))return false;
 if(!includesSelected('positionStates',Number(item.assignmentCount||0)>0?'with_position':'without_position'))return false;
-if(!includesSelected('profileStatuses',item.reviewStatus||(item.auditStatus==='none'?'':item.auditStatus)||''))return false;
+if(!includesSelected('profileStatuses',getHrProfileReviewStatus(item)))return false;
 if(!includesSelected('completenessStates',item.isComplete?'complete':'incomplete'))return false;
 if(!includesSelected('accountStates',item.accountState||'unbound'))return false;
-if(!includesSelected('bindingStates',item.wxBindStatus==='bound'?'bound':'unbound'))return false;
+if(!includesSelected('bindingStates',item.wxBindStatus))return false;
 const assignments=Array.isArray(item.assignments)?item.assignments:[];
 const matchingAssignments=assignmentFiltersActive
 ?assignments.map(normalizeAssignmentFilterTuple).filter(matchesAssignment)
@@ -1074,7 +1086,7 @@ if(!keyword)return true;
 if(field==='name'||field==='studentId')return matches(item[field]);
 if(field==='membershipStatus')return matches(item.membershipStatusText);
 if(field==='accountStatus')return matches(item.accountStateText);
-if(field==='profileStatus')return matches(describeProfile(item,homeCopy).statusText);
+if(field==='profileStatus')return matches(item.auditStatusText);
 
 const assignmentText=matchingAssignments.map(assignment=>{
 const tuple=assignmentFiltersActive?assignment:normalizeAssignmentFilterTuple(assignment);
@@ -1084,7 +1096,7 @@ if(field==='department'||field==='identity'||field==='workGroup')return tuple[fi
 return[nature,tuple.department,tuple.identity,tuple.workGroup].filter(Boolean).join(' ');
 }).join(' ');
 return field==='all'
-?matches([item.name,item.studentId,assignmentText,item.membershipStatusText,item.accountStateText,describeProfile(item,homeCopy).statusText].join(' '))
+?matches([item.name,item.studentId,assignmentText,item.membershipStatusText,item.accountStateText,item.auditStatusText].join(' '))
 :matches(assignmentText);
 });
 const dateValue=(value)=>value?new Date(value).getTime()||0:0;
@@ -1093,7 +1105,7 @@ const mode=filters.sortMode||'name_asc';
 if(mode==='student_id_asc')return String(a.studentId||'').localeCompare(String(b.studentId||''),'zh-CN');
 if(mode==='membership_status')return String(a.membershipStatus||'').localeCompare(String(b.membershipStatus||''))||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 if(mode==='assignment_count_desc')return Number(b.assignmentCount||0)-Number(a.assignmentCount||0)||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
-if(mode==='profile_status')return getHrProfileStatusOrder(a.auditStatus)-getHrProfileStatusOrder(b.auditStatus)||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
+if(mode==='profile_status')return getHrProfileStatusOrder(getHrProfileReviewStatus(a))-getHrProfileStatusOrder(getHrProfileReviewStatus(b))||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 if(mode==='joined_at_desc')return dateValue(b.joinedAt)-dateValue(a.joinedAt)||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 if(mode==='left_at_desc')return dateValue(b.leftAt)-dateValue(a.leftAt)||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 return String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
@@ -1622,6 +1634,7 @@ getErrorText,
 HR_PROFILE_STATUS_OPTIONS,
 emptyHrProfileFilters,
 emptyHrProfileFilterOptions,
+getHrProfileReviewStatus,
 getHrProfileStatusOrder,
 buildHrProfileFilterOptions,
 applyHrProfileFilters,

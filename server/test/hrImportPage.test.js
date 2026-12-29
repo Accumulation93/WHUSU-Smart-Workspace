@@ -360,6 +360,26 @@ async function main() {
   assert.deepEqual(Array.from(naturePage.page.data.rowNatureOptions), [copy.choose]);
   console.log('PASS 组织岗位性质用于默认值及逐行修改，刷新保留选择、角色重置清理选项');
   {
+    const row = { rowNumber: 7, name: '示例', candidates: [
+      { assignmentId: 'a', assignmentNature: 'office' }, { assignmentId: 'b', assignmentNature: 'team' },
+      { assignmentId: 'c', assignmentNature: 'retired' }, { assignmentId: 'd', assignmentNature: '' },
+      { assignmentId: 'e', assignmentNature: 'team', assignmentNatureName: '已核定' }
+    ], decision: { assignmentIds: ['a'] } };
+    const metadata = { status: 'success', fields: [], natures: [{ id: 'team', name: '兼职' }, { id: 'office', name: '专职' }] };
+    const { page } = createPage(async ({ name }) => name === 'getHrImportMetadata' ? metadata : { status: 'success', row }, file);
+    await page.loadMetadata();
+    await page.openRow(7, 'select');
+    assert.deepEqual(Array.from(page.data.pickerOptions, item => item.assignmentNatureLabel), ['专职', '兼职', '', '', '已核定']);
+    assert.deepEqual(Array.from(page.data.pickerValue), ['a']);
+    assert.equal(row.candidates[0].assignmentNatureLabel, undefined);
+    page.preview = () => {};
+    page.confirmPicker({ detail: { keys: ['b'] } });
+    assert.deepEqual(JSON.parse(JSON.stringify(page._decisions.rows[7])), { mode: 'update', assignmentIds: ['b'] });
+    page.resetSession();
+    await page.openRow(7, 'select');
+    assert.equal(page.data.pickerOptions[0].assignmentNatureLabel, '');
+  }
+  {
     const row = { rowNumber: 7, name: '示例', values: { department: '甲部', workGroup: '原表文字' }, candidates: [], decision: {} };
     const sample = { fileName: 'test.xlsx', headers: [copy.department, copy.workGroup], rows: [['甲部', '原表文字']], rowNumbers: [7] };
     const metadata = { status: 'success', fields: [], departments: [{ name: '甲部' }, { name: '乙部' }],

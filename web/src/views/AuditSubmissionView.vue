@@ -37,12 +37,13 @@
           <p v-else-if="submittedAssignmentText" class="hero-subtitle audit-submitted-at">{{ submittedAssignmentText }}</p>
         </div>
         <div class="row row-wrap">
-          <span v-if="submission.templateName" class="chip chip-sky">{{ submission.templateName }}</span>
+          <strong v-if="submission.templateName" class="hero-subtitle audit-template-name">{{ submission.templateName }}</strong>
           <span v-if="submission.status !== 'draft'" class="hero-subtitle audit-submitted-at">{{ copy.audit.submittedAtLabel }} {{ detailTimeText(submission.createdAt, submission.createdAtReviewStatus) }}</span>
         </div>
       </section>
 
       <p v-if="loadNotice" role="alert" class="notice-line audit-alert">{{ loadNotice }} <button class="btn-quiet" :disabled="loading || submitting" @click="load">{{ signing.retry }}</button></p>
+      <p v-else-if="actionNotice?.target === 'handled'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
 
       <section v-if="directSteps.length" class="card stack">
         <div v-if="directMaterialSteps.length" class="stack-tight">
@@ -65,26 +66,25 @@
             <div v-for="file in files" :key="file.id" class="list-row stack">
               <strong>{{ file.fileName }}</strong>
               <div class="row row-wrap">
-                <button v-if="['sign','both','either'].includes(activeStep.actionType)" class="btn-quiet" @click="openMaterial(file,'signature')">{{ signing.signature }}</button>
-                <button v-if="['estamp','stamp','both','either'].includes(activeStep.actionType)" class="btn-quiet" @click="openMaterial(file,'stamp')">{{ signing.stamp }}</button>
-                <button v-if="['sign','both','either'].includes(activeStep.actionType)" class="btn-quiet" @click="openSigning(file,'pen')">{{ signing.addInk }}</button>
-                <button class="btn-quiet" @click="openSigning(file,'browse')">{{ signing.browse }}</button>
+                <button v-if="['sign','both','either'].includes(activeStep.actionType)" class="btn-quiet" :disabled="draftLocked" @click="openMaterial(file,'signature')">{{ signing.signature }}</button>
+                <button v-if="['estamp','stamp','both','either'].includes(activeStep.actionType)" class="btn-quiet" :disabled="draftLocked" @click="openMaterial(file,'stamp')">{{ signing.stamp }}</button>
+                <button v-if="['sign','both','either'].includes(activeStep.actionType)" class="btn-quiet" :disabled="draftLocked" @click="openSigning(file,'pen')">{{ signing.addInk }}</button>
+                <button class="btn-quiet" :disabled="draftLocked" @click="openSigning(file,'browse')">{{ signing.browse }}</button>
               </div>
               <div v-for="material in draftMaterials.filter(item=>item.fileId===file.id).reverse()" :key="material._idx" class="row row-wrap">
                 <span>{{ material.stampName || signing.signature }} · {{ signing.page }} {{ material.page || 1 }}</span>
-                <button class="btn-quiet" @click="openSigning(file,String(material._idx).startsWith('ink_')?'pen':'move',material._idx)">{{ String(material._idx).startsWith('ink_') ? signing.signAgain : signing.move }}</button>
-                <button class="btn-quiet btn-quiet-danger" @click="removeMaterial(material._idx)">{{ signing.remove }}</button>
+                <button class="btn-quiet" :disabled="draftLocked" @click="openSigning(file,String(material._idx).startsWith('ink_')?'pen':'move',material._idx)">{{ String(material._idx).startsWith('ink_') ? signing.signAgain : signing.move }}</button>
+                <button class="btn-quiet btn-quiet-danger" :disabled="draftLocked" @click="removeMaterial(material._idx)">{{ signing.remove }}</button>
               </div>
             </div>
           </div>
           <div v-if="!selectedDirectStep && nextStep?.allowApproverDesignation === true" class="stack-tight">
             <span class="field-label">{{ nativeCopy.copy_3fc6899daa }}</span>
-            <button class="btn-quiet next-approver-choice" :disabled="pickerLoading || submitting || readFailed || !!draft?.locked" @click="openNextPicker">{{ nativeCopy.copy_759682a69b }}</button>
+            <button class="btn-quiet next-approver-choice" :disabled="pickerLoading || draftLocked" @click="openNextPicker">{{ nativeCopy.copy_759682a69b }}</button>
             <AppLoading v-if="pickerLoading" :text="copy.common.loading" />
             <span v-for="item in selectedNext" :key="item.assignmentId" class="chosen-approver">
               <strong>{{ item.name }}</strong>
-              <AssignmentTags v-if="item.department || item.departmentName || item.workGroup || item.workGroupName" :assignment="item" />
-              <span v-else>{{ item.assignmentLabel }}</span>
+              <AssignmentTags :assignment="item" />
             </span>
             <p v-if="pickerNotice" class="notice-line">{{ pickerNotice }}</p>
           </div>
@@ -92,13 +92,13 @@
             <span class="field-label">{{ copy.audit.approveCommentLabel }}</span>
             <textarea
               v-model="approveComment"
-              :disabled="submitting || readFailed || !!draft?.locked"
+              :disabled="draftLocked"
               class="field-input field-textarea"
               :placeholder="copy.audit.approveCommentPlaceholder"
             ></textarea>
           </label>
           <p v-if="actionNotice?.target === 'approve'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
-          <button v-if="!selectedDirectStep" type="button" class="btn btn-primary" :disabled="submitting || readFailed || !!(draft && draft.locked)" @click="onApprove">
+          <button v-if="!selectedDirectStep" type="button" class="btn btn-primary" :disabled="draftLocked" @click="onApprove">
             {{ copy.audit.actionApprove }}
           </button>
           <label v-if="!selectedDirectStep" class="field">
@@ -106,7 +106,7 @@
             <textarea
               ref="reasonField"
               v-model="rejectReason"
-              :disabled="submitting || readFailed || !!draft?.locked"
+              :disabled="draftLocked"
               class="field-input field-textarea"
               :aria-invalid="actionNotice?.target === 'reason' || undefined"
               :aria-describedby="actionNotice?.target === 'reason' ? 'audit-rejection-error' : undefined"
@@ -114,7 +114,7 @@
             ></textarea>
           </label>
           <p v-if="actionNotice?.target === 'reason' || actionNotice?.target === 'reject'" id="audit-rejection-error" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
-          <button v-if="!selectedDirectStep" type="button" class="btn btn-danger" :disabled="submitting || readFailed || !!draft?.locked" @click="onReject">
+          <button v-if="!selectedDirectStep" type="button" class="btn btn-danger" :disabled="draftLocked" @click="onReject">
             {{ copy.audit.actionReject }}
           </button>
         </template>
@@ -185,9 +185,11 @@
         @cancel="materialFile=null" @draw="openBlankSignature" @select="addMaterial" />
       <PersonnelPicker v-if="pickerVisible" :title="nativeCopy.copy_759682a69b" :options="pickerOptions" :value="selectedNext" :busy="pickerLoading" @cancel="pickerVisible=false" @confirm="confirmNextPicker"><p v-if="pickerLoading"><AppLoading :text="copy.common.loading" /></p></PersonnelPicker>
 
-      <section v-if="canWithdraw" class="card stack">
+      <section v-if="canWithdraw || resubmitHint" class="card stack">
+        <p v-if="resubmitHint" id="audit-resubmit-hint" class="muted" role="status">{{ resubmitHint }}</p>
         <p v-if="actionNotice?.target === 'withdraw'" role="alert" class="notice-line audit-alert">{{ actionNotice.text }}</p>
-        <button type="button" class="btn btn-secondary" :disabled="submitting || readFailed" @click="onWithdraw">
+        <button v-if="canWithdraw" type="button" class="btn btn-secondary" :aria-describedby="resubmitHint ? 'audit-resubmit-hint' : undefined"
+          :disabled="submitting || readFailed" @click="onWithdraw">
           {{ copy.audit.actionWithdraw }}
         </button>
       </section>
@@ -238,10 +240,11 @@ import {
 } from '@/runtime/audit.js';
 import { confirmAction } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
-import { completeMessageReceipt, cancelMessageReceipt } from '@/runtime/messageReceipt.js';
+import { completeMessageReceipt, cancelMessageReceipt, messageReceiptForRoute } from '@/runtime/messageReceipt.js';
 
 const route = useRoute();
 const router = useRouter();
+const notificationReceipt = messageReceiptForRoute(route);
 
 const detailPage = ref(null);
 const reasonField = ref(null);
@@ -252,6 +255,7 @@ const submitting = ref(false);
 const loadNotice = ref('');
 const readFailed = ref(false);
 let pendingReadNotice = '';
+let approvalAlreadyHandled = false;
 const approveComment = ref('');
 const rejectReason = ref('');
 const draft=ref(null), materialFile=ref(null), materialKind=ref(''), stampDirectory=ref(null), roundExpanded=ref({});
@@ -260,6 +264,7 @@ const pickerVisible=ref(false), pickerLoading=ref(false), pickerNotice=ref(''), 
 const requests=auditRequests();
 let alive=true,requestSequence=0;
 const draftMaterials = computed(() => materialsOfAuditDraft(draft.value));
+const draftLocked = computed(() => submitting.value || readFailed.value || !draft.value || draft.value.locked);
 function returnList() {
   const { back, auditList } = router.options.history.state;
   for (const path of [back, auditList]) {
@@ -303,7 +308,15 @@ function openBlankSignature(){
   materialFile.value=null;setSigningHandoff(handoff);router.push({name:'auditSigning'});
 }
 function addMaterial(row){const file=materialFile.value,kind=materialKind.value,rollback=clone(draft.value);const material={layerOrder:nextLayerOrder(),_idx:kind+'_'+Date.now()+'_'+Math.random().toString(36).slice(2),fileId:file.id,signatureType:kind==='stamp'?'stamp':'signature',imageData:row.imageData,stampId:kind==='stamp'?row.id:'',stampName:kind==='stamp'?row.name:'',stampAssignmentId:row.assignmentId,positionX:0.5,positionY:0.3,size:1,rotation:0,page:1};recordMaterial(signingDrafts.file(draft.value,file.id).history,draft.value.materials,material);materialFile.value=null;openSigning(file,'move',material._idx,rollback);}
-function removeMaterial(id){const material=draftMaterials.value.find(item=>item._idx===id);if(!material)return;const file=signingDrafts.file(draft.value,material.fileId);deleteLayer(file.history,draft.value.materials,material.page||1,String(id).startsWith('ink_')?material.inkLayerId||id.slice(('ink_'+material.fileId+'_').length):id);file.exports=file.exports.filter(item=>item._idx!==id);}
+function removeMaterial(id) {
+  if (draftLocked.value) return;
+  const material = draftMaterials.value.find(item => item._idx === id);
+  if (!material) return;
+  const file = signingDrafts.file(draft.value, material.fileId);
+  const layer = String(id).startsWith('ink_') ? material.inkLayerId || id.slice(('ink_' + material.fileId + '_').length) : id;
+  deleteLayer(file.history, draft.value.materials, material.page || 1, layer);
+  file.exports = file.exports.filter(item => item._idx !== id);
+}
 
 const displayName = computed(() => {
   const context = session.context || {};
@@ -428,6 +441,13 @@ const canWithdraw = computed(() => {
   return submission.value.status === 'in_progress' || submission.value.status === 'rejected';
 });
 
+const resubmitHint = computed(() => {
+  if (readFailed.value || detail.value?.userIsSubmitter !== true || detail.value.canUpdateSubmission !== true) return '';
+  if (submission.value.status === 'rejected') return copy.audit.rejectedResubmitHint;
+  if (submission.value.status === 'withdrawn') return copy.audit.withdrawnResubmitHint;
+  return '';
+});
+
 function stepTitle(step) {
   const order = Number(step.sortOrder);
   return step.stepName || (Number.isInteger(order) && order > 0 ? nativeCopy.stepNumber(order) : nativeCopy.copy_265568fe85);
@@ -526,28 +546,40 @@ function activateStepDraft(request) {
 
 async function load() {
   const request=++requestSequence;
+  const submissionId = route.params.id;
+  const contextId = session.context?.contextId;
+  const current = () => alive && request === requestSequence && contextId === session.context?.contextId
+    && submissionId === route.params.id;
   loading.value = !detail.value;
   readFailed.value = true;
   loadNotice.value = '';
   actionNotice.value = null;
   try {
-    const result = await requests.call('getSubmissionDetail', { submissionId: route.params.id });
-    if(!alive || request!==requestSequence)return;
+    const result = await requests.call('getSubmissionDetail', { submissionId });
+    if (!current()) return;
     requireSuccess(result, copy.audit.loadFailed);
+    if (!submissionId || result.submission?.id !== submissionId) throw new Error(copy.audit.loadFailed);
+    const previousStep = activeStep.value;
     detail.value = result;
+    if (previousStep?.id !== activeStep.value?.id || previousStep?.round !== activeStep.value?.round) rejectReason.value = '';
+    activateStepDraft(request);
+    if (approvalAlreadyHandled) showActionNotice('handled', nativeCopy.approvalAlreadyHandled);
+    approvalAlreadyHandled = false;
     pendingReadNotice = '';
     readFailed.value = false;
-    activateStepDraft(request);
-    await completeMessageReceipt(route);
+    loading.value = false;
+    await nextTick();
+    if (!current()) return;
+    if (notificationReceipt) await completeMessageReceipt(route);
+    if (!current()) return;
     try {
-      await callApi('markSubmissionRead', { submissionId: route.params.id });
+      await callApi('markSubmissionRead', { submissionId });
     } catch (_) {}
   } catch (error) {
-    if (!alive || request !== requestSequence) return;
-    cancelMessageReceipt();
+    if (!current()) return;
     loadNotice.value = pendingReadNotice || errorText(error, copy.audit.loadFailed);
   } finally {
-    if (alive && request === requestSequence) {
+    if (current()) {
       loading.value = false;
       if (loadNotice.value) revealNotice();
     }
@@ -556,11 +588,12 @@ async function load() {
 
 async function writeAction(name, data) {
   try {
-    requireSuccess(await callApi(name, data));
-    pendingReadNotice = signing.pendingRead;
+    const result = requireSuccess(await callApi(name, data));
+    approvalAlreadyHandled = result.idempotent === true && name !== 'withdrawSubmission';
+    pendingReadNotice = approvalAlreadyHandled ? nativeCopy.approvalAlreadyHandled : signing.pendingRead;
     return true;
   } catch (error) {
-    if (!auditResultUnknown(error)) throw error;
+    if (!auditResultUnknown(error) && error?.statusCode !== 408 && error?.status !== 'error') throw error;
     pendingReadNotice = name === 'withdrawSubmission' ? nativeCopy.copy_14ebfed982 : nativeCopy.copy_0531ed9e78;
     readFailed.value = true;
     loadNotice.value = pendingReadNotice;
@@ -673,7 +706,7 @@ async function onWithdraw() {
   if (readFailed.value || submitting.value || !canWithdraw.value) return;
   const confirmed = await confirmAction({
     title: copy.audit.withdrawConfirmTitle,
-    body: copy.audit.withdrawConfirmBody,
+    body: submission.value.status === 'rejected' ? copy.audit.withdrawRejectedConfirmBody : copy.audit.withdrawConfirmBody,
     confirmText: copy.audit.actionWithdraw,
     cancelText: copy.common.cancel,
     danger: true
@@ -714,17 +747,22 @@ watch(rejectReason, value => {
 watch(() => route.query.directStep, () => { if (detail.value && !readFailed.value) activateStepDraft(requestSequence); });
 watch(approveComment,value=>{if(draft.value)draft.value.comment=value;});
 onBeforeRouteLeave(()=>session.status!=='authenticated'||!submitting.value);
-onBeforeUnmount(()=>{alive=false;requestSequence+=1;requests.dispose();});
+onBeforeUnmount(()=>{
+  alive=false;requestSequence+=1;requests.dispose();
+  if (notificationReceipt) cancelMessageReceipt(notificationReceipt);
+});
 </script>
 
 <style scoped>
 .audit-approver { font-weight: var(--ui-weight-emphasis); }
+#audit-resubmit-hint { text-wrap: balance; }
 .audit-round-heading[aria-expanded="true"] .audit-round-chevron { transform: rotate(90deg); }
 .audit-step-state { gap: var(--ui-label-gap); }
 .next-approver-choice { min-height:var(--ui-field-control-height); }
 .chosen-approver { display:flex; flex-wrap:wrap; align-items:center; min-width:0; gap:var(--ui-inline-gap); overflow-wrap:anywhere; }
 .audit-submitter-label { gap: var(--ui-inline-gap); max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .audit-submitted-at { margin-top: 0; font-size: var(--ui-type-caption); }
+.audit-template-name { margin-top: 0; color: var(--ui-on-primary); font-size: var(--ui-type-body); }
 .audit-number { margin-top: 0; color: var(--ui-on-primary); font-size: var(--ui-type-meta); font-weight: 600; }
 .audit-alert, .field-textarea[aria-invalid="true"] { scroll-margin-block-start: calc(var(--ui-navbar-height) + var(--ui-list-gap)); }
 .audit-alert { overflow-wrap: anywhere; scroll-margin-block-end: calc(var(--ui-control-height) + var(--ui-card-gap) + var(--ui-card-padding-y)); }

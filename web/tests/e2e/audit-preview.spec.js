@@ -31,6 +31,7 @@ test('step preview separates requirements, groups and people and does not leak r
   await page.goto('/web/audit/create');
   const preview = page.locator('.audit-preview');
   await expect(preview.locator('li')).toHaveCount(2);
+  await expect(preview.locator('li :is(details, summary, [role="button"], [aria-expanded])')).toHaveCount(0);
   await expect(preview.getByText(detailCopy.stepNumber(1), { exact: true })).toBeVisible();
   await expect(preview.getByText(detailCopy.copy_c9695bb971, { exact: true })).toBeVisible();
   await expect(preview.getByText(signing.either, { exact: true })).toBeVisible();

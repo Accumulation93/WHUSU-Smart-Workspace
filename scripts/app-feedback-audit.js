@@ -118,6 +118,14 @@ const component = '/components/app-toast/app-toast';
 assert.strictEqual(config.usingComponents['app-toast'], component);
 assert(JSON.parse(read(path.join(root, component + '.json'))).component);
 for (const ext of ['.js', '.wxml', '.wxss']) assert(fs.existsSync(path.join(root, component + ext)));
+// 行尾的百分数按整体移到下一行，过长的编号和网址仍可折行，保留正文中已有的换行。
+const styles = read(path.join(root, component + '.wxss')).replace(/\/\*[\s\S]*?\*\//g, '');
+const contentRules = Array.from(styles.matchAll(/\.app-feedback-content\s*\{([^}]*)\}/g), match => match[1]);
+const contentStyle = Object.fromEntries(contentRules.flatMap(rule =>
+  rule.split(';').filter(line => line.includes(':')).map(line => line.split(':').map(part => part.trim()))));
+assert.strictEqual(contentStyle['word-break'], 'normal', '消息正文不得在行尾拆开百分数');
+assert.strictEqual(contentStyle['overflow-wrap'], 'anywhere', '消息正文须允许长编号和网址折行');
+assert.strictEqual(contentStyle['white-space'], 'pre-wrap', '消息正文须保留手动换行');
 for (const route of pages) {
   const json = path.join(root, route + '.json');
   const local = fs.existsSync(json) && JSON.parse(read(json)).usingComponents;

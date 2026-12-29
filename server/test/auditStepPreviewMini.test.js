@@ -118,7 +118,11 @@ test('修改仅复用已指定的姓名，原候选与未证实的一人多岗�
 
 test('创建与修改共用步骤展示，审批人和时间分开强调', () => {
   const markup = fs.readFileSync(file.slice(0, -2) + 'wxml', 'utf8');
-  assert.equal(markup.split('template is="approvalSteps"').length - 1, 4);
+  const previews = markup.split('\n').filter(line => line.includes('template is="approvalSteps"'));
+  assert.equal(previews.filter(line => !line.includes('readOnly: true')).length, 4);
+  assert.equal(previews.filter(line => line.includes('readOnly: true')).length, 2);
+  assert.ok(markup.includes('wx:if="{{!readOnly && isTemplate && item.stepIndex === 1'));
+  assert.ok(markup.includes('wx:elif="{{!readOnly && !isTemplate}}"'));
   assert.ok(markup.includes('item.stepIndex === 1 && item.allowApproverDesignation'));
   assert.ok(!markup.includes('item.approverDesc'));
   const emphasis = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/styles/content-emphasis.wxss'), 'utf8');

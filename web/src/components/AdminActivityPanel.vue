@@ -14,7 +14,7 @@
         <label class="field"><span class="field-label">{{ ui.copy_296051824f }}</span><input v-model="form.startDate" class="field-input" type="date" :disabled="blocked" /></label>
         <label class="field"><span class="field-label">{{ ui.copy_932ce40cfb }}</span><input v-model="form.endDate" class="field-input" type="date" :disabled="blocked" /></label>
       </div>
-      <div v-if="form.targetKind !== 'object'" class="field"><span class="field-label">{{ ui.copy_dbeac75f6f }}</span><span class="chip chip-blue">{{ ui.copy_9fc4793280 }}</span></div>
+      <div v-if="form.targetKind !== 'object'" class="row row-wrap"><span class="field-label">{{ ui.copy_dbeac75f6f }}</span><span class="muted">{{ ui.copy_9fc4793280 }}</span></div>
       <label class="field"><span class="field-label">{{ extension.targetKind }}</span><select v-model="form.targetKind" class="field-input" :disabled="blocked"><option value="person">{{ extension.person }}</option><option value="object">{{ extension.object }}</option></select></label>
       <section v-if="form.targetKind === 'object'" class="stack">
         <strong>{{ extension.targets }}</strong>
@@ -38,11 +38,11 @@
         <button type="button" class="btn btn-secondary" :disabled="blocked" @click="addObject">{{ extension.createObject }}</button>
       </section>
       <label class="field"><span class="field-label">{{ extension.visibility }}</span><select class="field-input" :value="form.visibility?.mode || 'all'" :disabled="blocked" @change="setVisibility($event.target.value)"><option value="all">{{ extension.visibilityAll }}</option><option value="specified">{{ extension.visibilityRestricted }}</option></select></label>
-      <ScoringGuidance :rows="visibilityGuidance" />
+      <ScoringGuidance>{{ extension.visibilityHelp }}</ScoringGuidance>
+      <AppLoading v-if="candidatesLoading" />
+      <div v-if="candidateNotice && needsCandidates()" class="stack-tight" role="alert"><ScoringGuidance warning>{{ candidateNotice }}</ScoringGuidance><button type="button" class="btn-quiet" :disabled="blocked" @click="loadVisibilityCandidates()">{{ personnel.dictionaryRetry }}</button></div>
       <div v-if="form.visibility?.mode === 'specified'" class="stack">
         <ScoringGuidance>{{ extension.visibilityGroups.unionHelp }}</ScoringGuidance>
-        <AppLoading v-if="candidatesLoading" />
-        <div v-if="candidateNotice" class="stack-tight" role="alert"><ScoringGuidance warning>{{ candidateNotice }}</ScoringGuidance><button type="button" class="btn-quiet" :disabled="blocked" @click="loadVisibilityCandidates()">{{ personnel.dictionaryRetry }}</button></div>
         <ScoringVisibilityGroups :groups="form.visibility.conditionGroups || []" :dictionaries="visibilityDictionaries" :disabled="blocked || !!candidateNotice" @update:groups="setConditionGroups" />
         <section class="list-row stack activity-row">
           <strong class="section-title">{{ extension.visibilityAssignments }}</strong>
@@ -130,7 +130,6 @@ const vObjectDescription = {
   unmounted(element) { element.removeEventListener('input',fitObjectDescriptionEvent);descriptionObservers.get(element)?.disconnect();descriptionObservers.delete(element); }
 };
 function fitObjectDescriptionEvent(event) { fitObjectDescription(event.target); }
-const visibilityGuidance = ['scoring', 'results'].map(key => ({ label: extension.visibilityRules[key], value: extension.visibilityRules[key + 'Value'] }));
 const sourcesLoading=ref(false),sourcePicker=ref(false),sourceTypes=ref([]),sourceType=ref(''),sourceObjects=ref([]);
 async function loadSourceTypes(){if(blocked.value||sourcesLoading.value)return;const expected=scope(),id=form.value.id;sourcesLoading.value=true;try{const result=requireSuccess(await callApi('getScoreObjectCandidates',{activityId:id || undefined}));if(disposed||expected!==scope()||id!==form.value.id)return;sourceTypes.value=result.types || [];if(!sourceTypes.value.length)actionNotice.value=extension.noSourceTypes;}catch(error){if(!disposed&&expected===scope())actionNotice.value=errorText(error,extension.sourceLoadFailed);}finally{if(!disposed&&expected===scope())sourcesLoading.value=false;}}
 const sourceGroups = computed(() => workGroupIndex(visibilityDictionaries.value));
@@ -201,6 +200,10 @@ function setVisibility(mode) {
   if (mode === 'specified') loadVisibilityCandidates();
 }
 function setConditionGroups(groups) { if (!blocked.value) form.value.visibility={...form.value.visibility,conditionGroups:groups}; }
+function needsCandidates() {
+  return form.value.visibility?.mode === 'specified' || (form.value.targetKind === 'object'
+    && form.value.objects?.some(row => row.sourceType === 'hr.workGroups'));
+}
 function addObject() { if (!blocked.value) { if (!Array.isArray(form.value.objects)) form.value.objects=[]; form.value.objects.push({name:'',description:'',groupName:''}); expandedObjectIndexes.value=[form.value.objects.length-1]; } }
 async function removeObject(index) {
   if (blocked.value) return;
@@ -229,7 +232,7 @@ let disposed = false;
 const scope = () => [session.context?.organizationId, session.context?.contextId].join('|');
 function reset() {
   expandedObjectIndexes.value=[];
-  Object.assign(form.value, { id: '', name: '', description: '', startDate: '', endDate: '', targetKind:'person', objects:[], visibility:{mode:'all',assignmentIds:[],conditionGroups:[]} });
+  Object.assign(form.value, { id: '', name: '', description: '', startDate: '', endDate: '', targetKind:'person', hadObjects:false, objects:[], visibility:{mode:'all',assignmentIds:[],conditionGroups:[]} });
   candidateNotice.value='';visibilityDictionaries.value={};
   actionNotice.value = '';candidates.value=[];sourceTypes.value=[];sourceObjects.value=[];sourcePicker.value=false;visibilityPicker.value=false;
 }
@@ -237,15 +240,15 @@ async function edit(row) {
   if (blocked.value || !canUpdateRecord.value) return;
   const expected = scope();
   expandedObjectIndexes.value=[];
-  Object.assign(form.value, { id: row.id, name: row.name, description: row.description || '', startDate: row.startDate || '', endDate: row.endDate || '', targetKind:row.targetKind || 'person', objects:JSON.parse(JSON.stringify(row.objects || [])), visibility:JSON.parse(JSON.stringify(row.visibility || {mode:'all',assignmentIds:[]})) });
+  Object.assign(form.value, { id: row.id, name: row.name, description: row.description || '', startDate: row.startDate || '', endDate: row.endDate || '', targetKind:row.targetKind || 'person',
+    hadObjects: row.targetKind === 'object' && !!row.objects?.length,
+    objects:JSON.parse(JSON.stringify(row.objects || [])), visibility:JSON.parse(JSON.stringify(row.visibility || {mode:'all',assignmentIds:[]})) });
   actionNotice.value = '';
   candidateNotice.value='';visibilityDictionaries.value={};
   candidates.value = [];
   await nextTick(); editor.value?.scrollIntoView({ block: 'start' });
   if (disposed || expected !== scope() || form.value.id !== row.id) return;
-  if (form.value.visibility?.mode === 'specified' || form.value.objects.some(row => row.sourceType === 'hr.workGroups')) {
-    await loadVisibilityCandidates();
-  }
+  if (needsCandidates()) await loadVisibilityCandidates();
 }
 async function load() {
   const request = ++generation;
@@ -259,6 +262,10 @@ async function load() {
     rows.value = result.list;
     loadNotice.value = '';
     if (props.state.resetAfterRead) { props.state.resetAfterRead = false; reset(); }
+    else if (!busy.value && canWriteRecord.value && needsCandidates()) {
+      loading.value = false;
+      await loadVisibilityCandidates();
+    }
     return true;
   } catch (error) {
     if (current()) loadNotice.value = errorText(error, messages.copy_8b63ce8619);
@@ -272,7 +279,15 @@ async function save() {
   const emptyGroup = (visibility.conditionGroups || []).findIndex(group => !['natureIds','departmentIds','identityCategoryIds','workGroupIds'].some(key => group[key]?.length));
   if (emptyGroup >= 0) { actionNotice.value=extension.visibilityGroups.emptyGroupError.replace('{index}',emptyGroup+1); return; }
   const { id, description, startDate, endDate } = form.value;
-  const payload = { id, name: form.value.name.trim(), description, startDate, endDate, targetKind:form.value.targetKind || 'person', objects:form.value.objects || [], visibility, locationPolicy: { enabled: false } };
+  const targetKind = form.value.targetKind || 'person';
+  const objects = form.value.objects || [];
+  if (targetKind === 'person' && id && objects.some(row => row.id || row.objectId)) {
+    actionNotice.value = extension.removeObjectsBeforePerson;
+    return;
+  }
+  const payload = { id, name: form.value.name.trim(), description, startDate, endDate, targetKind, visibility, locationPolicy: { enabled: false } };
+  if (targetKind === 'object') payload.objects = objects;
+  else if (!id || form.value.hadObjects) payload.objects = [];
   const expected = scope();
   busy.value = true; actionNotice.value = '';
   try {
@@ -281,7 +296,10 @@ async function save() {
     props.state.resetAfterRead = true;
     await load();
     if (!disposed && expected === scope() && loadNotice.value) showToast(messages.copy_111cdb08d2);
-  } catch (error) { if (!disposed && expected === scope()) actionNotice.value = errorText(error, messages.copy_215e3c57da); }
+  } catch (error) {
+    if (!disposed && expected === scope()) actionNotice.value = error.status === 'scoring_activity_kind_locked'
+      ? extension.errors.targetKindLocked : errorText(error, messages.copy_215e3c57da);
+  }
   finally { if (!disposed && expected === scope()) busy.value = false; }
 }
 async function act(row, action) {
@@ -307,6 +325,9 @@ async function act(row, action) {
   finally { if (current()) busy.value = false; }
 }
 watch(() => busy.value || visibilityPicker.value || sourcesLoading.value || sourcePicker.value, value => emit('busy', value), { flush: 'sync' });
+watch(() => form.value.targetKind, kind => {
+  if (kind === 'object' && actionNotice.value === extension.removeObjectsBeforePerson) actionNotice.value = '';
+});
 watch(scope, () => {expandedObjectIndexes.value=[];candidates.value=[];visibilityDictionaries.value={};candidateNotice.value='';sourceTypes.value=[];sourceObjects.value=[];sourcePicker.value=false;visibilityPicker.value=false;load();}, { immediate: true });
 onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 </script>
@@ -321,7 +342,6 @@ onBeforeUnmount(() => { disposed = true; generation++; emit('busy', false); });
 .activity-date-facts { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,3fr); gap: var(--ui-label-gap) var(--ui-inline-gap); margin: 0; padding: var(--ui-control-padding-y) var(--ui-control-padding-x); border: var(--ui-field-border); border-radius: var(--ui-field-radius); background: var(--ui-field-bg); font-size: var(--ui-type-body); line-height: var(--ui-leading-body); }
 .activity-date-facts dt { color: var(--ui-text-muted); }
 .activity-date-facts dd { min-width: 0; margin: 0; color: var(--ui-text-body); overflow-wrap: anywhere; }
-.field > .chip { align-self: flex-start; justify-self: start; }
 form { scroll-margin-top: var(--ui-navbar-height); }
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-inline-gap); }
 .switch-row > .stack-tight { min-width: 0; }

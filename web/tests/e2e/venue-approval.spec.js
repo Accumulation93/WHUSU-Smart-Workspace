@@ -5,6 +5,7 @@ import extension from '../../src/locales/zh-CN/shared/scoringExtension.js';
 import picker from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import manage from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
 import feedback from '../../src/locales/zh-CN/shared/requestFeedback.js';
+import directCopy from '../../src/locales/zh-CN/shared/approvalDirect.js';
 import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
 
 const pending = { id: 'booking-1', title: 'Booking A', venueName: 'Room A', userName: 'Applicant', description: 'Long booking description '.repeat(40),
@@ -27,7 +28,7 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   await page.route('**/api/listPendingVenueApprovals', route => { reads++; return route.fulfill({ json: { status: 'success', pending: rows } }); });
   await page.route('**/api/listVenueApproverCandidates', route => route.fulfill({ json: { status: 'success', candidates: [
     { name: 'Person A', assignmentId: 'assignment-1', assignmentLabel: 'Role A', assignment: { assignmentId: 'assignment-1', departmentName: 'Department A' } },
-    { name: 'Person A', assignmentId: 'assignment-2', assignmentLabel: 'Role B', assignment: { assignmentId: 'assignment-2', departmentName: 'Department B' } }
+    { name: 'Person A', assignmentId: 'assignment-2', assignmentLabel: 'Role B', assignment: { assignmentId: 'assignment-2', departmentName: 'Department B', assignmentKind: 'kind-b', assignmentNatureLabel: 'Part time' } }
   ] } }));
   await page.route('**/api/approveVenueBookingStep', route => { submitted = route.request().postDataJSON(); rows = []; return route.fulfill({ json: { status: 'success' } }); });
   await page.goto(admin ? '/web/venue/manage' : '/web/venue/pending');
@@ -46,16 +47,19 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   async function chooseAssignment(department) {
     const row = selection.locator('.personnel-option').filter({ has: page.getByText(department, { exact: true }) });
     await expect(row.locator('.list-row-title')).toHaveText('Person A');
-    await expect(row.locator('.chip-orange')).toHaveText(relations.natureMissing);
+    await expect(row.locator('.chip-orange')).toHaveText(department === 'Department B' ? 'Part time' : relations.natureMissing);
     await expect(row.locator('.chip-blue')).toHaveText(department);
     await row.click();
     await expect(row).toHaveAttribute('aria-pressed', 'true');
   }
+  await selection.getByRole('combobox', { name: relations.nature, exact: true }).selectOption('Part time');
+  await expect(selection.locator('.personnel-option')).toHaveCount(1);
   await chooseAssignment('Department B');
   await selection.getByRole('button', { name: picker.confirm, exact: true }).click();
   const choice = dialog.getByRole('button', { name: ui.copy_6986f4a5fd, exact: true });
   const table = dialog.locator('.readonly-person-table');
   await expect(table.locator('tbody tr')).toHaveCount(1);
+  await expect(table.locator('.chip-orange')).toHaveText('Part time');
   await expect(table).toContainText('Role B');
   await expect(choice).toHaveText(ui.copy_6986f4a5fd);
   await choice.click();
@@ -93,10 +97,37 @@ test(`pending venue approval saves and rereads in ${admin ? 'management tab' : '
   expect(geometry).toEqual({ inside: true, overlap: false, overflow: false });
   await dialog.getByRole('button', { name: ui.copy_49ef170f0b }).click();
   await expect.poll(() => reads).toBe(2);
-  expect(submitted).toEqual({ id: 'booking-1', comment: 'Approved by current role', flowId: 'flow-1', nextApproverAssignmentIds: ['assignment-2'] });
+  expect(submitted).toEqual({ id: 'booking-1', comment: 'Approved by current role', flowId: 'flow-1', expectedStepIndex: 0, nextApproverAssignmentIds: ['assignment-2'] });
   await expect(page.getByText(ui.copy_a14c4e583b, { exact: true })).toBeVisible();
   await expect(page.locator('body')).not.toHaveCSS('overflow', 'hidden');
 });
+}
+
+for (const result of [
+  { status: 'invalid_state', code: 'venue_approval_changed', bookingStatus: 'pending' },
+  { status: 'success', idempotent: true, bookingStatus: 'cancelled' }
+]) {
+  test(`venue approval blocks resubmission after a ${result.bookingStatus} conflict`, async ({ page }) => {
+    await mockApi(page);
+    let writes = 0;
+    await page.route('**/api/listPendingVenueApprovals', route => route.fulfill({ json: { status: 'success', pending: writes ? [] : [pending] } }));
+    await page.route('**/api/approveVenueBookingStep', route => {
+      writes++;
+      expect(route.request().postDataJSON()).toMatchObject({ id: pending.id, flowId: 'flow-1', expectedStepIndex: 0 });
+      return route.fulfill({ json: result });
+    });
+    await page.goto('/web/venue/pending');
+    await page.getByRole('button', { name: ui.copy_1bb7eb3e1a, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: pending.title });
+    const submit = dialog.getByRole('button', { name: ui.copy_49ef170f0b });
+    await submit.click();
+    await expect(dialog.getByRole('alert')).toHaveText(directCopy.directApproveChanged);
+    await expect(submit).toBeDisabled();
+    await expect(page.getByText(ui.stepApproved)).toHaveCount(0);
+    await dialog.getByRole('button', { name: ui.copy_06dbb49961 }).click();
+    await expect(page.getByText(ui.copy_a14c4e583b, { exact: true })).toBeVisible();
+    expect(writes).toBe(1);
+  });
 }
 
 test('venue rejection preserves the dialog on failure and permits retry', async ({ page }) => {
@@ -151,7 +182,7 @@ test('unconfirmed venue rejection reveals the outcome inside a long detail dialo
   await expect.poll(() => reads).toBe(2);
   await expect(page.getByText(ui.copy_a14c4e583b, { exact: true })).toBeVisible();
   expect(writes).toHaveLength(1);
-  expect(writes[0]).toMatchObject({ id: pending.id, comment: 'Scheduling conflict' });
+  expect(writes[0]).toMatchObject({ id: pending.id, comment: 'Scheduling conflict', flowId: 'flow-1', expectedStepIndex: 0 });
 });
 
 test('last venue approval step cannot designate another approver', async ({ page }) => {

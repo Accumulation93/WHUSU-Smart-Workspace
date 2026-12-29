@@ -1,4 +1,5 @@
 import native from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
+import { freeRanges } from '@/shared/venueAdminTimeSelection.js';
 import { getSystemTimezoneConfig } from './dateTime.js';
 
 export function toMinute(value) {
@@ -33,21 +34,42 @@ function advance(window, prefix) {
   if (!mode) return null;
   return mode === 'days' ? Number(window[prefix + 'AdvanceDays'] || 0) * 1440 : Number(window[prefix + 'AdvanceMinutes'] || 0);
 }
-export function startAllowed(day, date, minute, window, now = Date.now()) {
-  const timestamp = Date.parse(date + 'T00:00:00Z') + minute * 60000 - getSystemTimezoneConfig().offset * 3600000;
+function bookingStartBounds(date, window, now) {
+  const midnight = Date.parse(date + 'T00:00:00Z') - getSystemTimezoneConfig().offset * 3600000;
   const open = advance(window, 'open');
-  const deadline = advance(window, 'deadline');
-  return Number.isFinite(timestamp) && minute >= 0 && minute < 1440 && timestamp > now
-    && (open === null || timestamp <= now + open * 60000)
-    && (deadline === null || timestamp > now + deadline * 60000)
-    && (day?.openSlots || []).some(slot => toMinute(slot.timeStart) <= minute && minute < toMinute(slot.timeEnd))
-    && ![...(day?.bookedSlots || []), ...(day?.activitySlots || [])].some(slot => toMinute(slot.timeStart) <= minute && minute < toMinute(slot.timeEnd));
+  const deadline = Math.max(0, advance(window, 'deadline') ?? 0);
+  const first = Math.max(0, Math.floor((now + deadline * 60000 - midnight) / 60000) + 1);
+  const last = open === null ? 1438 : Math.min(1438, Math.floor((now + open * 60000 - midnight) / 60000));
+  return { first, last };
+}
+export function firstBookingStart(day, date, window, now = Date.now()) {
+  const { first, last } = bookingStartBounds(date, window, now);
+  for (const [from, to] of freeRanges(day)) {
+    const minute = Math.max(from, first);
+    if (minute >= to || minute > last) continue;
+    const rounded = Math.ceil(minute / 10) * 10;
+    return toTime(minute > from && rounded < to && rounded <= last ? rounded : minute);
+  }
+  return '';
+}
+export function startError(day, date, minute, window, now = Date.now()) {
+  const { first, last } = bookingStartBounds(date, window, now);
+  if (!(minute >= first && minute <= last)) return native.copy_6491116806;
+  const contains = slot => toMinute(slot.timeStart) <= minute && minute < toMinute(slot.timeEnd);
+  const blocked = day?.bookedSlots?.find(contains) || day?.activitySlots?.find(contains);
+  if (blocked) return native.occupiedRange(blocked.timeStart);
+  return day?.openSlots?.some(contains) ? '' : native.venueClosedAt(toTime(minute));
+}
+export function startAllowed(day, date, minute, window, now) {
+  return !startError(day, date, minute, window, now);
 }
 export function rangeError(day, date, start, end, window) {
   const from = toMinute(start); const to = toMinute(end);
   if (!Number.isFinite(from) || !Number.isFinite(to)) return native.copy_9dc5c7d79f;
   if (to <= from) return native.copy_0b091cba77;
-  if (!startAllowed(day, date, from, window)) return native.copy_6491116806;
+  if (to > 1439) return native.copy_6491116806;
+  const invalidStart = startError(day, date, from, window);
+  if (invalidStart) return invalidStart;
   let cursor = from;
   const slots = [...(day?.openSlots || [])].sort((a, b) => toMinute(a.timeStart) - toMinute(b.timeStart));
   for (const slot of slots) {

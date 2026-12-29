@@ -1,5 +1,6 @@
 import fileIO from '../../src/locales/zh-CN/shared/fileIO.js';
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { mockApi } from './fixtures.js';
 import ui from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import messages from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
@@ -65,7 +66,7 @@ test('unknown answer limits keep each scope and percentage only once', async ({ 
   const cards = page.locator('.unknown-summary article');
   await expect(cards).toHaveCount(2);
   await expect(cards.first().locator('.panel-head strong').first()).toHaveText(scopes.all_scorers);
-  await expect(cards.first().locator('.chip-blue')).toHaveText(policy.summary.scorerActivityTotal({ maxPercent: 15 }));
+  await expect(cards.first().locator('.scoring-guidance')).toHaveText(policy.summary.scorerActivityTotal({ maxPercent: 15 }));
   await expect(cards.last().locator('.chip-blue')).toHaveText([
     scopes.record + ' ≤ 10%', scopes.scorer_category + ' ≤ 20%', scopes.all_scorers + ' ≤ 20%', scopes.all_scorers + ' ≤ 30%'
   ]);
@@ -96,6 +97,63 @@ test('object results filter and export by source and group without person links'
   expect(state.exports[0]).toMatchObject({ activityId: 'objects', reportType: 'overview', filters: { groupName: 'Rooms', sourceType: 'venue.resources' } });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+for (const scoped of [false, true]) {
+  test('object report exports drop filters hidden by a view change (' + (scoped ? 'scoped' : 'legacy') + ')', async ({ page }) => {
+    const state = await setup(page);
+    const all = messages.copy_31d4595959;
+    if (scoped) {
+      const capabilities = ['scoring.results.read', 'scoring.tasks.read', 'scoring.results.export', 'scoring.tasks.export'];
+      await page.route('**/api/getCurrentAuthorizationAccess', route => route.fulfill({ json: {
+        status: 'success', mode: 'enforced', organizationId: 'org-1', contextId: 'ctx-admin',
+        role: 'admin', capabilities, grantedCapabilities: capabilities
+      } }));
+    }
+    await page.route('**/api/listAccessibleScoreActivities', route => route.fulfill({ json: {
+      status: 'success', list: [{ id: 'objects', name: 'Venue review', targetKind: 'object', isCurrent: true }]
+    } }));
+    state.rows = [{ id: 'room', targetId: 'room', name: 'Hall', groupName: 'Rooms', sourceType: 'venue.resources' }];
+    await page.route('**/api/getScoreResults', route => {
+      const body = route.request().postDataJSON();
+      if (body.dataType !== 'completion') return route.fallback();
+      state.requests.push(body);
+      return route.fulfill({ json: { status: 'success', stats: { totalMembers: 1 },
+        scorerCompletionRows: [{ department: 'Department A', identity: 'Identity A', workGroup: 'Group A' }],
+        completionBoards: { departments: [{ groupName: 'Department A', memberCount: 1, completedCount: 0 }] }
+      } });
+    });
+    const select = name => page.getByLabel(name, { exact: true });
+    const mode = select(ui.copy_27d5123777);
+    async function checkExport(label, reportType, filters) {
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await page.getByRole('dialog').getByRole('button', { name: messages.copy_7ffcbc33aa }).click();
+      const download = page.waitForEvent('download');
+      await page.getByRole('dialog', { name: fileIO.output }).getByRole('button', { name: fileIO.save, exact: true }).click();
+      await download;
+      expect(state.exports.at(-1).reportType).toBe(reportType);
+      expect(state.exports.at(-1).filters).toEqual(filters);
+    }
+    await open(page);
+    await select(extension.objectGroup).selectOption('Rooms');
+    await select(extension.objectSource).selectOption('venue.resources');
+    await checkExport(ui.copy_8b73330188, 'detail', { groupName: 'Rooms', sourceType: 'venue.resources' });
+    await mode.selectOption('completion');
+    await select(ui.copy_7ee1272d5b).selectOption('Department A');
+    await select(ui.copy_c1965e0690).selectOption('Identity A');
+    await select(ui.copy_303b7a8611).selectOption('Group A');
+    await checkExport(ui.copy_779db553f1, 'completion', { department: 'Department A', identity: 'Identity A', workGroup: 'Group A' });
+    await checkExport(ui.copy_03f903662b, 'overview', { groupName: all, sourceType: all });
+    await checkExport(ui.copy_8b73330188, 'detail', { groupName: all, sourceType: all });
+    await mode.selectOption('overview');
+    await expect(select(extension.objectGroup)).toHaveValue(all);
+    await expect(select(extension.objectSource)).toHaveValue(all);
+    await checkExport(ui.copy_779db553f1, 'completion', { department: all, identity: all, workGroup: all });
+    await mode.selectOption('completion');
+    await expect(select(ui.copy_7ee1272d5b)).toHaveValue(all);
+    await expect(select(ui.copy_c1965e0690)).toHaveValue(all);
+    await expect(select(ui.copy_303b7a8611)).toHaveValue(all);
+  });
+}
 
 test('refresh replaces a personnel-only sort when only object activities remain', async ({ page }) => {
   await setup(page);
@@ -302,8 +360,68 @@ test('native result views, sorting and filters use original parameters and prese
   await expect(page.locator('.result-rank-card').first()).toContainText('Alice');
   await page.getByLabel(ui.copy_7ee1272d5b).selectOption('Department A'); await expect(page.locator('.result-rank-card')).toHaveCount(1);
   await page.getByLabel(ui.copy_303b7a8611).selectOption('Group A'); await expect.poll(() => state.requests.at(-1).filters.workGroup).toBe('Group A');
+  for (const dataType of ['completion', 'overview']) {
+    await page.getByLabel(ui.copy_27d5123777, { exact: true }).selectOption(dataType);
+    await expect.poll(() => state.requests.at(-1)).toMatchObject({
+      dataType, filters: { department: 'Department A', workGroup: 'Group A' }
+    });
+  }
   await page.getByLabel(ui.copy_7ee1272d5b).selectOption('Department B'); await expect.poll(() => state.requests.at(-1).filters.workGroup).toBe(messages.copy_31d4595959);
   expect(await page.locator('.result-summary').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
+});
+
+test('result medals follow filtered scores and only a new list order resets the scroll position', async ({ page }) => {
+  await setup(page);
+  const capabilities = ['scoring.results.read'];
+  await page.route('**/api/getCurrentAuthorizationAccess', route => route.fulfill({ json: {
+    status: 'success', mode: 'enforced', organizationId: 'org-1', contextId: 'ctx-admin',
+    role: 'admin', capabilities, grantedCapabilities: capabilities
+  } }));
+  const rows = [target('z', 'Zed', 98), target('y', 'Yvonne', 92.4, 'Department B'),
+    ...Array.from({ length: 38 }, (_, i) => target('a' + i, 'Alice ' + i, 76.4 - i, i % 2 ? 'Department A' : 'Department B'))];
+  await page.route('**/api/getScoreResults', route => {
+    const { dataType, filters } = route.request().postDataJSON();
+    if (dataType !== 'overview') return route.fallback();
+    const visible = rows.filter(row => filters.department === messages.copy_31d4595959 || row.department === filters.department);
+    const n = visible.length;
+    return route.fulfill({ json: { status: 'success', overviewRows: visible,
+      stats: { totalMembers: n, scoredMembers: n, recordCount: n, completedMembers: 0 } } });
+  });
+  await open(page);
+  const list = page.locator('.result-scroll').first();
+  const cards = list.locator('.result-rank-card');
+  const gold = list.locator('.rank-gold');
+  const sort = page.getByLabel(ui.copy_caeab5d89c, { exact: true });
+  const top = () => list.evaluate(node => node.scrollTop);
+  const bottom = async () => {
+    await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    expect(await top()).toBeGreaterThan(0);
+  };
+  await expect(cards).toHaveCount(40);
+  await expect(gold).toContainText('98.000');
+  await bottom();
+  await sort.selectOption('name_asc');
+  await expect(cards.first()).toContainText('76.400');
+  await expect(cards.first()).toHaveClass(/rank-bronze/);
+  await expect(gold).toContainText('Zed');
+  await expect.poll(top).toBe(0);
+  await bottom();
+  const before = await top();
+  await gold.click();
+  await expect(page.getByRole('button').filter({ hasText: 'Scorer One' })).toBeEnabled();
+  await page.locator('.result-panel').getByRole('button', { name: ui.copy_8ec888d575, exact: true }).click();
+  expect(await top()).toBe(before);
+  await refresh(page).click();
+  await expect(sort).toBeEnabled();
+  expect(await top()).toBe(before);
+  await page.getByLabel(ui.copy_7ee1272d5b, { exact: true }).selectOption('Department B');
+  await expect(cards).toHaveCount(20);
+  await expect(gold).toContainText('92.400');
+  await expect.poll(top).toBe(0);
+  await bottom();
+  await sort.selectOption('score_desc');
+  await expect(cards.first()).toHaveClass(/rank-gold/);
+  await expect.poll(top).toBe(0);
 });
 
 test('no final score explains missing evaluations without treating a non-100 percent weight sum as an error', async ({ page }) => {
@@ -330,6 +448,7 @@ test('expanded last score explanation and the scorer group stay readable', async
   const question = recordDialog(page).locator('.detail-question').last();
   await question.getByRole('button').click();
   await expect(question.locator('.score-label-box')).toBeInViewport({ratio:0.99});
+  await expect(question.locator('.score-label-box')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.keyboard.press('Escape');
   await expect(page.locator('.result-record .chip-green').filter({hasText:'Group A'})).toBeVisible();
 });
@@ -509,6 +628,27 @@ test('all three exports respect returned workbook extension and failed export ke
   }
 });
 
+test('all three score reports download the negotiated CSV bytes without base64 conversion', async ({ page }) => {
+  const state = await setup(page);
+  const fileContent = '\uFEFFName,Score\r\n"\u5f20,A",0\r\nB,-1.25';
+  await page.route('**/api/exportScoreResults', route => {
+    state.exports.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success', fileName: 'Results', fileContent, extension: 'csv' } });
+  });
+  await open(page);
+  for (const [reportType, label] of [['overview', ui.copy_03f903662b], ['detail', ui.copy_8b73330188], ['completion', ui.copy_779db553f1]]) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: messages.copy_7ffcbc33aa }).click();
+    const download = page.waitForEvent('download');
+    await page.getByRole('dialog', { name: fileIO.output }).getByRole('button', { name: fileIO.save, exact: true }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('Results.csv');
+    expect(await readFile(await file.path(), 'utf8')).toBe(fileContent);
+    expect(state.exports.at(-1)).toMatchObject({ reportType, format: 'csv', exportEncoding: 'csv-utf8-bom' });
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+});
+
 test('oversized score export explains the row limit and keeps the export chooser open', async ({ page }) => {
   const state = await setup(page); state.tooLarge = true; await open(page);
   await page.getByRole('button', { name: ui.copy_03f903662b, exact: true }).click();
@@ -517,6 +657,7 @@ test('oversized score export explains the row limit and keeps the export chooser
   await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(notice);
   await expect(page.getByRole('dialog')).toBeVisible();
   expect(state.exports).toHaveLength(1);
+  expect(state.exports[0]).toMatchObject({ format: 'excel', exportEncoding: 'xlsx-numeric' });
 });
 
 test('one export area respects independent result and task grants and wraps at narrow widths', async ({ page }) => {

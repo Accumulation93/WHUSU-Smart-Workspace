@@ -1,5 +1,5 @@
 const objectPresentation = require('./objectPresentation');
-const { safeString } = require('../../../utils/helpers');
+const { buildNameMap, safeString } = require('../../../utils/helpers');
 const natureRulePolicy = require('../../../core/services/natureRulePolicy');
 
 function assignmentIdOf(assignment) {
@@ -118,6 +118,7 @@ function buildDesignationCandidates(assignments, clauses, viewer, lookups, selec
   const rows = Array.isArray(assignments) ? assignments : [];
   const ruleClauses = Array.isArray(clauses) ? clauses : [];
   const selected = selectedAssignmentIds instanceof Set ? selectedAssignmentIds : new Set();
+  const natureNames = buildNameMap(lookups?.natures);
   const candidates = [];
   const candidatesByAssignment = new Map();
 
@@ -139,6 +140,7 @@ function buildDesignationCandidates(assignments, clauses, viewer, lookups, selec
         continue;
       }
       const assignmentLabel = buildAssignmentLabel(assignment, lookups);
+      const assignmentNature = safeString(assignment.assignment_kind || assignment.assignmentNature);
       const candidate = objectPresentation.isObject(assignment) ? {
         ...objectPresentation.project(assignment), targetObjectId: assignmentId, isSelected: selected.has(assignmentId), clauseIds: clauseId ? [clauseId] : []
       } : {
@@ -149,7 +151,8 @@ function buildDesignationCandidates(assignments, clauses, viewer, lookups, selec
         personId: safeString(assignment.person_id || assignment.personId),
         name: safeString(assignment.name),
         studentId: safeString(assignment.student_id || assignment.studentId),
-        assignmentNature: safeString(assignment.assignment_kind || assignment.assignmentNature),
+        assignmentNature,
+        assignmentNatureName: natureNames.get(assignmentNature) || '',
         assignmentLabel,
         departmentId: safeString(assignment.department_id || assignment.departmentId),
         department: safeString(assignment.department) || (lookups.departmentsById.get(safeString(assignment.department_id || assignment.departmentId)) || ''),

@@ -34,6 +34,15 @@ async function getById(id) {
   return rows[0] || null;
 }
 
+// 重放成功响应时只锁定原记录，防止重放事务结束前又被作废。
+async function lockReplayRecordId(connection, orgId, activityId, recordId) {
+  const [rows] = await connection.query(
+    'SELECT id FROM score_records WHERE org_id = ? AND activity_id = ? AND id = ? FOR SHARE',
+    [orgId, activityId, recordId]
+  );
+  return rows[0]?.id;
+}
+
 async function getByScorerTarget(scorerId, targetId, activityId) {
   const orgId = await getCurrentOrgId();
   const [rows] = await pool.query(
@@ -203,21 +212,6 @@ async function getCalculationBatch(activityId, orgId, cursor, limit, { connectio
   return rows;
 }
 
-async function getRuleCalculationBatch(activityId, orgId, ruleId, cursor, limit, { connection = pool } = {}) {
-  const boundary = cursor ? 'AND (submitted_at > ? OR (submitted_at = ? AND id > ?))' : '';
-  const params = cursor
-    ? [activityId, orgId, ruleId, cursor.submitted_at, cursor.submitted_at, cursor.id, limit]
-    : [activityId, orgId, ruleId, limit];
-  const [rows] = await connection.query(
-    `SELECT id, submitted_at, template_config_signature, calculation_context_snapshot
-       FROM score_records
-      WHERE activity_id = ? AND org_id = ? AND rule_id = ? ${boundary}
-      ORDER BY submitted_at, id LIMIT ?`,
-    params
-  );
-  return rows;
-}
-
 async function getScorerActivityCalculationBatch(activityId, orgId, scorerSubjectKey, cursor, limit, { connection = pool } = {}) {
   const boundary = cursor ? 'AND (submitted_at > ? OR (submitted_at = ? AND id > ?))' : '';
   const params = cursor
@@ -316,9 +310,9 @@ module.exports = {
   getAll,
   getByActivity,
   getCalculationBatch,
-  getRuleCalculationBatch,
   getScorerActivityCalculationBatch,
   getById,
+  lockReplayRecordId,
   getByTarget,
   getByScorerTarget,
   getBySubjects,

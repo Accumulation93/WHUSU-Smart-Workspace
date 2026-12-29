@@ -68,8 +68,8 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
     beginRequest() { return {}; },
     isRequestCurrent() { return true; },
     isCurrent(session) { return session.orgId === 'org-a' && session.role === 'user'; },
-    getSnapshot() { return { orgId: 'org-a', contextId: '', role: 'user' }; },
-    consume() { return { changed: false }; },
+    getSnapshot() { return { token: 'local-test', orgId: 'org-a', contextId: '', role: 'user' }; },
+    consume() { return { changed: false, snapshot: this.getSnapshot() }; },
     invalidateRequests() {},
     commitContext() {}
   };
@@ -91,8 +91,7 @@ function loadPage(relativePath, responseQueues, runtimeOptions) {
       normalizeProfile(value) { return value; },
       resolveContextId() { return ''; }
     },
-    '../../../../utils/notificationNavigationReceipt': { stage() { return true; }, clear() {}, take() { return null; },
-      whenOpened: require('../../miniprogram/utils/notificationNavigationReceipt').whenOpened },
+    '../../../../utils/notificationNavigationReceipt': require('../../miniprogram/utils/notificationNavigationReceipt'),
     '../../../../locales/zh-CN/generated/utils/trustedNavigation': require('../../miniprogram/locales/zh-CN/generated/utils/trustedNavigation'),
     '../../../../utils/trustedNavigation': {
       navigateToTrustedRoute(url, handlers) {
@@ -184,8 +183,29 @@ async function testMessageTabAvailability() {
   const empty = {items: [], total: 0, unreadCount: 0};
   const notice = { ...empty, items: [{id: 'read', isRead: true}], total: 1 };
   const task = { ...empty, items: [{id: 'todo'}], total: 1 };
+  for (const selected of ['todos', 'notifications']) {
+    const notification = selected === 'notifications';
+    for (const emptyFirst of [true, false]) {
+      const page = loadPage(center + '.js', {}).page;
+      page.setData({ activeTab: selected });
+      const available = notification ? task : notice;
+      if (emptyFirst) page.applyOverviewPage(empty, notification);
+      else page.applyOverviewPage(available, !notification);
+      assert.equal(page.data.messagePanelReady, false, '另一类消息未确定前，不展示空列表或错误的栏目标题');
+      if (emptyFirst) page.applyOverviewPage(available, !notification);
+      else page.applyOverviewPage(empty, notification);
+      assert.equal(page.data.messagePanelReady, true);
+      assert.equal(page.data.activeTab, notification ? 'todos' : 'notifications');
+    }
+    const failed = loadPage(center + '.js', {}).page;
+    failed.setData({ activeTab: selected });
+    failed.markOverviewFailed(notification);
+    assert.equal(failed.data.messagePanelReady, true, '当前请求失败应立即展示重试');
+  }
+  assert.ok(markup(center).includes('wx:if="{{!messagePanelReady}}"'));
   const firstPage = loadPage(center + '.js', {}).page;
   firstPage.applyOverviewPage(task, false);
+  assert.equal(firstPage.data.messagePanelReady, true);
   assert.equal(firstPage.data.showMessageTabs, false);
   firstPage.applyOverviewPage(notice, true);
   assert.equal(firstPage.data.showMessageTabs, true);
@@ -194,6 +214,7 @@ async function testMessageTabAvailability() {
   assert.equal(pending.data.showMessageTabs, true);
   pending.switchTab(event('notifications'));
   assert.equal(pending.data.activeTab, 'notifications');
+  assert.equal(pending.data.messagePanelReady, true);
   pending.applyOverviewPage(empty, false);
   assert.equal(pending.data.showMessageTabs, false);
   let settle;
@@ -222,6 +243,7 @@ async function testMessageTabAvailability() {
       page.applyOverviewPage(empty, first);
       page.applyOverviewPage(empty, !first);
       assert.equal(page.data.showMessageTabs, false);
+      assert.equal(page.data.messagePanelReady, true);
       assert.equal(page.data.activeTab, activeTab);
       page.applyOverviewPage(notice, true);
       assert.equal(page.data.activeTab, 'notifications');
@@ -784,6 +806,193 @@ async function testNotificationReadWaitsForNavigationSuccess() {
   assert.strictEqual(writeFailure.page.data.notifications[0].isRead, false,
     '服务端未确认已读时界面必须保持未读');
   assert.strictEqual(writeFailure.page.data.unreadCount, 1);
+  assert.deepStrictEqual(writeFailure.toasts, [locale.messageCenter.messages.notificationReadUnknown]);
+}
+
+async function testReadAfterReturningToFirstPage() {
+  for (const portal of [true, false]) {
+    for (const slowList of [true, false]) {
+      const base = portal ? 'miniprogram/subpackages/main/pages/portal/portal.js'
+        : 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js';
+      let finish;
+      const firstPage = { status: 'success', items: [{ id: 'current', isRead: true }], total: 7, unreadCount: 1 };
+      const stale = new Promise(resolve => { finish = resolve; });
+      const { page, calls } = loadPage(base, {
+        listNotifications: [() => stale, { ...firstPage, unreadCount: 0 }],
+        listTodos: [{ status: 'success', items: [] }, { status: 'success', items: [] }],
+        markNotificationRead: [{ status: 'success' }]
+      });
+      page._isPageVisible = true;
+      page.data.hasUser = true;
+      const loading = portal ? page.loadMessageOverview() : page.loadOverview(true);
+      if (!slowList) { finish(firstPage); await loading; }
+      await page.confirmNotificationOpened({ id: 'previous-page', organizationId: 'org-a', isRead: false });
+      if (slowList) { finish(firstPage); await loading; }
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(calls.filter(name => name === 'listNotifications').length, 2);
+      assert.equal(page.data[portal ? 'notificationCount' : 'unreadCount'], 0);
+      assert.equal(page.data.notifications[0].id, 'current');
+    }
+  }
+}
+
+async function testNotificationWriteWhileHidden() {
+  const original = createOverview([{ id: 'before', organizationId: 'org-a', isRead: false }]);
+  for (const portal of [true, false]) {
+    for (const action of ['deleteNotification', 'markAllNotificationsRead']) {
+      let finish;
+      const { page, calls, modals } = loadPage(portal ? 'miniprogram/subpackages/main/pages/portal/portal.js'
+        : 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js', {
+        getMessageOverview: [original, original, original],
+        [action]: [() => new Promise(resolve => { finish = resolve; })]
+      });
+      page.startPolling = () => {};
+      page.refreshCurrentUser = () => ({ hasUser: true });
+      page.refreshAuthorizationEntry = page.loadOrganizationName = () => {};
+      page.setData({ activeTab: 'notifications', hasUser: true });
+      const show = async () => {
+        page.onShow();
+        await new Promise(resolve => setImmediate(resolve));
+      };
+      await show();
+      const deleting = action === 'deleteNotification';
+      const pending = deleting ? page.deleteNotification({ currentTarget: { dataset: { id: 'before' } } })
+        : portal ? page.markAllNotificationsRead() : page.markAllRead();
+      assert.equal(page.data[portal ? 'notificationCount' : 'unreadCount'], 0);
+      assert.equal(page.data.notifications.length, deleting ? 0 : 1);
+      page.onHide();
+      finish({ status: 'error' });
+      await pending;
+      assert.equal(modals.length, 0);
+      await show();
+      for (let i = 0; i < 2; i++) {
+        if (i) await (portal ? page.retryMessageOverview() : page.retryOverview());
+        assert.equal(page.data[portal ? 'notificationCount' : 'unreadCount'], 1);
+        assert.equal(page.data.notifications.length, 1);
+        assert.equal(page.data.notifications[0].isRead, false);
+      }
+      assert.deepEqual(calls, ['listTodos', 'listNotifications', action, 'listTodos', 'listNotifications', 'listTodos', 'listNotifications']);
+    }
+  }
+}
+
+async function testUnreadAfterBulkWrite() {
+  for (const mode of ['portal', 'center', 'clear']) {
+    const portal = mode === 'portal';
+    const action = mode === 'clear' ? 'deleteAllNotifications' : 'markAllNotificationsRead';
+    for (const status of ['success', 'error']) {
+      const items = [{ id: 'new', isRead: false }];
+      if (mode !== 'clear') items.push({ id: 'notice-before', isRead: true });
+      const { page, calls, modals } = loadPage(portal ? 'miniprogram/subpackages/main/pages/portal/portal.js'
+        : 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js', {
+        [action]: [{ status: 'success', unreadCount: 1 }],
+        listNotifications: [data => {
+          assert.deepEqual(clone(data), portal ? { limit: 6, refresh: true } : { limit: 20, refresh: true, organizationId: 'org-a' });
+          return { status, items, total: items.length, unreadCount: 1, organizations: [{ id: 'org-a' }] };
+        }]
+      });
+      page._isPageVisible = true;
+      seedNotifications(page);
+      if (!portal) page.data.selectedOrganizationId = 'org-a';
+      if (mode === 'clear') {
+        page.deleteAllNotifications();
+        await modals.shift().success({ confirm: true });
+      } else await (portal ? page.markAllNotificationsRead() : page.markAllRead());
+      assert.deepEqual(calls, [action, 'listNotifications']);
+      assert.equal(page.data[portal ? 'notificationCount' : 'unreadCount'], 1);
+      assert.equal(page.data.notificationError, status === 'error');
+      if (status === 'success') {
+        assert.equal(page.data.notifications[0].id, 'new');
+        assert.equal(page.data.notifications.filter(item => !item.isRead).length, 1);
+        assert.equal(modals.length, 0);
+      } else {
+        assert.equal(page.data.notifications.length, mode === 'clear' ? 0 : 1);
+        assert.ok(page.data.notifications.every(item => item.isRead));
+        assert.equal(modals[0].title, locale.home.text.completed);
+        assert.equal(modals[0].content, feedback.readFailed);
+      }
+    }
+  }
+}
+
+async function testUnreadBeforeTodosReturn() {
+  for (const portal of [true, false]) {
+    let finishTodo;
+    const initial = { status: 'success', total: 1, unreadCount: 1, items: [{ id: 'before', isRead: false }] };
+    const { page, calls } = loadPage(portal ? 'miniprogram/subpackages/main/pages/portal/portal.js'
+      : 'miniprogram/subpackages/message/pages/messageCenter/messageCenter.js', {
+      listTodos: [() => new Promise(resolve => { finishTodo = resolve; })],
+      listNotifications: [initial, { ...initial, total: 2, items: [{ id: 'new', isRead: false }, { id: 'before', isRead: true }] }],
+      markAllNotificationsRead: [{ status: 'success', changedCount: 1, unreadCount: 1 }]
+    });
+    page._isPageVisible = true;
+    page.setData({ activeTab: 'notifications', hasUser: true });
+    const first = portal ? page.loadMessageOverview() : page.loadOverview(true);
+    await new Promise(resolve => setImmediate(resolve));
+    const write = portal ? page.markAllNotificationsRead() : page.markAllRead();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(page.data.notifications[0].id, 'new');
+    assert.equal(page.data.todoLoading, true);
+    finishTodo({ status: 'success', total: 1, items: [{ id: 'todo' }] });
+    await Promise.all([first, write]);
+    assert.equal(page.data.todos[0].id, 'todo');
+    assert.equal(page.data.todoLoading, false);
+    assert.deepEqual(calls, ['listTodos', 'listNotifications', 'markAllNotificationsRead', 'listNotifications']);
+  }
+}
+
+async function testNotificationArrivalDuringPagination() {
+  const items = Array.from({ length: 22 }, (_, i) => ({ id: String(22 - i), organizationId: 'org-a', isRead: false }));
+  const first = { status: 'success', items: items.slice(1, 21), total: 21, unreadCount: 21, nextCursor: 'before-2' };
+  const tail = { status: 'success', items: items.slice(21), total: 22, unreadCount: 22, nextCursor: '' };
+  const updated = { status: 'success', items: items.slice(0, 20), total: 22, unreadCount: 22, nextCursor: 'before-3' };
+  const todos = { status: 'success', items: [], total: 0 };
+  for (const mode of ['unchanged', 'new', 'changed', 'offline', 'switched']) {
+    const replies = [first, mode === 'unchanged' ? { ...tail, total: 21, unreadCount: 21 } : tail];
+    const { page, calls } = loadPage('miniprogram/subpackages/message/pages/messageCenter/messageCenter.js', {
+      listTodos: [todos, todos],
+      listNotifications: replies,
+      markAllNotificationsRead: [{ status: 'success', changedCount: 22, unreadCount: 1 }]
+    });
+    page.setData({ activeTab: 'notifications', selectedOrganizationId: 'org-a' });
+    await page.loadOverview(true);
+    replies.push(data => {
+      assert.deepEqual(clone(data), { limit: 20, refresh: true, organizationId: 'org-a' });
+      if (mode === 'offline') throw new Error('offline');
+      if (mode === 'switched') page.setData({ selectedOrganizationId: 'org-b', notifications: [{ id: 'other' }] });
+      return mode === 'changed' ? { ...updated, unreadCount: 21 } : updated;
+    });
+    await page.onReachBottom();
+    assert.equal(page.data.loadingMore, false);
+    assert.equal(calls.filter(name => name === 'listTodos').length, 1);
+    assert.equal(calls.filter(name => name === 'listNotifications').length, mode === 'unchanged' ? 2 : 3);
+    if (mode === 'switched') {
+      assert.equal(page.data.notifications[0].id, 'other');
+    } else if (mode === 'changed') {
+      assert.equal(page.data.notificationCursor, 'before-3');
+      assert.equal(page.data.notifications.length, 20);
+    } else if (mode === 'new') {
+      assert.equal(page.data.notificationCursor, '');
+      assert.equal(page.data.notificationTotal, 22);
+      assert.equal(page.data.unreadCount, 22);
+      assert.deepEqual(page.data.notifications.map(item => item.id), items.map(item => item.id));
+      replies.push(updated);
+      await page.loadOverview(true, true);
+      assert.equal(page.data.notifications.length, 22, '首屏没变，轮询不能清掉已加载的末页');
+      replies.push({ ...updated, total: 23, unreadCount: 1, nextCursor: 'before-4', items: [
+        { id: '23', organizationId: 'org-a', isRead: false },
+        ...items.slice(0, 19).map(item => ({ ...item, isRead: true }))
+      ] });
+      await page.markAllRead();
+      assert.equal(page.data.notifications.length, 23, '全部已读时又有新消息，保留已核对的旧末页');
+      assert.equal(page.data.notificationCursor, '');
+      assert.equal(page.data.notifications.filter(item => !item.isRead).length, 1);
+      assert.deepEqual(calls.slice(-2), ['markAllNotificationsRead', 'listNotifications']);
+    } else {
+      assert.equal(page.data.notificationError, mode === 'offline');
+      assert.deepEqual(page.data.notifications.map(item => item.id), items.slice(1).map(item => item.id));
+    }
+  }
 }
 
 async function testPortalMarkAllStale() {
@@ -991,6 +1200,11 @@ function testRegistrationAndServerContract() {
   await testMessageCenterSingleDeleteFailureRestoresCompleteState();
   await testMessageCenterPaginationAndReadCacheFailuresRemainRecoverable();
   await testNotificationReadWaitsForNavigationSuccess();
+  await testReadAfterReturningToFirstPage();
+  await testNotificationWriteWhileHidden();
+  await testUnreadAfterBulkWrite();
+  await testUnreadBeforeTodosReturn();
+  await testNotificationArrivalDuringPagination();
   await testPortalMarkAllPartialAndFailureRefreshTruth();
   await testPortalWriteFeedback();
   await testPortalMarkAllStale();

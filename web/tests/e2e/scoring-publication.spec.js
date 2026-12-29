@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures.js';
 import homeCopy from '../../src/locales/zh-CN/shared/home.js';
 import pickerCopy from '../../src/locales/zh-CN/shared/personnelPicker.js';
+import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
 import copy from '../../src/locales/zh-CN/index.js';
 import publicationCopy from '../../src/locales/zh-CN/shared/scoringPublication.js';
 import calendarCopy from '../../src/locales/zh-CN/shared/calendar.js';
@@ -69,6 +70,33 @@ test('long identity group headers keep personal results, counts and disclosure c
   }
 });
 
+test('a single filtered group can collapse and clearing restores the previous open group', async ({ page }, info) => {
+  await setup(page);
+  await page.goto('/web/scoring/tasks');
+  await page.getByRole('tab', { name: home.results, exact: true }).click();
+  const groups = page.locator('.publication-group');
+  const head = groups.locator('.publication-group-head');
+  await expect(head).toHaveCount(2);
+  await head.first().click();
+  await page.getByPlaceholder(home.resultSearchPlaceholder).fill('Department C');
+  await expect(head).toHaveCount(1);
+  for (const [step, open] of [true, false, true].entries()) {
+    if (step) await head.click();
+    await expect(head).toHaveAttribute('aria-expanded', String(open));
+    await expect(head.locator('span').last()).toHaveText(open ? '▲' : '▼');
+    await expect(groups.locator('.publication-group-body')).toHaveCount(open ? 1 : 0);
+    if (open) await expect(groups.locator('.result-member strong')).toHaveText('Member C');
+    if (step) await page.locator('.results-panel-card').screenshot({
+      path: info.outputPath(open ? 'expanded.png' : 'collapsed.png'), animations: 'disabled', scale: 'css'
+    });
+  }
+  await page.getByRole('button', { name: home.clearAllFilters }).click();
+  await expect(head).toHaveCount(2);
+  await expect(head.first()).toHaveAttribute('aria-expanded', 'true');
+  await expect(head.last()).toHaveAttribute('aria-expanded', 'false');
+  await expect(groups.locator('.result-member strong')).toHaveText(['Member B', 'Member A']);
+});
+
 test('historical publication uses original tabs, grouped scores, filters and zero-result count', async ({ page }) => {
   await setup(page);
   await page.goto('/web/scoring/tasks');
@@ -97,6 +125,74 @@ test('historical publication uses original tabs, grouped scores, filters and zer
   await department.getByRole('button', { name: 'Department A', exact: true }).click();
   await expect(page.locator('.result-score strong')).toHaveText(['0.000']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('publication totals follow distinct assignments before and after a second batch and filtering', async ({ page }, info) => {
+  await setup(page);
+  const members = ['100.000', '20.000'].map((finalScore, i) => ({
+    assignmentId: 'role-' + i, personId: 'same', name: 'Member A', finalScore,
+    displayFacts: { identityCategoryName: i ? 'Trainee' : 'Committee', departmentName: 'Department' }
+  }));
+  const cursor = { revision: 'overlap', offset: 2 };
+  const unique = { count: 2, maxScore: '100.0', avgScore: '60.0' };
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/getPublicResults', async route => {
+    const { cursor: requested } = route.request().postDataJSON();
+    if (requested) { expect(requested).toEqual(cursor); await wait; }
+    const groups = [
+      { clauseId: 'd', scopeType: 'same_department_all', displayMode: 'score', memberCount: 2,
+        members: requested ? members.slice(1) : members.slice(0, 1) },
+      { clauseId: 's', scopeType: 'own_results', displayMode: 'score', memberCount: 1,
+        members: requested ? [] : members.slice(0, 1) }
+    ];
+    await route.fulfill({ json: { status: 'success', groups, page: requested ? { total: 3, offset: 2, next: null }
+      : { total: 3, offset: 0, next: cursor, stats: { count: 3, maxScore: '100.0', avgScore: '60.0', unique } } } });
+  });
+  const stats = page.locator('.publication-stat strong');
+  const total = page.locator('.results-panel-card > .info-head .chip');
+  const heads = page.locator('.publication-group-head .muted');
+  const count = n => home.peopleCount.replace('{count}', n);
+  try {
+    await page.goto('/web/scoring/tasks');
+    await page.getByRole('tab', { name: home.results, exact: true }).click();
+    await expect(stats).toHaveText(['2', '100.0', '60.0']);
+    await expect(total).toHaveCount(0);
+    await expect(heads).toHaveText([count(2), count(1)]);
+  } finally { release(); }
+  await page.getByRole('button', { name: 'Committee', exact: true }).click();
+  await expect(stats).toHaveText(['1', '100.0', '100.0']);
+  await expect(total).toHaveText(home.totalPeople.replace('{count}', 2));
+  await expect(heads).toHaveText([count(1), count(1)]);
+  await page.screenshot({ path: info.outputPath('filtered-overlap.png'), fullPage: true, animations: 'disabled' });
+  await page.getByRole('button', { name: home.clearAllFilters }).click();
+  await expect(stats).toHaveText(['2', '100.0', '60.0']);
+  await expect(total).toHaveCount(0);
+  await expect(heads).toHaveText([count(2), count(1)]);
+  await page.screenshot({ path: info.outputPath('unfiltered-overlap.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('overlapping grades remain selectable without presenting conflicting labels as separate people', async ({ page }, info) => {
+  await setup(page);
+  const grade = (assignmentId, gradeName) => ({ assignmentId, name: assignmentId, displayFacts: { gradeName } });
+  const groups = [
+    { clauseId: 'd', scopeType: 'same_department_all', displayMode: 'grade', members: [grade('One', 'Excellent'), grade('Two', 'Good')] },
+    { clauseId: 's', scopeType: 'own_results', displayMode: 'grade', members: [grade('One', 'Pass')] }
+  ];
+  await page.route('**/api/getPublicResults', route => route.fulfill({ json: { status: 'success', groups,
+    page: { total: 3, offset: 0, next: null, stats: { count: 3, maxScore: '--', avgScore: '--' } } } }));
+  await page.goto('/web/scoring/tasks');
+  await page.getByRole('tab', { name: home.results, exact: true }).click();
+  const filters = page.locator('.publication-filter-scroll').first();
+  await expect(filters.getByRole('button')).toHaveText(['Excellent', 'Good', 'Pass']);
+  await expect(page.locator('.publication-stat strong')).toHaveText(['2']);
+  await filters.getByRole('button', { name: 'Pass', exact: true }).click();
+  await expect(page.locator('.publication-stat strong')).toHaveText(['1']);
+  await expect(page.locator('.result-score strong')).toHaveText(['Pass']);
+  await expect(page.locator('.result-member strong')).toHaveText(['One']);
+  await page.screenshot({ path: info.outputPath('overlapping-grades.png'), fullPage: true, animations: 'disabled' });
+  await page.getByRole('button', { name: home.clearAllFilters }).click();
+  await expect(page.locator('.publication-stat strong')).toHaveText(['2']);
 });
 
 test('published object totals and filtered counts use distinct labels for grades and groups', async ({ page }) => {
@@ -204,19 +300,31 @@ test('first result page and merit are usable before the next result batch return
     await page.getByRole('tab', { name: home.results, exact: true }).click();
     await page.getByRole('button', { name: calendarCopy.next, exact: true }).click();
     await expect(page.locator('.result-member strong')).toHaveCount(0);
+    const head = page.locator('.publication-group-head');
+    await expect(head).toHaveAttribute('aria-expanded', 'true');
+    await head.click();
     release();
+    await expect(page.getByPlaceholder(home.resultSearchPlaceholder)).toBeVisible();
+    await expect(head).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.publication-group-body')).toHaveCount(0);
+    await head.click();
     await expect(page.locator('.result-member strong')).toHaveText(rows.slice(16).map(member => member.name));
   } finally {
     release();
   }
 });
 
-test('merit picker preserves business rejection, submits assignment IDs, reads saved list and can clear it', async ({ page }) => {
+test('merit picker filters by assignment nature, preserves business rejection, submits assignment IDs, reads saved list and can clear it', async ({ page }, info) => {
   await setup(page);
   let ids = ['assignment-a'];
   let writes = 0;
   let reject = true;
-  await page.route('**/api/getPublicMeritList', route => route.fulfill({ json: meritResponse(ids) }));
+  await page.route('**/api/getPublicMeritList', route => {
+    const json = meritResponse(ids);
+    Object.assign(json.designationCandidates[0], { assignmentNature: 'staff', assignmentNatureName: 'Full-time' });
+    Object.assign(json.designationCandidates[1], { assignmentNature: 'liaison', assignmentNatureName: 'Part-time' });
+    return route.fulfill({ json });
+  });
   await page.route('**/api/submitMeritListDesignations', route => {
     writes++;
     const body = route.request().postDataJSON();
@@ -229,8 +337,14 @@ test('merit picker preserves business rejection, submits assignment IDs, reads s
   await page.getByRole('tab', { name: home.meritList, exact: true }).click();
   await page.getByRole('button', { name: home.edit, exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.locator('.personnel-option').first().click();
-  await dialog.locator('.personnel-option').last().click();
+  const options = dialog.locator('.personnel-option');
+  await expect(options).toContainText(['Full-time', 'Part-time']);
+  await dialog.screenshot({ path: info.outputPath('merit-nature.png'), animations: 'disabled' });
+  await options.first().click();
+  await dialog.getByRole('combobox', { name: relations.nature, exact: true }).selectOption('Part-time');
+  await expect(options).toHaveCount(1);
+  await expect(options).toContainText('Department B');
+  await options.click();
   await dialog.getByRole('button', { name: pickerCopy.confirm, exact: true }).click();
   await expect(dialog.getByText(award.saveAlreadyAssigned)).toBeVisible();
   await expect(dialog.getByText('Private backend data')).toHaveCount(0);

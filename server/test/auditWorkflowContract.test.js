@@ -70,8 +70,20 @@ assert(routeSource.includes("Number(nextStep.allow_approver_designation) !== 1")
   '后续审批人指定必须由目标步骤的服务端开关约束');
 assert(!submissionBehaviorSource.includes("name: 'listHrInfo'"),
   '审批详情不能调用管理员专用的人事目录接口');
+const createRequest = submissionBehaviorSource.slice(submissionBehaviorSource.indexOf('async submitAudit()'),
+  submissionBehaviorSource.indexOf('async loadDetail()'));
+const editRequest = submissionBehaviorSource.slice(submissionBehaviorSource.indexOf('async saveEdit()'),
+  submissionBehaviorSource.indexOf('async resubmit()'));
+const resubmitRequest = submissionBehaviorSource.slice(submissionBehaviorSource.indexOf('async resubmit()'),
+  submissionBehaviorSource.indexOf('previewFile(e)'));
+assert(createRequest.includes('payload.stepOverrides = this.templateOverridesForWrite(templateStepOverrides)')
+  && createRequest.includes("name: 'startAuditSubmission', data: payload"),
+  '创建模板申请时必须在上传前确定首步指定人员，并将人员与任职编号一并提交');
 assert(submissionBehaviorSource.includes('editSubmissionId')
-  && submissionBehaviorSource.includes('stepOverrides: stepOverrides')
+  && editRequest.includes('this.templateOverridesForWrite(this.data.templateStepOverrides)')
+  && /name:\s*'updateAuditSubmission',\s*data:\s*\{[^}]*\bstepOverrides\b/.test(editRequest)
+  && resubmitRequest.includes('this.templateOverridesForWrite(this._getExistingTemplateStepOverrides(steps))')
+  && /name:\s*'resubmitAudit',\s*data:\s*\{[^}]*\bstepOverrides\b/.test(resubmitRequest)
   && routeSource.includes('const draftSteps = allSteps.filter')
   && routeSource.includes('const sourceSteps = draftSteps.length'),
   '模板修改和重新提交必须保留审批人重新指定链路');

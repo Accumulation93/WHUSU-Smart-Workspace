@@ -10,7 +10,6 @@ module.exports = Object.freeze({
   confirmEndContent: '现在结束使用吗？确认后，本次借用的结束时间会改为当前时间。',
   confirmEndTitle: '结束使用',
   copy_059dd7bc2c: "取消借用",
-  copy_10bd4c9a19: '确认取消',
   copy_28981b382e: "暂无借用记录",
   copy_301f0250ef: '暂时无法确认借用是否已取消。请刷新“我的借用”，核对借用状态。',
   copy_3b3b392755: "审批意见",

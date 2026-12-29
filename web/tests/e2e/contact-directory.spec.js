@@ -112,7 +112,10 @@ test('directory only renders granted values and navigates visible positions', as
     const box = await action.boundingBox();
     expect(box.width).toBeGreaterThanOrEqual(40);
     expect(box.height).toBeGreaterThanOrEqual(40);
-    expect(await action.locator('img').evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
+    expect(await action.locator('img').evaluate(async image => {
+      await image.decode();
+      return image.complete && image.naturalWidth > 0;
+    })).toBe(true);
   }
   await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: () => Promise.reject(new Error('clipboard unavailable')) }));
   await copyAction.click();
@@ -224,12 +227,83 @@ test('directory-only admin can configure without loading member records, copy an
   const department = page.locator('.directory-filter').filter({has:page.locator('summary').filter({hasText:ui.department})}).first();
   await department.locator('summary').click();
   await department.getByRole('checkbox',{name:'Department',exact:true}).check();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByRole('button',{name:ui.save,exact:true}).click();
   await expect.poll(()=>writes).toBe(3);
   expect(saved.audience).toEqual([{type:'scope',natureIds:[],departmentIds:['d'],identityCategoryIds:[],workGroupIds:[]}]);
   await expect(page.getByText('Department rule',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:ui.edit,exact:true}).click();
   await expect(page.getByPlaceholder(ui.namePlaceholder)).toHaveValue('Department rule');
+});
+
+test('directory editor keeps validation below the header and returns to the right rule', async ({ page }) => {
+  await mockApi(page, { activeContextId: 'ctx-admin' });
+  const people = Array.from({ length: 41 }, (_, i) => ({ personId: 'p' + i, name: 'Member ' + i, assignments: [] }));
+  const rules = Array.from({ length: 12 }, (_, i) => ({
+    id: 'r' + i, version: 1, name: 'Rule ' + i, enabled: true, fieldIds: [],
+    audience: [{ type: 'people', personIds: ['p' + i] }], targets: [{ type: 'self' }]
+  }));
+  const writes = [];
+  await page.route('**/api/getMyAdminPermissions', route => route.fulfill({ json: { status: 'success', organizationId: 'org-1', adminLevel: 'admin', permissions: { 'hr.directory.manage': true } } }));
+  await page.route('**/api/getContactDirectoryConfiguration', route => route.fulfill({ json: {
+    status: 'success', rules, people, fields: [], departments: [], identities: [], workGroups: []
+  } }));
+  await page.route('**/api/saveContactDirectoryRule', route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    const rule = { ...body, id: body.id || 'new', version: body.version + 1 };
+    if (body.id) rules.splice(rules.findIndex(row => row.id === body.id), 1, rule);
+    else rules.push(rule);
+    return route.fulfill({ json: { status: 'success', rule } });
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const visibleBelowBar = async element => {
+    await expect(element).toBeInViewport({ ratio: 1 });
+    const header = await page.locator('.shell-bar').boundingBox();
+    expect((await element.boundingBox()).y).toBeGreaterThanOrEqual(header.y + header.height);
+  };
+  await page.goto('/web/admin?subApp=hr');
+  const edit = button(ui.edit).last();
+  await edit.scrollIntoViewIfNeeded();
+  const position = await page.evaluate(() => scrollY);
+  expect(position).toBeGreaterThan(500);
+  await edit.click();
+  const label = page.locator('#directory-rule-name .field-label');
+  await visibleBelowBar(label);
+  await button(ui.cancel).click();
+  await expect.poll(async () => Math.abs(await page.evaluate(() => scrollY) - position)).toBeLessThan(2);
+  await button(ui.add).click();
+  await visibleBelowBar(label);
+  const notice = page.getByRole('alert');
+  await button(ui.save).click();
+  await expect(notice).toHaveText(ui.nameRequired);
+  await visibleBelowBar(label);
+  const name = page.getByPlaceholder(ui.namePlaceholder);
+  await name.fill('a'.repeat(81));
+  await expect(notice).toHaveText(ui.nameTooLong);
+  await name.fill('New rule');
+  await expect(notice).toHaveCount(0);
+  await button(ui.save).click();
+  await expect(notice).toHaveText(ui.audiencePeopleRequired);
+  await visibleBelowBar(page.locator('#directory-clause-audience-0 h4'));
+  expect(writes).toHaveLength(0);
+  await button(ui.chooseAudience).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('.personnel-option').filter({ hasText: 'Member 40' }).click();
+  await dialog.getByRole('button', { name: picker.confirm, exact: true }).click();
+  await expect(notice).toHaveCount(0);
+  await button(ui.editColumns).click();
+  await expect(notice).toHaveCount(0);
+  await button(ui.save).click();
+  await visibleBelowBar(page.getByText('New rule', { exact: true }));
+  expect(writes).toHaveLength(1);
+  expect(writes[0].audience).toEqual([{ type: 'people', personIds: ['p40'] }]);
+  await button(ui.edit).nth(9).click();
+  await name.fill('Edited rule');
+  await button(ui.save).click();
+  await visibleBelowBar(page.getByText('Edited rule', { exact: true }));
+  expect(writes).toHaveLength(2);
+  expect(writes[1].id).toBe('r9');
 });
 
 test('long assignment natures wrap without stretching short choices in the directory editor', async ({ page }) => {
@@ -352,7 +426,7 @@ test('contact detail shows pending feedback, retries, and discards a response af
     if (!route.request().postDataJSON().key) return route.fulfill({json:{status:'success',groups:[{key:'group',name:'Department',items:[contact]}]}});
     attempts++;
     if(attempts===1) return new Promise(resolve=>{pending=async()=>{await route.fulfill({json:{status:'success',contact:{...contact,fields:[{label:'Private',type:'text',value:'Late value'}]}}});resolve();};});
-    return route.fulfill({json:attempts===2?{status:'directory_contactUnavailable',message:ui.contactUnavailable}:{status:'success',contact}});
+    return route.fulfill({json:attempts===2?{status:'error'}:{status:'success',contact}});
   });
   await page.goto('/web/hr/profile'); await page.getByRole('button',{name:ui.title,exact:true}).click();
   await page.locator('#contact-person').click();
@@ -361,10 +435,58 @@ test('contact detail shows pending feedback, retries, and discards a response af
   await pending(); await expect(page.getByText('Late value',{exact:true})).toHaveCount(0);
   await page.goto('/web/hr/profile'); await page.getByRole('button',{name:ui.title,exact:true}).click();
   await page.locator('#contact-person').click();
-  await expect(page.getByRole('alert')).toHaveText(ui.contactUnavailable);
+  await expect(page.getByRole('alert')).toBeVisible();
   await page.getByRole('button',{name:ui.retry,exact:true}).click();
   await expect(page.getByRole('button',{name:ui.copyContact,exact:true})).toBeVisible();
   expect(attempts).toBe(3);
+});
+
+test('return restores search, selection and position, and an unavailable contact refreshes the directory', async ({page}) => {
+  await mockApi(page);
+  const items = Array.from({length:34}, (_, index) => ({
+    key:'member' + index, name:'Member ' + index, departmentName:'Department', departmentId:'d1',
+    identityCategoryName:index ? 'Ordinary' : 'Lead', identityCategoryId:index ? 'i1' : 'i2', fields:[]
+  }));
+  let reads = 0, detailReads = 0;
+  await page.route('**/api/getContactDirectory', route => {
+    const {key} = route.request().postDataJSON();
+    if (!key) {
+      reads++;
+      return route.fulfill({json:{status:'success',groups:[{key:'group',name:'Department',items:reads === 1 ? items : items.slice(0,-1)}]}});
+    }
+    detailReads++;
+    return route.fulfill({json:detailReads === 1 ? {status:'success',contact:items.at(-1)} : {status:'directory_contactUnavailable',message:ui.contactUnavailable}});
+  });
+  await page.goto('/web/hr/profile?tab=directory');
+  const search = page.getByRole('searchbox');
+  const filter = page.locator('.tag-options button').filter({hasText:'Ordinary'});
+  await search.fill('Member');
+  await filter.click();
+  const row = page.locator('#contact-member33');
+  await row.scrollIntoViewIfNeeded();
+  const top = await page.evaluate(() => scrollY);
+  expect(top).toBeGreaterThan(0);
+  await row.click();
+  await expect(page.getByRole('button',{name:ui.copyContact,exact:true})).toBeVisible();
+  const back = page.getByRole('button',{name:ui.returnToDirectory,exact:true});
+  await back.click();
+  await expect(search).toHaveValue('Member');
+  await expect(filter).toHaveAttribute('aria-pressed','true');
+  await expect(row).toBeInViewport();
+  await expect(row).toBeFocused();
+  expect(Math.abs(await page.evaluate(() => scrollY) - top)).toBeLessThan(2);
+  expect(reads).toBe(1);
+  await row.click();
+  await expect(page.getByRole('alert')).toHaveText(ui.contactUnavailable);
+  await expect(page.getByText('Member 33',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:ui.retry,exact:true})).toHaveCount(0);
+  await back.click();
+  await expect(search).toHaveValue('Member');
+  await expect(filter).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.directory-position')).toHaveCount(32);
+  await expect(row).toHaveCount(0);
+  expect(reads).toBe(2);
+  expect(detailReads).toBe(2);
 });
 
 test('contact detail never restores related positions from an older directory response', async ({page}) => {

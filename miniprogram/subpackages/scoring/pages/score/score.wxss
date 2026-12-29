@@ -42,92 +42,6 @@ page {
 }
 
 
-.hero,
-.card {
-  position: relative;
-  border-radius: 32rpx;
-  box-sizing: border-box;
-  transition: transform 0.18s ease, box-shadow 0.24s ease, border-color 0.24s ease;
-}
-
-.hero {
-  overflow: hidden;
-  margin-bottom: 28rpx;
-  padding: 44rpx 34rpx 40rpx;
-  border-radius: 38rpx;
-  background:
-    linear-gradient(135deg, rgba(37, 99, 235, 0.98) 0%, rgba(59, 130, 246, 0.95) 42%, rgba(96, 165, 250, 0.90) 100%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0));
-  border: 1rpx solid rgba(255, 255, 255, 0.24);
-  box-shadow:
-    0 24rpx 54rpx rgba(37, 99, 235, 0.22),
-    inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-  color: #fff;
-  animation: glassFadeUp 0.42s ease both;
-}
-
-.hero::before {
-  content: "";
-  position: absolute;
-  top: -90rpx;
-  right: -35rpx;
-  width: 240rpx;
-  height: 240rpx;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.hero::after {
-  content: "";
-  position: absolute;
-  left: -90rpx;
-  bottom: -120rpx;
-  width: 280rpx;
-  height: 280rpx;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.hero-badge,
-.hero-title,
-.hero-subtitle {
-  position: relative;
-  z-index: 1;
-}
-
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 18rpx;
-  padding: 10rpx 24rpx;
-  border-radius: var(--ui-compact-radius, 18rpx);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.14) 100%);
-  border: 1rpx solid rgba(255, 255, 255, 0.28);
-  color: #f8fbff;
-  font-size: var(--ui-type-meta);
-  font-weight: 600;
-  letter-spacing: 1rpx;
-  backdrop-filter: blur(14rpx);
-  -webkit-backdrop-filter: blur(14rpx);
-}
-
-.hero-title {
-  color: #ffffff;
-  font-size: var(--ui-type-page);
-  font-weight: 700;
-  line-height: 1.24;
-  letter-spacing: 1rpx;
-  text-shadow: 0 6rpx 16rpx rgba(0, 0, 0, 0.08);
-}
-
-.hero-subtitle {
-  margin-top: 12rpx;
-  color: rgba(255, 255, 255, 0.92);
-  font-size: var(--ui-type-emphasis);
-  line-height: 1.72;
-}
-
 .target-sticky {
   position: absolute;
   grid-column: 1 / 2;
@@ -177,7 +91,12 @@ page {
   overflow-wrap: anywhere;
 }
 
+/* 题目外卡和题卡不能叠加上移动画，跳题测到的上沿须和停稳后相同。 */
 .card {
+  position: relative;
+  border-radius: 32rpx;
+  box-sizing: border-box;
+  transition: transform 0.18s ease, box-shadow 0.24s ease, border-color 0.24s ease;
   margin-bottom: var(--ui-card-gap, 24rpx);
   padding: var(--ui-card-padding-y, 28rpx) var(--ui-card-padding-x, 26rpx);
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.80) 0%, rgba(248, 251, 255, 0.72) 100%);
@@ -187,7 +106,6 @@ page {
     inset 0 1rpx 0 rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(24rpx);
   -webkit-backdrop-filter: blur(24rpx);
-  animation: glassFadeUp 0.48s ease both;
 }
 
 .section-title {
@@ -276,7 +194,7 @@ page {
 .score-option-heading { color: #475569; font-size: var(--ui-type-label); line-height: 1.55; }
 .score-option-grid { display: flex; flex-wrap: wrap; gap: var(--ui-inline-gap); margin-top: var(--ui-label-gap); }
 .score-option-choice.ui-choice { flex: 1 1 auto; min-width: 96rpx; max-width: 100%; min-height: var(--ui-control-height); padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); font-weight: 700; }
-.score-description { margin-top: 16rpx; padding: 14rpx 16rpx; border: 1px solid rgba(147,197,253,0.4); border-radius: var(--ui-field-radius); background: rgba(239,246,255,0.56); text-align: left; }
+.score-description { margin-top: var(--ui-inline-gap); text-align: left; }
 .score-description-text { margin-top: 6rpx; color: #1e293b; font-size: var(--ui-type-body); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .question-card .score-description-text { color: #475569; font-size: var(--ui-type-meta); }
 .unknown-option-row { display: flex; justify-content: flex-end; margin-top: 14rpx; }
@@ -302,7 +220,6 @@ page {
   .score-option-section { margin-top: 12px; padding: 12px; }
   .score-option-grid { gap: 8px; }
   .score-option-choice.ui-choice { min-width: 88px; min-height: 34px; padding: 6px 10px; }
-  .score-description { margin-top: 12px; padding: 10px 12px; }
   .score-description-text { margin-top: 4px; }
   .unknown-option-row { margin-top: 10px; }
   .unknown-option.ui-choice { min-height: 40px; padding: 8px 16px; }
@@ -318,7 +235,7 @@ page {
     0 12rpx 24rpx rgba(15, 23, 42, 0.04),
     inset 0 1rpx 0 rgba(255, 255, 255, 0.78);
   transition: transform 0.18s ease, box-shadow 0.24s ease, border-color 0.24s ease;
-  animation: glassFadeUp 0.52s ease both;
+  transform-origin: center top;
 }
 
 .question-card:last-child {
@@ -344,8 +261,15 @@ page {
   line-height: 1.45;
 }
 
-.template-chip {
+.score-template-title {
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: var(--ui-inline-gap);
+  color: var(--ui-text);
+  font-size: var(--ui-type-emphasis);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Score display (replaces input) */
@@ -1016,17 +940,6 @@ page {
 
 @keyframes kbSpin {
   to { transform: rotate(360deg); }
-}
-
-@keyframes glassFadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(22rpx);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 /* ═══ 平板竖屏适配（≥520px）═══ */

@@ -17,7 +17,7 @@
       </div>
       <span v-if="deletableRules.length && batchMode">{{ format(copy.selectedRules, selected.length) }}</span>
       <p v-if="!loading && !rules.length && !loadFailed" class="empty-state">{{ copy.noRules }}</p>
-      <article v-for="rule in rules" :key="rule.id" class="list-row stack">
+      <article v-for="rule in rules" :key="rule.id" :id="'directory-rule-row-' + rule.id" class="list-row stack ui-page-anchor">
         <label class="row"><input v-if="batchMode && rule.canDelete !== false" v-model="selected" type="checkbox" :value="rule.id" :disabled="blocked" /><strong>{{ rule.name }}</strong><span class="chip chip-sky">{{ rule.enabled ? copy.enabled : copy.disabled }}</span></label>
         <section v-for="section in ruleSections(rule)" :key="section.key" class="stack-tight"><h3 class="field-label">{{ section.title }}</h3><div v-for="group in section.groups" :key="group.key" class="stack-tight"><WorkGroupScopeSummary :clause="rule[section.key]?.[group.key]" :groups="groups" :departments="metadata.departments" :read-only="rule.canUpdate === false || disabled" :lines="group.lines" /><span v-if="expandedRules.includes(rule.id) && group.hint" class="muted">{{ group.hint }}</span></div></section>
         <div class="card-actions directory-small-actions">
@@ -28,18 +28,18 @@
         </div>
       </article>
     </div>
-    <form v-if="draft" ref="editor" class="card stack" @submit.prevent="save">
-      <label id="directory-rule-name" class="field"><span class="field-label">{{ copy.name }}</span><input v-model="draft.name" class="field-input" :placeholder="copy.namePlaceholder" :disabled="blocked" /><span v-if="validationAnchor === 'directory-rule-name'" class="notice-line">{{ notice }}</span></label>
+    <form v-if="draft" ref="editor" class="card stack ui-page-anchor" @submit.prevent="save">
+      <label id="directory-rule-name" class="field ui-page-anchor"><span class="field-label">{{ copy.name }}</span><input v-model="draft.name" class="field-input" :placeholder="copy.namePlaceholder" :disabled="blocked" /><span v-if="validationAnchor === 'directory-rule-name'" class="notice-line" role="alert">{{ notice }}</span></label>
       <section v-for="section in sections" :key="section" class="directory-section stack">
         <h3 class="section-title">{{ copy[section] }}</h3>
         <template v-if="activeSection !== section"><div v-for="group in sectionSummary(section).groups" :key="group.key" class="stack-tight"><WorkGroupScopeSummary :clause="draft[section][group.key]" :groups="groups" :departments="metadata.departments" :lines="group.lines" /></div><div class="card-actions directory-small-actions"><button type="button" class="btn btn-secondary ui-action-compact" @click="activeSection = section; activeClause = ''">{{ section === 'audience' ? copy.editAudience : copy.editTargets }}</button></div></template>
         <template v-else><p class="muted">{{ copy[section + 'Help'] }}</p>
-        <div v-for="(clause, index) in draft[section]" :id="'directory-clause-' + section + '-' + index" :key="index" class="list-row stack">
+        <div v-for="(clause, index) in draft[section]" :id="'directory-clause-' + section + '-' + index" :key="index" class="list-row stack ui-page-anchor">
           <div class="directory-clause-head">
             <h4 class="field-label">{{ copy[section + 'GroupTitle'](index + 1) }}</h4>
             <div class="card-actions directory-small-actions"><button v-if="activeClause !== section + '-' + index" type="button" class="btn btn-secondary ui-action-compact" :disabled="blocked" @click="activeClause = section + '-' + index">{{ copy.editGroup }}</button><button type="button" class="btn btn-secondary ui-action-compact ui-action-danger" :disabled="blocked || draft[section].length === 1" @click="removeClause(section,index)">{{ section === 'audience' ? copy.removeAudience : copy.removeTargets }}</button></div>
           </div>
-          <p v-if="validationAnchor === 'directory-clause-' + section + '-' + index" class="notice-line">{{ notice }}</p>
+          <p v-if="validationAnchor === 'directory-clause-' + section + '-' + index" class="notice-line" role="alert">{{ notice }}</p>
           <WorkGroupScopeSummary v-if="activeClause !== section + '-' + index" :clause="clause" :groups="groups" :departments="metadata.departments" :lines="sectionSummary(section).groups[index].lines" />
           <template v-if="activeClause === section + '-' + index">
           <span class="field-label">{{ copy[section + 'Type'] }}</span>
@@ -90,7 +90,7 @@
       <label class="row"><input v-model="draft.enabled" type="checkbox" :disabled="blocked" />{{ copy.enable }}</label>
       <p class="muted">{{ copy.ruleEffectHelp }}</p>
       <AppLoading v-if="busy" :text="copy.saving" />
-      <p v-if="notice" class="notice-line" role="alert">{{ notice }}</p>
+      <p v-if="notice && !inlineNotice" class="notice-line" role="alert">{{ notice }}</p>
       <div class="card-actions directory-form-actions"><button type="button" class="btn btn-secondary" :disabled="busy" @click="cancelEdit">{{ copy.cancel }}</button><button class="btn btn-primary" :disabled="blocked">{{ copy.save }}</button></div>
     </form>
     <PersonnelPicker v-if="picker" :title="picker.section === 'audience' ? copy.chooseAudience : copy.chooseTargets" mode="person" :options="people" :value="(draft[picker.section][picker.index].personIds || []).map(id => ({ id }))" @cancel="picker = null" @confirm="confirmPeople" />
@@ -138,6 +138,7 @@ const deletableRules = computed(() => rules.value.filter(rule => rule.canDelete 
 const activeSection = ref(''), activeClause = ref(''), batchMode = ref(false), expandedRules = ref([]);
 const loading = ref(false), busy = ref(false), notice = ref(''), loadFailed = ref(false), validationAnchor = ref('');
 const deletionNotice = ref('');
+const inlineNotice = computed(() => validationAnchor.value === 'directory-rule-name' || validationAnchor.value.startsWith('directory-clause-' + activeSection.value + '-'));
 const blocked = computed(() => props.disabled || loading.value || busy.value || loadFailed.value || !!deletionNotice.value);
 const directoryPeople = computed(() => view.directoryPeople(metadata.value, pickerCopy.groupWithDepartment));
 const people = computed(() => view.peopleOptions(directoryPeople.value));
@@ -210,7 +211,7 @@ async function toggleNature(clause, id, input) {
   delete clause.sameNature;
   clause.identityCategoryIds = clause.identityCategoryIds.filter(value => !invalid.some(item => item.id === value));
 }
-let generation = 0, disposed = false, confirmingSave = false;
+let generation = 0, disposed = false, confirmingSave = false, ruleListTop = 0;
 const scope = () => [session.context?.organizationId, session.context?.contextId].join('|');
 const current = (request, expected) => !disposed && !document.hidden && request === generation && expected === scope();
 async function load() {
@@ -230,6 +231,7 @@ async function load() {
 }
 async function edit(rule, duplicate) {
   if (blocked.value || (rule && !duplicate ? !canUpdateRule(rule.id) : !canCreateRule.value)) return;
+  ruleListTop = window.scrollY;
   draft.value = view.editableRule(rule);
   notice.value = '';
   validationAnchor.value = '';
@@ -237,7 +239,13 @@ async function edit(rule, duplicate) {
   if (duplicate) { delete draft.value.id; delete draft.value.version; }
   await nextTick(); editor.value?.scrollIntoView({ block: 'start' });
 }
-function cancelEdit() { draft.value = null; notice.value = ''; validationAnchor.value = ''; }
+async function cancelEdit() {
+  if (busy.value || !draft.value) return;
+  const request = generation, expected = scope();
+  draft.value = null; notice.value = ''; validationAnchor.value = '';
+  await nextTick();
+  if (current(request, expected) && !draft.value) window.scrollTo({ top: ruleListTop });
+}
 function confirmPeople(items) { draft.value[picker.value.section][picker.value.index].personIds = items.map(item => item.id); picker.value = null; activeClause.value = ''; }
 function canUpdateRule(id) {
   const rule = rules.value.find(item => item.id === id);
@@ -260,12 +268,16 @@ function askDelete() {
 }
 async function write(api, body) {
   const request = generation, expected = scope(); busy.value = true; notice.value = ''; validationAnchor.value = '';
+  let savedId;
   try {
-    requireSuccess(await callApi(api, body));
+    const result = requireSuccess(await callApi(api, body));
     if (!current(request, expected)) return;
     draft.value = null; deletion.value = null;
     const refreshed = await load();
-    if (api === 'saveContactDirectoryRule' && refreshed === false) showToast(copy.saved);
+    if (api === 'saveContactDirectoryRule') {
+      if (refreshed === false) showToast(copy.saved);
+      if (refreshed) savedId = result.rule?.id || body.id;
+    }
   } catch (error) {
     if (!current(request, expected)) return;
     if (api === 'batchContactDirectoryRules' && body.action === 'delete') {
@@ -275,7 +287,25 @@ async function write(api, body) {
     } else notice.value = errorText(error, copy.operationFailed) || copy.operationFailed;
   }
   finally { if (!disposed && expected === scope()) busy.value = false; }
+  if (savedId) {
+    const loaded = generation;
+    await nextTick();
+    if (current(loaded, expected) && !draft.value) {
+      document.getElementById('directory-rule-row-' + savedId)?.scrollIntoView({ block: 'start' });
+    }
+  }
 }
+function issueAnchor(issue) {
+  return issue.section ? 'directory-clause-' + issue.section + '-' + issue.index : 'directory-rule-name';
+}
+watch(() => validationAnchor.value && draft.value ? view.ruleIssue(draft.value, copy) : null, issue => {
+  if (!validationAnchor.value) return;
+  if (issue && issueAnchor(issue) === validationAnchor.value) {
+    notice.value = issue.message;
+  } else {
+    notice.value = ''; validationAnchor.value = '';
+  }
+});
 async function save() {
   const source = draft.value;
   if (!source || blocked.value || confirmingSave || !(source.id ? canUpdateRule(source.id) : canCreateRule.value)) return;
@@ -286,9 +316,9 @@ async function save() {
       activeSection.value = issue.section;
       activeClause.value = issue.section + '-' + issue.index;
     }
-    validationAnchor.value = issue.section ? 'directory-clause-' + activeClause.value : 'directory-rule-name';
+    validationAnchor.value = issueAnchor(issue);
     await nextTick();
-    document.getElementById(validationAnchor.value)?.scrollIntoView({ block: 'nearest' });
+    document.getElementById(validationAnchor.value)?.scrollIntoView({ block: 'start' });
     return;
   }
   const labels = view.legacyNatureSelections(source, metadata.value.natures || [], relations);

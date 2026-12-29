@@ -190,7 +190,7 @@ async function run() {
   );
   assert(modelSource.includes('async function configureRecoveryCredential(accountId, method, value, connection)'));
   assert(modelSource.includes('async function ensureAccountForActiveMember(personId, orgId, connection)'));
-  assert(modelSource.includes('async function revokeSession(accountId, sessionId, currentSessionId, connection)'));
+  assert(modelSource.includes('async function revokeSession(accountId, sessionId, currentSessionId, connection, organizationId)'));
   assert(modelSource.includes('async function revokeRecoveryCredential(accountId, method, connection)'));
   console.log('管理员账号安全写入与审计事务测试通过');
 }

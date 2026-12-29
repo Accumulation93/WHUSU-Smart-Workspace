@@ -51,7 +51,7 @@ function clauseBasis(clause, policies = []) {
     objectIds: stringList(clause.objectIds),
     groupNames: stringList(clause.groupNames, true),
     requireAllComplete: clause.requireAllComplete === true || Number(clause.requireAllComplete) === 1,
-    templates: configs.map((config) => ({
+    templates: configs.filter(config => config.mode !== 'objective').map((config) => ({
       templateId: safeString(config.templateId),
       calculationMethod: safeString(config.calculationMethod) || 'weighted_average',
       trimHighCount: Number(config.trimHighCount || 0),
@@ -61,10 +61,14 @@ function clauseBasis(clause, policies = []) {
   };
 }
 
+// 纯客观范围也有条款行，但没有主观答卷。新增和已存规则统一只比较主观范围，客观项单独核对。
+function subjectiveClauses(clauses) {
+  return clauses.map(clause => clauseBasis(clause, clause.unknownRatioPolicies))
+    .filter(clause => clause.templates.length)
+    .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
+}
+
 function ruleBasisFromInput(input) {
-  const clauses = (Array.isArray(input.clauses) ? input.clauses : []).map(clause =>
-    clauseBasis(clause, clause.unknownRatioPolicies)
-  ).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right)));
   return {
     activityId: safeString(input.activityId),
     scorerSelection: input.scorerSelection || 'conditions',
@@ -74,7 +78,7 @@ function ruleBasisFromInput(input) {
     scorerIdentityId: input.scorerSelection === 'assignments' ? '' : safeString(input.scorerIdentityId),
     natureIds: input.scorerSelection === 'assignments' ? null : natureList(input.natureIds),
     allowSelfAssessment: input.allowSelfAssessment === true || Number(input.allowSelfAssessment) === 1,
-    clauses,
+    clauses: subjectiveClauses(Array.isArray(input.clauses) ? input.clauses : []),
     scorerUnknownRatioPolicy: input.scorerUnknownRatioPolicy
       ? sortPolicies([input.scorerUnknownRatioPolicy])[0]
       : null
@@ -122,7 +126,7 @@ async function loadStoredRuleBasis(connection, orgId, ruleId) {
     scorerIdentityId: rule[0].scorer_selection === 'assignments' ? '' : safeString(rule[0].scorer_identity_id),
     natureIds: rule[0].scorer_selection === 'assignments' ? null : natureList(rule[0].nature_ids),
     allowSelfAssessment: Number(rule[0].allow_self_assessment) !== 0,
-    clauses: clauses.map((clause) => clauseBasis({
+    clauses: subjectiveClauses(clauses.map(clause => ({
       ...participantScope.targetFields(clause),
       scopeType: clause.scope_type,
       targetIdentityId: clause.target_identity_id,
@@ -130,9 +134,9 @@ async function loadStoredRuleBasis(connection, orgId, ruleId) {
       objectIds: clause.object_ids,
       groupNames: clause.group_names,
       requireAllComplete: Number(clause.require_all_complete) === 1,
-      templateConfigs: configsByClause.get(safeString(clause.id)) || []
-    }, policiesByClause.get(safeString(clause.id)) || []))
-      .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))),
+      templateConfigs: configsByClause.get(safeString(clause.id)) || [],
+      unknownRatioPolicies: policiesByClause.get(safeString(clause.id))
+    }))),
     scorerUnknownRatioPolicy: scorerPolicy ? sortPolicies([scorerPolicy])[0] : null
   };
 }

@@ -65,6 +65,26 @@ const event = dataset => ({currentTarget: {dataset}});
 const people = event({target: 'personHrIds'});
 const index = event({index: 0});
 
+test('指定人员时按实际用途提示空选择，旧岗位缺失仍提示不可用', async () => {
+  const messages = require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/auditBehavior');
+  const {page, calls, issues} = harness();
+  const empty = {conditionType: 'person', assignmentIds: '', personHrIds: ''};
+  page.data.auditStepConditionForm = empty;
+  page.data.auditStarterConditionForm = empty;
+  await page.confirmStepCondition();
+  await page.confirmStarterCondition();
+  for (const assignmentIds of ['', 'removed', 'a3']) {
+    page.data.auditStarterConditionForm = {...empty, personHrIds: 'h1', assignmentIds};
+    await page.confirmStarterCondition();
+  }
+  page.data.authorizationEnforced = false;
+  await page.grantVerificationPermission();
+  assert.ok(issues.every(Boolean));
+  assert.deepEqual(issues, [messages.copy_e5d78a79f7, messages.starterRequired,
+    ...Array(3).fill(copy.participantScope.unavailable), messages.verificationGranteeRequired]);
+  assert.equal(calls.length, 0);
+});
+
 test('审批新模板：切到岗位或提交人不带临时性质，仍按岗位去重保存并回读', async () => {
   const {page, calls} = harness();
   page.data.auditNatureList = [{id: 'n1', name: 'Staff'}];
@@ -443,7 +463,7 @@ for (const owner of ['Step', 'Starter']) {
     assert.equal(issues.pop(), 'unavailable');
     page['on' + owner + 'ConditionFieldClear'](event({field: 'personHrIds'}));
     assert.equal(page.data[formKey].assignmentRows.length, 0);
-    const markup = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
+    const markup = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchAudit.wxml'), 'utf8');
     assert.ok(markup.includes('wx:for="{{' + formKey + '.assignmentRows}}"'));
     assert.ok(markup.includes('<block wx:else>{{' + formKey + '.assignmentNames || '));
   });
@@ -597,7 +617,7 @@ test('管理端步骤摘要与展开预览保留跨部门同名组，缺失、�
   page.data.auditTemplateDirectoryReady = false;
   assert.equal(pending._groupRows[1].name, labels.approvalDimensionUnavailable);
   assert.ok(pending._approvalView.groups[0].notice);
-  const markup = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8');
+  const markup = fs.readFileSync(path.resolve(__dirname, '../../miniprogram/subpackages/scoring/pages/admin/adminWorkbenchAudit.wxml'), 'utf8');
   assert.ok(markup.includes('<audit-condition-chips conditions="{{item.conditions}}" />'));
   assert.ok(markup.includes('<audit-condition-chips conditions="{{step._resolvedConditions}}" preview="{{true}}" />'));
   assert.doesNotMatch(markup, /audit(?:Step|Starter)ConditionForm\.specificWorkGroupName/);

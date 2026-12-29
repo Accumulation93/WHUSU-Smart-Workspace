@@ -58,7 +58,6 @@ const sharedModule = Object.freeze({
     submitRecovery: '提交恢复请求',
     changeWechat: '更换微信',
     backToClaim: '返回身份认证',
-    passwordNote: '请输入本人的学号和登录口令。',
     passphrase: '口令',
     passphrasePlaceholder: '请输入口令',
     loginAction: '登录',

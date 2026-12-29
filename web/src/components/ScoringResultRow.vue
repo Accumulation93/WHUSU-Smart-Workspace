@@ -1,6 +1,6 @@
 <template>
   <div :role="interactive ? 'button' : undefined" :tabindex="interactive && !disabled ? 0 : undefined" :aria-disabled="interactive && disabled" class="result-rank-card" :class="`rank-${tone}`" @click="interactive && !disabled && $emit('open')" @keydown.enter.self.prevent="interactive && !disabled && $emit('open')" @keydown.space.self.prevent="interactive && !disabled && $emit('open')">
-    <span v-if="mode !== 'grade' && hasFinalScore" class="result-rank-badge" :class="medals[rank - 1] ? 'rank-medal' : 'ui-static-badge ui-static-badge--index'">{{ medals[rank - 1] || rank }}</span>
+    <span v-if="mode !== 'grade' && hasFinalScore && rank > 0" class="result-rank-badge" :class="medals[rank - 1] ? 'rank-medal' : 'ui-static-badge ui-static-badge--index'">{{ medals[rank - 1] || rank }}</span>
     <div class="result-member">
       <strong><span v-if="member.targetKind === 'object'">{{ member.name }}</span><PersonLink v-else :name="member.name" :assignment-id="member.targetAssignmentId || member.assignmentId" :hr-id="member.targetHrId" /></strong>
       <AssignmentTags v-if="member.targetKind !== 'object'" :assignment="member" :work-group-label="member.resultGroupLabel" />

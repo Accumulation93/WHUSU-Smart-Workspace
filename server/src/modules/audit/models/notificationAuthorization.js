@@ -16,7 +16,9 @@ async function prepare(connection, recipient, organizationId, reference) {
     detailAllowed: (resource, businessGranted) => businessGranted === true };
   if (state.mode !== 'enforced') throw authorizationError('authorization_forbidden');
   if (!actor || actor.organizationId !== organizationId || actor.personId !== recipient.personId
-    || actor.role !== recipient.type) throw authorizationError('authorization_forbidden');
+    || actor.role !== recipient.type || (recipient.assignmentId && actor.assignment?.id !== recipient.assignmentId)) {
+    throw authorizationError('authorization_forbidden');
+  }
   const policies = state.rules.map(rule => rule.policy);
   const prepared = preparePolicies(policies, CATALOG);
   const now = Date.now();

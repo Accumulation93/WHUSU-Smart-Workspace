@@ -14,7 +14,7 @@
         <button type="button" class="btn btn-danger" :disabled="busy" @click="deletion=metadata.rules.filter(rule=>selected.includes(rule.id))">{{ copy.delete }}</button>
       </div>
     </div>
-    <form v-if="draft && !loading && !loadFailed" ref="editor" class="card stack" @submit.prevent="save">
+    <form v-if="draft && !loading && !loadFailed" ref="editor" class="card stack ui-page-anchor" @submit.prevent="save">
       <label class="field"><span class="field-label">{{ copy.ruleName }}</span><input v-model="draft.name" class="field-input" :disabled="busy" /></label>
       <h3 class="section-title">{{ copy.audience }}</h3><CalendarConditions v-model="draft.audience" :metadata="metadata" audience :disabled="busy" />
       <h3 class="section-title">{{ copy.targets }}</h3><CalendarConditions v-model="draft.targets" :metadata="metadata" :disabled="busy" />

@@ -27,7 +27,7 @@ module.exports = Object.freeze({
   copy_7ffcbc33aa: 'CSV 文本（.csv）',
   copy_8029e5c326: "刷新列表",
   copy_8dfeae7ced: "正在加载评分任务",
-  copy_9ce810a320: "搜索姓名或工作角色",
+  copy_9ce810a320: "搜索姓名、部门、身份类别或职能组",
   copy_aa4f0ed6cd: "WHUSU智慧工作台",
   copy_b0bf25e2b8: "导出当前名单",
   copy_b7c3654faa: "没有匹配的评分人",

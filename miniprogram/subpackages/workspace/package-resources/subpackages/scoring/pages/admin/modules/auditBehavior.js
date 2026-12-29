@@ -6,6 +6,7 @@ const authorizationCopy=require('../../../../../../../../locales/zh-CN/authoriza
 const natureCopy=require('../../../../../../../../locales/zh-CN/identityNatureRelations');
 const commonCopy=require('../../../../../../../../locales/zh-CN/common');
 const{buildConditions,buildStarterConditions,savedAuditConditions,conditionNature}=require('../../../../../utils/auditConditionView');
+const{groupAuditRounds,presentAuditStep}=require('./auditStepView');
 const{inputFile}=require('../../../../../utils/fileIO');
 const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/auditBehavior');
 /**
@@ -34,8 +35,96 @@ const workGroupScope=require('../../../../../utils/workGroupScope');
 const{roleTags}=require('../../../../../components/personnel-picker/personnelPickerModel');
 const{showShortToast,getErrorText}=utils;
 
+const progressActionLabels={
+pass:localeCopy.copy_8e2f75159e,sign:localeCopy.copy_49cbf30d6b,estamp:localeCopy.copy_7e6630535d,
+either:auditSigningCopy.either,both:localeCopy.copy_a63d02480e
+};
+
+const progressStates={
+approved:['done','check',localeCopy.copy_2d8cba342c],
+rejected:['rejected','cross',localeCopy.copy_70d7f7f742],
+active:['active','number',localeCopy.copy_532a477356],
+future:['pending','number',localeCopy.copy_9baefe7c49],
+unstarted:['pending','number',localeCopy.copy_03c3f77e01],
+stopped:['pending','number',auditSigningCopy.stopped]
+};
+
+function buildAuditProgress({submission,steps,events}){
+const timeline=[];
+const rounds=groupAuditRounds(submission,steps,events);
+const latest=rounds.length&&rounds[rounds.length-1].round;
+for(const group of rounds){
+const{round}=group;
+const start=group.events.find(event=>event.eventType==='submit'||event.eventType==='resubmit');
+if(start){
+const resubmitted=start.eventType==='resubmit';
+timeline.push({
+_key:'lifecycle_start_'+round,type:'lifecycle',event:start.eventType,
+label:resubmitted?localeCopy.copy_aed5de2d69:localeCopy.copy_c94eb77b73,
+subLabel:resubmitted?localeCopy.roundLabel(round):'',
+time:formatAuditTime(start.createdAt,start.createdAtReviewStatus),
+iconName:resubmitted?'edit':'file'
+});
+}
+
+
+const ordered=group.steps.sort((a,b)=>a.sortOrder-b.sortOrder);
+for(const step of ordered){
+let{state}=presentAuditStep(submission,step,[],latest);
+if(state==='future'){
+if(!group.current)state='stopped';
+else if(submission.status==='pending'||submission.status==='draft')state='unstarted';
+}
+const[tone,flowIcon,flowStatusLabel]=progressStates[state];
+const conditionView=buildConditions(step,auditConditionsCopy);
+timeline.push({
+...step,_key:'step_'+step.id,type:'step',
+flowNodeClass:'flow-node-'+tone,flowDotClass:'flow-dot-'+tone,flowTagClass:'flow-tag-'+tone,
+flowIcon,flowStatusLabel,conditionView,approverDesc:conditionView.summary,
+actionLabel:progressActionLabels[step.actionType]||step.actionType||progressActionLabels.pass,
+processedAtText:step.processedAt?formatAuditTime(step.processedAt,step.processedAtReviewStatus):''
+});
+if(state==='active'){
+const remaining=ordered.filter(next=>next.status==='pending'&&next.sortOrder>step.sortOrder).length;
+if(remaining)timeline.push({
+_key:'separator_r'+round+'_remaining',type:'separator',label:localeCopy.pendingSteps(remaining)
+});
+}
+}
+
+
+for(const event of group.events){
+if(event.eventType!=='withdraw')continue;
+timeline.push({
+_key:'lifecycle_withdraw_'+event.id,type:'lifecycle',event:'withdraw',
+label:localeCopy.copy_0f438fa581,iconName:'chevron-right',
+time:formatAuditTime(event.createdAt,event.createdAtReviewStatus)
+});
+}
+}
+return timeline;
+}
+
 function canReadAuditList(data,capability){
 return data.hasPermission!==false&&(!data.authorizationEnforced||(data.actionCapabilities||{})[capability]===true);
+}
+
+function auditReadDenied(error){
+return error&&(error.statusCode===403||error.status==='forbidden'||error.status==='no_permission');
+}
+
+function clearDeniedStamps(page,source){
+if(page.data.stampGrantVisible)page.closeStampGrants();
+if(page.data.stampForm.id)page.startCreateStamp();
+page.setData({stamps:[],stampLoadError:feedbackCopy.forbidden,'loadingMap.auditStamps':false});
+if(source&&source.type==='tap')showActionIssue('forbidden');
+if(typeof source==='string')appToast.showModal({title:source,content:feedbackCopy.forbidden,showCancel:false});
+}
+
+function clearDeniedSubmissions(page,fromFilter){
+page.setData({auditSubmissions:[],auditSubmissionDetail:null,auditSubmissionDetailVisible:false,
+'loadingMap.auditSubmissions':false});
+if(fromFilter)showActionIssue('forbidden');
 }
 
 
@@ -152,12 +241,13 @@ return missing?localeCopy.departmentWorkGroupRequired(missing.departmentName):''
 }
 
 
-function auditConditionIssue(page,form,source){
+function auditConditionIssue(page,form,source,starter=false){
 const data=page.data;
 const unavailable=selectionCopy.participantScope.unavailable;
 if(form.conditionType==='person'){
 const people=new Set(auditIds(form.personHrIds));
 const ids=auditIds(form.assignmentIds);
+if(!people.size&& !ids.length)return starter?localeCopy.starterRequired:localeCopy.copy_e5d78a79f7;
 if(!people.size|| !ids.length)return unavailable;
 const options=source||page._auditAssignmentOptions();
 const bound=new Set(ids.map(id=>options.get(id)).map(item=>item&&item.hrId));
@@ -772,10 +862,6 @@ let newCond={conditionType:cond.conditionType,natureIds:resolved.natureIds};
 if(resolved.choose||resolved.derived)newCond._draftNature=true;
 
 if(cond.conditionType==='person'){
-if(!cond.personHrIds|| !cond.assignmentIds){
-showShortToast(localeCopy.copy_e5d78a79f7);
-return;
-}
 newCond.personHrIds=cond.personHrIds;
 newCond.assignmentIds=cond.assignmentIds;
 }else if(cond.conditionType==='identity_scope'){
@@ -1143,7 +1229,7 @@ this.setData(auditScopePatch(this.data,'auditStarterConditionForm',field,scopes[
 async confirmStarterCondition(){
 let cond=this.data.auditStarterConditionForm;
 if(this.data.authorizationEnforced&& !this.data.auditTemplateDirectoryReady)return showActionIssue('unavailable');
-const issue=auditConditionIssue(this,cond);
+const issue=auditConditionIssue(this,cond,null,true);
 if(issue)return showShortToast(issue);
 if(cond.conditionType==='identity_scope'){
 if(!await this._confirmAuditNature(cond))return;
@@ -1156,7 +1242,6 @@ let newCond={conditionType:cond.conditionType,natureIds:resolved.natureIds};
 if(resolved.derived)newCond._draftNature=true;
 
 if(cond.conditionType==='person'){
-if(!cond.personHrIds|| !cond.assignmentIds){showShortToast(localeCopy.copy_4c3b518dca);return;}
 newCond.personHrIds=cond.personHrIds;
 newCond.assignmentIds=cond.assignmentIds;
 }else{
@@ -1241,16 +1326,17 @@ return;
 }
 
 const conditions=(form.starterConditions||[]).slice();
+const starterCount=conditions.length;
 for(const step of form.steps)conditions.push(...step.conditions);
 const source=conditions.some(cond=>cond.conditionType==='person')?this._auditAssignmentOptions():null;
-for(const cond of conditions){
+for(const[index,cond]of conditions.entries()){
 if(cond.conditionType==='identity_scope'&&Array.isArray(cond.natureIds)&& !cond.natureIds.length){
 return showShortToast(natureCopy.selectNatureRequired);
 }
-const issue=auditConditionIssue(this,cond,source);
+const issue=auditConditionIssue(this,cond,source,index<starterCount);
 if(issue)return showShortToast(issue);
 if(cond.conditionType==='person'&&(cond.natureIds||[]).length){
-const saved=savedAuditConditions(this.data.auditFlowTemplates,form.id,(form.starterConditions||[]).includes(cond));
+const saved=savedAuditConditions(this.data.auditFlowTemplates,form.id,index<starterCount);
 const checked=conditionNature(cond,{...cond,_draftNature:false},saved,source,
 this.data.auditNatureList,null,auditConditionsCopy);
 if(checked.missing)return showShortToast(this.data.auditTemplateLoadError||feedbackCopy.resourceUnavailable);
@@ -1358,7 +1444,7 @@ this.setData({auditExpandedTemplateId:current===id?'':id});
 
 async loadStamps(savedTitle){
 const request=orgSession.beginRequest(this,'auditStamps');
-if(!canReadAuditList(this.data,'audit.stamps.read'))return;
+if(!canReadAuditList(this.data,'audit.stamps.read'))return clearDeniedStamps(this,savedTitle);
 this.setLoading('auditStamps',true);
 try{
 const res=await this.callCloud('listStamps',{});
@@ -1378,11 +1464,9 @@ throw createResultError(res,stampCopy.loadingFailed);
 }
 }catch(e){
 if(!orgSession.isRequestCurrent(this,request)|| !canReadAuditList(this.data,'audit.stamps.read')||(e&&e.silent))return;
+if(auditReadDenied(e))return clearDeniedStamps(this,savedTitle);
 const stampLoadError=getErrorText(e,stampCopy.loadingFailed);
-const denied=e&&(e.statusCode===403||e.status==='forbidden'||e.status==='no_permission');
-if(denied&&this.data.stampGrantVisible)this.closeStampGrants();
-if(denied&&this.data.stampForm.id)this.startCreateStamp();
-this.setData(denied?{stamps:[],stampLoadError}:{stampLoadError});
+this.setData({stampLoadError});
 if(typeof savedTitle==='string')appToast.showModal({title:savedTitle,content:stampLoadError,showCancel:false});
 }finally{
 if(orgSession.isRequestCurrent(this,request))this.setLoading('auditStamps',false);
@@ -1597,24 +1681,26 @@ if(orgSession.isRequestCurrent(this,request))this.setData({deletingAuditSubmissi
 }
 },
 
-async loadAuditSubmissions(){
+async loadAuditSubmissions(selectedStatus){
 const request=orgSession.beginRequest(this,'auditSubmissions');
-if(!canReadAuditList(this.data,'audit.submissions.read'))return;
+const fromFilter=typeof selectedStatus==='string';
+if(!canReadAuditList(this.data,'audit.submissions.read'))return clearDeniedSubmissions(this,fromFilter);
 this.setLoading('auditSubmissions',true);
 try{
-const filters=this.data.auditSubmissionFilters;
+const status=fromFilter?selectedStatus:this.data.auditSubmissionFilters.status||'';
 const res=await this.callCloud('listAllAuditSubmissions',{
-status:filters.status||'',
+status,
 limit:50,
 offset:0
 });
 if(!orgSession.isRequestCurrent(this,request)|| !canReadAuditList(this.data,'audit.submissions.read'))return;
 if(res.status!=='success'|| !Array.isArray(res.submissions))throw createResultError(res,feedbackCopy.readFailed);
-this.setData({auditSubmissions:res.submissions.map((item)=>Object.assign({},item,{
+this.setData({auditSubmissionFilters:{status},auditSubmissions:res.submissions.map((item)=>Object.assign({},item,{
 createdAtText:formatAuditTime(item.createdAt,item.createdAtReviewStatus)
 }))});
 }catch(e){
 if(!orgSession.isRequestCurrent(this,request)|| !canReadAuditList(this.data,'audit.submissions.read')||(e&&e.silent))return;
+if(auditReadDenied(e))return clearDeniedSubmissions(this,fromFilter);
 this.setData({auditSubmissions:[]});
 showShortToast(getErrorText(e,feedbackCopy.readFailed));
 }finally{
@@ -1625,8 +1711,7 @@ if(orgSession.isRequestCurrent(this,request))this.setLoading('auditSubmissions',
 onAuditSubmissionStatusFilter(e){
 const statuses=['','draft','pending','in_progress','rejected','approved','withdrawn'];
 const idx=parseInt(e.detail.value);
-this.setData({'auditSubmissionFilters.status':statuses[idx]||''});
-this.loadAuditSubmissions();
+return this.loadAuditSubmissions(statuses[idx]||'');
 },
 
 async viewAuditProgress(e){
@@ -1638,184 +1723,8 @@ try{
 const res=await this.callCloud('getAuditProgress',{submissionId:submissionId});
 if(!orgSession.isRequestCurrent(this,request)|| !canReadAuditList(this.data,'audit.submissions.read'))return;
 if(res.status==='success'){
-const submissionStatus=res.submission.status;
-const currentStepIndex=res.submission.currentStepIndex||0;
-const rawSteps=res.steps||[];
-
-
-let serverEvents=res.events||[];
-const flowTimeline=[];
-
-
-let lifecycleEvents=[];
-for(let ei=0;ei<serverEvents.length;ei++){
-let evt=serverEvents[ei];
-if(evt.eventType==='submit'||evt.eventType==='withdraw'||evt.eventType==='resubmit'){
-lifecycleEvents.push(evt);
-}
-}
-
-
-const rounds={};
-for(const s of rawSteps){
-const r=s.round||1;
-if(!rounds[r])rounds[r]=[];
-rounds[r].push(s);
-}
-const roundKeys=Object.keys(rounds).sort((a,b)=>Number(a)-Number(b));
-
-
-let initialSubmit=null;
-let usedEventIdx=0;
-for(let ei2=0;ei2<lifecycleEvents.length;ei2++){
-if(lifecycleEvents[ei2].eventType==='submit'&&lifecycleEvents[ei2].round===1){
-initialSubmit=lifecycleEvents[ei2];
-usedEventIdx=ei2+1;
-break;
-}
-}
-
-
-if(initialSubmit){
-flowTimeline.push({
-_key:'lifecycle_submit',
-type:'lifecycle',event:'submit',label:localeCopy.copy_c94eb77b73,
-time:formatAuditTime(initialSubmit.createdAt,initialSubmit.createdAtReviewStatus),iconName:'file'
-});
-}
-
-
-let nextEventIdx=usedEventIdx;
-
-for(let ri=0;ri<roundKeys.length;ri++){
-const round=Number(roundKeys[ri]);
-const roundSteps=rounds[round].sort((a,b)=>a.sort_order-b.sort_order);
-
-if(round>1){
-let resubmitEvt=null;
-for(let ei3=nextEventIdx;ei3<lifecycleEvents.length;ei3++){
-if(lifecycleEvents[ei3].eventType==='resubmit'&&lifecycleEvents[ei3].round===round){
-resubmitEvt=lifecycleEvents[ei3];
-nextEventIdx=ei3+1;
-break;
-}
-}
-if(resubmitEvt){
-flowTimeline.push({
-_key:'lifecycle_resubmit_r'+round,
-type:'lifecycle',event:'resubmit',label:localeCopy.copy_aed5de2d69,
-subLabel:localeCopy.roundLabel(round),
-time:formatAuditTime(resubmitEvt.createdAt,resubmitEvt.createdAtReviewStatus),
-iconName:'edit'
-});
-}else{
-flowTimeline.push({
-_key:'lifecycle_resubmit_r'+round,
-type:'lifecycle',event:'resubmit',label:localeCopy.copy_aed5de2d69,
-subLabel:localeCopy.roundLabel(round),iconName:'edit'
-});
-}
-}
-
-let hasProcessedSteps=false;
-let hasFutureSteps=false;
-
-for(const s of roundSteps){
-let flowNodeClass,flowDotClass,flowIcon,flowStatusLabel,flowTagClass;
-
-
-const conditionView=buildConditions(s,auditConditionsCopy);
-const approverDesc=conditionView.summary;
-
-const actionMap={pass:localeCopy.copy_8e2f75159e,sign:localeCopy.copy_49cbf30d6b,estamp:localeCopy.copy_7e6630535d,either:auditSigningCopy.either,both:localeCopy.copy_a63d02480e};
-const actionLabel=actionMap[s.actionType]||s.actionType||localeCopy.copy_8e2f75159e;
-
-if(s.status==='rejected'){
-flowNodeClass='flow-node-rejected';flowDotClass='flow-dot-rejected';
-flowIcon='cross';flowStatusLabel=localeCopy.copy_70d7f7f742;flowTagClass='flow-tag-rejected';
-}else if(submissionStatus==='approved'){
-flowNodeClass='flow-node-done';flowDotClass='flow-dot-done';
-flowIcon='check';flowStatusLabel=localeCopy.copy_2d8cba342c;flowTagClass='flow-tag-done';
-}else if(submissionStatus==='pending'||submissionStatus==='draft'){
-flowNodeClass='flow-node-pending';flowDotClass='flow-dot-pending';
-flowIcon='number';flowStatusLabel=localeCopy.copy_03c3f77e01;flowTagClass='flow-tag-pending';
-}else if(s.status==='approved'){
-flowNodeClass='flow-node-done';flowDotClass='flow-dot-done';
-flowIcon='check';flowStatusLabel=localeCopy.copy_2d8cba342c;flowTagClass='flow-tag-done';
-}else if(s.sort_order===currentStepIndex&&s.status==='pending'){
-flowNodeClass='flow-node-active';flowDotClass='flow-dot-active';
-flowIcon='number';flowStatusLabel=localeCopy.copy_532a477356;flowTagClass='flow-tag-active';
-hasProcessedSteps=true;
-}else if(s.sort_order<currentStepIndex){
-flowNodeClass='flow-node-done';flowDotClass='flow-dot-done';
-flowIcon='check';flowStatusLabel=localeCopy.copy_2d8cba342c;flowTagClass='flow-tag-done';
-hasProcessedSteps=true;
-}else{
-flowNodeClass='flow-node-pending';flowDotClass='flow-dot-pending';
-flowIcon='number';flowStatusLabel=localeCopy.copy_9baefe7c49;flowTagClass='flow-tag-pending';
-hasFutureSteps=true;
-}
-
-if(s.status==='approved'||s.status==='rejected'){
-hasProcessedSteps=true;
-}
-
-flowTimeline.push({
-_key:'step_'+s.id,
-type:'step',...s,
-flowNodeClass,flowDotClass,flowIcon,flowStatusLabel,flowTagClass,
-approverDesc,conditionView,actionLabel,
-processedAtText:s.processed_at
-?formatAuditTime(s.processed_at,s.processed_atReviewStatus)
-:''
-});
-}
-
-
-if(hasProcessedSteps&&hasFutureSteps){
-let remainingCount=roundSteps.filter(function(rs){
-return rs.status==='pending'&&rs.sort_order>currentStepIndex;
-}).length;
-if(remainingCount>0){
-let insertIdx= -1;
-for(let fi=0;fi<flowTimeline.length;fi++){
-if(flowTimeline[fi].type==='step'&&flowTimeline[fi].flowStatusLabel===localeCopy.copy_9baefe7c49){
-insertIdx=fi;
-break;
-}
-}
-if(insertIdx>0){
-flowTimeline.splice(insertIdx,0,{
-_key:'separator_r'+round+'_remaining',
-type:'separator',
-label:localeCopy.pendingSteps(remainingCount)
-});
-}
-}
-}
-}
-
-
-for(let ei4=nextEventIdx;ei4<lifecycleEvents.length;ei4++){
-let lateEvt=lifecycleEvents[ei4];
-if(lateEvt.eventType==='withdraw'){
-flowTimeline.push({
-_key:'lifecycle_withdraw_'+lateEvt.id,
-type:'lifecycle',event:'withdraw',label:localeCopy.copy_0f438fa581,
-time:formatAuditTime(lateEvt.createdAt,lateEvt.createdAtReviewStatus),iconName:'chevron-right'
-});
-}else if(lateEvt.eventType==='resubmit'){
-flowTimeline.push({
-_key:'lifecycle_resubmit_late_'+lateEvt.id,
-type:'lifecycle',event:'resubmit',label:localeCopy.copy_aed5de2d69,
-subLabel:localeCopy.roundLabel(lateEvt.round||1),
-time:formatAuditTime(lateEvt.createdAt,lateEvt.createdAtReviewStatus),iconName:'edit'
-});
-}
-}
-
 this.setData({
-auditSubmissionDetail:{...res,flowTimeline:flowTimeline},
+auditSubmissionDetail:{...res,flowTimeline:buildAuditProgress(res)},
 auditSubmissionDetailVisible:true
 });
 }else{
@@ -1874,7 +1783,7 @@ this.setData({verificationGrantHrId:e.detail.value});
 async grantVerificationPermission(){
 if(this.data.authorizationEnforced)return showActionIssue('forbidden');
 const hrId=this.data.verificationGrantHrId;
-if(!hrId){showShortToast(localeCopy.copy_e5d78a79f7);return;}
+if(!hrId){showShortToast(localeCopy.verificationGranteeRequired);return;}
 try{
 const res=await this.callCloud('saveVerificationPermission',{
 granteeHrId:hrId,

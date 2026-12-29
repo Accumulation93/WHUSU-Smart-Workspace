@@ -44,7 +44,7 @@
       <view class="ui-list-filter-search"><ui-icon name="search" tone="muted" sizeRole="row-leading" /><input bindtouchstart="onPageFieldTouch" class="ui-list-filter-input" value="{{keyword}}" bindinput="search" placeholder="{{tab === 'schemes' ? ui.searchIdentities : ui.allocation.search}}" id="page-allocation-search" adjust-position="{{false}}" cursor-spacing="24" bindfocus="onPageFieldFocus" bindblur="onPageFieldBlur" bindkeyboardheightchange="onPageFieldKeyboard" /></view>
       <block wx:if="{{tab === 'rules'}}">
         <view class="authorization-filter-row">
-          <view wx:if="{{!showRules}}" class="ui-list-filter-stack authorization-allocation-filters">
+          <view wx:if="{{!showRules && allocationFilterFields.length}}" class="ui-list-filter-stack authorization-allocation-filters">
             <block wx:for="{{allocationFilterFields}}" wx:key="key">
               <block wx:if="{{!item.more || moreAllocationFilters || item.index > 0}}">
                 <list-filter-row label="{{item.label}}" range="{{item.options}}" range-key="name" value="{{item.index}}" data-key="{{item.key}}" bindchange="filterAllocations" />

@@ -124,12 +124,12 @@
             <strong v-else>{{ scorerSummary(row) }}</strong>
           </div>
           <ReadonlyPersonTable v-if="row.scorerSelection==='assignments'" :people="peopleFor(row.scorerAssignmentIds)" /><span class="chip chip-blue ui-static-badge">{{ isObject ? extension.objectScopeRuleCount.replace('{count}', row.clauses.length) : row.clauses.length + ' ' + ui.copy_7c4117217c }}</span>
-          <div v-if="row.scorerUnknownRatioPolicy" class="row row-wrap"><span class="chip chip-sky ui-static-badge">{{ extension.unknownRatio.policy.summary.scorerTotal({ maxPercent: row.scorerUnknownRatioPolicy.maxPercent }) }}</span></div>
+          <ScoringGuidance v-if="row.scorerUnknownRatioPolicy">{{ extension.unknownRatio.policy.summary.scorerTotal({ maxPercent: row.scorerUnknownRatioPolicy.maxPercent }) }}</ScoringGuidance>
           <div v-for="(clause,clauseIndex) in row.clauses" :key="clauseIndex" class="category-scope">
             <span class="category-role">{{ isObject ? extension.targets : ui.copy_00ed459adb }}</span>
             <ScoringWorkGroups v-if="!isObject && scopedGroups(clause.targetCriteria)" :criteria="clause.targetCriteria" :dictionaries="dictionaries" />
-            <span v-else class="chip chip-sky scope-chip">{{ isObject || !supportsScope ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</span>
-            <span v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="chip chip-sky ui-static-badge category-policy">{{ policySummary(policy,clause) }}</span>
+            <strong v-else>{{ isObject || !supportsScope ? scopeLabel(clause.scopeType) : targetSummary(clause) }}</strong>
+            <ScoringGuidance v-for="(policy,policyIndex) in clause.unknownRatioPolicies || []" :key="policyIndex" class="category-policy">{{ policySummary(policy,clause) }}</ScoringGuidance>
           </div>
           <div class="card-actions" @click.stop><button type="button" class="btn-quiet" :disabled="blocked" v-if="canUpdateRecord" @click="edit(row)">{{ ui.copy_e040ae3016 }}</button><button type="button" class="btn-quiet btn-quiet-danger" :disabled="blocked" v-if="canDeleteRecord" @click="remove(row)">{{ ui.copy_acc985cabc }}</button></div>
         </article>
@@ -533,10 +533,8 @@ watch(scope, () => {
 watch(()=>busy.value||objectiveBusy.value||picking.value||scopePicking.value||drag.state.active||scorerPicker.value||targetPicker.value||objectPicker.value,value=>emit('busy',value),{flush:'sync'});watch([scope,()=>props.subjective],load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation++;emit('busy',false);});
 </script>
 <style scoped>
-.scope-chip { max-width:100%;white-space:normal;overflow-wrap:anywhere; }
 .category-scope { display:grid; grid-template-columns:calc(4 * var(--ui-type-label)) minmax(0,1fr); align-items:center; gap:var(--ui-inline-gap); }
 .category-role { color:var(--ui-text-muted); font-size:var(--ui-type-label); font-weight:700; }
-.category-scope > .chip { justify-self:start; }
 .category-policy { grid-column:1 / -1; }
 .rule-row strong { overflow-wrap:anywhere; }
 .rule-scroll {

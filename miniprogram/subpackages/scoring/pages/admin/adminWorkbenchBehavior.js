@@ -595,6 +595,7 @@ module.exports = Behavior({
     const organizationChanged = consumed.changed;
     if (organizationChanged) {
       orgSession.invalidateRequests(this);
+      this._activitySave = null;
       this._stampFileOwner = null;
       this._verifyFileOwner = null;
       this._stampImageData = '';
@@ -748,10 +749,15 @@ module.exports = Behavior({
       eventBus.on('org:changed', this._boundOnOrgChanged);
     }
     this.startPermissionCheckGuard();
+    const pages = this.data.embeddedWorkbench && typeof getCurrentPages === 'function' ? getCurrentPages() : [];
+    const host = pages[pages.length - 1];
+    const initialAccess = host && host.takeManagementAccess && host.takeManagementAccess(this._subApp);
     const tabRun = this._tabRun;
-    return this.bootstrapPage().then(() => {
+    return this.bootstrapPage(initialAccess).then(async () => {
       if (this._subApp !== 'scoring' || !this._pageVisible || !this.data.hasPermission
         || tabRun !== this._tabRun || !orgSession.isCurrent(consumed.snapshot)) return;
+      // 隐藏期间只保留原身份的本次写入回执，重新授权后继续处理，不重发。
+      if (this._activitySave) await this.resumeActivitySave();
       // 初始化已读取活动目录。进入结果页只需加载对应数据，切换期间由新页签自行加载。
       if (this.data.activeTab === 'results') return this.loadScoreResults();
       if (this.data.activeTab === 'publications') return this.loadPublicationActivityOptions();
@@ -786,6 +792,8 @@ module.exports = Behavior({
     const hiddenState = { user: null, hasPermission: false, actionCapabilities: {}, isSuperAdmin: false,
       objectivePending: this.data.activeTab === 'rules' && this.data.hasPermission,
       ...(this.data.scoringWorkspace ? {
+        ...(this._activityPicker ? this.activityPickerReset() : {}),
+        ...(this.data.activityVisibilityLoading ? { activityVisibilityLoading: false, activityVisibilityFailed: true } : {}),
         activitySourceLoading: false, 'loadingMap.activities': false, 'loadingMap.rules': false,
         'loadingMap.departments': false, 'loadingMap.identities': false, 'loadingMap.workGroups': false,
         'loadingMap.templates': false, 'loadingMap.results': false, 'loadingMap.publications': false,
@@ -824,6 +832,7 @@ module.exports = Behavior({
 
   workbenchUnload() {
     this._pageVisible = false;
+    this._activitySave = null;
     this._stampFileOwner = null;
     this._verifyFileOwner = null;
     this._stampImageData = '';
@@ -943,6 +952,29 @@ module.exports = Behavior({
       panel.data.manual.entrySession === session && panel.data.manual.invalidIndex === index);
   },
 
+  onObjectiveEntryReturn(event) {
+    const { index, id } = event.detail;
+    const panel = this.selectComponent('#objective-panel');
+    if (!panel || !Number.isInteger(index) || index < 0) return;
+    const { selectedItem, search } = panel.data;
+    const current = () => {
+      const { activity, combined, manual, preview, scoreRows } = panel.data;
+      return this._pageVisible !== false && this.data.hasPermission && this.data.activeTab === 'rules' &&
+        this.data.objectiveEditing && this.selectComponent('#objective-panel') === panel &&
+        selectedItem && panel.data.selectedItem === selectedItem && selectedItem.canImport && !selectedItem.locked &&
+        activity && !activity.locked && activity.id === selectedItem.activityId &&
+        (!combined || activity.id === this.data.currentActivityId) && !manual && !preview &&
+        panel.data.search === search && scoreRows[index] && scoreRows[index].id === id;
+    };
+    if (!current()) return;
+    const { revealScoringEditor } = require('./modules/editorNavigation');
+    revealScoringEditor(this, '#objective-score-row-' + index, '#objective-panel', (rect, inset) => {
+      if (!current()) return false;
+      const height = wx.getWindowInfo && (wx.getWindowInfo() || {}).windowHeight;
+      return !(rect.top >= inset && rect.bottom <= height);
+    });
+  },
+
   onObjectiveStateChange(event) {
     const { busy, visible, editing } = event.detail;
     if (this.data.objectiveBusy === Boolean(busy) && this.data.objectivePickerVisible === Boolean(visible) &&
@@ -1053,7 +1085,7 @@ module.exports = Behavior({
     }
   },
 
-  async bootstrapPage() {
+  async bootstrapPage(initialAccess) {
     const authorizationGeneration = (this._authorizationReadGeneration || 0) + 1;
     this._authorizationReadGeneration = authorizationGeneration;
     let adminProfile = authContext.getRuntimeProfile('admin');
@@ -1061,7 +1093,7 @@ module.exports = Behavior({
     let activeRole = activeSession.role || '';
     let access;
     try {
-      access = await readCurrentAuthorizationAccess();
+      access = initialAccess || await readCurrentAuthorizationAccess();
     } catch (error) {
       if (!this._pageVisible || authorizationGeneration !== this._authorizationReadGeneration || this.sessionIdentityChanged(activeSession)) return;
       this.clearPermissionCheckGuard();
@@ -1226,6 +1258,23 @@ module.exports = Behavior({
       this.startCreateAuditTemplate();
     }
 
+    const canReadScoreResults = allowed(['scoring.results'], ['scoring.results.read']);
+    const canReadScoreTasks = allowed(['scoring.results'], ['scoring.tasks.read']);
+    const resultViewOptions = [
+      ...(canReadScoreResults ? [{ value: 'overview', label: localeCopy.copy_a6f7e5f124 }] : []),
+      ...(canReadScoreTasks ? [{ value: 'completion', label: localeCopy.copy_9d954432df }] : [])
+    ];
+    // 暂离后仅恢复仍有权限的视图。被迫切换时一并清空筛选，避免导出带入隐藏条件。
+    const previous = this.data.resultFilters || emptyResultFilters();
+    const retained = resultViewOptions.find(item => item.value === previous.viewMode);
+    const resultView = retained || resultViewOptions[0];
+    const resultFilters = retained ? previous : { ...emptyResultFilters(), viewMode: resultView ? resultView.value : 'overview' };
+    const resultSortOptions = [
+      { value: 'score_desc', label: localeCopy.copy_60c630a885 },
+      { value: 'name_asc', label: localeCopy.copy_99f2be3030 },
+      { value: 'department_asc', label: localeCopy.copy_d379421477 },
+      { value: 'workGroup_asc', label: localeCopy.copy_8438adbb77 }
+    ];
     this.clearPermissionCheckGuard();
     this.setData({
       user: adminProfile,
@@ -1247,12 +1296,12 @@ module.exports = Behavior({
       orgFormData: orgFormVisible ? orgFormData : { name: '' },
       canExportScoreResults: allowed(['scoring.results_export'], ['scoring.results.export']),
       canExportScoreTasks: allowed(['scoring.results_export'], ['scoring.tasks.export']),
-      canReadScoreResults: allowed(['scoring.results'], ['scoring.results.read']),
+      canReadScoreResults,
       canCreatePublications: allowed(['scoring.publications'], ['scoring.publications.create']),
       canUpdatePublications: allowed(['scoring.publications'], ['scoring.publications.update']),
       canDeletePublications: allowed(['scoring.publications.delete'], ['scoring.publications.delete']),
       canExportPublications: allowed(['scoring.publications'], ['scoring.publications.export']),
-      canReadScoreTasks: allowed(['scoring.results'], ['scoring.tasks.read']),
+      canReadScoreTasks,
       canRevokeScoreRecords: allowed(['scoring.results_revoke'], ['scoring.results.revoke']),
       canDeleteAuditSubmissions: allowed(['audit.submissions_delete'], ['audit.submissions.delete']),
       canManageHrPeople: allowed(['hr.people'], ['hr.people.create', 'hr.people.update']),
@@ -1283,19 +1332,11 @@ module.exports = Behavior({
       canManageAuthPolicy,
       currentOrganizationId: activeOrgId,
       currentOrganizationName: activeOrgName || this.data.currentOrganizationName,
-      resultViewOptions: [
-        ...(allowed(['scoring.results'], ['scoring.results.read']) ? [{ value: 'overview', label: localeCopy.copy_a6f7e5f124 }] : []),
-        ...(allowed(['scoring.results'], ['scoring.tasks.read']) ? [{ value: 'completion', label: localeCopy.copy_9d954432df }] : [])
-      ],
-      resultViewLabel: allowed(['scoring.results'], ['scoring.results.read']) ? localeCopy.copy_a6f7e5f124 : localeCopy.copy_9d954432df,
-      'resultFilters.viewMode': allowed(['scoring.results'], ['scoring.results.read']) ? 'overview' : 'completion',
-      resultSortOptions: [
-        { value: 'score_desc', label: localeCopy.copy_60c630a885 },
-        { value: 'name_asc', label: localeCopy.copy_99f2be3030 },
-        { value: 'department_asc', label: localeCopy.copy_d379421477 },
-        { value: 'workGroup_asc', label: localeCopy.copy_8438adbb77 }
-      ],
-      resultSortLabel: localeCopy.copy_60c630a885,
+      resultViewOptions,
+      resultViewLabel: resultView ? resultView.label : '',
+      resultFilters,
+      resultSortOptions,
+      resultSortLabel: (resultSortOptions.find(item => item.value === resultFilters.sortMode) || resultSortOptions[0]).label,
       adminLevelOptions: isSuperAdmin ? [localeCopy.copy_fd31650797, localeCopy.copy_ccd219e5f1] : [localeCopy.copy_fd31650797],
       adminLevelValues: isSuperAdmin ? ['admin', 'super_admin'] : ['admin']
     });
@@ -1391,7 +1432,9 @@ module.exports = Behavior({
   retryPermissionLoad() {
     this.setData({ permissionNotice: '', permissionChecked: false });
     this.startPermissionCheckGuard();
-    return this.bootstrapPage();
+    return this.bootstrapPage().then(() => {
+      if (this._activitySave) return this.resumeActivitySave();
+    });
   },
 
   async openCopiedConfiguration() {
@@ -1476,9 +1519,12 @@ module.exports = Behavior({
     }
     if (this.data.scoringWorkspace && this.data.activeTab === tab) return;
     const run = this._tabRun = (this._tabRun || 0) + 1;
-    this.setData(tab === 'rules' && this.data.activeTab !== tab
-      ? { activeTab: tab, objectiveEditing: false, objectiveReady: false, objectiveCategories: [], objectiveByRule: {} }
-      : { activeTab: tab });
+    this.setData({
+      activeTab: tab,
+      ...(this._activityPicker ? this.activityPickerReset() : {}),
+      ...(tab === 'rules' && this.data.activeTab !== tab
+        ? { objectiveEditing: false, objectiveReady: false, objectiveCategories: [], objectiveByRule: {} } : {})
+    });
     if (tab === 'activities' || tab === 'templates') this.loadActivityList();
     if (tab === 'results') {
       this.loadActivityList().then(() => {

@@ -4,11 +4,77 @@ const test = require('node:test');
 global.wx = global.wx || { showToast() {} };
 const {
   emptyHrProfileFilters,
+  emptyHrProfileFilterOptions,
   applyHrProfileFilters,
   tryParseDateValue,
   detectColumnDateType,
   validateProfileField
 } = require('../modules/adminUtils');
+
+test('学号检索和排序依据完整可见目录，切换目录或卸载后旧响应不能恢复旧选项', async t => {
+  const session = require('../../../../../utils/orgSession');
+  const previousBehavior = global.Behavior, previousWx = global.wx;
+  global.wx = { ...previousWx, getStorageSync: () => '' };
+  t.after(() => { global.wx = previousWx; });
+  let directory, auth;
+  try {
+    global.Behavior = definition => definition;
+    directory = require('../modules/hrInfoBehavior');
+    auth = require('../modules/authPersonnelBehavior');
+  } finally {
+    if (previousBehavior) global.Behavior = previousBehavior;
+    else delete global.Behavior;
+  }
+  const rows = [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Bravo' }];
+  const full = { status: 'success', rows: [rows[0], { ...rows[1], studentId: 'example' }] };
+  const page = {
+    ...directory.methods, ...auth.methods, _pageVisible: true,
+    data: { activeTab: 'hrInfo', hrInfoMode: 'profiles', hasPermission: true,
+      hrProfileFilters: emptyHrProfileFilters(), hrProfileFilterOptions: emptyHrProfileFilterOptions() },
+    setData(updates) { Object.assign(this.data, updates); }, setLoading() {},
+    async callCloud() { return full; },
+    async loadHrGovernanceRows() { return new Map(rows.map(row => [row.id, row])); }
+  };
+  function checkOptions(allowed) {
+    const { searchFields, sortModes } = page.data.hrProfileFilterOptions;
+    assert.equal(searchFields.some(item => item.value === 'studentId'), allowed);
+    assert.equal(sortModes.some(item => item.value === 'student_id_asc'), allowed);
+  }
+  checkOptions(false);
+  await page.loadHrProfileAdminData();
+  checkOptions(true);
+  page.onHrProfileKeywordInput({ detail: { value: 'Alpha' } });
+  page.onHrProfileFilterGroupChange({ detail: { field: 'membershipStatuses', value: ['active'] } });
+  assert.deepEqual(page.data.hrProfileRows.map(row => row.id), ['a']);
+  checkOptions(true);
+  page.onHrProfileSearchFieldChange({ detail: { value: '2' } });
+  page.onHrProfileSortChange({ detail: { value: '1' } });
+  await page.loadHrProfileAdminData();
+  assert.equal(page.data.hrProfileFilters.searchField, 'studentId');
+  assert.equal(page.data.hrProfileFilters.sortMode, 'student_id_asc');
+  assert.equal(page.data.hrProfileResultCount, 0);
+  checkOptions(true);
+
+  let finishRead;
+  page.callCloud = () => new Promise(resolve => { finishRead = resolve; });
+  const oldRequest = page.loadHrProfileAdminData();
+  await page.loadHrGovernanceDirectory();
+  finishRead(full);
+  await oldRequest;
+  checkOptions(false);
+  assert.equal(page.data.hrProfileFilters.searchField, 'all');
+  assert.equal(page.data.hrProfileFilters.sortMode, 'name_asc');
+  assert.equal(page.data.hrProfileSearchFieldIndex, 0);
+  assert.equal(page.data.hrProfileSortIndex, 0);
+  assert.equal(page.data.hrProfileFilters.keyword, 'Alpha');
+  assert.deepEqual(page.data.hrProfileFilters.membershipStatuses, ['active']);
+  assert.deepEqual(page.data.hrProfileRows.map(row => row.id), ['a']);
+  const pending = page.loadHrProfileAdminData();
+  session.invalidateRequests(page);
+  finishRead(full);
+  await pending;
+  checkOptions(false);
+});
 
 test('多岗位组合筛选只允许同一岗位元组命中', () => {
   const rows = [{

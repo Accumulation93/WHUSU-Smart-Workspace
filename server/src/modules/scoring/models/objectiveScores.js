@@ -4,6 +4,7 @@ const pool = require('../../../config/db');
 const { generateId } = require('../../../utils/helpers');
 const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
 const identityCrypto = require('../../../core/services/identityCrypto');
+const copy = require('../../../locales/zh-CN/objectiveScoring');
 const { parseDecimal, parseAnswers } = require('../utils/objectiveScoreTable');
 const { applicableIds } = require('./objectiveScorePlan');
 const participants = require('../services/participants');
@@ -116,6 +117,36 @@ async function targets(connection, orgId, activity, members) {
   }));
 }
 
+// 仅比较当前活动、当前录入人实际可见的同名任务。每行都属于同一身份或分组时才用它命名。
+function distinguishTasks(items, candidates, object) {
+  const groups = new Map();
+  for (const item of items) {
+    if (!item.ruleId || !item.targetIds.length) continue;
+    if (!groups.has(item.name)) groups.set(item.name, []);
+    groups.get(item.name).push(item);
+  }
+  const fields = object ? [['groupName', 'groupName']]
+    : [['identity', 'identityCategoryId'], ['department', 'departmentId'], ['workGroup', 'workGroupId']];
+  let directory;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    if (!directory) directory = new Map(candidates.map(row => [row.id, row]));
+    const lists = group.map(item => item.targetIds.map(id => directory.get(id)));
+    for (const [field, key] of fields) {
+      const labels = lists.map(rows => {
+        const first = rows[0];
+        const label = first?.[field]?.trim();
+        if (!label || !first[key] || (field === 'workGroup' && label.includes('·'))) return '';
+        return rows.every(row => row?.[key] === first[key] && row[field]?.trim() === label) ? label : '';
+      });
+      if (labels.includes('') || new Set(labels).size !== group.length) continue;
+      group.forEach((item, index) => Object.assign(item, { scopeField: field, scopeLabel: labels[index] }));
+      break;
+    }
+    if (!group[0].scopeLabel) group.forEach((item, index) => { item.scopeLabel = copy.listNumber(index + 1); });
+  }
+}
+
 async function list(reference, input) {
   return pool.withTransaction(async connection => {
     const { actor, orgId, canManage, canDelete } = await permissions(connection, reference, false);
@@ -173,6 +204,7 @@ async function list(reference, input) {
       const candidates = await targets(connection, orgId, activity, people.members);
       const available = new Set(candidates.map(row => row.id));
       const importers = eligible(activity, people.members);
+      const offset = result.items.length;
       for (const item of group) {
         const targetIds = item.rule_id ? [...mixed.resolve(item, activity, people.members, candidates, actor).ids]
           : [...applicableIds(item, available)];
@@ -197,6 +229,7 @@ async function list(reference, input) {
           canManage: !item.rule_id && canManage, canDelete: !item.rule_id && canDelete, locked, scope: item.scope_type, targetIds, targetCount: targetIds.length,
           importedCount: targetIds.filter(id => recorded.get(item.id)?.has(id)).length });
       }
+      distinguishTasks(result.items.slice(offset), candidates, activity.target_kind === 'object');
     }
     return result;
   });

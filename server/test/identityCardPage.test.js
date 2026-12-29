@@ -12,11 +12,13 @@ async function main() {
     getApp: () => ({ globalData: { __authSessionSnapshot: { token: 'session', orgId, role, contextId: role + orgId } } })
   });
   const timers = new Map();
-  const calls=[],writes=[],removed=[],issues=[];
+  const calls=[],writes=[],removed=[],issues=[],routes=[];
   const sandbox = { Page(value){definition=value;}, wx:{env:{USER_DATA_PATH:'/private'},getAccountInfoSync:()=>({miniProgram:{envVersion:'develop'}}),getFileSystemManager:()=>({writeFile(options){writes.push(options);options.success();},unlink(options){removed.push(options.filePath);}})},
     require(name){
       if(name.endsWith('/actionFeedback')) return reason => { issues.push(reason); };
       if(name.endsWith('/identityCard')) return copy;
+      if(name.endsWith('/home')) return require('../../shared/locales/zh-CN/home');
+      if(name.endsWith('/trustedNavigation')) return {reLaunchTrustedRoute: url => routes.push(url)};
       if(name.endsWith('/authorization')) return require('../../shared/locales/zh-CN/authorization');
       if(name.endsWith('/authorizationAccess')) return {readCurrentAuthorizationAccess: async()=>{
         if (accessError) throw new Error('offline');
@@ -64,6 +66,7 @@ async function main() {
   accessError=true;
   await page.load();
   assert.equal(page.data.policyNotice,copy.management.loadFailed);
+  assert.equal(page.data.policyDenied,false);
   assert.equal(page.data.policyAllowed,false);
   assert.equal(page.data.policyLoading,false);
   assert.deepEqual(issues,['read']);
@@ -71,12 +74,22 @@ async function main() {
   await page.loadPolicy();
   assert.equal(page.data.policyNotice,'');
   assert.equal(page.data.policyAllowed,false);
+  assert.equal(page.data.policyDenied,true);
+  page.goPortal();
+  assert.deepEqual(routes,['/subpackages/main/pages/portal/portal']);
   assert.equal(calls.length,0);
   canManage=true;
+  responder=async()=>{throw Object.assign(new Error('revoked'), {statusCode:403});};
+  await page.loadPolicy();
+  assert.equal(page.data.policyDenied,true);
+  assert.equal(page.data.policyAllowed,false);
+  assert.equal(page.data.policyNotice,'');
+  calls.length=0;
   responder=async options=>options.name==='getIdentityCardPolicy'
     ?{status:'success',canUpdate:true,policy:{version:0,issueEnabled:true,publicVerificationEnabled:true}}
     :{status:'success',canUpdate:true,policy:{version:1,issueEnabled:true,publicVerificationEnabled:false}};
   await page.loadPolicy();
+  assert.equal(page.data.policyDenied,false);
   assert.equal(calls[0].name,'getIdentityCardPolicy');
   assert.equal(calls.length,1);
   page.changePolicy({currentTarget:{dataset:{key:'publicVerificationEnabled'}},detail:{value:false}});
@@ -102,6 +115,12 @@ async function main() {
   assert.equal(page.data.card.positionIsState, true);
   assert.equal(page.data.card.state, copy.noPosition);
   const template = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/org/pages/identityCard/identityCard.wxml'), 'utf8');
+  const denied = template.indexOf('wx:elif="{{managementOnly && (policyDenied || notice)}}"');
+  const failed = template.indexOf('wx:elif="{{policyNotice}}"');
+  assert.ok(denied >= 0 && failed > denied);
+  assert.ok(template.slice(denied, failed).includes('bindtap="goPortal"'));
+  assert.ok(!template.slice(denied, failed).includes('bindtap="loadPolicy"'));
+  assert.ok(template.slice(failed).includes('bindtap="loadPolicy"'));
   assert.ok(template.includes('wx:if="{{!publicView && card.state && !card.positionIsState}}"'));
   const style = fs.readFileSync(path.join(__dirname, '../../miniprogram/subpackages/org/pages/identityCard/identityCard.wxss'), 'utf8');
   for (const mode of ['verification', 'miniProgram']) {

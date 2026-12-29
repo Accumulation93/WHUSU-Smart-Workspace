@@ -22,10 +22,11 @@
   line-height: var(--ui-leading-relaxed);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  word-break: break-all;
+  word-break: normal;
 }
 
 .app-feedback-title {
+  word-break: break-all;
   color: var(--ui-text);
   font-size: var(--ui-dialog-title-size);
   font-weight: 700;

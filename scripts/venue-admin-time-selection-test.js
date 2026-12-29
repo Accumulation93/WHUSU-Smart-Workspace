@@ -15,6 +15,27 @@ assert.strictEqual(selection.choose(day, '08:00', '08:00', false), null);
 assert.deepStrictEqual(selection.choose(day, '23:30', '', true), { start: '23:30', end: '23:59' });
 assert.strictEqual(selection.minutes(''), null);
 assert.strictEqual(selection.minutes('25:00'), null);
+const splitDay = {
+  openSlots: [{ timeStart: '10:00', timeEnd: '12:00' }, { timeStart: '23:58', timeEnd: '24:00' }],
+  bookedSlots: [{ timeStart: '10:55', timeEnd: '11:05' }],
+  activitySlots: [{ timeStart: '11:25', timeEnd: '11:40' }, { timeStart: '11:46', timeEnd: '12:00' }]
+};
+const hourAt = (start, hour) => selection.patch(splitDay, start, '').adminStartHours.find(option => option.value === hour);
+assert.strictEqual(hourAt('10:45', 11).minute, 45);
+assert.strictEqual(hourAt('10:45', 11).pickerLabel, '11');
+assert.strictEqual(hourAt('10:46', 11).pickerLabel, '11:05');
+assert.strictEqual(hourAt('10:25', 11).minute, 5);
+assert.strictEqual(hourAt('10:25', 12), undefined);
+assert.strictEqual(hourAt('10:25', 23).pickerLabel, '23:58');
+assert.strictEqual(hourAt('11:27', 11).minute, 27);
+assert.strictEqual(selection.choose(splitDay, '11:27', '', true), null);
+const partial = { openSlots: [{ timeStart: '10:45', timeEnd: '11:20' }] };
+const earlier = selection.patch(partial, '10:45', '11:20').adminEndHours[0];
+assert.strictEqual(earlier.pickerLabel, '10:59');
+assert.strictEqual(earlier.minute, 59);
+assert.strictEqual(selection.patch(partial, '10:45', '10:55').adminEndHours[1].pickerLabel, '11:20');
+assert.strictEqual(selection.patch(day, '09:05', '09:45').adminEndHours.find(hour => hour.value === 10).pickerLabel, '10:00');
+assert.strictEqual(selection.patch(day, '09:05', '09:45').adminEndHours.find(hour => hour.value === 11).pickerLabel, '11');
 for (const width of [240, 520, 900]) {
   assert.strictEqual(selection.dragMinute(540, width / 24, width), 600);
   assert.strictEqual(selection.dragMinute(540, -width, width), 0);

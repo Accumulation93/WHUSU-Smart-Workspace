@@ -58,6 +58,8 @@ const sharedModule = Object.freeze({
   scope: '适用范围',
   allTargets: '全部适用',
   selectedTargets: '仅限指定名单',
+  listNumber: index => '名单 ' + index,
+  scopedName: (name, label) => label ? name + '（' + label + '）' : name,
   chooseTargets: '从名单中选择',
   targetCount: total => '已选 ' + total + ' 项',
   questions: '题目与分值',
@@ -107,17 +109,15 @@ const sharedModule = Object.freeze({
   noTargets: '当前评分名单为空，请联系管理员核对评分范围。',
   loading: '正在加载客观数据',
   download: '下载模板',
-  templateName: name => name + '客观数据导入模板.csv',
+  templateName: (name, label) => (label ? label + '-' : '') + name + '导入模板.csv',
   chooseFile: '选择文件',
   fileHint: '请用 XLSX 或 CSV 文件，只填分数列。要更新的行请填完所有题。',
   singleScoreHint: '请用 XLSX 或 CSV 文件，只填分数列。留空不修改，填 0 记零分。',
   singleSheet: '请将要导入的工作表单独另存为新文件，再选择该文件。',
   preview: '导入预览',
-  importConfirm: (name, count, overwrittenCount) => {
-    const first = '将为「' + name + '」导入 ' + count + ' 条评分记录。';
-    if (!overwrittenCount) return first + '确认导入吗？';
-    return first + '其中 ' + overwrittenCount + ' 条已有分数，确认覆盖吗？';
-  },
+  importConfirm: (name, count, overwrittenCount) => overwrittenCount
+    ? '将为「' + name + '」导入 ' + count + ' 条评分记录。其中 ' + overwrittenCount + ' 条已有分数，确认覆盖吗？'
+    : '确认导入「' + name + '」的 ' + count + ' 条评分记录吗？',
   confirmImport: '确认导入',
   confirmReplace: '确认覆盖',
   scopeConfirm: (name, removedCount) => '调整「' + name + '」的范围后，将删除范围外的 ' + removedCount + ' 条评分记录。确认调整吗？',
@@ -141,6 +141,9 @@ const sharedModule = Object.freeze({
   invalidScope: '请选择“全部适用”，或从名单中至少选择一项。',
   duplicateName: '本次活动已有同名规则，请更换名称或编辑已有规则。',
   changed: '客观数据可能已更新。请刷新列表，核对后再操作。',
+  entryRefreshed: '本次未保存。已保留你的输入，请核对最新分数后再保存。',
+  previewRefreshed: '本次未导入。预览已更新，请核对后再确认。',
+  refreshUnstable: '客观数据仍在更新，本次录入未生效。已保留你的输入，请稍后再试。',
   locked: '本次活动的结果已公示，无法修改客观数据。如需更正，请联系管理员。',
   templateLocked: '使用这个模板的活动已有结果公示，暂时无法修改题目或分值。如需更正，请联系活动管理员。',
   forbidden: '当前工作角色没有操作权限，请切换工作角色或联系管理员。',

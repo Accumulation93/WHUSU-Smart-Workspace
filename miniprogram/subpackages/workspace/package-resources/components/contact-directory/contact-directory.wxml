@@ -47,7 +47,7 @@
         <button class="secondary-btn ui-motion-button ui-action-compact" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" disabled="{{loading || busy || loadFailed}}" bindtap="clearSelection">{{copy.clearSelection}}</button>
         <button class="danger-btn ui-motion-button ui-action-compact ui-action-danger" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" disabled="{{loading || busy || loadFailed || !selected.length}}" bindtap="deleteSelected">{{copy.deleteSelected}}</button>
       </view>
-      <view wx:for="{{rules}}" wx:key="id" class="directory-rule">
+      <view wx:for="{{rules}}" wx:key="id" class="directory-rule" id="directory-rule-row-{{item.id}}">
         <view class="{{batchMode && item.canDelete ? 'selection-option-card' : 'directory-rule-summary'}} {{item.selected && batchMode && item.canDelete ? 'selection-option-card-selected' : ''}}" data-id="{{item.id}}" aria-checked="{{item.selected && batchMode && item.canDelete}}" catchtap="toggleRule" hover-class="{{batchMode && item.canDelete ? 'ui-press-card' : 'none'}}" hover-start-time="0" hover-stay-time="160">
           <view class="directory-value">{{item.name}}</view><view class="directory-note">{{item.enabled ? copy.enabled : copy.disabled}}</view>
           <view wx:for="{{item.summary}}" wx:for-item="section" wx:key="key" class="directory-summary-section"><view class="directory-label">{{section.title}}</view><view wx:for="{{section.groups}}" wx:for-item="group" wx:key="key"><view wx:for="{{group.lines}}" wx:for-item="line" wx:key="*this" class="directory-note">{{line}}</view><template is="selected-work-groups" data="{{groups:group.selectedGroups,label:copy.workGroup,warning:group.groupWarning}}" /><view wx:if="{{item.expanded && group.hint}}" class="directory-note">{{group.hint}}</view></view></view>
@@ -126,7 +126,7 @@
     <view class="directory-note">{{copy.columnsHelp}}</view><view class="card-actions directory-small-actions"><button class="secondary-btn ui-motion-button ui-action-compact" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" bindtap="toggleFields">{{copy.finishSection}}</button></view></block></view>
     <view class="directory-switch"><text>{{copy.enable}}</text><switch color="#2563eb" checked="{{draft.enabled}}" disabled="{{busy}}" bindchange="enabledChange" /></view><view class="directory-note">{{copy.ruleEffectHelp}}</view>
     <app-loading wx:if="{{busy}}" text="{{copy.saving}}" />
-    <view wx:if="{{notice}}" class="directory-save-notice" aria-role="alert">{{notice}}</view>
+    <view wx:if="{{notice && (!validationAnchor || (validationSection && activeSection !== validationSection))}}" class="directory-save-notice" aria-role="alert">{{notice}}</view>
     <view class="card-actions directory-actions"><button class="secondary-btn ui-motion-button" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" disabled="{{busy}}" bindtap="cancel">{{copy.cancel}}</button><button class="primary-btn ui-motion-button" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160" hover-stop-propagation="{{true}}" disabled="{{busy || loading || loadFailed}}" bindtap="save">{{copy.save}}</button></view>
   </view>
   <block wx:if="{{!admin && !detailKey}}">
@@ -145,18 +145,21 @@
   <view wx:if="{{detailKey}}" id="directory-detail" class="directory-detail">
     <view class="directory-card directory-identity">
       <view class="directory-identity-head">
+        <view class="directory-detail-kicker directory-person-body">{{copy.details}}</view>
+        <button class="secondary-btn directory-small-action ui-motion-button ui-action-compact" bindtap="returnToDirectory" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.returnToDirectory}}</button>
+      </view>
+      <view wx:if="{{contact && contact.name}}" class="directory-identity-head">
         <view class="directory-person-body">
-          <view class="directory-detail-kicker">{{copy.details}}</view>
           <view class="directory-detail-name">{{contact.name}}</view>
         </view>
         <button wx:if="{{!detailLoading && !detailNotice}}" class="secondary-btn directory-icon-action ui-motion-button" aria-label="{{copy.copyContact}}" data-value="{{contact.copyText}}" bindtap="copyValue" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><ui-icon name="copy" sizeRole="context-leading" /></button>
       </view>
-      <text wx:if="{{contact.hasAssignment === false}}" class="directory-note">{{copy.noPosition}}</text>
-      <template wx:else is="directory-position-tags" data="{{assignment:contact}}" />
+      <text wx:if="{{contact && contact.hasAssignment === false}}" class="directory-note">{{copy.noPosition}}</text>
+      <template wx:elif="{{contact}}" is="directory-position-tags" data="{{assignment:contact}}" />
     </view>
     <app-loading wx:if="{{detailLoading}}" text="{{copy.loadingDetail}}" />
     <view wx:if="{{detailNotice}}" class="directory-note">{{detailNotice}}</view>
-    <view wx:if="{{detailNotice}}" class="card-actions directory-actions"><button class="secondary-btn ui-motion-button" bindtap="openContact" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.retry}}</button></view>
+    <view wx:if="{{detailNotice && contact}}" class="card-actions directory-actions"><button class="secondary-btn ui-motion-button" bindtap="openContact" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.retry}}</button></view>
     <block wx:if="{{!detailLoading && !detailNotice}}">
       <view wx:if="{{hasDetailFields}}" class="directory-fields">
         <view wx:for="{{contact.fields}}" wx:key="label" class="directory-card directory-detail-field {{item.phone ? 'directory-detail-field-phone' : ''}}">

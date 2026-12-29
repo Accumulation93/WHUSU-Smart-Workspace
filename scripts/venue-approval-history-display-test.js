@@ -83,6 +83,25 @@ test('重复、冲突或非法步骤不可串入旧记录，空节点不显示�
   assert.ok(pending.every(node => !node.hasDetails));
 });
 
+test('摘要时间、自动通过与岗位缺失不单独触发展开，保留审批人、真实岗位和意见', () => {
+  const make = fields => buildFlowTimeline({ totalSteps: 1, isApproved: true, snapshots: [
+    { stepIndex: 0, approvedAt: row.approvedAt, ...fields }
+  ] })[0];
+  for (const fields of [{}, { automatic: true, approverName: 'A' }, { approverIdentityType: 'user' },
+    { approverName: '  ', comment: '\n' }, { approverAssignmentId: 'a' },
+    { directApproval: true, approverAssignmentSnapshot: { assignmentLabel: '  ' } }]) {
+    const node = make(fields);
+    assert.equal(node.hasDetails, false);
+    assert.ok(node.meta);
+    assert.equal(node.meta, node.approvedAtText);
+  }
+  for (const fields of [{ approverName: 'A' }, { comment: 'OK' }, { automatic: true, comment: 'Reason' },
+    { directApproval: true, approverAssignmentSnapshot: { assignmentLabel: 'Role' } },
+    { approverAssignmentSnapshot: { assignmentId: 'a', identityCategoryId: 'r', departmentId: 'd', identityCategoryName: 'Role' } }]) {
+    assert.equal(make(fields).hasDetails, true);
+  }
+});
+
 test('场地各入口使用统一申请和流程标签，待处理与未到达分色，空节点不响应展开', () => {
   const css = read('../../styles/static-badges.wxss');
   const names = {
@@ -100,8 +119,20 @@ test('场地各入口使用统一申请和流程标签，待处理与未到达�
   const source = paths.map(file => read(file + '.wxml')).join('\n');
   const count = value => source.split(value).length - 1;
   assert.equal(count('ui-static-badge ui-static-badge--status-'), 8);
-  assert.equal(count('ui-static-badge ui-static-badge--step-{{node.state}}'), 5);
-  assert.equal(count('wx:if="{{node.hasDetails}}" class="flow-expand-hint"'), 5);
-  assert.equal(count('wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail"'), 5);
-  assert.equal(count("data-node-key=\"{{node.hasDetails ? node._key : ''}}\""), 5);
+  assert.equal(count('<include src="../../templates/approvalFlowNode.wxml" />'), 4);
+  const shell = read('templates/approvalFlowNode.wxml');
+  assert.equal(shell.split('<include src="./approvalFlowContent.wxml" />').length - 1, 2);
+  const detail = read('components/venueBookingDetail/venueBookingDetail.wxml');
+  for (const markup of [shell, detail]) {
+    assert.equal(markup.split('catchtap="toggleFlowNode"').length - 1, 1);
+    assert.ok(markup.includes('<view wx:if="{{node.hasDetails}}" class="{{node.nodeClass}} '));
+    assert.ok(markup.includes('<view wx:else class="{{node.nodeClass}}">'));
+  }
+  for (const markup of [read('templates/approvalFlowContent.wxml'), detail]) {
+    assert.ok(markup.includes('ui-static-badge ui-static-badge--step-{{node.state}}'));
+    assert.ok(markup.includes('wx:if="{{node.hasDetails}}" class="flow-expand-hint"'));
+    assert.ok(markup.includes('wx:if="{{expandedNodeKey === node._key && node.hasDetails}}" class="flow-expand-detail"'));
+    assert.ok(markup.includes('{{node.meta}}'));
+    assert.ok(!markup.includes('{{node.approvedAtText}}'));
+  }
 });

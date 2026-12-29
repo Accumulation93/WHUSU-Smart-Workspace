@@ -37,4 +37,4 @@ function done(exports){if(handoff && handoff.confirm)handoff.confirm(exports);ba
 onMounted(validate);
 onBeforeUnmount(()=>{alive=false;requests.dispose();});
 </script>
-<style scoped>.signing-page{animation:none;transform:none;height:calc(100dvh - var(--ui-navbar-height));min-height:0;box-sizing:border-box;padding:var(--ui-inline-gap);display:flex;flex-direction:column}</style>
+<style scoped>.signing-page{height:calc(100dvh - var(--ui-navbar-height));min-height:0;box-sizing:border-box;padding:var(--ui-inline-gap);display:flex;flex-direction:column}</style>

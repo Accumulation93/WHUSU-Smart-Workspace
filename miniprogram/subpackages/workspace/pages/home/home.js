@@ -4,7 +4,7 @@ const appToast = require('../../../../utils/appToast');
 const workGroupScope = require('../../package-resources/utils/workGroupScope');
 const { callFunction, getErrorText, showShortToast, formatAuditTime } = require('../../../../utils/api');
 const directoryCopy = require('../../../../locales/zh-CN/contactDirectory');
-const { readFailed, roleUnavailable, unknownTitle, resourceUnavailable, forbidden } = require('../../../../locales/zh-CN/requestFeedback');
+const { readFailed, roleUnavailable, sessionExpired, unknownTitle, resourceUnavailable, forbidden, writeResultUnknown } = require('../../../../locales/zh-CN/requestFeedback');
 const scoringExtension = require('../../package-resources/locales/zh-CN/scoringExtension');
 const objectiveCopy = require('../../package-resources/locales/zh-CN/objectiveScoring');
 const { readPersonalDirectory } = require('../../package-resources/utils/objectiveDirectory');
@@ -16,9 +16,11 @@ const authContext = require('../../../../utils/authContext');
 const deviceMetadataReport = require('../../../../utils/deviceMetadataReport');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 const { home: copy } = require('../../../../locales/zh-CN/main');
+const personnelCopy = require('../../package-resources/locales/zh-CN/adminPersonnel');
 const { awardSelection: awardCopy, noViewPermission, notPublished } = require('../../../../locales/zh-CN/scoringPublication');
 const { describeProfile } = require('../../package-resources/utils/hrProfileStatusView');
 const publicationView = require('../../package-resources/utils/scoringPublicationView');
+const publicationStats = require('../../utils/scoringPublicationStats');
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
 const { readCurrentAuthorizationAccess } = require('../../../../utils/authorizationAccess');
 const { managementTabAllowed, hasCapability } = require('../../../../utils/authorizationAccessView');
@@ -66,6 +68,7 @@ function emptyAccountSecurityState() {
     loaded: false,
     account: null,
     devices: [],
+    deviceCountText: '',
     sessionMode: false,
     allowRecoveryCode: false,
     allowPassphrase: false,
@@ -113,6 +116,11 @@ function decorateAccountDevices(devices, sessions) {
   });
 }
 
+function accountDeviceCountText(devices, sessionMode) {
+  const template = sessionMode ? copy.text.sessionCount : copy.text.deviceCount;
+  return devices.length ? template.replace('{count}', String(devices.length)) : '';
+}
+
 function assignmentNatureText(value) {
   if (value === 'staff') return copy.text.assignmentNatureStaff;
   if (value === 'liaison') return copy.text.assignmentNatureLiaison;
@@ -144,9 +152,10 @@ function decorateScoringTarget(item) {
 function clearPublicationRows(page) {
   page._publicationRows = null;
   page._publicationGroupPages = {};
+  page._expandedMultiClause = '';
 }
 
-function visibleResultPages(page, groups) {
+function visibleResultState(page, groups, resetSingle = true) {
   const pages = page._publicationGroupPages || {};
   const visible = groups.map(group => publicationView.resultPage(group, pages[group.clauseId]));
   // 人数减少时记住当前可见页，避免人数恢复后又跳回不存在的旧页码。
@@ -154,7 +163,12 @@ function visibleResultPages(page, groups) {
   for (const group of visible) {
     if (group.page) page._publicationGroupPages[group.clauseId] = group.page;
   }
-  return visible;
+  // 筛到单组时默认展开，不覆盖多组的选择。续批沿用用户刚刚做的收放操作。
+  let expanded = page._expandedMultiClause || '';
+  if (visible.length === 1) {
+    expanded = resetSingle ? visible[0].clauseId : page.data.expandedResultGroupClauseId;
+  }
+  return { filteredGroups: visible, expandedResultGroupClauseId: expanded };
 }
 
 function emptyResultState() {
@@ -354,8 +368,65 @@ function normalizeDisplayField(field = {}, valueMap = {}) {
   return result;
 }
 
+function profileInputBlocked(page) {
+  const profile = page.data.hrProfile;
+  return !page._isPageVisible || page.data.activeRole !== 'user' || !page.data.hasUser
+    || !profile.loaded || profile.loading || profile.saving || profile.errorText || profile.fieldsNotApplicable
+    || !orgSession.isCurrent(page._orgContextSnapshot);
+}
+
+function profileFieldForEdit(page, index) {
+  const template = page.data.hrProfile.template;
+  if (!template || template.editMode === 'readonly' || profileInputBlocked(page)) return null;
+  return template.fields[index];
+}
+
+// 只在页面内记住上次读取的原值。重读时按字段编号比对，不能把旧输入套到新字段或覆盖别人已改的值。
+function readProfileFields(page, result, formValues) {
+  const oldFields = page.data.hrProfile.template && page.data.hrProfile.template.fields || [];
+  const owner = result.profile && result.profile.id;
+  const dirty = new Map();
+  if (page._profileBase && page._profileBase.owner === owner) {
+    for (const field of oldFields) {
+      const base = page._profileBase.fields.get(field.id);
+      if (base && (field.value !== base.value || (field.pickerTime && !field.pickerDate))) {
+        dirty.set(field.id, { field, base });
+      }
+    }
+  }
+  const template = result.template;
+  const baseline = new Map();
+  const fields = (template && template.fields || []).map(field => {
+    const current = normalizeDisplayField(field, formValues);
+    const key = JSON.stringify([
+      template.id, template.editMode, field.type, field.label, result.reviewStatus || result.auditStatus,
+      (result.values || {})[field.id], (result.pendingValues || {})[field.id]
+    ]);
+    baseline.set(field.id, { key, value: current.value });
+    const draft = dirty.get(field.id);
+    if (!draft) return current;
+    if (current.value === draft.field.value && !(draft.field.pickerTime && !draft.field.pickerDate)) {
+      dirty.delete(field.id);
+      return current;
+    }
+    if (key !== draft.base.key || result.profileFieldsNotApplicable || !['audit', 'direct'].includes(template.editMode)
+      || (field.type === 'sequence' && !(field.options || []).includes(draft.field.value))) return current;
+    dirty.delete(field.id);
+    if (draft.field.pickerTime && !draft.field.pickerDate) {
+      return { ...current, pickerTime: draft.field.pickerTime, displayTime: draft.field.pickerTime };
+    }
+    return normalizeDisplayField(field, { [field.id]: draft.field.value });
+  });
+  page._profileBase = { owner, fields: baseline };
+  return { fields, changed: dirty.size > 0 };
+}
+
 function validateProfileField(field = {}, rawValue) {
   const value = rawValue == null ? '' : String(rawValue).trim();
+
+  if (field.type === 'datetime' && field.pickerTime && !field.pickerDate) {
+    return copy.format.missingProfileDate(field.label);
+  }
 
   if (field.required && !value) {
     return copy.format.required(field.label);
@@ -466,6 +537,7 @@ Page({
     targetGroups: [],
     selectedTargetId: '',
     targetsLoading: false,
+    targetsRetry: false,
     targetsEmptyText: copy.text.loadingDots,
     scoringStats: { total: 0, scored: 0, pending: 0 },
     userTabs: [],
@@ -512,6 +584,12 @@ Page({
     const preservedTab = this.data.activeTab;
     if (organizationChanged) {
       orgSession.invalidateRequests(this);
+      this._profileBase = null;
+      this._profileWrite = null;
+      this._profileSavedMode = '';
+      this._submittedScore = null;
+      this._requestedScoringActivityId = '';
+      this._notificationResultActivityId = '';
       this._meritDraft = null;
       this._meritEditor = null;
       clearPublicationRows(this);
@@ -532,8 +610,8 @@ Page({
         objectiveAccessError: '',
         objectiveBusy: false,
         objectivePickerVisible: false,
-        scoringEmpty: false,
-        activeTab: preservedTab,
+        activeTab: '',
+        userTabs: [],
         currentActivity: null,
         scoringActivities: [],
         publicationActivity: null,
@@ -549,7 +627,8 @@ Page({
     }
     if (snapshot.role === 'user') {
       if (this._subApp === 'scoring') {
-        this.loadScoringActivities({ preserveExisting: !organizationChanged && this.data.targetGroups.length > 0 });
+        const submitted = this.applySubmittedScore();
+        this.loadScoringActivities({ submitted, preserveExisting: !organizationChanged && this.data.targetGroups.length > 0 });
       }
       if (firstEntry || organizationChanged) this.refreshUserFromCloud();
       if (this._subApp === 'hr') {
@@ -564,12 +643,15 @@ Page({
   onLoad(options) {
     this._requestedScoringActivityId = String(options && options.activityId || '');
     this._subApp = (options && options.subApp) || 'scoring';
+    if (this._subApp === 'scoring' && this._requestedScoringActivityId && options.tab === 'results') {
+      this._notificationResultActivityId = this._requestedScoringActivityId;
+      this._preferredOrgTab = 'results';
+    }
     this._openManagementArea = !!(options && options.area === 'management');
     const patch = {};
     if (this.data.managementSubApp !== this._subApp) patch.managementSubApp = this._subApp;
     if (this._subApp === 'hr' && options.tab === 'directory') {
       this._preferredOrgTab = 'directory';
-      patch.activeTab = 'directory';
       patch.contactKey = /^[a-f0-9]{96}$/.test(options.contactKey || '') ? options.contactKey : '';
     }
     if (Object.keys(patch).length) this.setData(patch);
@@ -590,8 +672,27 @@ Page({
     if (navigationTitle !== this.data.navigationTitle) this.setData({ navigationTitle });
   },
 
+  // 仅在首屏或换岗时等候决定入口的请求，已有页面后台刷新时继续保留当前选择。
+  waitingForEntry(state, preferredTab, canSelect) {
+    if (state.activeTab || !this._isPageVisible) return false;
+    if (preferredTab && preferredTab !== 'scoring' && canSelect(preferredTab)) return false;
+    if (!state.managementResolved && (this._openManagementArea || preferredTab === 'management' || preferredTab === 'directory')) return true;
+    if (this._subApp !== 'scoring') return false;
+    if (state.scoringEmpty === null) return true;
+    const objectivePending = state.objectiveAvailable === null && !state.objectiveAccessError;
+    if (preferredTab === 'objective' && objectivePending) return true;
+    if (preferredTab === 'results' && state.publicationResultsPending) return true;
+    if (preferredTab === 'meritList' && state.publicationMeritPending) return true;
+    if (state.activeRole !== 'admin' && !state.scoringEmpty) return false;
+    if (objectivePending) return true;
+    // 多个活动共用选择器时，公示页返回后可能不再需要临时的空评分页。
+    if (state.hasViewPerm || state.hasMeritPerm || (state.objectiveAvailable && !canSelect('scoring'))) return false;
+    return state.publicationResultsPending || state.publicationMeritPending
+      || (!state.managementResolved && !state.managementAccessError);
+  },
+
   // 资料、授权和公示可能先后返回。和本次变更一起更新页签，不从布局计算发起业务请求。
-  rebuildUserTabs(finalizeOrgFallback, changes = {}) {
+  rebuildUserTabs(finalizeOrgFallback, changes = {}, done) {
     if (!this._subAppAllowedTabs) this.applySubAppFilter();
     const state = { ...this.data, ...changes };
     const allowed = this._subAppAllowedTabs || ['scoring', 'objective', 'results', 'meritList'];
@@ -600,10 +701,7 @@ Page({
     const merit = state.hasMeritPerm || (state.activeTab === 'meritList' && state.publicationAccessLoading && state.publicationMeritPending);
     // 主观目录同时承载活动选择。若没有公示页可切换活动，不能因为一个活动没有任务就丢掉其他活动。
     const keepSelector = !results && !merit && state.scoringActivities.length > 1;
-    // 评分任务先返回空名单或拒绝时，等待同一活动的公示和评优资格，避免短暂显示无权查看。
-    const waitingForPublication = this._isPageVisible && state.scoringEmpty && !results && !merit
-      && (state.publicationResultsPending || state.publicationMeritPending);
-    if (allowed.includes('scoring') && state.activeRole !== 'admin' && !waitingForPublication
+    if (allowed.includes('scoring') && state.activeRole !== 'admin' && state.scoringEmpty !== null
       && (!state.scoringEmpty || keepSelector || !(state.objectiveAvailable || results || merit || state.canManageSubApp))) {
       tabs.push({ key: 'scoring', label: copy.text.scoring });
     }
@@ -619,8 +717,10 @@ Page({
     if (state.canManageSubApp) tabs.push({ key: 'management', label: authorizationCopy.businessManagement });
     const preferredTab = this._preferredOrgTab;
     const canSelect = key => tabs.some(item => item.key === key);
+    if (this.waitingForEntry(state, preferredTab, canSelect)) tabs.length = 0;
     const activeTab = preferredTab && canSelect(preferredTab) ? preferredTab
       : canSelect(state.activeTab) ? state.activeTab : tabs.length ? tabs[0].key : '';
+    if (activeTab && activeTab !== 'management') this._initialManagementAccess = null;
     // 换岗时恢复旧页签属于后台检查。读取失败保留原页签供重试，不推断组织是否开放该功能。
     const restoreFailed = preferredTab === 'results' ? state.publicationResultsFailed : state.publicationMeritFailed;
     if (preferredTab && (preferredTab === activeTab || (finalizeOrgFallback && ['results', 'meritList'].includes(preferredTab)
@@ -636,7 +736,8 @@ Page({
       patch.userTabs = tabs;
     }
     if (activeTab !== this.data.activeTab) patch.activeTab = activeTab;
-    if (Object.keys(patch).length) this.setData(patch);
+    if (Object.keys(patch).length) this.setData(patch, done);
+    else if (done) done();
   },
 
   refreshAuditEntry() {
@@ -681,6 +782,7 @@ Page({
   onHide() {
     this._isPageVisible = false;
     this._initialObjectiveDirectory = null;
+    this._initialManagementAccess = null;
     this._restoreManagementTab = this.data.activeTab === 'management';
     this._managementGeneration = (this._managementGeneration || 0) + 1;
     // 中断的公示复核不能沿用上次的完成标记，等新目录返回后再查。
@@ -708,6 +810,9 @@ Page({
 
   onUnload() {
     this.onHide();
+    this._profileBase = null;
+    this._profileWrite = null;
+    this._profileSavedMode = '';
     this._meritDraft = null;
     clearPublicationRows(this);
   },
@@ -734,10 +839,13 @@ Page({
     };
     if (settings.resetPageState) {
       Object.assign(patch, {
+        // null 表示尚未收到本岗位的评分名单，不预先展示普通评分页。
+        scoringEmpty: this._subApp === 'scoring' && activeRole === 'user' ? null : false,
         targetGroups: [],
         selectedTargetId: '',
         targetsEmptyText: copy.text.loadingDots,
         targetsLoading: false,
+        targetsRetry: false,
         scoringStats: { total: 0, scored: 0, pending: 0 },
         hrProfile: emptyHrProfileState(),
         auditCanVerify: false,
@@ -770,6 +878,8 @@ Page({
     if (this.data.activeTab === 'objective' && (!await this.confirmObjectiveDeparture()
       || !this.data.userTabs.some(item => item.key === tab))) return;
     // 授权或目录的迟到结果不能覆盖用户刚刚选定的页签。
+    this._initialManagementAccess = null;
+    this._notificationResultActivityId = '';
     this._preferredOrgTab = '';
     this._openManagementArea = false;
     this._restoreManagementTab = false;
@@ -793,7 +903,18 @@ Page({
     }
   },
 
+  // 只交给本次授权后直接挂载的管理组件，手动切换页签或再次进页重新查权限。
+  takeManagementAccess(subApp) {
+    const initial = this._initialManagementAccess;
+    this._initialManagementAccess = null;
+    if (!initial || !this._isPageVisible || this.data.activeTab !== 'management' || initial.expires < Date.now()
+      || subApp !== this._subApp || !orgSession.isCurrent(initial.snapshot)) return null;
+    return initial.access;
+  },
+
   async loadManagementAccess() {
+    this._initialManagementAccess = null;
+    const snapshot = orgSession.getSnapshot();
     const generation = (this._managementGeneration || 0) + 1;
     this._managementGeneration = generation;
     const groups = {
@@ -805,17 +926,17 @@ Page({
     let access;
     try {
       access = await readCurrentAuthorizationAccess();
-      const profile = authContext.getRuntimeProfile(orgSession.getSnapshot().role);
+      const profile = authContext.getRuntimeProfile(snapshot.role);
       allowed = Boolean(access && (access.role === 'user' || profile && profile.identityModel === 'unified')
         && (groups[this._subApp] || []).some(tab => managementTabAllowed(access, tab)));
     } catch (error) {
       if (!this._isPageVisible || generation !== this._managementGeneration) return;
       if (!['authorization_forbidden', 'forbidden'].includes(error.code || error.status) && error.statusCode !== 403) {
-        this.setData({ managementAccessError: authorizationCopy.managementUnavailable });
+        this.rebuildUserTabs(false, { managementAccessError: authorizationCopy.managementUnavailable });
         return;
       }
     }
-    if (!this._isPageVisible || generation !== this._managementGeneration) return;
+    if (!this._isPageVisible || generation !== this._managementGeneration || !orgSession.isCurrent(snapshot)) return;
     const patch = { canManageSubApp: allowed, managementResolved: true, managementAccessError: '' };
     if (this._subApp === 'hr') patch.directoryAvailable = hasCapability(access, 'contacts.entries.read');
     if (this._subApp === 'audit') {
@@ -827,6 +948,9 @@ Page({
     if (allowed && (this._restoreManagementTab || this._openManagementArea)) patch.activeTab = 'management';
     this._openManagementArea = false;
     this._restoreManagementTab = false;
+    if (allowed && this.data.activeTab !== 'management') {
+      this._initialManagementAccess = { snapshot, access, expires: Date.now() + 5000 };
+    }
     this.rebuildUserTabs(false, patch);
     if (['management', 'directory'].includes(this._preferredOrgTab)) this._preferredOrgTab = '';
   },
@@ -845,19 +969,36 @@ Page({
 
   onObjectiveEntryError(event) {
     const { index, session } = event.detail;
+    this.scrollObjectiveRow('#objective-answer-' + index, data =>
+      data.manual && data.manual.entrySession === session && data.manual.invalidIndex === index);
+  },
+
+  onObjectiveEntryReturn(event) {
+    const { index, id } = event.detail;
+    this.scrollObjectiveRow('#objective-score-row-' + index, data =>
+      !data.manual && !data.preview && data.scoreRows[index] && data.scoreRows[index].id === id, true);
+  },
+
+  scrollObjectiveRow(selector, matches, center = false) {
     const panel = this.selectComponent('#objective-panel');
-    if (!panel || this.data.activeTab !== 'objective') return;
+    if (!panel || this.data.activeTab !== 'objective' || !matches(panel.data)) return;
+    const { search, selectedItem } = panel.data;
     const current = () => this.data.activeTab === 'objective' && this.selectComponent('#objective-panel') === panel
-      && panel.data.manual && panel.data.manual.entrySession === session && panel.data.manual.invalidIndex === index;
+      && panel.data.search === search && panel.data.selectedItem === selectedItem && matches(panel.data);
     const query = this.createSelectorQuery();
     query.select('#objective-scroll').boundingClientRect();
     query.select('#objective-scroll').scrollOffset();
-    query.select('#objective-panel >>> #objective-answer-' + index).boundingClientRect();
+    query.select('#objective-panel >>> ' + selector).boundingClientRect();
+    if (center) query.select('#objective-scroll .workspace-tabs').fields({ size: true, computedStyle: ['position', 'top'] });
     query.exec(result => {
       if (!current() || !result) return;
-      const [body, offset, row] = result;
-      if (!body || !offset || !row || (row.top >= body.top && row.bottom <= body.bottom)) return;
-      const top = Math.max(0, Math.round(offset.scrollTop + row.top - body.top - 8));
+      const [body, offset, row, tabs] = result;
+      if (!body || !offset || !row) return;
+      const inset = tabs && tabs.position === 'sticky' ? tabs.height + (parseFloat(tabs.top) || 0) : 0;
+      const edge = body.top + inset;
+      if (row.top >= edge && row.bottom <= body.bottom) return;
+      const gap = center ? Math.max(8, (body.bottom - edge - (row.bottom - row.top)) / 2) : 8;
+      const top = Math.max(0, Math.round(offset.scrollTop + row.top - edge - gap));
       this.setData({ objectiveScrollTop: top === this.data.objectiveScrollTop ? top + 0.1 : top });
     });
   },
@@ -882,15 +1023,17 @@ Page({
 
   async loadScoringActivities(options = {}) {
     const request = orgSession.beginRequest(this, 'scoringActivities');
-    this.setData({ scoringActivitiesLoading: true, scoringActivitiesError: '' });
+    const selected = this._requestedScoringActivityId || this._notificationResultActivityId || (this.data.currentActivity || {}).id || '';
+    const changing = this.data.currentActivity && this.data.currentActivity.id !== selected;
+    this.setData({ scoringActivitiesLoading: true, scoringActivitiesError: '', targetsRetry: false,
+      ...(changing ? { targetGroups: [], targetsLoading: true, selectedTargetId: '' } : {}) });
     try {
       const result = await callFunction({ name: 'listAccessibleScoreActivities', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (!result || result.status !== 'success' || !Array.isArray(result.list)) throw new Error('invalid_activity_directory');
-      const selected = this._requestedScoringActivityId || (this.data.currentActivity || {}).id || '';
-      this._requestedScoringActivityId = '';
       const activity = result.list.find(row => row.id === selected)
         || (selected ? null : result.list.find(row => row.isCurrent) || result.list[0]) || null;
+      this._requestedScoringActivityId = activity ? '' : selected;
       const changed = (this.data.currentActivity || {}).id !== (activity || {}).id;
       // 目录只提示哪些权限需要复核。撤权先清旧名单，新增权限必须等对应接口成功。
       const resultsChanged = activity && typeof activity.canViewResults === 'boolean' && activity.canViewResults !== this.data.hasViewPerm;
@@ -902,7 +1045,6 @@ Page({
       if (resetResults) clearPublicationRows(this);
       if (resetMerit) this._meritEditor = null;
       this.setData({
-        ...(changed ? { scoringEmpty: false } : {}),
         ...(resetResults ? { ...emptyResultState(), publicationResultsPending: !!activity, publicationResultsFailed: false } : {}),
         ...(resetMerit ? { ...emptyMeritState(), publicationMeritPending: !!activity, publicationMeritFailed: false } : {}),
         scoringActivities: result.list, currentActivity: activity, publicationActivity: activity,
@@ -912,7 +1054,7 @@ Page({
         scoringActivitiesError: selected && !activity ? scoringExtension.activityUnavailable : ''
       });
       if (activity) {
-        this.fetchRateTargets('user', { preserveExisting: !changed && options.preserveExisting });
+        this.fetchRateTargets('user', { preserveExisting: !changed && options.preserveExisting, submitted: !changed && options.submitted });
         const refreshBoth = !this._publicationLoaded || this.data.publicationAccessLoading
           || ['results', 'meritList'].includes(this.data.activeTab);
         if (refreshBoth || resultsChanged || meritChanged) {
@@ -927,10 +1069,13 @@ Page({
       }
     } catch (error) {
       if (!orgSession.isRequestCurrent(this, request)) return;
+      // 失败时清除未复核的名单，保留本次要打开的活动，重试仍须在可见目录内查找。
+      this._requestedScoringActivityId = selected;
       orgSession.beginRequest(this, 'rateTargets');
       clearPublicationRows(this);
       this.rebuildUserTabs(true, { currentActivity: null, publicationActivity: null, targetGroups: [], scoringEmpty: false,
-        targetsLoading: false, scoringActivities: [], scoringActivitiesError: scoringExtension.activityLoadFailed,
+        targetsLoading: false, scoringActivities: [],
+        scoringActivitiesError: options.submitted ? copy.text.scoreSubmittedActivitiesFailed : scoringExtension.activityLoadFailed,
         targetsEmptyText: copy.text.refreshTargetsLater,
         scoringStats: { total: 0, scored: 0, pending: 0 }, ...emptyPublicationState() });
     } finally {
@@ -961,7 +1106,7 @@ Page({
     } catch (error) {
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (error.statusCode === 403 || (error.data || {}).status === 'forbidden') this.updateObjectiveAccess(false);
-      else this.setData({ objectiveAccessError: objectiveCopy.loadFailed });
+      else this.rebuildUserTabs(false, { objectiveAccessError: objectiveCopy.loadFailed });
     }
   },
 
@@ -1014,6 +1159,7 @@ Page({
     orgSession.beginRequest(this, 'publication');
     orgSession.beginRequest(this, 'rateTargets');
     this._preferredOrgTab = '';
+    this._notificationResultActivityId = '';
     this._requestedScoringActivityId = id;
     this.loadScoringActivities({ requestedResults: this.data.activeTab === 'results' });
   },
@@ -1082,13 +1228,51 @@ Page({
     navigateToTrustedRoute('/subpackages/org/pages/identitySwitch/identitySwitch');
   },
 
+  rememberScoreSubmission(activityId, rowId, targetId) {
+    if (this._subApp !== 'scoring' || !activityId || !targetId || !rowId || !orgSession.isCurrent(this._orgContextSnapshot)) return;
+    this._submittedScore = { activityId, rowId, targetId };
+  },
+
+  applySubmittedScore() {
+    const saved = this._submittedScore;
+    this._submittedScore = null;
+    if (!saved || (this.data.currentActivity || {}).id !== saved.activityId || this.data.selectedTargetId !== saved.rowId) return false;
+    const groups = this.data.targetGroups;
+    for (let i = 0; i < groups.length; i++) {
+      const rows = groups[i].targets;
+      const index = rows.findIndex(row => row.id === saved.rowId && (row.assignmentId || row.objectId || row.id) === saved.targetId);
+      if (index < 0) continue;
+      if (rows[index].scoreStatus !== 'scored') {
+        const path = 'targetGroups[' + i + '].targets[' + index + ']';
+        const stats = this.data.scoringStats;
+        this.setData({
+          [path]: { ...rows[index], scoreStatus: 'scored', scoreStatusText: copy.text.scoreStatusScored, isScored: true },
+          scoringStats: { total: stats.total, scored: stats.scored + 1, pending: stats.pending - 1 }
+        });
+      }
+      return true;
+    }
+    return false;
+  },
+
+  retryScoreTargets() {
+    if (!this._isPageVisible || !this.data.targetsRetry || !this.data.currentActivity ||
+        this.data.scoringActivitiesLoading || !orgSession.isCurrent(this._orgContextSnapshot)) return;
+    this.fetchRateTargets('user', { preserveExisting: true });
+  },
+
   processRateTargetsResult(result, options) {
     const settings = options || {};
     if (result.status !== 'success' || !Array.isArray(result.targets)) {
       const unavailable = ['missing_rule', 'invalid_scorer', 'invalid_role', 'forbidden', 'no_permission'].includes(result.status);
-      if (!unavailable && settings.preserveExisting && this.data.targetGroups.length) return;
+      const retryable = !unavailable && !['activity_paused', 'activity_not_started', 'activity_ended'].includes(result.status);
+      if (retryable && settings.preserveExisting && this.data.targetGroups.length) {
+        this.setData({ targetsRetry: true, targetsEmptyText: settings.submitted ? copy.text.scoreSubmittedRefreshFailed : copy.text.refreshTargetsFailed });
+        return;
+      }
       this.rebuildUserTabs(false, {
         scoringEmpty: unavailable,
+        targetsRetry: retryable,
         targetGroups: [],
         targetsEmptyText: scoreTaskStatusText(result.status),
         scoringStats: { total: 0, scored: 0, pending: 0 }
@@ -1122,6 +1306,7 @@ Page({
       heroName: currentUser ? currentUser.name : this.data.heroName,
       heroIdentity: getDisplayIdentity(currentUser, 'user'),
       targetGroups,
+      targetsRetry: false,
       targetsEmptyText: targets.length ? '' : copy.text.noVisibleTargets,
       scoringStats: {
         total: targets.length,
@@ -1137,6 +1322,7 @@ Page({
     const preserveVisibleTargets = settings.preserveExisting && this.data.targetGroups.length > 0;
     const loadingPatch = {
       targetsLoading: !preserveVisibleTargets,
+      targetsRetry: false,
       selectedTargetId: '',
       targetsEmptyText: this.data.targetGroups.length ? this.data.targetsEmptyText : copy.text.loadingTargets
     };
@@ -1157,14 +1343,7 @@ Page({
       },
       fail: (error) => {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        if (error.statusCode === 403 || !settings.preserveExisting || !this.data.targetGroups.length) {
-          this.rebuildUserTabs(false, {
-            scoringEmpty: error.statusCode === 403,
-            targetGroups: [],
-            targetsEmptyText: error.statusCode === 403 ? copy.text.scoreTargetsDenied : copy.text.refreshTargetsLater,
-            scoringStats: { total: 0, scored: 0, pending: 0 }
-          });
-        }
+        this.processRateTargetsResult({ status: error.statusCode === 403 ? 'forbidden' : 'error' }, settings);
       },
       complete: () => {
         if (!orgSession.isRequestCurrent(this, request)) return;
@@ -1175,16 +1354,24 @@ Page({
     });
   },
 
-  processHrProfileResult(result) {
+  processHrProfileResult(result, savedMode) {
+    this._profileSavedMode = '';
     if (result.status !== 'success') {
+      const denied = result.statusCode === 403 || ['forbidden', 'org_access_denied', 'permission_denied'].includes(result.status);
+      if (denied) this._profileBase = null;
+      const errorText = savedMode === 'direct' ? copy.text.profileSavedReadFailed
+        : savedMode === 'audit' ? copy.text.profileSubmittedReadFailed
+        : getErrorText(result, copy.text.profileLoadFailed);
       this.setData({
-        hrProfile: Object.assign({}, this.data.hrProfile || emptyHrProfileState(), {
+        hrProfile: Object.assign({}, denied ? emptyHrProfileState() : this.data.hrProfile, {
           loading: false,
           saving: false,
           loaded: true,
-          errorText: getErrorText(result, copy.text.profileLoadFailed)
+          submissionConfirmed: savedMode === 'submitted',
+          errorText
         })
       });
+      if (savedMode) showShortToast(errorText);
       return;
     }
 
@@ -1194,11 +1381,17 @@ Page({
     const formValues = result.auditStatus === 'pending'
       ? { ...baseValues, ...pendingValues }
       : { ...baseValues };
+    const { fields, changed } = readProfileFields(this, result, formValues);
+    const display = describeProfile(result, copy.text);
+    if (savedMode && (!display.statusText || display.statusText === copy.text.profileStatusUnknown)) {
+      display.statusText = savedMode === 'direct' ? copy.text.profileReviewApproved
+        : savedMode === 'audit' ? copy.text.profileReviewPending : copy.text.profileSent;
+    }
     const nextTemplate = template ? {
       ...template,
-      modeText: describeProfile({ template }, copy.text).modeText,
+      modeText: display.modeText,
       editMode: ['direct', 'audit', 'readonly'].indexOf(template.editMode) >= 0 ? template.editMode : 'readonly',
-      fields: (template.fields || []).map((field) => normalizeDisplayField(field, formValues))
+      fields
     } : null;
 
     this.setData({
@@ -1210,19 +1403,26 @@ Page({
         fieldsNotApplicable: result.profileFieldsNotApplicable === true,
         pendingValues,
         auditStatus: result.auditStatus || 'none',
-        statusText: describeProfile(result, copy.text).statusText,
-        completenessText: describeProfile(result, copy.text).completenessText,
+        statusText: display.statusText,
+        completenessText: display.completenessText,
         rejectionReason: result.rejectionReason || '',
         errorText: ''
       }
     });
+    if (changed && nextTemplate && nextTemplate.editMode !== 'readonly' && fields.length && !result.profileFieldsNotApplicable) {
+      showShortToast(copy.text.profileDraftChanged);
+    }
   },
 
   loadUserHrProfile() {
-    if (this.data.activeRole !== 'user' || !this.data.hasUser) {
+    if (this.data.activeRole !== 'user' || !this.data.hasUser) return;
+    if (this._profileWrite) {
+      // 提交尚未结束时不抢先回读。后台收到的回执仅在原会话重新可见时处理一次。
+      if (this._profileWrite.result) this.finishHrProfileWrite(this._profileWrite);
       return;
     }
 
+    const savedMode = this._profileSavedMode;
     const request = orgSession.beginRequest(this, 'hrProfile');
     this.setData({
       'hrProfile.loading': true,
@@ -1233,18 +1433,11 @@ Page({
       name: 'getUserHrProfile',
       success: (res) => {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        this.processHrProfileResult(res.result || {});
+        this.processHrProfileResult(res.result || {}, savedMode);
       },
       fail: (error) => {
         if (!orgSession.isRequestCurrent(this, request)) return;
-        this.setData({
-          hrProfile: Object.assign({}, this.data.hrProfile || emptyHrProfileState(), {
-            loading: false,
-            saving: false,
-            loaded: true,
-            errorText: getErrorText(error, copy.text.profileLoadFailed)
-          })
-        });
+        this.processHrProfileResult(error, savedMode);
       }
     });
   },
@@ -1265,13 +1458,16 @@ Page({
         throw new Error((result && result.message) || copy.text.retryLater);
       }
       const policy = result.policy || {};
+      const devices = decorateAccountDevices(result.devices, result.sessions);
+      const sessionMode = !Array.isArray(result.devices);
       this.setData({
         accountSecurity: Object.assign({}, this.data.accountSecurity, {
           loading: false,
           loaded: true,
           account: result.account || null,
-          devices: decorateAccountDevices(result.devices, result.sessions),
-          sessionMode: !Array.isArray(result.devices),
+          devices,
+          sessionMode,
+          deviceCountText: accountDeviceCountText(devices, sessionMode),
           allowRecoveryCode: Boolean(policy.allowRecoveryCode),
           allowPassphrase: Boolean(policy.allowPassphrase)
         })
@@ -1370,7 +1566,10 @@ Page({
         throw new Error((result && result.message) || copy.text.retry);
       }
       const devices = (this.data.accountSecurity.devices || []).filter((item) => item._rowKey !== revokeKey);
-      this.setData({ 'accountSecurity.devices': devices });
+      this.setData({
+        'accountSecurity.devices': devices,
+        'accountSecurity.deviceCountText': accountDeviceCountText(devices, this.data.accountSecurity.sessionMode)
+      });
       showShortToast(this.data.accountSecurity.sessionMode ? copy.text.sessionEnded : copy.text.deviceSignedOut, 'success');
     } catch (error) {
       showShortToast(getErrorText(error, copy.text.retry));
@@ -1381,58 +1580,33 @@ Page({
 
   onHrProfileInput(e) {
     const index = Number(e.currentTarget.dataset.index);
-    const fields = [...((this.data.hrProfile.template && this.data.hrProfile.template.fields) || [])];
-    if (!fields[index]) {
-      return;
-    }
-
-    fields[index] = {
-      ...fields[index],
-      value: String(e.detail.value || '')
-    };
-
+    if (!profileFieldForEdit(this, index)) return;
     this.setData({
-      'hrProfile.template.fields': fields
+      [`hrProfile.template.fields[${index}].value`]: String(e.detail.value || '')
     });
   },
 
   onHrProfileOptionChange(e) {
     const fieldIndex = Number(e.currentTarget.dataset.index);
     const optionIndex = Number(e.detail.value);
-    const fields = [...((this.data.hrProfile.template && this.data.hrProfile.template.fields) || [])];
-    const field = fields[fieldIndex];
+    const field = profileFieldForEdit(this, fieldIndex);
     const nextValue = field && Array.isArray(field.options) ? field.options[optionIndex] : '';
     if (!field || !nextValue) {
       return;
     }
 
-    fields[fieldIndex] = {
-      ...field,
-      value: nextValue,
-      displayValue: nextValue,
-      valueIndex: optionIndex
-    };
-
     this.setData({
-      'hrProfile.template.fields': fields
+      [`hrProfile.template.fields[${fieldIndex}]`]: { ...field, value: nextValue, displayValue: nextValue, valueIndex: optionIndex }
     });
   },
 
   onHrProfileDateChange(e) {
     const index = Number(e.currentTarget.dataset.index);
-    const fields = [...((this.data.hrProfile.template && this.data.hrProfile.template.fields) || [])];
-    if (!fields[index]) {
-      return;
-    }
-
-    fields[index] = {
-      ...fields[index],
-      value: String(e.detail.value || ''),
-      displayValue: formatDateTextOnly(String(e.detail.value || ''))
-    };
-
+    const field = profileFieldForEdit(this, index);
+    if (!field) return;
+    const value = String(e.detail.value || '');
     this.setData({
-      'hrProfile.template.fields': fields
+      [`hrProfile.template.fields[${index}]`]: { ...field, value, displayValue: formatDateTextOnly(value) }
     });
   },
 
@@ -1440,19 +1614,15 @@ Page({
   onHrProfileDateTimeChange(e) {
     const index = Number(e.currentTarget.dataset.index);
     const part = String(e.currentTarget.dataset.part || '');
-    const fields = [...((this.data.hrProfile.template && this.data.hrProfile.template.fields) || [])];
-    const field = fields[index];
+    const field = profileFieldForEdit(this, index);
     if (!field || (part !== 'date' && part !== 'time')) {
       return;
     }
     const picked = String(e.detail.value || '');
     const nextDate = part === 'date' ? picked : (field.pickerDate || formatDateTimePickerDate(field.value) || '');
     const nextTime = part === 'time' ? picked : (field.pickerTime || formatDateTimePickerTime(field.value) || '');
-    if (!nextDate) {
-      return;
-    }
-    const instant = pickerToUtcIso(nextDate, nextTime || '00:00');
-    fields[index] = {
+    const instant = nextDate ? pickerToUtcIso(nextDate, nextTime || '00:00') : '';
+    const next = {
       ...field,
       value: instant,
       displayValue: instant ? formatDateTimeText(instant) : '',
@@ -1463,11 +1633,12 @@ Page({
     };
 
     this.setData({
-      'hrProfile.template.fields': fields
+      [`hrProfile.template.fields[${index}]`]: next
     });
   },
 
-  submitHrProfile() {
+  async submitHrProfile() {
+    if (this._profileWrite || profileInputBlocked(this)) return;
     const hrProfile = this.data.hrProfile || emptyHrProfileState();
     const template = hrProfile.template;
     if (!template || !Array.isArray(template.fields) || !template.fields.length) {
@@ -1500,34 +1671,40 @@ Page({
       }
     }
 
-    this.setData({
-      'hrProfile.saving': true
-    });
+    const write = orgSession.beginRequest(this, 'hrProfileWrite');
+    this._profileWrite = write;
+    this.setData({ 'hrProfile.saving': true });
+    let result;
+    try {
+      result = await callFunction({ name: 'submitUserHrProfile', data: { values } });
+    } catch (error) {
+      write.errorText = getErrorText(error, writeResultUnknown);
+      result = error;
+    }
+    if (this._profileWrite !== write || !orgSession.isCurrent(write.snapshot)) return;
+    write.result = result;
+    if (this._isPageVisible) this.finishHrProfileWrite(write);
+  },
 
-    callFunction({
-      name: 'submitUserHrProfile',
-      data: {
-        values
-      },
-      success: (res) => {
-        const result = res.result || {};
-        if (result.status !== 'success') {
-          showShortToast(getErrorText(result, copy.text.updateFailed));
-          return;
-        }
-
-        showShortToast(copy.text.updated, 'success');
-        this.loadUserHrProfile();
-      },
-      fail: () => {
-        showShortToast(copy.text.updateFailed);
-      },
-      complete: () => {
-        this.setData({
-          'hrProfile.saving': false
-        });
-      }
-    });
+  finishHrProfileWrite(write) {
+    const result = write.result;
+    this._profileWrite = null;
+    if (result.status === 'success') {
+      this._profileBase = null;
+      this._profileSavedMode = result.mode || 'submitted';
+      this.loadUserHrProfile();
+      return;
+    }
+    const changed = result.code === 'self_profile_form_changed';
+    const rejected = !changed && ['invalid_params', 'invalid_request', 'rate_limited'].includes(result.status);
+    const message = changed ? personnelCopy.selfProfileFormChanged
+      : result.code === 'self_profile_empty' ? personnelCopy.selfProfileEmpty
+      : result.status === 'readonly' ? copy.text.contactAdminToEdit
+      : result.status === 'missing_template' ? copy.text.noProfile
+      : write.errorText || getErrorText(result, writeResultUnknown);
+    this.setData({ 'hrProfile.saving': false, 'hrProfile.errorText': rejected ? '' : message });
+    if (!orgSession.isRequestCurrent(this, write)) this.loadUserHrProfile();
+    showShortToast(message);
   },
 
   updateStoredProfile(role, profile) {
@@ -1678,7 +1855,8 @@ Page({
     if (changed) clearPublicationRows(this);
     const loadResults = changed || options.results !== false;
     const loadMerit = options.merit !== false;
-    const sameActivity = this._publicationRows && this.data.hasViewPerm && !this.data.publicationResultsFailed;
+    // 角色变化、切换活动和明确撤权都会清除旧名单。临时读取失败仍可在重试成功后核对原筛选。
+    const sameActivity = this._publicationRows && this.data.hasViewPerm;
     this.rebuildUserTabs(false, { ...(changed ? emptyResultState() : {}),
       publicationAccessLoading: true, publicationResultsPending: loadResults, publicationMeritPending: loadMerit,
       publicationResultsFailed: !loadResults && this.data.publicationResultsFailed,
@@ -1703,7 +1881,7 @@ Page({
       if (!current()) return;
       if (res.status === 'success') {
         const data = this.data;
-        const retain = sameActivity && data.publicationTargetKind === (res.targetKind || 'person');
+        const retain = sameActivity && data.publicationTargetKind === (res.targetKind === 'object' ? 'object' : 'person');
         if (!retain) this._publicationGroupPages = {};
         const filtered = retain && Boolean(data.resultFilterIdentity || data.resultFilterDepartment || data.resultFilterWorkGroup
           || data.resultFilterObjectGroup || data.resultFilterGrade || data.resultSearchText);
@@ -1724,7 +1902,13 @@ Page({
       if (['no_permission', 'not_published', 'forbidden', 'not_bound', 'activity_not_found', 'auth_failed'].includes(res.status)) {
         clearPublicationRows(this);
         this.setData(emptyResultState());
-        if (options.requestedResults && this.data.activeTab === 'results' && ['no_permission', 'forbidden'].includes(res.status)) {
+        if (this._notificationResultActivityId === activityId) {
+          this._notificationResultActivityId = '';
+          this._preferredOrgTab = '';
+          const content = { not_published: notPublished, activity_not_found: scoringExtension.activityUnavailable,
+            not_bound: roleUnavailable, auth_failed: sessionExpired }[res.status] || noViewPermission;
+          appToast.showModal({ content, showCancel: false });
+        } else if (options.requestedResults && this.data.activeTab === 'results' && ['no_permission', 'forbidden'].includes(res.status)) {
           appToast.showModal({ content: noViewPermission, showCancel: false });
         }
       } else if (res.status !== 'success') {
@@ -1734,7 +1918,13 @@ Page({
       if (current()) this.setData({ publicationResultsFailed: true });
     } finally {
       if (current()) {
-        this.rebuildUserTabs(true, { publicationResultsPending: false });
+        const opened = this._notificationResultActivityId === activityId && this.data.hasViewPerm && !this.data.publicationResultsFailed;
+        this.rebuildUserTabs(true, { publicationResultsPending: false }, opened ? () => {
+          if (!current() || this._notificationResultActivityId !== activityId || this.data.activeTab !== 'results') return;
+          this._notificationResultActivityId = '';
+          const channel = this.getOpenerEventChannel && this.getOpenerEventChannel();
+          if (channel && channel.emit) channel.emit('scoringPublicationOpened', activityId);
+        } : undefined);
       }
     }
     };
@@ -1813,25 +2003,10 @@ Page({
         sorted.forEach((item, idx) => { item.rank = idx + 1; });
         const members = enrichedGroups.length ? allMembers : sorted;
 
-        // Grade distribution from all members (for grade filter chips)
-        const gradeCountMap = new Map();
-        members.forEach(r => {
-          const g = r.grade || (isGrade ? copy.text.unrated : '');
-          if (g) gradeCountMap.set(g, (gradeCountMap.get(g) || 0) + 1);
-        });
-        const gradeDistribution = Array.from(gradeCountMap.entries())
-          .map(([grade, count]) => ({ grade, count, objectCountText: copy.text.publicationObjectCountValue.replace('{count}', count) }));
-
-        let fullStats = res.page && res.page.stats;
-        if (!res.page) {
-          const hasGrades = isGrade || enrichedGroups.some(group => group.displayMode === 'grade') || members.some(member => member.grade);
-          const scores = hasGrades ? [] : members.map(r => parseFloat(r.finalScore) || 0);
-          fullStats = {
-            count: members.length,
-            maxScore: scores.length ? Math.max(...scores).toFixed(1) : '--',
-            avgScore: scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '--'
-          };
-        }
+        const gradeDistribution = res.page && res.page.next ? []
+          : publicationStats.gradeDistribution(members, isGrade ? copy.text.unrated : '')
+            .map(row => ({ ...row, objectCountText: copy.text.publicationObjectCountValue.replace('{count}', row.count) }));
+        const fullStats = publicationStats.summary(enrichedGroups, sorted, displayMode, res.page);
 
         // Extract filter options from all members
         const idSet = new Set(); const deptSet = new Set();
@@ -1841,7 +2016,9 @@ Page({
         const workGroups = workGroupScope.namedGroups(members);
         this._publicationRows = { activityId: (this.data.publicationActivity || {}).id, flat: sorted, groups: enrichedGroups, workGroups };
         const kind = objectMode ? 'object' : 'person';
-        const retain = filtered && kind === this.data.publicationTargetKind;
+        const sameDisplay = kind === this.data.publicationTargetKind && displayMode === this.data.displayMode;
+        if (!sameDisplay) this._publicationGroupPages = {};
+        const retain = filtered && sameDisplay;
         // 选项可能只出现在最后一批。此时保留原选择，避免中途离页丢失筛选或展示未筛选的首批。
         if (retain && res.page && res.page.next) {
           if (reset) this.setData({ hasPublication: false, filteredResults: [], filteredGroups: [] });
@@ -1854,8 +2031,8 @@ Page({
         const filter = workGroupScope.scopedFilter(workGroups, department, retain ? selected : null, '');
         const patch = {
           publicationTargetKind: kind,
-          publicationCountText: copy.text.publicationObjectCount.replace('{count}', res.page ? res.page.total : members.length),
-          resultObjectGroups, publicationMemberCount: res.page ? res.page.total : members.length,
+          publicationCountText: copy.text.publicationObjectCount.replace('{count}', fullStats.count),
+          resultObjectGroups, publicationMemberCount: fullStats.count,
           hasPublication: true, hasViewPerm: true, statsData: fullStats, displayMode, gradeDistribution,
           resultIdentities, resultDepartments, resultWorkGroups: filter.options.slice(1),
           resultFilterDepartment: department,
@@ -1867,7 +2044,7 @@ Page({
         };
         if (retain) return this.applyResultFilters(false, { ...patch, publicationResultsPending: false });
         this.setData({ ...patch, filteredResults: sorted, filteredStatsData: fullStats,
-          filteredGroups: visibleResultPages(this, enrichedGroups) });
+          ...visibleResultState(this, enrichedGroups, reset) });
   },
 
   showMeritList(response) {
@@ -2001,30 +2178,13 @@ Page({
       return { ...group, members, memberCount: members.length, objectCountText: copy.text.publicationObjectCountValue.replace('{count}', members.length) };
     }).filter(group => group.memberCount) : baseGroups;
 
-    // Stats from all filtered members
-    const allFiltered = [];
-    filteredGroups.forEach(g => { g.members.forEach(m => { allFiltered.push(m); }); });
-    if (!allFiltered.length) filtered.forEach(item => allFiltered.push(item));
-
-    // 等第分布来自整份公示，切换等第后保留其他可选项。未评级的成员也不能作为零分统计。
-    const hasAnyGrade = filters.displayMode === 'grade' || filteredGroups.some(group => group.displayMode === 'grade')
-      || allFiltered.some(r => r.grade);
-    let filteredStatsData;
-    if (hasAnyGrade) {
-      filteredStatsData = { count: allFiltered.length, maxScore: '--', avgScore: '--' };
-    } else {
-      const scores = allFiltered.map(r => parseFloat(r.finalScore) || 0).filter(s => !isNaN(s));
-      filteredStatsData = {
-        count: allFiltered.length,
-        maxScore: scores.length ? Math.max(...scores).toFixed(1) : '--',
-        avgScore: scores.length ? (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) : '--'
-      };
-    }
+    const filteredStatsData = filtering && !filters.publicationResultsPending && !filters.publicationResultsFailed
+      ? publicationStats.summary(filteredGroups, filtered, filters.displayMode) : filters.statsData;
     this.setData({
       ...patch,
       filteredResults: filtered,
-      filteredGroups: visibleResultPages(this, filteredGroups),
-      filteredStatsData: filters.publicationResultsPending || filters.publicationResultsFailed ? this.data.statsData : filteredStatsData
+      ...visibleResultState(this, filteredGroups),
+      filteredStatsData
     });
   },
   changeResultGroupPage(e) {
@@ -2037,7 +2197,9 @@ Page({
   },
   toggleResultGroup(e) {
     const clauseId = e.currentTarget.dataset.clauseId || '';
-    this.setData({ expandedResultGroupClauseId: this.data.expandedResultGroupClauseId === clauseId ? '' : clauseId });
+    const expanded = this.data.expandedResultGroupClauseId === clauseId ? '' : clauseId;
+    if (this.data.filteredGroups.length > 1) this._expandedMultiClause = expanded;
+    this.setData({ expandedResultGroupClauseId: expanded });
   },
 
   onResultFilterClear() {

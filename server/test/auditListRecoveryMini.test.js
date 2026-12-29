@@ -27,7 +27,7 @@ function mount(name, options = {}) {
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     Page(value) { page = value; }, setTimeout, clearTimeout, clearInterval, console,
-    wx: { nextTick() {}, stopPullDownRefresh() {}, redirectTo: options.redirectTo },
+    wx: { nextTick: options.nextTick || (() => {}), stopPullDownRefresh() {}, redirectTo: options.redirectTo },
     require(id) {
       if (options.authContext && id.endsWith('/authContext')) return options.authContext;
       if (id.endsWith('/orgSession')) return scope;
@@ -40,6 +40,7 @@ function mount(name, options = {}) {
       };
       if (id.endsWith('/api')) return {
         async callFunction(request) { calls.push(request); return answer(request); },
+        createRequestId: local(id).createRequestId,
         getErrorText: local(id).getErrorText, showShortToast: value => notices.push(value),
         formatAuditTime: value => value, formatAuditDetailTime: value => value
       };
@@ -62,6 +63,97 @@ function mount(name, options = {}) {
   return { page, session, calls, notices, routes, respond(fn) { answer = fn; },
     markup: fs.readFileSync(file.slice(0, -3) + '.wxml', 'utf8') };
 }
+
+test('普通步骤的操作类型始终为审批，已撤回、处理中、已通过与已驳回分别显示实际结果', async () => {
+  const { page, respond, markup } = mount('submissionDetail');
+  const copy = page.data.localeCopy;
+  const record = {
+    status: 'success', submission: { id: 'case', currentStepIndex: 1 },
+    steps: [{ id: 'first', sortOrder: 1, round: 1, stepName: '部门初审', actionType: 'pass' },
+      { id: 'next', sortOrder: 2, round: 1, stepName: '终审', actionType: 'pass', status: 'pending' }]
+  };
+  respond(() => structuredClone(record));
+  for (const [status, stepStatus, result] of [
+    ['withdrawn', 'pending', page.data.signingCopy.stopped],
+    ['in_progress', 'pending', page.data.signingCopy.processing],
+    ['approved', 'approved', copy.copy_8984f2dd04],
+    ['rejected', 'rejected', copy.copy_70d7f7f742]
+  ]) {
+    record.submission.status = status;
+    record.steps[0].status = stepStatus;
+    record.steps[1].status = status === 'approved' ? 'approved' : 'pending';
+    await page.loadDetail();
+    const rows = page.data.flowRounds[0].nodes.filter(row => row.type === 'step');
+    assert.deepEqual(Array.from(rows, row => row.actionLabel), [copy.copy_c9695bb971, copy.copy_c9695bb971]);
+    assert.equal(rows[0].flowStatusLabel, result);
+    if (status === 'in_progress') assert.equal(page.data.activeApprovalStep.actionLabel, copy.copy_c9695bb971);
+  }
+  const admin = require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
+  const history = require('../../miniprogram/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/auditBehavior');
+  for (const labels of [copy, admin, history]) assert.equal(labels.copy_8e2f75159e, copy.copy_c9695bb971);
+  assert.notEqual(copy.copy_c9695bb971, copy.copy_1bb7eb3e1a);
+  assert.ok(markup.includes('✓ {{localeCopy.copy_1bb7eb3e1a}}</button>'));
+});
+
+test('审核步骤仅有摘要时不展开，意见、岗位、直接审批和驳回原因仍可查看', async () => {
+  const { page, respond, markup } = mount('submissionDetail');
+  const processedAt = '2035-10-09T01:00:00Z';
+  const steps = [
+    { processedContextSnapshot: { name: 'A' }, comment: '   ' },
+    { processedContextSnapshot: { name: 'B', role: 'admin' } },
+    { processedContextSnapshot: { assignmentLabel: 'Role' } },
+    { processedContextSnapshot: { directApproval: true }, originalApproverNames: ['A', '  '] },
+    { processedContextSnapshot: { directApproval: true }, originalApproverNames: [' ', ''] },
+    { comment: 'On record' },
+    { status: 'rejected', rejectionReason: 'Reason' },
+    { status: 'pending' },
+    { status: 'pending', processedContextSnapshot: { bypassedStep: true }, comment: 'stale' }
+  ].map((data, i) => ({ id: 's' + i, round: 1, status: 'approved', processedAt, sortOrder: i + 1, ...data }));
+  const events = [
+    { id: 's', eventType: 'submit', round: 1, operatorName: ' ', createdAt: processedAt },
+    { id: 'a', eventType: 'edit', round: 1, comment: 'Memo' },
+    { id: 'b', eventType: 'edit', round: 1, operatorName: 'C' }
+  ];
+  respond(() => ({ status: 'success', submission: { id: 'case', status: 'in_progress', currentStepIndex: 8 }, steps, events }));
+  await page.loadDetail();
+  const nodes = page.data.flowRounds[0].nodes;
+  const byType = type => Array.from(nodes.filter(node => node.type === type), node => node.hasDetails);
+  assert.deepEqual(byType('lifecycle'), [false, true, true]);
+  assert.deepEqual(byType('step'), [false, false, true, true, false, true, true, false, false]);
+  assert.equal(nodes.find(node => node.id === 's3').originalApproversText, 'A');
+  const tap = key => page.toggleFlowNode({ currentTarget: { dataset: { nodeKey: key } } });
+  tap('step_s2');
+  assert.equal(page.data.expandedNodeKey, 'step_s2');
+  for (const key of ['step_s0', 'step_s7', 'lifecycle_submit', 'missing', '']) {
+    tap(key);
+    assert.equal(page.data.expandedNodeKey, 'step_s2');
+  }
+  tap('step_s2');
+  assert.equal(page.data.expandedNodeKey, '');
+  assert.ok(markup.includes('wx:elif="{{node.hasDetails}}" class="flow-node '));
+  assert.ok(markup.includes('<view wx:else class="flow-node {{node.flowNodeClass}}">'));
+  assert.equal(markup.split('bindtap="toggleFlowNode"').length - 1, 1);
+  assert.ok(markup.includes('canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep'));
+  assert.ok(markup.includes('catchtap="openApprove"') && markup.includes('catchtap="openReject"'));
+});
+
+test('旧轮次无可见步骤和签章时不展开，有签章时保留轮次入口', async () => {
+  const { page, respond } = mount('submissionDetail');
+  const steps = [1, 2].map(round => ({ id: 's' + round, round, sortOrder: 1, status: 'pending' }));
+  const record = { status: 'success', submission: { id: 'case', status: 'in_progress', currentStepIndex: 1 }, steps };
+  respond(() => record);
+  await page.loadDetail();
+  assert.equal(page.data.flowRounds[0].hasDetails, false);
+  assert.equal(page.data.flowRounds[0].expanded, false);
+  assert.equal(page.data.flowRounds[1].hasDetails, true);
+  assert.equal(page.data.flowRounds[1].nodes[0].hasDetails, false);
+  page.toggleFlowRound({ currentTarget: { dataset: { index: 0 } } });
+  assert.ok(!Object.hasOwn(page.data, 'flowRounds[0].expanded'));
+  record.signatures = [{ id: 'record', round: 1 }];
+  await page.loadDetail();
+  assert.equal(page.data.flowRounds[0].hasDetails, true);
+  assert.equal(page.data.flowRounds[0].signatures.length, 1);
+});
 
 test('我的审批仅用当时一致且完整的岗位标注同名组，残缺或不一致的记录保留原文', async () => {
   const view = mount('myApprovalHistory');
@@ -263,6 +355,62 @@ test('三处审批列表只在标题与单号不同时追加单号', () => {
     const { markup } = mount(name);
     assert.ok(markup.includes('{{item.title || item.submissionNumber}}'));
     assert.ok(markup.includes('wx:if="{{item.title && item.submissionNumber && item.title !== item.submissionNumber}}"'));
+  }
+});
+
+test('待审批更换较早的一项、同一个人修改后重提均刷新一次，点击进入新申请', async () => {
+  const { page, respond, calls, routes } = mount('pendingApprovals');
+  const first = { id: 'step1', submissionId: 'first', createdAt: '2026-12-24T10:00:00Z' };
+  const earlier = { id: 'step2', submissionId: 'old', createdAt: '2026-12-24T09:00:00Z' };
+  const next = { ...earlier, id: 'step3', submissionId: 'new', title: '借用申请', round: 1 };
+  let pendingRevision = 'a', pending = [first, earlier];
+  respond(({ name }) => name === 'checkPendingCount'
+    ? { status: 'success', pendingRevision, count: 2, latestAt: first.createdAt }
+    : { status: 'success', pendingRevision, pending });
+  await page.loadData();
+  await page.checkForUpdates();
+  pendingRevision = 'b';
+  pending = [first, next];
+  await page.checkForUpdates();
+  assert.equal(page.data.pending[1].submissionId, 'new');
+  for (const submissionId of ['old', 'new']) page.viewDetail({ currentTarget: { dataset: { submissionId } } });
+  assert.equal(routes.length, 1);
+  assert.ok(routes[0].endsWith('?id=new'));
+  pendingRevision = 'c';
+  pending = [first, { ...next, id: 'step4', title: '借用申请（修订）', round: 2 }];
+  await page.checkForUpdates();
+  assert.equal(page.data.pending[1].title, pending[1].title);
+  assert.equal(page.data.pending[1].round, 2);
+  await page.checkForUpdates();
+  assert.equal(calls.filter(call => call.name === 'listPendingApprovals').length, 3);
+});
+
+test('旧版轮询只返回数量和时间时，首条时间变化仍会更新，未变化不重读', async () => {
+  const { page, respond, calls } = mount('pendingApprovals');
+  let first = { id: 'step1', submissionId: 'old', createdAt: '2026-12-24T10:00:00Z' };
+  respond(({ name }) => name === 'checkPendingCount'
+    ? { status: 'success', count: 1, latestAt: first.createdAt }
+    : { status: 'success', pending: [first] });
+  await page.loadData();
+  first = { id: 'step2', submissionId: 'new', createdAt: '2026-12-24T10:01:00Z' };
+  await page.checkForUpdates();
+  await page.checkForUpdates();
+  assert.equal(page.data.pending[0].submissionId, 'new');
+  assert.equal(calls.length, 4);
+});
+
+test('手动刷新完成或切换角色后，不再处理较早发出的待审轮询', async () => {
+  for (const switching of [false, true]) {
+    const { page, respond, calls, session } = mount('pendingApprovals');
+    let finish;
+    respond(() => new Promise(resolve => { finish = resolve; }));
+    const polling = page.checkForUpdates();
+    if (switching) session.contextId = 'b';
+    respond(() => ({ status: 'success', pending: [], pendingRevision: 'new' }));
+    if (!switching) await page.onPullDownRefresh();
+    finish({ status: 'success', count: 1, pendingRevision: 'old' });
+    await polling;
+    assert.equal(calls.length, switching ? 1 : 2);
   }
 });
 
@@ -580,7 +728,7 @@ test('驳回结果不明先刷新，同一岗位和待办保留草稿，其他�
     assert.equal(page.data.approvalVisible, false);
     assert.equal(page.data.signingReadFailed, true);
     assert.equal(notices.length, 1);
-    assert.equal(page.data.detailReadError, require('../../miniprogram/locales/zh-CN/requestFeedback').writeResultUnknown);
+    assert.equal(page.data.detailReadError, page.data.localeCopy.copy_0531ed9e78);
     open();
     await inline();
     assert.equal(calls.length, 1);
@@ -654,6 +802,164 @@ test('审批准备期间离页或切换岗位不发审批，卸载后旧拒绝�
   await pending;
   assert.equal(notices.length, 0);
   assert.deepEqual(calls.map(req => req.name), ['rejectStep']);
+});
+
+function approvalMaterialView() {
+  const { page, markup } = mount('submissionDetail', { nextTick: fn => fn() });
+  require('../../miniprogram/utils/auditSigningDrafts').store.reset();
+  Object.assign(page.data, { activeApprovalStep: { id: 'step', actionType: 'sign' },
+    canApproveCurrentStep: true, files: [{ id: 'a' }, { id: 'b' }] });
+  const opened = [];
+  page.openSigningWorkspace = (file, mode, id) => opened.push({ file, mode, id });
+  for (const id of ['a', 'b']) {
+    page.data.currentSignatureFileId = id;
+    page.onSignatureConfirm({ detail: { imageData: 'material-' + id } });
+  }
+  const tap = row => ({ currentTarget: { dataset: { sigIdx: row, materialId: page.data.pendingSignatures[row]._idx } } });
+  return { page, opened, markup, tap };
+}
+
+test('两份附件先后添加签名，自动定位的是各自新增的签名，点删除只删屏幕所选材料', () => {
+  const { page, opened, markup, tap } = approvalMaterialView();
+  const [second, first] = page.data.pendingSignatures;
+  assert.deepEqual(opened, [{ file: 'a', mode: 'move', id: first._idx }, { file: 'b', mode: 'move', id: second._idx }]);
+  page.openPlacement(tap(0));
+  assert.equal(opened[2].id, second._idx);
+  const remove = tap(0);
+  page.removePendingSign(remove);
+  page.removePendingSign(remove);
+  assert.deepEqual(Array.from(page.signingMaterials(), row => row.fileId), ['a']);
+  assert.equal(page.signingMaterials()[0].imageData, 'material-a');
+  assert.equal(markup.split('data-material-id="{{sig._idx}}"').length - 1, 2);
+});
+
+test('管理员直接审批中、回执不明和回读期间均不允许移除或替换审批材料', () => {
+  const { page, opened, tap } = approvalMaterialView();
+  for (const flag of ['directApproving', 'loading', 'pendingActionRead', 'signingReadFailed']) {
+    page.data[flag] = true;
+    page.removePendingSign(tap(0));
+    page.openPlacement(tap(0));
+    page.addSignatureForFile({ currentTarget: { dataset: { fileId: 'b' } } });
+    page.addStampForFile({ currentTarget: { dataset: { fileId: 'b' } } });
+    assert.deepEqual(Array.from(page.signingMaterials(), row => row.fileId), ['a', 'b']);
+    assert.equal(page.data.sigSourcePickerVisible, false);
+    assert.equal(page.data.stampPickerVisible, false);
+    assert.equal(opened.length, 2);
+    page.data[flag] = false;
+  }
+});
+
+async function approvalReceipt(direct, prepare = async () => {}) {
+  const view = mount('submissionDetail', { prepare, appToast: { showModal: options => options.success({ confirm: true }) } });
+  const { page, respond } = view;
+  require('../../miniprogram/utils/auditSigningDrafts').store.reset();
+  page.ensureActiveAssignment = () => true;
+  const step = { id: 'review', sortOrder: 1, round: 1, status: 'pending', actionType: 'pass' };
+  const next = { ...step, id: 'next', sortOrder: 2, allowApproverDesignation: true };
+  view.read = () => ({ status: 'success', userIsApprover: true, canApproveCurrentStep: true,
+    canDirectApprove: direct, directApprovalSteps: [{ stepId: step.id, actionType: 'pass', index: 1 }],
+    submission: { id: 'case', status: 'in_progress', currentStepIndex: 1 },
+    steps: [{ ...step }, { ...next }], files: [], events: [] });
+  respond(view.read);
+  await page.loadDetail();
+  page.onApprovalCommentInput({ detail: { value: 'first' } });
+  if (!direct) {
+    page.setData({ personPickerMode: 'designateNext', personPickerSelectedList: [{ id: 'person', assignmentId: 'role' }] });
+    page.confirmPersonPicker();
+  }
+  view.submit = () => direct ? page.submitDirectApproval() : page.confirmApprovalDirect({ currentTarget: { dataset: { action: 'approve' } } });
+  return view;
+}
+
+for (const direct of [false, true]) {
+  const operation = direct ? 'directApproveSubmission' : 'approveStep';
+  test(operation + ' 回执丢失后禁止修改、重复提交及改为驳回，只读刷新失败仍锁定，确认同一步未处理才恢复原稿', async () => {
+    const { page, calls, respond, submit, read, notices } = await approvalReceipt(direct);
+    respond(() => { throw direct ? { statusCode: 504 } : { errMsg: 'request:fail timeout', timedOut: true }; });
+    await submit();
+    const unknown = page.data.localeCopy.copy_0531ed9e78;
+    assert.deepEqual(notices, [unknown]);
+    assert.equal(page.data.detailReadError, unknown);
+    assert.equal(page.data.signingReadFailed, true);
+    assert.equal(calls[1].data.comment, 'first');
+    assert.equal(calls[1].data.stepId, 'review');
+    if (!direct) assert.deepEqual([...calls[1].data.designatedNextAssignmentIds], ['role']);
+    page.onApprovalCommentInput({ detail: { value: 'second' } });
+    page.removeDesignatedNextPerson({ currentTarget: { dataset: { assignmentId: 'role' } } });
+    assert.equal(page.data.approvalComment, 'first');
+    await submit();
+    await page.submitStepDecision('reject');
+    await page.submitStepDecision('approve');
+    await page.loadDetail();
+    assert.equal(page.data.detailReadError, unknown);
+    await submit();
+    respond(read);
+    await page.loadDetail();
+    assert.equal(page.data.detailReadError, '');
+    assert.equal(page.data.signingReadFailed, false);
+    assert.equal(page.data.approvalComment, 'first');
+    if (!direct) assert.equal(page.data.designatedNextPersons[0].assignmentId, 'role');
+    assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', operation, 'getSubmissionDetail', 'getSubmissionDetail']);
+  });
+
+  test(operation + ' 明确拒绝可修改，成功后刷新失败不允许重交，刷新成功按服务器记录展示', async () => {
+    const { page, calls, respond, submit, read } = await approvalReceipt(direct);
+    respond(() => ({ status: 'invalid_params' }));
+    await submit();
+    assert.equal(page.data.signingReadFailed, false);
+    page.onApprovalCommentInput({ detail: { value: 'corrected' } });
+    respond(req => ({ status: req.name === operation ? 'success' : 'error' }));
+    await submit();
+    assert.equal(calls[2].data.comment, 'corrected');
+    assert.equal(page.data.detailReadError, page.data.signingCopy.pendingRead);
+    await submit();
+    const done = read();
+    done.canApproveCurrentStep = done.canDirectApprove = false;
+    done.submission.status = done.steps[0].status = 'approved';
+    done.steps[0].comment = calls[2].data.comment;
+    respond(() => done);
+    await page.loadDetail();
+    assert.equal(page.data.steps[0].comment, 'corrected');
+    assert.equal(page.data.approvalComment, '');
+    assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail', operation, operation, 'getSubmissionDetail', 'getSubmissionDetail']);
+  });
+}
+
+test('审批签署材料准备失败尚未提交，原稿继续可编辑', async () => {
+  const { page, calls, submit } = await approvalReceipt(false, async () => { throw new Error('timeout'); });
+  await submit();
+  assert.equal(page.data.detailReadError, '');
+  page.onApprovalCommentInput({ detail: { value: 'corrected' } });
+  assert.equal(page.data.approvalComment, 'corrected');
+  assert.deepEqual(calls.map(req => req.name), ['getSubmissionDetail']);
+});
+
+test('另一设备已经通过或驳回时，无论详情能否直接读回，都明确提示本次操作未重做', async () => {
+  for (const action of ['approve', 'reject']) {
+    for (const failRead of [false, true]) {
+      const { page, calls, respond, read, notices } = await approvalReceipt(false);
+      const prior = read();
+      const key = action === 'approve' ? 'comment' : 'rejectionReason';
+      prior.canApproveCurrentStep = false;
+      prior.submission.status = prior.steps[0].status = action === 'approve' ? 'approved' : 'rejected';
+      prior.steps[0][key] = 'other device';
+      respond(req => req.name === 'getSubmissionDetail' ? (failRead ? { status: 'error' } : prior)
+        : { status: 'success', idempotent: true });
+      page.onRejectionReasonInput({ detail: { value: 'my reason' } });
+      await page.submitStepDecision(action);
+      assert.deepEqual(notices, [page.data.localeCopy.approvalAlreadyHandled]);
+      if (failRead) {
+        assert.equal(page.data.detailReadError, page.data.localeCopy.approvalAlreadyHandled);
+        await page.submitStepDecision(action);
+        respond(() => prior);
+        await page.loadDetail();
+      }
+      assert.equal(page.data.steps[0][key], 'other device');
+      assert.equal(page.data.approvalComment, '');
+      assert.equal(page.data.rejectionReason, '');
+      assert.deepEqual(calls.filter(req => req.name !== 'getSubmissionDetail').map(req => req.name), [action + 'Step']);
+    }
+  }
 });
 
 test('普通审批成功后等待原申请详情读回，读回期间重复点击不重发', async () => {
@@ -778,6 +1084,7 @@ for (const mode of ['template', 'ad_hoc']) {
     Object.assign(page.data, {
       action: 'create', submissionId: '', createTitle: '申请', createDesc: '活动', createMode: mode,
       selectedTemplateId: 'blueprint', uploadedFiles: [file], adHocSteps: [step],
+      templatePreviewSteps: [{ stepIndex: 1, actionType: 'pass', allowApproverDesignation: true }],
       templateStepOverrides: [{ stepIndex: 1, personHrIds: ['person'], assignmentIds: ['assignment'] }]
     });
     let record;
@@ -814,8 +1121,8 @@ for (const mode of ['template', 'ad_hoc']) {
   });
 }
 
-async function mountSubmitter() {
-  const view = mount('submissionDetail');
+async function mountSubmitter(options) {
+  const view = mount('submissionDetail', options);
   const { page, respond } = view;
   page.ensureActiveAssignment = () => true;
   Object.assign(page.data, { action: 'view', allIdentities: [{}] });
@@ -833,6 +1140,185 @@ async function mountSubmitter() {
   const mutations = () => view.calls.filter(call => ['resubmitAudit','updateAuditSubmission','withdrawSubmission'].includes(call.name));
   return { ...view, record, read, mutations };
 }
+
+test('旧申请续审后只改标题仍保留前序步骤，保存的草稿优先于历史流程', async () => {
+  const { page, record, read, respond, mutations } = await mountSubmitter();
+  const step = (round, sortOrder, name, status) => ({ ...record.steps[0], id: round + '-' + sortOrder,
+    round, sortOrder, name, status });
+  record.steps = [
+    step(1, 1, '部门初审', 'approved'), step(1, 2, '负责人审批', 'rejected'),
+    step(2, 2, '负责人审批', 'approved'), step(1, 3, '归档核对', 'superseded'),
+    step(2, 3, '归档核对', 'superseded')
+  ];
+  await page.loadDetail();
+  assert.equal(page.data.flowProgressPercent, 67);
+  page.enterEditMode();
+  const expected = ['部门初审', '负责人审批', '归档核对'];
+  assert.deepEqual(Array.from(page.data.editSteps, item => item.name), expected);
+  page.onEditTitleInput({ detail: { value: '新标题' } });
+  respond(input => {
+    if (input.name === 'updateAuditSubmission') {
+      record.submission.updatedAt = 'saved';
+      record.submission.title = input.data.title;
+      record.steps.push(...input.data.steps.map((item, index) => step(0, index + 1, item.name, 'draft')));
+      return { status: 'success' };
+    }
+    return read(input);
+  });
+  await page.saveEdit();
+  assert.deepEqual(Array.from(mutations()[0].data.steps, item => item.name), expected);
+  assert.deepEqual(Array.from(page.editableSubmissionSteps(), item => item.round), [0, 0, 0]);
+  assert.equal(page.data.rawStepCount, 5);
+});
+
+const flowTap = dataset => ({ currentTarget: { dataset } });
+const settleFlow = () => new Promise(resolve => setImmediate(resolve));
+const availableFlows = { status: 'success', templates: [
+  { id: 'A', name: '行政审核', stepCount: 1 }, { id: 'B', name: '活动审核', stepCount: 1 }
+] };
+const previewFlow = id => ({ status: 'success', steps: [
+  { stepIndex: 1, name: id, allowApproverDesignation: true, actionType: 'pass' }
+] });
+
+test('修改自定义申请时可以切模板、指定审核人并保存，切回自定义保留草稿和附件', async () => {
+  const { page, calls, respond, read, record, mutations, notices, markup } = await mountSubmitter();
+  respond(input => {
+    const { name, data } = input;
+    if (name === 'listAvailableFlowTemplates') return availableFlows;
+    if (name === 'previewTemplateSteps') return previewFlow(data.templateId);
+    if (name === 'listEligibleApprovers') return { status: 'success', approvers: [officer] };
+    if (name === 'uploadAuditFile') return { status: 'success', fileId: 'new', fileName: 'new.pdf', fileToken: 'ticket' };
+    if (name === 'updateAuditSubmission') {
+      Object.assign(record.submission, { type: data.type, templateId: data.templateId, title: data.title });
+      record.files.push({ id: 'new', fileName: 'new.pdf' });
+    }
+    return read(input);
+  });
+  page.enterEditMode();
+  page.onEditTitleInput({ detail: { value: '已修订' } });
+  page.data.editNewFiles = [{ fileName: 'new.pdf', mimeType: 'application/pdf', base64: 'JVBERi0xLjQ=' }];
+  const previous = structuredClone(page.data.editSteps);
+  page.onEditTypeChange(flowTap({ type: 'template' }));
+  await settleFlow();
+  assert.equal(page.data.flowTemplates.length, 2);
+  assert.equal(markup.split('is="flowTemplatePicker"').length - 1, 2);
+  assert.match(markup, /<template name="flowTemplatePicker">[\s\S]*?catchtap="onTemplateSelect"/);
+  await page.saveEdit();
+  assert.equal(notices.pop(), page.data.localeCopy.copy_0172f60994);
+  assert.equal(calls.some(call => call.name === 'uploadAuditFile'), false);
+  assert.equal(mutations().length, 0);
+  page.onTemplateSelect(flowTap({ id: 'B' }));
+  await settleFlow();
+  assert.equal(page.data.editTemplateId, 'B');
+  assert.equal(page.data.templatePreviewSteps[0].name, 'B');
+  await page.openTemplateStepPersonPicker(flowTap({ stepIndex: 1 }));
+  const designation = calls.find(call => call.name === 'listEligibleApprovers').data;
+  assert.equal(designation.templateId, 'B');
+  assert.ok(!designation.editSubmissionId);
+  page.confirmSharedPersonPicker({ detail: { keys: ['a', 'b'], items: picker.normalizeOptions([officer], 'assignment') } });
+  page.onEditTypeChange(flowTap({ type: 'ad_hoc' }));
+  assert.deepEqual(structuredClone(page.data.editSteps), previous);
+  page.onEditTypeChange(flowTap({ type: 'template' }));
+  await settleFlow();
+  assert.equal(calls.filter(call => call.name === 'previewTemplateSteps').length, 1);
+  assert.equal(page.data.editTitle, '已修订');
+  assert.equal(page.data.editNewFiles.length, 1);
+  await page.saveEdit();
+  assert.equal(mutations().length, 1);
+  const saved = mutations()[0].data;
+  assert.equal(saved.templateId, 'B');
+  assert.equal(saved.steps, null);
+  assert.deepEqual(Array.from(saved.retainedFileIds), ['existing']);
+  assert.equal(saved.files[0].fileToken, 'ticket');
+  assert.deepEqual(structuredClone(saved.stepOverrides), [{ stepIndex: 1, personHrIds: ['h'], assignmentIds: ['a', 'b'] }]);
+  assert.equal(page.data.submission.templateId, 'B');
+  assert.equal(page.data.submission.title, '已修订');
+  assert.equal(page.data.files.length, 2);
+  assert.equal(notices.length, 0);
+});
+
+test('取消编辑后旧模板目录不能写回，切回自定义保存不带模板或指定信息', async () => {
+  const { page, respond, read, mutations } = await mountSubmitter();
+  let finishList;
+  respond(input => input.name === 'listAvailableFlowTemplates' ? new Promise(resolve => { finishList = resolve; }) : read(input));
+  page.enterEditMode();
+  page.onEditTypeChange(flowTap({ type: 'template' }));
+  page.cancelEdit();
+  finishList(availableFlows);
+  await settleFlow();
+  assert.equal(page.data.flowTemplates.length, 0);
+  respond(input => {
+    if (input.name === 'listAvailableFlowTemplates') return availableFlows;
+    if (input.name === 'previewTemplateSteps') return previewFlow('A');
+    return read(input);
+  });
+  page.enterEditMode();
+  page.onEditTypeChange(flowTap({ type: 'template' }));
+  await settleFlow();
+  page.onTemplateSelect(flowTap({ id: 'A' }));
+  await settleFlow();
+  page.onEditTypeChange(flowTap({ type: 'ad_hoc' }));
+  await page.saveEdit();
+  const saved = mutations()[0].data;
+  assert.equal(saved.type, 'ad_hoc');
+  assert.equal(saved.steps[0].name, 'Round 2');
+  assert.equal(saved.templateId, '');
+  assert.equal(saved.stepOverrides.length, 0);
+});
+
+test('原模板失效且无模板可选时清除旧预览，列表失败可重试，空流程不得先上传', async () => {
+  const { page, record, read, respond, calls, notices, mutations } = await mountSubmitter();
+  Object.assign(record.submission, { type: 'template', templateId: 'unavailable' });
+  await page.loadDetail();
+  let list = { status: 'error' };
+  respond(input => input.name === 'listAvailableFlowTemplates' ? list : read(input));
+  page.enterEditMode();
+  page.data.editNewFiles = [{ fileName: 'new.pdf', base64: 'JVBERi0xLjQ=' }];
+  await settleFlow();
+  assert.equal(notices.length, 1);
+  assert.notEqual(notices[0], page.data.localeCopy.copy_ca5c78dc29);
+  list = { status: 'success', templates: [] };
+  page.onEditTypeChange(flowTap({ type: 'template' }));
+  await settleFlow();
+  assert.equal(page.data.editTemplateId, '');
+  assert.equal(page.data.templatePreviewSteps.length, 0);
+  await page.saveEdit();
+  assert.equal(notices.at(-1), page.data.localeCopy.copy_ca5c78dc29);
+  page.onEditTypeChange(flowTap({ type: 'ad_hoc' }));
+  await page.saveEdit();
+  assert.equal(notices.at(-1), page.data.localeCopy.copy_9167c33257);
+  assert.equal(calls.some(call => call.name === 'uploadAuditFile' || call.name === 'previewTemplateSteps'), false);
+  assert.equal(mutations().length, 0);
+});
+
+test('修改原模板沿用原申请校验，换模板清除旧指定，预览失败可重新点选同一项', async () => {
+  const { page, record, read, respond, calls, mutations } = await mountSubmitter();
+  Object.assign(record.submission, { type: 'template', templateId: 'A' });
+  await page.loadDetail();
+  let fail = true;
+  respond(input => {
+    if (input.name === 'listAvailableFlowTemplates') return availableFlows;
+    if (input.name === 'previewTemplateSteps') return fail && input.data.templateId === 'B'
+      ? { status: 'error' } : previewFlow(input.data.templateId);
+    if (input.name === 'listEligibleApprovers') return { status: 'success', approvers: [officer] };
+    return read(input);
+  });
+  page.enterEditMode();
+  await settleFlow();
+  await page.openTemplateStepPersonPicker(flowTap({ stepIndex: 1 }));
+  assert.equal(calls.find(call => call.name === 'listEligibleApprovers').data.editSubmissionId, 'case');
+  page.confirmSharedPersonPicker({ detail: { keys: ['a', 'b'], items: picker.normalizeOptions([officer], 'assignment') } });
+  page.onTemplateSelect(flowTap({ id: 'B' }));
+  await settleFlow();
+  assert.equal(page.data.templateStepOverrides.length, 0);
+  await page.saveEdit();
+  assert.equal(mutations().length, 0);
+  fail = false;
+  page.onTemplateSelect(flowTap({ id: 'B' }));
+  await settleFlow();
+  assert.equal(page.data.templatePreviewSteps[0].name, 'B');
+  assert.equal(page.data.templateStepOverrides[0].assignmentIds.length, 0);
+});
 
 test('重提明确缺少原件时定位附件，移除并替换后可手动再提交', async () => {
   const { page, record, read, respond, mutations, notices } = await mountSubmitter();
@@ -992,6 +1478,385 @@ test('申请人校验被拒保留修改，超时先核对再恢复同一份未�
   assert.equal(mutations().length, 2);
 });
 
+for (const status of ['withdrawn', 'rejected']) {
+  for (const change of ['附件', '步骤', '未写入']) {
+    test(status + ' 保存结果未确认（' + change + '），主表时间相同也按实际回读处理编辑器', async () => {
+      const { page, record, read, respond, mutations, notices } = await mountSubmitter();
+      Object.assign(record.submission, { status, description: 'Memo' });
+      const draft = { ...record.steps.at(-1), id: 'draft-1', round: 0, status: 'draft' };
+      record.steps.push(draft);
+      if (change === '步骤') record.steps.push({ ...draft, id: 'draft-2', sortOrder: 2, name: 'Review' });
+      await page.loadDetail();
+      page.enterEditMode();
+      if (change === '步骤') {
+        page.removeEditStep(flowTap({ index: 1 }));
+      } else {
+        page.removeEditFile(flowTap({ index: 0 }));
+        page._attachmentContents = { local: 'JVBERi0xLjQ=' };
+        page.setData({ editNewFiles: [{ fileId: 'local', fileName: 'plan.pdf', mimeType: 'application/pdf' }] });
+      }
+      respond(input => {
+        if (input.name === 'uploadAuditFile') {
+          return { status: 'success', fileId: 'upload', fileToken: 'token', fileName: input.data.fileName };
+        }
+        if (input.name === 'updateAuditSubmission') {
+          if (change === '附件') record.files = [{ id: 'new-file', fileName: input.data.files[0].fileName }];
+          if (change === '步骤') record.steps = record.steps.filter(step => step.round > 0).concat({ ...draft, id: 'new-step' });
+          throw new Error('Timeout');
+        }
+        return read(input);
+      });
+      await page.saveEdit();
+      assert.equal(page.data.detailReadError, page.data.localeCopy.copy_215e3c57da);
+      const sent = mutations()[0].data;
+      assert.equal(sent.title, 'Old');
+      assert.equal(sent.description, 'Memo');
+      assert.equal(sent.steps.length, 1);
+      assert.equal(sent.files.length, change === '步骤' ? 0 : 1);
+      assert.equal(sent.retainedFileIds.length, change === '步骤' ? 1 : 0);
+      await page.saveEdit();
+      await page.loadDetail();
+      assert.equal(page.data.detailReadError, '');
+      assert.equal(page.data.submission.updatedAt, 'initial');
+      assert.equal(page.data.submission.status, status);
+      assert.equal(page.data.editMode, change === '未写入');
+      assert.equal(page.data.editNewFiles.length, change === '未写入' ? 1 : 0);
+      assert.deepEqual(notices, [page.data.localeCopy.copy_215e3c57da]);
+      if (change === '未写入') {
+        assert.equal(page._attachmentContents.local, 'JVBERi0xLjQ=');
+        assert.equal(page.data.editFiles.length, 0);
+      } else {
+        assert.equal(page._attachmentContents, null);
+        await page.saveEdit();
+        page.enterEditMode();
+        assert.equal(page.data.editFiles[0].id, change === '附件' ? 'new-file' : 'existing');
+        assert.equal(page.data.editSteps.length, 1);
+      }
+      assert.equal(mutations().length, 1);
+    });
+  }
+}
+
+test('回读时忽略旧轮次及返回顺序变化，同数量替换有效步骤或切换模板则关闭旧编辑器', async () => {
+  for (const change of ['history', 'step', 'template', 'type']) {
+    const { page, record, mutations, notices, respond, read } = await mountSubmitter();
+    record.files.push({ id: 'other', fileName: 'second.pdf' });
+    record.steps.push({ ...record.steps.at(-1), id: 'draft', round: 0, status: 'draft' });
+    if (change === 'template') {
+      Object.assign(record.submission, { type: 'template', templateId: 'original' });
+      respond(input => {
+        if (input.name === 'listAvailableFlowTemplates') return { status: 'success', templates: [{ id: 'original' }, { id: 'another' }] };
+        if (input.name === 'previewTemplateSteps') return { status: 'success', steps: [record.steps.at(-1)] };
+        return read(input);
+      });
+    }
+    await page.loadDetail();
+    page.enterEditMode();
+    await settleFlow();
+    page.onEditDescInput({ detail: { value: 'Local' } });
+    record.files.reverse();
+    record.steps[0].id = 'historical-change';
+    if (change === 'step') record.steps.at(-1).id = 'other-draft';
+    if (change === 'template') record.submission.templateId = 'another';
+    if (change === 'type') Object.assign(record.submission, { type: 'template', templateId: 'another' });
+    await page.loadDetail();
+    assert.equal(page.data.editMode, change === 'history');
+    assert.equal(page.data.editDesc, change === 'history' ? 'Local' : '');
+    assert.equal(mutations().length, 0);
+    assert.deepEqual(notices, []);
+  }
+});
+
+async function mountVersionedSubmitter() {
+  const decisions = [];
+  const view = await mountSubmitter({ appToast: { showModal: async () => ({ confirm: decisions.shift() }) } });
+  const { page, record } = view;
+  record.editVersion = 'a'.repeat(64);
+  await page.loadDetail();
+  function changeRemote() {
+    record.editVersion = 'b'.repeat(64);
+    record.files.push({ id: 'other', fileName: 'remote.pdf' });
+    record.steps.push({ ...record.steps.at(-1), id: 'revision', round: 0, status: 'draft', name: 'New flow' });
+  }
+  return { ...view, decisions, changeRemote };
+}
+
+test('撤回申请删去首步后，保存和重开均在重提前展示新步骤，原审批轮次单独保留', async () => {
+  const { page, record, respond, read, mutations, markup } = await mountVersionedSubmitter();
+  record.steps = ['部门初审', '终审'].map((stepName, index) => ({
+    ...record.steps[index], sortOrder: index + 1, round: 1, stepName, status: 'pending'
+  }));
+  await page.loadDetail();
+  assert.equal(page.data.latestRevision, null);
+  respond(input => {
+    if (input.name === 'updateAuditSubmission') {
+      record.steps.push(...input.data.steps.map((row, index) => ({
+        ...row, stepName: row.name, id: 'draft-' + index, sortOrder: index + 1, round: 0, status: 'draft'
+      })));
+      record.editVersion = 'b'.repeat(64);
+    }
+    if (input.name === 'resubmitAudit') {
+      record.submission.status = 'in_progress';
+      record.steps = record.steps.map(row => row.round === 0
+        ? { ...row, round: 2, id: 'fresh', status: 'pending' } : { ...row, status: 'superseded' });
+    }
+    return read(input);
+  });
+  page.enterEditMode();
+  page.removeEditStep(flowTap({ index: 0 }));
+  await page.saveEdit();
+  const checkPreview = data => {
+    assert.equal(data.editMode, false);
+    assert.equal(data.editConflict, null);
+    assert.ok(data.hasSavedRevision);
+    assert.deepEqual(Array.from(data.latestRevision.steps, row => row.previewName), ['终审']);
+    assert.equal(data.latestRevision.count, data.localeCopy.stepCount(1));
+    assert.deepEqual(Array.from(data.flowRounds, round => round.round), [1]);
+    assert.deepEqual(Array.from(data.flowTimeline.filter(node => node.type === 'step'), node => node.stepName),
+      ['部门初审', '终审']);
+  };
+  checkPreview(page.data);
+  const reopened = mount('submissionDetail');
+  reopened.respond(read);
+  await reopened.page.loadDetail();
+  checkPreview(reopened.page.data);
+  page.enterEditMode();
+  page.cancelEdit();
+  checkPreview(page.data);
+  assert.equal(mutations().length, 1);
+  const detail = markup.slice(markup.indexOf('<!-- Flow Visualization -->'), markup.indexOf('bindtap="resubmit"'));
+  assert.ok(detail.indexOf('flowRounds') < detail.indexOf('localeCopy.resubmitStepsTitle'));
+  assert.ok(detail.includes('!editMode && hasSavedRevision'));
+  assert.ok(markup.includes('readOnly: true, title: title, steps: latestRevision.steps'));
+  await page.resubmit();
+  assert.equal(page.data.latestRevision, null);
+  assert.equal(page.data.hasSavedRevision, false);
+  assert.deepEqual(Array.from(page.data.flowRounds, round => round.round), [1, 2]);
+  assert.deepEqual(Array.from(page.editableSubmissionSteps(), row => row.stepName), ['终审']);
+});
+
+test('已保存的重提步骤只对获准重提的申请人展示，不沿用旧指定、候选名单或失去权限前的预览', async () => {
+  const { page, record, mutations } = await mountVersionedSubmitter();
+  Object.assign(record.submission, { type: 'template', templateId: 'A', status: 'rejected' });
+  const current = { ...record.steps[1], id: 'saved', round: 0, status: 'draft', stepName: '复核',
+    actionType: 'sign', conditionFacts: [{ conditionType: 'person', personNames: ['新指定'] }] };
+  record.steps[1].conditionFacts = [{ conditionType: 'person', personNames: ['旧指定'] }];
+  record.steps.push(current);
+  await page.loadDetail();
+  assert.equal(page.data.hasSavedRevision, true);
+  assert.equal(page.data.latestRevision.steps[0].actionLabel, page.data.localeCopy.copy_49cbf30d6b);
+  assert.deepEqual(Array.from(page.data.latestRevision.steps[0].conditionView.groups[0].people), ['新指定']);
+  page.enterEditMode();
+  assert.equal(page.data.editMode, true);
+  for (const [userIsSubmitter, canUpdateSubmission, status] of [
+    [true, false, 'rejected'], [false, true, 'withdrawn'], [true, true, 'draft'], [true, true, 'in_progress']
+  ]) {
+    Object.assign(record, { userIsSubmitter, canUpdateSubmission });
+    record.submission.status = status;
+    await page.loadDetail();
+    assert.equal(page.data.hasSavedRevision, false);
+    assert.equal(page.data.latestRevision, null);
+  }
+  assert.equal(mutations().length, 0);
+});
+
+test('本页草稿启用返回保护时，对照区从最新申请到放弃按钮独立滚动，普通编辑仍使用页面滚动', () => {
+  const { markup } = mount('submissionDetail');
+  const start = markup.indexOf('<scroll-view id="audit-conflict-scroll"');
+  const end = markup.indexOf('</scroll-view>', start);
+  assert.ok(start > 0 && end > start);
+  const panel = markup.slice(start, end);
+  assert.ok(panel.includes('wx:if="{{editConflict && !loading && !detailReadError}}" scroll-y '));
+  assert.ok(panel.includes('height: calc(100vh - {{navTopPx}}px)'));
+  let previous = -1;
+  for (const item of ['is="submissionSummary"', 'is="submissionLatestSteps"', 'is="submissionMaterials"',
+    'localeCopy.conflictDraftTitle', 'editConflict.files', 'id="audit-conflict-discard"', 'is="submissionFooter"']) {
+    const index = panel.indexOf(item);
+    assert.ok(index > previous, item);
+    previous = index;
+  }
+  assert.ok(!panel.includes('<input') && !panel.includes('<textarea'));
+  assert.ok(markup.indexOf('id="page-edit-title"') > end);
+  assert.ok(markup.indexOf('<draft-leave-guard active="{{!!editConflict') > end);
+});
+
+test('两处修改同一份申请，过期时回读失败只可重试读取，恢复后保留本地稿与当前有效流程，放弃需要确认', async () => {
+  const { page, changeRemote, read, respond, mutations, notices, decisions, markup } = await mountVersionedSubmitter();
+  page.enterEditMode();
+  page.onEditTitleInput({ detail: { value: 'Local title' } });
+  page.onEditDescInput({ detail: { value: 'Local memo' } });
+  page._attachmentContents = { local: 'JVBERi0xLjQ=' };
+  page.setData({ editNewFiles: [{ fileId: 'local', fileName: 'local.pdf', mimeType: 'application/pdf' }] });
+  changeRemote();
+  respond(input => {
+    if (input.name === 'uploadAuditFile') return { status: 'success', fileId: 'file-2', fileToken: 'token', fileName: input.data.fileName };
+    if (input.name === 'updateAuditSubmission') return { status: 'state_changed' };
+    return { status: 'error' };
+  });
+  await page.saveEdit();
+  assert.equal(mutations()[0].data.editVersion, 'a'.repeat(64));
+  assert.match(mutations()[0].data.editRequestId, /^[a-zA-Z0-9_-]{16,96}$/);
+  assert.equal(page.data.detailReadError, page.data.localeCopy.conflictReadFailed);
+  await page.saveEdit();
+  assert.equal(mutations().length, 1);
+  respond(read);
+  await page.loadDetail();
+  assert.equal(page.data.detailReadError, '');
+  assert.equal(notices.at(-1), page.data.localeCopy.editConflict);
+  assert.equal(page.data.editMode, true);
+  assert.deepEqual(Array.from(page.data.latestRevision.steps, row => row.name), ['New flow']);
+  assert.deepEqual(Array.from(page.data.files, row => row.fileName), ['plan.pdf', 'remote.pdf']);
+  assert.deepEqual(Array.from(page.data.editConflict.files), ['plan.pdf', 'local.pdf']);
+  assert.equal(page.data.editSteps[0].name, 'Round 2');
+  page.cancelEdit();
+  page.onEditTitleInput({ detail: { value: 'Late' } });
+  page.removeEditNewFile(flowTap({ index: 0 }));
+  page.removeEditStep(flowTap({ index: 0 }));
+  await page.saveEdit();
+  await page.resubmit();
+  decisions.push(false, true);
+  await page.discardConflictDraft();
+  assert.equal(page.data.editTitle, 'Local title');
+  assert.equal(page.data.editDesc, 'Local memo');
+  assert.equal(page.data.editSteps.length, 1);
+  assert.equal(page.data.editNewFiles.length, 1);
+  assert.equal(page._attachmentContents.local, 'JVBERi0xLjQ=');
+  await page.discardConflictDraft();
+  assert.equal(page.data.editConflict, null);
+  assert.equal(page._attachmentContents, null);
+  assert.equal(page.data.editMode, false);
+  assert.equal(mutations().length, 1);
+  page.enterEditMode();
+  assert.equal(page.data.editFiles.length, 2);
+  assert.equal(page.data.editSteps[0].name, 'New flow');
+  await page.saveEdit();
+  assert.equal(mutations().length, 2);
+  assert.equal(mutations()[1].data.editVersion, 'b'.repeat(64));
+  assert.deepEqual(Array.from(mutations()[1].data.retainedFileIds), ['existing', 'other']);
+  assert.ok(markup.includes('bindtap="discardConflictDraft"'));
+  assert.ok(markup.includes('<draft-leave-guard active="{{!!editConflict'));
+  assert.ok(markup.includes('user-select="{{true}}">{{editTitle}}'));
+  assert.ok(markup.includes('user-select="{{true}}">{{editDesc}}'));
+});
+
+for (const result of ['applied', 'other', 'unchanged', 'locked']) {
+  test('响应丢失时只用本次保存的版本和请求编号核对，结果 ' + result, async () => {
+    const { page, changeRemote, record, read, respond, mutations, calls, notices } = await mountVersionedSubmitter();
+    page.enterEditMode();
+    page.onEditTitleInput({ detail: { value: 'Local title' } });
+    respond(() => { throw Error('Timeout'); });
+    await page.saveEdit();
+    const sent = mutations()[0].data;
+    assert.equal(sent.editVersion, 'a'.repeat(64));
+    assert.ok(sent.editRequestId);
+    if (result !== 'unchanged') changeRemote();
+    record.editApplied = result === 'applied';
+    if (record.editApplied) record.submission.title = sent.title;
+    if (result === 'locked') {
+      record.canUpdateSubmission = false;
+      record.submission.status = 'in_progress';
+      delete record.editVersion;
+    }
+    await page.loadDetail();
+    assert.equal(page.data.detailReadError, page.data.localeCopy.copy_215e3c57da);
+    respond(read);
+    await page.loadDetail();
+    const checks = calls.filter(c => c.name === 'getSubmissionDetail' && c.data.editRequestId);
+    assert.equal(checks.length, 2);
+    for (const { data } of checks) {
+      assert.equal(data.editRequestId, sent.editRequestId);
+      assert.equal(data.editVersion, sent.editVersion);
+    }
+    assert.equal(page.data.editMode, result === 'other' || result === 'unchanged');
+    assert.equal(!!page.data.editConflict, result === 'other');
+    if (result === 'other') {
+      assert.equal(page.data.editTitle, 'Local title');
+      assert.equal(notices.at(-1), page.data.localeCopy.editConflictUncertain);
+    }
+    if (result === 'applied') assert.equal(page.data.submission.title, 'Local title');
+    if (result === 'unchanged') assert.equal(page.data.editTitle, 'Local title');
+    if (result === 'locked') assert.equal(page.data.editTitle, '');
+    assert.equal(mutations().length, 1);
+  });
+}
+
+test('旧页面重提被拒时展示最新附件及步骤，用户再次点击后才使用新版本重提', async () => {
+  const { page, record, read, changeRemote, respond, mutations, notices } = await mountVersionedSubmitter();
+  changeRemote();
+  respond(input => input.name === 'resubmitAudit' ? { status: 'state_changed' } : read(input));
+  await page.resubmit();
+  assert.equal(mutations().length, 1);
+  assert.equal(mutations()[0].data.editVersion, 'a'.repeat(64));
+  assert.equal('editRequestId' in mutations()[0].data, false);
+  assert.equal(page.data.editConflict, null);
+  assert.equal(page.data.files[1].fileName, 'remote.pdf');
+  assert.equal(page.data.latestRevision.steps[0].name, 'New flow');
+  assert.equal(notices.at(-1), page.data.localeCopy.resubmitConflict);
+  respond(input => {
+    if (input.name === 'resubmitAudit') {
+      record.submission.status = 'in_progress';
+      record.steps.push({ ...record.steps.at(-1), id: 'third', round: 3, status: 'pending' });
+    }
+    return read(input);
+  });
+  await page.resubmit();
+  assert.equal(mutations().length, 2);
+  assert.equal(mutations()[1].data.editVersion, 'b'.repeat(64));
+  assert.equal(page.data.submission.status, 'in_progress');
+  assert.equal(page.data.latestRevision, null);
+});
+
+test('修改模板首步指定，保存回读后使用最新版本与指定任职重新提交', async () => {
+  const { page, record, read, respond, calls, mutations, notices } = await mountVersionedSubmitter();
+  const expected = [{ stepIndex: 1, personHrIds: ['h'], assignmentIds: ['a'] }];
+  const makeStep = (assignment, round) => ({
+    stepName: 'Review', actionType: 'pass', sortOrder: 1, round, id: 'step-' + round,
+    allowApproverDesignation: true, status: round === 0 ? 'draft' : 'pending',
+    stepConditionsJson: JSON.stringify([
+      { conditionType: 'person', personHrIds: 'h', assignmentIds: 'a,b' },
+      { conditionType: 'person', personHrIds: 'h', assignmentIds: assignment, designationOverride: true }
+    ])
+  });
+  Object.assign(record.submission, { type: 'template', templateId: 'A' });
+  record.steps.push(makeStep('b', 0));
+  respond(input => {
+    const { name, data } = input;
+    if (name === 'listAvailableFlowTemplates') return availableFlows;
+    if (name === 'previewTemplateSteps') return previewFlow(data.templateId);
+    if (name === 'listEligibleApprovers') return { status: 'success', approvers: [officer] };
+    if (name === 'updateAuditSubmission') {
+      record.editVersion = 'b'.repeat(64);
+      record.steps = record.steps.filter(step => step.round !== 0).concat(makeStep(data.stepOverrides[0].assignmentIds[0], 0));
+    } else if (name === 'resubmitAudit') {
+      record.submission.status = 'in_progress';
+      record.steps = record.steps.filter(step => step.round !== 0).concat(makeStep(data.stepOverrides[0].assignmentIds[0], 3));
+      delete record.editVersion;
+    }
+    return read(input);
+  });
+  await page.loadDetail();
+  page.enterEditMode();
+  await settleFlow();
+  await page.openTemplateStepPersonPicker(flowTap({ stepIndex: 1 }));
+  assert.equal(calls.find(call => call.name === 'listEligibleApprovers').data.editSubmissionId, 'case');
+  assert.deepEqual(Array.from(page.data.personPickerSelectedIds), ['b']);
+  page.confirmSharedPersonPicker({ detail: { keys: ['a'], items: picker.normalizeOptions([officer], 'assignment') } });
+  await page.saveEdit();
+  assert.equal(page.data.editMode, false);
+  assert.deepEqual(structuredClone(mutations()[0].data.stepOverrides), expected);
+  assert.equal(mutations()[0].data.editVersion, 'a'.repeat(64));
+  assert.equal(page.editableSubmissionSteps()[0].round, 0);
+  await page.resubmit();
+  assert.equal(mutations().length, 2);
+  assert.equal(mutations()[1].name, 'resubmitAudit');
+  assert.equal(mutations()[1].data.editVersion, 'b'.repeat(64));
+  assert.deepEqual(structuredClone(mutations()[1].data.stepOverrides), expected);
+  assert.equal(page.data.submission.status, 'in_progress');
+  assert.equal(page.editableSubmissionSteps()[0].round, 3);
+  assert.equal(JSON.parse(page.editableSubmissionSteps()[0].stepConditionsJson)[1].assignmentIds, 'a');
+  assert.deepEqual(notices, []);
+});
+
 test('申请人取消指定后只按已保存的岗位重新提交，候选范围不能当作已指定人', async () => {
   const { page, respond, read, record, mutations } = await mountSubmitter();
   Object.assign(record.submission, { type: 'template', templateId: 't' });
@@ -1013,6 +1878,134 @@ test('申请人取消指定后只按已保存的岗位重新提交，候选范�
   assert.equal(mutations().length, 1);
   assert.deepEqual(structuredClone(mutations()[0].data.stepOverrides),
     [{ stepIndex: 1, personHrIds: ['b'], assignmentIds: ['second'] }]);
+});
+
+test('主动撤回直接重提或取消修改后只保留首步指定，驳回、旧接续和清除指定不沿用', async () => {
+  const step = (round, sortOrder, status, selected) => ({
+    id: round + '-' + sortOrder, round, sortOrder, status, allowApproverDesignation: true, actionType: 'pass',
+    stepConditionsJson: JSON.stringify([
+      { conditionType: 'person', personHrIds: 'b,c', assignmentIds: 'role-b,role-c' },
+      ...(selected ? [{ conditionType: 'person', designationOverride: true, personHrIds: selected, assignmentIds: 'role-' + selected }] : [])
+    ])
+  });
+  const first = step(2, 1, 'approved', 'b');
+  const next = step(2, 2, 'pending', 'c');
+  const rejected = { ...next, status: 'rejected' };
+  for (const [name, steps, expected, status = 'withdrawn'] of [
+    ['直接撤回', [step(2, 1, 'pending', 'b'), next], 'b'],
+    ['首步办完后撤回', [first, next], 'b'],
+    ['修改后取消', [first, next], 'b'],
+    ['更早的驳回不影响本轮', [step(1, 1, 'rejected', 'c'), first, next], 'b'],
+    ['驳回', [first, rejected], '', 'rejected'],
+    ['驳回后撤回', [first, rejected], ''],
+    ['旧版接续后撤回', [first, rejected, step(3, 2, 'pending', 'c')], ''],
+    ['改过指定', [first, next, step(0, 1, 'draft', 'c')], 'c'],
+    ['驳回后明确重新指定', [first, rejected, step(0, 1, 'draft', 'c')], 'c', 'rejected'],
+    ['清除指定', [first, next, step(0, 1, 'draft')], ''],
+    ['原始候选', [step(2, 1, 'pending'), next], '']
+  ]) {
+    const { page, record, respond, read, mutations } = await mountVersionedSubmitter();
+    Object.assign(record.submission, { status, type: 'template', templateId: 'A' });
+    record.steps = steps;
+    respond(input => {
+      if (input.name === 'listAvailableFlowTemplates') return availableFlows;
+      if (input.name === 'previewTemplateSteps') return previewFlow(input.data.templateId);
+      if (input.name === 'resubmitAudit') {
+        record.submission.status = 'in_progress';
+        record.steps = steps.filter(row => row.round > 0).concat(step(4, 1, 'pending', input.data.stepOverrides[0]?.personHrIds[0]));
+      }
+      return read(input);
+    });
+    await page.loadDetail();
+    if (['修改后取消', '驳回后撤回', '旧版接续后撤回'].includes(name)) {
+      page.enterEditMode();
+      await settleFlow();
+      assert.deepEqual(Array.from(page.data.templateStepOverrides[0].assignmentIds), expected ? ['role-' + expected] : [], name);
+      page.cancelEdit();
+    }
+    await page.resubmit();
+    assert.equal(mutations().length, 1, name);
+    assert.deepEqual(structuredClone(mutations()[0].data.stepOverrides), expected
+      ? [{ stepIndex: 1, personHrIds: [expected], assignmentIds: ['role-' + expected] }] : [], name);
+    assert.equal(page.data.submission.status, 'in_progress', name);
+  }
+});
+
+test('重提明确拒绝失效指定，保留已保存修改，改选后手动重提使用新指定', async () => {
+  const { page, record, respond, read, mutations, notices } = await mountVersionedSubmitter();
+  Object.assign(record.submission, { type: 'template', templateId: 'A' });
+  const step = (personHrIds, assignmentIds, round) => ({
+    id: 'step-' + round, sortOrder: 1, actionType: 'pass', round, status: round === 0 ? 'draft' : 'pending',
+    allowApproverDesignation: true,
+    stepConditionsJson: JSON.stringify([{ conditionType: 'person', personHrIds, assignmentIds, designationOverride: true }]),
+    conditionFacts: [{ conditionType: 'person', personNames: personHrIds === 'h' ? [officer.name] : [] }]
+  });
+  record.steps.push(step('former', 'inactive', 0));
+  respond(input => {
+    const { name, data } = input;
+    if (name === 'listAvailableFlowTemplates') return availableFlows;
+    if (name === 'previewTemplateSteps') return previewFlow(data.templateId);
+    if (name === 'listEligibleApprovers') return { status: 'success', approvers: [officer] };
+    if (name === 'resubmitAudit' || name === 'updateAuditSubmission') {
+      const selected = data.stepOverrides[0];
+      if (selected.assignmentIds[0] === 'inactive') return { status: 'first_approver_unavailable' };
+      const submit = name === 'resubmitAudit';
+      record.steps = record.steps.filter(row => row.round > 0).concat(
+        step(selected.personHrIds[0], selected.assignmentIds[0], submit ? 3 : 0));
+      if (submit) record.submission.status = 'in_progress';
+      else record.editVersion = 'b'.repeat(64);
+    }
+    return read(input);
+  });
+  await page.loadDetail();
+  await page.resubmit();
+  assert.equal(notices.at(-1), page.data.signingCopy.resubmitApproverUnavailable);
+  assert.ok(notices.at(-1));
+  assert.equal(page.data.detailReadError, '');
+  assert.equal(page.data.hasSavedRevision, true);
+  assert.equal(page.data.canUpdateSubmission, true);
+  assert.equal(mutations().length, 1);
+  page.enterEditMode();
+  await settleFlow();
+  page.onEditDescInput({ detail: { value: '补充说明' } });
+  await page.saveEdit();
+  assert.equal(notices.at(-1), page.data.signingCopy.saveApproverUnavailable);
+  assert.ok(notices.at(-1));
+  assert.equal(page.data.detailReadError, '');
+  assert.equal(page.data.editMode, true);
+  assert.equal(page.data.editDesc, '补充说明');
+  assert.equal(page.data.editFiles[0].fileName, 'plan.pdf');
+  assert.equal(page.data.templateStepOverrides[0].assignmentIds[0], 'inactive');
+  await page.openTemplateStepPersonPicker(flowTap({ stepIndex: 1 }));
+  page.confirmSharedPersonPicker({ detail: { keys: ['a'], items: picker.normalizeOptions([officer], 'assignment') } });
+  await page.saveEdit();
+  assert.deepEqual(Array.from(page.data.latestRevision.steps[0].conditionView.groups[0].people), [officer.name]);
+  assert.equal(page.data.files[0].fileName, 'plan.pdf');
+  await page.resubmit();
+  assert.deepEqual(mutations().map(row => row.data.stepOverrides[0].assignmentIds[0]), ['inactive', 'inactive', 'a', 'a']);
+  assert.equal(mutations()[2].data.description, '补充说明');
+  assert.equal(page.data.submission.status, 'in_progress');
+  assert.equal(page.data.latestRevision, null);
+});
+
+test('撤回后指派人任职失效但服务端未明确失败原因，按结果未知处理，不放宽范围重发', async () => {
+  const { page, record, respond, read, mutations, notices } = await mountVersionedSubmitter();
+  Object.assign(record.submission, { type: 'template', templateId: 'A' });
+  Object.assign(record.steps.at(-1), {
+    status: 'pending', allowApproverDesignation: true,
+    stepConditionsJson: JSON.stringify([{ conditionType: 'person', personHrIds: 'b', assignmentIds: 'former', designationOverride: true }]),
+    conditionFacts: [{ conditionType: 'person', personNames: [], unresolved: true }]
+  });
+  respond(input => input.name === 'resubmitAudit' ? { status: 'error' } : read(input));
+  await page.loadDetail();
+  await page.resubmit();
+  assert.deepEqual(structuredClone(mutations()[0].data.stepOverrides), [{ stepIndex: 1, personHrIds: ['b'], assignmentIds: ['former'] }]);
+  assert.equal(notices.at(-1), page.data.localeCopy.copy_e6f444764d);
+  assert.equal(page.data.detailReadError, page.data.localeCopy.copy_e6f444764d);
+  await page.resubmit();
+  await page.loadDetail();
+  assert.equal(mutations().length, 1);
+  assert.equal(page.data.submission.status, 'withdrawn');
 });
 
 test('申请人切换组织后丢弃迟到的上传结果，不能向新组织提交原草稿', async () => {

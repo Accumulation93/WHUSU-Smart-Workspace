@@ -5,8 +5,9 @@
       <button class="tab" :class="{ 'tab-active': mode === 'management' }" role="tab" :aria-selected="mode === 'management'" :disabled="busy || blocked" @click="selectMode('management')">{{ managementLabel }}</button>
     </div>
     <div v-if="failed" class="row row-wrap" role="status"><span class="muted">{{ copy.managementUnavailable }}</span><button class="btn-quiet" :disabled="loading" @click="refresh">{{ copy.retry }}</button></div>
-    <div v-if="!showTabs && available" class="section-control-card"><h2 class="section-title">{{ managementLabel }}</h2></div>
-    <component :is="subApp === 'venue' ? VenueManagement : AdminConsole" v-if="showManagement" embedded :sub-app="subApp" @busy="busy = $event" />
+    <div v-if="subApp === 'venue' && showManagement && !showTabs" class="section-control-card"><h2 class="section-title">{{ managementLabel }}</h2></div>
+    <component :is="subApp === 'venue' ? VenueManagement : AdminConsole" v-if="showManagement" embedded :sub-app="subApp"
+      role="region" :aria-label="managementLabel" @busy="busy = $event" />
     <slot v-else-if="canUseBusiness" :has-primary-tabs="showTabs" :access="access" />
     <AppLoading v-else-if="loading" />
     <div v-else-if="!failed" class="card row row-wrap" role="status"><span class="muted">{{ messages.errors.permissionDenied }}</span><button type="button" class="btn-quiet" @click="refresh">{{ copy.retry }}</button></div>
@@ -36,9 +37,10 @@ const permissions = computed(() => domainAccess(access.value, props.subApp));
 const available = computed(() => permissions.value.management &&
   (props.subApp !== 'hr' || adminTabs('hr', { authorizationAccess: access.value }).length > 0));
 const canUseBusiness = computed(() => session.identityModel !== 'unified' || permissions.value.business);
-const showTabs = computed(() => available.value && canUseBusiness.value &&
+const business = computed(() => canUseBusiness.value &&
   (typeof props.businessAvailable === 'function' ? props.businessAvailable(access.value) : props.businessAvailable));
-const showManagement = computed(() => available.value && (!showTabs.value || mode.value === 'management'));
+const showManagement = computed(() => available.value && (business.value === false || mode.value === 'management'));
+const showTabs = computed(() => available.value && (business.value === true || (business.value === null && showManagement.value)));
 const managementLabel = computed(() => props.subApp === 'venue' && session.identityModel === 'unified' ? portalCopy.cards.venueManage : copy.businessManagement);
 let generation = 0, active = false, pageActive = false;
 const scope = () => [session.context?.organizationId, session.context?.contextId, props.subApp].join('|');

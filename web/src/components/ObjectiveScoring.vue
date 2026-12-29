@@ -33,10 +33,10 @@
         </div>
       <div v-for="item in group.rules" :key="item.id" class="objective-item" :class="management ? 'stack-tight' : 'list-row person-summary-row'">
         <strong class="list-row-title">{{ item.name }}</strong>
+        <strong v-if="item.templateName && (management || !item.ruleId || item.templateName !== item.name)" class="break-all">{{ item.templateName }}</strong>
         <div class="row row-wrap">
           <span class="chip chip-sky ui-static-badge">{{ ui.weight }} {{ item.weight }}</span>
-          <span class="chip chip-blue">{{ item.scope === 'selected' ? ui.selectedTargets : ui.allTargets }}</span>
-          <span v-if="item.templateName && (management || !item.ruleId || item.templateName !== item.name)" class="chip chip-sky">{{ item.templateName }}</span>
+          <span class="chip chip-blue">{{ item.scopeLabel || (item.scope === 'selected' ? ui.selectedTargets : ui.allTargets) }}</span>
           <span v-if="item.questions?.length" class="chip chip-sky ui-static-badge">{{ ui.questionCount(item.questions.length) }}</span>
           <span v-if="management || item.targetCount > 0 || item.importedCount > 0" class="chip ui-static-badge" :class="item.importedCount === item.targetCount ? 'chip-green' : 'chip-blue'">{{ ui.progress(item.importedCount, item.targetCount) }}</span>
         </div>
@@ -66,8 +66,8 @@
     <template v-if="!review.payload" #toolbar>
       <input v-model="search" class="field-input" type="search" :placeholder="searchHint" :aria-label="searchHint" />
     </template>
-    <strong class="break-all">{{ activity.name }} · {{ review.item.name }}</strong>
-    <p v-if="review.payload" class="dialog-desc">{{ ui.importConfirm(review.item.name, review.rows.length, review.overwritten) }}</p>
+    <strong class="break-all">{{ activity.name }} · {{ review.displayName }}</strong>
+    <p v-if="review.payload" class="dialog-desc">{{ ui.importConfirm(review.displayName, review.rows.length, review.overwritten) }}</p>
     <p v-if="!visibleRows.length" class="empty-state">{{ ui.noMatchingEntries }}</p>
     <div v-for="row in visibleRows" :key="row.id" class="list-row person-summary-row objective-score">
       <strong class="list-row-title">{{ row.entryLabel }}</strong>
@@ -120,7 +120,7 @@ import { session } from '@/runtime/session.js';
 import { confirmAction } from '@/runtime/notify.js';
 import { buildCsv, readTable } from '@/runtime/tableFiles.js';
 import { outputFile } from '@/runtime/fileIO.js';
-import { buildRows, parseRows, entryRows } from '@/shared/objectiveScoreTable.js';
+import { buildRows, parseRows, entryRows, entryScopeMatches, refreshedEntry, sameEntryTask, reviewEntryRows } from '@/shared/objectiveScoreTable.js';
 import { objectiveRoleRows, objectiveRoleFilter } from '@/shared/workGroupLabels.js';
 import AssignmentTags from './AssignmentTags.vue';
 import FileInput from './FileInput.vue';
@@ -195,6 +195,9 @@ function invalidate(message) {
 async function readList(current) {
   const result = props.takeInitial?.() || await readObjectiveDirectory(props.management);
   if (!current()) return;
+  displayList(result);
+}
+function displayList(result) {
   activities.value = result.activities;
   allItems.value = result.items;
   if (!props.management && !activity.value) selectedId.value = result.activities.find(row => row.id === props.activityId)?.id || result.activities[0]?.id || '';
@@ -237,19 +240,75 @@ watch(scope, () => { if (active) { reset(); activate(); } });
 watch(busy, value => emit('busy', value), { flush: 'sync' });
 
 const reference = item => ({ activityId: activityId.value, itemId: item?.id });
-async function options(item, editing = false) {
+async function readOptions(item, current) {
   const data = success(await callApi('getObjectiveScoreOptions', reference(item)), ui.loadFailed);
+  if (!current()) return;
   if (!Array.isArray(data.targets)) reject(ui.loadFailed);
-  if (item && data.revision !== item.revision) reject(ui.changed, true);
+  return data;
+}
+async function options(item, current, editing = false, directory = null) {
+  let data = await readOptions(item, current);
+  if (!current()) return {};
   if (editing) {
+    if (item && data.revision !== item.revision) reject(ui.changed, true);
     if (!Array.isArray(data.members) || !Array.isArray(data.admins)) reject(ui.loadFailed, true);
     return data;
   }
-  const ids = new Set(item.targetIds);
-  const directory = isPersonnel.value ? objectiveRoleRows(data.targets, picker.groupWithDepartment) : data.targets;
-  const targets = item.scope === 'selected' ? directory.filter(row => ids.has(row.id)) : directory;
+  if (directory || data.revision !== item.revision || !entryScopeMatches(item, data.targets)) {
+    directory ||= await readObjectiveDirectory(props.management);
+    if (!current()) return {};
+    for (let retry = 0; ; retry++) {
+      const next = directory.activities.find(row => row.id === item.activityId);
+      const latest = directory.items.find(row => row.id === item.id && row.activityId === item.activityId);
+      if (next?.locked || latest?.locked) reject(ui.locked, true);
+      if (!next || !latest?.canImport || !Number.isSafeInteger(latest.revision) || !Number.isSafeInteger(data.revision)
+        || Math.min(latest.revision, data.revision) < item.revision) reject(ui.changed, true);
+      if (latest.revision === data.revision) {
+        const valid = latest.revision > item.revision ? sameEntryTask(item, latest, activity.value, next, data)
+          : refreshedEntry(directory.items, item, data.targets);
+        if (!valid) reject(ui.changed, true);
+        displayList(directory);
+        item = latest;
+        break;
+      }
+      if (retry === 2) throw Object.assign(new Error(), { feedback: ui.changed, stale: true, unstable: true });
+      if (latest.revision > data.revision) data = await readOptions(item, current);
+      else directory = await readObjectiveDirectory(props.management);
+      if (!current()) return {};
+    }
+  }
+  const ids = !item.ruleId && item.scope === 'selected' ? new Set(item.targetIds) : null;
+  const candidates = isPersonnel.value ? objectiveRoleRows(data.targets, picker.groupWithDepartment) : data.targets;
+  const targets = ids ? candidates.filter(row => ids.has(row.id)) : candidates;
   if (!targets.length) reject(ui.noTargets);
-  return entryRows(targets, ui, activity.value.targetKind);
+  return { item, displayName: ui.scopedName(item.name, item.scopeLabel), rows: entryRows(targets, ui, activity.value.targetKind) };
+}
+const changed = result => result?.status === 'invalid_params' && result.reason === 'changed';
+async function recoverEntry(current, item, rows, target = null) {
+  try {
+    const result = await options(item, current);
+    if (!current()) return;
+    const checked = result.item.revision > item.revision && reviewEntryRows(rows, result.rows, target);
+    if (!checked) reject(ui.changed, true);
+    if (target) {
+      review.value = result;
+      manual.value = checked.entries[0];
+      notice.value = ui.entryRefreshed;
+    } else {
+      const payload = { ...reference(result.item), revision: result.item.revision, rows };
+      review.value = { ...result, rows: checked.entries, overwritten: checked.overwritten, payload };
+      notice.value = ui.previewRefreshed;
+    }
+  } catch (error) {
+    if (!current()) return;
+    if (error.unstable && review.value?.item === item && (target ? manual.value === target : review.value.payload?.rows === rows)) {
+      review.value = { ...review.value, pendingReview: true };
+      notice.value = ui.refreshUnstable;
+      return;
+    }
+    if (error.stale) throw error;
+    reject(error.statusCode === 403 ? ui.forbidden : ui.changed, true);
+  }
 }
 async function perform(fallback, operation) {
   if (busy.value) return;
@@ -269,7 +328,7 @@ function edit(item, category = null) {
   return perform(ui.loadFailed, async current => {
     if (editor.value && (!await props.discardEditor() || !current())) return;
     const selected = activityId.value;
-    const data = await options(item, true);
+    const data = await options(item, current, true);
     if (current() && selected === activityId.value) {
       editor.value = { item, category, options: data };
       emit('edit');
@@ -282,16 +341,16 @@ defineExpose({ activities, activity, categoryCount, editor, items, busy, loadErr
 function inspect(item) {
   return perform(ui.loadFailed, async current => {
     if (editor.value && (!await props.discardEditor() || !current())) return;
-    const rows = await options(item);
+    const result = await options(item, current);
     if (current()) {
       cancel();
-      review.value = { item, rows };
+      review.value = result;
     }
   });
 }
-function download(item) {
+function download(source) {
   return perform(ui.downloadFailed, async current => {
-    const targets = await options(item);
+    const { item, rows: targets } = await options(source, current);
     if (!current()) return;
     let table;
     try {
@@ -302,7 +361,7 @@ function download(item) {
     }
     const [headers, ...rows] = table;
     const csv = buildCsv(headers.map((label, key) => ({ label, key })), rows);
-    const result = await outputFile({ blob: new Blob([csv], { type: 'text/csv;charset=utf-8' }), fileName: ui.templateName(item.name), modes: ['save'] });
+    const result = await outputFile({ blob: new Blob([csv], { type: 'text/csv;charset=utf-8' }), fileName: ui.templateName(item.name, item.scopeLabel), modes: ['save'] });
     if (!['success', 'download_started', 'cancelled'].includes(result.status)) reject(ui.downloadFailed);
   });
 }
@@ -325,23 +384,22 @@ function previewFile(event) {
     if (!current()) return;
     if (sheets.length !== 1) reject(ui.singleSheet);
     const sheet = sheets[0];
-    const targets = await options(item);
+    const result = await options(item, current);
     if (!current()) return;
-    const { rows, error } = parseRows([sheet.headers, ...sheet.rows], ui, item.questions, targets, activity.value.targetKind);
+    const targets = result.rows;
+    const { rows, error } = parseRows([sheet.headers, ...sheet.rows], ui, result.item.questions, targets, activity.value.targetKind);
     if (error) reject(error);
-    const byId = new Map(targets.map(target => [target.id, target]));
-    const comparisons = rows.map(row => {
-      const target = byId.get(row.targetId);
-      if (!target) reject(ui.outOfScope(row.rowNumber));
-      return { ...target, incoming: row.score, incomingAnswers: row.answers };
-    });
-    const payload = { ...reference(item), revision: item.revision, rows };
-    const preview = success(await callApi('importObjectiveScores', { ...payload, confirm: false }), ui.previewFailed);
+    const checked = reviewEntryRows(rows, targets);
+    if (!checked) reject(ui.changed, true);
+    const payload = { ...reference(result.item), revision: result.item.revision, rows };
+    const preview = await callApi('importObjectiveScores', { ...payload, confirm: false });
     if (!current()) return;
+    if (changed(preview)) return recoverEntry(current, result.item, rows);
+    success(preview, ui.previewFailed);
     if (preview.revision !== payload.revision || preview.count !== rows.length
-      || preview.overwrittenCount !== comparisons.filter(row => row.score != null).length) reject(ui.changed, true);
+      || preview.overwrittenCount !== checked.overwritten) reject(ui.changed, true);
     cancel();
-    review.value = { item, rows: comparisons, overwritten: preview.overwrittenCount, payload };
+    review.value = { ...result, rows: checked.entries, overwritten: checked.overwritten, payload };
   });
 }
 
@@ -351,7 +409,7 @@ const outcomes = {
   import: [ui.imported, ui.importFailed, ui.importUnknown, ui.importRefreshFailed],
   delete: [ui.deleted, ui.deleteFailed, ui.deleteUnknown, ui.deleteRefreshFailed]
 };
-async function write(current, kind, send) {
+async function write(current, kind, send, rows) {
   const [done, failed, unknown, refreshFailed] = outcomes[kind];
   let result;
   try { result = await send(); }
@@ -362,6 +420,8 @@ async function write(current, kind, send) {
   }
   if (!current()) return;
   if (!result?.status || ['error', 'unrecognized_response', 'request_in_progress'].includes(result.status)) reject(unknown, true);
+  const source = review.value?.item, target = manual.value;
+  if (changed(result) && rows) return recoverEntry(current, source, rows, target);
   success(result, failed, kind === 'entry');
   manual.value = null;
   editor.value = null;
@@ -369,15 +429,19 @@ async function write(current, kind, send) {
   fileItem = null;
   emit('changed');
   try {
-    await readList(current);
-    if (!current()) return;
-    if (kind === 'import' || kind === 'entry') {
-      const item = items.value.find(row => row.id === result.itemId);
-      if (!item) reject(refreshFailed);
-      const rows = await options(item);
+    if (rows) {
+      const directory = await readObjectiveDirectory(props.management);
       if (!current()) return;
-      review.value = { item, rows };
-    }
+      const stored = await options(source, current, false, directory);
+      if (!current()) return;
+      const checked = reviewEntryRows(rows, stored.rows, target);
+      if (!checked || result.itemId !== source.id || !Number.isSafeInteger(result.revision)
+        || result.revision <= source.revision || stored.item.revision < result.revision
+        || rows.some((row, index) => checked.entries[index].score !== row.score
+          || (row.answers && JSON.stringify(checked.entries[index].answers) !== JSON.stringify(row.answers)))) reject(refreshFailed);
+      review.value = stored;
+    } else await readList(current);
+    if (!current()) return;
     notice.value = done;
   } catch (_) {
     if (current()) reject(refreshFailed, true);
@@ -405,18 +469,23 @@ function submitManual(row) {
   const item = review.value.item, target = manual.value;
   const payload = { ...reference(item), revision: item.revision, rows: [row] };
   return perform(ui.entryFailed, async current => {
-    const preview = success(await callApi('importObjectiveScores', { ...payload, confirm: false }), ui.entryFailed, true);
+    if (review.value.pendingReview) return recoverEntry(current, item, payload.rows, target);
+    const preview = await callApi('importObjectiveScores', { ...payload, confirm: false });
     if (!current()) return;
+    if (changed(preview)) return recoverEntry(current, item, payload.rows, target);
+    success(preview, ui.entryFailed, true);
     const overwritten = target.score != null;
     if (preview.revision !== item.revision || preview.count !== 1 || preview.overwrittenCount !== Number(overwritten)) reject(ui.changed, true);
     if (!await confirmAction({ title: ui.manualEntry, body: ui.manualConfirm(target.entryLabel, overwritten),
       confirmText: overwritten ? ui.confirmReplace : ui.confirmSave })) return;
-    if (current()) await write(current, 'entry', () => callApi('importObjectiveScores', { ...payload, confirm: true }));
+    if (current()) await write(current, 'entry', () => callApi('importObjectiveScores', { ...payload, confirm: true }), payload.rows);
   });
 }
 function submitImport() {
   const payload = review.value.payload;
-  return perform(ui.importFailed, current => write(current, 'import', () => callApi('importObjectiveScores', { ...payload, confirm: true })));
+  return perform(ui.importFailed, current => review.value.pendingReview
+    ? recoverEntry(current, review.value.item, payload.rows)
+    : write(current, 'import', () => callApi('importObjectiveScores', { ...payload, confirm: true }), payload.rows));
 }
 </script>
 <style scoped>

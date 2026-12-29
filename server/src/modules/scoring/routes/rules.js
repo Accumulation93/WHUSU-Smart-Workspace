@@ -820,10 +820,7 @@ async function inspectEdit(connection, orgId, ruleId, input) {
   await scopeModel.requireCompatible(connection, orgId, ruleId, input.scopeVersion, rejectRateRule);
   input.mixedPlan = await mixedTemplates.prepare(connection, orgId, ruleId, input,
     reason => rejectRateRule('invalid_params', objectiveCopy[reason]));
-  const subjective = { ...input, clauses: input.clauses.map(clause => ({
-    ...clause, templateConfigs: clause.templateConfigs.filter(config => config.mode !== 'objective')
-  })) };
-  const impact = await rescoreImpact.inspectRuleEdit(connection, orgId, ruleId, rescoreImpact.ruleBasisFromInput(subjective));
+  const impact = await rescoreImpact.inspectRuleEdit(connection, orgId, ruleId, rescoreImpact.ruleBasisFromInput(input));
   if (!input.mixedPlan?.affected.length) return impact;
   return rescoreImpact.withObjectiveChanges(impact, ruleId, input.mixedPlan.affected, input.clauses);
 }

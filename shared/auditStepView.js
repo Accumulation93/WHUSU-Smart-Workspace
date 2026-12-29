@@ -88,6 +88,9 @@ function missingAuditMaterial(actionType, files, materials) {
   }
   return '';
 }
+function isRevisionDraft(step) {
+  return (step.round === 0 || step.round === '0') && step.status === 'draft';
+}
 // 轮次归属来自记录本身；历史结果不能从当前申请状态反推。
 function groupAuditRounds(submission, steps, events) {
   const groups = new Map();
@@ -96,7 +99,9 @@ function groupAuditRounds(submission, steps, events) {
     if (!groups.has(round)) groups.set(round, { round, steps: [], events: [] });
     return groups.get(round);
   }
-  (steps || []).forEach(step => group(step.round).steps.push(step));
+  (steps || []).forEach(step => {
+    if (!isRevisionDraft(step)) group(step.round).steps.push(step);
+  });
   (events || []).forEach(event => group(event.round).events.push(event));
   if (!groups.size) return [];
   const result = Array.from(groups.values()).sort((a, b) => a.round - b.round);
@@ -110,5 +115,5 @@ function groupAuditRounds(submission, steps, events) {
   });
   return result;
 }
-module.exports = { presentAuditSubmitter, presentAuditStep, signingStepCurrent, groupAuditRounds,
+module.exports = { presentAuditSubmitter, presentAuditStep, signingStepCurrent, groupAuditRounds, isRevisionDraft,
   materialsOfAuditDraft, auditMaterialInput, directAuditStampChoices, missingAuditMaterial };

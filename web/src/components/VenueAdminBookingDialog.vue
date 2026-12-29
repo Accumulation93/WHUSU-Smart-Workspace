@@ -18,7 +18,7 @@
       <div v-for="handle in ['start', 'end']" :key="handle" class="field">
         <span class="field-label">{{ handle === 'start' ? ui.copy_deb776d2af : ui.copy_2bd6adcbb9 }}</span>
         <div class="admin-time-inputs" role="group" :aria-label="handle === 'start' ? ui.copy_deb776d2af : ui.copy_2bd6adcbb9">
-          <select class="field-input" :aria-label="userUi.copy_7bbe7387fa" :value="(handle === 'start' ? start : end).slice(0, 2)" :disabled="blocked" @change="pick(handle, 'hour', $event)"><option v-for="hour in hours" :key="hour.value" :value="hour.label">{{ hour.label }}</option></select>
+          <select class="field-input" :aria-label="userUi.copy_7bbe7387fa" :value="(handle === 'start' ? start : end).slice(0, 2)" :disabled="blocked" @change="pick(handle, 'hour', $event)"><option v-for="hour in hours[handle]" :key="hour.value" :value="hour.label">{{ hour.pickerLabel }}</option></select>
           <span>:</span><select class="field-input" :aria-label="userUi.copy_9feed17479" :value="(handle === 'start' ? start : end).slice(3)" :disabled="blocked" @change="pick(handle, 'minute', $event)"><option v-for="minute in minutes" :key="minute" :value="minute">{{ minute }}</option></select>
           <span>{{ handle === 'start' ? start : end }}</span>
         </div>
@@ -53,7 +53,10 @@ const scope = () => [session.context?.organizationId, session.context?.contextId
 const originalScope = scope();
 let disposed = false, generation = 0, drag = null, frame = 0;
 const current = () => !disposed && scope() === originalScope;
-const hours = computed(() => selection.patch(day.value, start.value, end.value).adminStartHours);
+const hours = computed(() => {
+  const patch = selection.patch(day.value, start.value, end.value);
+  return { start: patch.adminStartHours, end: patch.adminEndHours };
+});
 const minutes = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'));
 const position = (from, to) => ({ left: selection.minutes(from) / 14.4 + '%', width: (selection.minutes(to) - selection.minutes(from)) / 14.4 + '%' });
 const blocks = computed(() => ['open', 'booked', 'activity'].flatMap(state => (day.value?.[state + 'Slots'] || []).map(slot => ({ state, style: position(slot.timeStart, slot.timeEnd) }))));
@@ -66,7 +69,13 @@ function applyTime(handle, value, dragging = false) {
 }
 async function pick(handle, part, event) {
   const previous = (handle === 'start' ? start.value : end.value) || '00:00';
-  applyTime(handle, part === 'hour' ? event.target.value + ':' + previous.slice(3) : previous.slice(0, 2) + ':' + event.target.value);
+  const value = event.target.value;
+  if (part === 'hour') {
+    const hour = hours.value[handle].find(option => option.label === value);
+    if (hour) applyTime(handle, selection.time(hour.value * 60 + hour.minute));
+  } else {
+    applyTime(handle, previous.slice(0, 2) + ':' + value);
+  }
   await nextTick(); event.target.value = (handle === 'start' ? start.value : end.value).slice(part === 'hour' ? 0 : 3, part === 'hour' ? 2 : 5);
 }
 function shift(handle, delta) { applyTime(handle, selection.time(Math.max(0, Math.min(1439, selection.minutes(handle === 'start' ? start.value : end.value) + delta))), true); }

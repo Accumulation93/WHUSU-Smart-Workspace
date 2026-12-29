@@ -2,13 +2,13 @@
 <ui-navbar title="{{navigationTitle}}" />
 <view class="page calendar-page" style="min-height: calc(100vh - {{navTopPx}}px)">
   <workspace-hero class="calendar-hero-host" app-name="{{common.brandName}}" page-name="{{copy.title}}" />
-  <view class="tabs workspace-secondary-tabs calendar-primary-tabs">
+  <view class="tabs workspace-secondary-tabs calendar-primary-tabs" wx:if="{{activeTab}}">
     <button class="secondary-btn tab ui-motion-chip {{activeTab === 'calendar' ? 'tab-active' : ''}}" disabled="{{editorOptions || panelLocked}}" data-tab="calendar" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.title}}</button>
     <button wx:if="{{metadata.permissions.rules}}" class="secondary-btn tab ui-motion-chip {{activeTab === 'rules' ? 'tab-active' : ''}}" disabled="{{editorOptions || panelLocked}}" data-tab="rules" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.ruleManage}}</button>
     <button class="secondary-btn tab ui-motion-chip {{activeTab === 'system' ? 'tab-active' : ''}}" disabled="{{editorOptions || panelLocked}}" data-tab="system" bindtap="switchTab" hover-class="ui-press-chip" hover-start-time="0" hover-stay-time="160">{{copy.systemCalendar}}</button>
   </view>
   <app-loading wx:if="{{loading}}" text="{{copy.loading}}" />
-  <view wx:if="{{notice}}" class="card calendar-stack"><text>{{notice}}</text><button class="ui-motion-button secondary-btn" bindtap="load" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.retry}}</button></view>
+  <view wx:if="{{notice}}" class="card calendar-stack"><text>{{notice}}</text><button class="ui-motion-button secondary-btn" bindtap="retryRead" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{refreshNotice ? copy.refresh : copy.retry}}</button></view>
   <calendar-rules class="calendar-rules-host" wx:if="{{activeTab === 'rules' && metadata.permissions.rules}}" options="{{rulesOptions}}" bindentryconsumed="consumeRulesEntry" bindstatechange="panelState" binddialogchange="panelDialog" />
   <calendar-system wx:if="{{activeTab === 'system'}}" bindstatechange="panelState" binddialogchange="panelDialog" />
   <calendar-editor id="work-calendar-editor" wx:if="{{editorOptions}}" options="{{editorOptions}}" bindcancel="closeEditor" bindsaved="closeEditor" binddialogchange="panelDialog" bindstatechange="panelState" />

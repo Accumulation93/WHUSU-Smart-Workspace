@@ -4,6 +4,7 @@ import calendarCopy from '@/locales/zh-CN/shared/calendar.js';
 import portalCopy from '@/locales/zh-CN/shared/portal.js';
 import authorizationCopy from '@/locales/zh-CN/shared/authorization.js';
 import { canOpenAuthorization, canOpenConfigurationCopy, domainAccess } from '@/shared/authorizationEntryView.js';
+import { auditEntries, venueEntries } from './workflowEntries.js';
 
 export const MODULE_STATUS = Object.freeze({
   ready: 'ready',
@@ -135,7 +136,9 @@ export function cardsForContext(role, identityModel, access) {
     const permissions = domainAccess(access, card.key);
     if (!permissions.business && !permissions.management) return [];
     const startInManagement = !permissions.business && permissions.management && card.key !== 'system';
-    const route = startInManagement ? { ...card.route, query: { area: 'management' } } : card.route;
+    const workflow = card.key === 'audit' ? auditEntries(access) : card.key === 'venue' ? venueEntries(access) : null;
+    const route = startInManagement ? { ...card.route, query: { area: 'management' } }
+      : workflow?.length ? { name: workflow[0].route } : card.route;
     if (card.key === 'venue') return [{ ...card, route, label: portalCopy.cards.venue,
       searchAliases: [portalCopy.cards.venueBooking, portalCopy.cards.venueManage] }];
     if (card.key === 'audit') return [{ ...card, route, searchAliases: [portalCopy.cards.auditVerification, copy.audit.verificationTitle] }];

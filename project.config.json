@@ -655,6 +655,10 @@
       },
       {
         "type": "file",
+        "value": "subpackages/scoring/pages/admin/adminWorkbenchAudit.wxml"
+      },
+      {
+        "type": "file",
         "value": "subpackages/scoring/pages/admin/adminWorkbenchBehavior.js"
       },
       {
@@ -931,6 +935,10 @@
       },
       {
         "type": "file",
+        "value": "subpackages/scoring/pages/admin/modules/auditStepView.js"
+      },
+      {
+        "type": "file",
         "value": "subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js"
       },
       {
@@ -1100,6 +1108,10 @@
       {
         "type": "file",
         "value": "utils/pickerList.js"
+      },
+      {
+        "type": "file",
+        "value": "utils/scoreArithmetic.js"
       },
       {
         "type": "file",

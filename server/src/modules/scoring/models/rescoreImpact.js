@@ -79,7 +79,7 @@ async function deleteRecords(connection, orgId, recordIds) {
 // 调用者已锁住模板。在改题确认和正式保存时都重新读取受影响的规则及最新录入版本。
 async function lockEntries(connection, orgId, templateId) {
   const [items] = await connection.query(
-    `SELECT i.id,i.revision,i.activity_id,a.target_kind FROM score_objective_items i
+    `SELECT i.id,i.revision,i.activity_id,i.rule_id,a.target_kind FROM score_objective_items i
        JOIN score_activities a ON a.org_id=i.org_id AND a.id=i.activity_id
       WHERE i.org_id=? AND JSON_UNQUOTE(JSON_EXTRACT(i.entry_config,'$.templateId'))=?
       ORDER BY i.id FOR UPDATE`, [orgId, templateId]);
@@ -88,20 +88,25 @@ async function lockEntries(connection, orgId, templateId) {
     'SELECT id FROM result_publications WHERE org_id=? AND activity_id IN (?) AND is_published=1 LIMIT 1 FOR UPDATE',
     [orgId, [...new Set(items.map(item => item.activity_id))]]);
   if (published.length) throw Object.assign(new Error(), { code: 'objective_template_locked' });
+  return { items, records: await lockEntryRecords(connection, orgId, items) };
+}
+
+// 规则编辑和模板改题按相同的自然人和被评岗位（或对象）合并，确认仍逐项核对录入版本。
+async function lockEntryRecords(connection, orgId, items) {
+  if (!items.length) return [];
   const [values] = await connection.query(
     `SELECT v.item_id,v.target_id,v.imported_by,a.person_id FROM score_objective_values v
        LEFT JOIN accounts a ON a.id=v.imported_by
-      WHERE v.org_id=? AND v.item_id IN (?) ORDER BY v.item_id,v.target_id FOR UPDATE`,
-    [orgId, items.map(item => item.id)]);
+      WHERE v.org_id=? AND v.activity_id IN (?) AND v.item_id IN (?) ORDER BY v.item_id,v.target_id FOR UPDATE`,
+    [orgId, [...new Set(items.map(item => item.activity_id))], items.map(item => item.id)]);
   const byId = new Map(items.map(item => [item.id, item]));
-  const records = values.map(value => {
+  return values.map(value => {
     const item = byId.get(value.item_id);
-    return { id: JSON.stringify(['objective', item.id, value.target_id]), rule_id: item.id,
+    return { id: JSON.stringify(['objective', item.id, value.target_id]), rule_id: item.rule_id || item.id,
       scorer_person_id: value.person_id, scorer_subject_key: 'account:' + value.imported_by,
       target_subject_key: (item.target_kind === 'object' ? 'object:' : 'assignment:') + value.target_id,
       revision_number: item.revision };
   });
-  return { items, records };
 }
 
 async function resetEntries(connection, orgId, templateId, count) {
@@ -122,4 +127,4 @@ async function referencesTemplate(connection, orgId, templateId) {
   return rows.length > 0;
 }
 
-module.exports = { lockRuleBasis, lockTemplateRecords, lockRuleRecords, deleteRecords, lockEntries, resetEntries, referencesTemplate };
+module.exports = { lockRuleBasis, lockTemplateRecords, lockRuleRecords, deleteRecords, lockEntries, lockEntryRecords, resetEntries, referencesTemplate };

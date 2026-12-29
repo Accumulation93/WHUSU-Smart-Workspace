@@ -9,7 +9,7 @@
     />
     <VenueNav active="myBookings" :blocked="busy" @enter="load">
 
-    <section class="card stack">
+    <section ref="bookingPanel" class="card stack">
       <div class="panel-head">
         <span class="section-title">{{ venueCopy.copy_decce2c059 }}</span>
       </div>
@@ -49,7 +49,7 @@
     </section>
     </VenueNav>
     <footer class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
-    <GlassDialog v-if="detail" :title="copy.venue.detailTitle" @close="detail = null"><VenueBookingDetail :booking="detail" /></GlassDialog>
+    <GlassDialog v-if="detail" :title="copy.venue.detailTitle" @close="detail = null"><VenueBookingDetail :booking="detail" :label-of="labelOf" /></GlassDialog>
   </div>
 </template>
 
@@ -66,7 +66,7 @@ import mineCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/m
 import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
 import { callApi, createLocalError, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatTimeRange } from '@/runtime/dateTime.js';
-import { venueStatus as displayStatus } from '@/runtime/venuePresentation.js';
+import { useVenueStatuses, venueStatus } from '@/runtime/venuePresentation.js';
 import { confirmAction, showToast } from '@/runtime/notify.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
@@ -74,6 +74,8 @@ const router = useRouter();
 const route = useRoute();
 let openedBookingId = '';
 const bookings = ref([]);
+const bookingPanel = ref(null);
+const { statusOf: displayStatus, labelOf } = useVenueStatuses(() => bookingPanel.value ? bookings.value : []);
 const detail = ref(null);
 const busy = ref(false);
 let generation = 0;
@@ -113,13 +115,22 @@ function timeRange(booking) {
   return formatTimeRange(booking.timeStart, booking.timeEnd, { startReviewStatus: booking.timeStartReviewStatus, endReviewStatus: booking.timeEndReviewStatus });
 }
 
-function canCancel(booking) {
-  const status = displayStatus(booking);
+function canCancel(booking, status = displayStatus(booking)) {
   return booking.canCancel !== false && (status === 'pending' || status === 'approved');
 }
 
-function canEnd(booking) {
-  return booking.canEnd !== false && displayStatus(booking) === 'inUse';
+function canEnd(booking, status = displayStatus(booking)) {
+  return booking.canEnd !== false && status === 'inUse';
+}
+
+function actionAvailable(booking, action) {
+  if (busy.value || loading.value || loadNotice.value || document.hidden) return false;
+  const status = venueStatus(booking);
+  const cancel = action === 'cancel';
+  if (bookings.value.includes(booking) && (cancel ? canCancel(booking, status) : canEnd(booking, status))) return true;
+  if (!cancel) showToast(mineCopy.endUnavailable);
+  else showToast(canEnd(booking, status) ? mineCopy.cancelInUse : mineCopy.cancelUnavailable);
+  return false;
 }
 
 function goWorkRole() {
@@ -157,16 +168,17 @@ async function load() {
 }
 
 async function cancelBooking(booking) {
-  if (busy.value || loading.value || loadNotice.value || !canCancel(booking)) return;
+  if (!actionAvailable(booking, 'cancel')) return;
   const context = session.context?.contextId;
+  const request = generation;
   const confirmed = await confirmAction({
     title: copy.venue.cancelAction,
     body: copy.venue.cancelConfirm,
-    confirmText: copy.venue.cancelConfirmAction,
-    cancelText: copy.common.cancel,
+    confirmText: copy.venue.cancelAction,
+    cancelText: venueCopy.keepBooking,
     danger: true
   });
-  if (!confirmed || busy.value || context !== session.context?.contextId) return;
+  if (!confirmed || request !== generation || context !== session.context?.contextId || !actionAvailable(booking, 'cancel')) return;
   busy.value = true;
   try {
     requireSuccess(await callApi('cancelVenueBooking', { id: booking.id }));
@@ -178,15 +190,16 @@ async function cancelBooking(booking) {
 }
 
 async function endBooking(booking) {
-  if (busy.value || loading.value || loadNotice.value || !canEnd(booking)) return;
+  if (!actionAvailable(booking, 'end')) return;
   const context = session.context?.contextId;
+  const request = generation;
   const confirmed = await confirmAction({
     title: copy.venue.endConfirmTitle,
     body: copy.venue.endConfirmContent,
     confirmText: copy.venue.endAction,
     cancelText: copy.common.cancel
   });
-  if (!confirmed || busy.value || context !== session.context?.contextId) return;
+  if (!confirmed || request !== generation || context !== session.context?.contextId || !actionAvailable(booking, 'end')) return;
   busy.value = true;
   try {
     requireSuccess(await callApi('endVenueBooking', { id: booking.id }));

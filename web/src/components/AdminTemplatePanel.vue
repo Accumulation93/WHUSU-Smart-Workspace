@@ -187,6 +187,7 @@ watch(scope,load,{immediate:true});onBeforeUnmount(()=>{disposed=true;generation
 </script>
 <style scoped>
 .question-card > strong { overflow-wrap:anywhere; }
+.question-card > .ui-static-badge { align-self:flex-start; }
 .question-card { flex:none;flex-direction:column;align-items:stretch;gap:var(--ui-inline-gap);min-width:0; }
 .question-pane { max-height:var(--ui-template-list-max-height);overflow-y:auto;overscroll-behavior:contain; }
 .question-head { display:flex;align-items:center;gap:var(--ui-inline-gap);min-width:0; }

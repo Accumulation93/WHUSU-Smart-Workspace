@@ -3277,8 +3277,142 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - 文件来源未确认时，默认验签页仍显示经办人身份已核实。网页还错误引用了缺少嵌套字段的语言文件。默认摘要需与经办人展示条件一致，只有身份分项通过但来源未确认时才降低摘要状态，保留明确失败、历史不足、报告分项和原始数据。运行 `node server/test/auditVerificationResultFrontend.test.js`，用合成文件在两端核对来源未确认、失败、历史不足、完整通过和报告展开。
 - 场地列表、常用事由、场地日程、结束借用、审批待办与下载失败提示曾套用其他操作的文案。网页按源文件和键显式绑定，调用处按操作复用提示，区分读取失败、提交结果未知和成功后刷新失败。运行 `node scripts/locale-reference-test.js`、`node scripts/locale-align.js --report`、`node scripts/user-visible-copy-audit.js --strict` 和 `node scripts/copy-quality-audit.js --strict`。逐项审核见 `docs/copy/ui-review-20261227-17.md`。
 
+## 2026-12-28　首屏切换、评分跳题和审批步骤
+
+- 评分、场地和日程进入管理时先显示普通页，再等授权改页签。消息中心也曾在第二组请求返回前显示空列表。入口只挂载已确认可用的区域，单一可用项直接展示。首次管理授权只在同一次进入、同一组织和岗位下复用，返回或换岗重查。运行 `node --test server/test/workspaceHomePerformance.test.js server/test/authorizationWorkbenchMini.test.js server/test/calendarNavigationMini.test.js server/test/messageBulkActionFrontend.test.js` 和网页 `workspace-entry.spec.js`。分别延迟权限和目录请求，观察从首帧到稳定后的全部页面。
+- 页面、卡片和页签同时入场引起闪动，窄屏顶栏标题被挤成两行。检查 `scripts/ui-audit.js --strict`、`scripts/ui-navbar-test.js` 和网页 `navigation-spacing.spec.js`。顶栏按返回区和胶囊实际可用宽度排版，保留标题全文。只允许真实按压、进度和用户触发的跳题产生相关反馈。
+- 评分提交校验沿用了输入框定位，长说明会把题号推到栏上方。同一题重新定位、上下题和选中不了解统一按题头与固定栏的实际位置滑动。取消和末题不前进，触摸打断后不得拉回。运行 `scripts/scoring-question-scroll-test.js`、`scripts/scoring-answer-input-test.js`、网页 `scoring-keyboard.spec.js`，复看选择、取消、末题及长说明的起止截图和题卡位移。
+- 列表为零还展示全选、计数与筛选，刷新会把选中的筛选和结果拆开。空列表收起无效操作，筛选无匹配保留清除，独立录入组不参与普通规则批量选择。只读卡不产生选择，权限变化后不可写。运行 `node --test miniprogram/subpackages/scoring/pages/admin/tests/{ruleListLayout,publicationStateContract}.test.js`（Windows 分别传入两个文件）和 `scripts/submission-feedback-audit.js`。从正常入口加载数据，直接设置页面数组造成的差异不能证明生产故障。
+- 本人资料的设备计数和空态曾与设备列表不同步。加载、退出和换岗都要同时更新标题、数量和列表。运行 `scripts/session-device-report-test.js`，在微信复查 0、1、2 台和退出后的空列表。
+- 审核事件、步骤及空轮次曾允许展开空白。场地步骤把摘要已有的时间和缺失岗位占位当成额外详情。只按实际新增信息显示展开和按压，保留长意见、审批人、办理时岗位与办理按钮。运行 `scripts/venue-approval-history-display-test.js`、`scripts/venue-pending-panel-test.js`、`scripts/ui-audit.js --strict` 和网页 `venue-detail.spec.js`、`audit-preview.spec.js`。实际点击空节点、详情、收起并检查操作区。
+- 审核模板名称误套紧凑按钮类，说明文字和评分依据又被放进蓝底标签。标题与操作分开，重复说明去掉，必要的范围、后果用完整句。指定审批人、发起人未选和历史岗位失效分开提示。运行 `scripts/ui-button-library-test.js`、`scripts/button-alignment-test.js`、`scripts/copy-quality-audit.js --strict` 和 `node --test server/test/auditConditionPickerMini.test.js server/test/venueBookingRuleCopy.test.js`。逐条记录在 `docs/copy/audit-words-20261228.md`、`venue-words-20261228.md`、`plain-words-20261228.md`。
+
 ### 2026-12-29　SCORE-36-01　活动“不了解”额度受填表顺序影响
 
 12 月 28 日 23:35 前，28 人的 43 份评分共 212 次触发活动上限。旧代码拿已交和本次的可选题数作分母，第一份中 2/10 会被 15% 拦住，即使整场有 200 题。活动上限按同一评分人的全部应评可选题计算。已交记录沿用提交时题目，修改替换原份，待交问卷按当前有效范围、权限和主观模板计数；不计客观项、必打题、不可用对象和禁止自评的本人。单份、规则级独立上限保持原有含义。管理端统计复用题量，部分可见时不披露整场额度。
 
 复查运行 `node server/test/scoringActivityUnknownRatioPolicy.test.js`、`node server/test/scoringUnknownScoringRules.test.js`、`node server/test/scoringResultsFiltering.test.js` 和 `node server/test/unknownRatioSummaryMini.test.js`。在本机隔离 MySQL 配置 DEPLOY_TEST_DB_* 后运行 `node server/test/scoringActivityUnknownQuotaIntegration.test.js`、`node server/test/helpers/scoreSubmissionLoad.js 1`。必须验证首份全部选“不了解”、跨范围多模板、并发竞争最后一道额度、超限拒绝后回读、修改释放和重交，不能仅测拒绝。
+
+### 2026-12-29　评分提交、重评、计分及导出
+
+- SCORE-37-01、SCORE-38-01、02。直接用浮点乘加，93.875 × 0.30 得到 28.162，填写页逐题舍入还会让得分超过满分。三端复用 `shared/scoreArithmetic.js`，先累计再按既定步骤保留三位小数，不改变去极值顺序。运行 `node --test server/test/scoringPrecision.test.js server/test/scoringEntryPrecision.test.js server/test/performanceAlgorithms.test.js`，覆盖负数、临界值、极值、未填和“不了解”。旧客户端有可能因原预览值相差 0.001 提示保存后未刷新，发布前需用实际旧版验证，不得按客户端合计覆盖服务端计算。
+- SCORE-37-02。计算明细的答卷原始合计曾用均分乘份数倒推，含“不了解”、去极值或舍入时会失真。按每份有效答卷的模板得分相加，与均分、模板贡献分分别计算。运行 `node server/test/scoringResultCompleteness.test.js`。
+- SCORE-38-03、04、05。空值和布尔值可能变成分数，重试被拒请求时空结果会被当作成功，两端同时首填也可能覆盖已交答案。数值仅接受数字和有效数字串。拒绝请求保存原结果，重复成功在事务内核对原记录，首填、编辑和等锁时发生的更新分别判断。运行 `node --test server/test/scoringUnknownAnswers.test.js server/test/scoreRecordRevisionIntegration.test.js server/test/scoreRecordRevisionContract.test.js` 和隔离库 `node server/test/scoringSubmissionReplayIntegration.test.js`。验证原值、0 分、作废、非法末题、旧版重开和提交后回读。
+- SCORE-38-06、14、16。筛选后曾只用局部问卷统计全场已用量，未生效答卷也被忽略。重存规则产生的新编号还会拆散同一人的累计数。按当前筛选命中的评分人汇总完整活动已用量，保留待交题量，权限不全时隐藏。相同规则、模板集与限额按评分人合计，其他规则分开。运行 `node --test server/test/scoringResultsFiltering.test.js server/test/scoringUnknownScoringRules.test.js` 及隔离库 `node server/test/scoringActivityUnknownQuotaIntegration.test.js`，验证筛选、每人累计、边界等于上限和超过上限的回读。
+- SCORE-38-07、08、15。纯客观范围被当作空主观条款比较，可能误作废无关主观记录。条款编号、展示顺序或模板权重重存会拆开必评组。混合规则还曾按两套标识重复计人。分别核查主客观影响，在原始签名验证后按完整有效范围核对 v7、v8 完成情况，按组织下的实际规则、评分人及被评人去重。运行 `node --test server/test/scoringRescoreImpact.test.js server/test/scoringBatchRateRules.test.js server/test/scoringCompletionPolicy.test.js server/test/scoringDescriptionGrouping.test.js` 和隔离库 `node server/test/scoringMixedRescoreIntegration.test.js`，保留真正改题、改变必评范围、二次确认失效等反例。
+- SCORE-38-09。总览只统计主观记录，漏掉只有客观分的被评人。按可见行合并有效主观记录和已录客观值，区分 0 分和空值，不增加主观记录数。结果缓存版本升至 8。运行 `node --test server/test/scoringResultsFiltering.test.js server/test/scoringOrgCacheIsolation.test.js`，覆盖旧缓存、筛选、混合去重与部分授权。
+- SCORE-38-10、11、12。选 CSV 仍返回 Excel，数值单元格原为字符串，跨模板限额误标到单个模板。两端明确传递 `exportEncoding`，旧版保留既有文件。多模板合并上限不单独标在分模板行。运行 `node --test server/test/scoringResponsePrivacy.test.js server/test/scoringObjectTaskExport.test.js server/test/scoringResultDashboardMini.test.js` 及网页 `admin-results.spec.js`。验证真实文件头、数字类型、负分、文本保护、授权与旧格式。
+- SCORE-38-13。数据库的十进制分值返回 0.00 时，选项“0”未选中。仅对已确认是合法选项的非空离散答案使用两端相同的显示格式，不改数据库和连续题。运行隔离库 `node server/test/scoringDiscreteReopenIntegration.test.js`，提交并回读 0、5、5.5、5.75、“不了解”和连续分值。
+- SCORE-38-17。管理工作台在微信开发者工具 2.02.2612020 的 Glass-Easel 编译结果中出现同名保留字，旧检查只识别旧工具路径。审核管理四个页签单独提取，主模板与片段分别声明实际使用的 WXS，避免嵌套 include 读取不到方法。运行 `node scripts/wechat-template-runtime-audit.js` 用本机开发、生产两种模式解析生成物，另跑 `node scripts/miniprogram-package-resources.js`、`node scripts/miniprogram-page-registration-test.js`、`node --test server/test/miniprogramStaticAssets.test.js server/test/auditConditionPickerMini.test.js` 和 `node scripts/ui-button-library-test.js`。核对真实宿主到片段的相对路径、步骤文字、选项序号和颜色值，不能用标签数量代替编译。
+- SCORE-38-18。印章列表重试和审核申请筛选在权限变化时曾直接退出。主动操作遇到拒绝时清除无权内容并显示原有提示，后台刷新与过期响应不得额外弹窗。筛选成功后再切换选中状态。运行 `node scripts/audit-stamp-access-test.js` 和 `node scripts/submission-feedback-audit.js`，核对本地和服务端撤权、刷新失败、切换身份、旧响应及成功重试。
+
+### 2026-12-29　评分、审核、场地和人事的连续操作
+
+- CHECK-39-01　“待我审核”条数相同、最新时间未变时，较早的申请撤回重提仍显示原步骤。列表和轮询从已授权的同一批待审记录生成变更标记。运行 `server/test/auditListRecoveryMini.test.js` 和隔离库 `auditTemplateSaveIntegration.test.js`，覆盖同数量换单、更新轮次、旧请求迟到、首次更新后停止重读。
+- CHECK-39-02　调组前提交的评分抵扣了调组后的新任务，失效来源又增加了应评人数。当前任务按有效范围与实际评议关系匹配，历史记录数和分数单独保留。运行 `server/test/scoringResultsFiltering.test.js`、`server/test/scoringObjectTaskExport.test.js`、`server/test/scoringOrgCacheIsolation.test.js` 和 `scripts/score-dashboard-test.js`。核对提交前后、多人多模板、两类被评范围、按组统计、分页和表格。
+- CHECK-39-03　两位审批人先后处理同一场地初审，后到的旧窗口可能办了下一步。微信三个入口及网页两个入口提交所见路线和步骤，服务端加锁后核对。运行隔离库 `server/test/authorizationIntegration.test.js`、`server/test/venueApprovalEndpointRouting.test.js`、`server/test/venueMultiFlowApproval.test.js`、`scripts/venue-pending-panel-test.js` 和网页 `venue-approval.spec.js`、`venue-admin-tabs.spec.js`。旧客户端没有步骤号，普通复核和过期初审请求无法完全区分，不能宣称仅升级服务端即可防止旧窗口误办。
+- CHECK-39-04　已取消的申请仍被旧窗口显示为已通过。校验操作返回的实际状态，冲突时保留意见、禁止原窗口继续提交。使用 03 的测试和 `server/test/venueLegacyApprovalCompatibility.test.js`，回读确认已结束的申请未被改写，保留旧请求格式和正常的连续自动通过。
+- CHECK-39-05　场地消息取了第一条并行路线的步骤。按当前身份可办理的路线显示名称、序号，待办条数与列表用同一资格。运行 `server/test/venueTodoMultiFlow.test.js`，覆盖管理员、部门负责人、其他部门、其他组织及明确拒绝。
+- CHECK-39-06　填写审核申请时切到微信再回来，后台完成的模板或步骤读取被丢弃。仅补读缺失项，保留草稿与指定人。运行 `server/test/auditTemplateRecoveryMini.test.js`、`server/test/auditStepPreviewMini.test.js`，核对后台返回、仍在读取、切换模板和失败重试。
+- CHECK-39-07　成员解绑、冻结或恢复后仅改变显示行，筛选人数、选择和导出仍引用旧名单。运行 `miniprogram/subpackages/scoring/pages/admin/tests/hrGovernanceFilter.test.js`，操作后核对当前筛选和导出，保留已加载批次，不重取全目录。
+- CHECK-39-08　网页评分活动选择与返回地址不同步，“不了解”下暂存的数值被计为修改。运行网页 `scoring-reliability.spec.js`，核对提交后切换、前进后退、迟到响应、恢复“不了解”、真实改分与 0 分。
+- CHECK-39-09　按姓名排序会移动成绩名次，筛选后还停在列表底部。按筛选后的完整成绩计算名次，展示顺序单独变化。运行 `server/test/scoringResultDashboardMini.test.js`、`server/test/scoringResultPresentation.test.js` 和网页 `admin-results.spec.js`，核对首批 50 人以外的成员、未出分、结果不全、主动筛选和同范围刷新。
+- CHECK-39-10　管理员仅更新部分资料，被另一空白必填字段拦截。网页 `authorization-business-entry.spec.js` 验证分次保存并回读，保留本人提交的必填和输入格式检查。
+- CHECK-39-11　点击公示通知会打开上次的活动，或仅因跳转成功就标为已读。按有权访问的公示查目标活动，在目标内容可见后确认已读。运行 `scripts/scoring-publication-access-test.js`、`server/test/notificationFacts.test.js`、隔离库 `notificationDismissalIntegration.test.js` 和网页 `scoring-notification.spec.js`。核对公示撤回、活动不可用、切换身份、普通评分提醒和未读数。
+- CHECK-39-12　同名客观模板的范围和下载文件名无法区分。使用已授权名单一致的身份、部门或组名，无法区分时使用当前可见的名单序号，下载名保留前缀。运行 `server/test/objectiveScorePrivacy.test.js`、`scripts/scoring-objective-mini-test.js` 和网页 `objective-scoring.spec.js`，核对目录、单人录入、确认及长文件名，禁止输出学号或内部标识。
+- CHECK-39-13　目录与最新客观名单取交集造成调组后漏人。动态范围按最新授权名单核实，手工范围继续限制名单。用 12 的测试分别核对人数增加、同数换人、打开后再调动、下载、导入和覆盖，旧版小程序遇到调动仍需刷新。
+- CHECK-39-14　管理员解绑微信将冻结或需恢复的账号重置为正常。撤销绑定和会话时保留账号状态及恢复要求，网页按权限读取实际微信绑定情况。运行隔离库 `server/test/authorizationIntegration.test.js` 中的 `accountGovernanceAuthorizationCases.js`、`scripts/hr-governance-integration-test.js` 和网页 `authorization-business-entry.spec.js`，核对四种账号状态及小程序本地回显。
+- CHECK-39-15　单独获准冻结、解冻的管理员仍被额外要求具备恢复管理权限。统一授权按具体操作和目标复核，旧合并授权仍须满足原有两项条件。用 14 的授权隔离库测试核对按人和按账号授权、跨组织、明确禁止与错误目标。
+- CHECK-39-16　生成和撤销恢复码、确认恢复申请也被相同的额外检查挡住。逐项复核操作、申请和目标，保留原有列表读取权限。用 14 的授权隔离库测试核对不同操作互斥、正确申请回读和批量操作中途拒绝时整批不写。
+- CHECK-39-17　仅管理账号的人员打开成员详情后看不到正在操作的姓名。详情和确认从匹配当前成员的已授权目录行取姓名。使用网页 `authorization-business-entry.spec.js`，切换两名成员，核对确认对象、取消无写入、不额外读取人事资料、有资料时姓名不重复。
+- CHECK-39-18　只有账号权限的名单没有学号，网页仍提示可搜学号，小程序按学号筛选会得到空结果。按本次完整可见目录决定是否展示搜索和排序项。运行 `miniprogram/subpackages/scoring/pages/admin/tests/hrDirectoryFilter.test.js` 和网页 `authorization-business-entry.spec.js`，检查有权和无权目录、筛到零人、切换后迟到的旧响应。
+- CHECK-39-19　仅有微信解绑权限时，目录漏掉绑定状态，两端还请求了无权查看的安全详情。仅对允许操作的成员返回办理解绑所需的绑定状态。用 `scripts/hr-governance-integration-test.js`、网页 `authorization-business-entry.spec.js` 及隔离库 `authorizationIntegration.test.js` 核对范围内解绑、无额外详情请求、撤权、超级管理员保护、冻结保留和缺失状态。
+- CHECK-39-20　单独授权清除口令时，界面追加请求账号详情被拒绝，清除入口消失。当前成员目录只提供已获授权操作需要的设置标志，操作时重新验证人员与权限。使用 `server/test/authorizationIntegration.test.js`、`scripts/hr-governance-integration-test.js` 和网页 `authorization-business-entry.spec.js`，核对单项授权、组合授权、清除后的回读和无权读取详情。
+- CHECK-39-21　单独授权结束登录时，两端把没有口令设置状态当作详情读取失败。按具体操作返回必要数据，单条结束登录只允许本组织范围的指定登录，不能据此按设备退出。用 20 的测试核对同一账号在两个组织同时登录、当前登录保护、错误目标、指定一条及按设备处理的权限区别。另在网页旧授权恢复审批用例监测页面异常，确保安全详情为空时仍可办理授权操作。
+
+### 2026-12-29　第 40 轮　审核重提、评分填写、借用时段与通知回读
+
+- CHECK-40-01　自定义审批从两步改成一步，撤回再提时旧复核被重新加入，进度仍按两步显示。历史续审只改标题也可能丢掉首步，网页把第 0 轮草稿列为已终止。重提优先使用修订草稿，否则取最后一轮，旧接续流程仅沿相邻驳回记录恢复已通过的前序步骤。用隔离库 `server/test/auditSigningIntegration.test.js` 以及 `auditWorkflowProgress.test.js`、`auditListRecoveryMini.test.js` 复核缩短、重复撤回、驳回、接续、附件和历史。
+- CHECK-40-02　修改已撤回的自定义申请时，切到模板没有选择列表，未选模板也会先上传材料。新建和修改共用模板列表，检查模板、步骤和指定审核人后才开始上传。用 `server/test/auditListRecoveryMini.test.js` 与 `auditAttachmentSelectionMini.test.js` 验证模板失效、迟到响应、切回自定义、换模板清除旧指定、保留标题和附件、无效操作零上传。
+- CHECK-40-03　允许负分且间隔 0.1 的题目，网页触屏既无负号又不能用快捷分选出 -1.3。使用符合题目范围的正负切换键，保留负零和小数输入。运行 `web/tests/e2e/scoring-keyboard.spec.js`，验收 0 改 -1.3 后重开、禁负题隐藏符号、实体键盘输负分不被改成正分。
+- CHECK-40-04　周表选 10:30，打开申请时被占，网页改订 09:00，小程序清空时间且不说明。保留原时刻，单独判断能否提交，明确说明占用直到主动改选合法时段。运行 `web/tests/e2e/venue-booking.spec.js`、`server/test/venueTimetableMini.test.js`、`venueBookingTimeKeyboardMini.test.js`，覆盖下周时段、查询重试、未改选零写入和改选后回读，检查冲突时不再出现“请先选择开始时间”。
+- CHECK-40-05　没有普通任职的超级管理员可直接借用，网页从周表进入却被误拒。周表与借用入口共用资格判断，保持服务端原有权限复核。用 `venue-booking.spec.js`、`venue-schedule.spec.js` 及隔离库 `auditSigningIntegration.test.js` 核实普通成员、超级管理员和无资格人员。
+- CHECK-40-06　客观分共用版本，另一人先保存会让网页丢弃手填草稿或表格，微信再次提交仍冲突。收到明确版本冲突时重读，核实权限、活动、规则、题目、名单与核对码，原输入和最新值一起展示，重新确认才可写入。运行 `scripts/scoring-objective-mini-test.js` 与 `web/tests/e2e/objective-scoring.spec.js`，检查单人、两次连续冲突、原有 0 分、表外数据保留、变更名单及结果不明时不重发。
+- CHECK-40-07　同一成员多重身份时，驳回通知会选择非申请身份，详情打开失败仍被标已读。按提交时的身份与当前可用身份匹配，详情实际打开后才标记，失败补记仅限同次登录同一身份且限时。运行隔离库 `server/test/notificationDismissalIntegration.test.js`、`auditNotificationOpenMini.test.js`、`messageBulkActionFrontend.test.js` 和网页 `audit-notification.spec.js`，核实切换失败、不存在的记录、旧申请、断网及重复进入。
+- CHECK-40-08　人事目录未提供绑定状态时，未绑定筛选误选全部成员，导出也包含状态不明的人员。只按明确状态筛选，全部未知时隐藏选项并清除旧条件。用 `miniprogram/subpackages/scoring/pages/admin/tests/hrGovernanceFilter.test.js` 验证状态齐全、全部缺失、部分缺失、全选和导出，不补读无权查看的字段。
+- CHECK-40-09　指定模板的不了解超限后，自动翻题已进入另一模板，提示关闭时没有回到相关题。两端按返回范围匹配本次答案，单项用模板编号，组合用明确的模板集合，整场不做单模板限额判断。无法定位则不猜测。用 `scripts/scoring-answer-input-test.js`、`web/tests/e2e/scoring.spec.js` 与隔离库 `scoringActivityUnknownQuotaIntegration.test.js` 核对累计额度、旧响应、禁选题、修改释放、跳转与草稿保留。
+- CHECK-40-10　批量已读缺少删除状态过滤，2 条当前通知连同 8 条已删除通知一起更新。单条、批量和计数一致排除已删记录。隔离运行 `server/test/notificationDismissalIntegration.test.js`，断言实际变更 2 条、剩余未读为 0、重复操作不重计。
+- CHECK-40-11　跨身份打开驳回详情后立即返回，旧列表晚到会覆盖成功回执，打开第 7 条再返回前 6 条也会留下未读数。两入口按已读回执更新列表和计数，排除迟到的旧结果。用 `server/test/messageBulkActionFrontend.test.js` 等检查快返、首屏外消息、断网重进与重复写入。
+
+### 2026-12-29　第 41 轮　评分状态、公示等第、重提指引与人员选择
+
+- CHECK-41-01　从完成情况撤销评分，概览更新后部门和问卷仍显示已交。保留当前钻取的评分人，清除旧读取与撤销的记录，再按有效活动与条件回读。运行 `server/test/scoringResultDashboardMini.test.js`，检查两条入口、重复点击、撤销后另有新提交、读取失败与已失效目标。
+- CHECK-41-02　点另一场地的借用卡片会沿用上份申请的日期。从卡片新建时使用项目当天，从周表进入使用明确选择，后台恢复保留草稿。用 `server/test/venueTimetableMini.test.js` 覆盖本地日期与 UTC 不同、重开、提交和回读。
+- CHECK-41-03　评分已保存，返回名单时刷新失败却显示待评。提交确认后在原身份、活动和目标范围内同步该行与人数，刷新失败告知已提交，改分不重复计数。运行 `scripts/scoring-return-flow-test.js`，检查用户与对象、拒绝、结果不明、撤权、重试和真实页面出参。
+- CHECK-41-04　填表时切到后台，活动目录在隐藏期间返回，回前台后选择器一直为空。回来时只补读未完成的目录，保留已填答案。用 `scripts/scoring-return-flow-test.js` 验证先收到题目、再隐藏并恢复，确认表单只加载一次。
+- CHECK-41-05　首次允许创建公示但没有已有公示时，未记录初始表单，改开关后切活动没有确认。按实际初始状态建立比较基准。用 `miniprogram/subpackages/scoring/pages/admin/tests/publicationDraftActivity.test.js` 区分未改、取消、放弃和无权编辑。
+- CHECK-41-06　活动 B 提交后目录刷新失败，重试丢掉选中意图，悄悄打开默认 A。仅在相同身份下保留待重试活动，重新核实可见范围。用 `scripts/scoring-return-flow-test.js` 核查活动、回读成绩、会话变化和失败提示。
+- CHECK-41-07　公示规则的旧保存响应清空新活动、其他规则或继续编辑的内容。限定在发起保存的活动和当时表单，重新读取时保留后续输入。用 `publicationDraftActivity.test.js` 验证查看和评优规则、单项与批量操作、首次保存、开关与同活动切换。
+- CHECK-41-08　对象活动切换视图或回前台后，隐藏筛选继续限制导出，或缺少独立字典时误清除合法条件。网页退出对应视图时清除无效筛选。小程序回前台保留可用视图，在当前可访问的目录中核对条件，重读期间禁用导出。运行 `web/tests/e2e/admin-results.spec.js`、`server/test/scoringResultDashboardMini.test.js`、`scoringResultPresentation.test.js`，验证人员和对象、3 类报表、合法筛选和已撤销选项。
+- CHECK-41-09　网页我的申请和审批历史只有前 50 条。共用分页读取，取 51 条判断下一页，按已消费的页长推进并按编号去重。用 `web/tests/e2e/audit-pagination.spec.js` 检查第 51 条可打开、正好 50 条、筛选变化、失败重试、重叠页和标记已读。
+- CHECK-41-10　个人公示读取失败再试后，原部门、职能组和搜索条件丢失，人数和均分变化。在相同活动、身份和展示类型下恢复仍有效的选择，撤权和切换须清除。运行 `scripts/scoring-home-lifecycle-test.js` 覆盖首批与中途失败、恢复和改换活动。
+- CHECK-41-11　按姓名排序期间切页签再回，旧缓存标志仍有效，原始记录已空，顺序不变且看板消失。清空结果时一并清理对应加载标志及在途读取，保持已选排序。用 `server/test/scoringResultDashboardMini.test.js` 核查未完成的排序和正常切回，不能仅校验排序按钮。
+- CHECK-41-12　网页撤回确认提到重提，申请详情没有说明办理入口。按当前办理状态区分确认内容，仅本人有修改权时告知微信小程序办理路径，驳回无需先撤回。用 `web/tests/e2e/audit-resubmit-guidance.spec.js` 核查办理方、无修改权、回读失败和重试。
+- CHECK-41-13　审核、场地、印章分配、公示指定、人员导入和配置复制的候选转换仅保留性质编号或丢失名称，所有卡片显示未记录且无法筛选。只读候选使用同组织权威名称，选择前后保持一致，旧资料缺名称不推断。用隔离库 `auditSigningIntegration.test.js`、`stampAssignmentGrant.test.js`、`auditTemplateSaveIntegration.test.js`、`organizationConfigBatchIntegration.test.js` 及 `hrImportPage.test.js`、`organizationCopyWorkGroups.test.js`、网页审核和场地用例核实同编号不同组织、同一人多角色、仅有性质、提交字段不变。
+- CHECK-41-14　审核模板仅指定工作角色性质时，候选接口把其他条件均不限误判为允许所有人，用户选完后提交才被拒。候选复用实际办理条件的匹配方法，保留原操作验证。用 `server/test/helpers/liveApprovalNatureCases.js` 随隔离库 `auditSigningIntegration.test.js` 对照不限与限定性质的候选。
+- CHECK-41-15　公示等第边界为两位小数，总分有三位小数，89.992 等 36 个默认分数显示未评级。保留精确匹配优先，仅在未命中且两相邻界限正好差 0.01 时把中间分数归入较低一档。不改原始分数。运行隔离库 `server/test/scoringObjectPublicationIntegration.test.js`，核对 89.999、90.000、负分、0、缺分、重叠先后、主动留空及旧版与分页。
+- CHECK-41-16　从填表页切活动会再压入一层名单，返回时重复经过旧活动。仅对同一身份直接来自评分名单的情况复用上一层，其他入口保留原跳转。运行 `scripts/scoring-return-flow-test.js` 检查连续切换、取消、不同身份和跳转失败，微信开发者工具查看页面栈。
+- CHECK-41-17　场地首步和下一步选人响应把学号随当前候选及其工作角色一同返回。只在实时展示数据中移除，保持原始内部记录和历史原件不变。用隔离库 `server/test/auditSigningIntegration.test.js` 检查两个接口序列化后的实际字段及内部记录。
+
+### 2026-12-29　第 42 轮　连续改分、申请附件与场地时刻
+
+- CHECK-42-01　工作台整行重试按钮用链接尺寸，紧贴下方第一组。三个整行重试统一用标准次按钮，名单前留动作间距。运行 `scripts/scoring-home-lifecycle-test.js`，在微信检查提交成功后读取失败、重试后人数及答卷回读。
+- CHECK-42-02　借用时间条按半小时判整段占用，两端默认选时按十分钟跳过可用起点。依实际空档、申请时间限制及开始结束边界确定默认时间，保留原拖动步长。运行 `server/test/venueTimetableMini.test.js` 和 `web/tests/e2e/venue-booking.spec.js`，检查 10:15 到 10:20、10:15 到 10:45、已满、开放段断开及当日限制。
+- CHECK-42-03　新申请上传首件时仍可移除附件和改字，导致参数混合两次输入。提交前一次读取表单与附件，上传和提交时禁用修改并拦截迟到事件。用 `server/test/auditAttachmentSelectionMini.test.js` 核对模板和自选流程均能保留原输入、失败后重试与提交后回读。
+- CHECK-42-04　超限拒绝后取消相关不了解，仍显示旧数量和百分比。仅在对应范围的不了解选择改变时撤下过期反馈。用 `scripts/scoring-answer-input-test.js` 覆盖全场、单模板与组合，翻题、无关改分、结果待确认和版本冲突不得误清。
+- CHECK-42-05　已结束的评分页面点击分值提示联系管理员，原因被写死为历史资料不足。所有只读点击使用实际只读原因。运行 `scripts/scoring-work-context-test.js` 核对活动结束、历史资料缺失，确保只读点击不触发写入。
+- CHECK-42-06　门户待办、通知加载失败时独占整行的重试被画成小字链接。仅两处整行重试使用通用次按钮并为保留的旧行留间距。运行 `scripts/portal-login-ui-test.js` 及 `scripts/message-todo-pagination-test.js`，核对分别失败、重试恢复及原列表。
+- CHECK-42-07　内嵌借用记录取消或提前结束时，再次点击会覆盖首次确认，成功后列表不刷新或发出重复请求。确认到回读期间共用操作状态，身份变化或离页及时释放。用 `server/test/venueBookingActionsMini.test.js` 检查二次确认、取消、另一条借用、失败重试、已成功回读、切岗与离页。
+- CHECK-42-08　仅更新附件或步骤后申请主表时间可能不变，保存成功但响应丢失时，重读仍保留待上传内容。回读除申请正文外也核对当前附件和有效步骤，保留未写入的修改。用 `server/test/auditListRecoveryMini.test.js` 验证撤回、驳回、只改步骤、只换附件、未送达及无关的历史变化。
+- CHECK-42-09　停留在借用页跨越开始或结束时刻，列表、详情和操作仍是旧状态，管理筛选也不更新。按最近起止时间刷新页面上的状态，确认前重新核验，不新增轮询。运行 `server/test/venueBookingActionsMini.test.js` 和 `web/tests/e2e/venue-booking-boundary.spec.js`，检查个人列表、详情、管理筛选、审批历史、后台恢复及卸载。
+- CHECK-42-10　场地时间条下三项图例色点在微信实际宽高为零。图例外层用 view 承载色点与文字。运行 `server/test/venueTimetableMini.test.js`，检查三项图例和两个周表，在微信工具测量色点实际矩形。
+- CHECK-42-11　同一申请在两台设备修改时，旧页面会覆盖新增附件、恢复已移除的步骤，或提交未经核对的新版本。详情提供编辑版本，修改和重提在锁定申请后复核，旧客户端仍可省略。回执丢失按本次编辑事件确认。发生冲突时展示最新内容与本页只读草稿，放弃前必须确认。离页保护会锁住页面滚动，冲突对照使用独立原生滚动区。运行 `server/test/auditSubmissionVersion.test.js`、`server/test/auditSigningIntegration.test.js`、`server/test/auditListRecoveryMini.test.js` 及 `server/test/auditWorkflowContract.test.js`，核对新旧端、兼任、并发、步骤、指定人、附件和重提。微信中从顶部滚到放弃按钮，取消后仍能看完整草稿，确认后最新申请不变。
+- CHECK-42-12　自定义消息正文强制逐字折行，20% 会断在两行。正文按词换行，保留原换行与超长串折行能力。运行 `scripts/app-feedback-audit.js`，在微信检查超限弹窗百分数、长编号与按钮可见性。
+- CHECK-42-13　取消借用弹框中“取消”表示保留，“确认”表示取消，容易误选。小程序两个入口和网页明确列出保留借用与取消借用。运行 `server/test/venueBookingActionsMini.test.js` 及 `web/tests/e2e/venue-detail.spec.js`，核对前者不发请求、后者只发一次并回读已取消。
+
+### 2026-12-29　第 43 轮　多人录分、公示、重提与管理进度
+
+- CHECK-43-01　手填客观分后取消直接丢弃输入，保存或取消还会失去名单位置。已修改时先确认放弃。根据被评记录标识恢复搜索、已加载数量和所在行，过期测量不再滚动。运行 `scripts/scoring-objective-mini-test.js`，覆盖普通端和管理端入口、同名重排、放弃后重开、保存回读、切页和失去操作权。微信实测第 36 行从表单返回后的完整矩形。
+- CHECK-43-02　已撤回申请删减审批步骤并保存后，详情只剩旧流程。将本人已保存的第 0 轮步骤单列在重提前，保留前轮记录，失去权限或已提交后移除。运行 `server/test/auditListRecoveryMini.test.js` 和 `server/test/auditWorkflowContract.test.js`，检查两步改一步、重开、冲突与撤权。
+- CHECK-43-03　管理借用列表、审批历史和日程详情停留跨起止时间，状态与重新打开时不同。按最近起止时间更新当前页面，使用筛选前数据重算，不改真实审批结果。运行 `server/test/venueBookingStatusMini.test.js`，检查四种管理筛选、历史与日程详情、隐藏恢复、卸载及请求次数。
+- CHECK-43-04　成绩公示同时包含部门和本人时，同一成绩重复计人及算均分。概览按任职或被评事项去重，分页和组内排名仍按原行传输。等第有冲突时保留可选项，隐藏会引起误解的人数。运行 `server/test/scoringPublicationView.test.js`、`server/test/scoringObjectPublicationMini.test.js`、`server/test/workspaceHomePerformance.test.js` 和 `web/tests/e2e/scoring-publication.spec.js`，比较重叠、同名兼任、分批、筛选、等第和旧客户端请求。
+- CHECK-43-05　门户删除或全部已读失败后返回，旧的列表比较结果挡住通知与红点恢复。批量操作后或翻到末页时若有新通知，也可能漏行。恢复时重新核对列表，仅在回执或总数表明确有变化时补读。运行 `server/test/messageBulkActionFrontend.test.js`、`server/test/messageCenter.test.js`，检查隐藏后回页、批量操作、并行加载与末页新增。
+- CHECK-43-06　多人交错保存客观分，重读名单和分数又遇版本变化，手填或导入预览消失。有限次对齐最新版本，核对规则、范围、录入资格及原行后再确认，禁止自动重发。运行 `scripts/scoring-objective-mini-test.js` 和 `web/tests/e2e/objective-scoring.spec.js`，检查双人、三人、连续冲突、失效和写后覆盖，回读确认仅用户再次确认才写入。
+- CHECK-43-07　管理端分列选时必须先经过不可用的中间时刻，合法的开始或结束时间无法选中。共用选择逻辑优先保留分钟，必须换分钟时先明示可选时刻，结束不跨当前连续时段。运行 `scripts/venue-admin-time-selection-test.js`、`server/test/venueTimetableMini.test.js` 和 `web/tests/e2e/venue-admin-schedule.spec.js`，检查间断时段、端点、拖动、说明保留与保存回读。
+- CHECK-43-08　成员账号目录不可读或缺行时，审核状态未转换，目录显示已生效而导出未提交。合并账号前先按人事资料确定审核状态，另行计算缺失项。运行 `server/test/hrProfileStatusView.test.js`、`scripts/hr-profile-export-test.js` 和 `miniprogram/subpackages/scoring/pages/admin/tests/hrGovernanceFilter.test.js`，核对标签、排序、搜索、CSV、XLSX 与权限范围。
+- CHECK-43-09　主动撤回直接重提会丢失申请人指定的第一步。保留本人原先明确指定或保存的新选择，并按当前条件重新复核。驳回与前轮审批人指定的后续步骤不自动继承。运行 `server/test/auditListRecoveryMini.test.js`、`server/test/auditSigningIntegration.test.js`，比较撤回、驳回后撤回、首步已处理、编辑后取消与保存后重提。
+- CHECK-43-10　首步人选离任或身份变化时，保存、重提明确回滚却显示结果未知。仅在首步人选校验失败且回滚后明确提示改选，保留输入。运行 `server/test/auditSigningIntegration.test.js` 中的 `auditFirstApproverCases.js` 及 `server/test/auditListRecoveryMini.test.js`，核对原附件、版本和标题不变、重复点击、切换任职改选、重新提交及实际经办人。网络中断仍需先核实结果。
+- CHECK-43-11　公示仅有一个分组时标题可以点击，箭头变化但正文无法收起。初始显示和筛选单组默认展开，之后箭头与正文共用展开状态。运行 `scripts/scoring-home-lifecycle-test.js` 和 `web/tests/e2e/scoring-publication.spec.js`，检查收放、续批、组内翻页、清除筛选及多组状态。
+- CHECK-43-12　已撤回或待处理的流程也使用“通过”描述操作方式。详情、当前步骤及管理端模板使用“审批”表示操作类型，保留实际按钮和处理结果。运行 `server/test/auditListRecoveryMini.test.js` 及语言一致性检查，核对撤回、处理中、通过、驳回与按钮用词。
+- CHECK-43-13　管理进度读取旧步骤字段，第二步误显未到达，时间空白，整单通过还会把上一轮终止的步骤标成通过。复用 `shared/auditStepView.js` 按真实步骤和事件分轮，排除第 0 轮草稿。运行 `server/test/auditAdminMaterialMini.test.js`，核对待处理步骤、处理时刻、历史撤回及终止、重新提交。
+
+### 2026-12-29　第 44 轮　清空筛选、重复提交、跨端改分与累计额度
+
+- CHECK-44-01　搜索评分人后清空文字，列表仍有 1 人却导出 54 人。清空立即按新条件刷新，查询未完成或失败时不导出。运行 `scripts/scoring-task-pending-mini-test.js` 与 `server/test/scoringObjectTaskExport.test.js`，核对清空前后、分页、返回与导出参数。
+- CHECK-44-02　本人和管理端补充资料先选时间再选日期会丢失时间。日期与时间分开暂存，只有时间时需补日期。运行 `scripts/hr-profile-personal-runtime-test.js` 与 `web/tests/e2e/profile-date.spec.js`，两种顺序都要回读到 16:30。
+- CHECK-44-03　切到后台再回来重建页面，个人与管理端资料草稿消失。仅对同一会话、同一成员重新核实后恢复仍可编辑的字段。运行上项脚本和 `web/tests/e2e/authorization-business-entry.spec.js`，核对切换身份、取消、保存及字段失效。
+- CHECK-44-04　连续点保存可能写入两次，回读覆盖刚输入的内容。写入期间锁定按钮和所有可编辑字段。运行 `scripts/hr-profile-personal-runtime-test.js`、`personnelUiContract.test.js` 与 `web/tests/e2e/profile-layout.spec.js`，确认只有一次写入，回执不明时只重读。
+- CHECK-44-05　同一任职变更部门后，旧快照分组使完成率从 100% 变成 0%。按现行应评关系核对提交，保留原答卷和分数。运行 `server/test/scoringResultsFiltering.test.js` 和 `scripts/score-dashboard-test.js`，覆盖调入、调出、调回、混合模板及分组。
+- CHECK-44-06　通讯录详情返回直接退出人事页。区分从列表打开和外部进入，保留原条件和滚动位置，失效联系人重新读取。运行 `server/test/contactDirectoryComponent.test.js` 及 `web/tests/e2e/contact-directory.spec.js`，复测筛选后查看末位、详情返回与失权。
+- CHECK-44-07　离任、调出或规则停用后历史必评记录会补回当前任务。列表、看板与导出统一按现行任务统计，历史答卷保留。运行 `server/test/scoringObjectTaskExport.test.js`、`scoringResultsFiltering.test.js`，覆盖评分人及被评人分别离任、最后一条规则停用和历史记录查看。
+- CHECK-44-08　按周重复的日期范围可能没有一次命中。两端与服务端计算首次有效日期，编辑失败保留原系列。运行 `server/test/calendarRecurrence.test.js`、`calendarIntegration.test.js` 和 `web/tests/e2e/calendar.spec.js`，核对间隔周、首日、截止日及空系列拒绝。
+- CHECK-44-09　修改最后一次日程时误用新日期作系列起点。单次修改沿用原系列起点，允许移至截止日之后，保留原规则。运行上述日程用例，核对跨年改期后原 3 次发生仍有 3 次，提醒仅 1 条。
+- CHECK-44-10　本人资料成功提示错用恢复码文案。区分直接生效、待审核、提交未确认和已保存但刷新失败。运行 `scripts/hr-profile-personal-runtime-test.js`、`web/tests/e2e/profile-layout.spec.js`，核实状态和重新加载不会重复写入。
+- CHECK-44-11　审批回执丢失后允许重交，跨步骤带出旧驳回原因。提交期间或未核实结果时锁住操作与材料，只有同一未处理步骤才保留意见。材料倒序展示时改用材料标识定位与删除。运行 `server/test/auditListRecoveryMini.test.js`、`auditSigningIntegration.test.js`、网页 `audit-signing.spec.js` 和 `audit-submission-navigation.spec.js`，覆盖普通审批、直批、跨步骤和两份附件。
+- CHECK-44-12　选择器的迟到请求能在保存或切换后打开，切页重进又可能缺候选，保存切后台会丢失结束回调。按会话和本次编辑区分选择与保存回执，切回重读候选。运行 `server/test/scoringActivityVisibilityFormMini.test.js`、`web/tests/e2e/admin-activity.spec.js`，核实切页、延迟返回、保存中隐藏和不同身份。
+- CHECK-44-13　通讯录规则、日程规则定位编辑处时顶栏遮住首项。使用共同的顶部避让，纠正字段后移除原错误，取消编辑返回原位置。运行 `web/tests/e2e/contact-directory.spec.js` 及 `calendar.spec.js`，覆盖三档宽度、末行编辑与新增。
+- CHECK-44-14　新建活动切回人员时仍发送隐藏对象。新活动只传选中类型的内容，已有对象活动禁止静默丢弃原名单。运行活动可见范围测试与 `web/tests/e2e/scoring-admin-objects.spec.js`，覆盖两种对象来源、原活动及旧客户端省略字段。
+- CHECK-44-15　两个页面修改同一份评分，旧答卷可能覆盖他处新分数。事务中复核传入的记录标识和修订号，重试沿用原回执。旧端已携带版本也要校验，早期缺少版本的请求保留兼容。新版核对只读，确认后再写。运行 `server/test/scoringSubmissionReplayIntegration.test.js`、`scripts/scoring-answer-input-test.js`、`web/tests/e2e/scoring-reliability.spec.js`，覆盖同时首填、并发改分、未修改提交、零分与不了解、重新打开及重复请求。
+- CHECK-44-16　取消、退出或保存日程成功后刷新失败仍能操作旧卡。明确成功才移除失效缓存，重读无需重复写入。运行 `server/test/calendarNavigationMini.test.js` 与网页日程测试，核对不同视图、重试、更新后的提醒及新建和编辑标题。
+- CHECK-44-17　本人和管理员局部提交未包含的字段被当成清空，旧版导入会误改未涉及字段的待审状态。保存时区分未传、显式空值和已失效字段，并复核必填、适用范围和审核状态。隔离库运行 `server/test/selfHrProfileApplicabilityIntegration.test.js` 和 `hrTableImport.test.js`，覆盖跨组织、同名不同类型、审核、回滚和重试。
+- CHECK-44-18　每人按规则累计时首交分母漏算待交任务，导致同样的 3 题先交被拒、最后交通过。保留独立百分比，按该规则选定模板的应评可选题计算。已交按有效快照，待交按现行分配，修改扣除原答卷。单份与题组限制保持独立。运行 `server/test/scoringActivityUnknownQuotaIntegration.test.js`、`scoringActivityUnknownRatioPolicy.test.js`、`scoringResultsFiltering.test.js`，覆盖首末顺序、并发最后一题、修改释放、受限范围与四种结果视图。

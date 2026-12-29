@@ -13,7 +13,7 @@
       <div class="stack-tight">
         <div class="panel-head">
           <span class="section-title">{{ copy.audit.tabHistory }}</span>
-          <button type="button" class="btn-quiet" :disabled="loading" @click="load">{{ copy.audit.actionRefresh }}</button>
+          <button type="button" class="btn-quiet" :disabled="loading || appending" @click="load">{{ copy.audit.actionRefresh }}</button>
         </div>
         <span class="panel-note">{{ copy.audit.historyNote }}</span>
       </div>
@@ -22,7 +22,7 @@
 
       <div v-if="loading" class="empty-state"><AppLoading :text="copy.common.loading" /></div>
       <div v-else-if="!loadNotice && !rows.length" class="empty-state">{{ copy.audit.emptyHistory }}</div>
-      <div v-else-if="rows.length" class="list">
+      <div v-if="rows.length" class="list">
         <div v-for="row in rows" :key="row.id" class="list-row">
           <div class="list-row-main">
             <div role="button" class="audit-row-open" tabindex="0" @keydown.enter.self.prevent="$event.currentTarget.click()" @keydown.space.self.prevent="$event.currentTarget.click()" @click="openDetail(row.id)">
@@ -37,26 +37,31 @@
           </div>
         </div>
       </div>
+      <p v-if="moreNotice" class="notice-line" role="status">{{ moreNotice }}</p>
+      <button v-if="hasMore" type="button" class="btn btn-secondary" :disabled="loading || appending" @click="loadMore">
+        <AppLoading v-if="appending" :text="copy.common.loading" />
+        <template v-else>{{ moreNotice ? signing.retry : signing.more }}</template>
+      </button>
     </section>
     </AuditNav>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import AuditNav from '@/components/AuditNav.vue';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import copy from '@/locales/zh-CN/index.js';
 import nativeCopy from '@/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
-import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
+import signing from '@/locales/zh-CN/shared/auditSigning.js';
+import { useAuditList } from '@/runtime/useAuditList.js';
 import { listTimeText, statusLabel, statusTone } from '@/runtime/audit.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 const router = useRouter();
-const rows = ref([]);
-const loading = ref(true);
-const loadNotice = ref('');
+const { rows, loading, appending, loadNotice, moreNotice, hasMore, load, loadMore } =
+  useAuditList('listMyApprovalHistory', 'items');
 
 const displayName = computed(() => {
   const context = session.context || {};
@@ -83,26 +88,6 @@ function myActionText(row) {
     const order = Number(step.sortOrder);
     return Number.isInteger(order) && order > 0 ? nativeCopy.stepNumber(order) + ' ' + action : action;
   }).join('、');
-}
-
-let generation = 0;
-async function load() {
-  const request = ++generation;
-  const context = session.context;
-  const current = () => request === generation && context === session.context;
-  loading.value = true;
-  loadNotice.value = '';
-  try {
-    const result = requireSuccess(await callApi('listMyApprovalHistory', {}), copy.audit.loadFailed);
-    if (!current()) return;
-    rows.value = Array.isArray(result.items) ? result.items : [];
-  } catch (error) {
-    if (!current()) return;
-    rows.value = [];
-    loadNotice.value = errorText(error, copy.audit.loadFailed);
-  } finally {
-    if (current()) loading.value = false;
-  }
 }
 
 function openDetail(id) {

@@ -5,11 +5,11 @@
       <button v-for="tab in mainTabs" :key="tab.key" class="tab" :class="{'tab-active':activeTab===tab.key}" :disabled="Boolean(editorOptions) || panelLocked || busy" @click="switchTab(tab.key)">{{ tab.label }}</button>
     </nav>
     <CalendarRules v-if="activeTab==='rules' && metadata.permissions?.rules" @statechange="ruleState" />
-    <CalendarEditor v-if="editorOptions" :options="editorOptions" @cancel="closeEditor" @saved="closeEditor" />
+    <CalendarEditor v-if="editorOptions" :options="editorOptions" @cancel="closeEditor()" @saved="closeEditor(copy.savedReadFailed)" />
     <AppLoading v-if="loading || busy" :text="busy ? copy.saving : copy.loading" />
-    <div v-if="notice" class="notice-line" role="alert">
+    <div v-if="notice" ref="noticeLine" class="notice-line" role="alert">
       {{ notice }}
-      <button v-if="retryRead" class="btn btn-secondary" :disabled="busy || loading" @click="retryRead()">{{ copy.retry }}</button>
+      <button v-if="retryRead" class="btn btn-secondary" :disabled="busy || loading" @click="retryRead()">{{ retryLabel }}</button>
     </div>
     <template v-if="calendarAvailable && activeTab==='calendar' && !editorOptions">
     <section class="section-control-card stack">
@@ -123,11 +123,13 @@ function calendarDate(value){
 }
 const entryDate=calendarDate(route.query.date);
 const dateNotice=ref(route.query.date!==undefined && !entryDate);
-const configured=ref(false),retryRead=ref(null),subscriptionNotice=ref('');
+const configured=ref(false),retryRead=ref(null),retryLabel=ref(copy.retry),subscriptionNotice=ref('');
 const today=ref(formatAbsoluteDate(new Date())),selected=ref(entryDate||today.value),mode=ref('month'),query=ref(''),source=ref(''),managed=ref(false),items=ref([]),metadata=ref({permissions:{},timezoneOffset:480});
 const listReady=ref(false),loading=ref(false),busy=ref(false),notice=ref(''),detail=ref(null),confirmation=ref(null),confirmationNotice=ref(''),activeTab=ref(route.query.area === 'management'||route.query.copyKind==='calendar.rules'?'rules':'calendar'),editorOptions=ref(null),panelLocked=ref(false),subscriptionData=ref(null),subscriptionAction=ref('');
 let generation=0,disposed=false,hasContext=false,loadedQuery='';
 const participantsExpanded=ref(false);
+const noticeLine=ref(null);
+watch(notice,message=>{if(message)noticeLine.value?.scrollIntoView({block:'center'});},{flush:'post'});
 const access = ref(null);
 const canRead = computed(() => session.identityModel !== 'unified' || hasCapability(access.value, 'calendar.events.read', false));
 const canCreate = computed(() => session.identityModel !== 'unified' || hasCapability(access.value, 'calendar.events.create', false));
@@ -138,7 +140,7 @@ const mainTabs = computed(() => [
   { key: 'system', label: copy.systemCalendar, visible: canRead.value }
 ].filter(tab => tab.visible));
 function switchTab(tab){if(editorOptions.value||panelLocked.value||busy.value)return;activeTab.value=tab;detail.value=null;confirmation.value=null;subscriptionData.value=null;subscriptionAction.value='';if(tab==='calendar')load();}
-function closeEditor(){editorOptions.value=null;load();}
+function closeEditor(refreshNotice){editorOptions.value=null;load(null,refreshNotice);}
 function clearCopyEntry(){if(route.query.copyKind==='calendar.rules'){const next={...route.query};delete next.copyKind;delete next.copyId;router.replace({query:next});}}
 function ruleState(locked){panelLocked.value=locked;if(locked)clearCopyEntry();}
 watch(detail,()=>{participantsExpanded.value=false;});
@@ -151,7 +153,8 @@ const filtered=computed(()=>items.value.filter(item=>(!source.value||item.source
 const days=computed(()=>view.days(selected.value,mode.value,metadata.value.timezoneOffset,filtered.value,today.value).map(day=>view.timeline(day,metadata.value.timezoneOffset)));
 const visibleItems=computed(()=>mode.value==='month' ? (days.value.find(day=>day.date===selected.value)?.items || []) : filtered.value);
 const current=own=>own===generation&&!disposed&&!document.hidden;
-async function load(entry) {
+async function load(entry,refreshNotice) {
+  if(refreshNotice){items.value=[];listReady.value=false;}
   if (!configured.value || !canRead.value || activeTab.value !== 'calendar') return;
   const own=++generation;
   const input={...range.value,managed:managed.value};
@@ -170,14 +173,15 @@ async function load(entry) {
     if(entry)await open(entry);
   }catch(error){
     if(current(own)){
-      notice.value=errorText(error,copy.operationFailed);
-      retryRead.value=()=>load(entry);
+      notice.value=refreshNotice||errorText(error,copy.operationFailed);
+      retryLabel.value=refreshNotice?copy.refresh:copy.retry;
+      retryRead.value=()=>load(entry,refreshNotice);
     }
   }finally{if(current(own))loading.value=false;}
 }
 async function initialize(){
   const own=++generation;items.value=[];listReady.value=false;loading.value=true;notice.value='';
-  configured.value=false;retryRead.value=null;
+  configured.value=false;retryRead.value=null;retryLabel.value=copy.retry;
   try{
     const [configuration, permissions] = await Promise.all([
       callApi('getCalendarConfiguration', {}),
@@ -247,6 +251,7 @@ async function open(item){
   }catch(error){
     if(current(own)){
       notice.value=errorText(error,copy.operationFailed);
+      retryLabel.value=copy.retry;
       retryRead.value=()=>open(item);
     }
   }finally{busy.value=false;}
@@ -268,7 +273,7 @@ async function mutate(){
   try{
     requireSuccess(await callApi('changeCalendarParticipation',payload));
     if(!current(own)||confirmation.value!==pending)return;
-    confirmation.value=null;detail.value=null;await load();
+    confirmation.value=null;detail.value=null;await load(null,payload.action==='leave'?copy.leftReadFailed:copy.cancelledReadFailed);
   }catch(error){if(current(own)&&confirmation.value===pending)confirmationNotice.value=errorText(error,copy.operationFailed);}
   finally{busy.value=false;}
 }

@@ -1,7 +1,7 @@
 <template>
   <section class="stack visibility-groups">
     <div class="panel-head"><strong class="section-title">{{ text.visibilityConditions }}</strong><button type="button" class="btn-quiet" :disabled="disabled" @click="add">{{ text.visibilityGroups.add }}</button></div>
-    <ScoringGuidance>{{ text.visibilityGroups.groupHelp }}</ScoringGuidance>
+    <ScoringGuidance v-if="groups.length">{{ text.visibilityGroups.groupHelp }}</ScoringGuidance>
     <p v-if="!groups.length" class="empty-state">{{ text.visibilityGroups.empty }}</p>
     <article v-for="(group, index) in groups" :key="index" class="list-row stack activity-condition-group">
       <strong>{{ text.visibilityGroups.title.replace('{index}', index + 1) }}</strong>

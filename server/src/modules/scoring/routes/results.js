@@ -8,6 +8,7 @@ const { format: localeFormat } = require('../../../locales/runtime');
 const express = require('express');
 const router = express.Router();
 const { safeString, toNumber, roundScore, buildOrgMap, makeOrgRuleKey } = require('../../../utils/helpers');
+const scoreArithmetic = require('../utils/scoreArithmetic');
 const { resolveRequestAdmin: ensureAdmin } = require('../../../core/services/adminRequestContext');
 const activityModel = require('../models/scoreActivity');
 const departmentModel = require('../../../core/models/department');
@@ -26,7 +27,7 @@ const activityUnknownRatioPolicyModel = require('../models/activityUnknownRatioP
 const { loadActivityEligiblePlan } = require('../services/activityUnknownBudget');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const sharedCache = require('../utils/sharedCache');
-const { buildWorkbookBuffer } = require('../../../utils/excelFile');
+const { buildScoringExport } = require('../utils/scoreExport');
 const { respondScoringResponse, publicScoringHeaders } = require('../utils/scoringPrivacy');
 const participantService = require('../services/participants');
 const natureCondition = require('../utils/natureCondition');
@@ -49,7 +50,7 @@ const {
 const scoreOptionsTool = require('../utils/scoringScoreOptions');
 
 const DEFAULT_WORK_GROUP = '';
-const RESULT_OVERVIEW_SCHEMA_VERSION = 7;
+const RESULT_OVERVIEW_SCHEMA_VERSION = 9;
 const EXPORT_MAX_ROWS = 50000; // Safety cap to prevent OOM from excessive export data
 const RESULT_PAGE_SIZE = 50;
 const RESULT_PAGE_SIZE_MAX = 100;
@@ -171,15 +172,6 @@ function decorateAssignmentRows(rows) {
     return participantService.decorateAssignmentDisambiguation(rows);
   }
   return { rows: Array.isArray(rows) ? rows : [], needsAssignmentDisambiguation: false };
-}
-
-async function buildXlsxBase64(sheetName, headers, rows) {
-  const publicHeaders = publicScoringHeaders(headers);
-  const headerLabels = publicHeaders.map(h => h.label);
-  const dataRows = rows.map(row => publicHeaders.map(h => row[h.key]));
-  const sheetData = [headerLabels, ...dataRows];
-  const buffer = await buildWorkbookBuffer(sheetName, sheetData);
-  return buffer.toString('base64');
 }
 
 function getLookupName(map, id) {
@@ -538,9 +530,10 @@ function createScorerKeyResolver(members) {
 function buildTaskData(scorerMembers, rules, records, options = {}) {
   const members = Array.isArray(scorerMembers) ? scorerMembers : [];
   const targetMembers = Array.isArray(options.targetMembers) ? options.targetMembers : members;
+  // 失效来源保留在计分范围里，只从当前收评和待评进度中扣除。
+  const unavailableTargets = new Set((options.rawTargets || []).filter(row => row.isAvailable === false).map(row => row.id));
   const requestedScorerKey = safeString(options.scorerKey);
   const requestedTargetId = safeString(options.targetId);
-  const resolveScorerKey = createScorerKeyResolver(members);
 
   // 只为被评分对象建立范围索引。评分人、被评分对象在对象活动中是两套目录，
   // 不能继续假设 members 同时承担两种身份。
@@ -648,52 +641,19 @@ function buildTaskData(scorerMembers, rules, records, options = {}) {
         workGroupId: task.scorerWorkGroupId,
         department: task.scorerDepartment, identity: task.scorerIdentity,
         workGroup: task.scorerWorkGroup,
-        expectedTaskKeys: new Set(), submittedTaskKeys: new Set(),
         expectedPairKeys: new Set(), submittedPairKeys: new Set()
       });
     }
-    scorerTaskMap.get(task.scorerKey).expectedTaskKeys.add(task.taskKey);
-    scorerTaskMap.get(task.scorerKey).expectedPairKeys.add(task.pairKey);
+    if (unavailableTargets.has(task.targetId)) return;
+    scorerTaskMap.get(task.scorerKey).expectedPairKeys.add(`${task.targetKind}::${task.targetId}`);
   });
 
-  const pairRecordsMap = new Map();
+  // 与提交、催评一致，按当前评分任职与被评任职或对象核销。原规则只用于解释历史计分。
   records.forEach((record) => {
-    const scorerKey = resolveScorerKey(record);
-    const targetId = safeString(record.targetId);
-    if (!scorerKey || !targetId) return;
-    const pairKey = `${scorerKey}::${targetId}`;
-    if (!pairRecordsMap.has(pairKey)) pairRecordsMap.set(pairKey, []);
-    pairRecordsMap.get(pairKey).push(record);
-  });
-
-  expectedPairs.forEach((task) => {
-    const taskRecords = pairRecordsMap.get(task.pairKey) || [];
-    // 对象提交按活动、岗位和对象唯一。更换规则后沿用原记录，不能再要求同一岗位重交。
-    const hasRecord = taskRecords.some(r => task.targetKind === 'object'
-      ? r.targetKind === 'object' : safeString(r.ruleId) === task.ruleId);
-    if (!hasRecord) return;
-    const scorerStat = scorerTaskMap.get(task.scorerKey);
-    if (scorerStat) {
-      scorerStat.submittedTaskKeys.add(task.taskKey);
-      scorerStat.submittedPairKeys.add(task.pairKey);
-    }
-  });
-
-  // Calculate invalidScorerClauseKeys for requireAllComplete clauses
-  const invalidScorerClauseKeys = new Set();
-  const scorerClauseTaskMap = new Map();
-  expectedPairs.forEach((task) => {
-    const key = `${task.ruleId}::${task.clauseIndex}::${task.scorerKey}`;
-    if (!scorerClauseTaskMap.has(key)) scorerClauseTaskMap.set(key, { requireAllComplete: task.requireAllComplete, tasks: [] });
-    scorerClauseTaskMap.get(key).tasks.push(task);
-  });
-  scorerClauseTaskMap.forEach((bucket, key) => {
-    if (!bucket.requireAllComplete) return;
-    const hasPending = bucket.tasks.some((task) => {
-      const scorerStat = scorerTaskMap.get(task.scorerKey);
-      return scorerStat && !scorerStat.submittedTaskKeys.has(task.taskKey);
-    });
-    if (hasPending) invalidScorerClauseKeys.add(key);
+    const scorerStat = scorerTaskMap.get(record.scorerId);
+    if (!scorerStat) return;
+    const key = `${record.targetKind}::${record.targetId}`;
+    if (scorerStat.expectedPairKeys.has(key)) scorerStat.submittedPairKeys.add(key);
   });
 
   const scorerTaskRows = Array.from(scorerTaskMap.values()).map((item) => ({
@@ -711,22 +671,19 @@ function buildTaskData(scorerMembers, rules, records, options = {}) {
     return String(a.scorerName).localeCompare(String(b.scorerName), 'zh-CN');
   });
 
-  const submittedPairs = new Set();
-  scorerTaskMap.forEach((item) => item.submittedPairKeys.forEach((key) => submittedPairs.add(key)));
   return {
     scorerTaskRows,
-    expectedPairs: Array.from(expectedPairs.values()),
-    invalidScorerClauseKeys,
-    submittedPairs
+    unavailableTargets,
+    expectedPairs: Array.from(expectedPairs.values())
   };
 }
 
 function summarizeScorerCompletionTaskData(taskData) {
   const expectedByCount = new Map();
   const scorerExpectedCount = new Map();
-  const submittedByTarget = new Map();
   const countedExpectedPairs = new Set();
   taskData.expectedPairs.forEach((task) => {
+    if (taskData.unavailableTargets.has(task.targetId)) return;
     if (!countedExpectedPairs.has(task.pairKey)) {
       countedExpectedPairs.add(task.pairKey);
       expectedByCount.set(task.targetId, (expectedByCount.get(task.targetId) || 0) + 1);
@@ -735,22 +692,25 @@ function summarizeScorerCompletionTaskData(taskData) {
   taskData.scorerTaskRows.forEach((row) => {
     scorerExpectedCount.set(row.scorerKey, row.expectedCount);
   });
-  taskData.submittedPairs.forEach((pairKey) => {
-    const index = pairKey.indexOf('::');
-    if (index < 1) return;
-    const scorerKey = pairKey.slice(0, index);
-    const targetId = pairKey.slice(index + 2);
-    if (!submittedByTarget.has(targetId)) submittedByTarget.set(targetId, new Set());
-    submittedByTarget.get(targetId).add(scorerKey);
+  return { expectedByCount, scorerExpectedCount, countedExpectedPairs };
+}
+
+function buildOverviewProgress(currentTaskData, submittedByTarget) {
+  const currentRuleCompletion = summarizeScorerCompletionTaskData(currentTaskData);
+  const { expectedByCount, scorerExpectedCount, countedExpectedPairs } = currentRuleCompletion;
+  // 历史答卷保留在记录和成绩中。离任或规则停用后，不能由必评快照反推当前任务。
+  const submittedCountByTarget = new Map();
+  const submittedCountByScorer = new Map();
+  submittedByTarget.forEach((scorers, targetId) => {
+    let received = 0;
+    scorers.forEach(scorerKey => {
+      if (!countedExpectedPairs.has(`${scorerKey}::${targetId}`)) return;
+      received++;
+      submittedCountByScorer.set(scorerKey, (submittedCountByScorer.get(scorerKey) || 0) + 1);
+    });
+    submittedCountByTarget.set(targetId, received);
   });
-  return {
-    scorerTaskRows: taskData.scorerTaskRows,
-    expectedByCount,
-    submittedByTarget,
-    scorerExpectedCount,
-    expectedPairs: taskData.expectedPairs,
-    invalidScorerClauseKeys: taskData.invalidScorerClauseKeys
-  };
+  return { expectedByCount, scorerExpectedCount, submittedCountByTarget, submittedCountByScorer };
 }
 
 function buildExpectedTemplateWeightsFromTasks(taskData, targetMembers, currentTemplateWeights) {
@@ -828,7 +788,7 @@ function getRecordTemplateScores(record, currentTemplateWeights) {
     .filter((item) => item.templateId)
     .sort((left, right) => left.sortOrder - right.sortOrder)
     .map((config) => {
-      let score = 0;
+      const score = scoreArithmetic.createScoreSum();
       let unknownCount = 0;
       let unknownEligibleCount = 0;
       config.questions.forEach((question) => {
@@ -841,10 +801,10 @@ function getRecordTemplateScores(record, currentTemplateWeights) {
           unknownCount += 1;
           return;
         }
-        score += answer.score * questionWeight;
+        score.add(answer.score, questionWeight);
       });
       return Object.assign({}, config, {
-        score: roundScore(score),
+        score: score.value(),
         unknownCount,
         unknownEligibleCount,
         unknownPercent: unknownEligibleCount
@@ -854,24 +814,34 @@ function getRecordTemplateScores(record, currentTemplateWeights) {
     });
 }
 
-// 部门筛选不改变整场额度。缺少任务或成绩权限时只展示可见题目的统计，
-// 不把局部比例标成全场超限，也不通过分母透露不可见的任务数量。
-async function loadResultActivityPlan(orgId, policy, taskData, rawTargets, access, visibleIds, hasHiddenRecords) {
-  if (!policy) return;
+// 部门筛选不改变累计额度。缺少任务或成绩权限时只展示可见题目的统计。
+async function loadResultActivityPlan(orgId, enabled, taskData, access, visibleIds, hasHiddenRecords, submitted) {
+  if (!enabled) return;
   if (access && (hasHiddenRecords || taskData.scorerTaskRows.some(row => !access.task(row)))) return null;
-  const unavailable = new Set(rawTargets.filter(row => row.isAvailable === false).map(row => row.id));
-  const expectedPairs = taskData.expectedPairs.filter(pair => !unavailable.has(pair.targetId));
+  const expectedPairs = taskData.unavailableTargets.size
+    ? taskData.expectedPairs.filter(pair => !taskData.unavailableTargets.has(pair.targetId))
+    : taskData.expectedPairs;
   if (access && expectedPairs.some(pair => !visibleIds.has(pair.targetId))) return null;
-  return loadActivityEligiblePlan({ orgId, expectedPairs });
+  // 评分人发生调动后，同一份已交答卷不会在另一条规则里再算一次待交。
+  return loadActivityEligiblePlan({ orgId, expectedPairs: expectedPairs.filter(pair => !submitted(pair)) });
 }
 
-function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan) {
+function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan, filteredRecords, excludedRecordIds) {
   const templates = new Map();
   const categories = new Map();
   const policyRows = [];
+  // 筛选命中的评分人按同一范围累计，已交未生效的问卷也占用额度。
+  const activityScorers = activityEligiblePlan && new Set(filteredRecords.map(record => record.scorerId));
+  const ruleKey = record => JSON.stringify([record.scorerId, record.calculationSnapshot.rule.id]);
+  const ruleScorers = activityEligiblePlan && new Set(filteredRecords.map(ruleKey));
+  const acceptedRecordsForFilteredTargets = new Set(
+    filteredRecords.filter(record => !excludedRecordIds.has(safeString(record.id)))
+  );
   const ensureTemplate = (template) => {
     const templateId = safeString(template.templateId);
-    const rules = template.unknownRatioRules || [];
+    const rules = activityEligiblePlan === null
+      ? (template.unknownRatioRules || []).filter(rule => rule.scopeType !== 'scorer_total')
+      : template.unknownRatioRules || [];
     const summaryKey = templateId + '::' + JSON.stringify(rules);
     if (!templates.has(summaryKey)) {
       templates.set(summaryKey, {
@@ -890,14 +860,16 @@ function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan)
     return templates.get(summaryKey);
   };
 
-  for (const record of records || []) {
+  for (const record of records) {
     const snapshot = record.calculationSnapshot || {};
-    if (Number(snapshot.version) < QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION) continue;
+    const selected = acceptedRecordsForFilteredTargets.has(record)
+      && Number(snapshot.version) >= QUESTION_WEIGHT_CALCULATION_SNAPSHOT_VERSION;
+    if (!selected && !activityScorers?.has(record.scorerId)) continue;
     const scorerContext = snapshot.scorer && snapshot.scorer.context || {};
     const categoryKey = safeString(scorerContext.departmentId)
       + '::' + safeString(scorerContext.identityCategoryId);
     const recordTemplates = getRecordTemplateScores(record);
-    for (const template of recordTemplates) {
+    for (const template of selected ? recordTemplates : []) {
       const summary = ensureTemplate(template);
       summary.recordCount += 1;
       summary.unknownCount += Number(template.unknownCount || 0);
@@ -931,8 +903,10 @@ function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan)
     const snapshotPolicies = snapshot.rule && Array.isArray(snapshot.rule.unknownRatioPolicies)
       ? snapshot.rule.unknownRatioPolicies : [];
     const effectivePolicies = snapshotPolicies
-      .filter(policy => safeString(policy && policy.scopeType) !== 'scorer_activity_total');
-    if (activityPolicy) {
+      .filter(policy => policy.scopeType === 'scorer_total'
+        ? ruleScorers?.has(ruleKey(record))
+        : selected && policy.scopeType !== 'scorer_activity_total');
+    if (activityPolicy && activityScorers) {
       effectivePolicies.push({
         policyId: safeString(activityPolicy.id),
         scopeType: 'scorer_activity_total',
@@ -948,8 +922,9 @@ function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan)
   const ratio = item => item.unknownEligibleCount
     ? roundScore(item.unknownCount / item.unknownEligibleCount * 100)
     : 0;
+  const ruleExceeded = new Map();
   return {
-    policies: buildUnknownRatioPolicySummary(policyRows, activityEligiblePlan),
+    policies: buildUnknownRatioPolicySummary(policyRows, activityEligiblePlan, ruleExceeded),
     templates: [...templates.values()].map(item => ({
       ...item,
       unknownPercent: ratio(item),
@@ -958,9 +933,10 @@ function buildUnknownRatioSummary(records, activityPolicy, activityEligiblePlan)
         actualCount: item.unknownCount,
         actualEligibleCount: item.unknownEligibleCount,
         actualPercent: ratio(item),
-        exceeded: ['all_scorers', 'scorer_total'].includes(rule.scopeType)
-          && item.unknownEligibleCount
-          && ratio(item) > Number(rule.maxPercent) + 1e-8
+        exceeded: rule.scopeType === 'scorer_total' && ruleExceeded.has(rule.policyId)
+          ? ruleExceeded.get(rule.policyId)
+          : ['all_scorers', 'scorer_total'].includes(rule.scopeType)
+            && item.unknownEligibleCount && ratio(item) > Number(rule.maxPercent) + 1e-8
       }))
     })),
     scorerCategories: [...categories.values()]
@@ -1117,33 +1093,18 @@ function inspectImmutableRecords(records, activityId, options) {
   return { records: accepted, diagnostics };
 }
 
-function buildImmutableTaskData(records) {
-  const targetBySubjectKey = new Map();
+// 历史快照只用于判断原来的整组评分是否生效。调岗、离任后不能由旧名单生成新任务。
+function getHistoricalExclusions(records) {
   const completionBuckets = new Map();
   const completionPolicyKey = createCompletionPolicyKeyResolver();
-  const submittedByTarget = new Map();
-
   records.forEach((record) => {
     const snapshot = record.calculationSnapshot;
-    targetBySubjectKey.set(safeString(snapshot.target.subjectKey), {
-      targetId: safeString(snapshot.target.objectId || snapshot.target.participantId),
-      targetKind: snapshot.target.targetKind || 'person', targetObjectId: snapshot.target.objectId || null,
-      targetName: safeString(record.targetName),
-      targetStudentId: safeString(record.targetStudentId),
-      targetDepartment: safeString(record.targetDepartment),
-      targetIdentity: safeString(record.targetIdentity),
-      targetWorkGroup: safeString(record.targetWorkGroup)
-    });
     const completionKey = safeString(snapshot.scorer.subjectKey)
       + '||' + completionPolicyKey(snapshot);
     if (!completionBuckets.has(completionKey)) {
       completionBuckets.set(completionKey, {
-        key: completionKey,
-        scorerId: safeString(snapshot.scorer.participantId),
-        scorerSubjectKey: safeString(snapshot.scorer.subjectKey),
-        scorer: snapshot.scorer,
         requireAllComplete: snapshot.clause.requireAllComplete === true,
-        requiredTargets: new Map(),
+        requiredTargets: new Set(),
         submittedTargets: new Set(),
         recordIds: new Set()
       });
@@ -1151,84 +1112,48 @@ function buildImmutableTaskData(records) {
     const bucket = completionBuckets.get(completionKey);
     snapshot.clause.requiredTargets.forEach((target) => {
       const subjectKey = safeString(target && target.subjectKey);
-      if (subjectKey) bucket.requiredTargets.set(subjectKey, target);
+      if (subjectKey) bucket.requiredTargets.add(subjectKey);
     });
     bucket.submittedTargets.add(safeString(snapshot.target.subjectKey));
     bucket.recordIds.add(safeString(record.id));
-    record.completionKey = completionKey;
-    if (!submittedByTarget.has(record.targetId)) submittedByTarget.set(record.targetId, new Set());
-    submittedByTarget.get(record.targetId).add(safeString(snapshot.scorer.participantId));
   });
 
   const excludedRecordIds = new Set();
   completionBuckets.forEach((bucket) => {
     if (!bucket.requireAllComplete) return;
-    const incomplete = Array.from(bucket.requiredTargets.keys())
+    const incomplete = Array.from(bucket.requiredTargets)
       .some((subjectKey) => !bucket.submittedTargets.has(subjectKey));
     if (incomplete) bucket.recordIds.forEach((recordId) => excludedRecordIds.add(recordId));
   });
+  return excludedRecordIds;
+}
 
-  const scorerRowsById = new Map();
-  const expectedPairs = [];
-  completionBuckets.forEach((bucket) => {
-    const context = bucket.scorer.context || {};
-    if (!scorerRowsById.has(bucket.scorerId)) {
-      scorerRowsById.set(bucket.scorerId, {
-        scorerKey: bucket.scorerId,
-        scorerId: bucket.scorerId,
-        scorerName: safeString(context.name),
-        scorerStudentId: safeString(context.studentId),
-        personId: safeString(bucket.scorer.personId),
-        assignmentId: safeString(bucket.scorer.assignmentId),
-        assignmentKind: safeString(context.assignmentNature),
-        assignmentLabel: safeString(context.assignmentLabel),
-        departmentId: safeString(context.departmentId),
-        identityId: safeString(context.identityCategoryId),
-        workGroupId: safeString(context.workGroupId),
-        department: safeString(context.department),
-        identity: safeString(context.identityCategory),
-        workGroup: safeString(context.workGroup),
-        expectedKeys: new Set(),
-        submittedKeys: new Set()
-      });
-    }
-    const scorerRow = scorerRowsById.get(bucket.scorerId);
-    bucket.requiredTargets.forEach((requiredTarget, subjectKey) => {
-      scorerRow.expectedKeys.add(subjectKey);
-      const target = targetBySubjectKey.get(subjectKey) || {
-        targetId: safeString(requiredTarget.participantId || requiredTarget.assignmentId),
-        targetName: '', targetStudentId: '', targetDepartment: '', targetIdentity: '', targetWorkGroup: ''
-      };
-      expectedPairs.push(Object.assign({}, target, {
-        completionKey: bucket.key,
-        scorerKey: bucket.scorerId,
-        scorerId: bucket.scorerId,
-        scorerName: scorerRow.scorerName,
-        scorerStudentId: scorerRow.scorerStudentId,
-        scorerDepartment: scorerRow.department,
-        scorerIdentity: scorerRow.identity,
-        scorerWorkGroup: scorerRow.workGroup,
-        targetSubjectKey: subjectKey,
-        requireAllComplete: bucket.requireAllComplete
-      }));
-    });
-    bucket.submittedTargets.forEach((subjectKey) => scorerRow.submittedKeys.add(subjectKey));
-  });
+// 旧页面展开已消失的人员任务时，仍可在原权限内查看历史提交，不补出未交项。
+function historicalScorerForDetails(records, scorerKey, scorerDirectory, access) {
+  const record = records.find(row => row.scorerId === scorerKey);
+  if (!record) return null;
+  const scorer = {
+    scorerId: record.scorerId, scorerName: record.scorerName, assignmentId: record.scorerAssignmentId,
+    personId: record.scorerPersonId, assignmentKind: record.scorerAssignmentNature,
+    departmentId: record.scorerDepartmentId, identityId: record.scorerIdentityId,
+    workGroupId: record.scorerWorkGroupId
+  };
+  const current = scorerDirectory.find(row => row.id === scorerKey);
+  if (access && (!access.task(scorer) || (current && !access.task(current)))) return null;
+  return scorer;
+}
 
-  const scorerTaskRows = Array.from(scorerRowsById.values()).map((row) => {
-    const expectedCount = row.expectedKeys.size;
-    const submittedCount = Array.from(row.submittedKeys).filter((key) => row.expectedKeys.has(key)).length;
-    return Object.assign({}, row, {
-      expectedKeys: undefined,
-      submittedKeys: undefined,
-      expectedCount,
-      submittedCount,
-      pendingCount: Math.max(expectedCount - submittedCount, 0),
-      completionRate: expectedCount ? Number(((submittedCount / expectedCount) * 100).toFixed(2)) : 100
-    });
-  });
-
-  return { completionBuckets, excludedRecordIds, expectedPairs, scorerTaskRows, submittedByTarget };
+function visibleCompletionData(currentTaskData, access) {
+  const visibleRows = access
+    ? currentTaskData.scorerTaskRows.filter(row => access.task(row))
+    : currentTaskData.scorerTaskRows;
+  const visibleScorers = new Set(visibleRows.map(row => row.scorerKey));
+  return {
+    scorerTaskRows: visibleRows.filter(row => row.expectedCount > 0),
+    expectedPairs: access
+      ? currentTaskData.expectedPairs.filter(row => visibleScorers.has(row.scorerKey))
+      : currentTaskData.expectedPairs
+  };
 }
 
 async function enrichRecordsWithAnswers(records) {
@@ -1413,54 +1338,28 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         : mems;
       const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(activityId, orgId);
       const currentTaskData = buildTaskData(scorerDirectory, activeRules, [], {
-        targetMembers: mems
+        targetMembers: mems, rawTargets: memRaw
       });
-      const currentRuleCompletion = summarizeScorerCompletionTaskData(currentTaskData);
       const expectedTemplateWeightsByTarget = buildExpectedTemplateWeightsFromTasks(
         currentTaskData,
         mems,
         currentTemplateWeights
       );
 
-      const {
-        finalScoreMap,
-        acceptedTargetIds,
-        submittedByTarget,
-        expectedByCount: snapshotExpectedByCount,
-        scorerExpectedCount: snapshotScorerExpectedCount,
-        targetSnapshots,
-        calculationGroups,
-        unknownRatioPolicyRows,
-        unknownRatioSummary,
-        diagnostics
-      } = await computeActivityScoreMap(activityId, orgId, {
+      const calculation = await computeActivityScoreMap(activityId, orgId, {
         includeCounts: true,
         diagnosticRecordIds: access?.diagnosticRecordIds,
         activityUnknownRatioPolicy,
         currentTemplateWeights,
         ...(activeRules.length ? { expectedTemplateWeightsByTarget } : {})
       });
-      let expectedByCount = snapshotExpectedByCount || new Map();
-      let scorerExpectedCount = snapshotScorerExpectedCount || new Map();
-      if (activeRules.length) {
-        // 应评人数来自当前规则，而不是只从已经提交的记录倒推。
-        // 对仍在目录中的人，当前规则优先；旧提交时的宽范围不能继续抬高现行应评数。
-        const currentTargetIds = new Set(mems.map((member) => safeString(member.id)));
-        expectedByCount = new Map(currentRuleCompletion.expectedByCount || []);
-        scorerExpectedCount = new Map(currentRuleCompletion.scorerExpectedCount || []);
-        // 已调离、已失效的历史对象不在当前目录中，它们仍用原提交范围解释，
-        // 不能因为当前规则已经变化就丢掉历史记录。
-        (snapshotExpectedByCount || new Map()).forEach((count, targetId) => {
-          if (!currentTargetIds.has(safeString(targetId))) {
-            expectedByCount.set(targetId, Math.max(Number(expectedByCount.get(targetId) || 0), Number(count || 0)));
-          }
-        });
-        (snapshotScorerExpectedCount || new Map()).forEach((count, scorerId) => {
-          if (!currentTargetIds.has(safeString(scorerId))) {
-            scorerExpectedCount.set(scorerId, Math.max(Number(scorerExpectedCount.get(scorerId) || 0), Number(count || 0)));
-          }
-        });
-      }
+      const {
+        finalScoreMap, acceptedTargetIds, submittedByTarget, targetSnapshots, calculationGroups,
+        unknownRatioPolicyRows, unknownRatioSummary, diagnostics
+      } = calculation;
+      const scorerById = new Map(scorerDirectory.map(row => [row.id, row]));
+      const { expectedByCount, scorerExpectedCount, submittedCountByTarget, submittedCountByScorer } =
+        buildOverviewProgress(currentTaskData, submittedByTarget);
       // 整场都算不出来时才明确失败；只要还有可用记录，就照常出结果并标出被跳过的条目。
       const historicalFailure = getHistoricalSnapshotFailure(diagnostics);
       if (historicalFailure && !diagnostics.acceptedRecords) {
@@ -1497,10 +1396,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             ? 'evaluations_incomplete'
             : 'unavailable');
         let finalScore = hasFinalScore ? scoreData.finalScore : null;
-        let expCount = expectedByCount.get(member.id) || 0;
-        let sub = submittedByTarget.get(member.id) || new Set();
-        let submittedCount = sub.size;
-        expCount = Math.max(expCount, submittedCount);
+        const expCount = expectedByCount.get(member.id) || 0;
+        const submittedCount = submittedCountByTarget.get(member.id) || 0;
         return {
           id: member.id, targetId: member.id,
           ...(scoringTargets.isObject(member) ? objectPresentation.project(member) : {}),
@@ -1522,6 +1419,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           unknownEligibleCount: scoreData ? Number(scoreData.unknownEligibleCount || 0) : 0,
           unknownPercent: scoreData ? roundScore(scoreData.unknownPercent || 0) : 0,
           unknownRecordCount: scoreData ? Number(scoreData.unknownRecordCount || 0) : 0,
+          recordCount: submittedByTarget.get(member.id)?.size || 0,
           expectedScorerCount: expCount,
           submittedScorerCount: submittedCount,
           pendingScorerCount: Math.max(expCount - submittedCount, 0),
@@ -1557,28 +1455,11 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       if (!(acceptedTargetIds instanceof Set)) {
         submittedByTarget.forEach(function (scorers, tid) { if (scorers.size > 0) scoredIds.add(tid); });
       }
-      let recCount = 0;
-      let midSet = new Set(overviewMembers.map(function (m) { return m.id; }));
-      let memById = new Map(overviewMembers.map(function (m) { return [m.id, m]; }));
-      submittedByTarget.forEach(function (scorers, tid) {
-        if (!midSet.has(tid)) return;
-        let tm = memById.get(tid);
-        if (tm && matchFv({ ...tm, workGroup: tm.workGroup || DEFAULT_WORK_GROUP })) {
-          recCount += scorers.size;
-        }
-      });
+      const recCount = filteredRows.reduce((sum, row) => sum + row.recordCount, 0);
+      const midSet = new Set(overviewMembers.map(m => m.id));
 
       // Compute completedMembers (scorers who finished all expected tasks)
-      let scorerSub = new Map();
-      submittedByTarget.forEach(function (scorers) {
-        scorers.forEach(function (sk) { scorerSub.set(sk, (scorerSub.get(sk) || 0) + 1); });
-      });
       let completed = 0;
-      const scorerMembers = scopedActivity.target_kind === 'object' ? await participantService.listParticipants(orgId, granularity) : mems;
-      const normalizedScorers = scopedActivity.target_kind === 'object'
-        ? scorerMembers.map(item => normalizeMember(item, orgLk))
-        : scorerMembers;
-      const scorerById = new Map(normalizedScorers.map(row => [safeString(row.id), row]));
       const scorerFilterActive = !isAllFilter(filters.department)
         || !isAllFilter(filters.identity)
         || !isAllFilter(filters.workGroup);
@@ -1593,14 +1474,16 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         if ((!access || scorer && access.task(scorer))
           && matchesScorer
           && Number(expCount || 0) > 0
-          && (scorerSub.get(sk) || 0) >= expCount) completed++;
+          && (submittedCountByScorer.get(sk) || 0) >= expCount) completed++;
       });
 
       let scopedUnknownRatio = unknownRatioSummary;
       if (typeof buildUnknownRatioSummaryForTargets === 'function') {
+        const hasRuleLimit = unknownRatioPolicyRows?.some(row => row.scopeType === 'scorer_total' && !row.clauseId);
         const activityEligiblePlan = await loadResultActivityPlan(
-          orgId, activityUnknownRatioPolicy, currentTaskData, memRaw, access,
-          midSet, access && [...submittedByTarget.keys()].some(id => !midSet.has(id))
+          orgId, activityUnknownRatioPolicy || hasRuleLimit, currentTaskData, access,
+          midSet, access && [...submittedByTarget.keys()].some(id => !midSet.has(id)),
+          pair => submittedByTarget.get(pair.targetId)?.has(pair.scorerId)
         );
         scopedUnknownRatio = buildUnknownRatioSummaryForTargets(
           calculationGroups || [],
@@ -1611,7 +1494,9 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       }
       let overviewStats = {
         totalMembers: filteredRows.length,
-        scoredMembers: filteredRows.filter(function (r) { return scoredIds.has(safeString(r.targetId || r.id)); }).length,
+        // 只对当前可见行计数。客观项录入 0 分也有效，不增加主观答卷数。
+        scoredMembers: filteredRows.filter(row => scoredIds.has(safeString(row.targetId || row.id))
+          || row.objectiveItems.some(item => Number.isFinite(item.score))).length,
         recordCount: recCount,
         completedMembers: completed,
         unknownRatio: scopedUnknownRatio
@@ -1682,7 +1567,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       const templates = getRecordTemplateScores(record, currentTemplateWeights).map((template) => ({
         ...template,
         templateName: safeString(template.templateName),
-        weightedScore: template.score * template.weight
+        weightedScore: scoreArithmetic.weightedScore(template.score, template.weight)
       }));
       const ansArr = Array.isArray(record.answers) ? record.answers : [];
       const excludedByRequireAll = await isRecordExcludedByRequireAll(record, activityId);
@@ -1698,7 +1583,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         templateName: tpl.templateName,
         weight: tpl.weight,
         score: roundScore(tpl.score),
-        weightedScore: roundScore(tpl.weightedScore),
+        weightedScore: tpl.weightedScore,
         unknownRatioRules: tpl.unknownRatioRules || [],
         unknownCount: tpl.unknownCount,
         unknownEligibleCount: tpl.unknownEligibleCount,
@@ -1841,7 +1726,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             : localeCopy.historicalSnapshotInvalid
         }));
       }
-      const targetDirectory = targetDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
+      const targetDirectory = targetDirectoryRaw.filter(item => item.isAvailable !== false)
+        .map((item) => normalizeMember(item, orgLookups));
       const scorerDirectory = (scorerDirectoryRaw || targetDirectoryRaw)
         .map((item) => normalizeMember(item, orgLookups));
       const currentTaskData = buildTaskData(scorerDirectory, activeRules, [], {
@@ -1947,7 +1833,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     const records = inspection.records;
     const activityBrief = { id: scopedActivity.id, targetKind: scopedActivity.target_kind || 'person', name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
     const taskRecords = access ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity), activityId, { skipAnswerCheck: true }).records : records;
-    const taskData = buildImmutableTaskData(taskRecords);
+    const excludedRecordIds = getHistoricalExclusions(taskRecords);
     const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLookups);
     const scorerDirectoryRaw = scopedActivity.target_kind === 'object'
       ? await participantService.listParticipants(orgId, granularity)
@@ -1956,20 +1842,13 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     // 当前任务不要求补评失效对象，历史结果和分数仍保留提交时的快照。
     const objectTasks = scopedActivity.target_kind === 'object' && ['completion', 'scorerTargets'].includes(dataType);
     const currentTaskData = buildTaskData(scorerDirectory, activeRules, taskRecords, {
+      rawTargets: membersRaw,
       targetMembers: objectTasks ? normalizedTargetDirectory.filter((_, index) => membersRaw[index].isAvailable !== false) : normalizedTargetDirectory
     });
-    let completionData = currentTaskData.scorerTaskRows.length || objectTasks
-      ? Object.assign({}, currentTaskData, { excludedRecordIds: taskData.excludedRecordIds })
-      : taskData;
-    if (access) {
-      completionData.scorerTaskRows = completionData.scorerTaskRows.filter(row => access.task(row));
-      const visibleScorers = new Set(completionData.scorerTaskRows.map(row => row.scorerKey));
-      completionData.expectedPairs = (completionData.expectedPairs || []).filter(row => visibleScorers.has(row.scorerKey));
-    }
+    const completionData = visibleCompletionData(currentTaskData, access);
     const resolveScorerKey = (record) => safeString(
       record && record.calculationSnapshot && record.calculationSnapshot.scorer.participantId
     );
-    const memberByScorerKey = new Map(completionData.scorerTaskRows.map((row) => [safeString(row.scorerKey), row]));
 
     // pairTaskByKey: "ruleId::targetId::scorerKey" → expectedPair (replaces findExpectedPairTask)
     let pairTaskByKey = new Map();
@@ -1986,7 +1865,6 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     }
 
     // ── Unified activity-level stats (same meaning across all dataType views) ──
-    const excludedRecordIds = taskData.excludedRecordIds;
     const scoredTargetIds = new Set();
     records.forEach((record) => {
       if (!excludedRecordIds.has(safeString(record.id))) scoredTargetIds.add(safeString(record.targetId));
@@ -2002,7 +1880,10 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
 
     if (dataType === 'scorerTargets') {
       if (!scorerKey) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_66565f7cf6 });
-      if (access && !memberByScorerKey.has(scorerKey)) return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
+      const scorerMember = !objectTasks && !currentTaskData.scorerTaskRows.length
+        ? historicalScorerForDetails(taskRecords, scorerKey, scorerDirectory, access)
+        : completionData.scorerTaskRows.find(row => row.scorerKey === scorerKey);
+      if (access && !scorerMember) return respondScoringResponse(res, { status: 'forbidden', message: localeCopy.copy_f048be09ae });
       const expectedTargets = new Map();
       (completionData.expectedPairs || []).forEach((pair) => {
         if (pair.scorerKey !== scorerKey) return;
@@ -2025,7 +1906,6 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         const tid = safeString(record.targetId);
         if (!submittedRecordMap.has(tid)) submittedRecordMap.set(tid, record);
       });
-      const scorerMember = memberByScorerKey.get(scorerKey) || {};
       const scorerTargetRows = Array.from(expectedTargets.values()).map((target) => {
         const submittedRecord = submittedRecordMap.get(target.targetId);
         const isSubmitted = submittedRecordMap.has(target.targetId);
@@ -2079,7 +1959,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
           recordId: safeString(record.id)
         });
       });
-      return respondScoringResponse(res, { status: 'success', activity: activityBrief, scorerName: scorerMember ? scorerMember.name : scorerKey, scorerTargetRows });
+      return respondScoringResponse(res, { status: 'success', activity: activityBrief, scorerName: scorerMember?.scorerName || '', scorerTargetRows });
     }
 
     if (dataType === 'completion') {
@@ -2222,7 +2102,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         const tplScore = toNumber(tplItem.score, 0);
 
         if (needsDetail) {
-          detailRows.push({ ...targetBase, scorerId: safeString(record.scorerId), scorerName: safeString(record.scorerName), scorerStudentId: safeString(record.scorerStudentId), scorerDepartment, scorerIdentity, scorerCategoryLabel, ...scorerHistoricalFields, ruleId: safeString(record.ruleId), recordId: safeString(record.id), templateId: tplItem.templateId, templateName: tplName, weight, templateScore: tplScore, weightedScore: roundScore(tplScore * weight), submittedAt: record.submittedAt || null, excludedByRequireAll, signatureStale, historicalRuleUnavailable });
+          detailRows.push({ ...targetBase, scorerId: safeString(record.scorerId), scorerName: safeString(record.scorerName), scorerStudentId: safeString(record.scorerStudentId), scorerDepartment, scorerIdentity, scorerCategoryLabel, ...scorerHistoricalFields, ruleId: safeString(record.ruleId), recordId: safeString(record.id), templateId: tplItem.templateId, templateName: tplName, weight, templateScore: tplScore, weightedScore: scoreArithmetic.weightedScore(tplScore, weight), submittedAt: record.submittedAt || null, excludedByRequireAll, signatureStale, historicalRuleUnavailable });
         }
       });
     });
@@ -2371,37 +2251,35 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     filteredPayload.stats.scoredMembers = new Set(
       sourceRows.map((r) => safeString(r.targetId || r.id)).filter((tid) => scoredTargetIds.has(tid))
     ).size;
-    filteredPayload.stats.recordCount = records.filter((r) => {
+    const filteredRecords = records.filter((r) => {
       if (scopedActivity.target_kind === 'object') return objectPresentation.matchesFilters(r, filters, isAllFilter);
       if (!isAllFilter(deptF) && safeString(r.targetDepartment) !== deptF) return false;
       if (!isAllFilter(identF) && safeString(r.targetIdentity) !== identF) return false;
       if (!isAllFilter(wgF) && safeString(r.targetWorkGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
       return true;
-    }).length;
+    });
+    filteredPayload.stats.recordCount = filteredRecords.length;
     filteredPayload.stats.completedMembers = completionData.scorerTaskRows.filter((s) => {
       if (!isAllFilter(deptF) && safeString(s.department) !== deptF) return false;
       if (!isAllFilter(identF) && safeString(s.identity) !== identF) return false;
       if (!isAllFilter(wgF) && safeString(s.workGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
       return toNumber(s.expectedCount, 0) > 0;
     }).filter((s) => toNumber(s.pendingCount, 0) === 0).length;
-    const acceptedRecordsForFilteredTargets = records.filter((record) => {
-      if (excludedRecordIds.has(safeString(record.id))) return false;
-      if (scopedActivity.target_kind === 'object') {
-        return objectPresentation.matchesFilters(record, filters, isAllFilter);
-      }
-      if (!isAllFilter(deptF) && safeString(record.targetDepartment) !== deptF) return false;
-      if (!isAllFilter(identF) && safeString(record.targetIdentity) !== identF) return false;
-      if (!isAllFilter(wgF) && safeString(record.targetWorkGroup || DEFAULT_WORK_GROUP) !== wgF) return false;
-      return true;
-    });
+    const hasRuleLimit = records.some(record =>
+      record.calculationSnapshot.rule.unknownRatioPolicies?.some(policy => policy.scopeType === 'scorer_total'));
+    const submitted = (activityUnknownRatioPolicy || hasRuleLimit) &&
+      new Set(records.map(record => JSON.stringify([record.scorerId, record.targetId])));
     const activityEligiblePlan = await loadResultActivityPlan(
-      orgId, activityUnknownRatioPolicy, currentTaskData, membersRaw, access,
-      new Set(members.map(row => row.id)), visibleRecords.length !== recordsRaw.length
+      orgId, activityUnknownRatioPolicy || hasRuleLimit, currentTaskData, access,
+      new Set(members.map(row => row.id)), visibleRecords.length !== recordsRaw.length,
+      pair => submitted.has(JSON.stringify([pair.scorerId, pair.targetId]))
     );
     filteredPayload.stats.unknownRatio = buildUnknownRatioSummary(
-      acceptedRecordsForFilteredTargets,
+      records,
       activityUnknownRatioPolicy,
-      activityEligiblePlan
+      activityEligiblePlan,
+      filteredRecords,
+      excludedRecordIds
     );
 
     respondScoringResponse(res, filteredPayload);
@@ -2444,7 +2322,6 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
   try {
     const activityId = safeString(req.body.activityId);
     const reportType = safeString(req.body.reportType) || 'completion';
-    const format = safeString(req.body.format) || 'csv';
     const filters = req.body.filters || {};
 
     if (!activityId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_c5ed87fa11 });
@@ -2479,39 +2356,23 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
     }
     const records = inspection.records;
     const taskRecords = access ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity), activityId, { skipAnswerCheck: true }).records : records;
-    const taskData = buildImmutableTaskData(taskRecords);
     const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLookups);
     const scorerDirectoryRaw = activity.target_kind === 'object'
       ? await participantService.listParticipants(orgId, granularity)
       : membersRaw;
     const scorerDirectory = scorerDirectoryRaw.map((item) => normalizeMember(item, orgLookups));
     const currentTaskData = buildTaskData(scorerDirectory, activeRules, taskRecords, {
+      rawTargets: membersRaw,
       targetMembers: activity.target_kind === 'object' && reportType === 'completion'
         ? members.filter((_, index) => membersRaw[index].isAvailable !== false) : members
     });
-    let completionData = currentTaskData.scorerTaskRows.length || (activity.target_kind === 'object' && reportType === 'completion')
-      ? Object.assign({}, currentTaskData, { excludedRecordIds: taskData.excludedRecordIds })
-      : taskData;
-    if (access) {
-      completionData.scorerTaskRows = completionData.scorerTaskRows.filter(row => access.task(row));
-      const visibleScorers = new Set(completionData.scorerTaskRows.map(row => row.scorerKey));
-      completionData.expectedPairs = (completionData.expectedPairs || []).filter(row => visibleScorers.has(row.scorerKey));
-    }
-    const currentRuleCompletion = summarizeScorerCompletionTaskData(currentTaskData);
     const activityName = safeString(activity.name);
 
     let rows = []; let headers = []; let fileName = activityName;
 
     if (reportType === 'overview') {
       // Use unified scoring engine (same as getScoreResults overview)
-      const { computeValidScoreMap, getHistoricalSnapshotFailure } = require('../utils/scoreCalc');
-      const {
-        finalScoreMap,
-        submittedByTarget,
-        expectedByCount,
-        targetSnapshots,
-        diagnostics
-      } = await computeValidScoreMap(activityId, orgId, {
+      const calculation = await computeActivityScoreMap(activityId, orgId, {
         includeCounts: true,
         diagnosticRecordIds: access?.diagnosticRecordIds,
         currentTemplateWeights,
@@ -2524,6 +2385,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
           )
         } : {})
       });
+      const { finalScoreMap, submittedByTarget, targetSnapshots, diagnostics } = calculation;
       const historicalFailure = getHistoricalSnapshotFailure(diagnostics);
       if (historicalFailure) {
         return respondScoringResponse(res, Object.assign({}, historicalFailure, {
@@ -2533,22 +2395,9 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         }));
       }
 
-      const currentTargetIds = new Set(members.map((member) => safeString(member.id)));
-      const exportExpectedByCount = activeRules.length
-        ? new Map(currentRuleCompletion.expectedByCount || [])
-        : new Map(expectedByCount || []);
-      if (activeRules.length) {
-        (expectedByCount || new Map()).forEach((count, targetId) => {
-          if (!currentTargetIds.has(safeString(targetId))) {
-            exportExpectedByCount.set(targetId, Math.max(
-              Number(exportExpectedByCount.get(targetId) || 0),
-              Number(count || 0)
-            ));
-          }
-        });
-      }
+      const { expectedByCount, submittedCountByTarget } = buildOverviewProgress(currentTaskData, submittedByTarget);
       const exportTargetIds = new Set();
-      exportExpectedByCount.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
+      expectedByCount.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
       targetSnapshots.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
       finalScoreMap.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
       submittedByTarget.forEach((_, targetId) => exportTargetIds.add(safeString(targetId)));
@@ -2562,9 +2411,8 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
           && typeof scoreData.finalScore === 'number'
           && Number.isFinite(scoreData.finalScore));
         let finalScore = hasFinalScore ? scoreData.finalScore : null;
-        let expCount = exportExpectedByCount.get(m.id) || 0;
-        let sub = submittedByTarget.get(m.id) || new Set();
-        expCount = Math.max(expCount, sub.size);
+        const expCount = expectedByCount.get(m.id) || 0;
+        const submittedCount = submittedCountByTarget.get(m.id) || 0;
         return {
           name: m.name, groupName: m.groupName, description: m.description, sourceType: m.sourceType, studentId: m.studentId, department: m.department,
           identity: m.identity, workGroup: m.workGroup || '',
@@ -2576,8 +2424,8 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
           unknownEligibleCount: scoreData ? Number(scoreData.unknownEligibleCount || 0) : 0,
           unknownPercent: scoreData ? roundScore(scoreData.unknownPercent || 0) : 0,
           unknownRecordCount: scoreData ? Number(scoreData.unknownRecordCount || 0) : 0,
-          expectedScorerCount: expCount, submittedScorerCount: sub.size,
-          completionRate: expCount ? Number(((sub.size / expCount) * 100).toFixed(2)) : 0
+          expectedScorerCount: expCount, submittedScorerCount: submittedCount,
+          completionRate: expCount ? Number(((submittedCount / expCount) * 100).toFixed(2)) : 0
         };
       });
       fileName = activityName + localeCopy.copy_3747a7097d;
@@ -2596,6 +2444,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
         { key: 'completionRate', label: localeCopy.copy_cc6cc6ec7f }
       ];
     } else if (reportType === 'detail') {
+      const excludedRecordIds = getHistoricalExclusions(taskRecords);
       const systemConfig = await systemConfigModel.get();
       const timezone = systemConfig ? systemConfig.timezone : undefined;
       headers = [
@@ -2624,22 +2473,25 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       ];
       records.forEach((record) => {
         // 未完成必评对象的评分保留在记录管理中可查，但不能作为有效评分混入明细导出。
-        if (taskData.excludedRecordIds.has(safeString(record.id))) return;
-        const answers = record.answers || [];
+        if (excludedRecordIds.has(safeString(record.id))) return;
+        const rawAnswers = record.answers || [];
+        // 与 validateCalculationAnswers 一致，每份仅判断一次历史题号的起点。
+        const offset = rawAnswers.some(answer => Number(answer.questionIndex) === 0) ? 1 : 0;
         const answerMap = new Map();
-        answers.forEach((a, ai) => {
-          const raw = a.questionIndex != null ? a.questionIndex : ai;
-          const hasZero = answers.some(aa => aa.questionIndex === 0);
-          answerMap.set(String(hasZero ? raw + 1 : raw), {
-            score: toNumber(a.score, 0),
-            isUnknown: a.isUnknown === true
-          });
+        const answers = rawAnswers.map((answer, index) => {
+          const questionIndex = answer.questionIndex == null ? index + 1 : Number(answer.questionIndex) + offset;
+          answerMap.set(questionIndex, answer);
+          return questionIndex === answer.questionIndex ? answer : { ...answer, questionIndex };
         });
-        const templates = getRecordTemplateScores(record, currentTemplateWeights);
+        const templates = getRecordTemplateScores({ ...record, answers }, currentTemplateWeights);
         let appended = false;
         templates.forEach((template) => {
+          // 本行统计的是单个模板，多模板合并上限不能直接与本模板的比例对比。
+          const limit = (template.unknownRatioRules || []).find(rule => rule.scopeType === 'record'
+            || (['clause_all', 'clause_templates'].includes(rule.scopeType)
+              && rule.templateIds?.length === 1 && rule.templateIds[0] === template.templateId));
           template.questions.forEach((question) => {
-            const answer = answerMap.get(String(question.globalQuestionIndex)) || { score: 0, isUnknown: false };
+            const answer = answerMap.get(Number(question.globalQuestionIndex ?? question.questionIndex));
             appended = true;
             rows.push({
               scorerName: safeString(record.scorerName), scorerStudentId: safeString(record.scorerStudentId),
@@ -2659,11 +2511,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
               unknownCount: toNumber(template.unknownCount, 0),
               unknownEligibleCount: toNumber(template.unknownEligibleCount, 0),
               unknownPercent: toNumber(template.unknownPercent, 0),
-              recordUnknownRatioLimit: (() => {
-                const rule = (template.unknownRatioRules || [])
-                  .find(item => ['record', 'clause_all'].includes(item.scopeType));
-                return rule ? toNumber(rule.maxPercent, 0) : '';
-              })(),
+              recordUnknownRatioLimit: limit ? toNumber(limit.maxPercent, 0) : '',
               submittedAt: formatListTime(record.submittedAt, timezone)
             });
           });
@@ -2685,7 +2533,7 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       });
       fileName = `${activityName}_${scoringCopy.exportScoreDetail}`;
     } else {
-      rows = completionData.scorerTaskRows.filter(row => !access || access.task(row));
+      rows = visibleCompletionData(currentTaskData, access).scorerTaskRows;
       fileName = `${activityName}_${scoringCopy.exportScorerCompletion}`;
       headers = [{ key: 'scorerName', label: localeCopy.copy_b74f5017ad }, { key: 'scorerStudentId', label: localeCopy.copy_1a9dbccd72 }, { key: 'department', label: localeCopy.copy_62f8e70200 }, { key: 'identity', label: localeCopy.copy_474f638a6f }, { key: 'workGroup', label: localeCopy.copy_be736f763d }, { key: 'expectedCount', label: localeCopy.copy_6c33883f9b }, { key: 'submittedCount', label: localeCopy.copy_4430825ac4 }, { key: 'pendingCount', label: localeCopy.copy_4e5e7abce7 }, { key: 'completionRate', label: localeCopy.copy_cc6cc6ec7f }];
     }
@@ -2707,7 +2555,6 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       });
     }
 
-    // All exports produce XLSX — wx.openDocument only supports Excel formats for save-to-path
     const sheetNames = {
       overview: scoringCopy.exportScoreOverview,
       detail: scoringCopy.exportScoreDetail,
@@ -2718,8 +2565,9 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
       headers = headers.filter(header => !omitted.includes(header.key)).map(header => ({ ...header, label: header.key === 'name' || header.key === 'targetName' ? extensionCopy.objectName : header.label }));
       if (reportType === 'overview') headers.splice(1, 0, { key: 'groupName', label: extensionCopy.objectGroup });
     }
-    const fileContent = await buildXlsxBase64(sheetNames[reportType] || localeCopy.copy_47aa0b0bde, headers, filteredRows);
-    const extension = 'xlsx';
+    const { fileContent, extension } = await buildScoringExport(
+      sheetNames[reportType] || localeCopy.copy_47aa0b0bde, publicScoringHeaders(headers), filteredRows, req.body
+    );
 
     respondScoringResponse(res, { status: 'success', fileContent, fileName, extension });
   } catch (e) {

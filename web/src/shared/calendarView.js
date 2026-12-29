@@ -32,6 +32,16 @@ function blank(selected) {
   return {title:'',description:'',location:'',startDate:selected,endDate:selected,startTime:'09:00',endTime:'10:00',allDay:false,
     recurrence:{frequency:'none',interval:1,weekdays:[]},visibility:'private',targets:[{type:'self'}],reminders:[15],scope:'series'};
 }
+function noMatchingWeekday(draft) {
+  const {startDate,recurrence:rule}=draft;
+  if ((draft.id && draft.scope!=='series') || rule.frequency!=='weekly' || !rule.until ||
+    !rule.weekdays || !rule.weekdays.length || !startDate || rule.until<startDate) return false;
+  const interval=rule.interval===undefined ? 1 : rule.interval;
+  if (!Number.isInteger(interval) || interval<1 || interval>99) return false;
+  const start=date(startDate),weekday=start.getUTCDay() || 7;
+  const remaining=(date(rule.until)-start)/DAY;
+  return rule.weekdays.every(day=>day-weekday+(day<weekday ? 7*interval : 0)>remaining);
+}
 function edit(detail,offset) {
   const start=new Date(Date.parse(detail.startAt)+offset*60000),end=new Date(Date.parse(detail.endAt)+offset*60000);
   const clock=value=>String(value.getUTCHours()).padStart(2,'0')+':'+String(value.getUTCMinutes()).padStart(2,'0');
@@ -108,7 +118,7 @@ function participantSourceSummary(clause, metadata, copy, relations) {
   });
   return lines.length ? lines : [copy.participantScopeEmpty];
 }
-const sharedModule = Object.freeze({ addDays, period, move, days, blank, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary });
+const sharedModule = Object.freeze({ addDays, period, move, days, blank, noMatchingWeekday, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary });
 
-export { addDays, period, move, days, blank, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary };
+export { addDays, period, move, days, blank, noMatchingWeekday, edit, createScopeDrafts, switchScopeDraft, timeline, timeText, participantSourceSummary };
 export default sharedModule;

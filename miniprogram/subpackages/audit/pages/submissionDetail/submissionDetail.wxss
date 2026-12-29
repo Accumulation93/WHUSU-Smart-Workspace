@@ -377,7 +377,6 @@
 .approval-designate-label { font-size: var(--ui-type-label); font-weight: 600; color: #475569; margin-bottom: 6rpx; }
 .approval-designate-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6rpx; }
 .approval-designate-link { font-size: var(--ui-type-caption); }
-.approval-designate-empty { font-size: var(--ui-type-caption); color: #94a3b8; }
 .approval-designate-tag {
   display: inline-flex; align-items: center; margin: 2rpx 6rpx 2rpx 0;
   padding: 2rpx 10rpx; background: #dbeafe; border-radius: var(--ui-compact-radius, 18rpx);
@@ -418,7 +417,6 @@
 
 /* ═══ Flow visualization ═══ */
 .flow-summary-text { font-size: var(--ui-type-label); font-weight: 600; color: #475569; white-space: nowrap; }
-.flow-detail-meta { font-size: var(--ui-type-caption); color: #94a3b8; margin-top: 4rpx; }
 .flow-detail-reject { font-size: var(--ui-type-caption); color: #dc2626; margin-top: 6rpx; line-height: 1.6; }
 .flow-collapsed-comment {
   margin-top: 2rpx; font-size: var(--ui-type-caption); color: #94a3b8; overflow: hidden;
@@ -434,7 +432,6 @@
   background: rgba(248, 251, 255, 0.7); border: 1rpx solid rgba(226, 232, 240, 0.45);
 }
 .flow-empty-draft-text { font-size: var(--ui-type-label); color: #64748b; }
-.flow-detail-round { font-size: var(--ui-type-caption); color: #94a3b8; margin-top: 4rpx; }
 
 /* ═══ Stamp picker popup ═══ */
 .stamp-empty { text-align: center; padding: 40rpx; color: #94a3b8; }

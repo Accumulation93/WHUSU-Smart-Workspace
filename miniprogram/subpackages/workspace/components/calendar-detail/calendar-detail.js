@@ -28,7 +28,7 @@ Component({
     resume: function() {
       if (orgSession.consume(this).changed && this._hasShown) { this.triggerEvent('close'); return; }
       this._hasShown = true; this._visible = true;
-      if (this._saved) { this.triggerEvent('changed'); return; }
+      if (this._saved) { this.triggerEvent('changed', { action: this._saved }); return; }
       if (!this.data.confirmation && !this._writeInFlight) this.load();
     },
     suspend: function() { this._visible = false; orgSession.invalidateRequests(this); this.setData({ loading: false }); },
@@ -86,9 +86,9 @@ Component({
         const result = await callFunction({ name: 'changeCalendarParticipation', data });
         if (this._disposed || contextId !== orgSession.getSnapshot().contextId) return;
         if (result.status !== 'success') throw createResultError(result, copy.operationFailed);
-        this._saved = true; this._target = null;
-        this.setData({ busy: false, confirmation: false });
-        if (this._visible) this.triggerEvent('changed');
+        this._saved = data.action; this._target = null;
+        this.setData({ busy: false, confirmation: false, detail: null });
+        if (this._visible) this.triggerEvent('changed', { action: this._saved });
       } catch (error) {
         if (!this._disposed && contextId === orgSession.getSnapshot().contextId) this.setData({ notice: getErrorText(error, copy.operationFailed) });
       } finally { this._writeInFlight = false; if (!this._disposed) this.setData({ busy: false }); }

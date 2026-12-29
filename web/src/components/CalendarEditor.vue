@@ -1,6 +1,6 @@
 <template>
   <section class="stack calendar-editor">
-    <AppLoading v-if="loading || busy" :text="busy ? copy.saving : copy.loading" /><p v-if="notice" class="notice-line" role="alert">{{ notice }}</p><button v-if="failed" class="btn btn-secondary" @click="load">{{ copy.retry }}</button>
+    <AppLoading v-if="loading || busy" :text="busy ? copy.saving : copy.loading" /><p v-if="notice" ref="noticeLine" class="notice-line" role="alert">{{ notice }}</p><button v-if="failed" class="btn btn-secondary" @click="load">{{ copy.retry }}</button>
     <p v-if="readOnly" class="notice-line" role="status">{{ copy.participantSettingsReadOnly }}</p>
     <div v-if="loading || failed || readOnly" class="card-actions"><button type="button" class="btn btn-secondary" :disabled="busy" @click="emit('cancel')">{{ copy.cancel }}</button></div>
     <form v-if="!loading && !failed && !readOnly" class="card stack" @submit.prevent="save">
@@ -32,7 +32,7 @@
   </section>
 </template>
 <script setup>
-import {computed,onBeforeUnmount,ref,watch} from 'vue';
+import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue';
 
 import CalendarConditions from '@/components/CalendarConditions.vue';
 import copy from '@/locales/zh-CN/shared/calendar.js';
@@ -48,6 +48,12 @@ const options=props.options,sourceKind=String(options.sourceKind || ''),sourceId
 const draft=ref(view.blank(String(options.date || formatAbsoluteDate(new Date())))),metadata=ref({people:[],departments:[],identities:[],workGroups:[],timezoneOffset:480});
 const loading=ref(true),busy=ref(false),failed=ref(false),readOnly=ref(false),notice=ref(''),saved=ref(false),endMode=ref('none'),reminder=ref(15);
 const blocked=computed(()=>loading.value||busy.value||failed.value||readOnly.value||saved.value);
+const noticeLine=ref(null);
+async function showIssue(message){
+  notice.value=message;
+  await nextTick();
+  noticeLine.value?.scrollIntoView({block:'center'});
+}
 const frequencies=['none','daily','weekly','monthly','yearly'];
 const reminderOptions=[{value:-1,label:'reminderNone'},{value:0,label:'reminderStart'},{value:5,label:'reminderFive'},{value:15,label:'reminderFifteen'},{value:30,label:'reminderThirty'},{value:60,label:'reminderHour'},{value:1440,label:'reminderDay'}];
 let autoEndDate = false;
@@ -77,13 +83,16 @@ function allDayChanged() {
 function scopeChanged(nextScope){if(blocked.value||!scopeDrafts)return;const next=view.switchScopeDraft(scopeDrafts,draft.value,nextScope,{endMode:endMode.value,reminder:reminder.value,autoEndDate});scopeDrafts=next.drafts;autoEndDate=Boolean(next.ui.autoEndDate);draft.value=next.draft;endMode.value=next.ui.endMode;reminder.value=next.ui.reminder;notice.value='';}
 async function save(){
   if(blocked.value)return;
-  if((sourceKind||draft.value.visibility==='organization')&&(draft.value.targets||[]).some(clause=>clause.type==='scope'&&!clause.sameNature&&!(clause.natureIds||[]).length)){notice.value=relations.selectNatureRequired;return;}
+  if(!sourceKind && endMode.value==='until' && view.noMatchingWeekday(draft.value)){
+    return showIssue(copy.noMatchingWeekday);
+  }
+  if((sourceKind||draft.value.visibility==='organization')&&(draft.value.targets||[]).some(clause=>clause.type==='scope'&&!clause.sameNature&&!(clause.natureIds||[]).length))return showIssue(relations.selectNatureRequired);
   const source=draft.value;
   if(legacyNatureEdit&&(sourceKind||source.visibility==='organization')){const clauses=(source.targets||[]).filter(clause=>clause.type==='scope');const labels=(metadata.value.natures||[]).filter(item=>clauses.some(clause=>(clause.natureIds||[]).includes(item.id))).map(item=>item.name);if(clauses.some(clause=>clause.sameNature))labels.push(relations.calendarSameNatureSummary);if(!await confirmAction({title:relations.legacyScopeChangeTitle,body:relations.legacyScopeChangeHelp(labels),confirmText:relations.confirmScopeChange,cancelText:copy.cancel})||draft.value!==source)return;}
   busy.value=true;notice.value='';const own=generation;try{const body=JSON.parse(JSON.stringify(source));if(sourceKind){body.sourceKind=sourceKind;body.sourceId=sourceId;}else{body.reminders=reminder.value<0 ? [] : [reminder.value];if(endMode.value!=='until')delete body.recurrence.until;if(endMode.value!=='count')delete body.recurrence.count;if(body.recurrence.frequency!=='weekly')body.recurrence.weekdays=[];}
   if(!sourceKind&&!body.id){const payload=JSON.stringify(body);if(payload!==lastPayload){lastPayload=payload;requestId=crypto.randomUUID();}body.clientRequestId=requestId;}
   requireSuccess(await callApi(sourceKind ? 'saveCalendarParticipants' : 'saveCalendarEvent',body));if(own!==generation||disposed)return;saved.value=true;busy.value=false;emit('saved');
-}catch(error){if(own===generation)notice.value=errorText(error,copy.operationFailed);}finally{busy.value=false;}}
+}catch(error){if(own===generation)return showIssue(errorText(error,copy.operationFailed));}finally{busy.value=false;}}
 watch(()=>session.context,()=>{generation++;draft.value=view.blank(String(options.date || formatAbsoluteDate(new Date())));load();},{immediate:true});
 
 onBeforeUnmount(()=>{disposed=true;generation++;});

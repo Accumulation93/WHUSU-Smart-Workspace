@@ -82,9 +82,11 @@ const submissionJs = fs.readFileSync(path.resolve(
 ), 'utf8');
 assert(!submissionWxml.includes('userIsApprover'),
   '审批页面不得再用 userIsApprover 决定是否显示通过/驳回入口');
-const approvalEntryGates = submissionWxml.match(/wx:if="\{\{[^"]*canApproveCurrentStep[^"]*\}\}"/g) || [];
-assert(approvalEntryGates.length >= 2,
-  '审批卡与流程节点操作都必须按 canApproveCurrentStep 显示');
+assert(submissionWxml.includes('activeApprovalStepId && ((hasActiveAssignment && canApproveCurrentStep) || directStepId)}}'),
+  '普通审批卡必须有当前工作角色的步骤授权，直批单独判断');
+assert(submissionWxml.includes('expanded: false, canApprove: !directStepId && hasActiveAssignment && canApproveCurrentStep}}')
+  && submissionWxml.includes("wx:if=\"{{canApprove && node.flowNodeClass === 'flow-node-active'}}\""),
+  '流程节点只在当前工作角色获准处理的活动步骤展示普通审批操作');
 assert(submissionJs.includes('canApproveCurrentStep: Boolean(res.canApproveCurrentStep && this.data.hasActiveAssignment)'),
   '前端必须直接采用服务端返回的当前步骤授权结论');
 

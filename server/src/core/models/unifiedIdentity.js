@@ -2562,15 +2562,29 @@ async function listSessions(accountId) {
   return rows;
 }
 
-async function revokeSession(accountId, sessionId, currentSessionId, connection) {
+async function listRevocableSessions(accountId, organizationId, currentSessionId) {
+  const [rows] = await pool.query(
+    `SELECT id, device_model, device_platform, last_seen_at
+       FROM auth_sessions
+      WHERE account_id = ? AND organization_id = ? AND id <> ?
+        AND status = 'active' AND expires_at > NOW()
+      ORDER BY last_seen_at DESC, id`,
+    [safeString(accountId), safeString(organizationId), safeString(currentSessionId)]
+  );
+  return rows;
+}
+
+async function revokeSession(accountId, sessionId, currentSessionId, connection, organizationId) {
   if (safeString(sessionId) === safeString(currentSessionId)) {
     throw new IdentityError('current_session', localeCopy.copy_5d9019847e, 400);
   }
   const executor = connection || pool;
+  const scoped = organizationId !== undefined;
   const [result] = await executor.query(
     `UPDATE auth_sessions SET status = 'revoked', revoked_at = NOW()
-      WHERE id = ? AND account_id = ? AND status = 'active'`,
-    [safeString(sessionId), safeString(accountId)]
+      WHERE id = ? AND account_id = ? AND status = 'active'
+      ${scoped ? 'AND organization_id = ? AND expires_at > NOW()' : ''}`,
+    [safeString(sessionId), safeString(accountId), ...(scoped ? [safeString(organizationId)] : [])]
   );
   return result.affectedRows > 0;
 }
@@ -2580,21 +2594,18 @@ async function revokeSession(accountId, sessionId, currentSessionId, connection)
  * deviceKeyHash 传空表示吊销所有“没有设备识别码”的会话；
  * 当前正在使用的会话不在这里吊销，与单条吊销保持同一口径。
  */
-async function revokeSessionsByDeviceKey(accountId, deviceKeyHash, currentSessionId, connection) {
+async function revokeSessionsByDeviceKey(accountId, deviceKeyHash, currentSessionId, connection, organizationId) {
   const executor = connection || pool;
   const account = safeString(accountId);
   const current = safeString(currentSessionId);
-  const [result] = deviceKeyHash
-    ? await executor.query(
-        `UPDATE auth_sessions SET status = 'revoked', revoked_at = NOW()
-          WHERE account_id = ? AND status = 'active' AND device_key_hash = ? AND id <> ?`,
-        [account, safeString(deviceKeyHash), current]
-      )
-    : await executor.query(
-        `UPDATE auth_sessions SET status = 'revoked', revoked_at = NOW()
-          WHERE account_id = ? AND status = 'active' AND device_key_hash IS NULL AND id <> ?`,
-        [account, current]
-      );
+  const scoped = organizationId !== undefined;
+  const [result] = await executor.query(
+    `UPDATE auth_sessions SET status = 'revoked', revoked_at = NOW()
+      WHERE account_id = ? AND status = 'active' AND id <> ?
+      AND device_key_hash ${deviceKeyHash ? '= ?' : 'IS NULL'}
+      ${scoped ? 'AND organization_id = ? AND expires_at > NOW()' : ''}`,
+    [account, current, ...(deviceKeyHash ? [safeString(deviceKeyHash)] : []), ...(scoped ? [safeString(organizationId)] : [])]
+  );
   return result.affectedRows || 0;
 }
 
@@ -2672,7 +2683,7 @@ async function resetAccountByLegacyHr(connection, legacyHrId, organizationId, ac
   if (actor && actor.authorizeLegacyGovernance) await actor.authorizeLegacyGovernance(connection);
   if (actor && actor.authorizeGovernance) await actor.authorizeGovernance(connection);
   const [rows] = await connection.query(
-    `SELECT a.id AS account_id, a.person_id
+    `SELECT a.id AS account_id, a.person_id, a.status, a.recovery_required_at
        FROM organization_memberships om
        JOIN accounts a ON a.person_id = om.person_id
       WHERE om.legacy_hr_id = ? AND om.org_id = ?
@@ -2715,10 +2726,9 @@ async function resetAccountByLegacyHr(connection, legacyHrId, organizationId, ac
       WHERE account_id = ? AND status = 'active'`,
     [account.account_id]
   );
+  // 解绑只撤销微信凭据和已有会话，不能替代解冻或账号恢复。
   await connection.query(
-    `UPDATE accounts
-        SET status = 'verified', token_version = token_version + 1,
-            recovery_required_at = NULL, updated_at = NOW()
+    `UPDATE accounts SET token_version = token_version + 1, updated_at = NOW()
       WHERE id = ?`,
     [account.account_id]
   );
@@ -2753,7 +2763,12 @@ async function resetAccountByLegacyHr(connection, legacyHrId, organizationId, ac
     contextId: actor && actor.contextId,
     detail: { reason: safeString(reason) || 'administrator_reset' }
   });
-  return { accountId: account.account_id, personId: account.person_id };
+  return {
+    accountId: account.account_id,
+    personId: account.person_id,
+    accountStatus: account.status,
+    recoveryRequired: account.status === 'recovery_required' || Boolean(account.recovery_required_at)
+  };
 }
 
 async function appendAuditEvent(data) {
@@ -3016,7 +3031,9 @@ async function issueAdminRecoveryCodes(accountIds, organizationId, actor, option
       await appendAuditEvent({ connection, eventType: 'admin_recovery_code_issued', actorPersonId: actor.personId,
         targetPersonId: rows[0].person_id, accountId, organizationId: safeString(organizationId), contextId: actor.contextId,
         requestId: options && options.requestId, ip: options && options.ip });
-      result.push({ accountId, personId: rows[0].person_id, name: rows[0].name, studentId: rows[0].student_id, code });
+      // 统一授权中的恢复码操作不能代替成员目录的学号读取授权。
+      result.push({ accountId, personId: rows[0].person_id, name: rows[0].name,
+        ...(!actor.unifiedAuthorization ? { studentId: rows[0].student_id } : {}), code });
     }
     return result;
   });
@@ -3224,6 +3241,7 @@ module.exports = {
   setAccountFrozen,
   approveRecovery,
   listSessions,
+  listRevocableSessions,
   revokeSession,
   revokeSessionsByDeviceKey,
   getAccountByPersonInOrg,

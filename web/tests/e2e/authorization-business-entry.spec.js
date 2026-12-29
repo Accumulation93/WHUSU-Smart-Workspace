@@ -3,6 +3,7 @@ import { mockApi } from './fixtures.js';
 import authorization from '../../src/locales/zh-CN/shared/authorization.js';
 import venueUi from '../../src/locales/zh-CN/shared/generated/subpackages/venue/pages/venueManage/venueManage.js';
 import adminUi from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
+import hrAccountUi from '../../src/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js';
 import pickerUi from '../../src/locales/zh-CN/shared/personnelPicker.js';
 import hrTemplateCopy from '../../src/locales/zh-CN/shared/hrTemplateSave.js';
 import migrationUi from '../../src/locales/zh-CN/shared/hrProfileMigration.js';
@@ -46,12 +47,37 @@ test('member directory distinguishes equal names using only the student IDs visi
   await expect(page.getByText(webCopy.admin.memberCount(1), { exact: true })).toBeVisible();
   await search.fill('M1003');
   await expect(members).toHaveCount(0);
+  await expect(search).toHaveAttribute('placeholder', personnelCopy.memberSearchPlaceholder);
   await expect(page.getByText(webCopy.admin.memberCount(0), { exact: true })).toBeVisible();
   await expect(page.getByText(adminUi.copy_e1c977eb9b, { exact: true })).toBeVisible();
   await expect(page.getByText(webCopy.admin.memberEmpty, { exact: true })).toHaveCount(0);
   await search.clear();
   await expect(members).toHaveCount(3);
   await expect(page.getByText(webCopy.admin.memberCount(3), { exact: true })).toBeVisible();
+  expect(reads).toBe(1);
+});
+
+test('account directory without visible student IDs offers name search only', async ({ page }) => {
+  await grant(page, ['auth.accounts.read']);
+  let reads = 0;
+  await page.route('**/api/listHrGovernance', route => {
+    reads++;
+    return route.fulfill({ json: { status: 'success', rows: [
+      { id: 'one', name: 'Morgan', personId: 'first' },
+      { id: 'two', name: 'Chris', personId: 'second' }
+    ] } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo');
+  const members = page.locator('.list-row');
+  await expect(members).toHaveCount(2);
+  const search = page.getByPlaceholder(homeCopy.text.nameOrStudentId, { exact: true });
+  await search.fill(' mOrGan ');
+  await expect(members).toHaveCount(1);
+  await expect(members).toContainText('Morgan');
+  await search.fill('first');
+  await expect(members).toHaveCount(0);
+  await search.clear();
+  await expect(members).toHaveCount(2);
   expect(reads).toBe(1);
 });
 
@@ -67,7 +93,7 @@ test('an empty directory only reports zero after the read completes', async ({ p
   const count = page.getByText(webCopy.admin.memberCount(0), { exact: true });
   const empty = page.getByText(webCopy.admin.memberEmpty, { exact: true });
   try {
-    await page.getByPlaceholder(personnelCopy.memberSearchPlaceholder).fill('Morgan');
+    await page.getByPlaceholder(homeCopy.text.nameOrStudentId, { exact: true }).fill('Morgan');
     await expect(count).toHaveCount(0);
     await expect(empty).toHaveCount(0);
   } finally {
@@ -355,9 +381,190 @@ test('account read-only role inspects security without write controls or profile
   await page.route('**/api/admin/auth/security',route=>route.fulfill({json:{status:'success',accountExists:true,bindingStatus:'bound',passphraseSet:true,canGlobalManage:false}}));
   await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
   await expect(page.getByRole('dialog')).toContainText(adminUi.copy_563acb4455);
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Member', exact: true })).toHaveCount(1);
   await expect(page.getByRole('dialog').getByRole('button',{name:adminUi.copy_eb1ebe5d11,exact:true})).toHaveCount(0);
   await expect(page.getByRole('dialog').getByRole('textbox')).toHaveCount(0);
   expect(profileReads).toBe(0);
+});
+
+test('profile and account readers see one member heading alongside the authorized profile', async ({ page }) => {
+  await grant(page, ['auth.accounts.read', 'hr.people.read']);
+  const member = { id: 'member', hrId: 'member', name: 'Combined member' };
+  const stub = (path, data) => page.route('**/api/' + path, route => route.fulfill({ json: { status: 'success', ...data } }));
+  await stub('listHrProfileAdminData', { rows: [{ ...member, assignments: [] }] });
+  await stub('listHrGovernance', { rows: [{ ...member, personId: 'person', auth: { status: 'verified' } }] });
+  await stub('getHrPersonDetail', { membershipStatus: 'active', profile: member, template: { fields: [] }, values: {}, isComplete: true });
+  await stub('listPersonIdentities', { organizations: [] });
+  await stub('admin/auth/security', { accountExists: true, passphraseSet: true, bindingStatus: 'bound' });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const detail = page.getByRole('dialog', { name: webCopy.admin.memberDetailTitle, exact: true });
+  await expect(detail).toContainText(adminUi.copy_563acb4455);
+  await expect(detail).toContainText(homeCopy.text.profileComplete);
+  await expect(detail.getByText(member.name, { exact: true })).toHaveCount(1);
+});
+
+test('account-only details and confirmations follow the selected member without profile reads', async ({ page }) => {
+  await grant(page, ['auth.accounts.read', 'auth.accounts.unbindWechat', 'auth.accounts.freeze', 'auth.accounts.revokePassphrase']);
+  const accountOperations = { read: true, unbindWechat: true, freeze: true, revokePassphrase: true };
+  const rows = ['First member', 'Second member'].map((name, index) => ({
+    id: 'hr-' + index, hrId: 'hr-' + index, personId: 'person-' + index, accountId: 'account-' + index,
+    name, accountOperations, wxBindStatus: 'bound', auth: { status: index ? 'frozen' : 'verified' }
+  }));
+  const reads = [], unexpected = [];
+  await page.route('**/api/listHrGovernance', route => route.fulfill({ json: { status: 'success', rows } }));
+  await page.route('**/api/admin/auth/security', route => {
+    reads.push(route.request().postDataJSON().personId);
+    return route.fulfill({ json: { status: 'success', accountOperations, passphraseSet: true, bindingStatus: 'bound' } });
+  });
+  for (const name of ['getHrPersonDetail', 'listHrProfileAdminData', 'unbindHrWechat', 'admin/auth/accounts', 'admin/auth/security/passphrase/revoke']) {
+    await page.route('**/api/' + name, route => {
+      unexpected.push(name);
+      return route.fulfill({ json: { status: 'forbidden' } });
+    });
+  }
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo');
+  const detail = page.getByRole('dialog', { name: webCopy.admin.memberDetailTitle, exact: true });
+  for (const [index, row] of rows.entries()) {
+    await page.locator('.list-row').filter({ hasText: row.name }).getByRole('button', { name: webCopy.admin.memberDetailTitle, exact: true }).click();
+    await expect(detail.getByRole('heading', { name: row.name, exact: true })).toHaveCount(1);
+    await expect(detail).not.toContainText(rows[1 - index].name);
+    const checks = [
+      [adminUi.copy_b9d18e854e, authorization.unified.unbindWechatConfirmation],
+      [adminUi.copy_b92f43fb29, authorization.unified.revokePassphraseConfirmation],
+      index ? [adminUi.copy_b059d32042, authorization.unified.unfreezeAccountConfirmation]
+        : [adminUi.copy_eb1ebe5d11, authorization.unified.freezeAccountConfirmation]
+    ];
+    for (const [title, consequence] of checks) {
+      await detail.getByRole('button', { name: title, exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: title, exact: true });
+      await expect(dialog).toBeVisible();
+      expect(await dialog.locator('.dialog-desc').innerText()).toBe(row.name + '\n' + consequence);
+      await expect(dialog).not.toContainText(rows[1 - index].name);
+      await dialog.getByRole('button', { name: commonCopy.cancel, exact: true }).click();
+    }
+    await detail.getByRole('button', { name: pickerUi.close, exact: true }).click();
+    await expect(detail).toHaveCount(0);
+  }
+  expect(reads).toEqual(['person-0', 'person-1']);
+  expect(unexpected).toEqual([]);
+});
+
+test('unbind-only role confirms a directory member without reading security or profile details', async ({ page }) => {
+  await grant(page, ['auth.accounts.unbindWechat']);
+  let reads = 0, unexpected = 0;
+  const writes = [];
+  await page.route('**/api/listHrGovernance', route => {
+    reads++;
+    return route.fulfill({ json: { status: 'success', rows: [{
+      id: 'selected', hrId: 'selected', personId: 'person', accountId: 'account', name: 'Morgan',
+      membershipStatus: 'active', accountOperations: { unbindWechat: true },
+      wxBindStatus: writes.length ? 'unbound' : 'bound', auth: { status: 'frozen' }
+    }] } });
+  });
+  for (const path of ['admin/auth/security', 'getHrPersonDetail', 'listHrProfileAdminData']) {
+    await page.route('**/api/' + path, route => {
+      unexpected++;
+      return route.fulfill({ status: 403, json: { status: 'forbidden' } });
+    });
+  }
+  await page.route('**/api/unbindHrWechat', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success', unbound: true, accountStatus: 'frozen' } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=selected');
+  const detail = page.getByRole('dialog');
+  const unbind = page.getByRole('button', { name: adminUi.copy_b9d18e854e, exact: true });
+  await expect(detail).toContainText(hrAccountUi.copy_171e9799a7);
+  await expect(detail).not.toContainText(adminUi.copy_563acb4455);
+  await unbind.click();
+  const confirmation = page.getByRole('dialog', { name: adminUi.copy_b9d18e854e, exact: true });
+  await expect(confirmation).toContainText('Morgan');
+  await confirmation.getByRole('button', { name: commonCopy.confirm, exact: true }).click();
+  await expect(detail).toContainText(hrAccountUi.copy_ba9b0425fd);
+  await expect(detail).toContainText(hrAccountUi.copy_ddaba44b59);
+  await expect(unbind).toHaveCount(0);
+  await expect.poll(() => reads).toBe(2);
+  expect(writes).toEqual([{ hrId: 'selected', organizationId: 'org-1' }]);
+  expect(unexpected).toBe(0);
+});
+
+for (const operations of [['revokePassphrase'], ['revokeSession'], ['revokePassphrase', 'revokeSession']]) {
+  test('delegated revocation uses only the authorized controls for ' + operations.join(' and '), async ({ page }) => {
+    await grant(page, operations.map(operation => 'auth.accounts.' + operation));
+    const accountOperations = Object.fromEntries(operations.map(operation => [operation, true]));
+    const errors = [], cleared = [], ended = [], reads = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/api/listHrGovernance', route => route.fulfill({ json: { status: 'success', rows: [{
+      id: 'selected', hrId: 'selected', personId: 'person', accountId: 'account', name: 'Morgan',
+      membershipStatus: 'active', accountOperations,
+      auth: { status: 'verified', ...(accountOperations.revokePassphrase ? { hasPassphrase: !cleared.length } : {}) }
+    }] } }));
+    await page.route('**/api/admin/auth/security', route => {
+      reads.push(route.request().postDataJSON());
+      if (!accountOperations.revokeSession) return route.fulfill({ status: 403, json: { status: 'forbidden' } });
+      return route.fulfill({ json: { status: 'success', accountOperations,
+        sessions: ended.length ? [] : [{ id: 'one', deviceLabel: 'Test device', lastSeenAt: '2026-12-12T02:30:00.000Z' }]
+      } });
+    });
+    for (const [path, writes] of [['passphrase', cleared], ['sessions', ended]]) {
+      await page.route('**/api/admin/auth/security/' + path + '/revoke', route => {
+        writes.push(route.request().postDataJSON());
+        return route.fulfill({ json: { status: 'success' } });
+      });
+    }
+    await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=selected');
+    await expect(page.getByRole('dialog')).toContainText('Morgan');
+    const clear = page.getByRole('button', { name: adminUi.copy_b92f43fb29, exact: true });
+    const end = page.getByRole('button', { name: hrAccountUi.endSessionTitle, exact: true });
+    await expect(page.locator('input[type=password]')).toHaveCount(0);
+    if (accountOperations.revokeSession) await expect(page.getByText('Test device', { exact: true })).toBeVisible();
+    const submit = async (button, title) => {
+      await button.click();
+      const dialog = page.getByRole('dialog', { name: title, exact: true });
+      await expect(dialog).toContainText('Morgan');
+      await dialog.getByRole('button', { name: commonCopy.confirm, exact: true }).click();
+      await expect(button).toHaveCount(0);
+    };
+    if (accountOperations.revokePassphrase) await submit(clear, hrAccountUi.copy_f8990cda8e);
+    else await expect(clear).toHaveCount(0);
+    if (accountOperations.revokeSession) await submit(end, hrAccountUi.endSessionTitle);
+    else await expect(end).toHaveCount(0);
+    expect(cleared).toEqual(accountOperations.revokePassphrase ? [{ personId: 'person' }] : []);
+    expect(ended).toEqual(accountOperations.revokeSession ? [{ personId: 'person', sessionId: 'one' }] : []);
+    expect(reads.length > 0).toBe(Boolean(accountOperations.revokeSession));
+    expect(errors).toEqual([]);
+  });
+}
+
+test('unbinding a frozen member keeps the account frozen and refreshes the WeChat status', async ({ page }) => {
+  await grant(page, ['auth.accounts.read', 'auth.accounts.unbindWechat']);
+  const accountOperations = { read: true, unbindWechat: true };
+  const writes = [];
+  await page.route('**/api/listHrGovernance', route => route.fulfill({ json: { status: 'success', rows: [{
+    id: 'member', hrId: 'member', personId: 'person', accountId: 'account', name: 'Member',
+    accountOperations, wxBindStatus: writes.length ? 'unbound' : 'bound', auth: { status: 'frozen' }
+  }] } }));
+  await page.route('**/api/admin/auth/security', route => route.fulfill({ json: {
+    status: 'success', accountExists: true, accountOperations, passphraseSet: true, bindingStatus: 'frozen'
+  } }));
+  await page.route('**/api/unbindHrWechat', route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success', unbound: true, accountStatus: 'frozen' } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const detail=page.getByRole('dialog');
+  const unbind=page.getByRole('button',{ name:adminUi.copy_b9d18e854e,exact:true });
+  await expect(detail).toContainText(hrAccountUi.copy_171e9799a7);
+  await unbind.click();
+  const confirmation=page.getByRole('dialog',{ name:adminUi.copy_b9d18e854e,exact:true });
+  await expect(confirmation).toContainText(authorization.unified.unbindWechatConfirmation);
+  await expect(confirmation.locator('.dialog-desc')).toHaveText('Member\n' + authorization.unified.unbindWechatConfirmation);
+  await confirmation.getByRole('button',{name:commonCopy.confirm,exact:true}).click();
+  await expect(detail).toContainText(hrAccountUi.copy_ba9b0425fd);
+  await expect(detail).toContainText(hrAccountUi.copy_ddaba44b59);
+  await expect(unbind).toHaveCount(0);
+  await expect(page.getByRole('button',{ name:adminUi.copy_b059d32042,exact:true })).toHaveCount(0);
+  expect(writes).toEqual([{ hrId: 'member', organizationId: 'org-1' }]);
 });
 
 test('member passphrase needs a confirmed status and distinguishes first setup from reset', async ({ page }) => {
@@ -388,7 +595,7 @@ test('member passphrase needs a confirmed status and distinguishes first setup f
     await field.fill(value);
     await submit.click();
     const modal=page.getByRole('dialog',{name:reset?authorization.capabilityNames['auth.accounts.resetPassphrase']:adminUi.copy_4a52a9d301,exact:true});
-    await expect(modal).toContainText(reset?authorization.unified.resetPassphraseConfirmation:authorization.unified.setPassphraseConfirmation);
+    await expect(modal.locator('.dialog-desc')).toHaveText('Member\n' + (reset?authorization.unified.resetPassphraseConfirmation:authorization.unified.setPassphraseConfirmation));
     await modal.getByRole('button',{name:commonCopy.confirm,exact:true}).click();
     await expect.poll(()=>writes.length).toBe(reset?2:1);
     expect(writes.at(-1)).toEqual({personId:'person',value,expectedPassphraseSet:reset});
@@ -420,7 +627,41 @@ test('policy editor saves switches and rereads authoritative values', async ({ p
   await expect(page.getByRole('checkbox',{name:adminUi.copy_c318ac62ef,exact:true})).toBeChecked();
 });
 
+test('policy time-first inputs stay independent, require a date and can be cleared', async ({ page }) => {
+  await grant(page, ['auth.policy.read', 'auth.policy.update']);
+  const saves = [];
+  let reads = 0;
+  await page.route('**/api/admin/auth/policy', route => {
+    const payload = route.request().postDataJSON();
+    if (payload.action === 'get') reads++;
+    else saves.push(payload);
+    return route.fulfill({ json: { status: 'success', policy: saves.at(-1) || { allowPassphrase: true } } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo');
+  const dates = page.locator('.profile-datetime input[type=date]');
+  const times = page.locator('.profile-datetime input[type=time]');
+  const save = page.getByRole('button', { name: adminUi.copy_7e4100d002, exact: true });
+  await times.first().fill('16:30');
+  await dates.last().fill('2026-12-31');
+  await expect(times.last()).toHaveValue('00:00');
+  await save.click();
+  await expect(dates.first()).toBeFocused();
+  expect(saves).toHaveLength(0);
+  await dates.first().fill('2026-12-30');
+  await save.click();
+  await expect.poll(() => reads).toBe(2);
+  expect(saves[0]).toMatchObject({ claimStartsAt: '2026-12-30T08:30:00Z', claimEndsAt: '2026-12-30T16:00:00Z' });
+  await expect(times.first()).toHaveValue('16:30');
+  await page.getByRole('button', { name: hrAccountUi.copy_5cde2d7c64, exact: true }).first().click();
+  await expect(times.first()).toHaveValue('');
+  await save.click();
+  await expect.poll(() => reads).toBe(3);
+  expect(saves[1]).toMatchObject({ claimStartsAt: '', claimEndsAt: '2026-12-30T16:00:00Z' });
+});
+
 test('recovery operator approves one request and rereads the cleared action', async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   await grant(page,['auth.recovery.read','auth.recovery.update','auth.accounts.update']);
   let pending='recovery-1',reads=0;
   await page.route('**/api/listHrGovernance',route=>{reads++;return route.fulfill({json:{status:'success',rows:[{id:'member',hrId:'member',personId:'person',accountId:'account',name:'Member',canRecoverAccount:true,canGlobalAccountManage:true,auth:{status:'recovery_required',pendingRecoveryId:pending}}]}});});
@@ -430,6 +671,9 @@ test('recovery operator approves one request and rereads the cleared action', as
   await page.getByRole('dialog',{name:adminUi.copy_d98f6ae430,exact:true}).getByRole('button').last().click();
   await expect.poll(()=>reads).toBeGreaterThanOrEqual(2);
   await expect(page.getByRole('button',{name:adminUi.copy_a25637362e,exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:adminUi.copy_b9d18e854e,exact:true})).toHaveCount(0);
+  await expect(page.locator('input[autocomplete="new-password"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('ordinary assignment manages venues in the same page with separate create and update grants', async ({ page }) => {
@@ -480,6 +724,99 @@ test('ordinary assignment manages permitted departments inside personnel page', 
   await expect(page).toHaveURL(/\/web\/hr\/profile$/);
 });
 
+test('member drafts survive a role recheck only for unchanged writable fields and the same open record', async ({ page }) => {
+  await grant(page, ['hr.people.read', 'hr.people.update']);
+  const rows = [{ id: 'member', name: 'Alex' }];
+  const fields = [
+    { id: 'memo', type: 'text', label: 'Note' }, { id: 'other', type: 'text', label: 'Other' },
+    { id: 'meeting', type: 'datetime', label: 'Meeting' }
+  ];
+  let values = { memo: 'base', other: 'base' }, writableFieldIds = ['memo', 'other', 'meeting'];
+  await page.route('**/api/listHrProfileAdminData', route => route.fulfill({ json: { status: 'success', rows } }));
+  await page.route('**/api/getHrPersonDetail', route => route.fulfill({ json: {
+    status: 'success', profile: rows[0], template: { id: 'template', fields }, values, writableFieldIds
+  } }));
+  const dialog = page.getByRole('dialog');
+  const note = dialog.getByLabel('Note');
+  const other = dialog.getByLabel('Other');
+  const time = dialog.getByLabel('Meeting · ' + homeCopy.text.selectTime);
+  const resume = async () => {
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(dialog).toHaveCount(0);
+    await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+  };
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  await note.fill('edit');
+  await other.fill('temporary');
+  await time.fill('16:30');
+  await resume();
+  await expect(note).toHaveValue('edit');
+  await expect(other).toHaveValue('temporary');
+  await expect(time).toHaveValue('16:30');
+  values = { memo: 'updated', other: 'base' };
+  writableFieldIds = ['memo', 'meeting'];
+  await resume();
+  await expect(note).toHaveValue('updated');
+  await expect(other).toHaveCount(0);
+  await expect(time).toHaveValue('16:30');
+  await expect(dialog.getByRole('alert')).toHaveText(homeCopy.text.profileDraftChanged);
+  await note.fill('discard');
+  await dialog.locator('.dialog-header button').click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  await expect(note).toHaveValue('updated');
+  await expect(time).toHaveValue('');
+});
+
+test('member datetime selection is confined to the selected record and retains time on save', async ({ page }) => {
+  await grant(page, ['hr.people.read', 'hr.people.update']);
+  const saves = [], rows = [{ id: 'member', name: 'Alex' }, { id: 'other', name: 'Blake' }];
+  const fields = [{ id: 'meeting', label: 'Meeting', type: 'datetime' }];
+  let reads = 0;
+  await page.route('**/api/listHrProfileAdminData', route => route.fulfill({ json: { status: 'success', rows } }));
+  await page.route('**/api/getHrPersonDetail', route => {
+    const { hrId } = route.request().postDataJSON();
+    reads++;
+    return route.fulfill({ json: { status: 'success', membershipStatus: 'active',
+      profile: rows.find(row => row.id === hrId), template: { fields }, writableFieldIds: ['meeting'],
+      values: saves.find(item => item.hrId === hrId)?.profileValues || {} } });
+  });
+  await page.route('**/api/saveHrPersonFull', route => {
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const dialog = page.getByRole('dialog');
+  const date = dialog.getByLabel('Meeting · ' + homeCopy.text.selectDate);
+  const time = dialog.getByLabel('Meeting · ' + homeCopy.text.selectTime);
+  const save = dialog.locator('button[form=hr-person-profile]');
+  await time.fill('08:15');
+  await save.click();
+  await expect(date).toBeFocused();
+  expect(saves).toHaveLength(0);
+  await dialog.locator('.dialog-header button').click();
+  await expect(dialog).toHaveCount(0);
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=other');
+  await expect(time).toHaveValue('');
+  await time.fill('16:30');
+  await date.fill('2026-12-31');
+  await save.click();
+  await expect.poll(() => reads).toBe(3);
+  expect(saves).toEqual([{ hrId: 'other', profileValues: { meeting: '2026-12-31T08:30:00Z' } }]);
+  await expect(time).toHaveValue('16:30');
+  await page.route('**/api/saveHrPersonFull', route => route.fulfill({ json: {
+    status: 'invalid_params', code: 'member_profile_form_changed'
+  } }));
+  await time.fill('14:25');
+  await save.click();
+  await expect(dialog.getByRole('alert')).toHaveText(personnelCopy.memberProfileFormChanged);
+  await expect(time).toHaveValue('14:25');
+  expect(reads).toBe(3);
+});
+
 test('personnel field editor submits only granted fields and rereads persisted values', async ({ page }) => {
   await grant(page, ['hr.people.read', 'hr.people.update']);
   let saved = 'Old phone', reads = 0;
@@ -504,6 +841,56 @@ test('personnel field editor submits only granted fields and rereads persisted v
   await dialog.locator('button[type="submit"]').click();
   await expect.poll(() => reads).toBeGreaterThan(1);
   await expect(dialog.getByLabel('Editable phone')).toHaveValue('New phone');
+});
+
+test('personnel field editor allows partial maintenance while preserving validation and self-service requirements', async ({ page }) => {
+  await grant(page, ['hr.people.read', 'hr.people.update']);
+  const fields = [
+    { id: 'email', label: 'Email', type: 'email' },
+    { id: 'major', label: 'Major', type: 'text', required: true },
+    { id: 'type', label: 'Type', type: 'sequence', required: true, options: ['A', 'B'] },
+    { id: 'date', label: 'Date', type: 'date', required: true },
+    { id: 'start', label: 'Start', type: 'datetime', required: true }
+  ];
+  let values = { email: 'old@example.com' }, reads = 0;
+  const saves = [];
+  const success = (route, payload) => route.fulfill({ json: { status: 'success', ...payload } });
+  await page.route('**/api/listHrProfileAdminData', route => success(route, { rows: [{ id: 'member', name: 'Member', assignments: [] }] }));
+  await page.route('**/api/listPersonIdentities', route => success(route, { organizations: [] }));
+  await page.route('**/api/getHrPersonDetail', route => {
+    reads++;
+    return success(route, { membershipStatus: 'active', profile: { name: 'Member' }, template: { fields },
+      values, writableFieldIds: fields.map(field => field.id), isComplete: false, reviewStatus: 'none' });
+  });
+  await page.route('**/api/saveHrPersonFull', route => {
+    const payload = route.request().postDataJSON();
+    saves.push(payload);
+    values = payload.profileValues;
+    return success(route, {});
+  });
+  await page.goto('/web/admin?subApp=hr&tab=hrInfo&hrId=member');
+  const dialog = page.getByRole('dialog');
+  const email = dialog.getByLabel('Email');
+  const save = dialog.locator('button[type="submit"]');
+  await email.fill('invalid');
+  await save.click();
+  expect(await email.evaluate(input => input.validity.typeMismatch)).toBe(true);
+  expect(saves).toEqual([]);
+  await email.fill('new@example.com');
+  await save.click();
+  await expect.poll(() => reads).toBe(2);
+  expect(saves).toEqual([{ hrId: 'member', profileValues: { email: 'new@example.com', major: '', type: '', date: '', start: '' } }]);
+  await expect(email).toHaveValue('new@example.com');
+  await expect(dialog.getByText(homeCopy.text.profileIncomplete, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(homeCopy.text.profileReviewNone, { exact: true })).toBeVisible();
+
+  await page.route('**/api/getUserHrProfile', route => success(route, { values, template: { fields, editMode: 'direct' } }));
+  await page.goto('/web/hr/profile');
+  await expect(page.locator('#profile-major')).toBeVisible();
+  expect(await page.locator('#profile-major').evaluate(input => input.validity.valueMissing)).toBe(true);
+  await expect(page.locator('form select:required')).toHaveCount(1);
+  await expect(page.locator('form input[type="date"]:required')).toHaveCount(2);
+  await expect(page.locator('form input[type="time"]:required')).toHaveCount(1);
 });
 
 test('administrator edits preserve the person association without requiring a student identifier', async ({ page }) => {

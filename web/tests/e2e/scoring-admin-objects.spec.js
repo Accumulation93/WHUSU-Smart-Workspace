@@ -69,6 +69,54 @@ test('object options remain full selection cards and object fields align while l
   expect(geometry.textarea.content).toBeLessThanOrEqual(geometry.textarea.height+1);
 });
 
+test('temporary custom and system objects survive toggles but stay out of a people activity', async ({ page }, info) => {
+  const state = await setup(page, 'activity');
+  await page.goto('/web/admin?subApp=scoring');
+  const kind = page.getByRole('combobox', { name: extension.targetKind, exact: true });
+  await page.getByLabel(ui.copy_a782814703, { exact: true }).fill('People activity');
+  await kind.selectOption('object');
+  await page.getByRole('button', { name: extension.createObject, exact: true }).click();
+  await page.getByLabel(extension.objectName, { exact: true }).fill('Local example');
+  await page.getByRole('button', { name: extension.chooseSystemObjects, exact: true }).click();
+  await page.getByRole('combobox', { name: extension.chooseSourceType, exact: true }).selectOption('hr.departments');
+  await page.getByRole('dialog').locator('.object-option').click();
+  await page.getByRole('dialog').getByRole('button', { name: picker.confirm, exact: true }).click();
+  await kind.selectOption('person');
+  await expect(page.locator('.activity-object-card')).toHaveCount(0);
+  await kind.selectOption('object');
+  await expect(page.locator('.activity-object-card')).toHaveCount(2);
+  await expect(page.locator('.activity-object-card').first()).toContainText('Local example');
+  await expect(page.locator('.activity-object-card').last()).toContainText('Source department');
+  await kind.selectOption('person');
+  await page.getByRole('button', { name: ui.copy_189d8358eb, exact: true }).click();
+  await expect(page.locator('.activity-row')).toContainText('People activity');
+  expect(state.writes).toHaveLength(1);
+  expect(state.writes[0]).toMatchObject({ targetKind: 'person', objects: [] });
+  expect(state.reads).toBeGreaterThan(1);
+  await page.locator('.activity-row').screenshot({ path: info.outputPath('person.png'), scale: 'css' });
+});
+
+test('switching to people cannot silently erase an existing activity object', async ({ page }, info) => {
+  const state = await setup(page, 'activity');
+  state.saved = { id:'activity-1', name:'Exhibits', targetKind:'object', objects, visibility:{mode:'all',assignmentIds:[]} };
+  await page.goto('/web/admin?subApp=scoring');
+  await page.getByRole('button', { name: extension.activityActions.edit, exact: true }).click();
+  const kind = page.getByRole('combobox', { name: extension.targetKind, exact: true });
+  await kind.selectOption('person');
+  const submit = page.getByRole('button', { name: ui.copy_189d8358eb, exact: true });
+  await submit.click();
+  await expect(page.getByText(extension.removeObjectsBeforePerson, { exact: true })).toBeVisible();
+  expect(state.writes).toHaveLength(0);
+  await submit.locator('xpath=ancestor::form').screenshot({ path: info.outputPath('keep-object.png'), scale: 'css' });
+  await kind.selectOption('object');
+  await expect(page.getByText(extension.removeObjectsBeforePerson, { exact: true })).toHaveCount(0);
+  await expect(page.locator('.activity-object-card')).toContainText('Custom exhibit');
+  await submit.click();
+  await expect(page.locator('.activity-object-card')).toHaveCount(0);
+  expect(state.writes).toHaveLength(1);
+  expect(state.writes[0]).toMatchObject({ targetKind: 'object', objects });
+});
+
 test('object activity saves custom and system targets, selected visibility without location then rereads',async({page},testInfo)=>{
   const state=await setup(page,'activity');
   await page.goto('/web/admin?subApp=scoring');
@@ -136,7 +184,7 @@ test('rule-only work role selects scoring assignments and object scope and rerea
   await page.getByRole('button',{name:ui.saveScorerCategory,exact:true}).click();
   await expect(page.locator('article[role="checkbox"]')).toHaveCount(1);
   await expect(page.locator('.category-list .category-role')).toHaveText([ui.copy_b9b9929aee, extension.targets]);
-  await expect(page.locator('.category-list .scope-chip')).toHaveText(extension.specifiedObjects);
+  await expect(page.locator('.category-list .category-scope strong').filter({ hasText: extension.specifiedObjects })).toHaveText(extension.specifiedObjects);
   expect(state.writes).toHaveLength(1);
   expect(state.writes[0]).toMatchObject({activityId:'activity-1',scorerSelection:'assignments',scorerAssignmentIds:['assignment-1'],clauses:[{scopeType:'specific_objects',objectIds:['object-1'],templateConfigs:[{templateId:'template-1'}]}]});
   await page.locator('article[role="checkbox"]').getByRole('button',{name:ui.copy_e040ae3016,exact:true}).click();

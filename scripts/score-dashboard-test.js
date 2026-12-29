@@ -162,6 +162,27 @@ function compare(rows, objectMode = false, stats = {}) {
   } }, copy);
 }
 
+test('调组前的答卷仍计入记录分布与部门比较，不能抵扣当前待评任务', () => {
+  const rows = [
+    { ...row(80, 1, 0), recordCount: 2, department: 'A' },
+    { ...row(70, 1, 1), department: 'B' }
+  ];
+  const stats = { recordCount: 3 };
+  const [progress, scores, records] = overview(rows, false, stats);
+  assert.equal(progress.value, '50%');
+  assert.equal(scores.value, '75');
+  assert.equal(records.value, '3');
+  assert.deepEqual(values(records.bars), ['0', '1', '1', '0']);
+  const [department] = compare(rows, false, stats);
+  const byGroup = key => department.metrics.find(item => item.key === key).rows.map(r => [r.label, r.value]);
+  assert.deepEqual(byGroup('progress'), [['B', '100%'], ['A', '0%']]);
+  assert.deepEqual(byGroup('records'), [['A', '2'], ['B', '1']]);
+
+  const historical = rows.map(item => ({ ...item, recordCount: 1, expectedScorerCount: 0, submittedScorerCount: 0 }));
+  assert.deepEqual(keys(overview(historical, false, { recordCount: 2 })), ['scores', 'records']);
+  assert.deepEqual(keys(compare(historical, false, { recordCount: 2 })[0].metrics), ['mean', 'records']);
+});
+
 test('部门、同名职能组和身份分别对比，样本随指标变化，正负分数轴以零为起点', () => {
   const a = { department: 'A', workGroup: 'A · Team', identity: 'I', personId: 'p' };
   const b = { department: 'B', workGroup: 'Team', identity: 'II', personId: 'p' };

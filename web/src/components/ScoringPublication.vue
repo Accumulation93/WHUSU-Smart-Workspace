@@ -1,4 +1,6 @@
 <template>
+  <AppLoading v-if="pending" />
+  <template v-else>
     <div v-if="tabs.length > 1" class="tabs" :class="[secondary ? 'workspace-secondary-tabs' : 'workspace-primary-tabs', { 'objective-tabs': tabs.length === 4 }]" role="tablist">
       <button v-for="item in tabs" :key="item.key" type="button" role="tab" class="tab" :class="{ 'tab-active': tab === item.key }"
         :aria-selected="tab === item.key" :disabled="saving || objectiveBusy" @click="selectTab(item.key)">{{ item.label }}</button>
@@ -32,15 +34,15 @@
         <div class="publication-stats">
           <div class="publication-stat"><strong>{{ publicationStats.count }}</strong><span>{{ showTotal ? home.publicationFilteredCount : (objectActivity ? extension.objectTotal : home.publicationCount) }}</span></div>
           <template v-if="displayMode !== 'grade'">
-            <div class="publication-stat"><strong>{{ publicationStats.max }}</strong><span>{{ home.maxScore }}</span></div>
-            <div class="publication-stat"><strong>{{ publicationStats.average }}</strong><span>{{ home.averageScore }}</span></div>
+            <div class="publication-stat"><strong>{{ publicationStats.maxScore }}</strong><span>{{ home.maxScore }}</span></div>
+            <div class="publication-stat"><strong>{{ publicationStats.avgScore }}</strong><span>{{ home.averageScore }}</span></div>
           </template>
         </div>
         <div v-if="displayMode === 'grade' && !receivingResults" class="publication-filter-row">
           <span class="field-label">{{ home.grade }}</span>
           <CompactChoiceStrip class="publication-filter-scroll" :filtered="!!filters.grade">
             <button v-for="item in grades" :key="item.grade" type="button" class="btn-quiet compact-choice"
-              :aria-pressed="filters.grade === item.grade" @click="toggleFilter('grade', item.grade)">{{ item.grade }} {{ countText(item.count) }}</button>
+              :aria-pressed="filters.grade === item.grade" @click="toggleFilter('grade', item.grade)">{{ item.grade }} {{ item.overlaps ? '' : countText(item.count) }}</button>
           </CompactChoiceStrip>
         </div>
         <div v-if="!receivingResults" class="stack result-filters">
@@ -60,14 +62,14 @@
           <button v-if="Object.values(filters).some(Boolean)" type="button" class="btn-quiet" @click="clearFilters">{{ home.clearAllFilters }}</button>
         </div>
         <div v-for="group in visibleGroups" :id="'publication-group-' + group.clauseId" :key="group.clauseId" class="publication-group">
-          <button type="button" class="publication-group-head" :aria-expanded="expanded === group.clauseId || filteredGroups.length === 1"
-            @click="expanded = expanded === group.clauseId ? '' : group.clauseId">
+          <button type="button" class="publication-group-head" :aria-expanded="expanded === group.clauseId"
+            @click="toggleGroup(group.clauseId)">
             <span class="publication-group-label">{{ group.groupLabel }}</span>
             <span v-if="group.identityLabel" class="chip chip-sky">{{ group.identityLabel }}</span>
             <span class="chip" :class="group.displayMode === 'grade' ? 'chip-orange' : 'chip-blue'">{{ group.displayMode === 'grade' ? home.grade : home.score }}</span>
             <span class="muted">{{ countText(group.memberCount) }}</span><span>{{ expanded === group.clauseId ? '▲' : '▼' }}</span>
           </button>
-          <div v-if="expanded === group.clauseId || filteredGroups.length === 1" class="stack publication-group-body">
+          <div v-if="expanded === group.clauseId" class="stack publication-group-body">
             <ScoringResultRow v-for="member in group.members" :key="member.assignmentId || member.id || member.rank" :member="member" :rank="member.rank" :mode="group.displayMode" />
             <AppLoading v-if="group.awaitingPage && !resultsError" :text="home.loadingDots" />
             <div v-if="group.hasPrevious || group.hasNext" class="row row-wrap">
@@ -114,6 +116,7 @@
       <p :key="validationAttempt.id" class="notice-line" role="alert">{{ validationAttempt.message }}</p>
     </template>
   </component>
+  </template>
 </template>
 
 <script setup>
@@ -121,7 +124,7 @@ import WorkGroupLabel from './WorkGroupLabel.vue';
 import CompactChoiceStrip from './CompactChoiceStrip.vue';
 import { workGroupsForDepartments } from '@/runtime/objectPickerFilters.js';
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import PersonnelPicker from './PersonnelPicker.vue';
 import ScoringObjectPicker from './ScoringObjectPicker.vue';
 import extension from '@/locales/zh-CN/shared/scoringExtension.js';
@@ -129,20 +132,25 @@ import ScoringResultRow from './ScoringResultRow.vue';
 import ReadonlyPersonTable from './ReadonlyPersonTable.vue';
 import homeCopy from '@/locales/zh-CN/shared/home.js';
 import publicationCopy from '@/locales/zh-CN/shared/scoringPublication.js';
+import feedback from '@/locales/zh-CN/shared/requestFeedback.js';
 import objective from '@/locales/zh-CN/shared/objectiveScoring.js';
 import { useObjectiveDirectory } from '@/runtime/objectiveDirectory.js';
 import calendarCopy from '@/locales/zh-CN/shared/calendar.js';
 import publicationView from '@/shared/scoringPublicationView.js';
+import resultStats from '@/shared/scoringPublicationStats.js';
 import copy from '@/locales/zh-CN/index.js';
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { session } from '@/runtime/session.js';
 import { showToast } from '@/runtime/notify.js';
+import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
 const props = defineProps({ secondary: Boolean, activityId: { type: String, default: null },
-  directoryLoading: Boolean, directoryError: String, scoringAvailable: Boolean, objectiveBusy: Boolean });
-const emit = defineEmits(['busy', 'availability', 'reload']);
+  pending: Boolean, directoryLoading: Boolean, directoryError: String, scoringAvailable: Boolean, objectiveBusy: Boolean });
+const emit = defineEmits(['enter', 'busy', 'availability', 'reload']);
 const home = homeCopy.text;
 const award = computed(() => objectActivity.value ? extension.objectAwardSelection : publicationCopy.awardSelection);
 const tab = ref('scoring');
+const route = useRoute();
+let requestedResults = route.name === 'scoringTasks' && route.query.tab === 'results' ? route.query.activityId : '';
 const { available: objectiveAccess, failed: objectiveFailed, loading: objectiveLoading,
   discover: discoverObjective, takeInitial: takeObjective } = useObjectiveDirectory(false);
 function hideObjective() { objectiveAccess.value = false; }
@@ -161,7 +169,8 @@ const picker = ref(null);
 const saveError = ref('');
 const saveUnknown = ref(null);
 const validationAttempt = ref(null);
-const expanded = ref('');
+const expandedMultiClause = ref('');
+const singleCollapsed = ref(false);
 const filters = reactive({ search: '', identity: '', department: '', workGroup: '', groupName: '', grade: '' });
 const groupPages = ref({});
 let active = false;
@@ -174,6 +183,11 @@ const hasMerit = computed(() => merit.value?.canDesignate === true || merit.valu
 const objectActivity = computed(() => results.value?.targetKind === 'object' || merit.value?.targetKind === 'object');
 const countText = count => (objectActivity.value ? home.publicationObjectCountValue : home.peopleCount).replace('{count}', count);
 const hasResults = computed(() => results.value?.status === 'success');
+const resultUnavailable = {
+  no_permission: publicationCopy.noViewPermission, forbidden: publicationCopy.noViewPermission,
+  not_published: publicationCopy.notPublished, activity_not_found: extension.activityUnavailable,
+  not_bound: feedback.roleUnavailable, auth_failed: feedback.sessionExpired
+};
 const readErrors = computed(() => {
   const grouped = new Map();
   for (const [label, message] of [
@@ -198,11 +212,25 @@ const tabs = computed(() => [
   ...(hasResults.value ? [{ key: 'results', label: home.results }] : []),
   ...(hasMerit.value ? [{ key: 'meritList', label: home.meritList }] : [])
 ]);
-watch([tabs, () => props.directoryLoading, loading, objectiveLoading, readErrors], () => {
+watch([tabs, () => props.directoryLoading, loading, objectiveLoading, readErrors, resultsConfirmed], () => {
   if (!active || props.directoryLoading) return;
+  if (requestedResults && requestedResults === activityId.value && !resultsError.value && !discoveryError.value) {
+    if (resultsConfirmed.value) tab.value = 'results';
+    else if (Object.hasOwn(resultUnavailable, results.value?.status)) {
+      requestedResults = '';
+      showToast(resultUnavailable[results.value.status]);
+    } else return;
+  }
   if (!tabs.value.some(item => item.key === tab.value)) tab.value = tabs.value[0]?.key || 'scoring';
-  if (!loading.value && !objectiveLoading.value) emit('availability', Boolean(tabs.value.length || readErrors.value.length));
+  if (tabs.value.length || readErrors.value.length) emit('availability', true);
+  else if (!loading.value && !objectiveLoading.value) emit('availability', false);
 });
+watch([() => props.pending, tab, resultsConfirmed], () => {
+  if (!requestedResults || !active || props.pending || !resultsConfirmed.value || tab.value !== 'results'
+    || activityId.value !== requestedResults || route.query.activityId !== requestedResults || route.query.tab !== 'results') return;
+  requestedResults = '';
+  completeMessageReceipt(route);
+}, { flush: 'post' });
 const panelData = computed(() => tab.value === 'results' ? results.value : merit.value);
 const displayMode = computed(() => {
   const rows = results.value?.groups;
@@ -220,7 +248,8 @@ const groups = computed(() => (results.value?.groups || []).map(group => ({ ...g
   members: resultMembers(group.members || [], group.displayMode) })));
 const members = computed(() => groups.value.length ? groups.value.flatMap(group => group.members)
   : resultMembers(results.value?.results || [], displayMode.value));
-const memberCount = computed(() => results.value?.page?.total ?? members.value.length);
+const fullStats = computed(() => resultStats.summary(groups.value, members.value, displayMode.value, results.value?.page));
+const memberCount = computed(() => fullStats.value.count);
 const receivingResults = computed(() => Boolean(results.value?.page?.next));
 function groupId(row) { return JSON.stringify([row.department || '', row.workGroup]); }
 function matches(member) {
@@ -234,7 +263,17 @@ const filteredGroups = computed(() => Object.values(filters).some(Boolean) ? gro
   return { ...group, members: rows, memberCount: rows.length };
 }).filter(group => group.memberCount) : groups.value);
 const visibleGroups = computed(() => filteredGroups.value.map(group => publicationView.resultPage(group, groupPages.value[group.clauseId])));
-watch(filters, () => { groupPages.value = {}; });
+const expanded = computed(() => filteredGroups.value.length === 1
+  ? (singleCollapsed.value ? '' : filteredGroups.value[0].clauseId) : expandedMultiClause.value);
+function toggleGroup(id) {
+  if (filteredGroups.value.length === 1) singleCollapsed.value = !singleCollapsed.value;
+  else expandedMultiClause.value = expandedMultiClause.value === id ? '' : id;
+}
+function resetGroupPages() {
+  groupPages.value = {};
+  singleCollapsed.value = false;
+}
+watch(filters, resetGroupPages);
 const filterFields = computed(() => objectActivity.value ? [{ key: 'groupName', label: extension.objectGroup }] : [{ key: 'identity', label: home.identity }, { key: 'department', label: home.department }, { key: 'workGroup', label: home.workGroup }]);
 const workGroups = computed(() => {
   const groups = new Map();
@@ -250,24 +289,9 @@ watch(workGroups, choices => {
 });
 const options = key => key === 'workGroup' ? workGroups.value
   : [...new Set(members.value.map(member => member[key]).filter(Boolean))].sort().map(name => ({ id: name, name }));
-const grades = computed(() => {
-  const counts = new Map();
-  for (const member of members.value) { const grade = member.grade || home.unrated; counts.set(grade, (counts.get(grade) || 0) + 1); }
-  return Array.from(counts, ([grade, count]) => ({ grade, count }));
-});
-const scoreStats = computed(() => {
-  if (!filteredMembers.value.length || displayMode.value === 'grade'
-    || filteredGroups.value.some(group => group.displayMode === 'grade') || filteredMembers.value.some(member => member.grade)) {
-    return { max: '--', average: '--' };
-  }
-  const scores = filteredMembers.value.map(member => parseFloat(member.finalScore) || 0);
-  return { max: scores.reduce((max, score) => Math.max(max, score), -Infinity).toFixed(1), average: (scores.reduce((sum, score) => sum + score, 0) / scores.length).toFixed(1) };
-});
-const publicationStats = computed(() => {
-  const stats = results.value?.page?.stats;
-  if (stats && !Object.values(filters).some(Boolean)) return { count: stats.count, max: stats.maxScore, average: stats.avgScore };
-  return { count: filteredMembers.value.length, ...scoreStats.value };
-});
+const grades = computed(() => resultStats.gradeDistribution(members.value, home.unrated));
+const publicationStats = computed(() => Object.values(filters).some(Boolean) && !receivingResults.value
+  ? resultStats.summary(filteredGroups.value, filteredMembers.value, displayMode.value) : fullStats.value);
 const showTotal = computed(() => publicationStats.value.count !== memberCount.value);
 const meritGroups = computed(() => publicationView.awardGroups(merit.value || {}, homeCopy, award.value, extension).map(group => ({ ...group,
   people: group.members.map(member => ({ name: member.name, assignmentId: member.targetAssignmentId || member.assignmentId, hrId: member.targetHrId,
@@ -280,7 +304,11 @@ async function changeResultPage(group, step) {
   await nextTick();
   document.getElementById('publication-group-' + group.clauseId)?.scrollIntoView({ block: 'start' });
 }
-function selectTab(key) { if (!saving.value && !props.objectiveBusy) tab.value = key; }
+function selectTab(key) {
+  if (saving.value || props.objectiveBusy) return;
+  requestedResults = '';
+  tab.value = key;
+}
 async function discover() {
   const request = ++generation;
   const expected = scope();
@@ -293,7 +321,7 @@ async function discover() {
     if (!current()) return;
     if (!Object.hasOwn(response, 'activity')) throw new Error();
     const id = response.activity?.id || '';
-    if (id !== activityId.value) { results.value = null; merit.value = null; savedMeritRefreshFailed.value = false; clearFilters(); expanded.value = ''; }
+    if (id !== activityId.value) { results.value = null; merit.value = null; savedMeritRefreshFailed.value = false; clearFilters(); expandedMultiClause.value = ''; }
     activityId.value = id; discoveryError.value = ''; resultsError.value = ''; meritError.value = '';
     if (id) { await refresh(); return; }
   } catch (error) {
@@ -321,21 +349,21 @@ async function refresh(retryOnly = false) {
       if (response.status === 'success' && (name === 'getPublicResults' ? !Array.isArray(response.groups) && !Array.isArray(response.results) : !Array.isArray(response.meritList))) throw new Error();
       value.value = response; notice.value = '';
       if (!isResults) savedMeritRefreshFailed.value = false;
-      if (isResults) groupPages.value = {};
+      if (isResults) resetGroupPages();
       while (isResults && response.page?.next) {
         const next = await callApi(name, { activityId: id, batch: true, cursor: response.page.next });
         if (!current()) return;
         if (['no_permission', 'not_published'].includes(next.status)) { value.value = next; break; }
         requireSuccess(next);
-        if (next.page && !next.page.offset) { groupPages.value = {}; clearFilters(); }
+        if (next.page && !next.page.offset) { resetGroupPages(); clearFilters(); }
         response = publicationView.appendResultBatch(response, next);
         value.value = response;
       }
       if (isResults) resultsConfirmed.value = value.value.status === 'success';
     } catch (error) {
       if (!current()) return;
-      if (error.statusCode === 403 || error.status === 'forbidden' || error.status === 'no_permission') {
-        value.value = { status: 'no_permission' };
+      if (error.statusCode === 403 || Object.hasOwn(resultUnavailable, error.status)) {
+        value.value = { status: Object.hasOwn(resultUnavailable, error.status) ? error.status : 'no_permission' };
         notice.value = '';
       } else {
         notice.value = errorText(error, copy.scoring.loadFailed);
@@ -444,19 +472,24 @@ function clearMeritEditor() {
   meritReloading.value = false;
 }
 watch(scope, () => {
+  requestedResults = '';
   clearMeritEditor();
   results.value = null;
   merit.value = null;
   activityId.value = '';
   if (active) discover();
 });
-watch(() => props.activityId, () => { generation++; clearMeritEditor(); results.value = null; merit.value = null; if (active) discover(); });
+watch(() => props.activityId, id => {
+  if (id !== requestedResults) requestedResults = '';
+  generation++; clearMeritEditor(); results.value = null; merit.value = null;
+  if (active) discover();
+});
 watch(() => saving.value || !!picker.value || meritReloading.value, value => emit('busy', value), { flush: 'sync' });
 onBeforeRouteLeave(() => session.status !== 'authenticated' || (!saving.value && !props.objectiveBusy));
-function activate() { if (!active) { active = true; discover(); } }
+function activate() { if (!active) { active = true; emit('enter'); discover(); } }
 onMounted(activate);
 onActivated(activate);
-onDeactivated(() => { active = false; generation++; clearMeritEditor(); });
+onDeactivated(() => { active = false; requestedResults = ''; generation++; clearMeritEditor(); });
 onBeforeUnmount(() => { active = false; generation++; clearMeritEditor(); results.value = null; merit.value = null; });
 </script>
 

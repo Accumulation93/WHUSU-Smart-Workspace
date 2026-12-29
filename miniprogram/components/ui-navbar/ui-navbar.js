@@ -9,6 +9,8 @@ const draftLeave = require('../../utils/draftLeave');
 const BRAND = copy.brandName;
 const BRAND_SUFFIX = ' - ' + BRAND;
 const FALLBACK_WINDOW_WIDTH = 375;
+// 品牌后缀含 5 个汉字、5 个拉丁字母和分隔符，按字体较宽的一档预留。
+const BRAND_SUFFIX_EM = 10.25;
 
 function withBrandSuffix(title) {
   const text = String(title === null || title === undefined ? '' : title).trim();
@@ -31,7 +33,7 @@ function readPageDepth() {
  * 全站统一顶栏。页面把 `<ui-navbar title="{{navigationTitle}}" />` 放在模板第一行即可：
  * 组件自己量状态栏与胶囊位置、自己固定定位、自己占位，页面不再需要算高度。
  *
- * 标题带“ - WHUSU智慧工作台”后缀，先让出居中留白，窄屏允许换行。
+ * 完整标题先借用左侧留白，仍放不下时才按可用宽度收紧，始终单行。
  * 返回键默认“有上一页才显示”，与微信原生一致；
  * 左侧放自定义内容时传 leftMode="slot"。
  */
@@ -60,6 +62,7 @@ Component({
     headingText: BRAND,
     headingLeft: 0,
     headingBalance: 0,
+    headingFit: 0,
     showBack: false,
     backAria: copy.backAria,
     refreshingText: copy.refreshing
@@ -129,7 +132,8 @@ Component({
         showBack: showBack,
         headingText: heading.text,
         headingLeft: heading.left,
-        headingBalance: heading.balance
+        headingBalance: heading.balance,
+        headingFit: heading.fit
       });
       // 顶栏占位与宿主已有的可用高度必须来自同一次测量，避免返回后仍保留横屏补偿。
       const host = this._hostPage;
@@ -145,9 +149,11 @@ Component({
       const hasLeftControl = leftMode === 'slot' || showBack;
       // 预留左侧 20rpx 内边距、64rpx 按钮和间距，平板使用固定尺寸。
       const controlEnd = screenWidth < 520 ? Math.ceil(screenWidth * 84 / 750) : 48;
-      const left = hasLeftControl ? Math.max(56, controlEnd + 8) : 12;
-      // 对称留白只占空余空间，让实际排版决定何时向左借位。
-      return { text, left, balance: Math.max(0, capsuleInset - left) };
+      const left = hasLeftControl ? controlEnd + 8 : 12;
+      // 只限制标题上限。使用完整安全区计算，不扣掉可收缩的对称留白。
+      const titleLength = text === BRAND ? 0 : text.length - BRAND_SUFFIX.length;
+      const fit = Math.max(1, screenWidth - left - capsuleInset - 2) / (titleLength + BRAND_SUFFIX_EM);
+      return { text, left, balance: Math.max(0, capsuleInset - left), fit };
     },
 
     onBackTap() {

@@ -19,6 +19,8 @@ const details = (...scorerTargetRows) => ({ status: 'success', activity: { id: '
 function fixture() {
   let definition;
   const messages = [];
+  const sheets = [];
+  const files = [];
   const snapshot = { orgId: 'org', contextId: 'ctx', role: 'user' };
   const session = {};
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../miniprogram/utils/orgSession.js'), 'utf8'), {
@@ -26,14 +28,17 @@ function fixture() {
   });
   vm.runInNewContext(fs.readFileSync(file, 'utf8'), {
     Page(value) { definition = value; },
+    setTimeout, clearTimeout,
     require(id) {
       if (id.endsWith('/orgSession')) return session.exports;
+      if (id.endsWith('/appToast')) return { showActionSheet: options => sheets.push(options) };
+      if (id.endsWith('/tableFile')) return { saveAndShareFile: (...args) => files.push(args) };
       if (id.endsWith('/actionFeedback')) return reason => messages.push(reason);
       if (id.endsWith('/participantTags') || id.endsWith('/workGroupScope') || id.includes('/locales/')) return pageRequire(id);
       return {};
     }
   });
-  const page = { ...definition, messages, snapshot, setData(patch) {
+  const page = { ...definition, messages, snapshot, sheets, files, setData(patch) {
     for (const [key, value] of Object.entries(patch)) {
       const parts = key.split('.');
       const last = parts.pop();
@@ -231,4 +236,175 @@ test('目录读取失败后重试至另一类活动，清除上一活动的岗�
   assert.deepEqual(Array.from(page.data.filterOptions.workGroups, item => item.label), [all,'W']);
   assert.equal(page.data.workGroupIndex, 0);
   assert.equal(page.data.scorerRows.length, 1);
+});
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+const input = (page, value) => page.onKeywordInput(tap({}, value));
+const exportMenu = (page, report = 'summary') => page.exportCurrentViewUnified(tap({ report }));
+const batch = scorers => ({ status: 'success', scorers, filterOptions: { departments: ['D','E'], identities: ['R'] } });
+
+test('评分人任务清空搜索立即重读两页，返回前不可导出，导出结果与当前 54 人一致', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = fixture();
+  const rows = Array.from({length: 54}, (_, i) => ({ ...row(i), scorerName: i ? 'B' + i : 'A' }));
+  const calls = [];
+  let complete;
+  page.callCloud = async (name, body) => {
+    calls.push({ name, ...body });
+    const found = rows.filter(r => r.scorerName.includes(body.filters.keyword));
+    if (name === 'exportScorerTaskStatus') return { status: 'success', fileContent: found.map(r => r.scorerKey).join(',') };
+    if (body.offset) await new Promise(resolve => { complete = resolve; });
+    return { ...batch(found.slice(body.offset, body.offset + 50)), pagination: {
+      hasMore: body.offset + 50 < found.length, total: found.length, nextOffset: body.offset + 50
+    } };
+  };
+  input(page, 'A');
+  exportMenu(page);
+  assert.equal(page.sheets.length, 0);
+  page.onKeywordConfirm(tap({}, 'A'));
+  await flush();
+  t.mock.timers.tick(1000);
+  assert.equal(calls.length, 1);
+  assert.equal(page.data.scorerRows.length, 1);
+  exportMenu(page);
+  const previous = page.sheets.shift();
+  input(page, '');
+  assert.equal(calls.length, 2);
+  assert.equal(page.data.tasksReady, false);
+  assert.equal(page.data.scorerRows.length, 0);
+  await flush();
+  assert.deepEqual(calls.map(c => c.offset), [0, 0, 50]);
+  exportMenu(page);
+  await page._doExportCurrentView('detail', 'csv');
+  assert.equal(page.sheets.length, 0);
+  complete();
+  await flush();
+  assert.equal(page.data.scorerRows.length, 54);
+  previous.success({ tapIndex: 1 });
+  assert.equal(calls.length, 3);
+  exportMenu(page);
+  page.sheets.shift().success({ tapIndex: 0 });
+  await flush();
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3].name, 'exportScorerTaskStatus');
+  assert.equal(calls[3].filters.keyword, '');
+  assert.equal(page.files[0][0], page.data.scorerRows.map(r => r.scorerKey).join(','));
+});
+
+test('连续输入只查询最后一次，旧页请求在防抖期返回不改名单、不再取续页', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = fixture();
+  const queries = [];
+  let finishOld;
+  page.callCloud = async (name, body) => {
+    queries.push(body.filters.keyword);
+    if (queries.length === 1) return new Promise(resolve => { finishOld = resolve; });
+    return batch([{ ...row(2), scorerName: body.filters.keyword }]);
+  };
+  const old = page.loadData();
+  input(page, 'X');
+  input(page, 'XY');
+  input(page, 'XYZ');
+  finishOld({ ...batch([row(0)]), pagination: {hasMore: true, nextOffset: 1, total: 2} });
+  await old;
+  assert.deepEqual(queries, ['']);
+  exportMenu(page);
+  assert.equal(page.sheets.length, 0);
+  t.mock.timers.tick(1000);
+  await flush();
+  page.onKeywordConfirm(tap({}, 'XYZ'));
+  assert.deepEqual(queries, ['', 'XYZ']);
+  assert.equal(page.data.scorerRows[0].scorerName, 'XYZ');
+});
+
+test('粘贴后切同名职能组立刻按所属部门查询，迟到旧回包不使导出条件回退', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = fixture();
+  const calls = [];
+  let stale;
+  page.callCloud = async (name, body) => {
+    calls.push({ name, ...body });
+    if (name === 'exportScorerTaskStatus') return { status:'success', fileContent:body.filters.department };
+    if (calls.length === 1) return batch([row(1), row(50)]);
+    if (calls.length === 2) return new Promise(resolve => { stale = resolve; });
+    return batch([row(50)]);
+  };
+  await page.loadData();
+  const all = page.data.filters.department;
+  input(page, 'A');
+  page.onFilterChange(tap({field: 'workGroup', department: all}, '1'));
+  page.onFilterChange(tap({field: 'workGroup', department: all}, '2'));
+  await flush();
+  stale(batch([row(1)]));
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(calls.length, 3);
+  assert.equal(page.data.scorerRows[0].department, 'E');
+  exportMenu(page, 'detail');
+  page.sheets.shift().success({ tapIndex: 1 });
+  await flush();
+  assert.equal(calls[3].reportType, 'detail');
+  assert.equal(calls[3].format, 'excel');
+  assert.deepEqual({ ...calls[3].filters }, { identity: all, department: 'E', workGroup: 'M', keyword: 'A' });
+  assert.equal(page.files[0][0], 'E');
+});
+
+test('对象任务查询失败不能导出，重试零条允许导出表头，切活动后旧表单不可复用', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = fixture();
+  page.data.targetKind = 'object';
+  page.data.activities = [{id: 'b', targetKind: 'person'}];
+  const calls = [];
+  const activity = { id: 'a', targetKind: 'object' };
+  page.callCloud = async (name, body) => {
+    calls.push({ name, ...body });
+    if (name === 'exportScorerTaskStatus') return { status: 'success', fileContent: 'header' };
+    if (name === 'getScorerTaskStatus') return batch([row(0)]);
+    if (calls.length === 2) throw new Error('offline');
+    return { status: 'success', activity, scorerCompletionRows: [row(0)] };
+  };
+  await page.loadData();
+  input(page, 'Nobody');
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.deepEqual(page.messages, ['read']);
+  assert.equal(page.data.loading, false);
+  exportMenu(page);
+  assert.equal(page.sheets.length, 0);
+  await page.loadData();
+  assert.equal(page.data.scorerRows.length, 0);
+  exportMenu(page);
+  page.sheets.shift().success({tapIndex: 0});
+  await flush();
+  assert.equal(calls[3].filters.keyword, 'Nobody');
+  assert.equal(page.files[0][0], 'header');
+  exportMenu(page);
+  page.onActivityChange({ detail: { activityId: 'b' } });
+  await flush();
+  page.sheets.shift().success({tapIndex: 0});
+  assert.equal(calls.length, 5);
+  assert.equal(calls.at(-1).activityId, 'b');
+  assert.equal(calls.at(-1).filters.keyword, '');
+});
+
+test('评分任务搜索切后台停止计时，返回仅恢复一次，卸载后不再请求', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = fixture();
+  const queries = [];
+  page.callCloud = async (name, body) => {
+    queries.push(body.filters.keyword);
+    return batch([row(1)]);
+  };
+  page.onShow();
+  input(page, 'A');
+  page.onHide();
+  t.mock.timers.tick(1000);
+  assert.equal(queries.length, 0);
+  page.onShow();
+  await flush();
+  assert.deepEqual(queries, ['A']);
+  input(page, 'B');
+  page.onUnload();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(queries, ['A']);
 });

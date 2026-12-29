@@ -255,8 +255,12 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
       is_unknown: index < 4 ? 1 : 0
     }))
   };
-  scoreRecordModel.getRuleCalculationBatch = async () => [previousSameRule];
-  scoreRecordModel.getScorerActivityCalculationBatch = async () => [previousSameRule, previousOtherRule];
+  let historyReads = 0;
+  scoreRecordModel.getScorerActivityCalculationBatch = async (activityId, orgId, subject, cursor, limit) => {
+    assert.deepEqual([activityId, orgId, subject, cursor, limit], ['activity-1', 'org-1', 'assignment:scorer-1', null, 256]);
+    historyReads++;
+    return [previousSameRule, previousOtherRule];
+  };
   scoreAnswerModel.getCalculationScores = async (recordIds) => recordIds.flatMap(id => answerMap[id] || []);
   const connection = {
     async query(sql) {
@@ -308,6 +312,7 @@ function historicalSnapshot(recordId, ruleId, templateId, allowedCount, unknownI
     ruleId: 'rule-a'
   };
   const violation = await route.__test.enforceAggregateUnknownRatios(connection, submission);
+  assert.equal(historyReads, 1, '两种累计限制共用一次本人答卷查询');
   assert.strictEqual(violation.status, 'unknown_ratio_exceeded');
   assert.strictEqual(violation.scopeType, 'scorer_activity_total',
     '前两层未超限、跨全部规则累计超限时仍必须拒绝，三层限制同时生效');

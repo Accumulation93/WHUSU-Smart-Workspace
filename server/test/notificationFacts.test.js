@@ -70,7 +70,11 @@ test('资料仅本人、迁移需当前权限、公示需同岗查看规则，�
       assert.deepEqual(params, ['org', 'org', ['migration']]);
       return [[{ id: 'migration', status: 'executed', source_name: '来源', target_name: '目标' }]];
     }
-    if (sql.includes('FROM result_publications')) return [[{ id: 'pub', name: '活动' }]];
+    if (sql.includes('FROM result_publications')) {
+      assert.match(sql, /p\.activity_id,a\.name,a\.visibility_json/);
+      assert.deepEqual(params, ['org', ['pub']]);
+      return [[{ id: 'pub', name: '活动', activity_id: 'score', visibility_json: visibility }]];
+    }
     if (sql.includes('FROM pub_view_rules')) {
       assert.match(sql, /EXISTS \(SELECT 1 FROM pub_view_rule_clauses c WHERE c.rule_id=v.id AND c.org_id=v.org_id\)/);
       return [hasPublicationClause ? [{ publication_id: 'pub', department_id: 'dep', identity_id: 'role',
@@ -78,6 +82,7 @@ test('资料仅本人、迁移需当前权限、公示需同岗查看规则，�
     }
     throw new Error(sql);
   } };
+  let visibility = { mode: 'specified', assignmentIds: [], conditionGroups: [{ identityCategoryIds: ['role'] }] };
   const rows = [{ id: 'profileNotice', type: 'hr_profile_rejected', target_id: 'hr', event_key: 'hr-profile-review:profile:2026-11-10 00:00:00' },
     { id: 'migrationNotice', type: 'hr_profile_migration', target_id: 'migration', description: '旧迁移文案' },
     { id: 'pubNotice', type: 'score_results_published', target_id: 'pub' }];
@@ -86,6 +91,18 @@ test('资料仅本人、迁移需当前权限、公示需同岗查看规则，�
   assert.equal(values[0].displayFacts.event.reason, '资料不全');
   assert.deepEqual(values[1].displayFacts, { sourceOrganizationName: '来源', targetOrganizationName: '目标', current: { status: 'executed' } });
   assert.equal(values[2].displayFacts.businessTitle, '活动');
+  assert.equal(values[2].publicationActivityId, 'score');
+  for (const excluded of ['scoring.currentActivity', 'scoring.publishedResults']) {
+    const [restricted] = await project(connection, [rows[2]], { personId: 'p', assignmentId: 'job' }, 'org',
+      { detailAllowed: resource => resource.type !== excluded }, {});
+    assert.equal(restricted.publicationActivityId, '');
+    assert.deepEqual(restricted.displayFacts, {});
+  }
+  visibility = { mode: 'specified', assignmentIds: ['other'] };
+  const [hidden] = await project(connection, [rows[2]], { personId: 'p', assignmentId: 'job' }, 'org', { detailAllowed: () => true }, {});
+  assert.equal(hidden.publicationActivityId, '');
+  assert.deepEqual(hidden.displayFacts, {});
+  visibility = null;
   const denied = await project(connection, rows, { personId: 'other' }, 'org', { detailAllowed: () => false }, {});
   assert.ok(denied.every(row => Object.keys(row.displayFacts).length === 0));
   viewerNature = 'other';

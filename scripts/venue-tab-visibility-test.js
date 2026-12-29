@@ -145,7 +145,7 @@ test('重新核对权限失败后，迟到的场地目录和事由不能覆盖�
   assert.equal(page.data.venueAccessError, feedback.readFailed);
 });
 
-test('权限拒绝后重试，等待期间清除旧拒绝，成功后才恢复可见项', async () => {
+test('权限拒绝后重试，等待期间只显示加载，成功后才恢复可见项', async () => {
   const { page, state } = setup({ access: Object.assign(new Error('denied'), { statusCode: 403 }) });
   await page.refreshManagementAccess(true);
   assert.equal(page.data.venueAccessError, feedback.forbidden);
@@ -160,7 +160,8 @@ test('权限拒绝后重试，等待期间清除旧拒绝，成功后才恢复�
   assert.equal(page.data.venueAccessError, '');
 });
 
-test('管理直达和普通直达都先核对可用项，按权限读取场地目录和事由', async () => {
+test('管理直达和普通直达都先确定可用项，首帧不展示未确认的场地目录或空状态', async () => {
+  const markup = read(path.join(root, 'venueBooking/venueBooking.wxml'));
   for (const management of [true, false]) {
     let finish;
     const { page, calls } = setup({ access: new Promise(resolve => { finish = resolve; }) });
@@ -171,11 +172,14 @@ test('管理直达和普通直达都先核对可用项，按权限读取场地�
     assert.deepEqual(calls, []);
     assert.equal(page.data.venueTabs.browse, undefined);
     finish(management ? rights([purposes], [purposes]) : rights([browse]));
-    await flush();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(page.data.activeTab, management ? 'management' : 'browse');
     assert.equal(calls.filter(key => key === 'loadVenues').length, management ? 0 : 1);
     assert.equal(calls.filter(key => key === 'loadPurposes').length, management ? 0 : 1);
   }
+  assert.ok(markup.includes("wx:elif=\"{{activeTab === 'browse' && venueTabs.browse}}\""));
+  assert.ok(markup.includes("<app-loading wx:elif=\"{{activeTab === 'browse'}}\" />"), '独立等待状态应使用默认居中加载，禁止内联转圈');
+  assert.ok(markup.includes('wx:if="{{!loading && !venues.length}}"'));
 });
 
 test('无岗位仅浏览，单个选项不显示切换栏，点击隐藏项无效', async () => {
@@ -281,6 +285,7 @@ test('单项时保留正文，切换控件按可用项数显示', () => {
   for (const condition of ['showVenueTabs', 'venueTabs.browse', 'venueTabs.bookings', 'venueTabs.approvals',
     'managementAvailable', 'historyAvailable']) assert.ok(booking.includes('wx:if="{{' + condition + '}}"'));
   const management = read(path.join(root, 'venueManage/venueManagementContent.wxml'));
+  assert.ok(management.includes('<app-loading wx:elif="{{!pendingPermissionReady}}" />'), '管理权限等待与场地入口使用相同的居中加载');
   assert.ok(management.includes('hasPermission && visibleTabs.length > 1'));
   assert.ok(management.includes('wx:if="{{ruleTabs.length > 1}}"'));
 });

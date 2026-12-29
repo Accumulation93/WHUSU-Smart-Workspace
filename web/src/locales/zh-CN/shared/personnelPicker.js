@@ -27,7 +27,7 @@ const sharedModule = Object.freeze({
   noSelection: '当前未选择任何内容，确认后将清空原有选择。',
   loadingAssignments: '正在加载可选工作角色',
   emptyAssignments: '暂无可选的工作角色',
-  noMatchingAssignments: '没有工作角色符合筛选条件',
+  noMatchingAssignments: '没有符合条件的工作角色',
   unnamed: '未命名人员',
   assignmentUnavailable: '暂时无法获取工作角色信息',
   selectedPeopleCount: function(count) {

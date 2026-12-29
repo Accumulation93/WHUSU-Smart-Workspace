@@ -10,14 +10,15 @@ if(this._pageVisible===false)return Promise.reject({status:'request_cancelled',s
 const visibilityGeneration=this._pageVisibilityGeneration;
 const organizationSnapshot=orgSession.getSnapshot();
 return callFunction({name,data,timeout:requestOptions.timeout}).then((result)=>{
-if(this._pageVisible===false||this._pageVisibilityGeneration!==visibilityGeneration|| !orgSession.isCurrent(organizationSnapshot)){
+
+const keepReceipt=name==='saveScoreActivity'&&this._activitySave
+&&this._activitySave===requestOptions.activityReceipt&&this._activitySave.id===data.id
+&&this._activitySave.revision===this._activityDraftRevision;
+if(!orgSession.isCurrent(organizationSnapshot)
+||(!keepReceipt&&(this._pageVisible===false||this._pageVisibilityGeneration!==visibilityGeneration))){
 return Promise.reject({status:'request_cancelled',silent:true});
 }
-if(result.status==='error'&&result.message){
-}
 return result;
-}).catch((err)=>{
-return Promise.reject(err);
 });
 }
 }

@@ -12,7 +12,6 @@
 .page {
   position: relative;
   z-index: 0;
-  animation: var(--ui-animation-enter);
 }
 
 .page::before,
@@ -48,7 +47,6 @@
   box-shadow: var(--ui-card-shadow);
   backdrop-filter: var(--ui-surface-blur);
   -webkit-backdrop-filter: var(--ui-surface-blur);
-  animation: var(--ui-animation-card);
 }
 
 .list-row {
@@ -906,28 +904,6 @@ input[type="search"]:has(+ :is(.app-search-clear, .search-clear))::-webkit-searc
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-}
-
-/* ---------- 动画 ---------- */
-
-@keyframes serviceCardIn {
-  from {
-    opacity: 0.01;
-    filter: blur(1px) saturate(0.98);
-  }
-  to {
-    opacity: 1;
-    filter: blur(0) saturate(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .card,
-  .page,
-  .app-grid-item,
-  .tile {
-    animation: none;
-  }
 }
 
 /* ---------- 分区标题：与小程序 portal.wxss 的实际渲染一致 ---------- */

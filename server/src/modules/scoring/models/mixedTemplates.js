@@ -2,6 +2,7 @@
 
 const { generateId } = require('../../../utils/helpers');
 const objective = require('./objectiveRule');
+const { lockEntryRecords: records } = require('./rescoreImpact');
 const extension = require('./activityExtension');
 const labels = require('../../../locales/zh-CN/scoringExtension');
 const { matchesScorer, matchesTarget } = require('../services/scoreExpectations');
@@ -52,19 +53,10 @@ async function linkedRules(connection, orgId, activityId) {
 async function lock(connection, orgId, ruleId) {
   if (!ruleId) return [];
   const [rows] = await connection.query(
-    'SELECT * FROM score_objective_items WHERE org_id=? AND rule_id=? ORDER BY id FOR UPDATE', [orgId, ruleId]);
+    `SELECT i.*,a.target_kind FROM score_objective_items i
+       JOIN score_activities a ON a.org_id=i.org_id AND a.id=i.activity_id
+      WHERE i.org_id=? AND i.rule_id=? ORDER BY i.id FOR UPDATE`, [orgId, ruleId]);
   return rows;
-}
-
-async function records(connection, orgId, items) {
-  if (!items.length) return [];
-  const byId = new Map(items.map(row => [row.id, row]));
-  const [rows] = await connection.query(
-    'SELECT item_id,target_id,imported_by FROM score_objective_values WHERE org_id=? AND item_id IN (?) ORDER BY item_id,target_id FOR UPDATE',
-    [orgId, [...byId.keys()]]);
-  return rows.map(row => ({ id: JSON.stringify([row.item_id, row.target_id]), rule_id: byId.get(row.item_id).rule_id,
-    scorer_subject_key: row.imported_by, target_subject_key: row.target_id,
-    revision_number: byId.get(row.item_id).revision }));
 }
 
 function sorted(values) {

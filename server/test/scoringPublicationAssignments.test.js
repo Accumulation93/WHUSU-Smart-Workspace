@@ -33,6 +33,7 @@ const viewer = {
 };
 
 const lookups = {
+  natures: [{ id: 'staff', name: '专职' }, { id: 'liaison', name: '兼职' }],
   departmentsById: new Map([['department-a', '部门甲'], ['department-b', '部门乙']]),
   identitiesById: new Map([['identity-target', '目标身份']]),
   workGroupsById: new Map([['work-group-a', '职能组甲']])
@@ -65,6 +66,13 @@ assert.strictEqual(candidatePresentation.rows.length, 3, '候选人必须来自�
 assert.strictEqual(candidatePresentation.needsAssignmentDisambiguation, true);
 const personOneRows = candidatePresentation.rows.filter((row) => row.personId === 'person-1');
 assert.strictEqual(personOneRows.length, 2, '同一自然人的两个符合条件岗位需要分别返回');
+assert.deepStrictEqual(personOneRows.map(row => [row.assignmentId, row.assignmentNature, row.assignmentNatureName]), [
+  ['assignment-a', 'staff', '专职'], ['assignment-b', 'liaison', '兼职']
+]);
+const missingNature = publicationAssignments.buildDesignationCandidates(
+  assignments, [allPeopleClause], viewer, { ...lookups, natures: [lookups.natures[0]] }
+).rows.find(row => row.assignmentId === 'assignment-b');
+assert.strictEqual(missingNature.assignmentNatureName, '', '当前组织没有对应名称时不得用编号或同一人的其他任职代替');
 personOneRows.forEach((row) => {
   assert.strictEqual(row.id, row.assignmentId, '候选主键必须是岗位 ID');
   assert.strictEqual(row.targetAssignmentId, row.assignmentId);
@@ -143,9 +151,10 @@ assert.strictEqual(renamedDesignation.assignmentLabel, '历史身份 · 历史�
   '字典改名后，无预生成标签的历史岗位仍须使用记录中的名称');
 const unnamedHistoricalDesignation = publicationAssignments.buildDesignationPresentation({
   id: 'designation-unnamed', target_context_snapshot: {
-    assignmentId: 'assignment-a', departmentId: 'department-a', identityCategoryId: 'identity-target'
+    assignmentId: 'assignment-a', departmentId: 'department-a', identityCategoryId: 'identity-target', assignmentNature: 'staff'
   }
 }, lookups);
+assert.strictEqual(unnamedHistoricalDesignation.assignmentNatureName || '', '', '当前候选人的性质名称不能回填到历史记录');
 assert.strictEqual(unnamedHistoricalDesignation.assignmentLabel, '', '没有保存名称时不能用当前字典猜历史岗位名称');
 
 const missingSnapshotDesignation = publicationAssignments.buildDesignationPresentation({

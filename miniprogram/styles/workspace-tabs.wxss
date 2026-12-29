@@ -12,12 +12,6 @@
   backdrop-filter: blur(24rpx);
   -webkit-backdrop-filter: blur(24rpx);
   box-sizing: border-box;
-  animation: workspacePrimaryTabsEnter 0.46s ease both;
-}
-
-@keyframes workspacePrimaryTabsEnter {
-  from { opacity: 0; transform: translateY(18rpx); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 .workspace-primary-tabs > .feature-tab {

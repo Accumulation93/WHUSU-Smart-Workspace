@@ -48,6 +48,7 @@ import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatTimeRange, formatListTime } from '@/runtime/dateTime.js';
 import { session } from '@/runtime/session.js';
 import { cycleLabel } from '@/runtime/venueRules.js';
+import { canSubmitVenueBooking } from '@/runtime/venueBookingAccess.js';
 import { addDays, weekStart, toMinute, toTime, startAllowed, scheduleInstant } from '@/runtime/venueTime.js';
 const scheduleScroll = ref(null), moreDays = ref(false);
 function measureDays() {
@@ -86,7 +87,7 @@ function select(day, minute) {
     if (props.canBook && adminTime.choose(day, toTime(minute), '', true)) adminBooking.value = { date: day.date, time: toTime(minute) };
     return;
   }
-  if (!session.context?.assignmentId) { notice.value = ui.noActiveAssignment; return; }
+  if (!props.canBook || !canSubmitVenueBooking(session.context)) { notice.value = ui.noActiveAssignment; return; }
   if (!startAllowed(day, day.date, minute, props.venue.bookingWindow)) { notice.value = ui.copy_6491116806; return; }
   emit('book', { date: day.date, time: toTime(minute) });
 }

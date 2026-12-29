@@ -164,6 +164,7 @@ test('其他评分编辑器仍按原方式对齐顶栏', t => {
 
 test('类别筛选和重置回到名单开头，勾选和重复点击不改变当前位置', t => {
   const { page } = setupTemplateEditor(t);
+  page.data.isSuperAdmin = true;
   const { emptyRuleFilters } = require('../modules/adminUtils');
   const pane = tags.find(tag => tag.includes('rule-category-scroll'));
   const rows = Array.from({length:36}, (_, i) => ({
@@ -191,4 +192,56 @@ test('类别筛选和重置回到名单开头，勾选和重复点击不改变�
   page.resetRuleFilters();
   assert.equal(page.data.ruleCategoryScrollTop,position);
   assert.ok(pane.includes('scroll-top="{{ruleCategoryScrollTop || 0}}"'));
+});
+
+test('旧客观类别不参与普通规则筛选和勾选，筛空后可清除，只有更新权限能选规则', t => {
+  const { walkElements } = require('../../../../../../scripts/lib/wxmlElements');
+  const { page } = setupTemplateEditor(t);
+  const data = page.data;
+  Object.assign(data, { loadingMap: {}, authorizationEnforced: true, actionCapabilities: { 'scoring.rules.update': true },
+    subjectiveAvailable: true, objectiveEditing: false, objectiveCategories: [] });
+  const conditions = {};
+  walkElements(rules, (node, chain) => {
+    const key = node.attrs.bindtap || node.attrs.bindchange;
+    if (key) conditions[key] = [...chain, node].map(part => part.attrs['wx:if']).filter(Boolean);
+  });
+  const visible = key => conditions[key].every(exp => vm.runInNewContext(exp.slice(2,-2), data));
+  const all = 'toggleSelectAllRules', flip = 'reverseSelectVisibleRules', reset = 'resetRuleFilters';
+  page.setRuleListState([]);
+  for (const categories of [[], [{id:'legacy'}]]) {
+    data.objectiveCategories = categories;
+    for (const key of [all, flip, reset, 'onRuleFilterChange', 'applyClausesToSelectedRules']) assert.equal(visible(key), false, key);
+    page.toggleSelectAllRules();
+    page.reverseSelectVisibleRules();
+    assert.deepEqual(data.selectedRuleIds, []);
+  }
+  page.setRuleListState(['1','2'].map(id => ({id, scorerDepartment:'D'+id, scorerIdentity:'I'+id})));
+  assert.equal(visible(all), true);
+  assert.equal(visible(reset), false);
+  const filter = (field,value) => page.onRuleFilterChange({ currentTarget:{dataset:{field}},detail:{value} });
+  filter('department',1);
+  page.toggleSelectAllRules();
+  assert.deepEqual(data.selectedRuleIds,['1']);
+  filter('identity',2);
+  assert.equal(data.ruleListView.length,0);
+  assert.equal(visible(all),false);
+  assert.equal(visible(flip),false);
+  assert.equal(visible(reset),true);
+  page.resetRuleFilters();
+  assert.equal(data.ruleListView.length,2);
+  page.reverseSelectVisibleRules();
+  assert.deepEqual(data.selectedRuleIds,['2']);
+  data.actionCapabilities = { 'scoring.rules.delete':true };
+  assert.equal(visible(all),false);
+  const notices = [];
+  const toast = require('../../../../../utils/appToast');
+  const feedback = require('../../../../../locales/zh-CN/requestFeedback');
+  t.mock.method(toast, 'showModal', options => notices.push(options.content));
+  page.toggleRuleSelection({ currentTarget:{dataset:{id:''}} });
+  assert.deepEqual(notices, []);
+  page.toggleSelectAllRules();
+  page.reverseSelectVisibleRules();
+  page.toggleRuleSelection({ currentTarget:{dataset:{id:'1'}} });
+  assert.deepEqual(notices, Array(3).fill(feedback.forbidden));
+  assert.deepEqual(data.selectedRuleIds,['2']);
 });

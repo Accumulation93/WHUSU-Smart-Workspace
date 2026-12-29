@@ -631,10 +631,13 @@ async function listNextStepDesignationCandidates(booking, actor, orgId, requeste
 async function listEligibleAssignmentsForStep(step, applicantHrInfo, orgId) {
   if (!step || safeString(step.approval_mode || step.approvalMode) !== 'hr_rule') return [];
   const normalizedStep = immutableStep(step, 0);
-  const assignments = await listActiveAssignmentsByOrg(orgId);
+  const assignments = await listActiveAssignmentsByOrg(orgId, null, true);
   return assignments.filter(function(assignment) {
     return matchesAnyRule(normalizedStep.rules || [], toRuleProfile(assignment), applicantHrInfo || null);
   }).map(function(assignment) {
+    // 选人只返回展示字段。内部审批与历史记录继续使用完整快照。
+    const displayAssignment = { ...toAssignmentSnapshot(assignment), assignmentNatureLabel: safeString(assignment.assignmentNatureLabel) };
+    delete displayAssignment.studentId;
     return {
       id: assignment.assignmentId,
       assignmentId: assignment.assignmentId,
@@ -644,8 +647,7 @@ async function listEligibleAssignmentsForStep(step, applicantHrInfo, orgId) {
       personId: assignment.personId,
       organizationId: assignment.organizationId,
       name: assignment.personName,
-      studentId: assignment.studentId,
-      assignment: toAssignmentSnapshot(assignment),
+      assignment: displayAssignment,
       assignmentLabel: assignment.assignmentLabel
     };
   });

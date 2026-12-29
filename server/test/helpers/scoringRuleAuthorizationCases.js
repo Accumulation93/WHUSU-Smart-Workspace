@@ -249,6 +249,8 @@ module.exports = async function scoringRuleAuthorizationCases(pool, orgStorage, 
           setData(patch) { Object.assign(this.data, patch); }, rebuildUserTabs() {} };
         page.showMeritList(beforeCorrection);
         page.openUserDesignation({ currentTarget: { dataset: { groupKey: page.data.meritRuleGroups[0].key } } });
+        const candidate = page.data.userDesigHrList.find(row => row.assignmentId === 'rule-second-assignment');
+        assert.equal(candidate.assignmentNatureName, '任职');
         appToast.registerInstance(host);
         try {
           await page.confirmSharedUserDesignation({ detail: { keys: [] } });

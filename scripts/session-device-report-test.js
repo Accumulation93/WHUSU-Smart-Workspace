@@ -2,12 +2,92 @@ const assert = require('assert');
 const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
+const { walkElements } = require('./lib/wxmlElements');
 const root = path.join(__dirname, '..');
 function load(file, dependencies, globals) {
   const sandbox = Object.assign({ module: { exports: {} }, require: key => dependencies[key] }, globals);
   vm.runInNewContext(fs.readFileSync(path.join(root, file), 'utf8'), sandbox, { filename: file });
   return sandbox.module.exports;
 }
+
+async function checkProfileDeviceCount(markup) {
+  assert(!markup.includes('copy.accountDescription'));
+  assert(markup.includes('copy.accountAndLogin') && markup.includes('copy.verified'));
+  assert(markup.includes('copy.loginDevicesDescription') && markup.includes('copy.loginSessionsDescription'));
+  const file = 'miniprogram/subpackages/workspace/pages/home/home.js';
+  const localRequire = require('node:module').createRequire(path.join(root, file));
+  let page, response, revoked;
+  load(file, {}, {
+    Page(definition) { page = definition; },
+    require(key) {
+      if (key === '../../../../utils/orgSession') return { beginRequest: () => ({}), isRequestCurrent: () => true };
+      if (key === '../../../../utils/api') return {
+        formatAuditTime: value => value,
+        showShortToast() {},
+        getErrorText(error) { throw error; },
+        async callFunction({ name, data }) {
+          if (name === 'auth/security') return response;
+          assert.strictEqual(name, 'auth/security/sessions/revoke');
+          revoked = { ...data };
+          return { status: 'success' };
+        }
+      };
+      return localRequire(key);
+    }
+  });
+  page.setData = patch => {
+    for (const [key, value] of Object.entries(patch)) {
+      const [field, subfield] = key.split('.');
+      if (subfield) page.data[field][subfield] = value;
+      else page.data[field] = value;
+    }
+  };
+  page.setData({ activeRole: 'user', hasUser: true });
+  const copy = page.data.copy;
+  const fields = {};
+  walkElements(markup, (node, ancestors) => {
+    if (node.classes.includes('profile-session-count')) fields.badge = node;
+    if (node.classes.includes('profile-session-row')) fields.row = node;
+    if (node.classes.includes('empty-inline') && ancestors.some(parent => parent.classes.includes('profile-session-list'))) {
+      fields.empty = node;
+    }
+  });
+  assert(!markup.includes('accountSecurity.devices.length'), '微信端设备角标和空态不能依赖嵌套数组长度');
+  function checkView(count, sessionMode) {
+    const { accountSecurity } = page.data;
+    assert.strictEqual(accountSecurity.sessionMode, sessionMode);
+    assert.strictEqual(accountSecurity.loading, false);
+    const read = expression => vm.runInNewContext(expression.slice(2, -2), { copy, accountSecurity });
+    const render = node => {
+      if (node.attrs['wx:if'] && !read(node.attrs['wx:if'])) return '';
+      return read(markup.slice(node.end, markup.indexOf('<', node.end)).trim());
+    };
+    assert.strictEqual(read(fields.row.attrs['wx:for']).length, count);
+    const expected = (sessionMode ? copy.sessionCount : copy.deviceCount).replace('{count}', String(count));
+    assert.strictEqual(render(fields.badge), count ? expected : '', '空列表不显示数量角标，非空列表按设备或记录计数');
+    assert.strictEqual(render(fields.empty), count ? '' : (sessionMode ? copy.noSessions : copy.noDevices));
+  }
+  checkView(0, false);
+  for (const sessionMode of [false, true]) {
+    for (const count of [0, 1, 2, 12, 0, 2]) {
+      response = {
+        status: 'success',
+        [sessionMode ? 'sessions' : 'devices']: Array.from({ length: count }, (_, i) =>
+          sessionMode ? { id: 's-' + i } : { deviceKey: 'd-' + i, sessionCount: 3 })
+      };
+      await page.loadAccountSecurity();
+      assert.strictEqual(page.data.accountSecurity.loaded, true);
+      checkView(count, sessionMode);
+    }
+    for (const i of [1, 0]) {
+      const rowKey = page.data.accountSecurity.devices[i]._rowKey;
+      await page.revokeAccountDevice({ currentTarget: { dataset: { rowKey } } });
+      assert.deepStrictEqual(revoked, sessionMode ? { sessionId: 's-' + i } : { deviceKey: 'd-' + i });
+      checkView(i, sessionMode);
+    }
+  }
+}
+
 async function main() {
   const queries = [];
   const model = load('server/src/core/models/sessionDevice.js', {
@@ -168,6 +248,7 @@ async function main() {
 
   // —— 前端沿用同一口径：列表按设备渲染，退出按设备提交 ——
   const homeWxml = fs.readFileSync(path.join(root, 'miniprogram/subpackages/workspace/pages/home/home.wxml'), 'utf8');
+  await checkProfileDeviceCount(homeWxml);
   const homeJs = fs.readFileSync(path.join(root, 'miniprogram/subpackages/workspace/pages/home/home.js'), 'utf8');
   const adminWxml = require('./lib/miniprogramSource').readMarkup(path.join(root, 'miniprogram/subpackages/workspace/pages/admin/admin.wxml'));
   const adminBehavior = fs.readFileSync(path.join(root, 'miniprogram/subpackages/scoring/pages/admin/modules/authPersonnelBehavior.js'), 'utf8');

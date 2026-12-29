@@ -70,6 +70,33 @@ function visibilityPerson(row) {
   return Object.assign({},row,{positions:known?[position]:[],positionNotice:known?'':extension.unavailableAssignmentHelp});
 }
 
+function pickerIssue(page, source) {
+  const data = page.data;
+  const form = data.activityForm;
+  if (page._pageVisible === false || (data.activeTab && data.activeTab !== 'activities')
+    || (data.loadingMap || {}).saveActivity) return 'stale';
+  if (!form || (source ? form.targetKind !== 'object' : (form.visibility || {}).mode !== 'specified')) return 'changed';
+  if (data.authorizationEnforced && !(data.actionCapabilities || {})[form.id ? 'scoring.activities.update' : 'scoring.activities.create']) return 'forbidden';
+  return '';
+}
+
+// 两个入口共用同一层弹窗。后开的选择、换草稿和离开面板都会使前一次读取失效。
+function beginActivityPicker(page, source) {
+  const issue = pickerIssue(page, source);
+  if (issue) {
+    if (issue !== 'stale') showActionIssue(issue);
+    return null;
+  }
+  if (page._activityPicker) page.setData(page.activityPickerReset());
+  const request = orgSession.beginRequest(page, 'activityPicker');
+  const revision = page._activityDraftRevision;
+  const id = page.data.activityForm.id;
+  const current = () => page._activityPicker === current && orgSession.isRequestCurrent(page, request)
+    && revision === page._activityDraftRevision && !pickerIssue(page, source) && id === page.data.activityForm.id;
+  page._activityPicker = current;
+  return current;
+}
+
 module.exports = Behavior({
   data: { activityObjectExpandedIndex:-1, scoringExtension:extension, activityKindOptions:[extension.person,extension.object],activityVisibilityOptions:[extension.visibilityAll,extension.visibilityRestricted], activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false, activityVisibilityPicker:false, activityVisibilityValue:[], activitySourcePicker:false, activitySourceLoading:false, activitySourceTypes:[],activitySourceTypeIndex:0,activitySourceObjects:[],activitySourceFilters:null,activitySourceValue:[], activityCandidates:[], activityVisiblePeople:[] },
   methods: {
@@ -126,12 +153,30 @@ module.exports = Behavior({
       if (this.data.activeTab === 'rules') await this.loadRuleList();
       if (this.data.activeTab === 'results') await this.loadScoreResults();
     },
-    onActivityKind(e) { if(!(this.data.loadingMap || {}).saveActivity)this.setData({'activityForm.targetKind':Number(e.detail.value)===1?'object':'person'}); },
+    activityPickerReset() {
+      this._activityPicker = null;
+      return {
+        activityVisibilityPicker: false, activityVisibilityValue: [], activityCandidates: [],
+        activitySourcePicker: false, activitySourceValue: [], activitySourceObjects: [], activitySourceFilters: null,
+        activitySourceLoading: false
+      };
+    },
+    onActivityKind(e) {
+      if ((this.data.loadingMap || {}).saveActivity) return;
+      this.setData({ ...this.activityPickerReset(), 'activityForm.targetKind': Number(e.detail.value) === 1 ? 'object' : 'person' });
+    },
     addActivityObject() { if(!(this.data.loadingMap || {}).saveActivity)this.setData({activityObjectExpandedIndex:(this.data.activityForm.objects || []).length,'activityForm.objects':(this.data.activityForm.objects || []).concat({name:'',description:'',groupName:''})}); },
     toggleActivityObjectEditor(e) { if((this.data.loadingMap || {}).saveActivity)return;const index=Number(e.currentTarget.dataset.index);if(!(this.data.activityForm.objects || [])[index])return;this.setData({activityObjectExpandedIndex:this.data.activityObjectExpandedIndex===index?-1:index}); },
     onActivityObjectInput(e) { const {index,field}=e.currentTarget.dataset;if(!['name','description','groupName'].includes(field)||(this.data.loadingMap || {}).saveActivity)return;this.setData({['activityForm.objects['+Number(index)+'].'+field]:e.detail.value}); },
     removeActivityObject(e) { const index=Number(e.currentTarget.dataset.index),form=this.data.activityForm;if((this.data.loadingMap || {}).saveActivity)return;appToast.showModal({title:extension.deleteObject,content:extension.objectDeleteConfirm,success:result=>{if(result.confirm && this.data.activityForm===form && !(this.data.loadingMap || {}).saveActivity)this.setData({activityObjectExpandedIndex:this.data.activityObjectExpandedIndex===index?-1:this.data.activityObjectExpandedIndex>index?this.data.activityObjectExpandedIndex-1:this.data.activityObjectExpandedIndex,'activityForm.objects':form.objects.filter((_,i)=>i!==index)});}}); },
-    onActivityVisibilityMode(e) { if((this.data.loadingMap || {}).saveActivity)return;this.setData({'activityForm.visibility':Object.assign({assignmentIds:[],conditionGroups:[]},this.data.activityForm.visibility,{mode:Number(e.detail.value)===1?'specified':'all'})}); if(Number(e.detail.value)===1)this.loadActivityVisibilityDictionaries(); },
+    onActivityVisibilityMode(e) {
+      if ((this.data.loadingMap || {}).saveActivity) return;
+      const mode = Number(e.detail.value) === 1 ? 'specified' : 'all';
+      this.setData({ ...this.activityPickerReset(), 'activityForm.visibility': {
+        assignmentIds: [], conditionGroups: [], ...this.data.activityForm.visibility, mode
+      } });
+      if (mode === 'specified') this.loadActivityVisibilityDictionaries();
+    },
     async loadActivityVisibilityDictionaries() {
       const request=orgSession.beginRequest(this,'activityVisibilityDictionaries'),revision=this._activityDraftRevision;
       this.setData({activityVisibilityLoading:true,activityVisibilityFailed:false});
@@ -194,10 +239,9 @@ module.exports = Behavior({
       commit();
     },
     async openActivityVisibility() {
-      const request=orgSession.beginRequest(this,'activityVisibility');
-      const id=this.data.activityForm.id,revision=this._activityDraftRevision;
-      const current=()=>orgSession.isRequestCurrent(this,request)
-        && revision===this._activityDraftRevision && id===this.data.activityForm.id;
+      const current = beginActivityPicker(this, false);
+      if (!current) return;
+      const id = this.data.activityForm.id;
       try {
         const result=await this.callCloud('getScoreActivityCandidates',{activityId:id || undefined});
         if(!current())return;
@@ -211,46 +255,61 @@ module.exports = Behavior({
         if(current())appToast.showModal({title:extension.visibility,content:extension.visibilityLoadFailed,showCancel:false});
       }
     },
-    closeActivityVisibility() { this.setData({activityVisibilityPicker:false}); },
-    confirmActivityVisibility(e) { this.setData({'activityForm.visibility':Object.assign({},this.data.activityForm.visibility,{mode:'specified',assignmentIds:e.detail.items.map(row=>row.assignmentId)}),activityVisiblePeople:e.detail.items.map(visibilityPerson),activityVisibilityPicker:false}); },
+    closeActivityVisibility() { this.setData(this.activityPickerReset()); },
+    confirmActivityVisibility(e) {
+      if (!this.data.activityVisibilityPicker || !this._activityPicker || !this._activityPicker()) return;
+      this.setData({
+        ...this.activityPickerReset(),
+        'activityForm.visibility': { ...this.data.activityForm.visibility, assignmentIds: e.detail.items.map(row => row.assignmentId) },
+        activityVisiblePeople: e.detail.items.map(visibilityPerson)
+      });
+    },
     async loadActivitySourceTypes() {
-      if(this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity)return;
-      const request=orgSession.beginRequest(this,'activitySources'),id=this.data.activityForm.id;
+      if (this.data.activitySourceLoading) return;
+      const current = beginActivityPicker(this, true);
+      if (!current) return;
+      const id = this.data.activityForm.id;
       this.setData({activitySourceLoading:true});
       try { const result=await this.callCloud('getScoreObjectCandidates',{activityId:id || undefined});
-        if(!orgSession.isRequestCurrent(this,request)||id!==this.data.activityForm.id)return;
+        if (!current()) return;
         if(result.status!=='success')throw new Error();
         const types=(result.types || []).map(value=>({value,label:extension.sourceTypes[value]}));
         this.setData({activitySourceTypes:types,activitySourceTypeIndex:0});
         if(!types.length)appToast.showToast({title:extension.noSourceTypes,icon:'none'});
-      }catch(error){if(orgSession.isRequestCurrent(this,request))appToast.showModal({title:extension.systemObjects,content:extension.sourceLoadFailed,showCancel:false});}
-      finally{if(orgSession.isRequestCurrent(this,request))this.setData({activitySourceLoading:false});}
+      }catch(error){if(current())appToast.showModal({title:extension.systemObjects,content:extension.sourceLoadFailed,showCancel:false});}
+      finally{if(this._activityPicker === current){this._activityPicker = null;this.setData({activitySourceLoading:false});}}
     },
     async loadActivitySourceObjects(e) {
-      if(this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity)return;
-      const index=Number(e.detail.value),type=this.data.activitySourceTypes[index];if(!type)return;
-      const request=orgSession.beginRequest(this,'activitySources'),id=this.data.activityForm.id;
+      if (this.data.activitySourceLoading) return;
+      const current = beginActivityPicker(this, true);
+      if (!current) return;
+      const index=Number(e.detail.value),type=this.data.activitySourceTypes[index];
+      if (!type) {
+        this._activityPicker = null;
+        return showActionIssue('changed');
+      }
+      const id = this.data.activityForm.id;
       this.setData({activitySourceLoading:true,activitySourceTypeIndex:index});
       try { let after='',rows=[];do { const result=await this.callCloud('getScoreObjectCandidates',{activityId:id || undefined,sourceType:type.value,after});
-        if(!orgSession.isRequestCurrent(this,request)||id!==this.data.activityForm.id)return;
+        if (!current()) return;
         if(result.status!=='success'||(result.hasMore&&(!result.nextAfter||result.nextAfter===after)))throw new Error();
         rows=rows.concat(result.items || []);after=result.hasMore?result.nextAfter:'';
       }while(after);
       if (type.value === 'hr.workGroups' && rows.length && !(this.data.activityVisibilityDictionaries || {}).workGroups) {
         await this.loadActivityVisibilityDictionaries();
-        if (!orgSession.isRequestCurrent(this,request) || id !== this.data.activityForm.id) return;
+        if (!current()) return;
       }
       this.setData({ ...sourceOptions(type.value,rows,this.data.activityVisibilityDictionaries),
         activitySourceValue:[],activitySourcePicker:true });
-      }catch(error){if(orgSession.isRequestCurrent(this,request))appToast.showModal({title:extension.systemObjects,content:extension.sourceLoadFailed,showCancel:false});}
-      finally{if(orgSession.isRequestCurrent(this,request))this.setData({activitySourceLoading:false});}
+      }catch(error){if(current())appToast.showModal({title:extension.systemObjects,content:extension.sourceLoadFailed,showCancel:false});}
+      finally{if(this._activityPicker === current)this.setData({activitySourceLoading:false});}
     },
-    closeActivitySourcePicker(){this.setData({activitySourcePicker:false});},
+    closeActivitySourcePicker(){this.setData(this.activityPickerReset());},
     confirmActivitySourcePicker(e){
-      if((this.data.loadingMap || {}).saveActivity)return;
+      if (!this.data.activitySourcePicker || !this._activityPicker || !this._activityPicker()) return;
       const previous=this.data.activityForm.objects || [],ids=e.detail.ids || [];
       const added=this.data.activitySourceObjects.filter(row=>ids.indexOf(row.id)>=0&&!previous.some(old=>old.sourceType===row.sourceType&&old.sourceId===row.sourceId)).map(row=>({sourceType:row.sourceType,sourceId:row.sourceId,name:row.name,groupName:'',description:''}));
-      this.setData({activityObjectExpandedIndex:-1,'activityForm.objects':previous.concat(added),activitySourcePicker:false});
+      this.setData({...this.activityPickerReset(),activityObjectExpandedIndex:-1,'activityForm.objects':previous.concat(added)});
     },
     async loadActivityList() {
       const request = orgSession.beginRequest(this, 'adminActivities');
@@ -301,6 +360,7 @@ module.exports = Behavior({
     },
 
     onActivityFieldInput(e) {
+      if ((this.data.loadingMap || {}).saveActivity) return;
       const { field } = e.currentTarget.dataset;
       const rawValue = e.detail.value;
       const value = field === 'description' ? rawValue : rawValue.trim();
@@ -313,6 +373,7 @@ module.exports = Behavior({
     },
 
     onActivityDateChange(e) {
+      if ((this.data.loadingMap || {}).saveActivity) return;
       const { field } = e.currentTarget.dataset;
       const value = e.detail.value;
       this.setData({
@@ -324,16 +385,16 @@ module.exports = Behavior({
     },
 
     resetActivityForm() {
-      if(this.data.activitySourceLoading)return;
       this._activityDraftRevision=(this._activityDraftRevision || 0)+1;
       this.setData({
-        activityObjectExpandedIndex:-1,activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(), activityVisibilityValue:[],activityCandidates:[],activityVisiblePeople:[],activityVisibilityPicker:false,activitySourcePicker:false,activitySourceTypes:[],activitySourceObjects:[],activitySourceValue:[]
+        ...this.activityPickerReset(), activitySourceTypes: [], activitySourceTypeIndex: 0,
+        activityObjectExpandedIndex:-1,activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityForm: emptyActivityForm(),activityVisiblePeople:[]
       });
     },
 
     async editActivity(e) {
       const index = Number(e.currentTarget.dataset.index);
-      if(this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity)return;
+      if ((this.data.loadingMap || {}).saveActivity) return;
       const item = this.data.activityList[index];
       if (!item) {
         return showActionIssue('changed');
@@ -342,16 +403,18 @@ module.exports = Behavior({
       const revision=(this._activityDraftRevision || 0)+1;
       this._activityDraftRevision=revision;
       this.setData({
-        activityObjectExpandedIndex:-1,activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,activityCandidates:[],activityVisibilityPicker:false,activityVisibilityValue:[],
+        ...this.activityPickerReset(), activitySourceTypes: [], activitySourceTypeIndex: 0,
+        activityObjectExpandedIndex:-1,activityVisibilityDictionaries:{},activityVisibilityLoading:false,activityVisibilityFailed:false,
         activityForm: {
           id: item.id,
+          hadObjects: item.targetKind === 'object' && (item.objects || []).length > 0,
           name: item.name,
           description: item.description || '',
           startDate: item.startDate || '',
           endDate: item.endDate || '',
           targetKind:item.targetKind || 'person', objects:JSON.parse(JSON.stringify(item.objects || [])), visibility:JSON.parse(JSON.stringify(item.visibility || {mode:'all',assignmentIds:[]}))
         },
-        activeTab: 'activities',activityVisiblePeople:((item.visibility || {}).assignmentIds || []).map(id=>visibilityPerson({assignmentId:id,name:extension.unavailableAssignment})),activitySourceTypes:[],activitySourceObjects:[],activitySourceValue:[]
+        activeTab: 'activities',activityVisiblePeople:((item.visibility || {}).assignmentIds || []).map(id=>visibilityPerson({assignmentId:id,name:extension.unavailableAssignment}))
       });
       revealScoringEditor(this, '#scoring-activity-editor', '#scoring-activity-panel');
       if ((item.visibility || {}).mode === 'specified' || (item.objects || []).some(row => row.sourceType === 'hr.workGroups')) {
@@ -377,18 +440,26 @@ module.exports = Behavior({
     },
 
     startCreateActivity() {
+      if ((this.data.loadingMap || {}).saveActivity) return;
       this.resetActivityForm();
       this.setData({ activeTab: 'activities' });
       revealScoringEditor(this, '#scoring-activity-editor', '#scoring-activity-panel');
     },
 
     async saveActivity() {
-      if(this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity)return;
+      if (this._pageVisible === false || this.data.activitySourceLoading || (this.data.loadingMap || {}).saveActivity
+        || this.data.activitySourcePicker || this.data.activityVisibilityPicker) return;
+      if (this._activityPicker) this.setData(this.activityPickerReset());
       const form = this.data.activityForm;
+      const targetKind = form.targetKind || 'person';
+      const objects = form.objects || [];
+      if (targetKind === 'person' && form.id && objects.some(row => row.id || row.objectId)) {
+        appToast.showModal({ title: extension.targetKind, content: extension.removeObjectsBeforePerson, showCancel: false });
+        return;
+      }
       const groups=(form.visibility || {}).conditionGroups || [];
       const emptyIndex=groups.findIndex(group=>!['natureIds','departmentIds','identityCategoryIds','workGroupIds'].some(key=>(group[key] || []).length));
       if((form.visibility || {}).mode==='specified' && emptyIndex>=0){appToast.showModal({title:extension.visibility,content:extension.visibilityGroups.emptyGroupError.replace('{index}',String(emptyIndex+1)),showCancel:false});return;}
-      const request=orgSession.beginRequest(this,'activitySave');
       if (!form.name) {
         appToast.showToast({
           title: localeCopy.copy_e394895492,
@@ -397,34 +468,58 @@ module.exports = Behavior({
         return;
       }
 
+      const receipt = { request: orgSession.beginRequest(this, 'activitySave'), id: form.id, revision: this._activityDraftRevision };
+      this._activitySave = receipt;
       this.setLoading('saveActivity', true);
       try {
         const { id, name, description, startDate, endDate } = form;
-        const result = await this.callCloud('saveScoreActivity', { id, name, description, startDate, endDate, targetKind:form.targetKind || 'person',objects:form.objects || [],visibility:form.visibility && form.visibility.mode==='specified' ? form.visibility : {mode:'all',assignmentIds:[],conditionGroups:[]},locationPolicy: { enabled: false } });
-        if(!orgSession.isRequestCurrent(this,request))return;
-        if (result.status !== 'success') {
-          appToast.showToast({
-            title: result.message || localeCopy.copy_215e3c57da,
-            icon: 'none'
-          });
-          return;
-        }
-
-        this.resetActivityForm();
-        await this.loadActivityList();
-        appToast.showToast({
-          title: localeCopy.copy_111cdb08d2,
-          icon: 'success'
-        });
+        const payload = { id, name, description, startDate, endDate, targetKind,
+          visibility: form.visibility && form.visibility.mode === 'specified' ? form.visibility : {mode:'all',assignmentIds:[],conditionGroups:[]},
+          locationPolicy: { enabled: false } };
+        // 原人员活动省略名单，由服务端核实是否已有其他人保存的对象。仅主动移除原对象后明确传空。
+        if (targetKind === 'object') payload.objects = objects;
+        else if (!id || form.hadObjects) payload.objects = [];
+        receipt.result = await this.callCloud('saveScoreActivity', payload, { activityReceipt: receipt });
       } catch (error) {
-        if(!orgSession.isRequestCurrent(this,request))return;
-        appToast.showToast({
-          title: localeCopy.copy_215e3c57da,
-          icon: 'none'
-        });
-      } finally {
-        if(orgSession.isRequestCurrent(this,request))this.setLoading('saveActivity', false);
+        receipt.failure = error && error.silent ? 'cancelled'
+          : error && (error.status === 'forbidden' || error.statusCode === 403) ? 'forbidden' : 'unknown';
       }
+      if (this._activitySave !== receipt) return;
+      return this.finishActivitySave();
+    },
+
+    resumeActivitySave() {
+      const receipt = this._activitySave;
+      if (!receipt || !this._pageVisible || !this.data.hasPermission || !orgSession.isCurrent(receipt.request.snapshot)) return;
+      receipt.request = orgSession.beginRequest(this, 'activitySave');
+      return this.finishActivitySave();
+    },
+    async finishActivitySave() {
+      const receipt = this._activitySave;
+      if (!receipt || (!receipt.failure && !Object.prototype.hasOwnProperty.call(receipt, 'result')) || this._pageVisible === false
+        || !orgSession.isRequestCurrent(this, receipt.request)) return;
+      this._activitySave = null;
+      this.setLoading('saveActivity', false);
+      if (receipt.revision !== this._activityDraftRevision || receipt.id !== this.data.activityForm.id) return;
+      const { result } = receipt;
+      const visible = !this.data.activeTab || this.data.activeTab === 'activities';
+      if (result && result.status === 'success') {
+        this.resetActivityForm();
+        if (!visible) return;
+        await this.loadActivityList();
+        if (orgSession.isRequestCurrent(this, receipt.request) && this._pageVisible !== false) {
+          appToast.showToast({ title: localeCopy.copy_111cdb08d2, icon: 'success' });
+        }
+        return;
+      }
+      if (!visible || receipt.failure === 'cancelled') return;
+      if (receipt.failure) return showActionIssue(receipt.failure);
+      if (!result || !result.status) return showActionIssue('unknown');
+      if (result.status === 'scoring_activity_kind_locked') {
+        appToast.showModal({ title: extension.targetKind, content: extension.errors.targetKindLocked, showCancel: false });
+        return;
+      }
+      appToast.showModal({ content: result.message || localeCopy.copy_215e3c57da, showCancel: false });
     },
 
     setCurrentActivity(e) {

@@ -244,6 +244,28 @@ async function main() {
     assert.strictEqual(preservedRows[0].name, fixture.rows[0][0]);
     assert.strictEqual(preservedRows[0].department_name, fixture.rows[0][3]);
 
+    // 旧表格只更新学院。未导入的必填电话仍在审核中，不能据此认定资料已生效。
+    await pool.query("INSERT INTO org_hr_profile_template_snapshots (id, org_id, edit_mode) VALUES ('template', ?, 'audit')", [orgId]);
+    await pool.query(`INSERT INTO org_hr_profile_template_snapshot_fields (id,snapshot_id,sort_order,label,type,required)
+      VALUES ('college','template',1,'学院','text',0), ('phone','template',2,'电话','text',1)`);
+    await pool.query(`INSERT INTO hr_profile_records (id,hr_id,template_snapshot_id,audit_status,org_id)
+      SELECT 'record',id,'template','pending',org_id FROM hr_info WHERE student_id=? AND org_id=?`, [fixture.rows[0][1], orgId]);
+    await pool.query(`INSERT INTO hr_profile_record_values (id,record_id,is_pending,field_id,field_value,org_id)
+      VALUES ('pending-phone','record',1,'phone','123456',?)`, [orgId]);
+    const oneField = buildPayload(fixture.headers, [fixture.rows[0]]);
+    oneField.extensionMapping = [{ fieldId: 'college', columnIndex: 5 }];
+    assert.equal((await model.importHrTable(oneField, orgId)).status, 'success');
+    const [[preserved]] = await pool.query('SELECT audit_status, reviewed_at FROM hr_profile_records WHERE org_id=? AND id=?', [orgId, 'record']);
+    assert.equal(preserved.audit_status, 'pending');
+    assert.equal(preserved.reviewed_at, null);
+    const [stored] = await pool.query(`SELECT field_id, is_pending, field_value FROM hr_profile_record_values
+      WHERE org_id=? AND record_id=? ORDER BY field_id`, [orgId, 'record']);
+    assert.deepEqual(stored.map(row => [row.field_id, row.is_pending, row.field_value]),
+      [['college', 0, fixture.rows[0][5]], ['phone', 1, '123456']]);
+    const [[audit]] = await pool.query(`SELECT JSON_UNQUOTE(JSON_EXTRACT(pending_values_snapshot,'$.phone')) AS phone
+      FROM hr_profile_review_events WHERE org_id=? AND record_id=?`, [orgId, 'record']);
+    assert.equal(audit.phone, '123456');
+
     const invalidRows = [fixture.rows[0].slice()];
     invalidRows[0][1] = 'T2026999';
     invalidRows[0][3] = '';

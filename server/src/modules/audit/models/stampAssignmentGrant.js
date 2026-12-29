@@ -1,7 +1,7 @@
 'use strict';
 
 const pool = require('../../../config/db');
-const { assignmentPredicate } = require('../../../core/models/identityNatureEligibility');
+const { assignmentPredicate, assignmentNatureLabelSql } = require('../../../core/models/identityNatureEligibility');
 const { getCurrentOrgId } = require('../../../utils/orgContext');
 const { generateId } = require('../../../utils/helpers');
 const { lockPersonDeletionBarrier } = require('../../../core/models/hrMemberDeletion');
@@ -13,12 +13,12 @@ function normalizeAssignmentIds(value) {
 }
 
 // 白名单投影不读取或返回学号；三个分类来自同一个岗位。
-const candidateSelect = `SELECT ma.id AS assignmentId, om.person_id AS personId,
+const candidateFields = `ma.id AS assignmentId, om.person_id AS personId,
     p.name, ma.assignment_kind AS assignmentNature,
     ma.department_id AS departmentId, d.name AS departmentName,
     ma.identity_id AS identityCategoryId, i.name AS identityCategoryName,
-    ma.work_group_id AS workGroupId, wg.name AS workGroupName
-  FROM membership_assignments ma
+    ma.work_group_id AS workGroupId, wg.name AS workGroupName`;
+const candidateSource = `FROM membership_assignments ma
   JOIN organization_memberships om ON om.id = ma.membership_id AND om.org_id = ma.org_id
   JOIN persons p ON p.id = om.person_id
   JOIN departments d ON d.id = ma.department_id AND d.org_id = ma.org_id
@@ -26,6 +26,10 @@ const candidateSelect = `SELECT ma.id AS assignmentId, om.person_id AS personId,
   LEFT JOIN work_groups wg ON wg.id = ma.work_group_id AND wg.org_id = ma.org_id
   WHERE ma.org_id = ? AND ma.status = 'active' AND om.status = 'active' AND p.status = 'active'
     AND (${assignmentPredicate('ma')})`;
+const candidateSelect = `SELECT ${candidateFields} ${candidateSource}`;
+// 名称只用于选人，不改变授权前的两次岗位复核与锁定。
+const candidateListSelect = `SELECT ${candidateFields}, ${assignmentNatureLabelSql('ma')}
+  ${candidateSource} ORDER BY p.name, ma.id`;
 
 function presentCandidate(row) {
   return Object.assign({}, row, {
@@ -35,8 +39,11 @@ function presentCandidate(row) {
 
 async function listCandidates(connection = pool) {
   const orgId = await getCurrentOrgId();
-  const [rows] = await connection.query(candidateSelect + ' ORDER BY p.name, ma.id', [orgId]);
-  return rows.map(presentCandidate);
+  const [rows] = await connection.query(candidateListSelect, [orgId]);
+  return rows.map(({ assignment_nature_label: label, ...candidate }) => {
+    if (label) candidate.assignmentNatureLabel = label;
+    return presentCandidate(candidate);
+  });
 }
 
 async function listGrants(connection = pool) {

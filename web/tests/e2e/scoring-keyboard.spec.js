@@ -44,6 +44,72 @@ test('score keyboard keeps zero, advances to next question, and handles decimal 
   await expect(inputs.nth(0)).toHaveValue('0');
 });
 
+test('signed scores can be entered, changed and reopened without exposing sign keys on other questions', async ({ page }) => {
+  let saved;
+  await setup(page, false, index => {
+    if (index === 1) return { minValue: -5, startValue: -5, maxValue: 5, stepValue: 0.1, score: saved?.score ?? '' };
+    if (index === 2) return { minValue: -5, startValue: 0, score: 2 };
+    if (index === 3) return { minValue: 0, startValue: -5, score: 3 };
+    if (index === 4) return { minValue: -5, startValue: -5, scoreOptions: [-5, 0, 5], score: 5 };
+    return { score: 1 };
+  });
+  await page.route('**/api/getRateTargets', route => route.fulfill({ json: {
+    status: 'success', targets: [{ id: 'target', name: 'Target', isScored: true }]
+  } }));
+  await page.route('**/api/submitScoreRecord', route => {
+    saved = route.request().postDataJSON().answers[0];
+    return route.fulfill({ json: { status: 'success' } });
+  });
+  const keyboard = page.locator('.score-controls');
+  const sign = keyboard.getByRole('button', { name: extension.scoreKeyboard.toggleSign });
+  const key = name => keyboard.getByRole('button', { name, exact: true }).click();
+  const inputs = page.locator('.score-input');
+  const first = inputs.first();
+  const nav = keyboard.locator('.keyboard-navigation button');
+  await expect(keyboard.locator('.keyboard-quick')).toBeVisible();
+  await expect(sign).toHaveCount(0);
+  await keyboard.getByRole('switch').click();
+  await expect(sign).toHaveText(extension.scoreKeyboard.signKey);
+  await sign.click();
+  await key('.');
+  await key('5');
+  await expect(first).toHaveValue('-0.5');
+  await key('⌫');
+  await key('⌫');
+  await expect(first).toHaveValue('-0');
+  await key('1');
+  await expect(first).toHaveValue('-1');
+  await key('.');
+  await key('3');
+  await expect(first).toHaveValue('-1.3');
+  await first.selectText();
+  await sign.click();
+  await expect(first).toHaveValue('1.3');
+  await sign.click();
+  await expect(first).toHaveValue('-1.3');
+  await nav.last().click();
+  await expect(sign).toHaveCount(0);
+  await inputs.nth(1).selectText();
+  await page.keyboard.type('-2');
+  await expect(inputs.nth(1)).toHaveValue('-2');
+  await keyboard.locator('.keyboard-actions .btn-primary').click();
+  await expect(inputs.nth(1)).toHaveAttribute('aria-invalid', 'true');
+  expect(saved).toBeUndefined();
+  await inputs.nth(1).fill('2');
+  await nav.last().click();
+  await expect(sign).toHaveCount(0);
+  await nav.last().click();
+  await expect(keyboard.locator('.keyboard-numpad')).toHaveCount(0);
+  await nav.first().click();
+  await nav.first().click();
+  await nav.first().click();
+  await expect(first).toHaveValue('-1.3');
+  await keyboard.locator('.keyboard-actions .btn-primary').click();
+  await page.locator('.target-card').click();
+  expect(saved).toEqual({ questionIndex: 1, score: -1.3, isUnknown: false });
+  await expect(first).toHaveValue('-1.3');
+});
+
 test('unknown answer toggles without losing the numeric draft and updates the record ratio', async ({ page }) => {
   await setup(page, false, () => ({ templateUnknownRatioRules: [{scopeType: 'record', maxPercent: 50}] }));
   const first = page.locator('.score-question').first();
@@ -64,6 +130,8 @@ test('unknown answer toggles without losing the numeric draft and updates the re
   await first.getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).click();
   await expect(first.getByText(extension.unknownRatio.fill.selected, { exact: true })).toBeVisible();
   await expect(input).toHaveCount(0);
+  await expect(page.locator('.score-question').nth(1).locator('input')).toBeFocused();
+  await page.locator('.keyboard-navigation button').first().click();
   await expect(page.locator('.score-keyboard').getByText(extension.unknownRatio.fill.selected, { exact: true })).toBeVisible();
   await expect(page.locator('.unknown-ratio-line').first()).toContainText('1 / 4');
   await expect(page.locator('.unknown-ratio-line').first()).toContainText('25%');
@@ -147,6 +215,77 @@ test('quick scores follow the start and step and remain bounded for dense ranges
 });
 
 
+test('selecting unknown slides to the following question, respects reduced motion and never submits the last one', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const writes = [];
+  await page.route('**/api/submitScoreRecord', route => {
+    writes.push(route.request().postDataJSON());
+    return route.abort();
+  });
+  await setup(page, false, () => ({ allowUnknown: true, score: 5 }));
+  const cards = page.locator('.score-question');
+  const startTracking = () => page.evaluate(() => {
+    window.jumpPositions = new Set([window.scrollY]);
+    window.addEventListener('scroll', () => window.jumpPositions.add(window.scrollY));
+  });
+  const positions = () => page.evaluate(() => window.jumpPositions.size);
+  const headingAtTop = async card => {
+    await expect.poll(() => card.evaluate(node => {
+      const bar = document.querySelector('.shell-bar').getBoundingClientRect();
+      const offset = node.querySelector('.ui-question-heading').getBoundingClientRect().top - bar.bottom;
+      return offset >= 0 && offset < 50;
+    })).toBe(true);
+  };
+  await headingAtTop(cards.first());
+  await startTracking();
+  await cards.first().locator('.unknown-answer-button').click();
+  await expect(cards.nth(1).locator('input')).toBeFocused();
+  await headingAtTop(cards.nth(1));
+  await expect.poll(positions).toBeGreaterThan(2);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('.keyboard-navigation button').first().click();
+  await headingAtTop(cards.first());
+  await cards.first().locator('.unknown-answer-button').click();
+  await expect(cards.first().locator('input')).toBeFocused();
+  await expect(cards.first().locator('input')).toHaveValue('5');
+  await page.evaluate(() => { window.jumpPositions = new Set([window.scrollY]); });
+  await cards.first().locator('.unknown-answer-button').click();
+  await headingAtTop(cards.nth(1));
+  await expect.poll(positions).toBe(2);
+  const last = cards.last().locator('.unknown-answer-button');
+  await last.click();
+  await expect(last).toBeFocused();
+  await expect(last).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.keyboard-navigation button').last()).toBeDisabled();
+  await last.click();
+  await expect(cards.last().locator('input')).toBeFocused();
+  await expect(cards.last().locator('input')).toHaveValue('5');
+  expect(writes).toHaveLength(0);
+});
+
+test('manual scrolling interrupts a question slide before it can pull the page back', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await setup(page, false, index => ({ scoreLabel: index === 1 ? 'Long question notes. '.repeat(160) : '' }));
+  await expect(page.locator('.score-input').first()).toBeFocused();
+  const start = await page.evaluate(() => window.scrollY);
+  await page.mouse.move(3, 120);
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(y => window.scrollY > y + 1, start);
+  await page.mouse.wheel(0, -148);
+  const movement = await page.evaluate(async () => {
+    const frame = () => new Promise(done => requestAnimationFrame(done));
+    await frame();
+    await frame();
+    const stopped = window.scrollY;
+    for (let index = 0; index < 12; index++) await frame();
+    return window.scrollY - stopped;
+  });
+  expect(movement).toBeLessThanOrEqual(1);
+  await page.locator('.keyboard-navigation button').last().click();
+  await expect(page.locator('.score-question').nth(2).locator('input')).toBeFocused();
+  await expect(page.locator('.score-question').nth(2).locator('.ui-question-title')).toBeInViewport({ ratio: 1 });
+});
+
 test('unknown changes the active question before navigation and never appends to a hidden score', async ({ page }) => {
   await setup(page, false, n => n === 5 ? { score: 6 } : {});
   const cards = page.locator('.score-question');
@@ -157,10 +296,8 @@ test('unknown changes the active question before navigation and never appends to
   await cards.last().locator('input').fill('8');
   await expect(nav.last()).toBeDisabled();
   await toggle.click();
-  await expect(toggle).toBeFocused();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(nav.last()).toBeEnabled();
-  await nav.last().click();
   await expect(cards.nth(5).locator('input')).toBeFocused();
   await nav.first().click();
   await expect(toggle).toBeFocused();
@@ -174,9 +311,13 @@ test('unknown changes the active question before navigation and never appends to
   await page.keyboard.type('7');
   await expect(input).toHaveValue('7');
   await toggle.click();
+  await expect(cards.nth(5).locator('input')).toBeFocused();
+  await nav.first().click();
   await page.keyboard.type('10');
   await expect(input).toHaveValue('10');
   await toggle.click();
+  await expect(cards.nth(5).locator('input')).toBeFocused();
+  await nav.first().click();
   await page.getByRole('switch').click();
   await page.locator('.keyboard-numpad').getByRole('button', { name: '5', exact: true }).click();
   await expect(input).toHaveValue('5');
@@ -202,8 +343,10 @@ test('mixed score questions retain navigation and stop accepting changes while s
   await expect(page.locator('.keyboard-quick, .keyboard-numpad')).toHaveCount(0);
   await nav.last().click();
   await toggle.click();
-  await expect(toggle).toBeFocused();
+  await expect(cards.nth(3).locator('input')).toBeFocused();
   await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await page.keyboard.press('ArrowUp');
+  await expect(toggle).toBeFocused();
   await page.keyboard.press('ArrowUp');
   await cards.nth(1).locator('.discrete-score-option').last().click();
   await expect(cards.nth(1).locator('.discrete-score-selected')).toHaveText('5');
@@ -271,7 +414,7 @@ test('short scoring layouts retain the active answer and fixed paging after resi
     await nav.last().click();
     await current.locator('input').fill('7');
     await toggle.click();
-    await nav.last().click();
+    await expect(current).toContainText('Long question 3');
     await nav.first().click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await toggle.click();
@@ -285,6 +428,8 @@ test('short scoring layouts retain the active answer and fixed paging after resi
     await expect(current).toContainText('Long question 3');
     await checkVisible(width >= 520);
     await toggle.click();
+    await expect(current).toContainText('Long question 4');
+    await nav.first().click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
     await checkVisible(width >= 520);
     await controls.locator('.keyboard-actions .btn-secondary').last().click();
@@ -328,9 +473,106 @@ test('active score fields keep the entire hint visible and restore zero on narro
   await input.fill('0');
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.score-question').nth(1).locator('input')).toBeFocused();
+  await page.locator('.keyboard-navigation button').first().click();
   await toggle.click();
   await expect(input).toHaveValue('0');
   await expect(input).toBeFocused();
+});
+
+test('returning to the same question starts at its heading after the criteria were scrolled', async ({ page }, info) => {
+  if (info.project.name === 'phone') await page.setViewportSize({ width: 320, height: 568 });
+  await setup(page, false, index => ({
+    score: index === 4 ? '' : 6, allowUnknown: true,
+    scoreLabel: index === 4 ? 'Assessment criteria and examples. '.repeat(220) : ''
+  }));
+  const card = page.locator('.score-question').nth(3);
+  const content = card.locator('.list-row-main');
+  const submit = page.locator('.keyboard-actions .btn-primary');
+  const title = card.locator('.ui-question-title');
+  const scrollCriteria = async () => {
+    await content.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await expect(title).not.toBeInViewport();
+  };
+  const checkHeading = async () => {
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => card.evaluate(node => {
+      const bar = document.querySelector('.shell-bar').getBoundingClientRect();
+      const heading = node.querySelector('.ui-question-heading').getBoundingClientRect();
+      const body = node.querySelector('.list-row-main');
+      const answer = node.querySelector('.score-value-row').getBoundingClientRect();
+      const keyboard = document.querySelector('.score-controls').getBoundingClientRect();
+      return body.scrollTop === 0 && heading.top >= bar.bottom &&
+        heading.bottom <= body.getBoundingClientRect().bottom &&
+        answer.bottom < (answer.right < keyboard.left ? innerHeight : keyboard.top);
+    })).toBe(true);
+  };
+  await expect(card.locator('input')).toBeFocused();
+  await scrollCriteria();
+  await submit.click();
+  await expect(card.getByRole('alert')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('submit-same-question.png'), scale: 'css' });
+  await checkHeading();
+  await scrollCriteria();
+  await page.locator('.score-workspace > .btn-primary').click();
+  await checkHeading();
+  await scrollCriteria();
+  await card.locator('.unknown-answer-button').click();
+  await expect(page.locator('.score-question').nth(4).locator('input')).toBeFocused();
+  await page.locator('.keyboard-navigation button').first().click();
+  await checkHeading();
+  await scrollCriteria();
+  await card.locator('.unknown-answer-button').click();
+  await checkHeading();
+  await scrollCriteria();
+  await page.locator('.keyboard-actions .btn-secondary').last().click();
+  await page.locator('.keyboard-expand').click();
+  await checkHeading();
+});
+
+test('short windows and keyboard focus keep the heading and the active discrete choice in view', async ({ page }, info) => {
+  const [width, height] = { phone: [320, 302], tablet: [568, 320], computer: [1024, 300] }[info.project.name];
+  await page.setViewportSize({ width, height });
+  await setup(page, false, index => ({
+    scoreLabel: 'Criteria and examples. '.repeat(90), score: index === 2 ? 49 : '',
+    maxValue: index === 2 ? 49 : 10, allowUnknown: true,
+    scoreOptions: index === 2 ? Array.from({ length: 50 }, (_, value) => value) : []
+  }));
+  const cards = page.locator('.score-question');
+  const first = cards.first();
+  const second = cards.nth(1);
+  const options = second.locator('.discrete-score-option');
+  const nav = page.locator('.keyboard-navigation button');
+  const headingVisible = async card => {
+    await expect.poll(() => card.evaluate(node => {
+      const heading = node.querySelector('.ui-question-heading').getBoundingClientRect();
+      const body = node.querySelector('.list-row-main').getBoundingClientRect();
+      const header = document.querySelector('.shell-bar').getBoundingClientRect();
+      const controls = document.querySelector('.score-controls').getBoundingClientRect();
+      const answer = node.querySelector('.score-value-row').getBoundingClientRect();
+      return node.matches('.score-question-current') && heading.top >= header.bottom &&
+        heading.top >= body.top && heading.bottom <= body.bottom + 0.5 &&
+        answer.bottom < (answer.right < controls.left ? innerHeight : controls.top);
+    })).toBe(true);
+  };
+  await expect(first.locator('input')).toBeFocused();
+  await headingVisible(first);
+  await page.locator('.keyboard-actions .btn-primary').click();
+  await expect(first.getByRole('alert')).toBeVisible();
+  await headingVisible(first);
+  await page.keyboard.press('Tab');
+  await expect(first.locator('.unknown-answer-button')).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(options.first()).toBeFocused();
+  await headingVisible(second);
+  await expect(options.first()).toBeInViewport({ ratio: 1 });
+  await nav.first().click();
+  await headingVisible(first);
+  await nav.last().click();
+  await headingVisible(second);
+  await expect(options.last()).toBeFocused();
+  await expect(options.last()).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: info.outputPath('short-question-options.png'), scale: 'css' });
 });
 
 test('first invalid score and feedback stay visible beside the large-text keyboard', async ({ page }, info) => {

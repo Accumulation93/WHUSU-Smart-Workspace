@@ -72,9 +72,9 @@ function buildFlowTimeline(prog) {
     if (state === 'done' && snap && snap.automatic) label = localeCopy.automaticApproved;
     if (state === 'done' && snap && snap.directApproval) label = directCopy.directApprovalEvent;
 
-    let comment = (snap && snap.comment) || '';
+    const comment = snap && typeof snap.comment === 'string' ? snap.comment.trim() : '';
     const isAutomatic = Boolean(snap && snap.automatic);
-    const approverName = !isAutomatic && snap ? snap.approverName || '' : '';
+    const approverName = !isAutomatic && snap && typeof snap.approverName === 'string' ? snap.approverName.trim() : '';
     const approvedAtText = formatDetailTime(snap && snap.approvedAt, {
       reviewStatus: snap && snap.approvedAtReviewStatus
     });
@@ -90,8 +90,9 @@ function buildFlowTimeline(prog) {
         && assignmentSnapshot.departmentId
         && assignmentSnapshot.identityCategoryId
       );
-      if (snap.directApproval && assignmentSnapshot && assignmentSnapshot.assignmentLabel) {
-        approverAssignmentText = assignmentSnapshot.assignmentLabel;
+      if (snap.directApproval && assignmentSnapshot && typeof assignmentSnapshot.assignmentLabel === 'string'
+        && assignmentSnapshot.assignmentLabel.trim()) {
+        approverAssignmentText = assignmentSnapshot.assignmentLabel.trim();
       } else if (hasImmutableSnapshot) {
         approverAssignmentText = formatAssignmentLabel(assignmentSnapshot, localeCopy.historyAssignmentMissing);
       } else if (snap.approverIdentityType === 'user' || snap.approverAssignmentId) {
@@ -100,8 +101,9 @@ function buildFlowTimeline(prog) {
       if (hasImmutableSnapshot) approverAssignmentTags = historicalRoleTags(snap, approverAssignmentText);
     }
 
+    // 时间已在摘要展示，缺失提示仅随其他有效记录显示。
     const hasDetails = (state === 'done' || state === 'rejected')
-      && [approverName, approverAssignmentText, approvedAtText, comment].some(value => typeof value === 'string' && value.trim());
+      && Boolean(approverName || comment || (approverAssignmentText && approverAssignmentText !== localeCopy.historyAssignmentMissing));
     timeline.push({
       _key: 'step-' + (flowId || 'legacy') + '-' + si,
       hasDetails,

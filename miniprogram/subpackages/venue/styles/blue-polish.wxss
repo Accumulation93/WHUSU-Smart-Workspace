@@ -247,15 +247,6 @@
   display: flex; align-items: center; justify-content: center;
   padding: 32rpx 0;
 }
-.card-loading-spinner {
-  width: 40rpx; height: 40rpx;
-  border: 5rpx solid rgba(37,99,235,0.16);
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  animation: venueSpin 0.7s linear infinite;
-}
-@keyframes venueSpin { to { transform: rotate(360deg); } }
-
 .timeline-bar,
 .timeline-drag-container .timeline-bar,
 .audit-flow-progress-bar,

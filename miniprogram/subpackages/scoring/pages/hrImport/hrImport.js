@@ -538,8 +538,13 @@ Page({
       const result = await this.api('getHrImportPreview', { previewId: this._previewId, rowNumber });
       if (!this._active || !orgSession.isRequestCurrent(this, request)) return;
       this._editingRow = result.row;
-      if (mode === 'select') this.setData({ pickerVisible: true, pickerOptions: result.row.candidates, pickerValue: result.row.decision.assignmentIds || [], pickerContext: result.row.name });
-      else {
+      if (mode === 'select') {
+        const names = new Map(this.data.natureValues.slice(1).map((id, index) => [id, this.data.natureOptions[index + 1]]));
+        const pickerOptions = result.row.candidates.map(item => ({
+          ...item, assignmentNatureLabel: item.assignmentNatureLabel || item.assignmentNatureName || item.natureName || names.get(item.assignmentNature) || ''
+        }));
+        this.setData({ pickerVisible: true, pickerOptions, pickerValue: result.row.decision.assignmentIds || [], pickerContext: result.row.name });
+      } else {
         const editor = { rowNumber, name: result.row.name, values: Object.assign({}, result.row.values, result.row.decision.values || {}),
           natureIndex: Math.max(0, this.data.natureValues.indexOf(result.row.decision.values && result.row.decision.values.nature || result.row.values.nature)), profile: [] };
         this.data.mappings.filter(item => item.target.indexOf('profile:') === 0).forEach(item => {

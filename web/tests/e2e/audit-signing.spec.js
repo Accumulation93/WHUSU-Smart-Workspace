@@ -453,6 +453,9 @@ test('审批拒绝保留书写，成功后读取失败只重读且不能重复�
   await expect(page.locator('.notice-line', { hasText: text.pendingRead })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(1);
   await expect(page.getByRole('alert')).toContainText(text.pendingRead);
+  for (const label of [text.remove, text.signAgain, text.addInk, text.signature, text.browse]) {
+    await expect(page.getByRole('button', { name: label, exact: true })).toBeDisabled();
+  }
   expect(state.calls.filter(item => item.name === 'approveStep')).toHaveLength(2);
   state.failRead = false; await page.getByRole('button', { name: text.retry, exact: true }).first().click();
   await expect(page.getByRole('button', { name: copy.audit.actionApprove, exact: true })).toHaveCount(0);

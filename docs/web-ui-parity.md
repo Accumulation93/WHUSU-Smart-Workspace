@@ -10,7 +10,7 @@
 ## 一、工程边界
 
 - 网页只允许引用 `web/src/styles/tokens.css` 的 `--ui-*` 变量，页面样式不得再写死尺寸或颜色。
-- 禁止新增按钮颜色、状态标签颜色、自定义动画；唯一入场动画是 `glassFadeUp`。
+- 页面、顶部身份区和卡片直接显示，切换子应用、页签或刷新时不做位移、淡入或模糊。只保留实际点击目标的按下反馈和加载中的进度提示。禁止新增按钮颜色、状态标签颜色和自定义动画。
 - 卡片背景必须是 `linear-gradient`，不允许纯色；必须带 1px 浅色描边、`inset 0 1px 0` 顶部高光、
   外阴影与 `backdrop-filter: blur(12px)`。
 - `<input>` / `<textarea>` 不使用 `display: flex`，用块级 + 行高 + 内边距。
@@ -62,7 +62,6 @@ background: linear-gradient(135deg, rgba(255,255,255,0.80) 0%, rgba(248,251,255,
 border: 1px solid rgba(255,255,255,0.62);
 box-shadow: 0 9px 18px rgba(15,23,42,0.06), inset 0 1px 0 rgba(255,255,255,0.78);
 backdrop-filter: blur(12px);
-animation: glassFadeUp 0.46s ease both;
 ```
 
 ### 卡片内重复行 `.list-row`

@@ -162,6 +162,7 @@ test('未登录直接访问门户会进入登录页且不谎称登录过期', as
   await page.goto(`${WEB_BASE}/portal`);
   await expect(page).toHaveURL(new RegExp(`${WEB_BASE}/login`));
   await expect(page.getByRole('heading', { name: copy.login.passwordLogin })).toBeVisible();
+  await expect(page.locator('.login-layout form > .section-title + .field .field-label')).toHaveText(copy.login.studentId);
   await expect(page.getByText(copy.login.relogin)).toHaveCount(0);
 });
 

@@ -64,6 +64,15 @@ function ruleSummary(rule, metadata, project) {
 }
 
 // 多个条件共用选择器，前一次的确认和取消不能改动重开的窗口。
+function issueAnchor(issue) {
+  return issue.section ? 'directory-clause-' + issue.section + '-' + issue.index : 'directory-rule-name';
+}
+function validationPatch(draft, anchor) {
+  if (!anchor) return {};
+  const issue = view.ruleIssue(draft, copy);
+  if (issue && issueAnchor(issue) === anchor) return { notice: issue.message };
+  return { notice: '', validationAnchor: '' };
+}
 function stalePicker(data, event) {
   const row = event && event.currentTarget && event.currentTarget.dataset;
   return row && row.pickerRevision != null && Number(row.pickerRevision) !== data.pickerRevision;
@@ -92,10 +101,12 @@ Component({
       this._active = true;
       this._changed = () => { this.clearPrivate(); this.activate(); };
       eventBus.on('org:changed', this._changed);
-      if (!this.data.admin && this.properties.initialKey) this.openContact({ currentTarget: { dataset: { key: this.properties.initialKey } } });
+      if (!this.data.admin && this.properties.initialKey && this._returnedKey !== this.properties.initialKey) this.openContact({ currentTarget: { dataset: { key: this.properties.initialKey } } });
       else this.load();
     },
     clearPrivate: function() {
+      this._directoryPosition = null;
+      this._ruleListPosition = null;
       this._groupTarget = null;
       if (this.data.groupPicker) this.setData({ groupPicker:null });
       if (this._changed) eventBus.off('org:changed', this._changed);
@@ -219,16 +230,52 @@ Component({
       const basic = (this._groups || []).flatMap(group => group.items).find(item => item.key === key) || (retry || key === this.properties.initialKey || (this.data.contact && (this.data.contact.related || []).some(item => item.key === key)) ? { key, name: '', related: [] } : null);
       if (!basic) return;
       const request = session.beginRequest(this, 'contactDetail');
-      this.setData({ detailKey: key, contact: basic, detailLoading: true, detailNotice: '', hasDetailFields: false, hasRelatedPositions: false }, () => this.scrollTo('#directory-detail'));
+      if (!this.data.detailKey && this._groups && this._groups.length) {
+        const query = this.createSelectorQuery();
+        query.selectViewport().scrollOffset();
+        const [viewport] = await new Promise(resolve => query.exec(resolve));
+        if (!this.current(request)) return;
+        this._directoryPosition = { key, scrollTop: viewport && viewport.scrollTop };
+      }
+      this.setData({ detailKey: key, contact: basic, detailLoading: true, detailNotice: '', hasDetailFields: false, hasRelatedPositions: false }, () => {
+        if (this.current(request)) this.scrollTo('#directory-detail');
+      });
       try {
         const result = await callFunction({ name: 'getContactDirectory', data: { key } });
         if (!this.current(request) || this.data.detailKey !== key) return;
-        if (result.status !== 'success' || !result.contact) throw result;
+        if (result.status !== 'success') throw result;
+        if (!result.contact) throw { status: 'directory_contactUnavailable', message: copy.contactUnavailable };
         const contact = view.decorateContact(result.contact, dateFormatter, copy, picker.groupWithDepartment, this._groups || []);
         this.setData({ contact, detailLoading: false, hasDetailFields: contact.fields.length > 0, hasRelatedPositions: contact.related.length > 0 });
       } catch (error) {
-        if (this.current(request) && this.data.detailKey === key) this.setData({ detailLoading: false, detailNotice: getErrorText(error, copy.loadFailed) });
+        if (!this.current(request) || this.data.detailKey !== key) return;
+        const stale = error.status === 'directory_contactUnavailable' || error.status === 'forbidden' || error.statusCode === 403;
+        if (stale) {
+          this._groups = [];
+          this._directoryPosition = null;
+        }
+        this.setData({ detailLoading: false, detailNotice: getErrorText(error, copy.loadFailed),
+          ...(stale ? { contact: null, groups: [], tagGroups: [], hasContacts: false } : {}) });
       }
+    },
+    returnToDirectory: function() {
+      if (!this.data.detailKey) return;
+      const request = session.beginRequest(this, 'contactDetail');
+      const position = this._directoryPosition;
+      this._directoryPosition = null;
+      this._returnedKey = this.properties.initialKey;
+      this.setData({ contact: null, detailKey: '', detailLoading: false, detailNotice: '',
+        hasDetailFields: false, hasRelatedPositions: false }, () => {
+        if (!this.current(request) || this.data.detailKey) return;
+        if (!position) {
+          wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+          this.load();
+          return;
+        }
+        this.revealSelectedWorkGroup();
+        if (Number.isFinite(position.scrollTop)) wx.pageScrollTo({ scrollTop: position.scrollTop, duration: 0 });
+        else this.scrollTo('#contact-' + position.key);
+      });
     },
     toggleFilter: function(event) {
       const key = event.currentTarget.dataset.filter;
@@ -254,6 +301,7 @@ Component({
       const target = (this._groups || []).flatMap(group => group.items).find(item => item.key === key);
       if (!target) return this.openContact(event);
       session.beginRequest(this, 'contactDetail');
+      this._directoryPosition = null;
       this.setData(Object.assign({ contact: null, detailKey: '', detailLoading: false, detailNotice: '', hasDetailFields: false, hasRelatedPositions: false },
         this.directoryFilterState('', view.tagsForPosition(target, this.data.selectedTags))), () => {
         this.revealSelectedWorkGroup();
@@ -284,7 +332,15 @@ Component({
       if ((id && !existing) || !(existing && !duplicate ? this.canUpdateRule(id) : this.data.canCreateRule)) return showActionIssue('changed');
       const draft = view.editableRule(existing);
       if (duplicate) { delete draft.id; delete draft.version; }
-      this.setData({ draft, notice: '', validationAnchor: '', activeSection: existing ? '' : 'audience', activeClause: existing ? '' : 'audience-0', expandedFilters: {}, fieldsExpanded: false }, () => { this.refreshEditor(); this.scrollTo('#directory-editor'); });
+      const position = { id };
+      this._ruleListPosition = position;
+      const query = this.createSelectorQuery();
+      query.selectViewport().scrollOffset();
+      query.exec(([viewport]) => {
+        if (!this._active || this._ruleListPosition !== position || this.blocked()) return;
+        position.scrollTop = viewport && viewport.scrollTop;
+        this.setData({ draft, notice: '', validationAnchor: '', activeSection: existing ? '' : 'audience', activeClause: existing ? '' : 'audience-0', expandedFilters: {}, fieldsExpanded: false }, () => { this.refreshEditor(); this.scrollTo('#directory-editor'); });
+      });
     },
     refreshEditor: function() {
       const draft = this.data.draft, metadata = this._metadata;
@@ -318,11 +374,24 @@ Component({
             selected: (clause[dimension.key] || []).includes(option.id) }))
         }))
       })) }));
-      this.setData({ sections, fieldsSummary: summaries[2].groups[0].lines[0], fields: metadata.fields.map(field => Object.assign({}, field, { selected: draft.fieldIds.includes(field.id) })) });
+      this.setData({ ...validationPatch(draft, this.data.validationAnchor), sections, fieldsSummary: summaries[2].groups[0].lines[0], fields: metadata.fields.map(field => Object.assign({}, field, { selected: draft.fieldIds.includes(field.id) })) });
     },
-    nameInput: function(event) { this.setData({ 'draft.name': event.detail.value }); },
+    nameInput: function(event) {
+      if (!this.data.draft || this.data.busy) return;
+      const name = event.detail.value;
+      this.setData({ 'draft.name': name, ...validationPatch({ ...this.data.draft, name }, this.data.validationAnchor) });
+    },
     enabledChange: function(event) { this.setData({ 'draft.enabled': event.detail.value }); },
-    cancel: function() { if (!this.data.busy) this.setData({ draft: null, sections: [], fields: [], notice: '', validationAnchor: '' }); },
+    cancel: function() {
+      if (this.data.busy || !this.data.draft) return;
+      const position = this._ruleListPosition;
+      this.setData({ draft: null, sections: [], fields: [], notice: '', validationAnchor: '' }, () => {
+        if (!this._active || !position || this._ruleListPosition !== position) return;
+        this._ruleListPosition = null;
+        if (Number.isFinite(position.scrollTop)) wx.pageScrollTo({ scrollTop: position.scrollTop, duration: 0 });
+        else if (position.id) this.scrollTo('#directory-rule-row-' + position.id);
+      });
+    },
     typeChange: function(event) {
       if (this.blocked()) return;
       const { section, index } = event.currentTarget.dataset;
@@ -508,8 +577,8 @@ Component({
       const issue = view.ruleIssue(source, copy);
       if (issue) {
         const clause = issue.section ? issue.section + '-' + issue.index : '';
-        const anchor = clause ? 'directory-clause-' + clause : 'directory-rule-name';
-        const patch = { notice: issue.message, validationAnchor: anchor };
+        const anchor = issueAnchor(issue);
+        const patch = { notice: issue.message, validationAnchor: anchor, validationSection: issue.section || '' };
         if (clause) Object.assign(patch, { activeSection: issue.section, activeClause: clause });
         this.setData(patch, () => {
           this.refreshEditor();
@@ -558,14 +627,17 @@ Component({
     },
     write: async function(name, data) {
       const request = session.beginRequest(this, 'write');
+      let savedId;
       this.setData({ busy: true, notice: '', validationAnchor: '' });
       this.triggerEvent('busychange', { busy: true });
       try {
         const result = await callFunction({ name, data });
         if (!this.current(request)) return;
         if (!result || result.status !== 'success') throw result;
+        this._ruleListPosition = null;
         this.setData({ draft: null, sections: [], fields: [], deleteTargets: null });
         await this.load();
+        if (name === 'saveContactDirectoryRule') savedId = (result.rule && result.rule.id) || data.id;
       } catch (error) {
         if (!this.current(request)) return;
         if (name === 'batchContactDirectoryRules' && data.action === 'delete') {
@@ -581,7 +653,16 @@ Component({
         }
         this.setData({ notice: getErrorText(error, copy.operationFailed) || copy.operationFailed });
       }
-      finally { if (this.current(request)) { this.setData({ busy: false }); this.triggerEvent('busychange', { busy: false }); } }
+      finally {
+        if (this.current(request)) {
+          this.setData({ busy: false }, () => {
+            if (!this.current(request) || this.data.draft) return;
+            if (this.data.loadFailed) this.scrollTo('#directory-refresh');
+            else if (savedId) this.scrollTo('#directory-rule-row-' + savedId);
+          });
+          this.triggerEvent('busychange', { busy: false });
+        }
+      }
     }
   }
 });

@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import copy from '../../src/locales/zh-CN/index.js';
 import signing from '../../src/locales/zh-CN/shared/auditSigning.js';
+import relations from '../../src/locales/zh-CN/shared/identityNatureRelations.js';
 import detailCopy from '../../src/locales/zh-CN/shared/generated/subpackages/audit/pages/submissionDetail/submissionDetail.js';
 import { callsOf, mockApi, submissionDetail, STORED_PASSPHRASE, STORED_STUDENT_ID } from './fixtures.js';
 
@@ -76,6 +77,11 @@ test('申请详情展示进度与附件，并可下载附件', async ({ page }) 
 
   await page.goto(`${WEB_BASE}/audit/submission/submission-1`);
   await expect(page.getByRole('heading', { name: '活动室使用申请' })).toBeVisible();
+  const templateName = page.getByText(submissionDetail().submission.templateName, { exact: true });
+  await expect(templateName).toBeVisible();
+  await expect(templateName).not.toHaveClass(/\bchip\b/);
+  await expect(templateName).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(templateName).toHaveCSS('color', await page.locator('.audit-number').evaluate(element => getComputedStyle(element).color));
   await expect(page.getByText('部门初审')).toBeVisible();
   await expect(page.getByText('负责人审批').first()).toBeVisible();
   await expect(page.getByText('申请表.pdf')).toBeVisible();
@@ -199,7 +205,7 @@ test('historical assignment fields render on the actual audit detail page', asyn
   detail.submission.submittedContextSnapshot = null;
   await page.reload();
   await expect(submitter.getByText('未记录姓名', { exact: true })).toBeVisible();
-  await expect(submitter.getByText('未记录提交时的工作角色', { exact: true })).toBeVisible();
+  await expect(submitter.getByText(detailCopy.submissionRoleMissing, { exact: true })).toBeVisible();
   await expect(submitter.getByRole('link')).toHaveCount(0);
 });
 
@@ -362,13 +368,14 @@ test('audit next approver keeps distinct assignments and rechecks availability o
   detail.steps.push({ ...detail.steps[1], id: 'step-3', sortOrder: 2, stepName: 'Next', allowApproverDesignation: true });
   const assignments = [
     { assignmentId: 'a', identityCategory: 'Leader', department: 'Office', workGroup: 'Group', workGroupId: 'g1', assignmentLabel: 'Leader' },
-    { assignmentId: 'b', identityCategory: 'Member', department: 'Team', workGroup: 'Group', workGroupId: 'g2', assignmentLabel: 'Member' }
+    { assignmentId: 'b', identityCategory: 'Member', department: 'Team', workGroup: 'Group', workGroupId: 'g2', assignmentLabel: 'Member', assignmentNature: 'kind-b', assignmentNatureLabel: 'Part time' }
   ];
   let refused = false;
   await page.route('**/api/getSubmissionDetail', route => route.fulfill({ json: detail }));
   await page.route('**/api/listEligibleApprovers', route => route.fulfill({ json: refused ? { status: 'forbidden' } : {
     status: 'success', approvers: [
       { id: 'h', name: 'Sample', eligibleAssignments: assignments },
+      { id: 'office', name: 'Reviewer', eligibleAssignments: [{ assignmentId: 'c', assignmentNature: 'kind-c', assignmentNatureLabel: 'Regular', identityCategory: 'Chair', assignmentLabel: 'Chair' }] },
       { id: 'old', name: 'Legacy', assignmentId: 'legacy', assignmentLabel: 'Legacy role' },
       { id: 'gone', assignmentId: 'revoked', eligibleAssignments: [] }
     ]
@@ -378,14 +385,24 @@ test('audit next approver keeps distinct assignments and rechecks availability o
   const trigger = page.getByRole('button', { name: detailCopy.copy_759682a69b, exact: true });
   const picker = page.getByRole('dialog');
   await trigger.click();
-  await expect(picker.locator('.personnel-option')).toHaveCount(3);
-  for (const name of ['Office', 'Team']) await picker.locator('.personnel-option').filter({ hasText: name }).click();
+  await expect(picker.locator('.personnel-option')).toHaveCount(4);
+  await picker.getByRole('combobox', { name: relations.nature, exact: true }).selectOption('Regular');
+  await expect(picker.locator('.personnel-option')).toHaveCount(1);
+  await expect(picker.locator('.personnel-option .chip-orange')).toHaveText('Regular');
+  await picker.locator('.personnel-option').click();
   await picker.locator('.selection-actions .btn-primary').click();
   const rows = page.locator('.chosen-approver');
+  await expect(rows.locator('.chip-orange')).toHaveText('Regular');
+  await expect(rows.locator('.chip-sky')).toHaveText('Chair');
+  await trigger.click();
+  await picker.locator('.personnel-option').filter({hasText:'Reviewer'}).click();
+  for (const name of ['Office', 'Team']) await picker.locator('.personnel-option').filter({ hasText: name }).click();
+  await picker.locator('.selection-actions .btn-primary').click();
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('Office');
   await expect(rows.nth(1)).toContainText('Team');
   await expect(rows.nth(1)).toContainText('Group');
+  await expect(rows.nth(1).locator('.chip-orange')).toHaveText('Part time');
   await rows.first().locator('..').screenshot({ path: info.outputPath('audit-chosen-assignments.png'), scale: 'css' });
   refused = true;
   await trigger.click();
@@ -400,6 +417,7 @@ test('audit next approver keeps distinct assignments and rechecks availability o
   await picker.locator('.selection-actions .btn-primary').click();
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('Team');
+  await expect(rows.locator('.chip-orange')).toHaveText('Part time');
   await page.getByRole('button', { name: copy.audit.actionApprove }).click();
   await expect.poll(() => callsOf(api.calls, 'approveStep').length).toBe(1);
   const body = callsOf(api.calls, 'approveStep')[0].body;

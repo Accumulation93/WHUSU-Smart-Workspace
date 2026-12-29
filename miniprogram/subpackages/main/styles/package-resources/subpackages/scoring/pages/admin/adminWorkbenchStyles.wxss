@@ -58,7 +58,6 @@ page {
   box-shadow:
     0 24rpx 54rpx rgba(37, 99, 235, 0.22),
     inset 0 1rpx 0 rgba(255, 255, 255, 0.24);
-  animation: glassFadeUp 0.42s ease both;
 }
 
 .hero-admin {
@@ -205,7 +204,6 @@ page {
   box-shadow:
     0 18rpx 38rpx rgba(37, 99, 235, 0.08),
     inset 0 1rpx 0 rgba(255, 255, 255, 0.86);
-  animation: glassFadeUp 0.4s ease both;
 }
 
 .template-hero::before {
@@ -353,7 +351,6 @@ page {
   -webkit-backdrop-filter: blur(24rpx);
   box-sizing: border-box;
   transition: transform 0.22s ease, box-shadow 0.28s ease, border-color 0.24s ease;
-  animation: glassFadeUp 0.46s ease both;
 }
 
 /* Tab sections are layout stacks; their child card/edit-box owns the surface. */
@@ -548,7 +545,6 @@ page {
     inset 0 1rpx 0 rgba(255, 255, 255, 0.78),
     0 12rpx 26rpx rgba(15, 23, 42, 0.04);
   transition: transform 0.22s ease, box-shadow 0.28s ease, border-color 0.24s ease, background 0.24s ease;
-  animation: glassFadeUp 0.48s ease both;
 }
 
 .nested-card {
@@ -1160,11 +1156,6 @@ page {
 }
 
 /* 评分人卡片按姓名、岗位与提交时间分行，名单同时包含未评分的岗位。 */
-/* 展开后按标题定位。外框入场位移会令测量值偏大，结束后标题滑入导航栏。 */
-.list-card.result-drill-panel {
-  animation: none;
-}
-
 .score-review-list .result-drill-header {
   gap: var(--ui-inline-gap);
   margin-bottom: var(--ui-list-gap);
@@ -1444,12 +1435,6 @@ page {
 
 .question-fields {
   margin-top: 8rpx;
-  animation: fadeInDown 0.18s ease;
-}
-
-@keyframes fadeInDown {
-  from { opacity: 0; transform: translateY(-6rpx); }
-  to { opacity: 1; transform: translateY(0); }
 }
 
 
@@ -2183,15 +2168,6 @@ page {
   border: 1rpx solid rgba(147, 197, 253, 0.42);
 }
 
-.filter-loading-spinner {
-  width: 28rpx;
-  height: 28rpx;
-  border: 4rpx solid rgba(37, 99, 235, 0.18);
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  animation: adminSpin 0.7s linear infinite;
-}
-
 .filter-loading-text {
   color: #2563eb;
   font-size: var(--ui-type-control);
@@ -2212,19 +2188,6 @@ page {
   justify-content: center;
   padding: 48rpx 0;
   gap: 18rpx;
-}
-
-.card-loading-spinner {
-  width: 40rpx;
-  height: 40rpx;
-  border: 5rpx solid rgba(37, 99, 235, 0.16);
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  animation: adminSpin 0.7s linear infinite;
-}
-
-@keyframes adminSpin {
-  to { transform: rotate(360deg); }
 }
 
 /* 人事信息统一页签 */
@@ -3322,11 +3285,6 @@ page {
 
 /* ── Card-based overview result list (matches user-side "结果公示" style) ── */
 
-@keyframes glassFadeUp {
-  from { opacity: 0; transform: translateY(18rpx); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-
 .ranked-list {
   display: flex; flex-direction: column; gap: 16rpx;
   padding-bottom: 8rpx;
@@ -3341,7 +3299,6 @@ page {
   backdrop-filter: blur(20rpx); -webkit-backdrop-filter: blur(20rpx);
   box-sizing: border-box;
   transition: transform 0.20s ease, box-shadow 0.24s ease;
-  animation: glassFadeUp 0.36s ease both;
 }
 .rank-card:active {
   transform: translateY(2rpx) scale(0.992);
@@ -3715,9 +3672,7 @@ page {
   background: linear-gradient(135deg, rgba(255,255,255,0.90) 0%, rgba(248,251,255,0.80) 100%) !important;
   border: 1rpx solid rgba(226,237,247,0.90) !important;
   box-shadow: 0 10rpx 24rpx rgba(15,23,42,0.035), inset 0 1rpx 0 rgba(255,255,255,0.76) !important;
-  transition: transform 0.18s ease, box-shadow 0.22s ease !important;
 }
-.audit-template-list-item:active { transform: translateY(1rpx) scale(0.992) !important; }
 .audit-template-list-item:last-child { margin-bottom: 4rpx !important; }
 
 /* ── Audit template expanded preview ── */
@@ -3781,12 +3736,6 @@ page {
   margin-top: 22rpx; margin-bottom: 14rpx;
 }
 
-/* ── Template expand toggle indicator ── */
-.audit-expand-toggle {
-  display: flex; align-items: center; gap: 6rpx;
-  padding: 6rpx 14rpx; font-size: var(--ui-type-caption);
-}
-
 /* ── File attachment item (for admin progress popup) ── */
 .file-attach-item {
   display: flex; align-items: center; gap: 16rpx;
@@ -3814,7 +3763,6 @@ page {
   border: 1rpx solid rgba(226,237,247,0.94);
   box-shadow: 0 10rpx 24rpx rgba(15,23,42,0.035), inset 0 1rpx 0 rgba(255,255,255,0.78);
   box-sizing: border-box; transition: transform 0.18s ease, box-shadow 0.22s ease;
-  animation: glassFadeUp 0.36s ease both;
 }
 .audit-submission-admin-item:last-child { margin-bottom: 4rpx; }
 .audit-submission-admin-item:active { transform: translateY(1rpx) scale(0.992); }
@@ -3925,15 +3873,6 @@ page {
     box-shadow 0.20s ease,
     opacity 0.18s ease,
     filter 0.20s ease !important;
-}
-
-.audit-template-list-item:active {
-  transform: translate3d(0, 1rpx, 0) scale(0.984) !important;
-  opacity: 0.94 !important;
-  transition:
-    transform 0.16s cubic-bezier(0.2, 0.78, 0.22, 1),
-    opacity 0.16s ease,
-    box-shadow 0.18s ease !important;
 }
 
 @media (min-width: 520px) {
@@ -5024,11 +4963,29 @@ page {
   margin-top: var(--ui-dialog-section-gap, 16rpx);
 }
 
-.audit-template-toggle {
+.audit-template-header {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: var(--ui-field-gap);
   width: 100%;
   min-width: 0;
+}
+
+.audit-template-toggle {
+  flex: 1;
+  min-width: 0;
+}
+
+.audit-template-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--ui-field-gap);
+}
+
+.audit-template-heading .list-name {
+  min-width: 0;
+  margin-bottom: 0;
 }
 
 .audit-template-actions {
@@ -6251,17 +6208,4 @@ textarea.field-textarea.scoring-template-description-input {
   line-height: var(--ui-leading-body);
 }
 .publication-relations .publication-switch-row switch { flex: none; }
-.publication-relations .publication-guidance {
-  font-size: var(--ui-type-body);
-}
-.publication-relations .publication-guidance .scoring-guidance-row {
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--ui-label-gap);
-}
-.publication-relations .publication-guidance .scoring-guidance-label {
-  font-size: var(--ui-type-label);
-}
 .publication-relations .publication-guidance-followup { margin-top: var(--ui-label-gap); }
-@media (min-width: 520px) {
-  .publication-relations .publication-guidance .scoring-guidance-row { grid-template-columns: minmax(100px, 1fr) minmax(0, 4fr); }
-}

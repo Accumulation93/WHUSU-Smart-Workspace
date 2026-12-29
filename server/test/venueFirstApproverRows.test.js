@@ -7,8 +7,10 @@ const { createRequire } = require('node:module');
 const root = path.resolve(__dirname, '../..');
 const clone = value => JSON.parse(JSON.stringify(value));
 const candidates = [{ personId: 'p1', name: '同名成员', assignment: {
+  assignmentKind: 'A', assignmentNatureLabel: '专职',
   assignmentId: 'a1', departmentName: '办公室', identityCategoryName: '负责人', workGroupName: '会议服务组'
 } }, { personId: 'p1', name: '同名成员', assignment: {
+  assignmentKind: 'B', assignmentNatureLabel: '兼职',
   assignmentId: 'a2', assignmentLabel: '成员 · 联络部', departmentName: '联络部', identityCategoryName: '成员'
 } }];
 function evaluate(file, extras, resolver) {
@@ -44,7 +46,7 @@ const session = evaluate('miniprogram/utils/orgSession.js', { wx: { getStorageSy
   (name, load) => load(name));
 evaluate('miniprogram/subpackages/venue/pages/venueBooking/venueBooking.js', { wx:{nextTick(){}}, Page(value) { definition = value; } }, (name, load) => {
   if (name.endsWith('/utils/orgSession')) return session;
-  if (name.includes('/locales/') || name.endsWith('personnelPickerModel')) return load(name);
+  if (name.includes('/locales/') || name.endsWith('personnelPickerModel') || name.endsWith('/utils/venueApprovalAction')) return load(name);
   if (name.endsWith('/utils/workContextPresentation')) return presentation;
   if (name.endsWith('/utils/actionFeedback')) return reason => issues.push(reason);
   if (name.endsWith('/utils/api')) return { callFunction: async request => { calls.push(clone(request)); if (override) return override(request); return deferred || { status: 'success', id: 'booking', candidates }; }, showShortToast() {}, getErrorText() { return ''; } };
@@ -67,10 +69,11 @@ async function verifyPendingPanel() {
   let panel, roster;
   const options = ['办公室', '联络部'].map((departmentName, index) => ({ name: '同名成员', personId: 'p1',
     assignment: { assignmentId: 'a' + (index + 1), departmentName, assignmentLabel: '成员',
+      assignmentNatureLabel: candidates[index].assignment.assignmentNatureLabel,
       identityCategoryName: '成员', workGroupName: '会议服务组' } }));
   evaluate(base + '.js', { Component(value) { panel = { ...value.methods, data: clone(value.data) }; } }, (name, load) => {
     if (name.endsWith('/utils/orgSession')) return session;
-    if (name.includes('/locales/')) return load(name);
+    if (name.includes('/locales/') || name.endsWith('/utils/venueApprovalAction')) return load(name);
     if (name.endsWith('/utils/workContextPresentation')) return presentation;
     if (name.endsWith('/utils/dateTime')) return { formatSystemClock: () => '12:00' };
     if (name.endsWith('/utils/eventBus')) return { emit() {} };
@@ -97,6 +100,7 @@ async function verifyPendingPanel() {
   assert.deepEqual(rows.map(row => row.assignmentId), ['a1', 'a2']);
   for (const [i, row] of rows.entries()) {
     const tags = row.positions[0];
+    assert.equal(tags.find(tag => tag.kind === 'nature').text, options[i].assignment.assignmentNatureLabel);
     assert.equal(tags.find(tag => tag.kind === 'department').text, options[i].assignment.departmentName);
     assert.equal(tags.find(tag => tag.kind === 'workGroup').text, '会议服务组');
   }
@@ -109,7 +113,7 @@ async function verifyPendingPanel() {
   panel.confirmNextApprovers({ detail: selected });
   await panel.submitApproval();
   assert.equal(reads, 1);
-  assert.deepEqual(writes, [{ name: 'approveVenueBookingStep', data: { id: 'pending', comment: '', flowId: 'flow', nextApproverAssignmentIds: ['a1', 'a2'] } }]);
+  assert.deepEqual(writes, [{ name: 'approveVenueBookingStep', data: { id: 'pending', comment: '', flowId: 'flow', expectedStepIndex: 0, nextApproverAssignmentIds: ['a1', 'a2'] } }]);
   assert.equal(panel.data.nextApproverSelections.length, 0);
   assert.equal(panel.data.nextApproverAssignmentIds.length, 0);
 }
@@ -296,10 +300,14 @@ async function main() {
   await verifyPendingPanel();
   startForm(page);
   await page.openFirstApproverPicker();
+  const picker = require('../../miniprogram/components/personnel-picker/personnelPickerModel');
+  const options = picker.normalizeOptions(page.data.approverCandidates, 'assignment');
+  assert.deepEqual(picker.filterOptions(options, { nature: '兼职' }).map(item => item.assignmentId), ['a2']);
   page.confirmFirstApprovers({ detail: confirmPicker(page.data.approverCandidates) });
   assert.deepEqual(clone(page.data.firstApproverAssignmentIds), ['a1', 'a2']);
   assert.deepEqual(clone(page.data.firstApproverRows).map(row => row.assignmentId), ['a1', 'a2']);
   assert.equal(page.data.firstApproverRows.length, 2);
+  assert.deepEqual(clone(page.data.firstApproverRows).map(row => row.positions[0].assignmentNatureLabel), ['专职', '兼职']);
   assert.match(page.data.firstApproverRows[0].positions[0].label, /办公室/);
   assert.match(page.data.firstApproverRows[0].positions[0].label, /负责人/);
   assert.match(page.data.firstApproverRows[1].positions[0].label, /成员 · 联络部/);
@@ -311,6 +319,7 @@ async function main() {
   Object.assign(page.data, { bookingVenueId: 'venue', bookingStartDate: '2035-10-10', bookingTimeStart: '09:00', bookingTimeEnd: '10:00', bookingTitle: 'Meeting', selectedFlowId: 'flow' });
   await page.submitBooking();
   assert.deepEqual(calls.filter(call => call.name === 'createVenueBooking').map(call => call.data.firstApproverAssignmentIds), [['a1', 'a2']]);
+  assert.ok(!JSON.stringify(calls.find(call => call.name === 'createVenueBooking').data).includes('assignmentNatureLabel'));
   startForm(page);
   await page.openFirstApproverPicker();
   page.confirmFirstApprovers({ detail: confirmed });
@@ -338,6 +347,7 @@ async function main() {
   assert.deepEqual(calls[calls.length - 1], { name: 'listVenueApproverCandidates', data: { bookingId: 'pending', flowId: 'flow' } });
   page.confirmNextApprovers({ detail: confirmPicker(page.data.nextApproverCandidates) });
   assert.deepEqual(clone(page.data.nextApproverRows).map(row => row.assignmentId), ['a1', 'a2']);
+  assert.deepEqual(clone(page.data.nextApproverRows).map(row => row.positions[0].assignmentNatureLabel), ['专职', '兼职']);
   assert.match(page.data.nextApproverRows[0].positions[0].label, /办公室/);
   assert.match(page.data.nextApproverRows[1].positions[0].label, /成员 · 联络部/);
   const nextBefore = clone(page.data.nextApproverRows);
@@ -353,7 +363,7 @@ async function main() {
   page.confirmNextApprovers({ detail: confirmed });
   page.onApprovalCommentInput({ detail: { value: 'Approved' } });
   await page.submitApproval();
-  assert.deepEqual(calls[calls.length - 1], { name: 'approveVenueBookingStep', data: { id: 'pending', comment: 'Approved', flowId: 'flow', nextApproverAssignmentIds: ['a1', 'a2'] } });
+  assert.deepEqual(calls[calls.length - 1], { name: 'approveVenueBookingStep', data: { id: 'pending', comment: 'Approved', flowId: 'flow', expectedStepIndex: 0, nextApproverAssignmentIds: ['a1', 'a2'] } });
   assert.equal(pendingReads, 1);
   assert.equal(page.data.pending.length, 0);
   page.data.pending = [target];

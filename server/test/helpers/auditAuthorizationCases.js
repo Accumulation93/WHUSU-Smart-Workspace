@@ -77,7 +77,10 @@ module.exports = async function auditAuthorizationCases(pool, orgStorage, router
   const stamp = await call('saveStamp', { name: '岗位印章管理', imageData });
   assert.equal(stamp.status, 'success', JSON.stringify(stamp));
   assert.equal((await call('saveStamp', { id: stamp.id, name: '更新印章', imageData })).status, 'success');
-  assert.equal((await call('listStampCandidates', {})).candidates[0].assignmentId, 'audit-assignment');
+  const [stampCandidate] = (await call('listStampCandidates', {})).candidates;
+  assert.equal(stampCandidate.assignmentId, 'audit-assignment');
+  assert.equal(stampCandidate.assignmentNatureLabel, '任职');
+  assert.equal(stampCandidate.studentId, undefined);
   assert.equal((await call('saveStampGrants', { stampId: stamp.id, assignmentIds: ['audit-assignment'] })).status, 'success');
   const stamps = (await call('listStamps', {})).stamps;
   assert.equal(stamps[0].name, '更新印章');

@@ -750,6 +750,7 @@ test('copy target roles and groups remain distinct through department changes', 
   const raw = dep + ' · ' + group;
   const names = [raw, group];
   const people = names.map((value, index) => ({ id: 'a' + index, assignmentId: 'a' + index,
+    assignmentNatureName: index ? '兼职' : '专职',
     name: '李同学', identityCategoryName: '职委', departmentId: 'a', departmentName: dep,
     workGroupId: 'g' + index, workGroupName: value, assignmentLabel: ['职委', dep, value].join(' · ') }));
   candidates.choices.workGroup = people.map(row => ({ id: row.workGroupId, name: row.workGroupName + ' · ' + dep,
@@ -768,6 +769,10 @@ test('copy target roles and groups remain distinct through department changes', 
   const fields = page.locator('.copy-detail-item button');
   const select = async (index, n = 0) => {
     await fields.nth(index).click();
+    if (index === 2) {
+      await dialog.getByRole('combobox', {name:natureText.nature, exact:true}).selectOption('兼职');
+      await expect(dialog.locator('.personnel-option .chip-orange')).toHaveText(['专职', '兼职']);
+    }
     await dialog.locator('.personnel-option,.dictionary-option').nth(n).click();
     await dialog.locator('.selection-actions .btn-primary').click();
   };
@@ -790,6 +795,8 @@ test('copy target roles and groups remain distinct through department changes', 
   await page.locator('.copy-detail-item').screenshot({path:testInfo.outputPath('selected.png')});
   await expect(fields.nth(1)).toContainText(distinct);
   await expect(fields.nth(2).locator('.assignment-tags .chip-green')).toHaveText([distinct, group]);
+  await expect(fields.nth(2).locator('.assignment-tags .chip-orange')).toHaveText(['专职', '兼职']);
+  await expect(fields.nth(3).locator('.assignment-tags .chip-orange')).toHaveText('专职');
   await expect(fields.nth(3).locator('.assignment-tags .chip-green')).toHaveText([distinct]);
   await expect(fields.nth(3)).not.toContainText(raw);
   await select(0, 1);

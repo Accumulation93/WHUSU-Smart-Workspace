@@ -134,6 +134,29 @@ function hasCompleteQuestionIdentity(questions) {
     && questions.every(question => safeString(question.id) && safeString(question.question));
 }
 
+// v7 起按规则保存限制。重存会重建条款和限制编号，模板调序也会改变跨模板题号。
+// 只对范围明确的完成度投影做归一，原始答卷和计分仍使用各自的题号与签名。
+function normalizeCompletionPolicy({ rule, clause, templates }) {
+  if (!safeString(clause.scopeType)) return;
+  for (const limit of rule.unknownRatioPolicies) {
+    const byClause = limit.scopeType === 'clause_all' || limit.scopeType === 'clause_templates';
+    if (limit.clauseId !== (byClause ? clause.id : '')) return;
+  }
+  delete clause.id;
+  clause.requiredTargets.sort((a, b) => a.subjectKey.localeCompare(b.subjectKey));
+  if (rule.scorerSelection === 'assignments') rule.scorerAssignmentIds = rule.scorerAssignmentIds.slice().sort();
+  if (clause.scopeType === 'specific_objects') clause.objectIds = clause.objectIds.slice().sort();
+  if (clause.scopeType === 'object_groups') clause.groupNames = clause.groupNames.slice().sort();
+  rule.unknownRatioPolicies = rule.unknownRatioPolicies.map(({ scopeType, templateIds, maxPercent }) =>
+    JSON.stringify([scopeType, templateIds, maxPercent])).sort();
+  for (const template of templates) {
+    delete template.weight;
+    delete template.sortOrder;
+    for (const question of template.questions) delete question.globalQuestionIndex;
+  }
+  templates.sort((a, b) => a.templateId.localeCompare(b.templateId));
+}
+
 // 仅用于已通过快照校验的记录。按本次读取缓存，不能代替原签名或写回历史记录。
 function createCompletionPolicyKeyResolver() {
   const keys = new Map();
@@ -149,6 +172,7 @@ function createCompletionPolicyKeyResolver() {
       delete template.templateName;
       for (const question of template.questions) delete question.scoreLabel;
     }
+    if (Number(snapshot.version) >= 7) normalizeCompletionPolicy(policy);
     const key = 'completion:v' + snapshot.version + ':' +
       crypto.createHash('sha256').update(JSON.stringify(policy)).digest('hex');
     keys.set(signature, key);

@@ -74,7 +74,7 @@
           v-model="keyword"
           class="field-input"
           type="search"
-          :placeholder="copy.admin.memberSearchPlaceholder"
+          :placeholder="memberSearchPlaceholder"
         />
       </label>
 
@@ -108,7 +108,8 @@
     </section>
     <HrProfileMigrationPanel v-if="activeTab === 'hrInfo' && hrMode === 'profiles' && canMigration" @busy="actionBusy = $event" />
     <HrAuthenticationPolicy v-if="activeTab === 'hrInfo' && hrMode === 'policy' && canReadAuthPolicy" @busy="actionBusy = $event" />
-    <HrPersonDetail v-if="activeTab === 'hrInfo' && canMembers && route.query.hrId && !permissionLoading && !permissionNotice" :hr-id="String(route.query.hrId)" :assignments="rows.find(row => (row.hrId || row.id) === route.query.hrId)?.assignments || []" :can-read-profile="canReadProfiles" :governance-row="canReadGovernance ? rows.find(row => (row.hrId || row.id) === route.query.hrId) : null" @refresh="refreshPerson" @close="router.replace({name:'adminConsole',query:{subApp:'hr',tab:'hrInfo'}})" />
+    <HrPersonDetail v-if="activeTab === 'hrInfo' && canMembers && route.query.hrId && !permissionLoading && !permissionNotice" ref="memberDetail" :draft="memberDraft" @draft-used="memberDraft = null"
+      :hr-id="String(route.query.hrId)" :assignments="rows.find(row => (row.hrId || row.id) === route.query.hrId)?.assignments || []" :can-read-profile="canReadProfiles" :governance-row="canReadGovernance ? rows.find(row => (row.hrId || row.id) === route.query.hrId) : null" @refresh="refreshPerson" @close="router.replace({name:'adminConsole',query:{subApp:'hr',tab:'hrInfo'}})" />
     <footer v-if="!embedded" class="page-footer"><div class="footer-name">{{ copy.common.appName }}</div><div class="footer-org">{{ copy.common.organizationName }}</div></footer>
   </div>
 </template>
@@ -119,6 +120,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import ContactDirectoryAdmin from '@/components/ContactDirectoryAdmin.vue';
 import HrPersonDetail from '@/components/HrPersonDetail.vue';
+import { personLinkScope } from '@/runtime/personLinks.js';
 import webCopy from '@/locales/zh-CN/shared/web.js';
 import directoryCopy from '@/locales/zh-CN/shared/contactDirectory.js';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
@@ -143,6 +145,7 @@ import AdminAuditVerificationPanel from '@/components/AdminAuditVerificationPane
 import AdminAuditSubmissionPanel from '@/components/AdminAuditSubmissionPanel.vue';
 import resultCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
 import copy from '@/locales/zh-CN/index.js';
+import homeCopy from '@/locales/zh-CN/shared/home.js';
 import personnel from '@/locales/zh-CN/shared/adminPersonnel.js';
 import adminUi from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import authorizationCopy from '@/locales/zh-CN/shared/authorization.js';
@@ -213,6 +216,9 @@ let generation = 0;
 let permissionGeneration = 0;
 let disposed = false;
 const scope = () => [session.context?.organizationId, session.context?.contextId, subAppKey.value].join('|');
+const memberDetail = ref(null);
+const memberDraft = ref(null);
+watch([personLinkScope, () => route.fullPath], () => { memberDraft.value = null; }, { flush: 'sync' });
 
 const activeLabel = computed(() => {
   const tab = tabs.value.find((item) => item.key === activeTab.value);
@@ -230,6 +236,8 @@ const roleLine = computed(() => {
   return context.assignmentLabel || context.identityName || roleLabelOf(context);
 });
 
+const memberSearchPlaceholder = computed(() => rows.value.some(row => row.studentId)
+  ? copy.admin.memberSearchPlaceholder : homeCopy.text.nameOrStudentId);
 const filteredRows = computed(() => {
   const query = keyword.value.trim().toLowerCase();
   if (!query) return rows.value;
@@ -324,6 +332,7 @@ async function loadPermissions() {
   finally {
     if (current()) {
       permissionLoading.value = false;
+      if (!canReadProfiles.value || activeTab.value !== 'hrInfo') memberDraft.value = null;
       if (!activeTab.value && objectiveAccess.value) activeTab.value = 'rules';
     }
   }
@@ -345,6 +354,7 @@ function resetView() {
 }
 function onVisibilityChange() {
   if (activeTab.value === 'rules' && objectiveAccess.value) return;
+  if (document.hidden && memberDetail.value) memberDraft.value = memberDetail.value.captureDraft();
   resetView();
   if (!document.hidden) loadPermissions();
 }

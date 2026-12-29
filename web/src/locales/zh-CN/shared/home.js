@@ -46,6 +46,7 @@ const text = Object.freeze({
   totalTargets: '需评分人数',
   completed: '已完成',
   pendingScore: '待评分',
+  scoreStatusScored: '已评分',
   scoreTarget: '被评分人',
   activityPaused: '当前评分活动已暂停',
   activityNotStarted: '当前评分活动尚未开始',
@@ -53,9 +54,12 @@ const text = Object.freeze({
   activityEndedReadOnly: '活动已结束，可查看已提交内容，但不能提交或修改。',
   scoreTargetsDenied: '当前工作角色无权查看本次活动的评分任务。',
   scorerUnavailable: '无法确认你的评分身份，请联系管理员核对工作角色。',
-  noVisibleTargets: '当前工作角色下暂无可查看的评分对象。',
+  noVisibleTargets: '暂无可查看的评分对象',
   loadingTargets: '正在加载评分任务',
   refreshTargetsLater: '评分任务未能加载，请重试',
+  refreshTargetsFailed: '评分任务未能刷新，请重新加载。',
+  scoreSubmittedRefreshFailed: '评分已提交，但任务列表未能刷新。请重新加载列表。',
+  scoreSubmittedActivitiesFailed: '评分已提交，但活动列表未能刷新。请重新加载列表。',
   noTargets: '暂无可评分人员',
   unclassified: '未分类',
   assignmentNatureStaff: '本会工作角色',
@@ -97,6 +101,10 @@ const text = Object.freeze({
   noMeritList: '暂无评优名单',
   noTemplate: '当前组织未设置补充资料项',
   profilePending: '资料修改已提交，正在等待审核',
+  profileSent: '资料已提交',
+  profileDraftChanged: '资料或填写要求已更新，部分修改未保留。请核对后再提交。',
+  profileSavedReadFailed: '资料已保存，但最新内容未能加载。请重新加载。',
+  profileSubmittedReadFailed: '资料已提交审核，但审核状态未能加载。请重新加载。',
   rejectionReasonLabel: '驳回原因',
   name: '姓名',
   studentId: '学号',
@@ -118,12 +126,11 @@ const text = Object.freeze({
   submitReview: '提交审核',
   saveProfile: '保存本人资料',
   accountAndLogin: '账号与登录',
-  accountDescription: '管理本人的恢复方式、登录口令和登录设备',
   verified: '已认证',
   loadingAccount: '正在加载账号信息…',
   contactAdminForWechat: '如无法自行更换微信，请联系管理员。',
   recoveryCode: '账号恢复码',
-  recoveryCodeWarning: '新码生成后，旧码立即失效',
+  recoveryCodeWarning: '生成新恢复码后，旧码立即失效。',
   generateCode: '生成新恢复码',
   copy: '复制',
   saved: '关闭恢复码',
@@ -236,6 +243,9 @@ const format = Object.freeze({
   },
   required(label) {
     return `请填写“${label}”。`;
+  },
+  missingProfileDate(label) {
+    return `请为“${label}”选择日期。`;
   },
   minimumCharacters(label, value) {
     return `“${label}”的内容太短，请补充后再试（最低长度：${value}）。`;

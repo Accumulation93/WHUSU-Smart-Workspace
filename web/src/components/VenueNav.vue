@@ -15,9 +15,7 @@ import { callApi } from '@/runtime/api.js';
 import AuthorizedManagementTabs from './AuthorizedManagementTabs.vue';
 import WorkflowTabs from './WorkflowTabs.vue';
 import copy from '@/locales/zh-CN/index.js';
-import venueCopy from '@/locales/zh-CN/shared/generated/subpackages/venue/pages/venueBooking/venueBooking.js';
-import { hasCapability } from '@/shared/authorizationAccessView.js';
-import { canSubmitVenueBooking } from '@/runtime/venueBookingAccess.js';
+import { historyAllowed, venueAllowed as allowed, venueEntries } from '@/runtime/workflowEntries.js';
 import { session } from '@/runtime/session.js';
 
 const props = defineProps({ active: String, blocked: Boolean, embedded: Boolean, embeddedAccess: Object, pendingCount: Number });
@@ -46,21 +44,7 @@ function approvalAvailable(access) {
   return props.active === 'pending' ? multipleRoles() && props.pendingCount !== 0 : related.value;
 }
 
-function allowed(access, key) {
-  return session.identityModel !== 'unified' || hasCapability(access, key, false);
-}
-function historyAllowed(access) {
-  return allowed(access, 'venue.bookings.read') && allowed(access, 'venue.approvalHistory.read');
-}
 function entries(access) {
-  const canApprove = session.context?.role === 'admin' || session.context?.assignmentId;
-  const history = historyAllowed(access);
-  const approval = approvalAvailable(access);
-  const pending = canApprove && (history || (props.active !== 'history' && approval));
-  return [
-    { key: 'browse', label: venueCopy.copy_3ecbe06312, route: 'venueBookings', visible: allowed(access, 'venue.resources.read') },
-    { key: 'myBookings', label: copy.venue.mineTitle, route: 'venueMyBookings', visible: canSubmitVenueBooking(session.context) && allowed(access, 'venue.bookings.read') },
-    { key: approval ? 'pending' : 'history', label: approval ? copy.venue.pendingTitle : copy.venue.historyTitle, route: approval ? 'venuePending' : 'venueHistory', visible: pending }
-  ].filter(entry => entry.visible);
+  return venueEntries(access, props.active, approvalAvailable(access));
 }
 </script>

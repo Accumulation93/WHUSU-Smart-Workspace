@@ -23,14 +23,13 @@ test('借用卡片可打开详情且取消与结束操作互斥呈现', () => {
   assert.match(pageWxml, /bindtap="openBookingDetail"/);
   assert.match(pageWxml, /wx:if="\{\{item\._canCancel\}\}"[\s\S]*catchtap="cancelBooking"/);
   assert.match(pageWxml, /wx:if="\{\{item\._canEnd\}\}"[\s\S]*catchtap="endBooking"/);
-  const sandbox = { prepareVenueBookingDetail: booking => ({ ...booking, displayStatus: booking.status }) };
-  runInNewContext(pageJs.slice(pageJs.indexOf('function decorateBooking('), pageJs.indexOf('function getNextStatusBoundary(')), sandbox);
-  assert.equal(sandbox.decorateBooking({ status: 'pending', canCancel: false })._canCancel, false);
-  assert.equal(sandbox.decorateBooking({ status: 'pending', canCancel: true })._canCancel, true);
-  assert.equal(sandbox.decorateBooking({ status: 'approved' })._canCancel, true);
-  assert.equal(sandbox.decorateBooking({ status: 'inUse', canEnd: false })._canEnd, false);
-  assert.equal(sandbox.decorateBooking({ status: 'inUse', canEnd: true })._canEnd, true);
-  assert.equal(sandbox.decorateBooking({ status: 'completed', canEnd: true })._canEnd, false);
+  const { prepareMyBooking } = require('../../utils/venueBookingDetail');
+  assert.equal(prepareMyBooking({ status: 'pending', canCancel: false })._canCancel, false);
+  assert.equal(prepareMyBooking({ status: 'pending', canCancel: true })._canCancel, true);
+  assert.equal(prepareMyBooking({ status: 'approved' })._canCancel, true);
+  assert.equal(prepareMyBooking({ status: 'inUse', canEnd: false })._canEnd, false);
+  assert.equal(prepareMyBooking({ status: 'inUse', canEnd: true })._canEnd, true);
+  assert.equal(prepareMyBooking({ status: 'completed', canEnd: true })._canEnd, false);
   assert.match(pageJs, /name: 'cancelVenueBooking'/);
   assert.match(pageJs, /name: 'endVenueBooking'/);
 });
@@ -170,8 +169,13 @@ test('我的借用确认前重新检查权限，成功只回读一次，重试�
   await flush();
   assert.equal(page.data.bookings.length, 2);
   run('cancel');
+  const { keepBooking } = require('../../../../locales/zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking');
+  assert.equal(dialogs.at(-1).title, page.data.localeCopy.copy_059dd7bc2c);
+  assert.equal(dialogs.at(-1).cancelText, keepBooking);
+  assert.equal(dialogs.at(-1).confirmText, page.data.localeCopy.copy_059dd7bc2c);
   await answer('cancel');
   assert.equal(calls.length, 1);
+  assert.equal(page.data.bookings[0].displayStatus, 'pending');
   run('cancel');
   read = () => ({ status: 'success', bookings: [{ ...rows[0], canCancel: false }, rows[1]] });
   await page.loadBookings();
@@ -186,6 +190,10 @@ test('我的借用确认前重新检查权限，成功只回读一次，重试�
     write = () => ({ status: 'success' });
     read = () => ({ status: 'success', bookings: rows.filter(row => row.id !== id) });
     run(id);
+    if (id === 'end') {
+      assert.equal(dialogs.at(-1).title, page.data.localeCopy.confirmEndTitle);
+      assert.notEqual(dialogs.at(-1).cancelText, keepBooking);
+    }
     await answer();
     assert.deepEqual(calls.slice(before).map(item => item.name), [id + 'VenueBooking', 'listMyVenueBookings']);
     assert.equal(calls[before].data.id, id);

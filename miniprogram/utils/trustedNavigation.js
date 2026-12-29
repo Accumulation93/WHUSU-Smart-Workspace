@@ -2,6 +2,18 @@ const appToast = require('./appToast');
 const localeCopy = require('../locales/zh-CN/generated/utils/trustedNavigation');
 const LEGACY_ADMIN_ROUTE = '/subpackages/scoring/pages/admin/admin';
 const ADMIN_ROUTE = '/subpackages/workspace/pages/admin/admin';
+const LEGACY_TARGETS = {
+  '/subpackages/org/pages/accountSecurity/accountSecurity': '/subpackages/workspace/pages/home/home?subApp=hr&section=account',
+  '/subpackages/org/pages/authManagement/authManagement': ADMIN_ROUTE + '?subApp=hr&tab=hrInfo',
+  '/subpackages/org/pages/switch/switch': '/subpackages/org/pages/identitySwitch/identitySwitch',
+  '/subpackages/venue/pages/venueBookings/venueBookings': '/subpackages/venue/pages/venueManage/venueManage?tab=bookings'
+};
+const CALENDAR_AREAS = {
+  '/subpackages/workspace/pages/calendarEdit/calendarEdit': 'edit',
+  '/subpackages/workspace/pages/calendarDetail/calendarDetail': 'detail',
+  '/subpackages/workspace/pages/calendarRules/calendarRules': 'rules',
+  '/subpackages/workspace/pages/calendarSystem/calendarSystem': 'system'
+};
 const TRUSTED_ROUTES = {
   '/subpackages/workspace/pages/calendar/calendar': true,
   '/subpackages/workspace/pages/calendarEdit/calendarEdit': true,
@@ -59,8 +71,24 @@ function isTrustedRoute(rawUrl) {
 }
 
 function currentRouteUrl(url) {
-  const pathname = url.split('?')[0];
-  return pathname === LEGACY_ADMIN_ROUTE ? ADMIN_ROUTE + url.slice(pathname.length) : url;
+  const [pathname, query] = url.split('?');
+  if (pathname === LEGACY_ADMIN_ROUTE) return ADMIN_ROUTE + url.slice(pathname.length);
+  if (LEGACY_TARGETS[pathname]) return LEGACY_TARGETS[pathname];
+  const area = CALENDAR_AREAS[pathname];
+  if (!area) return url;
+  // 仅在真正打开页面时转换，保留原通知地址用于回执匹配。字段与旧中转页一致。
+  const fields = ['id', 'date', 'selected', 'mode', 'sourceKind', 'sourceId', 'copyKind', 'copyId'];
+  if (area === 'detail') fields.push('managed');
+  const values = Object.create(null);
+  for (const pair of (query || '').split('&')) {
+    const separator = pair.indexOf('=');
+    if (separator > 0) values[pair.slice(0, separator)] = pair.slice(separator + 1);
+  }
+  const parts = ['area=' + area];
+  for (const field of fields) {
+    if (values[field]) parts.push(field + '=' + values[field]);
+  }
+  return '/subpackages/workspace/pages/calendar/calendar?' + parts.join('&');
 }
 
 function isCurrentRoute(url) {

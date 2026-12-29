@@ -895,7 +895,8 @@ router.post('/unbindHrWechat', async (req, res) => {
       return res.json({
         status: 'success',
         message: localeCopy.copy_806092b494,
-        recoveryRequired: false,
+        accountStatus: unifiedResult.accountStatus,
+        recoveryRequired: unifiedResult.recoveryRequired,
         unbound: true
       });
     }

@@ -1,6 +1,8 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
 
 process.env.AUTH_IDENTITY_SECRET = process.env.AUTH_IDENTITY_SECRET || 'message-center-identity-test-secret-32-bytes';
 
@@ -73,9 +75,9 @@ async function testReadAffectedRowsContract() {
   calls.length = 0;
   responses.push([{ affectedRows: 0 }, []]);
   responses.push([[], []]);
-  const missing = await notificationModel.markRead('foreign-id', { type: 'user', id: 'hr-1' });
+  const missing = await notificationModel.markRead('foreign-id', { type: 'user', id: 'hr-1', personId: 'person-one', assignmentId: 'job-1' });
   assert.deepStrictEqual(missing, { found: false, changed: false, unreadCount: null });
-  assert.deepStrictEqual(calls[0].params, ['foreign-id', 'org-44', 'user', 'hr-1']);
+  assert.deepStrictEqual(calls[0].params, ['foreign-id', 'org-44', 'user', 'hr-1', 'person-one', 'job-1']);
 }
 
 async function testNotificationKeysetBoundary() {
@@ -149,6 +151,63 @@ async function testAdminActorResolution() {
   assert(calls.every((call) => !/openid|user_info|admin_info/.test(call.sql)));
 }
 
+async function testIndependentOverviewLoading() {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const portal of [true, false]) {
+    const route = portal ? 'main/pages/portal/portal.js' : 'message/pages/messageCenter/messageCenter.js';
+    const filename = path.join(root, '../miniprogram/subpackages', route);
+    const localRequire = createRequire(filename);
+    for (const first of ['todos', 'notifications']) {
+      const last = first === 'todos' ? 'notifications' : 'todos';
+      const requests = [];
+      const pending = {};
+      const dependencies = {
+        messageQueries: {
+          load(name, data) {
+            requests.push([name, data.limit]);
+            return new Promise(resolve => { pending[name] = resolve; });
+          }
+        },
+        messageScope: { setScope() {} },
+        orgSession: { beginRequest: () => ({}), isRequestCurrent: () => true }
+      };
+      let page;
+      vm.runInNewContext(fs.readFileSync(filename, 'utf8'), {
+        Page(value) { page = value; },
+        require(name) { return dependencies[path.basename(name)] || localRequire(name); }
+      }, { filename });
+      page._isPageVisible = true;
+      page.setData = patch => Object.assign(page.data, patch);
+      page.setData({ hasUser: true, activeTab: first });
+      const load = () => portal ? page.loadMessageOverview() : page.loadOverview(true);
+      const reply = list => pending[list === 'todos' ? 'listTodos' : 'listNotifications']({
+        status: 'success', items: [{ id: list }], total: 1, unreadCount: list === 'todos' ? 0 : 1
+      });
+      const job = load();
+      await tick();
+      const limit = portal ? 6 : 20;
+      assert.deepStrictEqual(requests.slice().sort(), [['listNotifications', limit], ['listTodos', limit]],
+        route + '：任一响应返回前两栏都应已发起请求');
+      const duplicate = load();
+      await tick();
+      assert.strictEqual(requests.length, 2, route + '：重复进入不应重复读取');
+      reply(first);
+      await tick();
+      assert.strictEqual(page.data[first][0]?.id, first, route + '：' + first + ' 应先显示，无需等待另一栏');
+      assert.strictEqual(page.data[last].length, 0);
+      assert.strictEqual(page.data[first === 'todos' ? 'todoLoading' : 'notificationLoading'], false);
+      assert.strictEqual(page.data[last === 'todos' ? 'todoLoading' : 'notificationLoading'], true);
+      if (!portal) assert.strictEqual(page.data.messagePanelReady, true);
+      reply(last);
+      await Promise.all([job, duplicate]);
+      assert.strictEqual(page.data.todos[0].id, 'todos');
+      assert.strictEqual(page.data.notifications[0].id, 'notifications');
+      assert.strictEqual(page.data.todoLoading || page.data.notificationLoading, false);
+      assert.strictEqual(requests.length, 2);
+    }
+  }
+}
+
 function testMigrationAndFrontendContract() {
   const migration = fs.readFileSync(path.join(root, 'db/migrate_message_center.sql'), 'utf8');
   assert.match(migration, /notification_outbox/);
@@ -165,13 +224,8 @@ function testMigrationAndFrontendContract() {
     'copy',
     true
   );
-  assert.match(portal, /listNotifications/);
-  assert.match(portal, /listTodos/);
-  assert.match(portal, /Promise\.all\(\[false, true\]/, '待办和通知必须独立并行加载');
   assert.match(portal, /markAllNotificationsRead/);
-  assert.match(portal, /limit: 6/);
   assert.match(portal, /activateOrganization/);
-  assert.match(portal, /if \(this\._messageOverviewLoading\)/);
   assert.match(portal, /shouldReload && this\._isPageVisible && this\.data\.hasUser/);
   assert.strictEqual(
     (portal.match(/key:\s*['"]messages['"],\s*label:\s*['"]消息中心['"],\s*iconName:\s*['"]bell['"],\s*url:\s*['"]\/subpackages\/message\/pages\/messageCenter\/messageCenter['"]/g) || []).length,
@@ -229,6 +283,7 @@ function testMigrationAndFrontendContract() {
   await testNotificationKeysetBoundary();
   await testCrossOrganizationActorResolution();
   await testAdminActorResolution();
+  await testIndependentOverviewLoading();
   testMigrationAndFrontendContract();
   console.log('跨组织消息中心隔离、身份解析、销记和前端契约测试通过');
 })().catch((error) => {

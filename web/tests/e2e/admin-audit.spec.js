@@ -182,6 +182,39 @@ test('protected audit rules use assignment identifiers and explicit submitter ch
   expect(body.steps[0].conditions[1]).toEqual({conditionType:'submitter',natureIds:['other']});
   expect(body.steps[0].allowApproverDesignation).toBe(true);
 });
+test('empty starter, empty reviewer and unavailable assignments explain different next steps', async ({ page }, info) => {
+  const state = await setup(page);
+  state.directory.people[0].assignments = [{ assignmentId:'a-1', assignmentLabel:'Chair', identity:'Chair', assignmentNature:'staff', assignmentNatureName:'Staff' }];
+  state.templates = [{ id: 'old', name: 'Existing', starterType: 'conditions',
+    starterConditions: [{ conditionType: 'person', assignmentIds: 'removed', personHrIds: 'old-person' }], steps: [] }];
+  await open(page, 'auditTemplates');
+  const dialog = page.getByRole('dialog').last();
+  const click = name => dialog.getByRole('button', { name, exact: true }).click();
+  const edit = { name: ui.copy_e040ae3016, exact: true };
+  await page.locator('.audit-row').filter({ hasText: 'Existing' }).getByRole('button', edit).click();
+  await page.locator('.audit-row').first().getByRole('button', edit).click();
+  await click(personnel.confirm);
+  await expect(dialog.locator('.notice-line')).toHaveText(scoring.participantScope.unavailable);
+  await click(personnel.cancelSelection);
+  await page.getByRole('button', { name: ui.copy_a59dd7ae8d, exact: true }).click();
+  await dialog.locator('select').first().selectOption('person');
+  await click(personnel.confirm);
+  await expect(dialog.locator('.notice-line')).toHaveText(messages.starterRequired);
+  await click(personnel.cancelSelection);
+  await page.getByRole('button', { name: ui.copy_b79428bf57, exact: true }).click();
+  await click(ui.copy_d3da0e164a);
+  await dialog.locator('select').first().selectOption('person');
+  await click(personnel.confirm);
+  await expect(dialog.locator('.notice-line')).toHaveText(messages.copy_e5d78a79f7);
+  await dialog.screenshot({ path: info.outputPath('empty-reviewer.png'), animations: 'disabled' });
+  await click(personnel.choose);
+  await dialog.getByRole('button', { name: /Person A/ }).click();
+  await click(personnel.confirm);
+  await expect(dialog.locator('.notice-line')).toHaveCount(0);
+  await expect(dialog.locator('.chosen-approver')).toContainText('Person A');
+  await expect(dialog.locator('.chosen-approver .chip-orange')).toHaveText('Staff');
+  expect(state.calls.filter(item => item.name === 'saveAuditFlowTemplate')).toHaveLength(0);
+});
 test('changing the rule type keeps only the original nature restrictions', async ({page}) => {
   const state = await setup(page);
   await open(page, 'auditTemplates');

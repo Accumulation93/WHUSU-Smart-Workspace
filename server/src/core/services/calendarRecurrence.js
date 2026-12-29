@@ -29,7 +29,7 @@ function normalizeRule(value) {
   if (value.weekdays !== undefined && (!Array.isArray(value.weekdays) || (frequency !== 'weekly' && value.weekdays.length))) invalid();
   return { frequency, interval, count, until, weekdays };
 }
-function normalizeTimes(input, offset) {
+function normalizeTimes(input, offset, seriesStart = input.startDate) {
   integer(offset, -720, 840);
   const start = dateParts(input.startDate), end = dateParts(input.endDate);
   const allDay = input.allDay === true;
@@ -43,7 +43,12 @@ function normalizeTimes(input, offset) {
   const endAt = end.time + endMinute * 60000 - offset * 60000;
   if (endAt <= startAt || endAt - startAt > 366 * DAY) invalid();
   const rule = normalizeRule(input.recurrence);
-  if (rule.until && rule.until < input.startDate) invalid();
+  if (rule.until) {
+    const anchor = seriesStart === input.startDate ? start : dateParts(seriesStart);
+    // 周内选定的星期都已过去时，首场在下一个有效周，间隔可能大于一周。
+    const first = periodDates(anchor,rule,0).find(day => day >= anchor.time) ?? periodDates(anchor,rule,1)[0];
+    if (dateText(first) > rule.until) invalid();
+  }
   return { startDate:input.startDate, endDate:input.endDate, startMinute, endMinute, allDay,
     startAt, endAt, timezoneOffset:offset, recurrence:rule };
 }

@@ -23,7 +23,7 @@ const scoreQuestionModel = require('../models/scoreQuestion');
 const unknownRatioPolicyModel = require('../models/unknownRatioPolicy');
 const activityUnknownRatioPolicyModel = require('../models/activityUnknownRatioPolicy');
 const unknownRatioActivity = require('../utils/unknownRatioActivity');
-const { countPendingEligible } = require('../services/activityUnknownBudget');
+const { createPendingCounter } = require('../services/activityUnknownBudget');
 const rateRuleModel = require('../models/rateRule');
 const rateRuleClauseModel = require('../models/rateRuleClause');
 const clauseTemplateConfigModel = require('../models/clauseTemplateConfig');
@@ -440,6 +440,12 @@ function buildHistoricalTemplateBundle(record, answers, activityId) {
       .forEach((question, questionIndex) => {
         const globalIndex = Number(question.globalQuestionIndex);
         const answer = answerMap.get(globalIndex);
+        const scoreOptions = scoreOptionsTool.storedScoreOptions(question.scoreOptions);
+        // 两端按选项的显示值匹配，MySQL DECIMAL 可能为同一个分数补齐末尾的 0。
+        let score = answer ? answer.score : '';
+        if (scoreOptions.length && answer && !answer.isUnknown && scoreOptionsTool.scoreMatchesOptions(score, scoreOptions)) {
+          score = scoreOptionsTool.formatScoreNumber(score);
+        }
         const globalQuestionIndex = questions.length + 1;
         questions.push({
           id: safeString(question.id) || safeString(template.templateId) + '-' + globalIndex,
@@ -460,9 +466,9 @@ function buildHistoricalTemplateBundle(record, answers, activityId) {
           startValue: toNumber(question.startValue, 0),
           maxValue: toNumber(question.maxValue, 0),
           stepValue: toNumber(question.stepValue, 1),
-          scoreOptions: scoreOptionsTool.storedScoreOptions(question.scoreOptions),
+          scoreOptions,
           showTemplateHeader: questionIndex === 0,
-          score: answer ? answer.score : '',
+          score,
           isUnknown: answer ? answer.isUnknown : false
         });
       });
@@ -868,6 +874,12 @@ function isStepAligned(score, startValue, stepValue) {
   return Math.abs(diff - Math.round(diff)) < 1e-8;
 }
 
+function submittedNumber(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) return NaN;
+  return Number(value);
+}
+
 function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = []) {
   const answerRows = Array.isArray(answers) ? answers : [];
   if (answerRows.length !== questions.length) {
@@ -875,9 +887,9 @@ function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = [])
   }
   const answerMap = new Map();
   for (const item of answerRows) {
-    const questionIndex = Number(item && item.questionIndex);
+    const questionIndex = submittedNumber(item?.questionIndex);
     const isUnknown = item && (item.unknown === true || item.isUnknown === true);
-    const score = isUnknown ? 0 : Number(item && item.score);
+    const score = isUnknown ? 0 : submittedNumber(item?.score);
     if (!Number.isInteger(questionIndex) || questionIndex < 1 || questionIndex > questions.length
       || !Number.isFinite(score) || answerMap.has(questionIndex)) {
       return { ok: false, status: 'invalid_score', message: scoringCopy.scoreAnswersInvalid };
@@ -899,9 +911,6 @@ function validateSubmittedAnswers(answers, questions, unknownRatioPolicies = [])
       continue;
     }
     const score = answer.score;
-    if (score == null || !Number.isFinite(score)) {
-      return { ok: false, status: 'invalid_score', message: localeFormat(localeCopy.copy_57e36dc50b, [index + 1]) };
-    }
     if (score < question.minValue || score > question.maxValue) {
       return { ok: false, status: 'invalid_score', message: localeFormat(localeCopy.copy_45604d4257, [index + 1]) };
     }
@@ -1015,9 +1024,7 @@ function ratioViolation(scopeType, template, calculation, maxPercent) {
 
 async function enforceAggregateUnknownRatios(connection, options) {
   if (Array.isArray(options.unknownRatioPolicies)) {
-    const scorerViolation = await enforceScorerTotalUnknownRatios(connection, options);
-    if (scorerViolation) return scorerViolation;
-    return enforceActivityTotalUnknownRatios(connection, options);
+    return enforceScorerTotalUnknownRatios(connection, options);
   }
   const { activityId, orgId, scorerCategoryKey, excludeRecordId, questions, answers } = options;
   const templateRules = new Map();
@@ -1122,11 +1129,11 @@ async function enforceAggregateUnknownRatios(connection, options) {
 
 function calculateSelectedTemplateStats(templates, selectedTemplateIds, answers,
   snapshotVersion = UNKNOWN_RATIO_POLICY_CALCULATION_SNAPSHOT_VERSION) {
-  const selected = new Set(selectedTemplateIds);
+  const selected = selectedTemplateIds && new Set(selectedTemplateIds);
   let unknownCount = 0;
   let unknownEligibleCount = 0;
   for (const template of templates || []) {
-    if (!selected.has(safeString(template.templateId || template.template_id))) continue;
+    if (selected && !selected.has(safeString(template.templateId || template.template_id))) continue;
     const calculation = scoreCalc.calculateTemplateAnswer(
       template,
       answers,
@@ -1143,133 +1150,25 @@ async function enforceScorerTotalUnknownRatios(connection, options) {
     activityId, orgId, excludeRecordId, questions, answers,
     unknownRatioPolicies, ruleId, scorerSubjectKey
   } = options;
-  const totalPolicies = unknownRatioPolicies.filter(policy => policy.scopeType === 'scorer_total');
-  if (!totalPolicies.length) return null;
-
-  const currentAnswers = new Map((answers || []).map(answer => [
-    Number(answer.questionIndex),
-    { score: toNumber(answer.score, 0), isUnknown: answer.isUnknown === true }
-  ]));
-  const questionFacts = questions.map(question => ({
-    templateId: question.templateId,
-    questions: [{
-      globalQuestionIndex: question.globalQuestionIndex,
-      weight: question.questionWeight,
-      allowUnknown: question.allowUnknown === true
-    }]
-  }));
-  const policyPlans = totalPolicies.map(policy => {
-    const selectedTemplateIds = unknownRatioPolicyModel.uniqueTextList(policy.templateIds);
-    return {
-      policy,
-      selectedTemplateIds,
-      currentStats: calculateSelectedTemplateStats(questionFacts, selectedTemplateIds, currentAnswers)
-    };
-  });
-  // 全为普通分数时不可能增加不了解题数，直接放行。此前为每次修改都扫描
-  // 同规则全部历史答案，大数据量下会让不会增加不了解的正常修改也超时。
-  if (!policyPlans.some(item => item.currentStats.unknownCount > 0)) return null;
-
-  await connection.query(
-    'SELECT id FROM rate_target_rules WHERE id = ? AND org_id = ? FOR UPDATE',
-    [ruleId, orgId]
-  );
-  const planStats = policyPlans.map(plan => ({
-    ...plan,
-    previousCount: 0,
-    previousEligible: 0,
-    previousRecordCount: 0
-  }));
-  // 只读计算所需的四列并按小批次遍历，既保留历史快照中的模板内容，也避免
-  // 一次读取上万份长快照触发 MySQL 的单条语句超时。
-  let cursor = null;
-  const batchSize = 256;
-  while (true) {
-    const records = await scoreRecordModel.getRuleCalculationBatch(
-      activityId, orgId, ruleId, cursor, batchSize, { connection }
-    );
-    if (!records.length) break;
-    const answerRows = await scoreAnswerModel.getCalculationScores(
-      records.map(record => record.id),
-      orgId,
-      connection
-    );
-    const answersByRecord = new Map();
-    for (const answer of answerRows) {
-      if (!answersByRecord.has(answer.record_id)) answersByRecord.set(answer.record_id, new Map());
-      answersByRecord.get(answer.record_id).set(Number(answer.question_index), {
-        score: toNumber(answer.score, 0),
-        isUnknown: answer.is_unknown === true || Number(answer.is_unknown) === 1
-      });
-    }
-    for (const record of records) {
-      if (!record.calculation_context_snapshot) continue;
-      const validation = scoreCalc.validateCalculationSnapshot(record, activityId);
-      if (!validation.ok) continue;
-      if (safeString(validation.snapshot.scorer.subjectKey) !== safeString(scorerSubjectKey)) continue;
-      const snapshotVersion = Number(validation.snapshot.version);
-      const recordAnswers = answersByRecord.get(record.id) || new Map();
-      for (const item of planStats) {
-        if (!item.currentStats.unknownCount) continue;
-        const stats = calculateSelectedTemplateStats(
-          validation.snapshot.templates,
-          item.selectedTemplateIds,
-          recordAnswers,
-          snapshotVersion
-        );
-        if (record.id === excludeRecordId) {
-          item.previousRecordCount += stats.unknownCount;
-        } else {
-          item.previousCount += stats.unknownCount;
-          item.previousEligible += stats.unknownEligibleCount;
-        }
-      }
-    }
-    if (records.length < batchSize) break;
-    const last = records[records.length - 1];
-    cursor = { submitted_at: last.submitted_at, id: last.id };
+  const plans = [];
+  for (const policy of unknownRatioPolicies) {
+    const byRule = policy.scopeType === 'scorer_total';
+    if (!byRule && policy.scopeType !== 'scorer_activity_total') continue;
+    const selectedTemplateIds = byRule ? unknownRatioPolicyModel.uniqueTextList(policy.templateIds) : null;
+    const currentStats = unknownRatioActivity.calculateCurrentStats(questions, answers, selectedTemplateIds);
+    if (!currentStats.unknownCount) continue;
+    plans.push({ policy, selectedTemplateIds, currentStats, previousCount: 0, previousEligible: 0, previousRecordCount: 0 });
   }
+  if (!plans.length) return null;
 
-  for (const plan of planStats) {
-    const {policy, selectedTemplateIds, currentStats} = plan;
-    if (currentStats.unknownCount === 0) continue;
-    if (currentStats.unknownCount <= plan.previousRecordCount) continue;
-    const totalUnknown = plan.previousCount + currentStats.unknownCount;
-    const totalEligible = plan.previousEligible + currentStats.unknownEligibleCount;
-    const violation = ratioViolation('scorer_total', { id: policy.policyId || '', name: '' }, {
-      unknownCount: totalUnknown,
-      unknownEligibleCount: totalEligible
-    }, Number(policy.maxPercent));
-    if (violation) return {
-      ...violation,
-      policyId: safeString(policy.policyId || policy.id),
-      selectedTemplateIds
-    };
+  if (plans.some(plan => plan.selectedTemplateIds)) {
+    await connection.query(
+      'SELECT id FROM rate_target_rules WHERE id = ? AND org_id = ? FOR UPDATE',
+      [ruleId, orgId]
+    );
   }
-  return null;
-}
-
-async function enforceActivityTotalUnknownRatios(connection, options) {
-  const {
-    activityId, orgId, excludeRecordId, questions, answers,
-    unknownRatioPolicies, scorerSubjectKey
-  } = options;
-  const policies = (Array.isArray(unknownRatioPolicies) ? unknownRatioPolicies : [])
-    .filter(policy => safeString(policy && policy.scopeType) === 'scorer_activity_total');
-  if (!policies.length) return null;
-
-  const currentStats = unknownRatioActivity.calculateCurrentStats(questions, answers);
-  // 不新增“不了解”的提交不会让单个评分人的跨规则累计变高。
-  if (!currentStats.unknownCount) return null;
-
-  // 活动级限制与规则配置共用同一活动锁，避免保存上限时并发提交仍按旧上限放行。
-  await connection.query(
-    'SELECT id FROM score_activities WHERE id = ? AND org_id = ? FOR SHARE',
-    [activityId, orgId]
-  );
-  let previousCount = 0;
-  let previousEligible = 0;
-  let previousRecordCount = 0;
+  // 同一评分人在活动内对同一对象只有一份答卷。即使已换规则，也不能把它再算作待交。
+  // 只按本人分批读取一次历史，两项累计各自按原始模板和规则统计。
   const countedTargets = new Set([options.targetId]);
   let cursor = null;
   const batchSize = 256;
@@ -1302,21 +1201,19 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
       if (!validation.ok) continue;
       if (safeString(validation.snapshot.scorer.subjectKey) !== safeString(scorerSubjectKey)) continue;
       countedTargets.add(validation.snapshot.target.participantId);
-      const snapshotVersion = Number(validation.snapshot.version);
-      const templateIds = (validation.snapshot.templates || [])
-        .map(template => safeString(template.templateId))
-        .filter(Boolean);
-      const stats = calculateSelectedTemplateStats(
-        validation.snapshot.templates,
-        templateIds,
-        answersByRecord.get(record.id) || new Map(),
-        snapshotVersion
-      );
-      if (record.id === excludeRecordId) {
-        previousRecordCount += stats.unknownCount;
-      } else {
-        previousCount += stats.unknownCount;
-        previousEligible += stats.unknownEligibleCount;
+      const { templates, rule, version } = validation.snapshot;
+      const recordAnswers = answersByRecord.get(record.id) || new Map();
+      for (const plan of plans) {
+        if (plan.selectedTemplateIds && rule.id !== ruleId) continue;
+        const stats = calculateSelectedTemplateStats(
+          templates, plan.selectedTemplateIds, recordAnswers, Number(version)
+        );
+        if (record.id === excludeRecordId) {
+          plan.previousRecordCount += stats.unknownCount;
+        } else {
+          plan.previousCount += stats.unknownCount;
+          plan.previousEligible += stats.unknownEligibleCount;
+        }
       }
     }
     if (records.length < batchSize) break;
@@ -1324,6 +1221,31 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
     cursor = { submitted_at: last.submitted_at, id: last.id };
   }
 
+  // 先查独立规则，再查整场上限。只在按已交题量可能超限时才查询全部待交任务。
+  for (const plan of plans) {
+    const { policy, selectedTemplateIds, currentStats } = plan;
+    if (!selectedTemplateIds || currentStats.unknownCount <= plan.previousRecordCount) continue;
+    const usage = {
+      unknownCount: plan.previousCount + currentStats.unknownCount,
+      unknownEligibleCount: plan.previousEligible + currentStats.unknownEligibleCount
+    };
+    const check = () => ratioViolation('scorer_total', { id: policy.policyId || '', name: '' }, usage, Number(policy.maxPercent));
+    if (!check()) continue;
+    usage.unknownEligibleCount += await options.pendingEligible(countedTargets, ruleId, selectedTemplateIds);
+    const violation = check();
+    if (violation) return {
+      ...violation,
+      policyId: safeString(policy.policyId || policy.id),
+      selectedTemplateIds
+    };
+  }
+  return enforceActivityTotalUnknownRatios(plans, options, countedTargets);
+}
+
+async function enforceActivityTotalUnknownRatios(plans, options, countedTargets) {
+  const activityPlans = plans.filter(plan => !plan.selectedTemplateIds);
+  if (!activityPlans.length) return null;
+  const { currentStats, previousCount, previousEligible, previousRecordCount } = activityPlans[0];
   const usage = {
     current: currentStats,
     previous: {
@@ -1331,16 +1253,25 @@ async function enforceActivityTotalUnknownRatios(connection, options) {
       unknownEligibleCount: previousEligible,
       excludedUnknownCount: previousRecordCount
     },
-    policies
+    policies: activityPlans.map(plan => plan.policy)
   };
-  // 已交题数加本次是全场分母的下界。已经合规时无需额外读取名单和模板。
   if (!unknownRatioActivity.evaluateActivityTotalLimits(usage)) return null;
-  // 已交的按提交时题目计算，修改时沿用原问卷，未交的按当前全部有效范围补齐。
   const pendingEligibleCount = await options.pendingEligible(countedTargets);
   const violation = unknownRatioActivity.evaluateActivityTotalLimits({ ...usage, pendingEligibleCount });
   return violation
     ? { status: 'unknown_ratio_exceeded', ...violation, message: scoringExtension.unknownRatio.messages.exceeded }
     : null;
+}
+
+function replayScoreSubmission(response, recordId) {
+  // 历史失败请求可能没有写入结果。两端收到此状态会回读答卷，不会自动重发。
+  if (!response?.status || (response.status === 'success' && !response.recordId)) {
+    return { status: 'request_in_progress' };
+  }
+  if (response.status === 'success' && response.recordId !== recordId) {
+    return { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict };
+  }
+  return response;
 }
 
 async function updateExistingScoreRecord(options) {
@@ -1360,10 +1291,14 @@ async function updateExistingScoreRecord(options) {
   if (templateConfigSignature !== safeString(record.template_config_signature)) {
     return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
   }
-  const expectedRecordId = safeString(req.body.existingRecordId) || safeString(record.id);
-  if (expectedRecordId !== safeString(record.id)) {
+  const expectedRecordId = safeString(req.body.existingRecordId);
+  if (expectedRecordId && expectedRecordId !== safeString(record.id)) {
     return respondScoringResponse(res, { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
   }
+  // 已发布客户端也会带上打开页面时的版本。只有更早、未发送版本的客户端沿用原修改方式。
+  const expectedRevision = req.body.existingRecordRevision === undefined
+    ? null : submittedNumber(req.body.existingRecordRevision);
+  const firstSubmission = req.body.existingRecordId === '' && expectedRevision === 0;
 
   const { withTransaction } = require('../../../config/db');
   const dedup = require('../../../utils/requestDeduplication');
@@ -1378,17 +1313,28 @@ async function updateExistingScoreRecord(options) {
     const lockedActivity = await scoringLocation.requireSubmissionActivity(conn,req,orgId,activity.id);
     // 已提交答案沿用原修改规则；仍复核活动可见性、目标有效性、定位与当前更新权限。
     if (targets.isObject(targetRecord) && !await targets.resolveTarget(orgId,lockedActivity,targetRecord.objectId || targetRecord.id,conn)) throw Object.assign(new Error('scoring_object_unavailable'),{code:'scoring_object_unavailable'});
-    const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, 'update');
-    const claim = await dedup.claim(conn, {
+    const canSubmit = await participationAuthorization.checkTarget(req, conn, orgId, targetRecord, firstSubmission ? 'create' : 'update');
+    const request = {
       orgId,
       actorKey: 'score-subject:' + scorerSubjectKey,
       operationType: 'submit_score',
       clientRequestId,
       resourceId: stableScoreResourceId
-    });
+    };
+    const claim = await dedup.claim(conn, request);
     if (!claim.claimed) {
-      response = claim.response || { status: 'success', recordId: record.id, idempotent: true };
+      const currentId = claim.response?.status === 'success' && claim.response.recordId === record.id
+        ? await scoreRecordModel.lockReplayRecordId(conn, orgId, activity.id, record.id)
+        : undefined;
+      response = replayScoreSubmission(claim.response, currentId);
       return;
+    }
+    const complete = result => {
+      response = result;
+      return dedup.complete(conn, { ...request, ...claim }, result);
+    };
+    if (firstSubmission) {
+      return complete({ status: 'score_revision_conflict', message: localeCopy.scoreAlreadySubmitted });
     }
 
     await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [scorerRecord, targetRecord].filter(item => !targets.isObject(item)).map((item) => ({
@@ -1411,10 +1357,7 @@ async function updateExistingScoreRecord(options) {
       lockedActivityPolicy
     );
     const validation = validateSubmittedAnswers(answers, templateBundle.questions, revisionPolicies);
-    if (!validation.ok) {
-      response = validation;
-      return;
-    }
+    if (!validation.ok) return complete(validation);
 
     const [lockedRows] = await conn.query(
       `SELECT * FROM score_records
@@ -1425,16 +1368,10 @@ async function updateExistingScoreRecord(options) {
     );
     const lockedRecord = lockedRows[0] || null;
     const lockedRevision = Math.max(1, Number(lockedRecord && lockedRecord.revision_number || 1));
-    // 评分人本人重新打开评分表修改是正常路径：页面上的 existingRecordRevision 天然可能
-    // 过期（保存过一次、从缓存页面回来、或记录由更早的会话写入），旧实现拿它跟服务端版本
-    // 比对，于是“每次提交都提示该评分已在其他位置更新”。不丢写由 FOR UPDATE 加下面
-    // `WHERE revision_number = lockedRevision` 的条件更新保证，所以只保留“记录不存在”
-    // 这一种真冲突。
-    if (!lockedRecord) {
-      response = { status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict };
-      await dedup.complete(conn, { ...claim, orgId, actorKey: 'score-subject:' + scorerSubjectKey,
-        operationType: 'submit_score', resourceId: stableScoreResourceId }, response);
-      return;
+    // 先处理同一请求的重放，再锁定当前记录核对页面版本，防止覆盖其他终端刚提交的答案。
+    if (!lockedRecord || lockedRevision !== Math.max(1, Number(record.revision_number || 1))
+        || (expectedRevision !== null && (expectedRecordId !== lockedRecord.id || expectedRevision !== lockedRevision))) {
+      return complete({ status: 'score_revision_conflict', message: localeCopy.scoreRevisionConflict });
     }
 
     const aggregateRatioViolation = await enforceAggregateUnknownRatios(conn, {
@@ -1445,14 +1382,14 @@ async function updateExistingScoreRecord(options) {
         + '::' + safeString(scorerRecord.identity_id),
       excludeRecordId: record.id,
       targetId: targetRecord.assignment_id || targetRecord.id,
-      async pendingEligible(countedTargets) {
+      pendingEligible: createPendingCounter(async () => {
         const active = await rateRuleModel.getForScorer(activity.id, scorerRecord, conn, orgId);
-        return countPendingEligible({
+        return {
           connection: conn, orgId, activity: lockedActivity,
           rule: active && await loadRuleFull(active, conn),
-          scorerRecord, scorer: normalizeHrPerson(scorerRecord), countedTargets, canSubmit
-        });
-      },
+          scorerRecord, scorer: normalizeHrPerson(scorerRecord), canSubmit
+        };
+      }),
       questions: templateBundle.questions,
       answers: validation.answers,
       ...(Array.isArray(revisionPolicies) ? {
@@ -1460,17 +1397,7 @@ async function updateExistingScoreRecord(options) {
         ruleId: record.rule_id
       } : {})
     });
-    if (aggregateRatioViolation) {
-      response = aggregateRatioViolation;
-      await dedup.complete(conn, {
-        ...claim,
-        orgId,
-        actorKey: 'score-subject:' + scorerSubjectKey,
-        operationType: 'submit_score',
-        resourceId: stableScoreResourceId
-      }, response);
-      return;
-    }
+    if (aggregateRatioViolation) return complete(aggregateRatioViolation);
 
     const nextRevision = lockedRevision + 1;
     const [updateResult] = await conn.query(
@@ -1486,18 +1413,16 @@ async function updateExistingScoreRecord(options) {
     await scoreAnswerModel.createMany(validation.answers.map(answer => ({
       ...answer, id: generateId(), recordId: record.id
     })), conn, orgId);
-    response = {
+    return complete({
       status: 'success',
       recordId: record.id,
       updated: true,
       revisionNumber: nextRevision,
       message: localeCopy.scoreUpdated
-    };
-    await dedup.complete(conn, { ...claim, orgId, actorKey: 'score-subject:' + scorerSubjectKey,
-      operationType: 'submit_score', resourceId: stableScoreResourceId }, response);
+    });
   });
 
-  await invalidateScoreResultCaches(activity.id, orgId);
+  if (response.status === 'success') await invalidateScoreResultCaches(activity.id, orgId);
   return respondScoringResponse(res, response);
 }
 
@@ -1512,7 +1437,9 @@ router.post('/submitScoreRecord', async (req, res) => {
     if (!getAuthenticatedContext(req)) {
       return respondScoringResponse(res, { status: 'auth_failed', message: localeCopy.copy_0ee2356002 });
     }
-    if (!targetId || !activityId || !templateConfigSignature || !answers.length) {
+    if (!targetId || !activityId || !templateConfigSignature || !answers.length
+        || (req.body.checkRecordRevision === true && (!safeString(req.body.existingRecordId)
+          || !Number.isSafeInteger(req.body.existingRecordRevision) || req.body.existingRecordRevision < 1))) {
       return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_ba0ae586e3 });
     }
     release = await acquireSubmission(res);
@@ -1749,12 +1676,6 @@ router.post('/submitScoreRecord', async (req, res) => {
         clientRequestId,
         resourceId: stableScoreResourceId
       });
-      if (!claim.claimed) {
-        duplicateResponse = claim.response || { status: 'success', recordId: claim.resourceId, idempotent: true };
-        resultRecordId = duplicateResponse.recordId || claim.resourceId;
-        return;
-      }
-
       await unifiedIdentityModel.lockActiveBusinessSubjects(conn, [scorerRecord, targetRecord].filter(item => !targets.isObject(item)).map((record) => ({
         personId: safeString(record.person_id),
         legacyHrId: safeString(record.legacy_hr_id || record.id),
@@ -1770,6 +1691,10 @@ router.post('/submitScoreRecord', async (req, res) => {
           FOR UPDATE`,
         [orgId, activityId, scorerSubjectKey, targetSubjectKey]
       );
+      if (!claim.claimed) {
+        duplicateResponse = replayScoreSubmission(claim.response, existingRecords[0]?.id);
+        return;
+      }
       if (existingRecords.length) {
         // 前置读取为空、加锁后才出现记录，属于首次提交竞态。必须先重读已提交的
         // 题目与岗位依据，不能用本请求的新快照覆盖另一请求已经固化的历史。
@@ -1792,10 +1717,10 @@ router.post('/submitScoreRecord', async (req, res) => {
         scorerCategoryKey: safeString(scorer.departmentId) + '::' + safeString(scorer.identityId),
         excludeRecordId: '',
         targetId: targetRecord.assignment_id || targetRecord.id,
-        pendingEligible: countedTargets => countPendingEligible({
+        pendingEligible: createPendingCounter(() => ({
           connection: conn, orgId, activity: lockedActivity, rule: freshRule,
-          scorerRecord, scorer, countedTargets, canSubmit
-        }),
+          scorerRecord, scorer, canSubmit
+        })),
         questions: questionBundle,
         answers: normalizedAnswers,
         unknownRatioPolicies: submittedUnknownRatioPolicies,
@@ -1861,16 +1786,17 @@ router.post('/submitScoreRecord', async (req, res) => {
     });
 
     if (concurrentSubmissionResponse) return respondScoringResponse(res, concurrentSubmissionResponse);
+    if (duplicateResponse) return respondScoringResponse(res, duplicateResponse);
 
     // Invalidate publication score cache so next viewer sees fresh results
     await invalidateScoreResultCaches(activityId, orgId);
 
-    respondScoringResponse(res, duplicateResponse || { status: 'success', recordId: resultRecordId });
+    respondScoringResponse(res, { status: 'success', recordId: resultRecordId });
   } catch (e) {
     if (['scoring_rule_conflict','scoring_activity_unavailable','scoring_object_unavailable'].includes(e.code)) return respondScoringResponse(res,{status:e.code});
     if (e.code && e.code.startsWith('scoring_location_')) return respondScoringResponse(res,{status:e.code});
     if (e.code === 'authorization_forbidden') return respondScoringResponse(res, { status: 'forbidden', message: require('../../../locales/zh-CN/generated/modules/scoring/routes/results').copy_f048be09ae });
-    if (e && e.code === 'INVALID_CLIENT_REQUEST_ID') {
+    if (e && (e.code === 'INVALID_CLIENT_REQUEST_ID' || e.code === 'IDEMPOTENCY_RESOURCE_CONFLICT')) {
       return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_534935765f });
     }
     if (e && e.code === 'ER_DUP_ENTRY') {
@@ -2062,24 +1988,9 @@ router.post('/getScorerTaskStatus', require('../services/authorizedResultRead').
 
 // ──────────────────── exportScorerTaskStatus ────────────────────
 
-const { buildWorkbookBuffer, LIMITS } = require('../../../utils/excelFile');
+const { LIMITS } = require('../../../utils/excelFile');
+const { buildScoringExport } = require('../utils/scoreExport');
 const TASK_EXPORT_LIMIT = LIMITS.maxRows - 1; // 工作簿行数上限包含表头。
-
-function buildExportCsv(headers, rows) {
-  headers = publicScoringHeaders(headers);
-  let escapeCsv = function (v) { let t = String(v == null ? '' : v); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  let csvText = '﻿' + headers.map(function (h) { return escapeCsv(h.label); }).join(',') + '\r\n' +
-    rows.map(function (r) { return headers.map(function (h) { return escapeCsv(r[h.key]); }).join(','); }).join('\r\n');
-  return Buffer.from(csvText, 'utf-8').toString('base64');
-}
-
-async function buildExportXlsx(sheetName, headers, rows) {
-  headers = publicScoringHeaders(headers);
-  let headerLabels = headers.map(function (h) { return h.label; });
-  let dataRows = rows.map(function (row) { return headers.map(function (h) { return row[h.key]; }); });
-  const buffer = await buildWorkbookBuffer(sheetName, [headerLabels].concat(dataRows));
-  return buffer.toString('base64');
-}
 
 function buildTaskExportReport(activityName, reportType, rows, objectActivity) {
   if (reportType === 'detail') {
@@ -2157,9 +2068,9 @@ router.post('/exportScorerTaskStatus', require('../services/authorizedResultRead
 
     const activityName = safeString(activity.name) || localeCopy.copy_fc13a82b49;
     const report = buildTaskExportReport(activityName, reportType, rows, activity.target_kind === 'object');
-    // All exports produce XLSX — wx.openDocument only supports Excel formats for save-to-path
-    const fileContent = await buildExportXlsx(report.sheetName, report.headers, report.rows);
-    const extension = 'xlsx';
+    const { fileContent, extension } = await buildScoringExport(
+      report.sheetName, publicScoringHeaders(report.headers), report.rows, req.body
+    );
 
     respondScoringResponse(res, { status: 'success', fileContent, fileName: report.fileName, extension });
   } catch (e) {

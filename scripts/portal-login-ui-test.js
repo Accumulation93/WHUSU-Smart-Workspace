@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { dialogFields } = require('./dialog-fields');
+const { walkElements } = require('./lib/wxmlElements');
 
 const root = path.join(__dirname, '../miniprogram/subpackages/main/pages');
 const read = (page, ext) => fs.readFileSync(path.join(root, page, page + '.' + ext), 'utf8');
@@ -40,10 +41,23 @@ assert.match(style, /\.field-picker-value\s*\{[^}]*min-width:\s*0;[^}]*overflow-
 assert.match(style, /\.field-picker-arrow\s*\{[^}]*flex:\s*none;/);
 assert.match(style, /\.sheet-typing\.ui-sheet-overlay\s*\{[^}]*--ui-dialog-top-reserve:[^}]*--ui-navbar-height/);
 assert.match(style, /\.sheet-typing \.sheet-panel\s*\{[^}]*--ui-dialog-body-reserve:\s*0px;[^}]*bottom:\s*var\(--ui-dialog-bottom-reserve\)/);
+const messageRetries = new Map();
+walkElements(portal, (node, parents) => {
+  if (node.attrs.bindtap === 'retryMessageOverview' && parents.at(-1).classes.includes('message-preview-scroll')) {
+    messageRetries.set(node.attrs['wx:elif'], node);
+  }
+  if (['openMessageCenter', 'markAllNotificationsRead'].includes(node.attrs.bindtap)) {
+    assert.ok(node.classes.includes('ui-action-link'), node.attrs.bindtap);
+  }
+});
 for (const key of ['todo', 'notification']) {
   assert.ok(portal.includes('wx:if="{{' + key + 'Loading}}"><app-loading /></view>'));
-  assert.ok(portal.includes('wx:elif="{{' + key + 'Error}}" bindtap="retryMessageOverview"'));
+  const retry = messageRetries.get('{{' + key + 'Error}}');
+  assert.equal(retry.name, 'button', key);
+  assert.ok(retry.classes.includes('secondary-btn') && retry.classes.includes('ui-motion-button'), key);
+  assert.equal(retry.attrs['hover-class'], 'ui-press-button');
 }
+assert.match(read('portal', 'wxss'), /\.message-preview-scroll \.secondary-btn \+ \.portal-message-row\s*\{\s*margin-top:\s*var\(--ui-action-gap\)/);
 for (const cl of ['card portal-services-card', 'actions']) {
   assert.ok(portal.includes('class="' + cl + '" wx:if="{{portalAuthState !== \'unavailable\'}}"'));
 }

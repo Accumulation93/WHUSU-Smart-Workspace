@@ -7,7 +7,10 @@
   </view>
   <app-loading wx:if="{{loading || busy}}" text="{{busy ? text.processing : text.loading}}" />
   <view wx:if="{{notice && !sharing}}" class="permission-card copy-stack" role="alert">
-    <view>{{notice}}</view><view wx:if="{{copyErrorItem}}" class="copy-summary-row"><text>{{copyErrorItem.name}}</text><text class="copy-muted">{{copyErrorItem.kindName}}</text></view><button class="secondary-btn ui-motion-button" disabled="{{busy || loading || confirmation}}" bindtap="retry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.retry}}</button>
+    <view>{{notice}}</view>
+    <view wx:if="{{copyErrorItem}}" class="copy-summary-row"><text>{{copyErrorItem.name}}</text><text class="copy-muted">{{copyErrorItem.kindName}}</text></view>
+    <button wx:if="{{accessDenied}}" class="secondary-btn ui-motion-button" bindtap="goPortal" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{backToPortal}}</button>
+    <button wx:else class="secondary-btn ui-motion-button" disabled="{{busy || loading || confirmation}}" bindtap="retry" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{ui.retry}}</button>
   </view>
   <block wx:if="{{batchDraft}}">
     <view class="permission-card copy-stack">

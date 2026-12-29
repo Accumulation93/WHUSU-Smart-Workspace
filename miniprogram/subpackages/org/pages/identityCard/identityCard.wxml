@@ -58,11 +58,15 @@
         <button wx:if="{{canUpdatePolicy}}" class="primary-btn identity-card-refresh ui-motion-button" disabled="{{!policyDirty || policySaving}}" bindtap="savePolicy" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160"><app-loading compact="{{true}}" active="{{policySaving}}" />{{saveLabel}}</button>
         <view wx:else class="identity-card-label">{{copy.management.readOnly}}</view>
       </block>
-      <block wx:else>
-        <view wx:if="{{!policyAllowed && !policyNotice}}" class="identity-card-label">{{notice || policyDeniedLabel}}</view>
+      <block wx:elif="{{managementOnly && (policyDenied || notice)}}">
+        <view class="identity-card-label">{{notice || policyDeniedLabel}}</view>
+        <button class="secondary-btn identity-card-refresh ui-motion-button" bindtap="goPortal" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{backToPortal}}</button>
+      </block>
+      <block wx:elif="{{policyNotice}}">
+        <view aria-live="polite" class="identity-card-label">{{policyNotice}}</view>
         <button class="secondary-btn identity-card-refresh ui-motion-button" bindtap="loadPolicy" hover-class="ui-press-button" hover-start-time="0" hover-stay-time="160">{{copy.retry}}</button>
       </block>
-      <view wx:if="{{policyNotice}}" aria-live="polite" class="identity-card-label">{{policyNotice}}</view>
+      <view wx:if="{{policy && policyNotice}}" aria-live="polite" class="identity-card-label">{{policyNotice}}</view>
     </view>
   </view>
 </view>

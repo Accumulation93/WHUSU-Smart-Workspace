@@ -20,7 +20,8 @@
       <article v-for="policy in unknownSummary.activityPolicies" :key="policy.policyId" class="list-row stack-tight">
         <div class="panel-head"><strong>{{ policy.label }}</strong><strong class="unknown-summary-percent" :class="`tone-${policy.progressTone}`">{{ policy.unknownPercent }}%</strong></div>
         <div class="unknown-summary-track"><div class="unknown-summary-fill" :class="`tone-${policy.progressTone}`" :style="{ width: policy.progressPercent + '%' }"></div></div>
-        <div class="row row-wrap"><span class="muted">{{ extension.unknownRatio.results.unknownCount }} {{ policy.unknownCount }} · {{ extension.unknownRatio.results.eligibleCount }} {{ policy.unknownEligibleCount }}</span><span class="chip chip-blue ui-static-badge">{{ policy.limitText }}</span></div>
+        <span class="muted">{{ extension.unknownRatio.results.unknownCount }} {{ policy.unknownCount }} · {{ extension.unknownRatio.results.eligibleCount }} {{ policy.unknownEligibleCount }}</span>
+        <ScoringGuidance>{{ policy.limitText }}</ScoringGuidance>
         <span v-if="policy.scorerCount" class="muted">{{ extension.unknownRatio.results.scorerViolationLabel }} {{ policy.violatingScorerCount }} / {{ policy.scorerCount }}</span>
       </article>
       <article v-for="row in unknownSummary.rows" :key="row.templateId" class="list-row stack-tight">
@@ -62,8 +63,8 @@
     </section>
     <section v-if="filters.viewMode === 'overview'" class="card stack">
       <strong>{{ ui.copy_e29aac1957 }}</strong>
-      <div class="result-scroll list">
-        <ScoringResultRow v-for="(row, index) in sortedRows" :key="row.targetId || row.id" :member="row" :rank="row.displayRank || index + 1" interactive :disabled="blocked" @open="openTarget(row)"><span v-if="!row.hasFinalScore && row.noFinalScoreReason" class="result-no-score-reason">{{ row.noFinalScoreReason }}</span><ScoringProgress v-if="count(row.expectedScorerCount) > 0 || safeSubmitted(row) > 0" :submitted="safeSubmitted(row)" :expected="count(row.expectedScorerCount)" inline /></ScoringResultRow>
+      <div ref="overviewList" class="result-scroll list">
+        <ScoringResultRow v-for="row in sortedRows" :key="row.targetId || row.id" :member="row" :rank="row.displayRank" interactive :disabled="blocked" @open="openTarget(row)"><span v-if="!row.hasFinalScore && row.noFinalScoreReason" class="result-no-score-reason">{{ row.noFinalScoreReason }}</span><ScoringProgress v-if="count(row.expectedScorerCount) > 0 || safeSubmitted(row) > 0" :submitted="safeSubmitted(row)" :expected="count(row.expectedScorerCount)" inline /></ScoringResultRow>
         <span v-if="!loading.main && !notice.main && !sortedRows.length" class="empty-state">{{ ui.copy_8a479a4213 }}</span>
       </div>
     </section>
@@ -193,6 +194,8 @@
 <script setup>
 import ScoringActivitySelect from './ScoringActivitySelect.vue';
 import ScoreDashboard from './ScoreDashboard.vue';
+import { overviewRowsComplete, rankOverviewRows } from '@/shared/scoreDashboard.js';
+import ScoringGuidance from './ScoringGuidance.vue';
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import ui from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/admin.js';
 import messages from '@/locales/zh-CN/shared/generated/subpackages/scoring/pages/admin/modules/resultBehavior.js';
@@ -221,6 +224,7 @@ const props = defineProps({ state: { type: Object, required: true }, profile: Ob
 const emit = defineEmits(['busy']);
 const state = props.state, filters = state.filters, all = messages.copy_31d4595959;
 const activity = ref(null), departments = ref([]), identities = ref([]), groups = ref([]), stats = ref({}), rows = ref([]), boards = ref([]);
+const overviewList = ref(null), overviewComplete = ref(false);
 const completionRows = ref([]), targetRows = ref([]), departmentRows = ref([]), scorerRows = ref([]), recordId = ref(''), detail = ref(null);
 const targetPanel = ref(null), departmentPanel = ref(null), busy = ref(false), actionNotice = ref(''), exportReport = ref(null), exportNotice = ref('');
 const loading = reactive({ main: false, target: false, department: false, scorer: false, detail: false });
@@ -303,18 +307,10 @@ const resultFilterKeys = computed(() => objectFilters.value ? ['groupName', 'sou
 const hasResultFilter = computed(() => resultFilterKeys.value.some(key => filters[key] && filters[key] !== all));
 const sortedRows = computed(() => {
   const members = objectFilters.value ? rows.value : withResultGroups(rows.value, row => ({ name: row.workGroup, departmentName: row.department }));
-  const list = members.filter(row => resultFilterKeys.value.every(key => !filters[key] || filters[key] === all || (row[key] || '') === filters[key])).slice().sort((a, b) => {
-    if (filters.sortMode === 'score_desc') {
-      const aHas = a.hasFinalScore !== false && a.finalScore != null && Number.isFinite(Number(a.finalScore));
-      const bHas = b.hasFinalScore !== false && b.finalScore != null && Number.isFinite(Number(b.finalScore));
-      if (aHas !== bHas) return aHas ? -1 : 1;
-      return (Number(b.finalScore) || 0) - (Number(a.finalScore) || 0);
-    }
-    const key = { name_asc: 'name', department_asc: 'department', workGroup_asc: 'workGroup' }[filters.sortMode] || 'name';
-    return String(a[key] || '').localeCompare(String(b[key] || ''), 'zh-CN') || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN');
-  });
-  let rank = 0;
-  return list.map(row => ({ ...row, displayRank: row.hasFinalScore === false ? 0 : ++rank }));
+  const list = members.filter(row => resultFilterKeys.value.every(key => !filters[key] || filters[key] === all || (row[key] || '') === filters[key]));
+  const ranked = rankOverviewRows(list, filters.sortMode, overviewComplete.value);
+  for (const row of ranked) row.noFinalScoreReason = noFinalScoreReason(row, row.hasFinalScore);
+  return ranked;
 });
 const dashboardSource = computed(() => {
   const mode = filters.viewMode;
@@ -491,6 +487,10 @@ async function readMain(nocache = false) {
   if (!activity.value) { rows.value = []; boards.value = []; stats.value = {}; notice.main = ''; state.pending = false; return true; }
   const scopedPeople = scoped.value && !objectFilters.value;
   const unfiltered = { department: all, identity: all, workGroup: all };
+  if (objectMode.value) {
+    if (objectFilters.value) Object.assign(filters, unfiltered);
+    else filters.groupName = filters.sourceType = all;
+  }
   const narrowed = () => Object.keys(unfiltered).some(key => filters[key] !== all);
   if (scopedPeople && narrowed() && (!choicesReady || nocache)) {
     const ok = await read('main', payload(filters.viewMode, { nocache, filters: unfiltered }), collectScopedChoices);
@@ -502,10 +502,10 @@ async function readMain(nocache = false) {
   return read('main', payload(filters.viewMode, { nocache }), result => {
     const next = filters.viewMode === 'overview' ? array(result.overviewRows) : array(result.completionBoards?.departments);
     if (!result.stats || typeof result.stats !== 'object') throw new Error();
-    if (filters.viewMode === 'overview') rows.value = next.map(row => {
-      const hasFinalScore = row.hasFinalScore !== false && row.finalScore != null && Number.isFinite(Number(row.finalScore));
-      return { ...row, hasFinalScore, finalScore: hasFinalScore ? Number(row.finalScore) : null, noFinalScoreReason: noFinalScoreReason(row, hasFinalScore) };
-    }); else boards.value = next;
+    if (filters.viewMode === 'overview') {
+      rows.value = next;
+      overviewComplete.value = overviewRowsComplete(result);
+    } else boards.value = next;
     completionRows.value = filters.viewMode === 'completion' && Array.isArray(result.scorerCompletionRows) ? result.scorerCompletionRows : [];
     stats.value = result.stats;
     if (objectMode.value) { objectGroups.value = result.filterOptions?.objectGroups || Array.from(new Set(next.map(row => row.groupName).filter(Boolean))); objectSources.value = result.filterOptions?.sourceTypes || Array.from(new Set(next.map(row => row.sourceType || 'custom'))); }
@@ -587,8 +587,14 @@ async function readDetail() {
 }
 async function refresh() {
   if (busy.value || loading.main || props.disabled) return;
+  const previousTop = scoped.value && overviewList.value?.scrollTop;
+  const previousList = previousTop && stamp('main');
   if (!await initialize()) return;
   const ok = await readMain(true); if (!ok || disposed) return;
+  if (previousTop) {
+    await nextTick();
+    if (overviewList.value && previousList === stamp('main')) overviewList.value.scrollTop = previousTop;
+  }
   const target = await readTarget(), department = await readDepartment(), scorer = await readScorer();
   if (!disposed && target && department && scorer) state.pending = false;
 }
@@ -598,7 +604,10 @@ async function change(key, value) {
   if (key === 'department') filters.workGroup = all;
   if (key === 'viewMode' && scoped.value) clearScopedChoices();
   else stats.value = {};
-  await readMain();
+  if (await readMain()) {
+    await nextTick();
+    if (overviewList.value) overviewList.value.scrollTop = 0;
+  }
 }
 async function openTarget(row) {
   if (blocked.value) return; closeTarget(); state.target = { id: row.targetId || row.id, name: row.name }; await readTarget(); await nextTick(); if (!disposed) targetPanel.value?.scrollIntoView({ block: 'nearest' });
@@ -612,7 +621,8 @@ async function download(format) {
   if (busy.value || blocked.value || !activity.value || !exportReport.value || !(exportReport.value[0] === 'completion' ? canExportTasks.value : canExport.value)) return;
   const expected = scope(), report = exportReport.value[0]; busy.value = true; exportNotice.value = '';
   try {
-    const { dataType, nocache, ...data } = payload('', { reportType: report, format });
+    const exportEncoding = format === 'csv' ? 'csv-utf8-bom' : 'xlsx-numeric';
+    const { dataType, nocache, ...data } = payload('', { reportType: report, format, exportEncoding });
     const result = await request('exportScoreResults', data, { acceptFailure: true });
     if (disposed || expected !== scope()) return;
     if (result?.status === 'too_large') { exportNotice.value = extension.exportTooLarge({ rowCount: Math.max(0, Math.floor(Number(result.rowCount) || 0)), maxAllowed: Math.max(0, Math.floor(Number(result.maxAllowed) || 0)) }); return; }
@@ -706,7 +716,7 @@ onBeforeUnmount(() => { disposed = true; for (const channel of Object.keys(seq))
 .detail-question .panel-head:first-child { align-items: flex-start; }
 .detail-question .panel-head > .chip, .result-record .panel-head > .chip { flex-shrink: 0; max-width: 55%; }
 .preserve-lines { white-space: pre-wrap; }
-.score-label-box { padding: var(--ui-list-padding-y) var(--ui-list-padding-x); border-radius: var(--ui-compact-radius); color: var(--ui-text-body); background: var(--ui-result-label-bg); border: var(--ui-result-label-border); font-size: var(--ui-type-meta); line-height: var(--ui-leading-relaxed); }
+.score-label-box { color: var(--ui-text-muted); font-size: var(--ui-type-meta); line-height: var(--ui-leading-relaxed); overflow-wrap: anywhere; }
 .list-row.stack { align-items: stretch; }
 .record-summary .btn-secondary { width: auto; min-width: var(--ui-result-revoke-min-width); min-height: var(--ui-compact-height); padding: var(--ui-compact-padding-y) var(--ui-compact-padding-x); }
 .detail-question .btn-quiet { width: auto; }

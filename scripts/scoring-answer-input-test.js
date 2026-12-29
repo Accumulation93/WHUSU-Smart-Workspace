@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const test = require('node:test');
 const applyScoreData = require('./lib/applyScoreData');
+const { walkElements } = require('./lib/wxmlElements');
 
 const source = path.resolve(__dirname, '../miniprogram/subpackages/scoring/pages/score/score.js');
 const requireScore = createRequire(source);
@@ -107,18 +108,18 @@ test('连续录分只更新当前题和同一模板末行，跨模板汇总与�
   assert.equal(page.data.scoreDraftDirty, true);
 });
 
-test('selecting unknown hides the previous score, cancelling restores it without advancing', () => {
+test('选择不了解自动前进一题，返回再取消时恢复旧分并停在原题', () => {
   const { page } = setup();
   page.toggleUnknown(tap({ index: 0 }));
-  assert.equal(page.data.currentQuestionIndex, 0);
+  assert.equal(page.data.currentQuestionIndex, 1);
   assert.equal(page.data.scoreDraftDirty, true);
+  assert.equal(page.data.physicalInputValue, '10');
+  assert.equal(page._physicalBuffer, '10');
+  assert.equal(page.validateAnswers().answers[0].isUnknown, true);
+  page.goToPrevious();
   assert.equal(page.data.currentQuestion.isUnknown, true);
   assert.equal(page.data.physicalInputValue, '');
   assert.equal(page._physicalBuffer, '');
-  assert.equal(page.validateAnswers().answers[0].isUnknown, true);
-  page.goToNext();
-  page.goToPrevious();
-  assert.equal(page.data.physicalInputValue, '');
   page.toggleUnknown(tap({ index: 0 }));
   assert.equal(page.data.currentQuestionIndex, 0);
   assert.equal(page.data.currentQuestion.score, '8');
@@ -127,13 +128,39 @@ test('selecting unknown hides the previous score, cancelling restores it without
   assert.equal(page.data.scoreDraftDirty, false);
 });
 
-test('collapsed keyboard stays closed when marking or unmarking, including a second question', () => {
+test('连点渲染中的不了解只执行一次，重放旧取消事件也不会重新选中或再次跳题', () => {
+  const { page, requests } = setup(false);
+  let control;
+  walkElements(fs.readFileSync(source.replace(/\.js$/, '.wxml'), 'utf8'), node => {
+    if (node.attrs.catchtap === 'toggleUnknown') control = node.attrs;
+  });
+  const event = index => {
+    const row = { index, item: page.data.questionList[index] };
+    const read = key => vm.runInNewContext(control[key].slice(2, -2), row);
+    return tap({ index: read('data-index'), wasUnknown: read('data-was-unknown') });
+  };
+  const select = event(0);
+  page.toggleUnknown(select);
+  page.toggleUnknown(select);
+  assert.equal(page.data.questionList[0].isUnknown, true);
+  assert.equal(page.data.currentQuestionIndex, 1);
+  const cancel = event(0);
+  page.toggleUnknown(cancel);
+  page.toggleUnknown(cancel);
+  assert.equal(page.data.questionList[0].isUnknown, false);
+  assert.equal(page.data.currentQuestionIndex, 0);
+  assert.equal(page.data.questionList[0].score, '8');
+  assert.equal(requests.length, 0);
+});
+
+test('手动收起时自动进入下一题仍保持收起，直接取消上题的不了解时停在取消题', () => {
   const { page } = setup();
   page.collapseKeyboard();
-  for (const index of [0, 0, 1, 1]) {
+  for (const [index, expected] of [[0, 1], [0, 0], [1, 2], [1, 1]]) {
     page.toggleUnknown(tap({ index }));
-    assert.equal(page.data.currentQuestionIndex, index);
-    assert.equal(page.data.currentQuestion, null);
+    assert.equal(page.data.currentQuestionIndex, expected);
+    if (expected === 2) assert.equal(page.data.currentQuestion.isDiscrete, true);
+    else assert.equal(page.data.currentQuestion, null);
     assert.equal(page.data.keyboardCollapsed, true);
     assert.equal(page.data.physicalInputFocus, false);
   }
@@ -142,11 +169,35 @@ test('collapsed keyboard stays closed when marking or unmarking, including a sec
   assert.equal(page.data.scoreDraftDirty, false);
 });
 
+test('不了解可连续跨模板前进，末题不循环、不自动提交，取消末题恢复原来的零分', () => {
+  const { page, requests, navigation } = setup(false);
+  page.data.questionList[2].templateId = 'second';
+  page.data.questionList[2].score = '0';
+  const mark = index => page.toggleUnknown(tap({ index }));
+  mark(0);
+  assert.equal(page.data.currentQuestionIndex, 1);
+  mark(1);
+  assert.equal(page.data.currentQuestionIndex, 2);
+  assert.equal(page.data.currentQuestion.isDiscrete, true);
+  mark(2);
+  assert.equal(page.data.currentQuestionIndex, 2);
+  assert.equal(page.data.pageAllUnknown, true);
+  assert.ok(page.validateAnswers().answers.every(answer => answer.isUnknown && answer.score === 0));
+  mark(2);
+  assert.equal(page.data.currentQuestionIndex, 2);
+  assert.equal(page.data.pageAllUnknown, false);
+  assert.equal(page.data.currentQuestion.isUnknown, false);
+  assert.equal(page.data.currentQuestion.score, '0');
+  assert.equal(page.data.submitting, false);
+  assert.equal(requests.length, 0);
+  assert.equal(navigation.length, 0);
+});
+
 test('手动收起跨题保留，选择题自动收起与手动收起独立，只有分数框和展开键重开', () => {
   const { page } = setup();
   page.collapseKeyboard();
   page.toggleUnknown(tap({index:0}));
-  page.goToNext();
+  assert.equal(page.data.currentQuestionIndex, 1);
   page.goToNext();
   assert.equal(page.data.currentQuestion.isDiscrete,true);
   page.onDiscreteScoreTap(tap({index:2,value:0}));
@@ -216,6 +267,8 @@ test('标记不了解后原输入、退格和确认均失效，新输入可连�
   const old = input(page, '89');
   const oldBackspace = physical(page, { key: 'Backspace' });
   page.toggleUnknown(tap({ index: 0 }));
+  assert.equal(page.data.currentQuestionIndex, 1);
+  page.goToPrevious();
   page.onPhysicalInputFocus(physical(page));
   page.onPhysicalInput(old);
   page.onPhysicalKeyDown(oldBackspace);
@@ -314,12 +367,14 @@ test('numeric keys and decimal input replace the hidden score and preserve subse
   const { page } = setup(false);
   page.toggleKeyboardMode();
   page.toggleUnknown(tap({ index: 0 }));
+  page.goToPrevious();
   page.onKeyboardTap(tap({ questionIndex: 0, key: '5' }));
   assert.equal(page.data.currentQuestion.score, '5');
   assert.equal(page.data.currentQuestion.isUnknown, false);
   page.onKeyboardTap(tap({ questionIndex: 0, key: 0 }));
   assert.equal(page.data.currentQuestion.score, '50');
   page.toggleUnknown(tap({ index: 0 }));
+  page.goToPrevious();
   page.onKeyboardTap(tap({ questionIndex: 0, key: '.' }));
   page.onKeyboardTap(tap({ questionIndex: 0, key: '5' }));
   assert.equal(page.data.currentQuestion.score, '0.5');
@@ -370,6 +425,7 @@ test('数字与退格只操作按下时的题目，快速输入、实体清空�
   const key = (questionIndex, value) => page.onKeyboardTap(tap({ questionIndex, key:value }));
   page.toggleKeyboardMode(tap({questionIndex:0, mode:'quick'}));
   page.toggleUnknown(tap({ index:0 }));
+  page.goToPrevious();
   for (const digit of ['2','2','.','5']) key(0, digit);
   assert.equal(page.data.currentQuestion.score, '22.5');
   page.goToNext(tap({ questionIndex:0 }));
@@ -493,18 +549,24 @@ test('评分键盘实际绑定的每个按键都带有当前题号', () => {
 
 test('physical input and both backspace paths cannot restore part of a hidden multi-digit value', () => {
   const { page } = setup();
-  page.toggleUnknown(tap({ index: 1 }));
+  function markAndReturn() {
+    page.toggleUnknown(tap({ index: 1 }));
+    assert.equal(page.data.currentQuestionIndex, 2);
+    page.goToPrevious();
+    page.onPhysicalInputFocus(physical(page));
+  }
+  markAndReturn();
   page.onKeyboardBackspace();
   assert.equal(page.data.currentQuestion.score, '');
   assert.equal(page.data.currentQuestion.isUnknown, false);
   assert.equal(page.validateAnswers().firstInvalidIndex, 1);
   page.onPhysicalInput(input(page, '15'));
-  page.toggleUnknown(tap({ index: 1 }));
+  markAndReturn();
   page.onPhysicalKeyDown(physical(page, { keyCode: 8, key: 'Backspace' }));
   assert.equal(page.data.currentQuestion.score, '');
   assert.equal(page._physicalBuffer, '');
   page.onPhysicalInput(input(page, '23'));
-  page.toggleUnknown(tap({ index: 1 }));
+  markAndReturn();
   page.onPhysicalInput(input(page, 'x'));
   assert.equal(page.data.currentQuestion.isUnknown, true);
   page.onPhysicalInput(input(page, '5'));
@@ -517,10 +579,11 @@ test('physical input and both backspace paths cannot restore part of a hidden mu
   assert.equal(page.data.currentQuestion.score, '5.');
 });
 
-test('zero as a number or string is a real score; only quick input advances', () => {
+test('取消不了解可直接改填数字或字符串零分，快捷键前进，离散选项留在当前题', () => {
   for (const value of [0, '0']) {
     const { page } = setup();
     page.toggleUnknown(tap({ index: 0 }));
+    page.goToPrevious();
     page.onQuickScoreTap(tap({ questionIndex: 0, value }));
     assert.equal(page.data.questionList[0].score, '0');
     assert.equal(page.data.questionList[0].isUnknown, false);
@@ -536,9 +599,142 @@ test('zero as a number or string is a real score; only quick input advances', ()
   }
 });
 
+test('关闭超限提示时只定位本次提交且属于限制范围的不了解题，保留改分草稿', async () => {
+  const cases = [
+    [{ scopeType: 'record', templateId: 'b' }, 1],
+    [{ scopeType: 'scorer_category', templateId: 'a' }, 0],
+    [{ scopeType: 'all_scorers', templateId: 'b' }, 1],
+    [{ scopeType: 'clause_templates', selectedTemplateIds: ['b'] }, 1, ['Beta']],
+    [{ scopeType: 'clause_templates', selectedTemplateIds: ['a', 'b'] }, 0, ['Alpha', 'Beta']],
+    [{ scopeType: 'clause_all', selectedTemplateIds: ['a', 'b'] }, 0],
+    [{ scopeType: 'scorer_total', templateId: 'a', policyId: 'a', selectedTemplateIds: ['b', 'other'] }, 1],
+    [{ scopeType: 'scorer_activity_total', policyId: 'activity' }, 0],
+    [{ scopeType: 'clause_templates', selectedTemplateIds: ['b', 'missing'] }, 1, []],
+    [{ scopeType: 'clause_templates', selectedTemplateIds: ['b'] }, 1, [], 'Alpha'],
+    [{ scopeType: 'clause_templates' }, -1, []],
+    [{ scopeType: 'scorer_total', templateId: 'a', policyId: 'a' }, -1],
+    [{ scopeType: 'scorer_total', selectedTemplateIds: ['other'] }, -1],
+    [{ scopeType: 'record', templateId: 'c' }, -1]
+  ];
+  for (const [scope, index, expectedNames, secondName = 'Beta'] of cases) {
+    const { page, requests, messages } = setup(false);
+    Object.assign(page.data, { existingRecordId: 'saved', existingRecordRevision: 3 });
+    Object.assign(page.data.questionList[0], { templateId: 'a', templateName: 'Alpha' });
+    Object.assign(page.data.questionList[1], { templateId: 'b', templateName: secondName });
+    Object.assign(page.data.questionList[2], { templateId: 'c', templateName: 'Gamma', allowUnknown: false });
+    page.toggleUnknown(tap({ index: 0 }));
+    page.toggleUnknown(tap({ index: 1 }));
+    const draft = createScoreSignature(page.data.questionList);
+    const positions = [];
+    page.scrollToQuestion = i => positions.push(i);
+    await page.submitScore();
+    requests[0].success({ result: {
+      status: 'unknown_ratio_exceeded', templateName: 'Alpha', unknownCount: 2,
+      unknownEligibleCount: 3, unknownPercent: 66.667, unknownRatioLimit: 40, ...scope
+    } });
+    assert.equal(page.data.currentQuestionIndex, 2);
+    assert.equal(messages.length, 1);
+    if (expectedNames) {
+      for (const name of ['Alpha', 'Beta']) assert.equal(messages[0].content.includes(name), expectedNames.includes(name));
+    }
+    if (messages[0].success) messages[0].success({ confirm: true });
+    assert.deepEqual(positions, index < 0 ? [] : [index], JSON.stringify(scope));
+    assert.equal(page.data.currentQuestionIndex, index < 0 ? 2 : index);
+    assert.equal(createScoreSignature(page.data.questionList), draft);
+    assert.equal(page.data.scoreDraftDirty, true);
+    assert.equal(page.data.existingRecordRevision, 3);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test('超限后只在受限模板的不了解选择变化时移除旧比例，保留草稿与修订号', async () => {
+  for (const scope of [
+    { scopeType: 'record', templateId: 'a', templateName: 'Alpha', unknownCount: 1, unknownEligibleCount: 1, unknownPercent: 100 },
+    { scopeType: 'scorer_total', templateId: 'b', selectedTemplateIds: ['a', 'c'] },
+    { scopeType: 'clause_templates', selectedTemplateIds: ['a', 'c'], unknownCount: 1, unknownEligibleCount: 2, unknownPercent: 50 },
+    { scopeType: 'scorer_activity_total' }
+  ]) {
+    const { page, requests, messages } = setup(false);
+    Object.assign(page.data, { existingRecordId: 'saved', existingRecordRevision: 3 });
+    page.data.questionList.forEach((q, i) => { q.templateId = ['a', 'b', 'c'][i]; });
+    page.toggleUnknown(tap({ index: 0 }));
+    await page.submitScore();
+    requests[0].success({ result: {
+      status: 'unknown_ratio_exceeded', unknownCount: 2,
+      unknownEligibleCount: 10, unknownPercent: 20, unknownRatioLimit: 15, ...scope
+    } });
+    messages[0].success({ confirm: true });
+    const notice = messages[0].content;
+    assert.ok(notice.includes((scope.unknownPercent || 20) + '%'));
+    page.goToNext();
+    page.onQuickScoreTap(tap({ questionIndex: 1, value: 5 }));
+    assert.equal(page.data.questionList[1].score, '5');
+    assert.equal(page.data.submissionNotice, notice);
+    if (scope.scopeType !== 'scorer_activity_total') {
+      page.toggleUnknown(tap({ index: 1 }));
+      assert.equal(page.data.submissionNotice, notice);
+      page.toggleUnknown(tap({ index: 1 }));
+    }
+    if (scope.selectedTemplateIds) page.toggleUnknown(tap({ index: 2 }));
+    else page.toggleUnknown(tap({ index: 0 }));
+    assert.equal(page.data.submissionNotice, '', scope.scopeType);
+    assert.equal(page.data.scoreDraftDirty, true);
+    assert.equal(page.data.existingRecordRevision, 3);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test('取消超限选项恢复原值或直接补分后清除旧比例，下一次拒绝仍显示实际原因', async () => {
+  for (const mode of ['restore', 'quick', 'physical', 'discrete']) {
+    const { page, requests, messages } = setup(mode === 'physical');
+    const index = mode === 'discrete' ? 2 : 0;
+    Object.assign(page.data, { existingRecordId: 'saved', existingRecordRevision: 3 });
+    page.toggleUnknown(tap({ index }));
+    await page.submitScore();
+    requests[0].success({ result: {
+      status: 'unknown_ratio_exceeded', scopeType: 'scorer_activity_total',
+      unknownCount: 2, unknownEligibleCount: 10, unknownPercent: 20, unknownRatioLimit: 15
+    } });
+    messages[0].success({ confirm: true });
+    assert.ok(page.data.submissionNotice);
+    page.updateQuestion(1, { score: '9' });
+    page.updateQuestion(1, { score: '10' });
+    assert.equal(page.data.submissionNotice, messages[0].content);
+    if (mode === 'physical') {
+      page.onPhysicalInputFocus(physical(page));
+      page.onPhysicalInput(input(page, '9'));
+    } else if (mode === 'quick') page.onQuickScoreTap(tap({ questionIndex: index, value: 9 }));
+    else if (mode === 'discrete') page.onDiscreteScoreTap(tap({ index, value: 10 }));
+    else page.toggleUnknown(tap({ index }));
+    assert.equal(page.data.questionList[index].isUnknown, false, mode);
+    assert.equal(page.data.submissionNotice, '', mode);
+    assert.equal(page.data.scoreDraftDirty, mode !== 'restore', mode);
+    await page.submitScore();
+    assert.equal(requests[1].data.answers[index].isUnknown, false);
+    requests[1].success({ result: { status: 'forbidden', message: 'denied' } });
+    page.toggleUnknown(tap({ index }));
+    assert.equal(page.data.submissionNotice, 'denied');
+  }
+});
+
+test('评分身份切换后关闭旧超限提示不得跳题', async () => {
+  const { page, requests, messages, session } = setup(false);
+  page.toggleUnknown(tap({ index: 0 }));
+  await page.submitScore();
+  requests[0].success({ result: {
+    status: 'unknown_ratio_exceeded', scopeType: 'scorer_activity_total',
+    unknownCount: 2, unknownEligibleCount: 7, unknownPercent: 28.571, unknownRatioLimit: 15
+  } });
+  session.changed = true;
+  messages[0].success({ confirm: true });
+  assert.equal(page.data.currentQuestionIndex, 1);
+});
+
 test('submission freezes every score edit until the request completes or fails', async () => {
   const { page, requests } = setup();
   page.toggleUnknown(tap({ index: 0 }));
+  page.goToPrevious();
+  page.onPhysicalInputFocus(physical(page));
   await page.submitScore();
   assert.equal(page.data.submitting, true);
   assert.equal(requests.length, 1);
@@ -857,11 +1053,143 @@ function loadRanges(ranges) {
     status: 'success', currentActivity: { id: 'act' }, scorer: { assignmentId: 'scorer' }, target: { assignmentId: 'target' },
     rule: { templateConfigSignature: 'signature' }, existingRecord: { id: 'rec', revisionNumber: 3 },
     templateBundle: { questions: ranges.map(([minValue, maxValue, startValue, stepValue, scoreOptions], i) => ({
-      templateId: 't', questionIndex: i + 1, minValue, maxValue, startValue, stepValue, scoreOptions, allowUnknown: true, score: '5'
+      id: 'q' + i, templateId: 't', questionIndex: i + 1, minValue, maxValue, startValue, stepValue, scoreOptions, allowUnknown: true, score: '5'
     })) }
   } });
   return state;
 }
+
+function editableRevision() {
+  const state = loadRanges([[0,10,0,1], [0,10,0,1], [0,10,0,1,[0,5,10]]]);
+  const { page } = state;
+  const latest = confirmed({
+    activityId: 'act', targetId: 'target', scorerAssignmentId: 'scorer', templateConfigSignature: 'signature',
+    existingRecordId: 'rec', existingRecordRevision: 3, answers: []
+  });
+  latest.templateBundle.questions = page.data.questionList.map((q, i) => ({
+    ...q, questionIndex: i + 1, globalQuestionIndex: i + 1, score: i ? '5' : '4.00'
+  }));
+  return { ...state, latest, review: requireScore('../../package-resources/locales/zh-CN/scoringExtension').scoreReview };
+}
+
+test('旧页未改或只改末题，手动核对只读且保留另一端的首题', async () => {
+  for (const modified of [false, true]) {
+    const { page, requests, latest, messages, review } = editableRevision();
+    if (modified) page.updateQuestion(2, { score: '0' });
+    await page.submitScore();
+    assert.equal(requests[0].data.checkRecordRevision, true);
+    requests[0].success({ result: { status: 'score_revision_conflict' } });
+    assert.equal(requests.length, 1);
+    assert.equal(page.data.questionList[0].score, '5');
+    assert.equal(page.data.submissionActionText, review.check);
+    const check = tap({ review: 'revision', questionIndex: page.data.currentQuestionIndex });
+    await page.submitScore(check);
+    requests[1].fail();
+    assert.equal(messages.at(-1).content, review.failed);
+    assert.equal(page.data.existingRecordRevision, 3);
+    await page.submitScore(check);
+    page.onHide();
+    requests[2].success({ result: latest });
+    requests[2].complete();
+    assert.equal(page.data.existingRecordRevision, 3);
+    page.onShow();
+    assert.equal(page.data.existingRecordRevision, 4);
+    assert.equal(page.data.scoreDraftDirty, modified);
+    assert.equal(messages.at(-1).content, modified ? review.ready : review.updated);
+    assert.equal(page.data.pageTotalScore, modified ? 9 : 14);
+    await page.submitScore(check);
+    assert.deepEqual(requests.map(r => r.name), ['submitScoreRecord', 'getScoreFormData', 'getScoreFormData']);
+    if (!modified) continue;
+    await page.submitScore();
+    assert.equal(requests[3].data.existingRecordRevision, 4);
+    assert.deepEqual(Array.from(requests[3].data.answers, a => a.score), [4, 5, 0]);
+  }
+});
+
+test('对象评分核对对象编号和跨模板题号，保留末题草稿与其他端的首题', async () => {
+  const { page, requests, latest } = editableRevision();
+  page.data.target = latest.target = { targetKind: 'object', assignmentId: '', objectId: 'hall', id: 'hall' };
+  page.targetId = 'hall';
+  Object.assign(page.data.questionList[2], { templateId: 'extra', index: 1 });
+  Object.assign(latest.templateBundle.questions[2], { templateId: 'extra', questionIndex: 1 });
+  page.updateQuestion(2, { score: '10' });
+  await page.submitScore();
+  assert.equal(requests[0].data.targetId, 'hall');
+  requests[0].success({ result: { status: 'score_revision_conflict' } });
+  await page.submitScore();
+  assert.equal(requests[1].name, 'getScoreFormData');
+  assert.equal(requests[1].data.targetId, 'hall');
+  requests[1].success({ result: latest });
+  assert.equal(page.data.templateSummaries.length, 2);
+  assert.equal(requests.length, 2);
+  await page.submitScore();
+  assert.equal(requests[2].data.targetId, 'hall');
+  assert.equal(requests[2].data.existingRecordRevision, 4);
+  assert.deepEqual(Array.from(requests[2].data.answers, row => [row.questionIndex, row.score]), [[1,4], [2,5], [3,10]]);
+});
+
+test('同题分别改成不了解和零分，取消后保留草稿，确认覆盖前再次复核版本', async () => {
+  const { page, requests, latest, messages, review } = editableRevision();
+  page.updateQuestion(1, { score: '0' });
+  await page.submitScore();
+  requests[0].fail({ statusCode: 409, code: 'score_revision_conflict' });
+  await page.submitScore();
+  Object.assign(latest.templateBundle.questions[1], { isUnknown: true, score: 0 });
+  requests[1].success({ result: latest });
+  const q = page.data.questionList[1];
+  assert.equal(q.reviewConflict, true);
+  assert.equal(q.reviewLatest, null);
+  assert.equal(q.isUnknown, false);
+  assert.equal(q.score, '0');
+  assert.equal(page.data.currentQuestionIndex, 1);
+  for (const confirm of [false, true]) {
+    const pending = page.submitScore();
+    assert.equal(messages.at(-1).content, review.confirm.replace('{count}', '1'));
+    messages.at(-1).success({ confirm });
+    await pending;
+    assert.equal(requests.length, confirm ? 3 : 2);
+    assert.equal(page.data.scoreDraftDirty, true);
+  }
+  assert.equal(requests[2].data.existingRecordRevision, 4);
+  assert.equal(requests[2].data.answers[1].isUnknown, false);
+  requests[2].success({ result: { status: 'score_revision_conflict' } });
+  await page.submitScore();
+  latest.existingRecord.revisionNumber = 5;
+  requests[3].success({ result: latest });
+  assert.equal(page.data.questionList[1].reviewConflict, true);
+  page.updateQuestion(1, { isUnknown: true });
+  assert.equal(page.data.questionList[1].reviewConflict, false);
+  assert.equal(page.data.scoreDraftDirty, false);
+});
+
+test('核对遇到其他目标、记录、模板、题序或旧版本时不允许覆盖', async () => {
+  for (const change of [
+    result => { result.target.assignmentId = 'other'; },
+    result => { result.scorer.assignmentId = 'other'; },
+    result => { result.currentActivity.id = 'other'; },
+    result => { result.existingRecord.id = 'other'; },
+    result => { result.existingRecord.revisionNumber = 3; },
+    result => { result.rule.templateConfigSignature = 'other'; },
+    result => { result.templateBundle.questions[0].globalQuestionIndex = 2; },
+    result => { result.templateBundle.questions[0].score = ''; },
+    result => { result.readOnly = true; }
+  ]) {
+    const { page, requests, latest, messages, review } = editableRevision();
+    page.updateQuestion(2, { score: '0' });
+    await page.submitScore();
+    requests[0].success({ result: { status: 'score_revision_conflict' } });
+    await page.submitScore();
+    change(latest);
+    requests[1].success({ result: latest });
+    assert.equal(messages.at(-1).content, review.changed);
+    assert.equal(page.data.submissionReview, 'conflict');
+    assert.equal(page.data.existingRecordRevision, 3);
+    assert.equal(page.data.scoreDraftDirty, true);
+    assert.equal(page.data.questionList[2].score, '0');
+    await page.submitScore();
+    assert.equal(requests.length, 2);
+  }
+});
 
 test('快捷分值保留首尾、合法零分与原有离散选项，密集区间最多 25 个键', () => {
   const discrete = Array.from({ length: 31 }, (_, i) => i - 15);
@@ -898,7 +1226,7 @@ test('快捷键未列出的分值仍能精确输入，切题和撤销不了解�
   page.onKeyboardBackspace(tap({ questionIndex: 0 }));
   for (const key of '97.3') page.onKeyboardTap(tap({ questionIndex: 0, key }));
   page.toggleUnknown(tap({ index: 0 }));
-  page.goToNext(tap({ questionIndex: 0 }));
+  assert.equal(page.data.currentQuestionIndex, 1);
   page.toggleKeyboardMode(tap({ questionIndex: 1, mode: 'numpad' }));
   page.onQuickScoreTap(tap({ questionIndex: 1, value: '23.5' }));
   page.goToPrevious(tap({ questionIndex: 1 }));

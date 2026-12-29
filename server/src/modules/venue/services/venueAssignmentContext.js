@@ -1,5 +1,5 @@
 const pool = require('../../../config/db');
-const { assignmentPredicate } = require('../../../core/models/identityNatureEligibility');
+const { assignmentPredicate, assignmentNatureLabelSql } = require('../../../core/models/identityNatureEligibility');
 const unifiedIdentityModel = require('../../../core/models/unifiedIdentity');
 const { superAssignmentId } = require('../../../core/services/authorizationIdentityModel');
 const { safeString } = require('../../../utils/helpers');
@@ -98,7 +98,9 @@ function overlayStoredSnapshot(current, stored) {
   return result;
 }
 
-const ASSIGNMENT_SELECT = `SELECT ma.id AS assignment_id, ma.membership_id, ma.org_id,
+function assignmentSelectSql(includeNatureLabel) {
+  return `SELECT ma.id AS assignment_id, ma.membership_id, ma.org_id,
+       ${includeNatureLabel ? assignmentNatureLabelSql('ma') + ',' : ''}
        ma.assignment_kind, ma.department_id, ma.identity_id, ma.work_group_id,
        ma.status AS assignment_status, om.person_id, om.legacy_hr_id,
        om.status AS membership_status, p.name AS person_name, p.student_id,
@@ -111,7 +113,9 @@ const ASSIGNMENT_SELECT = `SELECT ma.id AS assignment_id, ma.membership_id, ma.o
   LEFT JOIN departments d ON d.id = ma.department_id AND d.org_id = ma.org_id
   LEFT JOIN identities i ON i.id = ma.identity_id AND i.org_id = ma.org_id
   LEFT JOIN work_groups w ON w.id = ma.work_group_id AND w.org_id = ma.org_id`;
+}
 
+const ASSIGNMENT_SELECT = assignmentSelectSql(false);
 const CONFIGURED_ASSIGNMENT = ` AND (${assignmentPredicate('ma')})`;
 
 async function loadAssignmentById(assignmentId, orgId, activeOnly, conn) {
@@ -155,16 +159,20 @@ async function listActiveAssignmentsByLegacyHrId(legacyHrId, orgId, conn) {
   return rows.map(normalizeAssignment);
 }
 
-async function listActiveAssignmentsByOrg(orgId, conn) {
+async function listActiveAssignmentsByOrg(orgId, conn, includeNatureLabel = false) {
   const db = conn || pool;
   const [rows] = await db.query(
-    ASSIGNMENT_SELECT
+    assignmentSelectSql(includeNatureLabel)
       + " WHERE ma.org_id = ? AND ma.status = 'active' AND om.status = 'active' AND p.status = 'active'"
       + CONFIGURED_ASSIGNMENT
       + ' ORDER BY p.name, ma.created_at, ma.id',
     [safeString(orgId)]
   );
-  return rows.map(normalizeAssignment);
+  return rows.map(row => {
+    const assignment = normalizeAssignment(row);
+    if (includeNatureLabel) assignment.assignmentNatureLabel = safeString(row.assignment_nature_label);
+    return assignment;
+  });
 }
 
 async function resolveCurrentActorAssignment(actor, orgId) {

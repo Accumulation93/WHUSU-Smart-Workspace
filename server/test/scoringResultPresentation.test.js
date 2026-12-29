@@ -125,7 +125,28 @@ for (const kind of ['person', 'object']) {
 }
 instance.data.resultFilters.viewMode = 'completion';
 instance.data.scoreResultsRaw.stats = { totalMembers: 17 };
-behaviorDefinition.methods.resetCurrentResultRows.call(instance);
+// 只模拟微信会话存储。请求是否仍有效由小程序实际使用的 orgSession 判定。
+const orgSession = require('../../miniprogram/utils/orgSession');
+const previousWx = global.wx;
+global.wx = {
+  getStorageSync(key) {
+    if (key === 'authSession') return { orgId: 'org', contextId: 'admin', role: 'admin', version: 1 };
+  }
+};
+try {
+  const departmentRead = orgSession.beginRequest(instance, 'departmentScorers');
+  const scorerRead = orgSession.beginRequest(instance, 'scorerTargetPopup');
+  const otherRead = orgSession.beginRequest(instance, 'activities');
+  assert(orgSession.isRequestCurrent(instance, departmentRead));
+  assert(orgSession.isRequestCurrent(instance, scorerRead));
+  behaviorDefinition.methods.resetCurrentResultRows.call(instance);
+  assert.equal(orgSession.isRequestCurrent(instance, departmentRead), false);
+  assert.equal(orgSession.isRequestCurrent(instance, scorerRead), false);
+  assert(orgSession.isRequestCurrent(instance, otherRead));
+} finally {
+  if (previousWx === undefined) delete global.wx;
+  else global.wx = previousWx;
+}
 assert.equal(instance.data.scoreResultsRaw.stats.totalMembers, undefined);
 
 const resultPanelTokens = Array.from(tokenizer.tokenizeWxml(workbenchWxml));
@@ -133,6 +154,14 @@ const exportsPanel = resultPanelTokens.filter(token => token.raw.includes('class
 assert.equal(exportsPanel.length, 1);
 const reportButtons = resultPanelTokens.filter(token => token.raw.includes('bindtap="exportScoreResultsUnified"'));
 assert.equal(reportButtons.length, 3);
+for (const button of reportButtons) {
+  const report = button.raw.split('data-report="')[1].split('"')[0];
+  const disabled = button.raw.split('disabled="{{')[1].split('}}"')[0];
+  const check = (results, exporting) => template.runInNewContext(disabled, { loadingMap: { results, ['export_' + report]: exporting } });
+  assert.equal(check(true, false), true, '读取筛选范围时暂停导出');
+  assert.equal(check(false, true), true, '导出期间不可重复提交');
+  assert.equal(check(false, false), false, '读取完成后恢复导出');
+}
 for (const canExportScoreResults of [false, true]) {
   for (const canExportScoreTasks of [false, true]) {
     const grants = { canExportScoreResults, canExportScoreTasks };

@@ -346,10 +346,19 @@ test('独立任务页的人员、对象、未评名单和导出分别提示重�
   page.data.scorerRows = [{ scorerKey: 'k', scorerName: 'A' }];
   await page.openPendingPopup({ currentTarget: { dataset: { index: 0 } } });
   await page._doExportCurrentView('summary', 'excel');
+  assert.equal(requests.length, 3);
+  reply = ({ success }) => success({ statusCode: 200, data: {
+    status: 'success', activity: { id: 'a', targetKind: 'object' },
+    scorerCompletionRows: [{ scorerKey: 'k', scorerName: 'A', pendingCount: 1, expectedCount: 1 }]
+  } });
+  await page.loadData();
+  assert.equal(page.data.tasksReady, true);
+  reply = ({ success }) => success({ statusCode: 409, data: { status: 'results_changed' } });
+  await page._doExportCurrentView('summary', 'excel');
   assert.deepEqual(dialogs.map(dialog => dialog.content), [
     copy.resultChanged(), copy.resultChanged(), copy.resultChanged(), copy.resultChanged(true)
   ]);
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
   assert.equal(page.data.loading, false);
   assert.equal(page.data.activityBusy, false);
   assert.equal(page.data.pendingPopupVisible, false);

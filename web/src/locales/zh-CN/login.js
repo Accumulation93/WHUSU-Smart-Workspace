@@ -55,7 +55,6 @@ export default Object.freeze({
   submitRecovery: src_login.view.submitRecovery,
   changeWechat: src_login.view.titleRecovery,
   backToClaim: src_login.view.backToClaim,
-  passwordNote: src_login.view.passwordNote,
   passphrase: src_login.view.passphrase,
   passphrasePlaceholder: src_login.messages.passwordPassphraseRequired,
   loginAction: src_login.view.loginTitle,

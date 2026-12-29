@@ -486,22 +486,31 @@ function getPublicationRuleIdBatch(body) {
   return ruleIds;
 }
 
-/**
- * Apply grade bands to a numeric score. Returns the first matching grade name,
- * or '未评级' if no band matches. Bands must be sorted by sort_order ascending.
- */
+// 重叠区间按配置顺序优先命中。未命中时再检查数值上相邻的两档。
 function applyGradeBands(score, bands, unmatched = localeCopy.copy_201bb379be) {
   if (!Array.isArray(bands) || !bands.length) return unmatched;
   // Ensure numeric comparison (defensive: score may come as string from some paths)
   const numScore = Number(score);
   if (!Number.isFinite(numScore)) return unmatched;
+  let lowerMax = -Infinity, upperMin = Infinity, lowerBand = null;
   for (const band of bands) {
     const minScore = Number(band.minScore != null ? band.minScore : band.min_score);
     const maxScore = Number(band.maxScore != null ? band.maxScore : band.max_score);
-    if (!Number.isFinite(minScore) || !Number.isFinite(maxScore)) continue;
+    if (!Number.isFinite(minScore) || !Number.isFinite(maxScore) || minScore > maxScore) continue;
     if (numScore >= minScore && numScore <= maxScore) {
       return band.gradeName || band.grade_name || '';
     }
+    if (maxScore < numScore && maxScore > lowerMax) {
+      lowerMax = maxScore;
+      lowerBand = band;
+    }
+    if (minScore > numScore && minScore < upperMin) upperMin = minScore;
+  }
+  // 等级边界存两位小数，总分保留三位。只补齐相差 0.01 的两档之间的空隙。
+  const hundredths = Math.round(lowerMax * 100);
+  if (lowerBand && hundredths / 100 === lowerMax && (hundredths + 1) / 100 === upperMin
+      && Math.round(numScore * 1000) / 1000 === numScore) {
+    return lowerBand.gradeName || lowerBand.grade_name || '';
   }
   // Debug: log when a score doesn't match any band (helps catch config mismatches)
   logger.debug('No grade band matched', { numScore, bandCount: bands.length });
@@ -1217,6 +1226,7 @@ router.post('/getPublicResults', async (req, res) => {
         // 不能用剩余部分拼出一个不完整的低分，也不能按 0 分参与排名。
         if (!hasFinalScore) continue;
         const rawScore = scoreData.finalScore;
+        const grade = clauseDisplayMode === 'grade' ? applyGradeBands(rawScore, clauseGradeBands, null) : null;
 
         const entry = {
           ...(scoringTargets.isObject(member) ? objectPresentation.project(member) : {}),
@@ -1230,8 +1240,7 @@ router.post('/getPublicResults', async (req, res) => {
             departmentName: safeString(member.department) || lookups.departmentsById.get(member.departmentId) || '',
             identityCategoryName: safeString(member.identity) || lookups.identitiesById.get(member.identityId) || '',
             workGroupName: safeString(member.workGroup) || lookups.workGroupsById.get(member.workGroupId) || '',
-            gradeName: clauseDisplayMode === 'grade' && hasFinalScore
-              ? applyGradeBands(rawScore, clauseGradeBands, '') : ''
+            gradeName: grade ?? ''
           },
           hasFinalScore,
           sortScore: hasFinalScore ? rawScore : null,
@@ -1250,7 +1259,7 @@ router.post('/getPublicResults', async (req, res) => {
 
         // Always map grade when in grade mode (fallback to '未评级' if no bands or no match)
         if (clauseDisplayMode === 'grade') {
-          entry.grade = hasFinalScore ? applyGradeBands(rawScore, clauseGradeBands) : localeCopy.copy_201bb379be;
+          entry.grade = grade ?? localeCopy.copy_201bb379be;
         }
 
         members.push(entry);

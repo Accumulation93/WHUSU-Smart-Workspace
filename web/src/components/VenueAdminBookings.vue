@@ -42,7 +42,7 @@
     </article>
   </section>
   <GlassDialog v-if="target" :title="action ? (action === 'approve' ? ui.copy_a63100b45d : ui.copy_689e8f08db) : copy.venue.detailTitle" :busy="busy" @close="close">
-    <VenueBookingDetail :booking="target" />
+    <VenueBookingDetail :booking="target" :label-of="venueStatusLabel" />
     <label v-if="action" class="field"><span class="field-label">{{ ui.copy_bddb855314 }}</span><textarea v-model="comment" class="field-input" rows="3" :disabled="busy" :placeholder="action === 'approve' ? ui.copy_bef4bbef62 : ui.copy_a93266a8d4" /></label>
     <p v-if="actionNotice" role="alert" class="notice-line">{{ actionNotice }}</p>
     <template v-if="action" #footer><div class="booking-actions"><button type="button" class="btn btn-secondary" :disabled="busy" @click="close">{{ ui.copy_06dbb49961 }}</button><button type="button" class="btn" :class="action === 'approve' ? 'btn-primary' : 'btn-danger'" :disabled="blocked" @click="submit">{{ action === 'approve' ? ui.copy_49ef170f0b : ui.copy_cd42af3f87 }}</button></div></template>
@@ -58,13 +58,17 @@ import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { showToast, confirmAction } from '@/runtime/notify.js';
 import governance from '@/locales/zh-CN/shared/adminGovernance.js';
 import directCopy from '@/locales/zh-CN/shared/approvalDirect.js';
+import { venueApprovalRequest, venueApprovalChanged } from '@/shared/venueApprovalAction.js';
 import { session } from '@/runtime/session.js';
 import { formatAbsoluteDate } from '@/runtime/dateTime.js';
 import { addDays } from '@/runtime/venueTime.js';
-import { venueStatus, venueStatusLabel, venueTimeRange } from '@/runtime/venuePresentation.js';
+import { useVenueStatuses, venueTimeRange } from '@/runtime/venuePresentation.js';
 const props = defineProps({ state: { type: Object, required: true }, canApprove: Boolean, canDelete: Boolean, disabled: Boolean });
 const emit = defineEmits(['busy', 'editing']);
-const rows = ref([]), venues = ref([]), loading = ref(false), busy = ref(false), loadNotice = ref('');
+const allRows = ref([]), venues = ref([]), loading = ref(false), busy = ref(false), loadNotice = ref('');
+const loadedStatus = ref('');
+const { statusOf, labelOf: venueStatusLabel } = useVenueStatuses(() => allRows.value);
+const rows = computed(() => loadedStatus.value ? allRows.value.filter(row => statusOf(row) === loadedStatus.value) : allRows.value);
 const target = ref(null), action = ref(''), comment = ref(''), actionNotice = ref('');
 const deleteNotice = ref('');
 const blocked = computed(() => props.disabled || loading.value || busy.value || !!loadNotice.value);
@@ -94,7 +98,7 @@ async function load() {
     catch (error) {
       if (current() && (error.statusCode === 403 || error.statusCode === 401 || error.status === 'forbidden'
         || error.status === 'permission_denied' || error.code === 'authorization_forbidden')) {
-        rows.value = []; venues.value = []; target.value = null; action.value = '';
+        allRows.value = []; venues.value = []; target.value = null; action.value = '';
       }
       throw error;
     }
@@ -111,7 +115,8 @@ async function load() {
     if (!Array.isArray(pending.bookings) || !Array.isArray(timed.bookings) || !Array.isArray(resources.venues)) throw new Error();
     const ids = new Set(pending.bookings.map(row => row.id));
     const merged = [...pending.bookings, ...timed.bookings.filter(row => !ids.has(row.id))];
-    rows.value = selection.status ? merged.filter(row => venueStatus(row) === selection.status) : merged;
+    allRows.value = merged;
+    loadedStatus.value = selection.status;
     venues.value = resources.venues; loadNotice.value = '';
   } catch (error) { if (current()) loadNotice.value = errorText(error, ui.copy_e52119b17e); }
   finally { if (current()) loading.value = false; }
@@ -120,19 +125,18 @@ async function submit() {
   const row = target.value;
   if (blocked.value || !action.value || !props.canApprove || row?.userCanApprove !== true || row.status !== 'pending') return;
   const expected = scope(), current = () => !disposed && expected === scope();
-  const progress = row.approvalProgress || row;
-  const flowId = progress.flowId === undefined ? row.approvalFlowId : progress.flowId;
-  const step = progress.currentStep === undefined ? row.approvalCurrentStep : progress.currentStep;
-  const flow = !!String(flowId || '').trim() && step !== null && step !== undefined && String(step).trim() !== '' && Number.isInteger(Number(step)) && Number(step) >= 0;
-  const endpoint = (action.value === 'approve' ? 'approveVenueBooking' : 'rejectVenueBooking') + (flow ? 'Step' : '');
+  const operation = venueApprovalRequest(row, action.value, comment.value);
   busy.value = true; actionNotice.value = '';
   try {
-    requireSuccess(await callApi(endpoint, { id: row.id, comment: comment.value }));
+    const result = await callApi(operation.name, operation.data);
     if (!current()) return;
+    const changed = venueApprovalChanged(result, action.value);
+    if (!changed) requireSuccess(result);
     target.value = null; action.value = ''; await load();
     if (!current()) return;
-    if (flow && endpoint === 'approveVenueBookingStep') showToast(ui.bookingApprovalStepPassed);
-    else if (loadNotice.value) showToast(endpoint.startsWith('reject') ? ui.bookingRejected : ui.bookingApproved);
+    if (changed) showToast(directCopy.directApproveChanged);
+    else if (operation.name === 'approveVenueBookingStep') showToast(ui.bookingApprovalStepPassed);
+    else if (loadNotice.value) showToast(operation.name.startsWith('reject') ? ui.bookingRejected : ui.bookingApproved);
   } catch (error) { if (current()) actionNotice.value = errorText(error, ui.copy_0531ed9e78); }
   finally { if (current()) busy.value = false; }
 }
@@ -160,7 +164,7 @@ async function remove(row) {
     if (!await confirmAction({ title: governance.deleteTitle, body: governance.deleteBody.replace('{0}', preview.record.title), confirmText: governance.deleteConfirm, cancelText: governance.cancel, danger: true }) || !current() || !props.canDelete) return;
     const result = requireSuccess(await callApi('deleteVenueBooking', { id: row.id, revision: preview.record.revision }));
     if (!current()) return;
-    rows.value = rows.value.filter(item => item.id !== row.id);
+    allRows.value = allRows.value.filter(item => item.id !== row.id);
     deleteNotice.value = governance.deleted;
     await load();
   } catch (error) { if (current()) deleteNotice.value = errorText(error, governance.failed); }

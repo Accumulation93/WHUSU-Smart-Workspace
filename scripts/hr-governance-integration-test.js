@@ -18,6 +18,7 @@ global.wx = {
 };
 
 const behavior = require('../miniprogram/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
+const hrInfoBehavior = require('../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 const accountCopy = require('../shared/locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/authPersonnelBehavior');
 const context = {
   data: Object.assign({}, behavior.data, {
@@ -35,7 +36,7 @@ const context = {
     });
   }
 };
-Object.assign(context, behavior.methods);
+Object.assign(context, behavior.methods, hrInfoBehavior.methods);
 
 // 整卡批量选择与查看详情必须分流，不能一次点击同时触发两种动作。
 const cardActions = [];
@@ -201,8 +202,6 @@ assert.ok(claimsRouteStart >= 0
     && verificationRevokeCall > verificationRevokeAction
     && verificationRevokeCall < recoveriesRouteStart,
   '管理员必须能通过既有认证接口撤销待认领申请的认证码');
-
-const hrInfoBehavior = require('../miniprogram/subpackages/scoring/pages/admin/modules/hrInfoBehavior');
 
 (async function verifyGovernanceFailureIsolation() {
   require('../miniprogram/utils/appToast').showToast = function(options) {

@@ -19,6 +19,14 @@ const targets = {
 export function messageRoute(item) {
   const target = String(item?.targetUrl || '');
   const [path, query = ''] = target.split('?');
+  if (path === '/subpackages/workspace/pages/home/home' || targets[path] === 'scoringTasks') {
+    const params = new URLSearchParams(query);
+    if (!targets[path] && params.get('subApp') !== 'scoring') return null;
+    const activityId = params.get('activityId');
+    const results = params.get('tab') === 'results';
+    if (results && !activityId) return null;
+    return { name: 'scoringTasks', ...(activityId ? { query: { activityId, ...(results ? { tab: 'results' } : {}) } } : {}) };
+  }
   if (path === '/subpackages/workspace/pages/calendarDetail/calendarDetail') {
     const params = new URLSearchParams(query);
     return params.get('id') && params.get('date') ? { name:'calendar',query:{id:params.get('id'),date:params.get('date')} } : null;
@@ -49,7 +57,10 @@ export async function openMessageTarget(router, item, notification = false) {
     if (differentOrg || differentContext) {
       const target = session.workContexts.find(context => context.contextId === item.contextId
         && (!item.organizationId || context.organizationId === item.organizationId));
-      if (!target) throw new Error(copy.messages.selectOrganizationOrWorkContext);
+      if (!target) {
+        showToast(copy.messages.selectOrganizationOrWorkContext);
+        return false;
+      }
       const accepted = await confirmAction({
         title: copy.messages.switchWorkContext,
         body: [item.organizationName, target.label || target.assignmentLabel].filter(Boolean).join(' · '),
@@ -60,6 +71,11 @@ export async function openMessageTarget(router, item, notification = false) {
       await router.replace({ name: 'portal' });
     }
     const activeContext = session.context?.contextId;
+    if ((item.contextId && item.contextId !== activeContext)
+      || (item.organizationId && item.organizationId !== session.context?.organizationId)) {
+      showToast(copy.messages.selectOrganizationOrWorkContext);
+      return false;
+    }
     cancelMessageReceipt();
     if (notification && item.isRead === false) receipt = armMessageReceipt(item, destination);
     const failure = await router.push(destination);

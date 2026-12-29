@@ -604,7 +604,7 @@ async function run() {
     '下一步数组字段出现时必须优先处理，包括显式空数组');
   assert.match(venueUserSource, /!firstDesignationRequest\.hasList\s*&&\s*requestedFirstApproverHrId/,
     '第一步数组字段出现时必须优先处理，包括显式空数组');
-  assert.match(pendingPageSource, /nextApproverAssignmentIds:\s*action === 'approve'/);
+  assert.match(pendingPageSource, /operation\.data\.nextApproverAssignmentIds\s*=\s*action === 'approve' \? \([^\n]+\) : \[\]/);
   assert.doesNotMatch(pendingPageSource, /nextApproverHrId/, '前端不得再提交仅人员级的下一审批人');
 
   assert.match(venueUserSource, /approvalFlowId, approvalFlowState, approvalFlowSnapshot, approvalTotalSteps/,

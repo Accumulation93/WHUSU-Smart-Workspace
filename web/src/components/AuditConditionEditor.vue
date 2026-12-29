@@ -15,8 +15,7 @@
       </div>
     </template>
     <template v-else-if="form.conditionType === 'person'"><button class="btn-quiet condition-choice" @click="peopleVisible=true">{{ personnel.choose }}</button><span v-for="item in chosenPeople" :key="item.assignmentId" class="chosen-approver">
-      <strong>{{ item.name }}</strong><AssignmentTags v-if="item.department || item.departmentName || item.workGroup || item.workGroupName" :assignment="item" />
-      <span v-else>{{ item.assignmentLabel }}</span>
+      <strong>{{ item.name }}</strong><AssignmentTags :assignment="item" />
     </span></template>
     <div v-else-if="form.conditionType === 'submitter' && nature.choose" class="field">
       <span class="field-label">{{ relations.nature }}</span>
@@ -56,7 +55,8 @@ const legacyNature=props.value?.natureIds==null&&!!props.value;
 const scopes=[{key:'department',id:'specificDepartmentId',list:'departments',label:personnel.department},{key:'workGroup',id:'specificWorkGroupId',list:'workGroups',label:personnel.workGroup},{key:'identity',id:'specificIdentityId',list:'identities',label:personnel.identity}];
 const ids=value=>[...new Set(String(value||'').split(',').map(id=>id.trim()).filter(Boolean))];
 const options=computed(()=>props.directory.people.flatMap(person=>(person.assignments||[]).map(item=>({...item,id:person.id,name:person.name}))));
-const chosenPeople=computed(()=>options.value.filter(item=>ids(form.assignmentIds).includes(item.assignmentId)));
+const selectedAssignments = computed(() => new Set(ids(form.assignmentIds)));
+const chosenPeople = computed(() => options.value.filter(item => selectedAssignments.value.has(item.assignmentId)));
 const peopleVisible=ref(false),range=ref(null),notice=ref('');
 const submitterNatures = ref(props.value?._draftNature && props.value.conditionType === 'submitter'
   ? [...props.value.natureIds] : []);
@@ -128,7 +128,16 @@ function confirmedCondition() {
 }
 async function confirm(){
   if(!props.allowSubmitter && (form.conditionType==='submitter'||(form.conditionType==='identity_scope'&&scopes.some(field=>form[field.key+'Scope']==='own')))){notice.value=conditionCopy.starterConditionNeedsReview;return;}
-  if(form.conditionType==='person' && (!form.assignmentIds || chosenPeople.value.length!==ids(form.assignmentIds).length)){notice.value=messages.copy_4c3b518dca;return;}
+  if (form.conditionType === 'person') {
+    if (!selectedAssignments.value.size) {
+      notice.value = props.allowSubmitter ? messages.copy_e5d78a79f7 : messages.starterRequired;
+      return;
+    }
+    if (chosenPeople.value.length !== selectedAssignments.value.size) {
+      notice.value = scoring.participantScope.unavailable;
+      return;
+    }
+  }
   if(nature.value.missing){notice.value=feedback.resourceUnavailable;return;}
   if(nature.value.error){notice.value=nature.value.error;return;}
   if(nature.value.choose && !nature.value.natureIds){notice.value=relations.selectNatureRequired;return;}

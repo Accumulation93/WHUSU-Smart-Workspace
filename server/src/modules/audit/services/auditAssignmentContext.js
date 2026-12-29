@@ -1,7 +1,7 @@
 'use strict';
 
 const pool = require('../../../config/db');
-const { assignmentPredicate } = require('../../../core/models/identityNatureEligibility');
+const { assignmentPredicate, assignmentNatureLabelSql } = require('../../../core/models/identityNatureEligibility');
 const { safeString } = require('../../../utils/helpers');
 
 function parseSnapshot(raw) {
@@ -87,8 +87,9 @@ function snapshotToAssignment(snapshot, fallbackHrId) {
   });
 }
 
-function assignmentSelectSql(extraWhere) {
+function assignmentSelectSql(extraWhere, includeNatureLabel) {
   return `SELECT ma.id AS assignment_id, ma.membership_id, ma.org_id,
+      ${includeNatureLabel ? assignmentNatureLabelSql('ma') + ',' : ''}
       ma.assignment_kind, ma.department_id, ma.identity_id, ma.work_group_id,
       om.person_id, om.legacy_hr_id AS hr_id,
       p.name, p.student_id,
@@ -133,8 +134,13 @@ async function listActiveAssignments(orgId, options, db) {
     extraWhere += ' AND om.legacy_hr_id IN (?)';
     params.push(hrIds);
   }
-  const [rows] = await queryDb.query(assignmentSelectSql(extraWhere), params);
-  return rows.map(mapAssignment);
+  const withLabel = normalizedOptions.includeNatureLabel === true;
+  const [rows] = await queryDb.query(assignmentSelectSql(extraWhere, withLabel), params);
+  return rows.map(row => {
+    const assignment = mapAssignment(row);
+    if (withLabel) assignment.assignment_nature_label = safeString(row.assignment_nature_label);
+    return assignment;
+  });
 }
 
 async function resolveActorAssignment(actor, orgId, db) {
@@ -202,6 +208,7 @@ function groupEligibleCandidates(assignments) {
       assignmentId: safeString(assignment.assignment_id),
       selectionKey: safeString(assignment.assignment_id),
       assignmentNature: safeString(assignment.assignment_kind),
+      assignmentNatureLabel: safeString(assignment.assignment_nature_label),
       assignmentLabel: safeString(assignment.assignment_label),
       departmentId: safeString(assignment.department_id),
       department: safeString(assignment.department_name),

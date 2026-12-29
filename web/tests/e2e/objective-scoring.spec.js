@@ -102,6 +102,7 @@ async function setup(page, { admin = false, manage = false, object = false, lock
   await on('deleteObjectiveScoreItem', body => { state.deleted.push(body); return {}; });
   await on('importObjectiveScores', body => {
     state.imports.push(body);
+    if (state.checkRevision && body.revision !== item.revision) return { status: 'invalid_params', reason: 'changed' };
     const overwrittenCount = body.rows.filter(row => targets.find(target => target.id === row.targetId).score != null).length;
     if (body.confirm) {
       if (state.conflict) return { status: 'invalid_params', reason: 'changed' };
@@ -219,6 +220,45 @@ test('objective member template, preview, cancellation, replacement and score re
   const scores = dialog(page, ui.currentScore).locator('.objective-score');
   for (const [index, score] of [80, 71, 0].entries()) await expect(scores.nth(index)).toContainText(String(score));
   await expectChipActionGap(button(scores.first(), ui.editScore));
+});
+
+test('same-name objective forms keep separate rosters, downloads and previews after a role change', async ({ page }) => {
+  const state = await setup(page);
+  const { item, targets } = state;
+  Object.assign(item, { ruleId: 'rule', scope: 'selected', targetIds: ['a', 'b'], targetCount: 2,
+    scopeField: 'identity', scopeLabel: 'Officer', categoryName: 'Recorders' });
+  const sibling = { ...item, id: 'other', scopeLabel: 'Student', targetIds: ['c'], targetCount: 1 };
+  state.added = [sibling];
+  for (const target of targets) target.identity = 'Officer';
+  await button(page.locator('.objective-panel'), ui.refresh).click();
+  const task = page.locator('.objective-item').filter({ hasText: 'Officer' });
+  await expect(task).toHaveCount(1);
+  await expect(page.locator('.objective-item').filter({ hasText: 'Student' })).toHaveCount(1);
+  targets.splice(1, 1);
+  item.targetIds = ['a', 'c'];
+  sibling.targetIds = ['b'];
+  await button(task, ui.manualEntry).click();
+  const scores = dialog(page, ui.currentScore);
+  const name = ui.scopedName(item.name, item.scopeLabel);
+  await expect(scores).toContainText(name);
+  await expect(scores.locator('.objective-score')).toHaveCount(2);
+  await expect(scores).toContainText('Bo');
+  await button(scores, picker.close).click();
+  await button(task, ui.download).click();
+  const download = page.waitForEvent('download');
+  await button(page, files.save).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toEqual(ui.templateName(item.name, item.scopeLabel));
+  const table = await readFile(await file.path(), 'utf8');
+  expect(table).toContain(codeC);
+  expect(table).not.toContain(codeB);
+  await button(task, ui.chooseFile).click();
+  const chooser = page.waitForEvent('filechooser');
+  await button(page, files.browse).click();
+  await (await chooser).setFiles({ name: 'scores.csv', mimeType: 'text/csv',
+    buffer: Buffer.from([header, csvRow(['Bo', '', '', 'Officer', '', '', codeC], 70)].join('\r\n')) });
+  await expect(dialog(page, ui.preview)).toContainText(ui.importConfirm(name, 1, 0));
+  expect(state.imports[0].rows).toEqual([{ targetId: 'c', matchCode: codeC, rowNumber: 2, score: 70 }]);
 });
 
 test('objective file validation prevents duplicate, extra, out-of-scope and invalid final rows', async ({ page }) => {
@@ -399,6 +439,156 @@ test('objective stale revision and unknown write outcome cannot resubmit the pre
   expect(state.imports.map(body => body.confirm)).toEqual([false, true, false, true, false, true]);
 });
 
+test('objective shared scores preserve input until the recorder confirms again', async ({ page }) => {
+  const state = await setup(page);
+  state.checkRevision = true;
+  const { item, targets, imports } = state;
+  const change = (index, score) => {
+    targets[index].score = score;
+    item.revision++;
+  };
+  await button(page, ui.manualEntry).click();
+  const scores = dialog(page, ui.currentScore);
+  await button(scores, ui.enterScore).click();
+  const form = dialog(page, ui.openImport);
+  await form.locator('input').fill('89');
+  change(0, 77);
+  await button(form, ui.save).click();
+  await acknowledge(page, ui.entryRefreshed);
+  await expect(form.locator('input')).toHaveValue('89');
+  expect(imports.map(row => row.confirm)).toEqual([false]);
+  await button(form, ui.save).click();
+  await expect(dialog(page, ui.manualEntry)).toBeVisible();
+  change(2, 0);
+  await button(dialog(page, ui.manualEntry), ui.confirmSave).click();
+  await acknowledge(page, ui.entryRefreshed);
+  await expect(form).toContainText(ui.currentScore + ' 0');
+  await expect(form.locator('input')).toHaveValue('89');
+  expect(imports.map(row => row.confirm)).toEqual([false, false, true]);
+  expect(targets[2].score).toBe(0);
+  await button(form, ui.save).click();
+  await button(dialog(page, ui.manualEntry), ui.confirmReplace).click();
+  await acknowledge(page, ui.entrySaved);
+  expect(targets.map(row => row.score)).toEqual([77, 71, 89]);
+  await button(scores, picker.close).click();
+  change(0, 78);
+  await selectFile(page, [csvRow(simpleA, 80), csvRow(simpleC, 0)]);
+  const preview = dialog(page, ui.preview);
+  await expect(preview).toContainText(ui.currentScore + ' 78');
+  change(0, 93);
+  const before = imports.length;
+  await button(preview, ui.confirmReplace).click();
+  await acknowledge(page, ui.previewRefreshed);
+  expect(imports.length).toBe(before + 1);
+  await expect(preview).toContainText(ui.currentScore + ' 93');
+  await expect(preview).toContainText(ui.incomingScore + ' 0');
+  expect(targets.map(row => row.score)).toEqual([93, 71, 89]);
+  await button(preview, ui.confirmReplace).click();
+  await acknowledge(page, ui.imported);
+  expect(targets.map(row => row.score)).toEqual([80, 71, 0]);
+});
+
+test('objective interleaved reads preserve a manual draft and check the saved row', async ({ page }) => {
+  const state = await setup(page);
+  state.checkRevision = true;
+  const { item, targets, imports } = state;
+  await button(page, ui.manualEntry).click();
+  const scores = dialog(page, ui.currentScore);
+  await button(scores, ui.enterScore).click();
+  const form = dialog(page, ui.openImport);
+  await form.locator('input').fill('39');
+  targets[0].score = 22;
+  item.revision++;
+  const reads = [];
+  await page.route('**/api/listObjectiveScoreItems', async route => {
+    if (item.revision === 4) { targets[2].score = 0; item.revision++; }
+    reads.push(['list', item.revision]);
+    await route.fallback();
+  });
+  await page.route('**/api/getObjectiveScoreOptions', async route => {
+    if (item.revision === 6) { targets[1].score = 11; item.revision++; }
+    reads.push(['scores', item.revision]);
+    await route.fallback();
+  });
+  await button(form, ui.save).click();
+  await acknowledge(page, ui.entryRefreshed);
+  expect(reads).toEqual([['scores', 4], ['list', 5], ['scores', 5]]);
+  expect(imports.map(row => row.confirm)).toEqual([false]);
+  await expect(form.locator('input')).toHaveValue('39');
+  await expect(form).toContainText(ui.currentScore + ' 0');
+  await button(form, ui.save).click();
+  await button(dialog(page, ui.manualEntry), ui.confirmReplace).click();
+  await acknowledge(page, ui.entrySaved);
+  expect(reads.slice(3)).toEqual([['list', 6], ['scores', 7], ['list', 7]]);
+  expect(imports.map(row => [row.revision, row.confirm])).toEqual([[3, false], [5, false], [5, true]]);
+  for (const [index, value] of [22, 11, 39].entries()) await expect(scores.locator('.objective-score').nth(index)).toContainText(ui.currentScore + ' ' + value);
+});
+
+for (const manual of [false, true]) test('objective interleaved reads pause ' + (manual ? 'manual saves' : 'file imports') + ' until scores match', async ({ page }) => {
+  const state = await setup(page);
+  state.checkRevision = true;
+  const { item, targets, imports } = state;
+  const form = dialog(page, manual ? ui.openImport : ui.preview);
+  if (manual) {
+    await button(page, ui.manualEntry).click();
+    await button(dialog(page, ui.currentScore), ui.enterScore).click();
+    await form.locator('input').fill('39');
+  } else {
+    await selectFile(page, [csvRow(simpleC, 39)]);
+    await expect(form).toBeVisible();
+  }
+  const reads = [];
+  await page.route('**/api/*ObjectiveScore*', async route => {
+    const method = route.request().url().split('/').pop();
+    if (method !== 'importObjectiveScores') {
+      if (reads.length < 4) {
+        targets[0].score++;
+        item.revision++;
+      }
+      reads.push([method, item.revision]);
+    }
+    await route.fallback();
+  });
+  targets[1].score = 11;
+  item.revision++;
+  const submit = () => button(form, manual ? ui.save : ui.confirmImport).click();
+  await submit();
+  await acknowledge(page, ui.refreshUnstable);
+  expect(reads).toEqual([['getObjectiveScoreOptions', 5], ['listObjectiveScoreItems', 6],
+    ['getObjectiveScoreOptions', 7], ['listObjectiveScoreItems', 8]]);
+  const attempts = manual ? [false] : [false, true];
+  expect(imports.map(row => row.confirm)).toEqual(attempts);
+  await submit();
+  await acknowledge(page, manual ? ui.entryRefreshed : ui.previewRefreshed);
+  expect(reads.slice(4)).toEqual([['getObjectiveScoreOptions', 8], ['listObjectiveScoreItems', 8]]);
+  expect(imports.map(row => row.confirm)).toEqual(attempts);
+  expect(targets[2].score).toBeNull();
+  if (manual) await expect(form.locator('input')).toHaveValue('39');
+  else await expect(form).toContainText(ui.incomingScore + ' 39');
+  await submit();
+  if (manual) await button(dialog(page, ui.manualEntry), ui.confirmSave).click();
+  await acknowledge(page, manual ? ui.entrySaved : ui.imported);
+  expect(imports.map(row => row.confirm)).toEqual([...attempts, ...(manual ? [false] : []), true]);
+  expect(targets.map(row => row.score)).toEqual([64, 11, 39]);
+});
+
+test('objective shared scores reject a replacement assignee with the same visible details', async ({ page }) => {
+  const state = await setup(page);
+  state.checkRevision = true;
+  await button(page, ui.manualEntry).click();
+  await button(dialog(page, ui.currentScore), ui.enterScore).click();
+  const form = dialog(page, ui.openImport);
+  await form.locator('input').fill('89');
+  state.item.revision++;
+  state.targets[2].matchCode = 'R1234567890ABCDEF';
+  await button(form, ui.save).click();
+  await acknowledge(page, ui.changed);
+  await expect(form).toHaveCount(0);
+  await expect(dialog(page, ui.currentScore)).toHaveCount(0);
+  expect(state.imports.map(row => row.confirm)).toEqual([false]);
+  expect(state.targets[2].score).toBeNull();
+});
+
 test('objective published activity hides all write actions', async ({ page }) => {
   await setup(page, { admin: true, manage: true, locked: true });
   await expect(page.getByText(ui.locked)).toBeVisible();
@@ -498,7 +688,10 @@ test('personal objective list hides empty progress and duplicate linked template
   const empty = rows.filter({ hasText: 'Hours' }).filter({ hasNotText: 'Planning' });
   await expect(empty.getByText('Hours', { exact: true })).toHaveCount(1);
   await expect(empty).not.toContainText(ui.progress(0, 0));
-  await expect(rows.filter({ hasText: 'Service' })).toContainText('Form');
+  const templateName = rows.filter({ hasText: 'Service' }).getByText('Form', { exact: true });
+  await expect(templateName).toBeVisible();
+  await expect(templateName).not.toHaveClass(/\bchip\b/);
+  await expect(templateName).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(rows.locator('.chip-blue').filter({ hasText: ui.progress(0, 2) })).toBeVisible();
   await expect(rows.locator('.chip-green').filter({ hasText: ui.progress(2, 2) })).toBeVisible();
   await button(empty, ui.manualEntry).click();

@@ -342,8 +342,15 @@ async function governanceDirectory(reference, requestedOrganizationId) {
         const status = ['verified','frozen','recovery_required'].includes(item.account_status) ? item.account_status : 'pending_verification';
         Object.assign(result, { personId: item.person_id, membershipId: item.membership_id, accountId: item.account_id || '',
           auth: { status } });
-        if (authRead || (authWrite && !accountOperations)) Object.assign(result, {
-          wxBindStatus: item.has_active_binding ? 'bound' : 'unbound',
+        const showSecurity = authRead || (authWrite && !accountOperations);
+        // 单独解绑只需确认当前是否已绑定，不能据此显示历史绑定、会话或其他凭据。
+        if (showSecurity || (authWrite && accountOperations?.unbindWechat && item.account_id)) {
+          result.wxBindStatus = item.has_active_binding ? 'bound' : 'unbound';
+        }
+        if (!showSecurity && authWrite && accountOperations?.revokePassphrase && item.account_id) {
+          result.auth.hasPassphrase = Boolean(item.has_passphrase);
+        }
+        if (showSecurity) Object.assign(result, {
           auth: { ...result.auth, hasActiveBinding: Boolean(item.has_active_binding), hasBindingHistory: Boolean(item.has_binding_history),
             hasRecoveryCode: Boolean(item.has_recovery_code), hasPassphrase: Boolean(item.has_passphrase),
             activeSessionCount: Number(item.active_session_count || 0), verifiedAt: item.verified_at, recoveryRequiredAt: item.recovery_required_at }

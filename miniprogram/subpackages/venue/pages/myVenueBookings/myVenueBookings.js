@@ -1,39 +1,16 @@
 const appToast = require('../../../../utils/appToast');
 const localeCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/pages/myVenueBookings/myVenueBookings');
+const { keepBooking } = require('../../../../locales/zh-CN/generated/subpackages/venue/pages/venueBooking/venueBooking');
 const venueDetailCopy = require('../../package-resources/locales/zh-CN/generated/subpackages/venue/components/venueBookingDetail/venueBookingDetail');
 const { callFunction, createResultError, getErrorText, showShortToast } = require('../../../../utils/api');
 const eventBus = require('../../../../utils/eventBus');
 const orgSession = require('../../../../utils/orgSession');
 const feedback = require('../../../../locales/zh-CN/requestFeedback');
-const { prepareVenueBookingDetail, validBookingRows } = require('../../utils/venueBookingDetail');
-const { parseAbsoluteTime } = require('../../../../utils/dateTime');
+const { prepareMyBooking, nextBookingStatusDelay, validBookingRows } = require('../../utils/venueBookingDetail');
 
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
-const MAX_TIMER_DELAY = 2147483000;
-
-function decorateBooking(rawBooking) {
-  const detail = prepareVenueBookingDetail(Object.assign({}, rawBooking || {}, { displayStatus: '' }));
-  detail._canCancel = detail.canCancel !== false && (detail.displayStatus === 'pending' || detail.displayStatus === 'approved');
-  detail._canEnd = detail.canEnd !== false && detail.displayStatus === 'inUse';
-  return detail;
-}
-
-function getNextStatusBoundary(bookings, now) {
-  let nextBoundary = null;
-  (bookings || []).forEach(function(booking) {
-    if (!booking || booking.status !== 'approved') return;
-    const start = parseAbsoluteTime(booking.fullTimeStart || booking.timeStart);
-    const end = parseAbsoluteTime(booking.fullTimeEnd || booking.timeEnd);
-    [start, end].forEach(function(boundary) {
-      if (boundary !== null && boundary > now && (nextBoundary === null || boundary < nextBoundary)) {
-        nextBoundary = boundary;
-      }
-    });
-  });
-  return nextBoundary;
-}
 
 Page({
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
@@ -111,7 +88,7 @@ Page({
       const res = await callFunction({ name: 'listMyVenueBookings', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res && res.status === 'success' && validBookingRows(res.bookings)) {
-        const bookings = res.bookings.map(decorateBooking);
+        const bookings = res.bookings.map(prepareMyBooking);
         const openedDetailId = this.data.bookingDetailVisible && this.data.bookingDetail
           ? this.data.bookingDetail.id
           : '';
@@ -160,13 +137,11 @@ Page({
   _scheduleStatusRefresh() {
     this._clearStatusRefreshTimer();
     if (!this._isPageVisible) return;
-    const now = Date.now();
-    const nextBoundary = getNextStatusBoundary(this.data.bookings, now);
-    if (nextBoundary === null) return;
-    const delay = Math.min(Math.max(1, nextBoundary - now + 20), MAX_TIMER_DELAY);
+    const delay = nextBookingStatusDelay(this.data.bookings, Date.now());
+    if (delay === null) return;
     this._statusRefreshTimer = setTimeout(() => {
       this._statusRefreshTimer = null;
-      const bookings = (this.data.bookings || []).map(decorateBooking);
+      const bookings = this.data.bookings.map(prepareMyBooking);
       const detailId = this.data.bookingDetail && this.data.bookingDetail.id;
       const bookingDetail = detailId
         ? bookings.find(function(item) { return item.id === detailId; }) || this.data.bookingDetail
@@ -205,7 +180,7 @@ Page({
 
   _showBookingDetail(booking, done) {
     if (!booking) return;
-    this.setData({ bookingDetailVisible: true, bookingDetail: decorateBooking(booking) }, done);
+    this.setData({ bookingDetailVisible: true, bookingDetail: prepareMyBooking(booking) }, done);
   },
 
   openBookingDetail(e) {
@@ -225,7 +200,7 @@ Page({
       showShortToast(localeCopy.bookingNotFound);
       return;
     }
-    const booking = decorateBooking(current);
+    const booking = prepareMyBooking(current);
     if (!booking._canCancel) {
       showShortToast(booking.displayStatus === 'inUse' ? localeCopy.cancelInUse : localeCopy.cancelUnavailable);
       this._scheduleStatusRefresh();
@@ -241,7 +216,7 @@ Page({
       showShortToast(localeCopy.bookingNotFound);
       return;
     }
-    const booking = decorateBooking(current);
+    const booking = prepareMyBooking(current);
     if (!booking._canEnd) {
       showShortToast(localeCopy.endUnavailable);
       this._scheduleStatusRefresh();
@@ -259,13 +234,15 @@ Page({
     const current = () => this._isPageVisible && this._bookingAction === request && orgSession.isRequestCurrent(this, request);
     this._bookingAction = request;
     try {
-      const answer = await appToast.showModal({
-        title: cancel ? localeCopy.copy_10bd4c9a19 : localeCopy.confirmEndTitle,
-        content: cancel ? localeCopy.copy_589d645596 : localeCopy.confirmEndContent
+      const answer = await appToast.showModal(cancel ? {
+        title: localeCopy.copy_059dd7bc2c, content: localeCopy.copy_589d645596,
+        cancelText: keepBooking, confirmText: localeCopy.copy_059dd7bc2c
+      } : {
+        title: localeCopy.confirmEndTitle, content: localeCopy.confirmEndContent
       });
       if (!answer.confirm || !current()) return;
       const latest = this.data.bookings.find(row => row.id === id);
-      if (this.data.loading || latest !== booking || !decorateBooking(latest)[cancel ? '_canCancel' : '_canEnd']) {
+      if (this.data.loading || latest !== booking || !prepareMyBooking(latest)[cancel ? '_canCancel' : '_canEnd']) {
         return showShortToast(feedback.referenceChanged);
       }
       this.setData({ actionPending: true });

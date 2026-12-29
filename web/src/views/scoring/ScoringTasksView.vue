@@ -5,7 +5,7 @@
       :business-available="businessAvailable" :blocked="objectiveBusy || publicationBusy">
     <ScoringPublication :secondary="hasPrimaryTabs" :activity-id="activity?.id || ''" :objective-busy="objectiveBusy"
       :directory-loading="loading" :directory-error="loadNotice" :scoring-available="scoringAvailable"
-      @reload="load" @availability="businessAvailable = $event" @busy="publicationBusy = $event">
+      :pending="businessAvailable === null" @enter="enterDirectory" @reload="load" @availability="businessAvailable = $event" @busy="publicationBusy = $event">
     <template #activity>
       <section class="card stack">
         <ScoringActivitySelect contained :activities="activities" :value="activity?.id || ''" :disabled="loading || publicationBusy" @change="changeActivity" />
@@ -53,8 +53,9 @@
 <script setup>
 import AssignmentTags from '@/components/AssignmentTags.vue';
 import { assignmentFor } from '@/runtime/scoringAssignment.js';
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { scoringActivityLocation } from '@/runtime/scoringNavigation.js';
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import WorkspaceHero from '@/components/WorkspaceHero.vue';
 import ScoringPublication from '@/components/ScoringPublication.vue';
 import ObjectiveScoring from '@/components/ObjectiveScoring.vue';
@@ -68,6 +69,7 @@ import scoreCopy from '@/locales/zh-CN/shared/generated/subpackages/scoring/page
 import { callApi, errorText, requireSuccess } from '@/runtime/api.js';
 import { formatAbsoluteDate } from '@/runtime/dateTime.js';
 import { showToast } from '@/runtime/notify.js';
+import { completeMessageReceipt } from '@/runtime/messageReceipt.js';
 import { roleLabelOf, session } from '@/runtime/session.js';
 
 defineOptions({ name: 'ScoringTasksView' });
@@ -84,7 +86,7 @@ const targetNotice = ref('');
 const loading = ref(true);
 const loadNotice = ref('');
 const canScore = ref(false);
-const businessAvailable = ref(true);
+const businessAvailable = ref(null);
 const scoringAvailable = computed(() => Boolean(targets.value.length || loadNotice.value || activityNotice.value || activities.value.length > 1));
 let generation = 0;
 let active = false;
@@ -112,29 +114,33 @@ const groups = computed(() => {
   return Array.from(result, ([identity, items]) => ({ identity, targets: items }));
 });
 function goWorkRole() { router.push({ name: 'workRole' }); }
-async function changeActivity(id) {
+function changeActivity(id) {
   if (loading.value || publicationBusy.value || !activities.value.some(row => row.id === id)) return;
-  activity.value = activities.value.find(row => row.id === id);
-  targets.value = [];
-  await load(id);
+  router.replace(scoringActivityLocation(route, id));
 }
-async function load(requestedId = '', submittedTarget = '') {
+function selectActivity(id) {
+  const list = activities.value;
+  const selected = id ? list.find(row => row.id === id) : list.find(row => row.isCurrent) || list[0];
+  if (activity.value?.id !== selected?.id) targets.value = [];
+  activity.value = selected || null;
+}
+async function load(submittedTarget = '') {
   const request = ++generation;
   const expected = scope();
+  const requestedId = String(route.query.activityId || '');
   const current = () => active && request === generation && expected === scope();
   loading.value = true;
   canScore.value = false;
   targetNotice.value = '';
   activityNotice.value = '';
+  selectActivity(requestedId);
   try {
     const info = requireSuccess(await callApi('listAccessibleScoreActivities', {}));
     if (!current()) return;
     if (!Array.isArray(info.list)) throw new Error();
-    const previousId = typeof requestedId === 'string' && requestedId || activity.value?.id || String(route.query.activityId || '');
     activities.value = info.list;
-    activity.value = info.list.find(row => row.id === previousId)
-      || (previousId ? null : info.list.find(row => row.isCurrent) || info.list[0]) || null;
-    if (!activity.value) { targets.value = []; loadNotice.value = previousId ? extension.activityUnavailable : ''; return; }
+    selectActivity(requestedId);
+    if (!activity.value) { targets.value = []; loadNotice.value = requestedId ? extension.activityUnavailable : ''; return; }
     const result = await callApi('getRateTargets', { activityId: activity.value.id }).catch(error => {
       if (error.statusCode === 403) return { status: 'forbidden' };
       throw error;
@@ -174,16 +180,27 @@ async function load(requestedId = '', submittedTarget = '') {
 }
 function openScore(target) {
   if (!canOpenScore(target)) return;
-  router.push({ name: 'scoringFill', params: { id: target.id }, query: { activityId: activity.value.id } });
+  router.push({ name: 'scoringFill', params: { id: target.id }, ...scoringActivityLocation(route, activity.value.id) });
 }
-onActivated(() => {
+function enterDirectory() {
   active = true;
-  businessAvailable.value = true;
-  if (loadedScope !== scope()) { activities.value = []; activity.value = null; targets.value = []; loadedScope = scope(); }
+  if (loadedScope !== scope()) {
+    businessAvailable.value = null;
+    activities.value = []; activity.value = null; targets.value = []; loadedScope = scope();
+  }
   const submittedTarget = window.history.state?.submittedScoreTarget;
   if (submittedTarget) window.history.replaceState({ ...window.history.state, submittedScoreTarget: null }, '');
-  load(String(route.query.activityId || ''), submittedTarget);
+  load(submittedTarget);
+}
+onBeforeRouteUpdate((to, from) => to.query.activityId === from.query.activityId || (!objectiveBusy.value && !publicationBusy.value));
+watch([() => route.name, () => route.query.activityId], ([name], [from]) => {
+  if (active && name === 'scoringTasks' && from === name) load();
 });
+watch([loading, businessAvailable], () => {
+  if (!active || loading.value || !businessAvailable.value || route.name !== 'scoringTasks' || route.query.tab === 'results'
+    || !activity.value || route.query.activityId !== activity.value.id || !targets.value.length || !canScore.value) return;
+  completeMessageReceipt(route);
+}, { flush: 'post' });
 onDeactivated(() => { active = false; generation++; loading.value = true; });
 onBeforeUnmount(() => { active = false; generation++; targets.value = []; activity.value = null; });
 </script>

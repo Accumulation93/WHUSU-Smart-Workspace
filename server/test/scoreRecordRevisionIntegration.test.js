@@ -57,13 +57,14 @@ const oldAnswers = [{ question_index: 1, score: 80 }];
 const operations = [];
 const insertedAnswers = [];
 let cacheInvalidated = false;
+let lockedVersion = record.revision_number;
 
 const connection = {
   async query(sql, params) {
     const normalized = String(sql).replace(/\s+/g, ' ').trim();
     if (/^SELECT \* FROM score_records/i.test(normalized)) {
       operations.push('lock-record');
-      return [[Object.assign({}, record)]];
+      return [[{ ...record, revision_number: lockedVersion }]];
     }
     if (/^SELECT id FROM score_activities WHERE id = \? AND org_id = \? FOR SHARE$/i.test(normalized)) {
       assert.deepStrictEqual(params, ['activity-1', 'org-1']);
@@ -108,6 +109,7 @@ const mocks = {
   '../../../core/models/workGroup': { async getAll() { return []; } },
   '../../../core/models/systemConfig': { async get() { return { timezone: 8 }; } },
   '../utils/pubCache': { async invalidate(activityId, orgId) { cacheInvalidated = activityId === 'activity-1' && orgId === 'org-1'; } },
+  '../utils/sharedCache': { async invalidatePrefix(prefix) { assert.strictEqual(prefix, 'overview_org-1_activity-1_'); } },
   '../models/scoreActivity': {
     async selectedForRequest() { return this.getById(); },
     async getById() { return { id: 'activity-1', name: '活动', is_paused: 1, participant_granularity: 'assignment' }; }
@@ -173,8 +175,7 @@ const layer = router.stack.find((item) => item.route && item.route.path === '/su
 assert(layer, '缺少 submitScoreRecord 路由');
 
 (async function run() {
-  let payload;
-  await layer.route.stack[0].handle({
+  const request = {
     authAccount: { id: 'account-scorer', personId: 'person-scorer' },
     authContext: { role: 'user', personId: 'person-scorer', contextId: 'context-scorer', organizationId: 'org-1' },
     body: {
@@ -186,9 +187,10 @@ assert(layer, '缺少 submitScoreRecord 路由');
       clientRequestId: 'revision-request-1',
       answers: [{ questionIndex: 1, score: 90 }]
     }
-  }, {
-    json(value) { payload = value; return value; }
-  });
+  };
+  let payload;
+  const res = { json(value) { payload = value; return value; } };
+  await layer.route.stack[0].handle(request, res);
 
   assert.strictEqual(payload.status, 'success', payload.message);
   assert.strictEqual(payload.updated, true);
@@ -198,6 +200,17 @@ assert(layer, '缺少 submitScoreRecord 路由');
   assert.strictEqual(operations.includes('archive'), false);
   assert(operations.indexOf('advance') < operations.indexOf('delete-current-answers'));
   assert.strictEqual(cacheInvalidated, true);
+
+  // 页面与前置读取均为第 3 版，但事务取得锁时另一请求已保存第 4 版。
+  lockedVersion = 4;
+  cacheInvalidated = false;
+  await layer.route.stack[0].handle({ ...request, body: {
+    ...request.body, clientRequestId: 'revision-race', answers: [{ questionIndex: 1, score: 75 }]
+  } }, res);
+  assert.strictEqual(payload.status, 'score_revision_conflict');
+  assert.strictEqual(operations.filter(op => op === 'advance').length, 1);
+  assert.deepStrictEqual(insertedAnswers, [{ questionIndex: 1, score: 90 }]);
+  assert.strictEqual(cacheInvalidated, false);
 
   payload = null;
   await layer.route.stack[0].handle({

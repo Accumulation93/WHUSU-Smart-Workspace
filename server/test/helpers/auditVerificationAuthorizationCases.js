@@ -56,11 +56,51 @@ module.exports = async function auditVerificationAuthorizationCases(pool, orgSto
     const ownDetail = await post('getSubmissionDetail', { submissionId: 'audit-hidden' });
     assert.equal(ownDetail.status, 'success', JSON.stringify(ownDetail));
     assert.equal(ownDetail.userIsSubmitter, true);
+    const emptyPending = await post('checkPendingCount');
+    assert.equal(emptyPending.count, 0);
+    assert.equal(emptyPending.latestAt, null);
     await pool.query("UPDATE audit_submissions SET status='in_progress', current_step_index=1 WHERE id='audit-hidden' AND org_id='submit-a'");
     await pool.query(`INSERT INTO audit_submission_steps(id,submission_id,sort_order,action_type,step_conditions_json,org_id)
       VALUES ('audit-pending-own','audit-hidden',1,'pass',?,'submit-a')`, [JSON.stringify([{ conditionType: 'submitter' }])]);
-    assert.deepEqual((await post('listPendingApprovals')).pending.map(item => item.submissionId), ['audit-hidden']);
-    assert.equal((await post('checkPendingCount')).count, 1);
+    async function readPending(ids) {
+      const list = await post('listPendingApprovals');
+      const poll = await post('checkPendingCount');
+      assert.deepEqual(list.pending.map(item => item.submissionId), ids);
+      assert.match(list.pendingRevision, /^[a-f0-9]{64}$/);
+      assert.deepEqual(poll, { status: 'success', count: ids.length,
+        latestAt: list.pending[0].createdAt, pendingRevision: list.pendingRevision });
+      return list;
+    }
+    const originalPending = await readPending(['audit-hidden']);
+    // 保持最新申请和总数不变，替换早期申请，再由同一提交人修改重提。
+    try {
+      await pool.query(`INSERT INTO audit_submissions
+        (id,submission_number,submitted_by,submitted_assignment_id,title,org_id,status,current_step_index)
+        VALUES ('early-a','EARLY-A','audit-hr','audit-assignment','原申请','submit-a','in_progress',1),
+               ('early-b','EARLY-B','audit-hr','audit-assignment','新申请','submit-a','withdrawn',1)`);
+      const addStep = (id, submissionId, round) => pool.query(`INSERT INTO audit_submission_steps
+        (id,submission_id,sort_order,action_type,step_conditions_json,org_id,round,created_at)
+        VALUES (?,?,1,'pass',?,'submit-a',?,'2021-01-01 00:00:00')`,
+      [id, submissionId, JSON.stringify([{ conditionType: 'submitter' }]), round]);
+      await addStep('early-step-a', 'early-a', 1);
+      const before = await readPending(['audit-hidden', 'early-a']);
+      await pool.query("UPDATE audit_submissions SET status='withdrawn' WHERE id='early-a' AND org_id='submit-a'");
+      await pool.query("UPDATE audit_submissions SET status='in_progress' WHERE id='early-b' AND org_id='submit-a'");
+      await addStep('early-step-b', 'early-b', 1);
+      const replaced = await readPending(['audit-hidden', 'early-b']);
+      assert.equal(before.pending[0].createdAt, replaced.pending[0].createdAt);
+      assert.notEqual(before.pendingRevision, replaced.pendingRevision);
+      await pool.query("UPDATE audit_submissions SET title='修改后重提' WHERE id='early-b' AND org_id='submit-a'");
+      await addStep('early-step-c', 'early-b', 2);
+      const revised = await readPending(['audit-hidden', 'early-b']);
+      assert.equal(revised.pending[1].round, 2);
+      assert.equal(revised.pending[1].title, '修改后重提');
+      assert.notEqual(replaced.pendingRevision, revised.pendingRevision);
+    } finally {
+      await pool.query("DELETE FROM audit_submission_steps WHERE org_id='submit-a' AND submission_id IN ('early-a','early-b')");
+      await pool.query("DELETE FROM audit_submissions WHERE org_id='submit-a' AND id IN ('early-a','early-b')");
+    }
+    assert.equal((await post('checkPendingCount')).pendingRevision, originalPending.pendingRevision);
     const standardUnread = await post('getUnreadCounts');
     assert.equal(standardUnread.status, 'success', JSON.stringify(standardUnread));
     assert.equal(standardUnread.mySubmissionsUnread, 1);
@@ -122,7 +162,7 @@ module.exports = async function auditVerificationAuthorizationCases(pool, orgSto
     const approvalDeny = await addRule('禁止处理当前申请', ['audit.submissions.approve'], 'deny');
     assert.equal((await post('getSubmissionDetail', { submissionId: 'audit-hidden' })).canApproveCurrentStep, false);
     assert.deepEqual((await post('listPendingApprovals')).pending, []);
-    assert.equal((await post('checkPendingCount')).count, 0);
+    assert.deepEqual(await post('checkPendingCount'), emptyPending);
     assert.equal((await post('getUnreadCounts')).pendingCount, 0);
     const forbiddenTodos = await post('listTodos');
     assert.equal(forbiddenTodos.status, 'success', JSON.stringify(forbiddenTodos));

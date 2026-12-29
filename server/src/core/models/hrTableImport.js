@@ -468,7 +468,7 @@ async function writeProfileValues(conn, prepared, row, hrId, orgId, nowUtc, acto
   const template = prepared.context.template;
   const templateFieldById = new Map(prepared.context.templateFields.map((field) => [field.id, field]));
   const [records] = await conn.query(
-    'SELECT * FROM hr_profile_records WHERE hr_id = ? AND org_id = ? LIMIT 1',
+    'SELECT * FROM hr_profile_records WHERE hr_id = ? AND org_id = ? LIMIT 1 FOR UPDATE',
     [hrId, orgId]
   );
   let record = records[0] || null;
@@ -498,36 +498,38 @@ async function writeProfileValues(conn, prepared, row, hrId, orgId, nowUtc, acto
     );
   }
 
-  const requiredFields = prepared.context.templateFields.filter((field) => field.required);
-  let auditStatus = 'approved';
-  if (requiredFields.length) {
-    const [allValues] = await conn.query(
-      'SELECT field_id, field_value FROM hr_profile_record_values WHERE record_id = ? AND org_id = ?',
-      [record.id, orgId]
-    );
-    const valueByFieldId = new Map(allValues.map((value) => [value.field_id, value.field_value]));
-    if (requiredFields.some((field) => !normalizeEmptyValue(valueByFieldId.get(field.id)))) {
-      // 导入把值直接写成生效值，必填没填完就只能是“未提交”，不能借 pending 冒充待审核。
-      auditStatus = 'none';
-    }
+  // 表格导入只维护生效值。待审值不能补齐生效资料，也不能被一次导入标为已审核。
+  const [allValues] = await conn.query(
+    'SELECT field_id, field_value, is_pending FROM hr_profile_record_values WHERE record_id = ? AND org_id = ? FOR UPDATE',
+    [record.id, orgId]
+  );
+  const effective = {};
+  const pending = {};
+  for (const value of allValues) {
+    const snapshot = value.is_pending ? pending : effective;
+    snapshot[value.field_id] = value.field_value;
   }
+  const hasPending = Object.keys(pending).length > 0 || record.audit_status === 'pending';
+  const complete = prepared.context.templateFields.every((field) => !field.required || normalizeEmptyValue(effective[field.id]));
+  const auditStatus = hasPending ? 'pending' : (complete ? 'approved' : 'none');
   await conn.query(
     'UPDATE hr_profile_records SET audit_status = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND org_id = ?',
-    [auditStatus, auditStatus === 'approved' ? nowUtc : null, nowUtc, record.id, orgId]
+    [auditStatus, hasPending ? record.reviewed_at : (complete ? nowUtc : null), nowUtc, record.id, orgId]
   );
   // 导入也是管理员维护：记录操作人，导出与详情才能显示“谁在什么时候提交的”。
   await conn.query(
     `INSERT INTO hr_profile_review_events
        (id, record_id, action, reason, reviewer_person_id, reviewer_context_id,
         effective_values_snapshot, pending_values_snapshot, org_id)
-     VALUES (?, ?, 'maintained', ?, ?, ?, ?, '{}', ?)`,
+     VALUES (?, ?, 'maintained', ?, ?, ?, ?, ?, ?)`,
     [
       generateId(),
       record.id,
       null,
       safeString(actor && actor.personId) || null,
       safeString(actor && (actor.contextId || actor.authContextId)) || null,
-      JSON.stringify(Object.fromEntries(extensionEntries.filter(([fieldId]) => templateFieldById.has(fieldId)))),
+      JSON.stringify(effective),
+      JSON.stringify(pending),
       orgId
     ]
   );

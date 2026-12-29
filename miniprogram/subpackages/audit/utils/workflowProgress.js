@@ -1,28 +1,40 @@
 'use strict';
 
-function normalizeStep(step) {
-  const item = step || {};
-  return {
-    sortOrder: Number(item.sortOrder || item.sort_order) || 0,
-    round: Number(item.round) || 1,
-    status: String(item.status || '')
-  };
+const { isRevisionDraft } = require('./auditStepView');
+
+function orderOf(step) {
+  return Number(step.sortOrder || step.sort_order);
+}
+
+function currentWorkflowSteps(rawSteps) {
+  const rounds = new Map();
+  let latest = 1;
+  for (const step of Array.isArray(rawSteps) ? rawSteps : []) {
+    if (!step || isRevisionDraft(step) || !orderOf(step)) continue;
+    const round = Number(step.round) || 1;
+    if (!rounds.has(round)) rounds.set(round, []);
+    rounds.get(round).push(step);
+    latest = Math.max(latest, round);
+  }
+  const byOrder = (a, b) => orderOf(a) - orderOf(b);
+  const steps = (rounds.get(latest) || []).sort(byOrder);
+  // 旧版允许从驳回步骤续审。只沿相邻驳回记录向前补齐通过的步骤，不带入旧轮次尾部。
+  for (let round = latest - 1; round > 0 && steps.length; round--) {
+    const first = orderOf(steps[0]);
+    if (first === 1) break;
+    const previous = rounds.get(round);
+    if (!previous || !previous.some(step => orderOf(step) === first && step.status === 'rejected')) break;
+    const prefix = previous.filter(step => orderOf(step) < first).sort(byOrder);
+    if (prefix.some(step => step.status !== 'approved')) break;
+    steps.unshift(...prefix);
+  }
+  return steps;
 }
 
 function calculateWorkflowProgress(rawSteps) {
-  const effectiveByOrder = {};
-  const orders = {};
-  (Array.isArray(rawSteps) ? rawSteps : []).forEach(function(rawStep) {
-    const step = normalizeStep(rawStep);
-    if (!step.sortOrder) return;
-    orders[step.sortOrder] = true;
-    const current = effectiveByOrder[step.sortOrder];
-    if (!current || step.round > current.round) effectiveByOrder[step.sortOrder] = step;
-  });
-
-  const effectiveSteps = Object.keys(effectiveByOrder).map(function(key) {
-    return effectiveByOrder[key];
-  }).sort(function(left, right) { return left.sortOrder - right.sortOrder; });
+  const effectiveSteps = currentWorkflowSteps(rawSteps).map(step => ({
+    sortOrder: orderOf(step), round: Number(step.round) || 1, status: String(step.status || '')
+  }));
   const approvedCount = effectiveSteps.filter(function(step) {
     return step.status === 'approved';
   }).length;
@@ -31,11 +43,11 @@ function calculateWorkflowProgress(rawSteps) {
   }) || null;
 
   return {
-    stepsPerRound: Object.keys(orders).length || 1,
+    stepsPerRound: effectiveSteps.length || 1,
     approvedCount,
     rejectedStep,
     effectiveSteps
   };
 }
 
-module.exports = { calculateWorkflowProgress };
+module.exports = { calculateWorkflowProgress, currentWorkflowSteps };

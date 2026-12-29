@@ -16,38 +16,45 @@ Page({
   data:{copy,common,navTopPx:0,navigationTitle:copy.title+' - '+common.brandName,loading:false,notice:'',selected:'',mode:'month',modes:['month','week','day','list'],query:'',source:'',sourceIndex:0,sources:['','manual','venue_booking','venue_activity'],sourceLabels:[copy.allSources,copy.manual,copy.venue_booking,copy.venue_activity],managed:false,metadata:{permissions:{},timezoneOffset:480},days:[],items:[],visibleItems:[]},
   onLoad:function(options){
     this._entryOptions=options||{};
-    this._openRuleManagement=options&&(options.area==='management'||options.area==='rules');
-    this.setData({activeTab:options&&options.area==='system'?'system':'calendar',editorOptions:null,detailOptions:null,panelLocked:false,panelBusy:false,panelDialog:false,rulesOptions:options||{}});
-    this.setData({navTopPx:getNavigationBarMetrics().totalHeight});
-    this._contextChanged=()=>{if(orgSession.consume(this).changed){this._entryOptions=null;this._openRuleManagement=false;this.clear();if(this._visible)this.load();}};
+    const {area,selected,date,mode}=this._entryOptions;
+    const pending=['management','rules','edit','detail'].includes(area);
+    this.setData({
+      activeTab:pending?'':area==='system'?'system':'calendar',
+      editorOptions:null,detailOptions:null,panelLocked:false,panelBusy:false,panelDialog:false,rulesOptions:{},
+      navTopPx:getNavigationBarMetrics().totalHeight,selected:selected||date||time.formatAbsoluteDate(new Date()),
+      mode:this.data.modes.includes(mode)?mode:'month'
+    });
+    this._contextChanged=()=>{if(orgSession.consume(this).changed){this._entryOptions=null;this.clear();if(this._visible)this.load();}};
     eventBus.on('auth:contextChanged',this._contextChanged);eventBus.on('auth:selectionChanged',this._contextChanged);eventBus.on('org:changed',this._contextChanged);
-    this.setData({selected:options&&(options.selected||options.date)||time.formatAbsoluteDate(new Date()),mode:options&&this.data.modes.includes(options.mode)?options.mode:'month'});
   },
   onResize:function(){this.setData({navTopPx:getNavigationBarMetrics().totalHeight});},
-  onShow:function(){if(orgSession.consume(this).changed){if(this._hasShown){this._entryOptions=null;this._openRuleManagement=false;}this.clear();}this._hasShown=true;this._visible=true;this.load();},
+  onShow:function(){if(orgSession.consume(this).changed){this._entryOptions=null;this.clear();}this._visible=true;this.load();},
   onHide:function(){this._visible=false;orgSession.invalidateRequests(this);if(this.data.loading)this.setData({loading:false});},
   onUnload:function(){this._visible=false;this.clear();eventBus.off('auth:contextChanged',this._contextChanged);eventBus.off('auth:selectionChanged',this._contextChanged);eventBus.off('org:changed',this._contextChanged);},
   clear:function(){orgSession.invalidateRequests(this);this._items=[];this._listKey=null;this.setData({items:[],visibleItems:[],days:[],notice:'',loading:false,listReady:false,managed:false,activeTab:'calendar',editorOptions:null,detailOptions:null,rulesOptions:{},panelLocked:false,panelBusy:false,panelDialog:false,metadata:{permissions:{},timezoneOffset:480}});},
-  async load(){
+  async load({refreshNotice}={}){
     const request=orgSession.beginRequest(this,'calendar');const current=()=>this._visible&&orgSession.isRequestCurrent(this,request);
     this.setData({loading:true,notice:'',listReady:false});
     const listKey=[this.data.selected,this.data.mode,this.data.managed,this.data.metadata.timezoneOffset].join(':');
-    if(this._listKey!==listKey){this._items=[];this.render();}
+    if(this.data.activeTab==='calendar'&&!this.data.editorOptions&&(refreshNotice||this._listKey!==listKey)){this._items=[];this.render();}
     try{
       const config=await callFunction({name:'getCalendarConfiguration',data:{}});if(!current())return;
       if(config.status!=='success')throw createResultError(config,copy.operationFailed);
-      this.setData({metadata:config});
-      if(this.data.managed&&!(config.permissions&&config.permissions.manage)){this._items=[];this.setData({managed:false,items:[],visibleItems:[],days:[]});}
-      if(this._entryOptions&&this._entryOptions.area==='system'){this._entryOptions=null;this.setData({activeTab:'system'});}
-      const openRuleManagement=this._openRuleManagement;
-      this._openRuleManagement=false;
-      if(openRuleManagement&&config.permissions&&config.permissions.rules){
-        this.setData({activeTab:'rules',rulesOptions:this._entryOptions||{}});this._entryOptions=null;
+      // 直达参数只消费一次。权限和目标面板一起提交，避免中途呈现普通日历。
+      const entry=this._entryOptions;
+      this._entryOptions=null;
+      const permissions=config.permissions||{};
+      const patch={metadata:config,activeTab:this.data.activeTab||'calendar'};
+      if(this.data.managed&&!permissions.manage){this._items=[];Object.assign(patch,{managed:false,items:[],visibleItems:[],days:[]});}
+      if(entry&&(entry.area==='management'||entry.area==='rules')&&permissions.rules){
+        patch.activeTab='rules';patch.rulesOptions=entry;
       }
-      if(this.data.activeTab==='rules'&&!(config.permissions&&config.permissions.rules))this.setData({activeTab:'calendar',panelLocked:false,panelBusy:false,panelDialog:false});
-      if(this._entryOptions&&this._entryOptions.area==='edit'){const editorOptions=this._entryOptions;this._entryOptions=null;this.setData({activeTab:'calendar',editorOptions});}
-      if(this._entryOptions&&this._entryOptions.area==='detail'){const detailOptions=this._entryOptions;this._entryOptions=null;this.setData({activeTab:'calendar',detailOptions});}
-      if(this.data.activeTab!=='calendar'||this.data.editorOptions){this.setData({loading:false});return;}
+      if(patch.activeTab==='rules'&&!permissions.rules)Object.assign(patch,{activeTab:'calendar',rulesOptions:{},panelLocked:false,panelBusy:false,panelDialog:false});
+      if(entry&&entry.area==='edit')patch.editorOptions=entry;
+      if(entry&&entry.area==='detail')patch.detailOptions=entry;
+      patch.loading=patch.activeTab==='calendar'&&!patch.editorOptions&&!this.data.editorOptions;
+      this.setData(patch);
+      if(!patch.loading)return;
       const range=view.period(this.data.selected,this.data.mode,config.timezoneOffset);
       const result=await callFunction({name:'getCalendar',data:Object.assign({},range,{managed:this.data.managed})});if(!current())return;
       if(result.status!=='success')throw createResultError(result,copy.operationFailed);
@@ -56,9 +63,10 @@ Page({
       this.setData({loading:false,listReady:true});this.render();
     }catch(error){if(current()){
       if(['authorization_forbidden','forbidden'].includes(error.code||error.status))this.clear();
-      this.setData({loading:false,notice:getErrorText(error,copy.operationFailed)});
+      this.setData({loading:false,notice:refreshNotice||getErrorText(error,copy.operationFailed),refreshNotice:refreshNotice||''});
     }}
   },
+  retryRead:function(){return this.load({refreshNotice:this.data.refreshNotice});},
   render:function(){
     const query=this.data.query.trim().toLowerCase();
     const items=(this._items||[]).filter(item=>(!this.data.source||item.sourceKind===this.data.source)&&[item.title,item.location].join(' ').toLowerCase().includes(query));
@@ -79,7 +87,10 @@ Page({
   create:function(){if(!this.data.loading)this.setData({editorOptions:{date:this.data.selected},panelDialog:false});},
   open:function(e){const {id,date}=e.currentTarget.dataset;this.setData({detailOptions:{id,date,selected:this.data.selected,mode:this.data.mode,managed:this.data.managed}});},
   closeDetail:function(){this.setData({detailOptions:null});},
-  detailChanged:function(){this.closeDetail();this.load();},
+  detailChanged:function(e){
+    this.closeDetail();
+    return this.load({refreshNotice:e&&e.detail&&e.detail.action==='leave'?copy.leftReadFailed:copy.cancelledReadFailed});
+  },
   editDetail:function(e){this.setData({detailOptions:null,editorOptions:e.detail});},
   switchTab:function(e){
     const tab=e.currentTarget.dataset.tab;
@@ -87,7 +98,6 @@ Page({
     if(tab==='rules'&&!this.data.metadata.permissions.rules)return;
     // 入口参数只决定首次打开的位置。手动切换后，下一次读取不能再把用户拉回原页签。
     this._entryOptions=null;
-    this._openRuleManagement=false;
     orgSession.invalidateRequests(this);
     this.setData({activeTab:tab,rulesOptions:{},panelDialog:false,notice:'',loading:false});
     if(tab==='calendar')this.load();
@@ -95,7 +105,10 @@ Page({
   panelState:function(e){this.setData({panelLocked:Boolean(e.detail.locked),panelBusy:Boolean(e.detail.busy)});},
   consumeRulesEntry:function(){this.setData({rulesOptions:{}});},
   panelDialog:function(e){this.setData({panelDialog:Boolean(e.detail.visible)});},
-  closeEditor:function(){this.setData({editorOptions:null,panelLocked:false,panelBusy:false,panelDialog:false});this.load();},
+  closeEditor:function(e){
+    this.setData({editorOptions:null,panelLocked:false,panelBusy:false,panelDialog:false});
+    return this.load({refreshNotice:e&&e.type==='saved'?copy.savedReadFailed:''});
+  },
   rules:function(){this.switchTab({currentTarget:{dataset:{tab:'rules'}}});},
   system:function(){this.switchTab({currentTarget:{dataset:{tab:'system'}}});}
 });

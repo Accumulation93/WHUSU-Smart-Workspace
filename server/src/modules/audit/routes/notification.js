@@ -112,13 +112,15 @@ function notificationRoute(targetType, targetId, row, context) {
       return '/subpackages/workspace/pages/calendar/calendar';
     }
     case 'submission':
-      return targetId ? '/subpackages/audit/pages/submissionDetail/submissionDetail?id=' + targetId : '';
+      return targetId ? '/subpackages/audit/pages/submissionDetail/submissionDetail?id=' + encodeURIComponent(targetId) : '';
     case 'booking':
       return '/subpackages/venue/pages/myVenueBookings/myVenueBookings' + (targetId ? '?bookingId=' + encodeURIComponent(targetId) : '');
     case 'score_activity':
       return '/subpackages/workspace/pages/home/home?subApp=scoring' + (targetId ? '&activityId=' + encodeURIComponent(targetId) : '');
     case 'result_publication':
-      return '/subpackages/workspace/pages/home/home?subApp=scoring';
+      return row.publicationActivityId
+        ? '/subpackages/workspace/pages/home/home?subApp=scoring&activityId=' + encodeURIComponent(row.publicationActivityId) + '&tab=results'
+        : '';
     case 'hr_profile':
       return context.role === 'admin' || context.actor.type === 'admin'
         ? '/subpackages/scoring/pages/admin/admin?subApp=hr&tab=hrInfo'
@@ -140,7 +142,7 @@ function mapNotification(row, context, metadata) {
     type: safeString(row.type),
     displayFacts: row.displayFacts || {},
     title: safeString(row.title),
-    description: safeString(row.description),
+    description: targetType === 'result_publication' && !row.publicationActivityId ? '' : safeString(row.description),
     category: safeString(row.category || 'system'),
     targetType,
     targetId,
@@ -316,24 +318,36 @@ async function loadTodos(scope, body) {
   };
 }
 
-function recipientContexts(contexts) {
+function recipientContexts(contexts, includeSubmissionRoles = false) {
   const recipients = new Map();
+  const assignments = new Map();
   for (const context of contexts) {
     const key = JSON.stringify([context.organizationId, context.actor.type, context.actor.id]);
     const previous = recipients.get(key);
     if (!previous || identityPriority(context) < identityPriority(previous)) recipients.set(key, context);
+    if (includeSubmissionRoles && context.actor.type === 'user' && context.actor.assignmentId) {
+      if (!assignments.has(key)) assignments.set(key, new Map());
+      assignments.get(key).set(context.actor.assignmentId, context);
+    }
   }
-  return Array.from(recipients.values());
+  // 同一成员的其他有效工作角色只读取各自发起的申请。其余通知仍按原收件人读取一次。
+  const result = Array.from(recipients.values());
+  for (const [key, roles] of assignments) {
+    roles.delete(recipients.get(key).actor.assignmentId);
+    for (const context of roles.values()) result.push({ ...context, submissionsOnly: true });
+  }
+  return result;
 }
 
 async function computeNotifications(scope, body) {
   const limit = parseLimit(body.limit);
   const boundary = decodeNotificationCursor(body.cursor);
   const fetchLimit = limit + 1;
-  const results = await settleWithConcurrency(recipientContexts(scope.contexts), async (context) => {
+  const results = await settleWithConcurrency(recipientContexts(scope.contexts, true), async (context) => {
     const result = await notificationModel.listForRecipient(context.actor, {
       limit: fetchLimit,
       maxLimit: fetchLimit,
+      submissionsOnly: context.submissionsOnly,
       authorizationReference: scope.authorizationReference,
       beforeCreatedAt: boundary && boundary.beforeCreatedAt,
       beforeId: boundary && boundary.beforeId,
@@ -351,7 +365,7 @@ async function computeNotifications(scope, body) {
   let total = 0;
   let unreadCount = 0;
   let expiresAt = Infinity;
-  // recipientContexts 已按组织、角色类型与收件人去重，每条成功结果可直接计入。
+  // 申请消息按发起工作角色互斥，其余类型只进入首选角色，各范围可直接相加。
   for (const result of results) {
     if (!result.ok) continue;
     const value = result.value;
@@ -483,7 +497,12 @@ router.post('/markNotificationRead', async (req, res) => {
     if (!id) return res.json({ status: 'invalid_params', message: localeCopy.copy_3d25d623ad });
     const scope = await resolveScope(req, req.body || {}, true);
     if (!scope.ok) return respondScopeError(res, scope);
-    const attempts = await settleWithConcurrency(scope.contexts, (context) => notificationModel.markRead(id, context.actor, { authorizationReference: scope.authorizationReference }));
+    const recipients = recipientContexts(scope.contexts, true);
+    const attempts = await settleWithConcurrency(recipients, (context) => notificationModel.markRead(id, context.actor, {
+      authorizationReference: scope.authorizationReference,
+      submissionsOnly: context.submissionsOnly,
+      deferCount: recipients.length > 1
+    }));
     const result = attempts.filter((item) => item.ok).map((item) => item.value).find((item) => item.found)
       || { found: false };
     const failures = collectFailures(attempts);
@@ -494,6 +513,11 @@ router.post('/markNotificationRead', async (req, res) => {
       ));
     }
     if (!result.found) return res.json({ status: 'not_found', message: localeCopy.copy_3d25d623ad });
+    if (recipients.length > 1) {
+      const count = await loadNotifications(scope, { countOnly: true, refresh: true });
+      return res.json({ status: 'success', changed: result.changed, unreadCount: count.data.unreadCount,
+        ...scopeMetadata(scope, count.failures) });
+    }
     res.json({ status: 'success', changed: result.changed, unreadCount: result.unreadCount });
   } catch (error) {
     console.error('[notification:markRead] failed:', error);
@@ -506,8 +530,9 @@ router.post('/markAllNotificationsRead', async (req, res) => {
     const scope = await resolveScope(req, req.body || {}, false);
     if (!scope.ok) return respondScopeError(res, scope);
     const results = await settleWithConcurrency(
-      recipientContexts(scope.contexts),
-      (context) => notificationModel.markAllRead(context.actor, { authorizationReference: scope.authorizationReference })
+      recipientContexts(scope.contexts, true),
+      (context) => notificationModel.markAllRead(context.actor, { authorizationReference: scope.authorizationReference,
+        submissionsOnly: context.submissionsOnly })
     );
     const failures = collectFailures(results);
     const changedCount = results

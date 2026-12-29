@@ -250,7 +250,7 @@ test('management approval keeps failed comments and uses step endpoint with nati
     approvalProgress: { flowId: 'f1', currentStep: 0, totalSteps: 1, flowSteps: [], snapshots: [] } };
   await page.route('**/api/listAllVenueBookings', route => route.fulfill({ json: failRead ? { status: 'error', message: 'Read failed' } : { status: 'success', bookings: saved ? [] : [booking] } }));
   await page.route('**/api/approveVenueBookingStep', route => {
-    writes++; expect(route.request().postDataJSON()).toEqual({ id: 'b1', comment: 'Approved comment' });
+    writes++; expect(route.request().postDataJSON()).toEqual({ id: 'b1', comment: 'Approved comment', flowId: 'f1', expectedStepIndex: 0 });
     if (writes === 1) return route.fulfill({ json: { status: 'conflict', code: 'venue_approval_time_conflict', message: 'Approval rejected' } });
     saved = true; failRead = true; return route.fulfill({ json: { status: 'success' } });
   });

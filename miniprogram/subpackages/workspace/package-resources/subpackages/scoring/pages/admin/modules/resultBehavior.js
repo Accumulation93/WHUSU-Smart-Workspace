@@ -17,7 +17,7 @@ const pickerCopy=require('../../../../../../../../locales/zh-CN/personnelPicker'
 const{roleTags}=require('../../../../../components/personnel-picker/personnelPickerModel');
 const{formatAuditTime,formatAuditDetailTime}=require('../../../../../../../../utils/api');
 const resultFeedbackCopy=require('../../../../../locales/zh-CN/scoreDashboard');
-const{buildScoreDashboard,buildScoreComparisons,dashboardGradient}=require('../../../../../utils/scoreDashboard');
+const{buildScoreDashboard,buildScoreComparisons,dashboardGradient,overviewRowsComplete,rankOverviewRows}=require('../../../../../utils/scoreDashboard');
 const requestFeedback=require('../../../../../../../../locales/zh-CN/requestFeedback');
 
 
@@ -26,6 +26,25 @@ if(!error)return'';
 if(error.statusCode===403||error.status==='forbidden')return requestFeedback.forbidden;
 if(error.statusCode===409&&error.status==='results_changed')return resultFeedbackCopy.resultChanged(exporting);
 return'';
+}
+
+function invalidateResultDrill(page){
+page.targetRecordLoadToken='';
+page.recordDetailLoadToken='';
+orgSession.beginRequest(page,'departmentScorers');
+orgSession.beginRequest(page,'scorerTargetPopup');
+}
+
+function showRevokeRefreshError(error,fallback){
+appToast.showModal({
+title:localeCopy.copy_d08849e510,
+content:scoreResultNotice(error)||fallback,
+showCancel:false
+});
+}
+
+function containsRevokedRecord(page,rows){
+return page._revokedScoreIds&&rows.some(row=>page._revokedScoreIds.has(row.recordId));
 }
 
 const isAllValue=(value)=> !value
@@ -48,6 +67,31 @@ return groups.map(row=>row.name||'');
 const directory=page.buildWorkGroupFilterOptions(localeCopy.copy_31d4595959).slice(1)
 .map(row=>({name:row.label,departmentName:row.departmentName}));
 return groupLabels(groups.concat(directory),pickerCopy.groupWithDepartment).slice(0,groups.length);
+}
+
+function departmentScorerRows(page,scorers,groupName){
+const groupNames=resultGroupLabels(page,scorers.map(item=>item.scorerHistoricalAssignmentUnavailable
+?{}:{name:item.workGroup,departmentName:item.department||groupName}));
+return scorers.map((item,index)=>{
+const expectedCount=Math.max(0,Math.floor(toNumber(item.expectedCount,0)));
+const submittedCount=Math.max(0,Math.floor(toNumber(item.submittedCount,0)));
+const pendingCount=Math.max(expectedCount-submittedCount,0);
+return{
+...item,
+expectedCount,
+submittedCount,
+pendingCount,
+resultTags:item.scorerHistoricalAssignmentUnavailable?[]:roleTags({
+identityCategoryName:item.identity,workGroupName:groupNames[index]
+}),
+detailText:item.scorerHistoricalAssignmentUnavailable?localeCopy.historicalAssignmentUnavailable:localeCopy.copy_2b4df49497,
+completionText:`${submittedCount}/${expectedCount}`,
+progressPercentText:`${expectedCount?Math.round((submittedCount/expectedCount)*100):100}%`,
+progressFillStyle:buildProgressFillStyle(expectedCount?(submittedCount/expectedCount)*100:100),
+statusText:pendingCount>0?localeCopy.copy_8d112a0e5f:localeCopy.copy_2220286f1c,
+statusClass:pendingCount>0?'status-pending':'status-completed'
+};
+});
 }
 
 
@@ -257,15 +301,20 @@ this._scoreResultsLoadedKey='';
 this._scoreResultsLoadedAt=0;
 this._overviewVisibleCount=50;
 this._overviewFilterSignature='';
-this._resultChoices=null;
-this.targetRecordLoadToken='';
-this.recordDetailLoadToken='';
-this.departmentScorerToken='';
-this.scorerTargetPopupToken='';
+if(!options.keepChoices)this._resultChoices=null;
+if(this._pageVisible===false|| !options.keepFilters)this._revokedScoreIds=null;
+this._currentScorerKey='';
+invalidateResultDrill(this);
 this.setData({
 ...(this.data.loadingMap?{'loadingMap.results':false}:{loadingMap:{results:false}}),
 resultDashboard:null,
-resultTargetKind:this.data.currentActivityTargetKind||'person',resultObjectGroupOptions:[localeCopy.copy_31d4595959],resultObjectSourceOptions:[localeCopy.copy_31d4595959],resultObjectSourceLabels:[localeCopy.copy_31d4595959],
+resultTargetKind:this.data.currentActivityTargetKind||'person',
+...(options.keepChoices?{}:{
+resultObjectGroupOptions:[localeCopy.copy_31d4595959],
+resultObjectSourceOptions:[localeCopy.copy_31d4595959],
+resultObjectSourceLabels:[localeCopy.copy_31d4595959],
+resultFilterOptions:{departments:[localeCopy.copy_31d4595959],identities:[localeCopy.copy_31d4595959],workGroups:[allWorkGroups()]}
+}),
 ...(options.keepFilters?{}:{
 'resultFilters.department':localeCopy.copy_31d4595959,
 'resultFilters.identity':localeCopy.copy_31d4595959,
@@ -281,7 +330,6 @@ scoreResultsView:{
 overviewRows:[],overviewVisibleRows:[],calculationRows:[],detailRows:[],recordRows:[],scorerCompletionRows:[],
 completionBoards:{departments:[],identities:[],workGroups:[]}
 },
-resultFilterOptions:{departments:[localeCopy.copy_31d4595959],identities:[localeCopy.copy_31d4595959],workGroups:[allWorkGroups()]},
 resultPagination:{
 overview:{page:0,pageSize:0,hasMore:true,total:0},
 calculation:{page:0,pageSize:0,hasMore:true,total:0},
@@ -309,8 +357,6 @@ scorerTargetPopupRows:[],
 },
 
 reloadScoreResults(){
-this._scoreResultsLoadedKey='';
-this._scoreResultsLoadedAt=0;
 this.resetCurrentResultRows();
 this.loadScoreResults({nocache:true});
 },
@@ -327,10 +373,61 @@ const requestSnapshot=orgSession.getSnapshot();
 const generation=this._pageVisibilityGeneration;
 const choicesKey=JSON.stringify([requestSnapshot.orgId,requestSnapshot.contextId,activityId,viewMode,generation]);
 if(this._resultChoices&&this._resultChoices.key!==choicesKey)this._resultChoices=null;
+let preserveExistingResult=false;
+const tabRun=this._tabRun;
+const requestIsCurrent=()=>this.resultLoadToken===loadToken
+&&this._pageVisible!==false&&this._tabRun===tabRun
+&&this._pageVisibilityGeneration===generation
+&&this.data.currentActivityId===activityId
+&&orgSession.isCurrent(requestSnapshot);
+const reportFailure=error=>{
+const notice=scoreResultNotice(error);
+if(options.afterRevoke){
+const keepChoices=notice!==requestFeedback.forbidden;
+this.clearScoreResultsState(null,{keepFilters:keepChoices,keepChoices});
+if(!error|| !error.silent)showRevokeRefreshError(error,localeCopy.copy_c59ab1ce4a);
+return;
+}
+if(!preserveExistingResult||notice)this.clearScoreResultsState();
+if(error&&(error.silent||error.status==='activity_not_found'))return;
+if(notice|| !preserveExistingResult){
+appToast.showToast({title:notice||getErrorText(error,localeCopy.copy_c59ab1ce4a),icon:'none'});
+}
+};
+
+if(!activityId){
+this.clearScoreResultsState();
+this.setLoading('results',false);
+return;
+}
+const readRows=filters=>this.callCloud('getScoreResults',{
+activityId,
+timezone:this.data.systemConfig.timezone,
+dataType:viewMode,
+nocache:options.nocache===true,
+filters:{
+department:filters.department,identity:filters.identity,workGroup:filters.workGroup,
+groupName:filters.groupName||localeCopy.copy_31d4595959,sourceType:filters.sourceType||localeCopy.copy_31d4595959
+}
+},{timeout:30000});
+
+try{
+let unfiltered;
 const filters=this.data.resultFilters;
 
 if(![filters.department,filters.identity,filters.workGroup].every(isAllValue)){
-const available=this.resultPeopleOptions();
+
+if(!this._resultChoices&&(
+(!isAllValue(filters.department)&& !(this.data.departmentList||[]).length)
+||(!isAllValue(filters.identity)&& !(this.data.identityList||[]).length)
+||(!isAllValue(filters.workGroup)&& !(this.data.workGroupList||[]).length)
+)){
+this.setLoading('results',true);
+unfiltered=await readRows(emptyResultFilters());
+if(!requestIsCurrent())return;
+if(!unfiltered||unfiltered.status!=='success')return reportFailure(unfiltered);
+}
+const available=this.resultPeopleOptions(unfiltered,choicesKey);
 const reset={};
 if(!isAllValue(filters.department)&& !available.departments.includes(filters.department))reset.department=localeCopy.copy_31d4595959;
 if(!isAllValue(filters.identity)&& !available.identities.includes(filters.identity))reset.identity=localeCopy.copy_31d4595959;
@@ -338,7 +435,7 @@ if(!isAllValue(filters.workGroup)&&(reset.department||isAllValue(filters.departm
 || !available.workGroups.some(item=>item.departmentName===filters.department&&item.label===filters.workGroup))){
 reset.workGroup=localeCopy.copy_31d4595959;
 }
-if(Object.keys(reset).length){
+if(unfiltered||Object.keys(reset).length){
 if(reset.department)available.workGroups=this.buildWorkGroupFilterOptions(reset.department);
 this.setData({resultFilters:{...filters,...reset},resultFilterOptions:available});
 }
@@ -358,32 +455,39 @@ const loadedRecently=hasMatchingResult
 &&Date.now()-Number(this._scoreResultsLoadedAt||0)<60000;
 if(options.reuseExisting===true&&loadedRecently){
 this.setData({resultFilterOptions:this.resultPeopleOptions()});
-this.setLoading('results',false);
 return;
 }
-const preserveExistingResult=options.reuseExisting===true&&hasMatchingResult;
-const tabRun=this._tabRun;
-const requestIsCurrent=()=>this.resultLoadToken===loadToken
-&&this._pageVisible!==false&&this._tabRun===tabRun
-&&this._pageVisibilityGeneration===generation
-&&this.data.currentActivityId===activityId
-&&orgSession.isCurrent(requestSnapshot);
-const reportFailure=error=>{
-const notice=scoreResultNotice(error);
-if(!preserveExistingResult||notice)this.clearScoreResultsState();
-if(error&&(error.silent||error.status==='activity_not_found'))return;
-if(notice|| !preserveExistingResult){
-appToast.showToast({title:notice||getErrorText(error,localeCopy.copy_c59ab1ce4a),icon:'none'});
-}
-};
-
-if(!activityId){
-this.clearScoreResultsState();
-this.setLoading('results',false);
-return;
-}
-
+preserveExistingResult=options.reuseExisting===true&&hasMatchingResult;
 this.setLoading('results',!preserveExistingResult);
+
+if(viewMode==='overview'||viewMode==='completion'){
+const scoped=this.data.resultFilters;
+const full=[scoped.department,scoped.identity,scoped.workGroup,scoped.groupName,scoped.sourceType].every(isAllValue);
+const result=unfiltered&&full?unfiltered:await readRows(scoped);
+if(!requestIsCurrent())return;
+if(!result||result.status!=='success')return reportFailure(result);
+
+if(this.updateObjectResultOptions(result)){
+
+return this.loadScoreResults({nocache:true,afterRevoke:options.afterRevoke});
+}
+this.setData({
+'scoreResultsRaw.stats':result.stats||{},
+resultDashboard:this.prepareResultDashboard(result,viewMode),
+...(viewMode==='overview'?{
+'scoreResultsRaw.overviewRows':result.overviewRows||[],
+'scoreResultsRaw.overviewComplete':overviewRowsComplete(result)
+}:{
+'scoreResultsRaw.completionBoards':result.completionBoards||{departments:[]},
+'scoreResultsRaw.scorerCompletionRows':[]
+}),
+resultFilterOptions:this.resultPeopleOptions(result,choicesKey)
+});
+this.applyScoreResultFilters();
+this._scoreResultsLoadedKey=resultRequestKey;
+this._scoreResultsLoadedAt=Date.now();
+return result;
+}
 
 const mergedRows={
 overviewRows:[],
@@ -398,79 +502,6 @@ let hasMore=true;
 let latestResult=null;
 let requestCount=0;
 const maxRequests=100;
-
-try{
-if(viewMode==='overview'){
-
-const result=await this.callCloud('getScoreResults',{
-activityId,
-timezone:this.data.systemConfig.timezone,
-dataType:viewMode,
-nocache:options.nocache===true,
-filters:{
-department:this.data.resultFilters.department,
-identity:this.data.resultFilters.identity,
-workGroup:this.data.resultFilters.workGroup,
-groupName:this.data.resultFilters.groupName||localeCopy.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||localeCopy.copy_31d4595959
-}
-},{timeout:30000});
-
-if(!requestIsCurrent())return;
-
-if(result.status!=='success')return reportFailure(result);
-
-if(this.updateObjectResultOptions(result)){
-
-return this.loadScoreResults({nocache:true});
-}
-const overviewRows=result.overviewRows||[];
-this.setData({
-'scoreResultsRaw.stats':result.stats||{},
-resultDashboard:this.prepareResultDashboard(result,viewMode),
-'scoreResultsRaw.overviewRows':overviewRows,
-resultFilterOptions:this.resultPeopleOptions(result,choicesKey)
-});
-this._overviewVisibleCount=50;
-this.applyScoreResultFilters();
-this._scoreResultsLoadedKey=resultRequestKey;
-this._scoreResultsLoadedAt=Date.now();
-this.setLoading('results',false);
-return;
-}
-
-if(viewMode==='completion'){
-const result=await this.callCloud('getScoreResults',{
-activityId,
-timezone:this.data.systemConfig.timezone,
-dataType:viewMode,
-filters:{
-department:this.data.resultFilters.department,
-identity:this.data.resultFilters.identity,
-workGroup:this.data.resultFilters.workGroup,
-groupName:this.data.resultFilters.groupName||localeCopy.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||localeCopy.copy_31d4595959
-}
-},{timeout:30000});
-
-if(!requestIsCurrent()){
-return;
-}
-
-if(result.status!=='success')return reportFailure(result);
-
-this.updateObjectResultOptions(result);
-this.setData({
-'scoreResultsRaw.stats':result.stats||{},
-'scoreResultsRaw.completionBoards':result.completionBoards||{departments:[]},
-resultDashboard:this.prepareResultDashboard(result,viewMode),
-'scoreResultsRaw.scorerCompletionRows':[],
-resultFilterOptions:this.resultPeopleOptions(result,choicesKey)
-});
-this.applyScoreResultFilters();
-this._scoreResultsLoadedKey=resultRequestKey;
-this._scoreResultsLoadedAt=Date.now();
-return;
-}
-
 while(hasMore&&requestCount<maxRequests){
 const result=await this.callCloud('getScoreResults',{
 activityId,
@@ -618,22 +649,19 @@ const selected=this.data.selectedResultTarget||{};
 return this._pageVisible!==false&&this.targetRecordLoadToken===requestToken&&String(selected.targetId||selected.id||'')===targetId
 &&orgSession.isCurrent(organizationSnapshot)&&this.data.currentActivityId===activityId;
 };
-const fail=error=>this.setData({
+const fail=error=>{
+this.setData({
 targetRecordLoading:false,targetRecordRows:[],targetRecordError:scoreResultNotice(error)||localeCopy.copy_6af651c0a8
 });
-const revokedRecordId=String(options.revokedRecordId||'').trim();
-const keepRows=options.keepRows===true;
-
-const loadingData={
+if(options.afterRevoke)showRevokeRefreshError(error,localeCopy.copy_6af651c0a8);
+};
+this.setData({
 selectedResultTarget:Object.assign({},target,{title:adminCopy.targetScoresTitle(target.name)}),
+targetRecordRows:[],
 targetRecordError:'',
 targetRecordCountText:'',
 targetRecordLoading:true
-};
-if(!keepRows){
-loadingData.targetRecordRows=[];
-}
-this.setData(loadingData);
+});
 
 try{
 const result=await this.callCloud('getScoreResults',{
@@ -644,36 +672,28 @@ targetId
 });
 
 if(!current())return;
-if(!result||result.status!=='success'|| !Array.isArray(result.targetRecordRows))return fail(result);
+if(!result||result.status!=='success'|| !Array.isArray(result.targetRecordRows)
+||containsRevokedRecord(this,result.targetRecordRows))return fail(result);
 
 const groupNames=resultGroupLabels(this,result.targetRecordRows.map(item=>
 item.scorerHistoricalAssignmentUnavailable?{}:{
 name:item.scorerWorkGroup||item.workGroup,departmentName:item.scorerDepartment
 }));
 const targetRows=result.targetRecordRows.map((item,index)=>{
-const forcePending=revokedRecordId&&String(item.recordId||'')===revokedRecordId;
-const normalizedItem=forcePending?{
-...item,
-recordId:'',
-status:'pending',
-statusText:localeCopy.copy_8d112a0e5f,
-submittedAt:'',
-excludedByRequireAll:false
-}:item;
-const recordStatus=normalizedItem.status==='inactive'||normalizedItem.excludedByRequireAll
+const recordStatus=item.status==='inactive'||item.excludedByRequireAll
 ?'inactive'
-:normalizedItem.status;
+:item.status;
 return{
-...normalizedItem,
-submittedAtText:formatAuditTime(normalizedItem.submittedAt,normalizedItem.submittedAtReviewStatus),
+...item,
+submittedAtText:formatAuditTime(item.submittedAt,item.submittedAtReviewStatus),
 status:recordStatus,
-canViewDetail:(recordStatus==='completed'||recordStatus==='inactive')&& !!normalizedItem.recordId,
-departmentText:normalizedItem.scorerHistoricalAssignmentUnavailable
+canViewDetail:(recordStatus==='completed'||recordStatus==='inactive')&& !!item.recordId,
+departmentText:item.scorerHistoricalAssignmentUnavailable
 ?localeCopy.historicalAssignmentUnavailable
-:(normalizedItem.scorerDepartment||localeCopy.copy_0fe86822a1),
-identityText:normalizedItem.scorerHistoricalAssignmentUnavailable
+:(item.scorerDepartment||localeCopy.copy_0fe86822a1),
+identityText:item.scorerHistoricalAssignmentUnavailable
 ?''
-:(normalizedItem.scorerIdentityCategory||normalizedItem.scorerIdentity||localeCopy.copy_ad183b164d),
+:(item.scorerIdentityCategory||item.scorerIdentity||localeCopy.copy_ad183b164d),
 workGroupText:groupNames[index]||'',
 statusClass:recordStatus==='completed'
 ?'status-completed'
@@ -689,6 +709,7 @@ targetRecordLoading:false,
 targetRecordCountText:String(targetRows.length),
 targetRecordRows:targetRows
 });
+return true;
 }catch(error){
 if(current())fail(error);
 }
@@ -711,6 +732,7 @@ const recordId=String(e.currentTarget.dataset.recordId||'').trim();
 if(!recordId|| !this.data.currentActivityId){
 return;
 }
+if(this._revokedScoreIds&&this._revokedScoreIds.has(recordId))return showActionIssue('changed');
 
 const organizationSnapshot=orgSession.getSnapshot();
 const activityId=this.data.currentActivityId;
@@ -820,6 +842,11 @@ templates
 },
 
 resetCurrentResultRows(){
+
+this._scoreResultsLoadedKey='';
+this._scoreResultsLoadedAt=0;
+this._currentScorerKey='';
+invalidateResultDrill(this);
 this._scoreComparisons=null;
 this._resultDashboardPanels=null;
 this._resultDrillVisit=null;
@@ -927,7 +954,7 @@ return[allWorkGroups(),...namedGroups(rows).map(({label,departmentName})=>({labe
 
 applyScoreResultFilters(){
 const filters=this.data.resultFilters||emptyResultFilters();
-const filterSignature=JSON.stringify(filters);
+const filterSignature=JSON.stringify([this.data.currentActivityId,filters]);
 if(this._overviewFilterSignature&&this._overviewFilterSignature!==filterSignature){
 this._overviewVisibleCount=50;
 }
@@ -949,7 +976,7 @@ return false;
 return true;
 };
 
-const sortRows=(rows,scoreField='finalScore')=>{
+const sortRows=(rows,scoreField)=>{
 const nextRows=[...rows];
 const sortMode=filters.sortMode;
 nextRows.sort((a,b)=>{
@@ -964,22 +991,13 @@ if(sortMode==='workGroup_asc'){
 const groupCompare=String(a.workGroup||'').localeCompare(String(b.workGroup||''),'zh-CN');
 return groupCompare||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 }
-if(scoreField==='finalScore'){
-const aHasScore=a.hasFinalScore!==false
-&&a.finalScore!==null&&a.finalScore!==undefined
-&&Number.isFinite(Number(a.finalScore));
-const bHasScore=b.hasFinalScore!==false
-&&b.finalScore!==null&&b.finalScore!==undefined
-&&Number.isFinite(Number(b.finalScore));
-if(aHasScore!==bHasScore)return aHasScore? -1:1;
-}
 return Number(b[scoreField]||0)-Number(a[scoreField]||0);
 });
 return nextRows;
 };
 
-let scoredRank=0;
-const rankedRows=sortRows((this.data.scoreResultsRaw.overviewRows||[]).filter(matches),'finalScore');
+const raw=this.data.scoreResultsRaw;
+const rankedRows=rankOverviewRows((raw.overviewRows||[]).filter(matches),filters.sortMode,raw.overviewComplete);
 const groupNames=this.data.resultTargetKind==='object'?[]:resultGroupLabels(this,
 rankedRows.map(row=>({name:row.workGroup,departmentName:row.department})));
 const overviewRows=rankedRows.map((row,index)=>{
@@ -988,10 +1006,7 @@ const submitted=Math.max(0,Math.floor(toNumber(row.submittedScorerCount,0)));
 const safeSubmitted=expected?Math.min(expected,submitted):submitted;
 const rate=expected?(safeSubmitted/expected)*100:100;
 const percent=clampNumber(rate,0,100);
-const hasFinalScore=row.hasFinalScore!==false
-&&row.finalScore!==null&&row.finalScore!==undefined
-&&Number.isFinite(Number(row.finalScore));
-const rank=hasFinalScore? ++scoredRank:0;
+const{hasFinalScore,displayRank:rank}=row;
 let noFinalScoreReason='';
 if(!hasFinalScore&&(row.objectiveItems||[]).some(item=>item.score==null)){
 noFinalScoreReason=objectiveCopy.missingResult;
@@ -1010,10 +1025,10 @@ noFinalScoreReason,
 finalScoreDisplay:hasFinalScore
 ?formatScoreFixed3(row.finalScore)
 :scoringExtension.unknownRatio.results.noFinalScore,
-rankDisplay:hasFinalScore
+rankDisplay:rank
 ?(rank===1?adminCopy.rankMedalGold:(rank===2?adminCopy.rankMedalSilver:(rank===3?adminCopy.rankMedalBronze:rank)))
 :'—',
-rankTone:hasFinalScore?(rank===1?'gold':(rank===2?'silver':(rank===3?'bronze':'normal'))):'normal',
+rankTone:rank===1?'gold':(rank===2?'silver':(rank===3?'bronze':'normal')),
 progressText:`${safeSubmitted}/${expected}`,
 progressPercentText:`${Math.round(percent)}%`,
 progressFillStyle:buildProgressFillStyle(percent)
@@ -1112,29 +1127,7 @@ this.setData({departmentScorerLoading:false});
 return;
 }
 
-const scorers=result.scorerCompletionRows||[];
-const groupNames=resultGroupLabels(this,scorers.map(item=>item.scorerHistoricalAssignmentUnavailable
-?{}:{name:item.workGroup,departmentName:item.department||groupName}));
-const rows=scorers.map((item,index)=>{
-const expectedCount=Math.max(0,Math.floor(toNumber(item.expectedCount,0)));
-const submittedCount=Math.max(0,Math.floor(toNumber(item.submittedCount,0)));
-const pendingCount=Math.max(expectedCount-submittedCount,0);
-return{
-...item,
-expectedCount,
-submittedCount,
-pendingCount,
-resultTags:item.scorerHistoricalAssignmentUnavailable?[]:roleTags({
-identityCategoryName:item.identity,workGroupName:groupNames[index]
-}),
-detailText:item.scorerHistoricalAssignmentUnavailable?localeCopy.historicalAssignmentUnavailable:localeCopy.copy_2b4df49497,
-completionText:`${submittedCount}/${expectedCount}`,
-progressPercentText:`${expectedCount?Math.round((submittedCount/expectedCount)*100):100}%`,
-progressFillStyle:buildProgressFillStyle(expectedCount?(submittedCount/expectedCount)*100:100),
-statusText:pendingCount>0?localeCopy.copy_8d112a0e5f:localeCopy.copy_2220286f1c,
-statusClass:pendingCount>0?'status-pending':'status-completed'
-};
-});
+const rows=departmentScorerRows(this,result.scorerCompletionRows||[],groupName);
 
 this.setData({
 departmentScorerRows:rows,
@@ -1150,6 +1143,7 @@ this.setData({departmentScorerLoading:false});
 
 closeDepartmentScorers(){
 orgSession.beginRequest(this,'departmentScorers');
+if(this.data.scorerTargetPopupVisible)this.closeScorerTargetPopup();
 this.setData({
 selectedCompletionDepartment:'',
 departmentScorerLoading:false,
@@ -1158,17 +1152,27 @@ departmentScorerRows:[]
 returnFromResultDrill(this);
 },
 
-async openScorerTargetPopup(e){
-const{scorerKey}=e.currentTarget.dataset;
+openScorerTargetPopup(e){
+return this.loadScorerTargets(e.currentTarget.dataset.scorerKey);
+},
+
+async loadScorerTargets(scorerKey,afterRevoke=false){
 if(!scorerKey|| !this.data.currentActivityId)return;
 
 const activityId=this.data.currentActivityId;
+this._currentScorerKey=scorerKey;
 const request=orgSession.beginRequest(this,'scorerTargetPopup');
 const current=()=>this.data.scorerTargetPopupVisible
 &&this.data.currentActivityId===activityId&&orgSession.isRequestCurrent(this,request);
 
 const scorerRow=(this.data.departmentScorerRows||[]).find((item)=>item.scorerKey===scorerKey);
 const scorerName=scorerRow?scorerRow.scorerName:scorerKey;
+const fail=(error,fallback)=>{
+if(!current())return;
+this.closeScorerTargetPopup();
+if(afterRevoke)showRevokeRefreshError(error,localeCopy.copy_e52119b17e);
+else appToast.showToast({title:scoreResultNotice(error)||fallback,icon:'none'});
+};
 
 this.setData({
 scorerTargetPopupVisible:true,
@@ -1187,10 +1191,9 @@ scorerKey
 
 if(!current())return;
 
-if(result.status!=='success'){
-appToast.showToast({title:scoreResultNotice(result)||localeCopy.copy_e52119b17e,icon:'none'});
-this.setData({scorerTargetPopupLoading:false});
-return;
+if(!result||result.status!=='success'|| !Array.isArray(result.scorerTargetRows)
+||containsRevokedRecord(this,result.scorerTargetRows)){
+return fail(result,localeCopy.copy_e52119b17e);
 }
 
 const targets=result.scorerTargetRows||[];
@@ -1212,15 +1215,15 @@ this.setData({
 scorerTargetPopupRows:rows,
 scorerTargetPopupLoading:false
 });
+return true;
 }catch(error){
-if(!current())return;
-appToast.showToast({title:scoreResultNotice(error)||localeCopy.copy_f6a9d3621a,icon:'none'});
-this.setData({scorerTargetPopupLoading:false});
+fail(error,localeCopy.copy_f6a9d3621a);
 }
 },
 
 closeScorerTargetPopup(){
 orgSession.beginRequest(this,'scorerTargetPopup');
+this._currentScorerKey='';
 this.setData({
 scorerTargetPopupVisible:false,
 scorerTargetPopupTitle:'',
@@ -1231,8 +1234,9 @@ scorerTargetPopupRows:[]
 
 openScorerTargetRecordDetail(e){
 const recordId=String(e.currentTarget.dataset.recordId||'').trim();
-if(!recordId)return;
-this.openScoreRecordDetail(e);
+if(!recordId|| !this.data.scorerTargetPopupVisible||this.data.scorerTargetPopupLoading
+|| !this.data.scorerTargetPopupRows.some(row=>row.recordId===recordId))return;
+return this.openScoreRecordDetail(e);
 },
 
 onResultFilterChange(e){
@@ -1292,7 +1296,10 @@ if(field==='workGroup'&&pickedLabel.departmentName){
 nextFilters.department=pickedLabel.departmentName;
 }
 
+const resetOverview=nextFilters.viewMode==='overview'
+&&Object.keys(nextFilters).some(key=>nextFilters[key]!==this.data.resultFilters[key]);
 this.setData({
+...(resetOverview?{resultOverviewScrollTop:this.data.resultOverviewScrollTop?0:0.1}:{}),
 resultFilters:nextFilters,
 'resultFilterOptions.workGroups':this.buildWorkGroupFilterOptions(nextFilters.department)
 });
@@ -1331,7 +1338,8 @@ const result=await this.callCloud('exportScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
 reportType:report,
-format:format,
+format,
+exportEncoding:format==='csv'?'csv-utf8-bom':'xlsx-numeric',
 filters:{
 department:this.data.resultFilters.department,
 identity:this.data.resultFilters.identity,
@@ -1365,14 +1373,71 @@ if(orgSession.isRequestCurrent(this,request))this.setLoading('export_'+report,fa
 }
 },
 
+async refreshRevokedScore(id){
+const selected=this.data.selectedResultTarget;
+const targetId=selected&&String(selected.targetId||selected.id);
+const department=this.data.selectedCompletionDepartment;
+const scorerKey=this.data.scorerTargetPopupVisible&&this._currentScorerKey;
+if(!this._revokedScoreIds)this._revokedScoreIds=new Set();
+this._revokedScoreIds.add(id);
+invalidateResultDrill(this);
+this._scoreResultsLoadedKey='';
+this._scoreResultsLoadedAt=0;
+this.setData({
+recordDetailPopupVisible:false,recordDetail:null,expandedScoreLabelMap:{},
+resultDashboard:null,'scoreResultsRaw.stats':{},
+targetRecordRows:[],targetRecordCountText:'',targetRecordLoading:!!targetId,
+departmentScorerRows:[],departmentScorerLoading:!!department,
+scorerTargetPopupRows:[],scorerTargetPopupLoading:!!scorerKey
+});
+const result=await this.loadScoreResults({nocache:true,afterRevoke:true});
+if(!result)return;
+const currentTarget=this.data.selectedResultTarget;
+if(targetId&&currentTarget&&String(currentTarget.targetId||currentTarget.id)===targetId){
+const target=this.data.scoreResultsView.overviewRows.find(row=>String(row.targetId||row.id)===targetId);
+if(!target)this.closeTargetScoreRecords();
+else return this.loadTargetScoreRecords(targetId,target,{afterRevoke:true});
+}
+if(department&&this.data.selectedCompletionDepartment===department){
+
+const board=this.data.scoreResultsView.completionBoards.departments.find(row=>row.groupName===department);
+const scorers=(result.scorerCompletionRows||[]).filter(row=>String(row.department||'').trim()===department);
+if(!board||scorers.length<board.memberCount){
+this.closeDepartmentScorers();
+if(board){
+showRevokeRefreshError(null,localeCopy.copy_5b26233f5a);
+return;
+}
+return true;
+}
+const rows=departmentScorerRows(this,scorers,department).sort((a,b)=>
+b.pendingCount-a.pendingCount||String(a.scorerName).localeCompare(String(b.scorerName),'zh-CN'));
+this.setData({departmentScorerRows:rows,departmentScorerLoading:false});
+if(scorerKey&&this.data.scorerTargetPopupVisible&&this._currentScorerKey===scorerKey){
+if(rows.some(row=>row.scorerKey===scorerKey))return this.loadScorerTargets(scorerKey,true);
+this.closeScorerTargetPopup();
+}
+}
+return true;
+},
+
 async revokeScoreRecord(e){
 const detail=e.detail||{};
 const dataset=e.currentTarget&&e.currentTarget.dataset||{};
-const id=detail.id||dataset.id;
-if(!id){
-return;
-}
-
+const id=String(detail.id||dataset.id||'').trim();
+const key='revoke_'+id;
+if(!id||(this.data.loadingMap||{})[key])return;
+if(!this.data.canRevokeScoreRecords)return showActionIssue('forbidden');
+const activityId=this.data.currentActivityId;
+const request=orgSession.beginRequest(this,'scoreRecordRevoke');
+const current=()=>this._pageVisible!==false&&this.data.activeTab==='results'
+&&this.data.currentActivityId===activityId&&orgSession.isRequestCurrent(this,request);
+const viewing=()=>this.data.recordDetailPopupVisible&&this.data.recordDetail
+&&this.data.recordDetail.recordId===id;
+if(!current()|| !viewing())return;
+this.setLoading(key,true);
+let revoked=false;
+try{
 const confirm=await new Promise((resolve)=>{
 appToast.showModal({
 title:localeCopy.copy_a000713b84,
@@ -1383,68 +1448,25 @@ success:(res)=>resolve(!!res.confirm),
 fail:()=>resolve(false)
 });
 });
-
-if(!confirm){
-return;
-}
-
-this.setLoading(`revoke_${id}`,true);
-try{
-const result=await this.callCloud('revokeScoreRecord',{
-recordId:id
-});
+if(!confirm|| !current()|| !viewing())return;
+if(!this.data.canRevokeScoreRecords)return showActionIssue('forbidden');
+const result=await this.callCloud('revokeScoreRecord',{recordId:id});
+if(!current())return;
 if(result.status!=='success'){
-appToast.showToast({
-title:result.message||localeCopy.copy_8351ecc192,
-icon:'none'
-});
+appToast.showToast({title:result.message||localeCopy.copy_8351ecc192,icon:'none'});
 return;
 }
-appToast.showToast({
-title:localeCopy.copy_d08849e510,
-icon:'success'
-});
-const selectedTarget=this.data.selectedResultTarget;
-const revokedRow=(this.data.targetRecordRows||[]).find((item)=>String(item.recordId||'')===String(id));
-this.setData({
-recordDetailPopupVisible:false,
-recordDetail:null,
-expandedScoreLabelMap:{},
-targetRecordRows:(this.data.targetRecordRows||[]).map((item)=>{
-if(String(item.recordId||'')!==String(id)){
-return item;
-}
-return{
-...item,
-recordId:'',
-status:'pending',
-statusText:localeCopy.copy_8d112a0e5f,
-submittedAt:'',
-excludedByRequireAll:false,
-canViewDetail:false,
-statusClass:'status-pending',
-scoreTagClass:'score-tag-pending'
-};
-})
-});
-await this.loadScoreResults();
-if(selectedTarget&&(selectedTarget.targetId||selectedTarget.id)){
-const targetId=String(selectedTarget.targetId||selectedTarget.id);
-const latestTarget=(this.data.scoreResultsView.overviewRows||[])
-.find((item)=>String(item.targetId||item.id)===targetId)||selectedTarget;
-await this.loadTargetScoreRecords(targetId,latestTarget,{
-revokedRecordId:id,
-revokedScorerKey:revokedRow&&revokedRow.scorerKey,
-keepRows:true
-});
-}
+revoked=true;
+const refreshed=await this.refreshRevokedScore(id);
+if(current()&&refreshed)appToast.showToast({title:localeCopy.copy_d08849e510,icon:'success'});
 }catch(error){
-appToast.showToast({
-title:localeCopy.copy_8351ecc192,
-icon:'none'
-});
+if(!current()||error.silent)return;
+if(revoked){
+this.clearScoreResultsState(null,{keepFilters:true});
+showRevokeRefreshError(error,localeCopy.copy_c59ab1ce4a);
+}else appToast.showToast({title:localeCopy.copy_8351ecc192,icon:'none'});
 }finally{
-this.setLoading(`revoke_${id}`,false);
+this.setLoading(key,false);
 }
 }
 }

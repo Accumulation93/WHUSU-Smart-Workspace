@@ -4,17 +4,9 @@ const feedback = require('../../../../locales/zh-CN/requestFeedback');
 const orgSession = require('../../../../utils/orgSession');
 const authContext = require('../../../../utils/authContext');
 const { navigateToTrustedRoute } = require('../../../../utils/trustedNavigation');
-const { prepareVenueBookingDetail, validBookingRows } = require('../../utils/venueBookingDetail');
+const { prepareVenueBookingDetail, validBookingRows, watchBookingStatuses } = require('../../utils/venueBookingDetail');
 
 const { getNavigationBarMetrics } = require('../../../../utils/navigationBarMetrics');
-const STATUS_LABELS = {
-  pending: localeCopy.copy_8f73640107,
-  approved: localeCopy.copy_ce171a2581,
-  inUse: localeCopy.copy_ad310c8780,
-  completed: localeCopy.copy_2220286f1c,
-  rejected: localeCopy.copy_5d5af942c5,
-  cancelled: localeCopy.copy_fd4601c1f9
-};
 
 Page({
   // 顶栏高度：顶栏自绘后 100vh 是整屏高度，横竖屏切换要重算页面容器的补偿高度。
@@ -42,8 +34,11 @@ Page({
     currentContextText: localeCopy.copy_7c80a228a6
   },
 
-  onHide() { orgSession.invalidateRequests(this); },
-  onUnload() { orgSession.invalidateRequests(this); },
+  onHide() {
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
+    orgSession.invalidateRequests(this);
+  },
+  onUnload() { this.onHide(); },
 
   onShow() {
     const organizationState = orgSession.consume(this);
@@ -75,20 +70,26 @@ Page({
   },
 
   async loadData() {
+    if (this._stopBookingStatusClock) this._stopBookingStatusClock();
     const request = orgSession.beginRequest(this, 'venueApprovalHistory');
     this.setData({ loading: true, errorText: '' });
     try {
       const res = await callFunction({ name: 'listVenueApprovalHistory', data: {} });
       if (!orgSession.isRequestCurrent(this, request)) return;
       if (res && res.status === 'success' && validBookingRows(res.history)) {
-        const history = res.history.map(function(item) {
-          const displayStatus = item.displayStatus || item.status || '';
-          return prepareVenueBookingDetail(Object.assign({}, item, {
-            _statusLabel: STATUS_LABELS[displayStatus] || displayStatus,
-            _statusClass: displayStatus
-          }));
+        const history = res.history.map(prepareVenueBookingDetail);
+        watchBookingStatuses(this, history, () => orgSession.isRequestCurrent(this, request), (rows, changes) => {
+          if (!changes) {
+            this.setData({ history: rows.map(row => ({ ...row, _statusClass: row.displayStatus })), historyLoaded: true });
+            return;
+          }
+          const patch = {};
+          for (const index of changes) {
+            const row = rows[index];
+            patch['history[' + index + ']'] = { ...row, _statusClass: row.displayStatus };
+          }
+          this.setData(patch);
         });
-        this.setData({ history: history, historyLoaded: true });
       } else {
         this.showHistoryError(res);
       }

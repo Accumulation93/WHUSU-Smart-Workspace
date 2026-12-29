@@ -388,6 +388,7 @@ async function candidateData(connection, reference, guard, kind, payload) {
     if (kinds.has('person') || kinds.has('assignments')) {
       for (const person of data.people) {
         const jobs = person.assignments.map(job => ({ id: job.id, assignmentId: job.id, name: person.name,
+          assignmentNatureName: job.assignmentNatureName || '',
           departmentId: job.departmentId, identityCategoryId: job.identityCategoryId, workGroupId: job.workGroupId,
           departmentName: job.departmentName, identityCategoryName: job.identityCategoryName, workGroupName: job.workGroupName,
           assignmentLabel: [job.identityCategoryName, job.departmentName, job.workGroupName].filter(Boolean).join(' · ') }));

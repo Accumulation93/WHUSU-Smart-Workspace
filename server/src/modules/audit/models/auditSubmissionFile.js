@@ -46,12 +46,12 @@ function redactSigningKeyRows(rows) {
   return rows.map(redactSigningKeyRow);
 }
 
-async function getBySubmissionId(submissionId, connection = pool) {
+async function getBySubmissionId(submissionId, connection = pool, lock = false) {
   const orgId = await getCurrentOrgId();
   const [rows] = await connection.query(
     `SELECT * FROM audit_submission_files
       WHERE submission_id = ? AND org_id = ? AND is_current = 1
-      ORDER BY sort_order, id`,
+      ORDER BY sort_order, id${lock ? ' FOR UPDATE' : ''}`,
     [submissionId, orgId]
   );
   return redactSigningKeyRows(rows);

@@ -33,7 +33,7 @@ global.wx = {
 };
 
 require('../miniprogram/utils/appToast').showToast = global.wx.showToast;
-const { navigateToTrustedRoute, reLaunchTrustedRoute, reLaunchPortalThenNavigate } = require('../miniprogram/utils/trustedNavigation');
+const { navigateToTrustedRoute, reLaunchTrustedRoute, reLaunchPortalThenNavigate, isCurrentRoute } = require('../miniprogram/utils/trustedNavigation');
 
 let successCount = 0;
 navigateToTrustedRoute('/subpackages/main/pages/portal/portal', {
@@ -85,6 +85,57 @@ let actualTarget;
 wx.navigateTo = request => { actualTarget = request.url; request.success({}); };
 navigateToTrustedRoute(oldNoticeTarget);
 assert.equal(actualTarget, '/subpackages/workspace/pages/admin/admin?subApp=hr&tab=hrInfo');
+
+const calendarRoute = '/subpackages/workspace/pages/calendar/calendar';
+for (const [name, area] of [['calendarEdit', 'edit'], ['calendarDetail', 'detail'], ['calendarRules', 'rules'], ['calendarSystem', 'system']]) {
+  const original = '/subpackages/workspace/pages/' + name + '/' + name
+    + '?sourceKind=venue_booking&sourceId=a%2Bb&id=meeting&date=2026-11-20&mode=week&selected=2026-11-21'
+    + '&copyKind=calendar.rules&copyId=rule&area=ignored&next=unused&managed=1';
+  const expected = calendarRoute + '?area=' + area
+    + '&id=meeting&date=2026-11-20&selected=2026-11-21&mode=week&sourceKind=venue_booking&sourceId=a%2Bb'
+    + '&copyKind=calendar.rules&copyId=rule' + (area === 'detail' ? '&managed=1' : '');
+  navigateToTrustedRoute(original);
+  assert.equal(actualTarget, expected);
+  reLaunchTrustedRoute(original);
+  assert.equal(relaunches.at(-1), expected);
+  reLaunchPortalThenNavigate(original);
+  assert.equal(decodeURIComponent(relaunches.at(-1).split('?next=')[1]), original);
+  const pages = global.getCurrentPages;
+  global.getCurrentPages = () => [{ route: calendarRoute.slice(1) }];
+  assert.equal(isCurrentRoute(original), true);
+  global.getCurrentPages = pages;
+}
+for (const [original, destination] of [
+  ['org/pages/accountSecurity/accountSecurity', 'workspace/pages/home/home?subApp=hr&section=account'],
+  ['org/pages/authManagement/authManagement', 'workspace/pages/admin/admin?subApp=hr&tab=hrInfo'],
+  ['org/pages/switch/switch', 'org/pages/identitySwitch/identitySwitch'],
+  ['venue/pages/venueBookings/venueBookings', 'venue/pages/venueManage/venueManage?tab=bookings']
+]) {
+  navigateToTrustedRoute('/subpackages/' + original + '?tab=other&next=unused');
+  assert.equal(actualTarget, '/subpackages/' + destination);
+}
+const currentCalendar = calendarRoute + '?area=detail&id=a%2Bb';
+navigateToTrustedRoute(currentCalendar);
+assert.equal(actualTarget, currentCalendar);
+const priorNotices = toasts.length;
+for (const url of ['/subpackages/workspace/pages/calendarEdit/other', calendarRoute + '?area=%',
+  '/subpackages/workspace/pages/calendarRules/calendarRules?id=..', calendarRoute + '?id=untrusted%3A%2F%2Fpath']) {
+  assert.strictEqual(navigateToTrustedRoute(url), false);
+  assert.equal(actualTarget, currentCalendar);
+}
+assert.equal(toasts.length, priorNotices + 4);
+assert.deepStrictEqual(redirects, []);
+
+let participants;
+global.Component = definition => { participants = definition; };
+require('../miniprogram/subpackages/venue/components/calendarParticipants/calendarParticipants');
+delete global.Component;
+const source = { data: { result: { canEdit: false } }, properties: { sourceKind: 'venue_activity', sourceId: 'a+b' } };
+participants.methods.edit.call(source);
+assert.equal(actualTarget, currentCalendar);
+source.data.result.canEdit = true;
+participants.methods.edit.call(source);
+assert.equal(actualTarget, calendarRoute + '?area=edit&sourceKind=venue_activity&sourceId=a%2Bb');
 
 let legacyPage;
 global.Page = definition => { legacyPage = definition; };

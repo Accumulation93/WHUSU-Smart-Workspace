@@ -166,10 +166,10 @@ function makeInstance(settings, properties) {
 {
   const short = makeInstance({ pageDepth: 3 }, { title: '登录', backMode: 'auto', leftMode: 'back' }).instance;
   assert.ok(short.data.headingLeft <= 96, '标题不能压到右侧胶囊上');
-  assert.ok(short.data.headingLeft >= 56, '标题不能压住左侧返回键');
+  assert.strictEqual(short.data.headingLeft, 50, '375px 的手机在返回键后留足 8px，不重复留白');
 
   const long = makeInstance({ pageDepth: 3 }, { title: '场地借用审批详情', backMode: 'auto', leftMode: 'back' }).instance;
-  assert.ok(long.data.headingLeft >= 56, '长标题要让开左侧返回键，避免压住按钮');
+  assert.strictEqual(long.data.headingLeft, short.data.headingLeft, '长标题也必须让开返回键');
 
   const centered = makeInstance({ pageDepth: 1 }, { title: '登录', backMode: 'auto', leftMode: 'back' }).instance;
   assert.strictEqual(centered.data.headingLeft + centered.data.headingBalance, 96, '标题放得下且左侧没有按钮时按屏幕居中');
@@ -183,6 +183,9 @@ function makeInstance(settings, properties) {
       const hasButton = leftMode === 'slot' || backMode === 'always';
       assert.strictEqual(data.headingLeft + data.headingBalance, metrics.capsuleInset);
       assert.ok(data.headingBalance > 0, '长标题有可让出的对称留白');
+      assert.ok(data.headingFit * 17 <= windowWidth - data.headingLeft - metrics.capsuleInset,
+        '七字标题及完整品牌后缀的宽度上限必须落在两侧控件之间');
+      if (windowWidth >= 390) assert.ok(data.headingFit >= 12.5, '常规屏幕不应缩小七字标题');
       if (hasButton) assert.ok(data.headingLeft >= (windowWidth < 520 ? windowWidth * 84 / 750 : 48) + 8);
       else assert.ok(data.headingLeft <= 16);
     }
@@ -253,7 +256,9 @@ assert.ok(/\.ui-navbar-heading\s*\{[\s\S]*?font-size:\s*var\(--ui-type-meta\)/.t
 assert.ok(componentMarkup.includes('width: {{headingBalance}}px;'));
 assert.match(componentStyle, /\.ui-navbar-heading-balance\s*\{[^}]*flex:\s*0 1 auto/);
 assert.match(componentStyle, /\.ui-navbar-heading-content\s*\{[^}]*flex:\s*0 0 auto[^}]*max-width:\s*100%/);
-assert.match(componentStyle, /\.ui-navbar-heading-text\s*\{[^}]*white-space:\s*normal/);
+assert.ok(componentMarkup.includes('--ui-navbar-title-limit: {{headingFit}}px'));
+assert.match(componentStyle, /\.ui-navbar-heading-text\s*\{[^}]*white-space:\s*nowrap/);
+assert.match(componentStyle, /font-size:\s*min\(var\(--ui-type-meta\), var\(--ui-navbar-title-limit\)\)/);
 assert.doesNotMatch(componentStyle, /text-overflow:\s*ellipsis/);
 assert.ok(!/font-size:\s*\d/.test(componentStyle), '顶栏字号只能取语义令牌，不得写死数值');
 {

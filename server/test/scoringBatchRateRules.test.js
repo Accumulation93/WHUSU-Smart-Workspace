@@ -99,7 +99,7 @@ const connection = {
     if (normalized.startsWith('SELECT id FROM identities')) {
       return [state.identities.filter((row) => row.id === params[0] && row.org_id === params[1]).map((row) => ({ id: row.id }))];
     }
-    if (normalized.startsWith('SELECT * FROM score_objective_items WHERE org_id=? AND rule_id=?')) return [[]];
+    if (normalized.startsWith('SELECT i.*,a.target_kind FROM score_objective_items i JOIN score_activities a')) return [[]];
     if (normalized.startsWith('SELECT id FROM score_question_templates')) {
       return [state.templates.filter((row) => row.id === params[0])];
     }

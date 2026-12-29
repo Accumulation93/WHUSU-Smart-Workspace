@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
+const { walkElements } = require('./lib/wxmlElements');
 const appToast = require('../miniprogram/utils/appToast');
 const scope = require('../miniprogram/utils/workGroupScope');
 const view = require('../miniprogram/utils/contactDirectoryView');
@@ -601,6 +602,26 @@ test('contact tags, HR directory and allocations keep selections across a depart
   assert.equal(allocations.data.allocationFilters.workGroupId, undefined);
 });
 
+test('权限分配跳过只有全部的条件，保留单个实际选项和清空入口', () => {
+  const page = fixture('subpackages/org/pages/authorization/authorization');
+  page._state = { rules: [], schemes: [], catalog: [] };
+  page._directory = { assignments: [], dimensions: { departmentId: departments, workGroupId: [workGroups[0]] } };
+  const field = key => page.data.allocationFilterFields.find(item => item.key === key);
+  page.refreshCards();
+  assert.equal(field('schemeId'), undefined);
+  assert.equal(field('application'), undefined);
+  assert.equal(field('workGroupId').options.length, 2);
+  assert.equal(field('departmentId').more, true);
+  page.filterAllocations(tap({ key: 'workGroupId' }, 1));
+  assert.equal(field('workGroupId').index, 1);
+  page.filterAllocations(tap({ key: 'departmentId' }, 2));
+  assert.equal(field('workGroupId'), undefined);
+  assert.equal(page.data.allocationFilters.workGroupId, undefined);
+  page.clearAllocationFilters();
+  assert.equal(field('workGroupId').index, 0);
+  assert.equal(page.data.hasAllocationFilters, false);
+});
+
 test('public results and merit lists filter by the department and group pair', () => {
   const home = fixture('subpackages/workspace/pages/home/home');
   home._publicationRows = { flat: rows, groups: [], workGroups: scope.namedGroups(rows) };
@@ -638,6 +659,46 @@ test('public results and merit lists filter by the department and group pair', (
   const markup = fs.readFileSync(path.resolve(__dirname, '../miniprogram/', admin, 'adminWorkbenchContent.wxml'), 'utf8');
   const row = markup.split('\n').find(line => line.includes('range="{{meritSummaryWgOptions}}"'));
   assert.ok(row.includes('data-department="{{meritSummaryFilterDept}}"'));
+});
+
+test('评分任务没有实际选项时收起对应行和空框，切换部门后仍能恢复职能组', async () => {
+  const relative = 'subpackages/scoring/pages/scorerTasks/scorerTasks';
+  const page = fixture(relative);
+  const markup = fs.readFileSync(path.resolve(__dirname, '../miniprogram', relative + '.wxml'), 'utf8');
+  const visible = () => {
+    const keys = [];
+    walkElements(markup, ({ name, attrs, classes }) => {
+      const key = classes.includes('ui-list-filter-stack') ? 'stack' : name === 'list-filter-row' && attrs['data-field'];
+      const condition = attrs['wx:if'];
+      if (key && (!condition || vm.runInNewContext(condition.slice(2, -2), { ...page.data }))) keys.push(key);
+    });
+    return keys;
+  };
+  page.data.activityId = 'test';
+  page.callCloud = async () => ({ status: 'success', scorers: [] });
+  await page.loadData();
+  assert.deepEqual(visible(), []);
+  page.callCloud = async () => ({ status: 'success', scorers: [rows[0]], filterOptions: { departments: ['D', 'E'] } });
+  await page.loadData();
+  assert.deepEqual(visible(), ['stack', 'department', 'workGroup']);
+  page.onFilterChange(tap({ field: 'department' }, 2));
+  await new Promise(setImmediate);
+  assert.deepEqual(visible(), ['stack', 'department']);
+  page.onFilterChange(tap({ field: 'department' }, 0));
+  await new Promise(setImmediate);
+  assert.deepEqual(visible(), ['stack', 'department', 'workGroup']);
+  page.callCloud = async () => ({ status: 'success', scorers: [], filterOptions: { identities: ['R'] } });
+  await page.loadData();
+  assert.deepEqual(visible(), ['stack', 'identity']);
+  page.callCloud = async () => ({ status: 'success', scorers: [] });
+  page.onFilterChange(tap({ field: 'identity' }, 1));
+  await new Promise(setImmediate);
+  assert.equal(page.data.filters.identity, 'R');
+  assert.deepEqual(visible(), ['stack', 'identity']);
+  page.onFilterChange(tap({ field: 'identity' }, 0));
+  await new Promise(setImmediate);
+  assert.equal(page.data.filters.identity, page.data.filterOptions.identities[0]);
+  assert.deepEqual(visible(), []);
 });
 
 test('scorer task filter options survive filtered responses and send the matching department', async () => {

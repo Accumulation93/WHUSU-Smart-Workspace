@@ -101,7 +101,7 @@ async function run() {
     stats: { memberCount: 0 },
     filterOptions: {},
     historicalIntegrityVerified: true,
-    resultSchemaVersion: 7
+    resultSchemaVersion: 9
   };
   const org44 = await invoke('activity-44');
   assert.strictEqual(org44.status, 'success');

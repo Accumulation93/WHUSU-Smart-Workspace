@@ -45,9 +45,12 @@ const context = {
   Behavior: definition => definition,
   require(name) {
     if (name.endsWith('/orgSession')) return {
-      beginRequest: () => ({}), isRequestCurrent: page => page.requestCurrent, getSnapshot: () => ({})
+      beginRequest: () => ({}), isRequestCurrent: page => page.requestCurrent,
+      getSnapshot: () => ({ active:true }), isCurrent: snapshot => !!(snapshot && snapshot.active)
     };
-    if (name.includes('/locales/')) return require(path.resolve(path.dirname(behaviorFile), name));
+    if (name.includes('/locales/') || name.endsWith('/pickerList') || name.endsWith('/scoringObjectChoices')) {
+      return require(path.resolve(path.dirname(behaviorFile), name));
+    }
     return {};
   }
 };
@@ -100,4 +103,71 @@ test('只允许新建或导出时会绑定活动，且不读取公示详情', as
     assert.strictEqual(workbench.data.publicationCanCreate, action === 'canCreate');
     assert.strictEqual(workbench.data.publicationAccess.export, action === 'canExport');
   }
+});
+
+const ruleControls = {};
+const { walkElements } = require('../../../../../../scripts/lib/wxmlElements');
+const scope = publicationWxml.slice(publicationWxml.indexOf('class="section-stack publication-relations"'));
+walkElements(scope, (node, parents) => {
+  const key = node.attrs.bindtap || node.attrs.bindchange;
+  if (key) ruleControls[key] = [...parents, node].map(part => part.attrs['wx:if']).filter(Boolean);
+});
+
+for (const kind of ['View','Merit']) test(kind + ' 公示规则空列表、筛空、重载、换活动和只读权限互不污染', async () => {
+  const { workbench: p } = createPage('a', [], 'a');
+  const key = 'pub' + kind + 'Rule';
+  const toggle = 'toggleSelectAllPub' + kind + 'Rules';
+  const reverse = 'reverseSelectPub' + kind + 'Rules';
+  const filter = 'onPub' + kind + 'RuleFilterChange';
+  const visible = action => ruleControls[action].every(exp => vm.runInNewContext(exp.slice(2,-2), p.data));
+  const forms = {pubViewRuleForm:{},pubMeritRuleForm:{}};
+  Object.assign(p.data,forms,{ loadingMap:{}, publicationActivityOptions:['a','b'].map(id => ({id,canOpen:true})),
+    actionCapabilities:{'scoring.publications.update':true,'scoring.publications.delete':true} });
+  let rows = [], access = {update:true}, opened = 0;
+  p.callCloud = async (name, {activityId}) => ({ status:'success',publication:{id:activityId,activityId},access,
+    [kind === 'View' ? 'viewRules':'meritRules']:rows });
+  p.setLoading = (field,busy) => { p.data.loadingMap[field]=busy; };
+  p.loadMeritListSummary = async () => {};
+  p.startNewPubViewRule = p.startNewPubMeritRule = () => { opened++; };
+  const select = (field,value) => p[filter]({ currentTarget:{dataset:{field}},detail:{value} });
+  await p.loadPublicationData('a');
+  assert.equal(visible('startNewPub'+kind+'Rule'),true);
+  for (const action of [toggle, reverse, filter, 'batchSavePub'+kind+'Rules']) assert.equal(visible(action),false,action);
+  p[toggle](); p[reverse]();
+  assert.equal(p.data[key+'AllSelected'],false);
+  rows = ['1','2'].map(id=>({id,granteeDepartment:'D'+id,granteeIdentity:'I'+id}));
+  await p.loadPublicationData('a');
+  assert.equal(visible(toggle),true);
+  select('department',1);
+  p[toggle]();
+  assert.deepEqual(Object.keys(p.data[key+'SelectedIds']),['1']);
+  select('identity',2);
+  assert.equal(visible(filter),true);
+  assert.equal(visible(toggle),false);
+  assert.equal(visible(reverse),false);
+  p[reverse]();
+  assert.equal(p.data[key+'AllSelected'],false);
+  await p.loadPublicationData('a');
+  assert.equal(p.data[key+'ListView'].length,0);
+  select('identity',0);
+  assert.equal(p.data[key+'ListView'].length,1);
+  assert.equal(visible(toggle),true);
+  access = {delete:true};
+  opened = 0;
+  p.data.publicationForm.activityId='b';
+  await p.loadPublicationData('b');
+  assert.equal(opened,0);
+  assert.equal(p.data[key+'ListView'].length,2);
+  assert.equal(visible(toggle),true);
+  p[toggle]();
+  assert.equal(p.data[key+'AllSelected'],true);
+  access = {};
+  await p.loadPublicationData('b');
+  assert.equal(opened,0);
+  assert.equal(visible(toggle),false);
+  assert.equal(visible(filter),true);
+  p[toggle]();p[reverse]();
+  assert.deepEqual(Object.keys(p.data[key+'SelectedIds']),[]);
+  p.data.publicationLoadFailed = true;
+  assert.equal(visible(filter),false);
 });

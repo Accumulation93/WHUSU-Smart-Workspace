@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const view = require('../../shared/scoringPublicationView');
+const stats = require('../../shared/scoringPublicationStats');
 const copy = require('../../shared/locales/zh-CN/home').text;
 const home = require('../../shared/locales/zh-CN/home');
 const { awardSelection: awardCopy } = require('../../shared/locales/zh-CN/scoringPublication');
@@ -42,6 +43,62 @@ test('grade-only results expose neither numeric scores nor exact score order in 
   }
   assert.equal(pageOf(groups).page.stats.maxScore, '--');
   assert.deepEqual(presentMembers(raw, 'score').map(member => member.finalScore), ['99', '88']);
+});
+
+test('overlapping scopes count each result once without merging ranks, people or missing keys', () => {
+  const members = ['100.000', '20.000'].map((finalScore, index) => ({
+    assignmentId: 'role-' + index, personId: 'same-person', name: 'Same', finalScore
+  }));
+  const groups = [
+    { clauseId: 'd', scopeType: 'same_department_all', displayMode: 'score', members },
+    { clauseId: 's', scopeType: 'own_results', displayMode: 'score', members: [members[0]] }
+  ];
+  const page = pageOf(groups);
+  const expected = { count: 2, maxScore: '100.0', avgScore: '60.0' };
+  assert.deepEqual(page.groups, groups);
+  assert.equal(page.page.total, 3);
+  assert.equal(page.page.stats.count, page.page.total);
+  assert.deepEqual(page.page.stats.unique, expected);
+  assert.equal(page.page.stats.avgScore, expected.avgScore);
+  assert.deepEqual(stats.summary([], [...members, members[0]]), expected);
+  assert.deepEqual(stats.summary([], members.map(({ name, finalScore }) => ({ name, finalScore }))), expected);
+  const grade = { ...groups[1], displayMode: 'grade', members: presentMembers(members.slice(0, 1), 'grade') };
+  for (const mixed of [[groups[0], grade], [grade, groups[0]]]) {
+    const { stats: totals } = pageOf(mixed).page;
+    assert.deepEqual(totals.unique, { count: 2, maxScore: '--', avgScore: '--' });
+    assert.equal(totals.maxScore, '--');
+    assert.equal(totals.avgScore, '--');
+  }
+});
+
+test('object summaries cover every batch, with overlapping ranks and legacy page totals', () => {
+  const members = Array.from({ length: 80 }, (_, i) => ({
+    objectId: 'o-' + i, name: 'Same', finalScore: String(79 - i)
+  }));
+  const groups = [{ clauseId: 'all', memberCount: 80, members },
+    { clauseId: 'selected', memberCount: 40, members: members.slice(0, 40) }];
+  const expected = { count: 80, maxScore: '79.0', avgScore: '39.5' };
+  let batch = pageOf(groups);
+  for (const offset of [0, 32, 96]) {
+    assert.equal(batch.page.offset, offset);
+    assert.equal(batch.page.total, 120);
+    assert.equal(batch.page.stats.count, 120);
+    assert.deepEqual(batch.page.stats.unique, expected);
+    assert.deepEqual(stats.summary(batch.groups, [], 'score', batch.page), expected);
+    const legacy = { ...batch.page, stats: { count: 120, maxScore: '79.0', avgScore: '46.2' } };
+    const oldResponse = stats.summary(batch.groups, [], 'score', legacy);
+    if (!batch.page.next) {
+      assert.deepEqual(oldResponse, expected);
+      break;
+    }
+    assert.deepEqual(oldResponse, { count: '--', maxScore: '--', avgScore: '--' });
+    const next = pageOf(groups, batch.page.next);
+    assert.equal(next.page.stats, undefined);
+    batch = view.appendResultBatch(batch, next);
+  }
+  assert.deepEqual(batch.groups, groups);
+  assert.equal(batch.page.next, null);
+  assert.equal(view.resultPage(batch.groups[0], 4).members.at(-1).rank, 80);
 });
 
 test('32 interleaved rows appear first and the following batch preserves every rank and score', () => {
