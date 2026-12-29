@@ -117,6 +117,31 @@ try {
   sync(root, true);
   assert.equal(read('miniprogram/subpackages/workspace/' + workbench),
     'function example(a,b){const n=a+ +b;return n/ /a b/.test("a b")- -2;}');
+  const moduleSource = 'subpackages/scoring/pages/admin/modules/localNames.js';
+  const runModule = text => require('node:vm').runInNewContext(text + '\nJSON.stringify(example(5))');
+  const example = [
+    'const _0 = 4, sharedName = 3;',
+    'function example(inputValue) {',
+    '  const localNumber = inputValue + _0;',
+    '  const inputObject = { localNumber: 11, sharedName };',
+    '  const callbackName = () => localNumber;',
+    '  const { sharedName: unpackedValue } = inputObject;',
+    '  const nested = inputValue => inputValue + localNumber;',
+    '  return [inputObject.localNumber, inputObject["sharedName"], unpackedValue,',
+    '    nested(4), callbackName.name, callbackName(), { [inputValue]: localNumber }];',
+    '}'
+  ].join('\n');
+  put('miniprogram/subpackages/scoring/pages/admin/adminWorkbenchBehavior.js', "require('./modules/localNames')");
+  put('miniprogram/' + moduleSource, example);
+  const outputPath = 'miniprogram/subpackages/workspace/package-resources/' + moduleSource;
+  sync(root, true);
+  const small = read(outputPath);
+  assert.equal(runModule(small), runModule(example));
+  assert.ok(!small.includes('inputValue') && small.includes('localNumber:11') && small.includes('sharedName'));
+  assert.equal(read('miniprogram/' + moduleSource), example);
+  put('miniprogram/' + moduleSource, 'function example(inputValue){return eval("inputValue")}');
+  sync(root, true);
+  assert.ok(read(outputPath).includes('example(inputValue)'));
   put('miniprogram/subpackages/a/page.js', "require('../b/page'); Page({});");
   assert.throws(() => sync(root, true), /跨分包/);
   console.log('资源分包：真实入口、无效引用、共享副本、单一语言源、篡改拒绝及主包归属变化通过');

@@ -1,78 +1,78 @@
-const showActionIssue=require('../../../../../utils/actionFeedback');
-const appToast=require('../../../../../../../../utils/appToast');
-const scoringExtension=require('../../../../../locales/zh-CN/scoringExtension');
-const objectiveCopy=require('../../../../../locales/zh-CN/objectiveScoring');
-const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
-const adminCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
+const _0=require('../../../../../utils/actionFeedback');
+const _1=require('../../../../../../../../utils/appToast');
+const _2=require('../../../../../locales/zh-CN/scoringExtension');
+const _3=require('../../../../../locales/zh-CN/objectiveScoring');
+const _4=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/resultBehavior');
+const _5=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/admin');
 const{format:localeFormat}=require('../../../../../locales/runtime');
 
 
-const utils=require('./adminUtils');
-const{emptyResultFilters,toNumber,clampNumber,formatScoreFixed3,buildProgressFillStyle,buildResultFilterOptions,getErrorText}=utils;
+const _6=require('./adminUtils');
+const{emptyResultFilters,toNumber,clampNumber,formatScoreFixed3,buildProgressFillStyle,buildResultFilterOptions,getErrorText}=_6;
 const{saveAndShareFile}=require('../../../../../utils/tableFile');
-const orgSession=require('../../../../../../../../utils/orgSession');
+const _7=require('../../../../../../../../utils/orgSession');
 const{namedGroups}=require('../../../../../utils/workGroupScope');
 const{groupLabels}=require('../../../../../utils/workGroupLabels');
-const pickerCopy=require('../../../../../../../../locales/zh-CN/personnelPicker');
+const _8=require('../../../../../../../../locales/zh-CN/personnelPicker');
 const{roleTags}=require('../../../../../components/personnel-picker/personnelPickerModel');
 const{formatAuditTime,formatAuditDetailTime}=require('../../../../../../../../utils/api');
-const resultFeedbackCopy=require('../../../../../locales/zh-CN/scoreDashboard');
+const _9=require('../../../../../locales/zh-CN/scoreDashboard');
 const{buildScoreDashboard,buildScoreComparisons,dashboardGradient,overviewRowsComplete,rankOverviewRows}=require('../../../../../utils/scoreDashboard');
-const requestFeedback=require('../../../../../../../../locales/zh-CN/requestFeedback');
+const _a=require('../../../../../../../../locales/zh-CN/requestFeedback');
 
 
 function scoreResultNotice(error,exporting=false){
 if(!error)return'';
-if(error.statusCode===403||error.status==='forbidden')return requestFeedback.forbidden;
-if(error.statusCode===409&&error.status==='results_changed')return resultFeedbackCopy.resultChanged(exporting);
+if(error.statusCode===403||error.status==='forbidden')return _a.forbidden;
+if(error.statusCode===409&&error.status==='results_changed')return _9.resultChanged(exporting);
 return'';
 }
 
-function invalidateResultDrill(page){
-page.targetRecordLoadToken='';
-page.recordDetailLoadToken='';
-orgSession.beginRequest(page,'departmentScorers');
-orgSession.beginRequest(page,'scorerTargetPopup');
+function invalidateResultDrill(_b){
+_b.targetRecordLoadToken='';
+_b.recordDetailLoadToken='';
+_7.beginRequest(_b,'departmentScorers');
+_7.beginRequest(_b,'scorerTargetPopup');
 }
 
-function showRevokeRefreshError(error,fallback){
-appToast.showModal({
-title:localeCopy.copy_d08849e510,
-content:scoreResultNotice(error)||fallback,
+function showRevokeRefreshError(error,_c){
+_1.showModal({
+title:_4.copy_d08849e510,
+content:scoreResultNotice(error)||_c,
 showCancel:false
 });
 }
 
-function containsRevokedRecord(page,rows){
-return page._revokedScoreIds&&rows.some(row=>page._revokedScoreIds.has(row.recordId));
+function containsRevokedRecord(_b,_d){
+return _b._revokedScoreIds&&_d.some(row=>_b._revokedScoreIds.has(row.recordId));
 }
 
 const isAllValue=(value)=> !value
-||value===localeCopy.copy_31d4595959
-||value===localeCopy.copy_68f7277730
-||value===localeCopy.copy_55780718f9
-||value===localeCopy.copy_f54076411e
-||value===localeCopy.copy_40fc2b38e6
-||value===localeCopy.copy_03a3d115c7;
+||value===_4.copy_31d4595959
+||value===_4.copy_68f7277730
+||value===_4.copy_55780718f9
+||value===_4.copy_f54076411e
+||value===_4.copy_40fc2b38e6
+||value===_4.copy_03a3d115c7;
 
 function allWorkGroups(){
-return{label:localeCopy.copy_31d4595959,value:localeCopy.copy_31d4595959,departmentName:''};
+return{label:_4.copy_31d4595959,value:_4.copy_31d4595959,departmentName:''};
 }
 
 
-function resultGroupLabels(page,groups){
-if(!groups.some(row=>row.departmentName&&String(row.name||'').includes('·'))){
-return groups.map(row=>row.name||'');
+function resultGroupLabels(_b,_e){
+if(!_e.some(row=>row.departmentName&&String(row.name||'').includes('·'))){
+return _e.map(row=>row.name||'');
 }
-const directory=page.buildWorkGroupFilterOptions(localeCopy.copy_31d4595959).slice(1)
+const _f=_b.buildWorkGroupFilterOptions(_4.copy_31d4595959).slice(1)
 .map(row=>({name:row.label,departmentName:row.departmentName}));
-return groupLabels(groups.concat(directory),pickerCopy.groupWithDepartment).slice(0,groups.length);
+return groupLabels(_e.concat(_f),_8.groupWithDepartment).slice(0,_e.length);
 }
 
-function departmentScorerRows(page,scorers,groupName){
-const groupNames=resultGroupLabels(page,scorers.map(item=>item.scorerHistoricalAssignmentUnavailable
+function departmentScorerRows(_b,_g,groupName){
+const _h=resultGroupLabels(_b,_g.map(item=>item.scorerHistoricalAssignmentUnavailable
 ?{}:{name:item.workGroup,departmentName:item.department||groupName}));
-return scorers.map((item,index)=>{
+return _g.map((item,index)=>{
 const expectedCount=Math.max(0,Math.floor(toNumber(item.expectedCount,0)));
 const submittedCount=Math.max(0,Math.floor(toNumber(item.submittedCount,0)));
 const pendingCount=Math.max(expectedCount-submittedCount,0);
@@ -82,93 +82,93 @@ expectedCount,
 submittedCount,
 pendingCount,
 resultTags:item.scorerHistoricalAssignmentUnavailable?[]:roleTags({
-identityCategoryName:item.identity,workGroupName:groupNames[index]
+identityCategoryName:item.identity,workGroupName:_h[index]
 }),
-detailText:item.scorerHistoricalAssignmentUnavailable?localeCopy.historicalAssignmentUnavailable:localeCopy.copy_2b4df49497,
+detailText:item.scorerHistoricalAssignmentUnavailable?_4.historicalAssignmentUnavailable:_4.copy_2b4df49497,
 completionText:`${submittedCount}/${expectedCount}`,
 progressPercentText:`${expectedCount?Math.round((submittedCount/expectedCount)*100):100}%`,
 progressFillStyle:buildProgressFillStyle(expectedCount?(submittedCount/expectedCount)*100:100),
-statusText:pendingCount>0?localeCopy.copy_8d112a0e5f:localeCopy.copy_2220286f1c,
+statusText:pendingCount>0?_4.copy_8d112a0e5f:_4.copy_2220286f1c,
 statusClass:pendingCount>0?'status-pending':'status-completed'
 };
 });
 }
 
 
-function resultDrillCurrent(page,visit){
-return page._resultDrillVisit===visit&&page._pageVisible!==false
-&&page.data.activeTab==='results'&&page.data.currentActivityId===visit.activityId
-&&page._pageVisibilityGeneration===visit.generation&&page._tabRun===visit.tabRun;
+function resultDrillCurrent(_b,_i){
+return _b._resultDrillVisit===_i&&_b._pageVisible!==false
+&&_b.data.activeTab==='results'&&_b.data.currentActivityId===_i.activityId
+&&_b._pageVisibilityGeneration===_i.generation&&_b._tabRun===_i.tabRun;
 }
 
-function revealResultDrill(page){
-if(typeof wx==='undefined'|| !wx.pageScrollTo|| !wx.nextTick|| !page.createSelectorQuery)return;
-const visit={activityId:page.data.currentActivityId,generation:page._pageVisibilityGeneration,tabRun:page._tabRun};
-page._resultDrillVisit=visit;
-positionResultDrill(page,visit);
-return visit;
+function revealResultDrill(_b){
+if(typeof wx==='undefined'|| !wx.pageScrollTo|| !wx.nextTick|| !_b.createSelectorQuery)return;
+const _i={activityId:_b.data.currentActivityId,generation:_b._pageVisibilityGeneration,tabRun:_b._tabRun};
+_b._resultDrillVisit=_i;
+positionResultDrill(_b,_i);
+return _i;
 }
 
 
-function positionResultDrill(page,visit,loaded=false){
-if(!visit||(loaded&& !visit.needsRoom))return;
+function positionResultDrill(_b,_i,loaded=false){
+if(!_i||(loaded&& !_i.needsRoom))return;
 wx.nextTick(()=>{
-if(!resultDrillCurrent(page,visit)||visit.closing)return;
-const query=page.createSelectorQuery();
-query.select('.result-drill-header').boundingClientRect();
-query.selectViewport().scrollOffset();
-query.exec(results=>{
-if(!resultDrillCurrent(page,visit)||visit.closing|| !results|| !results[0]|| !results[1])return;
-const header=results[0],scrollTop=Number(results[1].scrollTop);
-if(!Number.isFinite(header.top)|| !Number.isFinite(scrollTop))return;
-const inset=Number(page.data.navTopPx)||0;
-const info=wx.getWindowInfo&&wx.getWindowInfo()||{};
-const bottom=Math.min(info.windowHeight,info.safeArea&&info.safeArea.bottom||info.windowHeight);
+if(!resultDrillCurrent(_b,_i)||_i.closing)return;
+const _j=_b.createSelectorQuery();
+_j.select('.result-drill-header').boundingClientRect();
+_j.selectViewport().scrollOffset();
+_j.exec(_k=>{
+if(!resultDrillCurrent(_b,_i)||_i.closing|| !_k|| !_k[0]|| !_k[1])return;
+const _l=_k[0],_m=Number(_k[1].scrollTop);
+if(!Number.isFinite(_l.top)|| !Number.isFinite(_m))return;
+const _n=Number(_b.data.navTopPx)||0;
+const _o=wx.getWindowInfo&&wx.getWindowInfo()||{};
+const _p=Math.min(_o.windowHeight,_o.safeArea&&_o.safeArea.bottom||_o.windowHeight);
 
-const listHeight=Math.min(info.windowHeight*0.44,bottom-inset-(header.bottom-header.top));
+const _q=Math.min(_o.windowHeight*0.44,_p-_n-(_l.bottom-_l.top));
 if(loaded){
-if(scrollTop<visit.scrollTop-1||scrollTop>=visit.destination-1)return;
-visit.needsRoom=false;
+if(_m<_i.scrollTop-1||_m>=_i.destination-1)return;
+_i.needsRoom=false;
 }else{
-visit.scrollTop=scrollTop;
+_i.scrollTop=_m;
 }
-if(header.top>=inset&&header.bottom+listHeight<=bottom)return;
-visit.destination=Math.max(0,header.top+scrollTop-inset);
-visit.needsRoom= !loaded&&visit.destination>scrollTop&&
-(page.data.targetRecordLoading||page.data.departmentScorerLoading);
-wx.pageScrollTo({scrollTop:visit.destination,duration:0});
+if(_l.top>=_n&&_l.bottom+_q<=_p)return;
+_i.destination=Math.max(0,_l.top+_m-_n);
+_i.needsRoom= !loaded&&_i.destination>_m&&
+(_b.data.targetRecordLoading||_b.data.departmentScorerLoading);
+wx.pageScrollTo({scrollTop:_i.destination,duration:0});
 });
 });
 }
 
-function returnFromResultDrill(page){
-const visit=page._resultDrillVisit;
-if(!visit)return;
-visit.closing=true;
-if(!resultDrillCurrent(page,visit)|| !Number.isFinite(visit.scrollTop)){
-page._resultDrillVisit=null;
+function returnFromResultDrill(_b){
+const _i=_b._resultDrillVisit;
+if(!_i)return;
+_i.closing=true;
+if(!resultDrillCurrent(_b,_i)|| !Number.isFinite(_i.scrollTop)){
+_b._resultDrillVisit=null;
 return;
 }
 wx.nextTick(()=>{
-if(!resultDrillCurrent(page,visit))return;
-page._resultDrillVisit=null;
-wx.pageScrollTo({scrollTop:visit.scrollTop,duration:0});
+if(!resultDrillCurrent(_b,_i))return;
+_b._resultDrillVisit=null;
+wx.pageScrollTo({scrollTop:_i.scrollTop,duration:0});
 });
 }
 
 function colorBar(bar){
-const point=bar.offset==null?bar.percent:bar.offset+(Number(bar.value)<0?0:bar.percent);
-const colors=dashboardGradient(point);
-return{...bar,fill:'linear-gradient(90deg, '+colors.start+', '+colors.end+')'};
+const _r=bar.offset==null?bar.percent:bar.offset+(Number(bar.value)<0?0:bar.percent);
+const _s=dashboardGradient(_r);
+return{...bar,fill:'linear-gradient(90deg, '+_s.start+', '+_s.end+')'};
 }
 
-function multipleRoles(rows){
-if(!Array.isArray(rows))return false;
-const roles=new Map();
-return rows.some(row=>{
+function multipleRoles(_d){
+if(!Array.isArray(_d))return false;
+const _t=new Map();
+return _d.some(row=>{
 if(!row|| !row.personId|| !row.assignmentId)return false;
-if(roles.has(row.personId))return roles.get(row.personId)!==row.assignmentId;
-roles.set(row.personId,row.assignmentId);
+if(_t.has(row.personId))return _t.get(row.personId)!==row.assignmentId;
+_t.set(row.personId,row.assignmentId);
 return false;
 });
 }
@@ -177,77 +177,77 @@ module.exports=Behavior({
 data:{
 resultDashboard:null,
 dashboardLabels:{
-scorerTotal:resultFeedbackCopy.scorerTotal,scorerDone:resultFeedbackCopy.scorerDone,
-targetTotal:resultFeedbackCopy.targetTotal,targetScored:resultFeedbackCopy.targetScored,
-scoringCompleted:resultFeedbackCopy.scoringCompleted,multipleRoles:resultFeedbackCopy.multipleRoles,
-dimension:resultFeedbackCopy.comparison.dimensionLabel,metric:resultFeedbackCopy.comparison.metricLabel
+scorerTotal:_9.scorerTotal,scorerDone:_9.scorerDone,
+targetTotal:_9.targetTotal,targetScored:_9.targetScored,
+scoringCompleted:_9.scoringCompleted,multipleRoles:_9.multipleRoles,
+dimension:_9.comparison.dimensionLabel,metric:_9.comparison.metricLabel
 }
 },
 methods:{
-prepareResultDashboard(result,mode){
-const input={
-mode,objectMode:this.data.resultTargetKind==='object',stats:result.stats,
-rows:result.overviewRows,departments:result.completionBoards&&result.completionBoards.departments,
-scorerRows:result.scorerCompletionRows
+prepareResultDashboard(_u,mode){
+const _v={
+mode,objectMode:this.data.resultTargetKind==='object',stats:_u.stats,
+rows:_u.overviewRows,departments:_u.completionBoards&&_u.completionBoards.departments,
+scorerRows:_u.scorerCompletionRows
 };
-const panels=buildScoreDashboard(input,resultFeedbackCopy);
-for(const panel of panels){
+const _w=buildScoreDashboard(_v,_9);
+for(const panel of _w){
 if(panel.percent!=null)panel.colors=dashboardGradient(panel.percent);
 panel.bars=panel.bars.map(colorBar);
 panel.bins=panel.bins.map(colorBar);
 }
-this._scoreComparisons=buildScoreComparisons(input,resultFeedbackCopy);
-if(this._scoreComparisons.length)panels.push(this.comparisonPanel());
-this._resultDashboardPanels=panels;
-if(!panels.length)return null;
-const index=panels.findIndex(panel=>panel.key===this._resultDashboardKey)+1;
-this._resultDashboardKey=index?panels[index-1].key:'';
-const scoped=['department','identity','workGroup','groupName','sourceType']
+this._scoreComparisons=buildScoreComparisons(_v,_9);
+if(this._scoreComparisons.length)_w.push(this.comparisonPanel());
+this._resultDashboardPanels=_w;
+if(!_w.length)return null;
+const index=_w.findIndex(panel=>panel.key===this._resultDashboardKey)+1;
+this._resultDashboardKey=index?_w[index-1].key:'';
+const _x=['department','identity','workGroup','groupName','sourceType']
 .some(field=> !isAllValue(this.data.resultFilters[field]));
 return{
-label:resultFeedbackCopy.label,index,panel:panels[index-1]||null,
-scope:scoped?resultFeedbackCopy.scope:'',
-multiple:multipleRoles(mode==='completion'?input.scorerRows:input.rows),
-options:[resultFeedbackCopy.tabs.summary,...panels.map(panel=>panel.label)]
+label:_9.label,index,panel:_w[index-1]||null,
+scope:_x?_9.scope:'',
+multiple:multipleRoles(mode==='completion'?_v.scorerRows:_v.rows),
+options:[_9.tabs.summary,..._w.map(panel=>panel.label)]
 };
 },
 
 comparisonPanel(){
-const groups=this._scoreComparisons;
-const dimension=Math.max(0,groups.findIndex(group=>group.key===this._comparisonDimension));
-const group=groups[dimension];
+const _e=this._scoreComparisons;
+const dimension=Math.max(0,_e.findIndex(group=>group.key===this._comparisonDimension));
+const group=_e[dimension];
 const metric=Math.max(0,group.metrics.findIndex(chart=>chart.key===this._comparisonMetric));
-const selected=group.metrics[metric];
-const chart={...selected,rows:selected.rows.map(colorBar)};
+const _y=group.metrics[metric];
+const chart={..._y,rows:_y.rows.map(colorBar)};
 this._comparisonDimension=group.key;
 this._comparisonMetric=chart.key;
 return{
-key:'comparison',label:resultFeedbackCopy.tabs.comparison,dimension,metric,chart,
-dimensions:groups.map(item=>item.label),metrics:group.metrics.map(item=>item.label)
+key:'comparison',label:_9.tabs.comparison,dimension,metric,chart,
+dimensions:_e.map(item=>item.label),metrics:group.metrics.map(item=>item.label)
 };
 },
 
-onComparisonChange(event){
-const dashboard=this.data.resultDashboard;
-if(!dashboard|| !dashboard.panel||dashboard.panel.key!=='comparison'||this.data.loadingMap.results)return;
-const index=Number(event.detail.value);
-const field=event.currentTarget.dataset.field;
-if(!Number.isInteger(index)||index<0||index===dashboard.panel[field])return;
-const groups=this._scoreComparisons;
-if(field==='dimension'&&groups[index])this._comparisonDimension=groups[index].key;
-else if(field==='metric'&&groups[dashboard.panel.dimension].metrics[index]){
-this._comparisonMetric=groups[dashboard.panel.dimension].metrics[index].key;
+onComparisonChange(_z){
+const _10=this.data.resultDashboard;
+if(!_10|| !_10.panel||_10.panel.key!=='comparison'||this.data.loadingMap.results)return;
+const index=Number(_z.detail.value);
+const field=_z.currentTarget.dataset.field;
+if(!Number.isInteger(index)||index<0||index===_10.panel[field])return;
+const _e=this._scoreComparisons;
+if(field==='dimension'&&_e[index])this._comparisonDimension=_e[index].key;
+else if(field==='metric'&&_e[_10.panel.dimension].metrics[index]){
+this._comparisonMetric=_e[_10.panel.dimension].metrics[index].key;
 }else return;
-const next=this.comparisonPanel();
-this._resultDashboardPanels[dashboard.index-1]=next;
-this.setData({'resultDashboard.panel':next});
+const _11=this.comparisonPanel();
+this._resultDashboardPanels[_10.index-1]=_11;
+this.setData({'resultDashboard.panel':_11});
 },
 
-onResultDashboardChange(event){
-const dashboard=this.data.resultDashboard;
-const index=Number(event.detail.value);
-if(!dashboard|| !Number.isInteger(index)||index<0||index>=dashboard.options.length
-||index===dashboard.index||this.data.loadingMap.results)return;
+onResultDashboardChange(_z){
+const _10=this.data.resultDashboard;
+const index=Number(_z.detail.value);
+if(!_10|| !Number.isInteger(index)||index<0||index>=_10.options.length
+||index===_10.index||this.data.loadingMap.results)return;
 this._resultDashboardKey=index?this._resultDashboardPanels[index-1].key:'';
 this.setData({
 'resultDashboard.index':index,
@@ -255,33 +255,33 @@ this.setData({
 });
 },
 
-updateObjectResultOptions(result){
-const rows=result.overviewRows||[];
-const options=result.filterOptions||{};
-const filters=this.data.resultFilters;
-const targetKind=result.activity&&result.activity.targetKind||this.data.currentActivityTargetKind||'person';
-const object=targetKind==='object'&&filters.viewMode!=='completion';
+updateObjectResultOptions(_u){
+const _d=_u.overviewRows||[];
+const options=_u.filterOptions||{};
+const _12=this.data.resultFilters;
+const _13=_u.activity&&_u.activity.targetKind||this.data.currentActivityTargetKind||'person';
+const _14=_13==='object'&&_12.viewMode!=='completion';
 this._personResultSortOptions=this._personResultSortOptions||this.data.resultSortOptions||[];
-const sortOptions=object?this._personResultSortOptions.slice(0,2):this._personResultSortOptions;
-const groups=buildResultFilterOptions(options.objectGroups||Array.from(new Set(rows.map(row=>row.groupName))));
-const sources=(options.sourceTypes||Array.from(new Set(rows.map(row=>row.sourceType||'custom')))).filter(Boolean);
-const patch={
-resultSortOptions:sortOptions,resultTargetKind:targetKind,
-resultObjectGroupOptions:groups,
-resultObjectSourceOptions:buildResultFilterOptions(sources),
-resultObjectSourceLabels:buildResultFilterOptions(sources.map(type=>scoringExtension.sourceTypes[type]||scoringExtension.customObjects))
+const _15=_14?this._personResultSortOptions.slice(0,2):this._personResultSortOptions;
+const _e=buildResultFilterOptions(options.objectGroups||Array.from(new Set(_d.map(row=>row.groupName))));
+const _16=(options.sourceTypes||Array.from(new Set(_d.map(row=>row.sourceType||'custom')))).filter(Boolean);
+const _17={
+resultSortOptions:_15,resultTargetKind:_13,
+resultObjectGroupOptions:_e,
+resultObjectSourceOptions:buildResultFilterOptions(_16),
+resultObjectSourceLabels:buildResultFilterOptions(_16.map(_18=>_2.sourceTypes[_18]||_2.customObjects))
 };
-if(!sortOptions.some(item=>item.value===filters.sortMode)){
-patch['resultFilters.sortMode']='score_desc';
-patch.resultSortLabel=localeCopy.copy_60c630a885;
+if(!_15.some(item=>item.value===_12.sortMode)){
+_17['resultFilters.sortMode']='score_desc';
+_17.resultSortLabel=_4.copy_60c630a885;
 }
 
-const clearGroup=object&&Array.isArray(options.objectGroups)&& !isAllValue(filters.groupName)&& !groups.includes(filters.groupName);
-const clearSource=object&&Array.isArray(options.sourceTypes)&& !isAllValue(filters.sourceType)&& !sources.includes(filters.sourceType);
-if(clearGroup)patch['resultFilters.groupName']=localeCopy.copy_31d4595959;
-if(clearSource)patch['resultFilters.sourceType']=localeCopy.copy_31d4595959;
-this.setData(patch);
-return clearGroup||clearSource;
+const _19=_14&&Array.isArray(options.objectGroups)&& !isAllValue(_12.groupName)&& !_e.includes(_12.groupName);
+const _1a=_14&&Array.isArray(options.sourceTypes)&& !isAllValue(_12.sourceType)&& !_16.includes(_12.sourceType);
+if(_19)_17['resultFilters.groupName']=_4.copy_31d4595959;
+if(_1a)_17['resultFilters.sourceType']=_4.copy_31d4595959;
+this.setData(_17);
+return _19||_1a;
 },
 invalidateScoreResultsCache(){
 this._resultChoices=null;
@@ -289,7 +289,7 @@ this._scoreResultsLoadedKey='';
 this._scoreResultsLoadedAt=0;
 },
 
-clearScoreResultsState(extraState,options={}){
+clearScoreResultsState(_1b,options={}){
 this._resultDashboardKey='';
 this._comparisonDimension=this._comparisonMetric='';
 this._scoreComparisons=null;
@@ -310,16 +310,16 @@ this.setData({
 resultDashboard:null,
 resultTargetKind:this.data.currentActivityTargetKind||'person',
 ...(options.keepChoices?{}:{
-resultObjectGroupOptions:[localeCopy.copy_31d4595959],
-resultObjectSourceOptions:[localeCopy.copy_31d4595959],
-resultObjectSourceLabels:[localeCopy.copy_31d4595959],
-resultFilterOptions:{departments:[localeCopy.copy_31d4595959],identities:[localeCopy.copy_31d4595959],workGroups:[allWorkGroups()]}
+resultObjectGroupOptions:[_4.copy_31d4595959],
+resultObjectSourceOptions:[_4.copy_31d4595959],
+resultObjectSourceLabels:[_4.copy_31d4595959],
+resultFilterOptions:{departments:[_4.copy_31d4595959],identities:[_4.copy_31d4595959],workGroups:[allWorkGroups()]}
 }),
 ...(options.keepFilters?{}:{
-'resultFilters.department':localeCopy.copy_31d4595959,
-'resultFilters.identity':localeCopy.copy_31d4595959,
-'resultFilters.workGroup':localeCopy.copy_31d4595959,
-'resultFilters.groupName':localeCopy.copy_31d4595959,'resultFilters.sourceType':localeCopy.copy_31d4595959
+'resultFilters.department':_4.copy_31d4595959,
+'resultFilters.identity':_4.copy_31d4595959,
+'resultFilters.workGroup':_4.copy_31d4595959,
+'resultFilters.groupName':_4.copy_31d4595959,'resultFilters.sourceType':_4.copy_31d4595959
 }),
 scoreResultsRaw:{
 overviewRows:[],calculationRows:[],detailRows:[],recordRows:[],scorerCompletionRows:[],
@@ -352,7 +352,7 @@ scorerTargetPopupVisible:false,
 scorerTargetPopupTitle:'',
 scorerTargetPopupLoading:false,
 scorerTargetPopupRows:[],
-...(extraState||{})
+...(_1b||{})
 });
 },
 
@@ -363,35 +363,35 @@ this.loadScoreResults({nocache:true});
 
 async loadScoreResults(options){
 options=options||{};
-const viewMode=this.data.resultFilters.viewMode||'overview';
-if(this.data.authorizationEnforced&& !(viewMode==='completion'?this.data.canReadScoreTasks:this.data.canReadScoreResults))return;
-const loadToken=(this._resultLoadSeq||0)+1;
-this._resultLoadSeq=loadToken;
-this.resultLoadToken=loadToken;
+const _1c=this.data.resultFilters.viewMode||'overview';
+if(this.data.authorizationEnforced&& !(_1c==='completion'?this.data.canReadScoreTasks:this.data.canReadScoreResults))return;
+const _1d=(this._resultLoadSeq||0)+1;
+this._resultLoadSeq=_1d;
+this.resultLoadToken=_1d;
 const activityId=this.data.currentActivityId;
-const requestSnapshot=orgSession.getSnapshot();
-const generation=this._pageVisibilityGeneration;
-const choicesKey=JSON.stringify([requestSnapshot.orgId,requestSnapshot.contextId,activityId,viewMode,generation]);
-if(this._resultChoices&&this._resultChoices.key!==choicesKey)this._resultChoices=null;
-let preserveExistingResult=false;
-const tabRun=this._tabRun;
-const requestIsCurrent=()=>this.resultLoadToken===loadToken
-&&this._pageVisible!==false&&this._tabRun===tabRun
-&&this._pageVisibilityGeneration===generation
+const _1e=_7.getSnapshot();
+const _1f=this._pageVisibilityGeneration;
+const _1g=JSON.stringify([_1e.orgId,_1e.contextId,activityId,_1c,_1f]);
+if(this._resultChoices&&this._resultChoices.key!==_1g)this._resultChoices=null;
+let _1h=false;
+const _1i=this._tabRun;
+const requestIsCurrent=()=>this.resultLoadToken===_1d
+&&this._pageVisible!==false&&this._tabRun===_1i
+&&this._pageVisibilityGeneration===_1f
 &&this.data.currentActivityId===activityId
-&&orgSession.isCurrent(requestSnapshot);
+&&_7.isCurrent(_1e);
 const reportFailure=error=>{
-const notice=scoreResultNotice(error);
+const _1j=scoreResultNotice(error);
 if(options.afterRevoke){
-const keepChoices=notice!==requestFeedback.forbidden;
+const keepChoices=_1j!==_a.forbidden;
 this.clearScoreResultsState(null,{keepFilters:keepChoices,keepChoices});
-if(!error|| !error.silent)showRevokeRefreshError(error,localeCopy.copy_c59ab1ce4a);
+if(!error|| !error.silent)showRevokeRefreshError(error,_4.copy_c59ab1ce4a);
 return;
 }
-if(!preserveExistingResult||notice)this.clearScoreResultsState();
+if(!_1h||_1j)this.clearScoreResultsState();
 if(error&&(error.silent||error.status==='activity_not_found'))return;
-if(notice|| !preserveExistingResult){
-appToast.showToast({title:notice||getErrorText(error,localeCopy.copy_c59ab1ce4a),icon:'none'});
+if(_1j|| !_1h){
+_1.showToast({title:_1j||getErrorText(error,_4.copy_c59ab1ce4a),icon:'none'});
 }
 };
 
@@ -400,96 +400,96 @@ this.clearScoreResultsState();
 this.setLoading('results',false);
 return;
 }
-const readRows=filters=>this.callCloud('getScoreResults',{
+const readRows=_12=>this.callCloud('getScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
-dataType:viewMode,
+dataType:_1c,
 nocache:options.nocache===true,
 filters:{
-department:filters.department,identity:filters.identity,workGroup:filters.workGroup,
-groupName:filters.groupName||localeCopy.copy_31d4595959,sourceType:filters.sourceType||localeCopy.copy_31d4595959
+department:_12.department,identity:_12.identity,workGroup:_12.workGroup,
+groupName:_12.groupName||_4.copy_31d4595959,sourceType:_12.sourceType||_4.copy_31d4595959
 }
 },{timeout:30000});
 
 try{
-let unfiltered;
-const filters=this.data.resultFilters;
+let _1k;
+const _12=this.data.resultFilters;
 
-if(![filters.department,filters.identity,filters.workGroup].every(isAllValue)){
+if(![_12.department,_12.identity,_12.workGroup].every(isAllValue)){
 
 if(!this._resultChoices&&(
-(!isAllValue(filters.department)&& !(this.data.departmentList||[]).length)
-||(!isAllValue(filters.identity)&& !(this.data.identityList||[]).length)
-||(!isAllValue(filters.workGroup)&& !(this.data.workGroupList||[]).length)
+(!isAllValue(_12.department)&& !(this.data.departmentList||[]).length)
+||(!isAllValue(_12.identity)&& !(this.data.identityList||[]).length)
+||(!isAllValue(_12.workGroup)&& !(this.data.workGroupList||[]).length)
 )){
 this.setLoading('results',true);
-unfiltered=await readRows(emptyResultFilters());
+_1k=await readRows(emptyResultFilters());
 if(!requestIsCurrent())return;
-if(!unfiltered||unfiltered.status!=='success')return reportFailure(unfiltered);
+if(!_1k||_1k.status!=='success')return reportFailure(_1k);
 }
-const available=this.resultPeopleOptions(unfiltered,choicesKey);
-const reset={};
-if(!isAllValue(filters.department)&& !available.departments.includes(filters.department))reset.department=localeCopy.copy_31d4595959;
-if(!isAllValue(filters.identity)&& !available.identities.includes(filters.identity))reset.identity=localeCopy.copy_31d4595959;
-if(!isAllValue(filters.workGroup)&&(reset.department||isAllValue(filters.department)
-|| !available.workGroups.some(item=>item.departmentName===filters.department&&item.label===filters.workGroup))){
-reset.workGroup=localeCopy.copy_31d4595959;
+const _1l=this.resultPeopleOptions(_1k,_1g);
+const _1m={};
+if(!isAllValue(_12.department)&& !_1l.departments.includes(_12.department))_1m.department=_4.copy_31d4595959;
+if(!isAllValue(_12.identity)&& !_1l.identities.includes(_12.identity))_1m.identity=_4.copy_31d4595959;
+if(!isAllValue(_12.workGroup)&&(_1m.department||isAllValue(_12.department)
+|| !_1l.workGroups.some(item=>item.departmentName===_12.department&&item.label===_12.workGroup))){
+_1m.workGroup=_4.copy_31d4595959;
 }
-if(unfiltered||Object.keys(reset).length){
-if(reset.department)available.workGroups=this.buildWorkGroupFilterOptions(reset.department);
-this.setData({resultFilters:{...filters,...reset},resultFilterOptions:available});
+if(_1k||Object.keys(_1m).length){
+if(_1m.department)_1l.workGroups=this.buildWorkGroupFilterOptions(_1m.department);
+this.setData({resultFilters:{..._12,..._1m},resultFilterOptions:_1l});
 }
 }
-const resultRequestKey=JSON.stringify([
-generation,
-requestSnapshot.orgId||'',
-requestSnapshot.contextId||'',
+const _1n=JSON.stringify([
+_1f,
+_1e.orgId||'',
+_1e.contextId||'',
 activityId||'',
-viewMode,
+_1c,
 this.data.resultFilters.department||'',
 this.data.resultFilters.identity||'',
 this.data.resultFilters.workGroup||'',this.data.resultFilters.groupName||'',this.data.resultFilters.sourceType||''
 ]);
-const hasMatchingResult=this._scoreResultsLoadedKey===resultRequestKey;
-const loadedRecently=hasMatchingResult
+const _1o=this._scoreResultsLoadedKey===_1n;
+const _1p=_1o
 &&Date.now()-Number(this._scoreResultsLoadedAt||0)<60000;
-if(options.reuseExisting===true&&loadedRecently){
+if(options.reuseExisting===true&&_1p){
 this.setData({resultFilterOptions:this.resultPeopleOptions()});
 return;
 }
-preserveExistingResult=options.reuseExisting===true&&hasMatchingResult;
-this.setLoading('results',!preserveExistingResult);
+_1h=options.reuseExisting===true&&_1o;
+this.setLoading('results',!_1h);
 
-if(viewMode==='overview'||viewMode==='completion'){
-const scoped=this.data.resultFilters;
-const full=[scoped.department,scoped.identity,scoped.workGroup,scoped.groupName,scoped.sourceType].every(isAllValue);
-const result=unfiltered&&full?unfiltered:await readRows(scoped);
+if(_1c==='overview'||_1c==='completion'){
+const _x=this.data.resultFilters;
+const _1q=[_x.department,_x.identity,_x.workGroup,_x.groupName,_x.sourceType].every(isAllValue);
+const _u=_1k&&_1q?_1k:await readRows(_x);
 if(!requestIsCurrent())return;
-if(!result||result.status!=='success')return reportFailure(result);
+if(!_u||_u.status!=='success')return reportFailure(_u);
 
-if(this.updateObjectResultOptions(result)){
+if(this.updateObjectResultOptions(_u)){
 
 return this.loadScoreResults({nocache:true,afterRevoke:options.afterRevoke});
 }
 this.setData({
-'scoreResultsRaw.stats':result.stats||{},
-resultDashboard:this.prepareResultDashboard(result,viewMode),
-...(viewMode==='overview'?{
-'scoreResultsRaw.overviewRows':result.overviewRows||[],
-'scoreResultsRaw.overviewComplete':overviewRowsComplete(result)
+'scoreResultsRaw.stats':_u.stats||{},
+resultDashboard:this.prepareResultDashboard(_u,_1c),
+...(_1c==='overview'?{
+'scoreResultsRaw.overviewRows':_u.overviewRows||[],
+'scoreResultsRaw.overviewComplete':overviewRowsComplete(_u)
 }:{
-'scoreResultsRaw.completionBoards':result.completionBoards||{departments:[]},
+'scoreResultsRaw.completionBoards':_u.completionBoards||{departments:[]},
 'scoreResultsRaw.scorerCompletionRows':[]
 }),
-resultFilterOptions:this.resultPeopleOptions(result,choicesKey)
+resultFilterOptions:this.resultPeopleOptions(_u,_1g)
 });
 this.applyScoreResultFilters();
-this._scoreResultsLoadedKey=resultRequestKey;
+this._scoreResultsLoadedKey=_1n;
 this._scoreResultsLoadedAt=Date.now();
-return result;
+return _u;
 }
 
-const mergedRows={
+const _1r={
 overviewRows:[],
 calculationRows:[],
 detailRows:[],
@@ -498,21 +498,21 @@ scorerCompletionRows:[]
 };
 
 let offset=0;
-let hasMore=true;
-let latestResult=null;
-let requestCount=0;
-const maxRequests=100;
-while(hasMore&&requestCount<maxRequests){
-const result=await this.callCloud('getScoreResults',{
+let _1s=true;
+let _1t=null;
+let _1u=0;
+const _1v=100;
+while(_1s&&_1u<_1v){
+const _u=await this.callCloud('getScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
-dataType:viewMode,
+dataType:_1c,
 offset,
 filters:{
 department:this.data.resultFilters.department,
 identity:this.data.resultFilters.identity,
 workGroup:this.data.resultFilters.workGroup,
-groupName:this.data.resultFilters.groupName||localeCopy.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||localeCopy.copy_31d4595959
+groupName:this.data.resultFilters.groupName||_4.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||_4.copy_31d4595959
 }
 },{timeout:30000});
 
@@ -520,143 +520,143 @@ if(!requestIsCurrent()){
 return;
 }
 
-if(result.status!=='success')return reportFailure(result);
+if(_u.status!=='success')return reportFailure(_u);
 
 
-if(this.updateObjectResultOptions(result)){
+if(this.updateObjectResultOptions(_u)){
 this.resetCurrentResultRows();
 return this.loadScoreResults({nocache:true});
 }
-latestResult=result;
+_1t=_u;
 
-const batchMap={
-overview:result.overviewRows||[],
-calculation:result.calculationRows||[],
-detail:result.detailRows||[],
-records:result.recordRows||[],
-completion:result.scorerCompletionRows||[]
+const _1w={
+overview:_u.overviewRows||[],
+calculation:_u.calculationRows||[],
+detail:_u.detailRows||[],
+records:_u.recordRows||[],
+completion:_u.scorerCompletionRows||[]
 };
 
-const batchRows=batchMap[viewMode]||[];
+const _1x=_1w[_1c]||[];
 
-if(viewMode==='overview'){
-mergedRows.overviewRows.push(...batchRows);
-}else if(viewMode==='calculation'){
-mergedRows.calculationRows.push(...batchRows);
-}else if(viewMode==='detail'){
-mergedRows.detailRows.push(...batchRows);
-}else if(viewMode==='records'){
-mergedRows.recordRows.push(...batchRows);
-}else if(viewMode==='completion'){
-mergedRows.scorerCompletionRows.push(...batchRows);
+if(_1c==='overview'){
+_1r.overviewRows.push(..._1x);
+}else if(_1c==='calculation'){
+_1r.calculationRows.push(..._1x);
+}else if(_1c==='detail'){
+_1r.detailRows.push(..._1x);
+}else if(_1c==='records'){
+_1r.recordRows.push(..._1x);
+}else if(_1c==='completion'){
+_1r.scorerCompletionRows.push(..._1x);
 }
 
-const setDataObj={
-'scoreResultsRaw.stats':result.stats||{},
-resultFilterOptions:this.resultPeopleOptions(result,choicesKey)
+const _1y={
+'scoreResultsRaw.stats':_u.stats||{},
+resultFilterOptions:this.resultPeopleOptions(_u,_1g)
 };
 
-if(viewMode==='overview'){
-setDataObj['scoreResultsRaw.overviewRows']=mergedRows.overviewRows;
+if(_1c==='overview'){
+_1y['scoreResultsRaw.overviewRows']=_1r.overviewRows;
 }
 
-if(viewMode==='calculation'){
-setDataObj['scoreResultsRaw.calculationRows']=mergedRows.calculationRows;
+if(_1c==='calculation'){
+_1y['scoreResultsRaw.calculationRows']=_1r.calculationRows;
 }
 
-if(viewMode==='detail'){
-setDataObj['scoreResultsRaw.detailRows']=mergedRows.detailRows;
+if(_1c==='detail'){
+_1y['scoreResultsRaw.detailRows']=_1r.detailRows;
 }
 
-if(viewMode==='records'){
-setDataObj['scoreResultsRaw.recordRows']=mergedRows.recordRows;
+if(_1c==='records'){
+_1y['scoreResultsRaw.recordRows']=_1r.recordRows;
 }
 
-if(viewMode==='completion'){
-setDataObj['scoreResultsRaw.scorerCompletionRows']=mergedRows.scorerCompletionRows;
-setDataObj['scoreResultsRaw.completionBoards']=result.completionBoards||{
+if(_1c==='completion'){
+_1y['scoreResultsRaw.scorerCompletionRows']=_1r.scorerCompletionRows;
+_1y['scoreResultsRaw.completionBoards']=_u.completionBoards||{
 departments:[]
 };
 }
 
-this.setData(setDataObj);
+this.setData(_1y);
 
 this.applyScoreResultFilters();
 
-hasMore= !!(result.pagination&&result.pagination.hasMore);
-const nextOffset=result.pagination?Number(result.pagination.nextOffset||0):0;
+_1s= !!(_u.pagination&&_u.pagination.hasMore);
+const _1z=_u.pagination?Number(_u.pagination.nextOffset||0):0;
 
-if(!batchRows.length||nextOffset<=offset){
-hasMore=false;
+if(!_1x.length||_1z<=offset){
+_1s=false;
 }else{
-offset=nextOffset;
+offset=_1z;
 }
 
-requestCount+=1;
+_1u+=1;
 }
 
 this.setData({
 resultPagination:{
 ...this.data.resultPagination,
-[viewMode]:{
+[_1c]:{
 page:1,
-pageSize:latestResult&&latestResult.pagination?latestResult.pagination.returnedCount||0:0,
+pageSize:_1t&&_1t.pagination?_1t.pagination.returnedCount||0:0,
 hasMore:false,
-total:latestResult&&latestResult.pagination?latestResult.pagination.total||0:0
+total:_1t&&_1t.pagination?_1t.pagination.total||0:0
 }
 }
 });
-this._scoreResultsLoadedKey=resultRequestKey;
+this._scoreResultsLoadedKey=_1n;
 this._scoreResultsLoadedAt=Date.now();
 }catch(error){
 if(requestIsCurrent())reportFailure(error);
 }finally{
-if(this.resultLoadToken===loadToken){
+if(this.resultLoadToken===_1d){
 this.setLoading('results',false);
 }
 }
 },
 
 async openTargetScoreRecords(e){
-if(this.data.authorizationEnforced&& !this.data.canReadScoreResults)return showActionIssue('forbidden');
+if(this.data.authorizationEnforced&& !this.data.canReadScoreResults)return _0('forbidden');
 const targetId=String(e.currentTarget.dataset.targetId||'').trim();
-const target=(this.data.scoreResultsView.overviewRows||[]).find((item)=>String(item.targetId||item.id)===targetId);
-if(!target|| !this.data.currentActivityId){
+const _20=(this.data.scoreResultsView.overviewRows||[]).find((item)=>String(item.targetId||item.id)===targetId);
+if(!_20|| !this.data.currentActivityId){
 return;
 }
 
-const pending=this.loadTargetScoreRecords(targetId,target);
-const visit=revealResultDrill(this);
-await pending;
-if(this.data.targetRecordRows.length)positionResultDrill(this,visit,true);
+const _21=this.loadTargetScoreRecords(targetId,_20);
+const _i=revealResultDrill(this);
+await _21;
+if(this.data.targetRecordRows.length)positionResultDrill(this,_i,true);
 },
 
 retryTargetScoreRecords(){
-const target=this.data.selectedResultTarget;
-if(!target||this.data.targetRecordLoading|| !this.data.targetRecordError)return;
-if(this.data.authorizationEnforced&& !this.data.canReadScoreResults)return showActionIssue('forbidden');
-const targetId=String(target.targetId||target.id||'');
-if(targetId&&this.data.currentActivityId)return this.loadTargetScoreRecords(targetId,target);
+const _20=this.data.selectedResultTarget;
+if(!_20||this.data.targetRecordLoading|| !this.data.targetRecordError)return;
+if(this.data.authorizationEnforced&& !this.data.canReadScoreResults)return _0('forbidden');
+const targetId=String(_20.targetId||_20.id||'');
+if(targetId&&this.data.currentActivityId)return this.loadTargetScoreRecords(targetId,_20);
 },
 
-async loadTargetScoreRecords(targetId,target,options={}){
-const organizationSnapshot=orgSession.getSnapshot();
+async loadTargetScoreRecords(targetId,_20,options={}){
+const _22=_7.getSnapshot();
 const activityId=this.data.currentActivityId;
-const requestToken={};
-this.targetRecordLoadToken=requestToken;
+const _23={};
+this.targetRecordLoadToken=_23;
 const current=()=>{
-const selected=this.data.selectedResultTarget||{};
-return this._pageVisible!==false&&this.targetRecordLoadToken===requestToken&&String(selected.targetId||selected.id||'')===targetId
-&&orgSession.isCurrent(organizationSnapshot)&&this.data.currentActivityId===activityId;
+const _y=this.data.selectedResultTarget||{};
+return this._pageVisible!==false&&this.targetRecordLoadToken===_23&&String(_y.targetId||_y.id||'')===targetId
+&&_7.isCurrent(_22)&&this.data.currentActivityId===activityId;
 };
 const fail=error=>{
 this.setData({
-targetRecordLoading:false,targetRecordRows:[],targetRecordError:scoreResultNotice(error)||localeCopy.copy_6af651c0a8
+targetRecordLoading:false,targetRecordRows:[],targetRecordError:scoreResultNotice(error)||_4.copy_6af651c0a8
 });
-if(options.afterRevoke)showRevokeRefreshError(error,localeCopy.copy_6af651c0a8);
+if(options.afterRevoke)showRevokeRefreshError(error,_4.copy_6af651c0a8);
 };
 this.setData({
-selectedResultTarget:Object.assign({},target,{title:adminCopy.targetScoresTitle(target.name)}),
+selectedResultTarget:Object.assign({},_20,{title:_5.targetScoresTitle(_20.name)}),
 targetRecordRows:[],
 targetRecordError:'',
 targetRecordCountText:'',
@@ -664,7 +664,7 @@ targetRecordLoading:true
 });
 
 try{
-const result=await this.callCloud('getScoreResults',{
+const _u=await this.callCloud('getScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
 dataType:'targetRecords',
@@ -672,42 +672,42 @@ targetId
 });
 
 if(!current())return;
-if(!result||result.status!=='success'|| !Array.isArray(result.targetRecordRows)
-||containsRevokedRecord(this,result.targetRecordRows))return fail(result);
+if(!_u||_u.status!=='success'|| !Array.isArray(_u.targetRecordRows)
+||containsRevokedRecord(this,_u.targetRecordRows))return fail(_u);
 
-const groupNames=resultGroupLabels(this,result.targetRecordRows.map(item=>
+const _h=resultGroupLabels(this,_u.targetRecordRows.map(item=>
 item.scorerHistoricalAssignmentUnavailable?{}:{
 name:item.scorerWorkGroup||item.workGroup,departmentName:item.scorerDepartment
 }));
-const targetRows=result.targetRecordRows.map((item,index)=>{
-const recordStatus=item.status==='inactive'||item.excludedByRequireAll
+const _24=_u.targetRecordRows.map((item,index)=>{
+const _25=item.status==='inactive'||item.excludedByRequireAll
 ?'inactive'
 :item.status;
 return{
 ...item,
 submittedAtText:formatAuditTime(item.submittedAt,item.submittedAtReviewStatus),
-status:recordStatus,
-canViewDetail:(recordStatus==='completed'||recordStatus==='inactive')&& !!item.recordId,
+status:_25,
+canViewDetail:(_25==='completed'||_25==='inactive')&& !!item.recordId,
 departmentText:item.scorerHistoricalAssignmentUnavailable
-?localeCopy.historicalAssignmentUnavailable
-:(item.scorerDepartment||localeCopy.copy_0fe86822a1),
+?_4.historicalAssignmentUnavailable
+:(item.scorerDepartment||_4.copy_0fe86822a1),
 identityText:item.scorerHistoricalAssignmentUnavailable
 ?''
-:(item.scorerIdentityCategory||item.scorerIdentity||localeCopy.copy_ad183b164d),
-workGroupText:groupNames[index]||'',
-statusClass:recordStatus==='completed'
+:(item.scorerIdentityCategory||item.scorerIdentity||_4.copy_ad183b164d),
+workGroupText:_h[index]||'',
+statusClass:_25==='completed'
 ?'status-completed'
-:(recordStatus==='inactive'?'status-inactive':'status-pending'),
-scoreTagClass:recordStatus==='completed'
+:(_25==='inactive'?'status-inactive':'status-pending'),
+scoreTagClass:_25==='completed'
 ?'score-tag-completed'
-:(recordStatus==='inactive'?'score-tag-inactive':'score-tag-pending')
+:(_25==='inactive'?'score-tag-inactive':'score-tag-pending')
 };
 });
 
 this.setData({
 targetRecordLoading:false,
-targetRecordCountText:String(targetRows.length),
-targetRecordRows:targetRows
+targetRecordCountText:String(_24.length),
+targetRecordRows:_24
 });
 return true;
 }catch(error){
@@ -727,30 +727,30 @@ returnFromResultDrill(this);
 },
 
 async openScoreRecordDetail(e){
-if(this.data.authorizationEnforced&& !this.data.canReadScoreResults)return showActionIssue('forbidden');
+if(this.data.authorizationEnforced&& !this.data.canReadScoreResults)return _0('forbidden');
 const recordId=String(e.currentTarget.dataset.recordId||'').trim();
 if(!recordId|| !this.data.currentActivityId){
 return;
 }
-if(this._revokedScoreIds&&this._revokedScoreIds.has(recordId))return showActionIssue('changed');
+if(this._revokedScoreIds&&this._revokedScoreIds.has(recordId))return _0('changed');
 
-const organizationSnapshot=orgSession.getSnapshot();
+const _22=_7.getSnapshot();
 const activityId=this.data.currentActivityId;
 
-const requestToken={};
-this.recordDetailLoadToken=requestToken;
-const current=()=>this._pageVisible!==false&&this.recordDetailLoadToken===requestToken&&this.data.recordDetailPopupVisible
-&&orgSession.isCurrent(organizationSnapshot)&&this.data.currentActivityId===activityId;
+const _23={};
+this.recordDetailLoadToken=_23;
+const current=()=>this._pageVisible!==false&&this.recordDetailLoadToken===_23&&this.data.recordDetailPopupVisible
+&&_7.isCurrent(_22)&&this.data.currentActivityId===activityId;
 const showRecordDetailLoadError=error=>{
 this.closeScoreRecordDetail();
-appToast.showToast({title:scoreResultNotice(error)||localeCopy.copy_0dce54533e,icon:'none'});
+_1.showToast({title:scoreResultNotice(error)||_4.copy_0dce54533e,icon:'none'});
 };
 this.setData({
 recordDetailPopupVisible:true,
 recordDetail:null
 });
 try{
-const result=await this.callCloud('getScoreResults',{
+const _u=await this.callCloud('getScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
 dataType:'recordDetail',
@@ -758,30 +758,30 @@ recordId
 });
 
 if(!current())return;
-const detail=result&&result.status==='success'&&result.recordDetail;
-if(!detail||String(detail.recordId||'')!==recordId|| !detail.scorer|| !detail.target
-|| !Array.isArray(detail.templates)|| !detail.templates.length
-||detail.templates.some(template=> !template|| !Array.isArray(template.questions)|| !template.questions.length)){
-return showRecordDetailLoadError(result);
+const _26=_u&&_u.status==='success'&&_u.recordDetail;
+if(!_26||String(_26.recordId||'')!==recordId|| !_26.scorer|| !_26.target
+|| !Array.isArray(_26.templates)|| !_26.templates.length
+||_26.templates.some(_27=> !_27|| !Array.isArray(_27.questions)|| !_27.questions.length)){
+return showRecordDetailLoadError(_u);
 }
 
 
-const rows=this.data.targetRecordRows||[];
-const row=rows.find(item=>item.recordId===recordId);
-const showRole=row&&row.scorerName&&rows.some(other=>
-other.scorerKey!==row.scorerKey&&other.scorerName===row.scorerName);
+const _d=this.data.targetRecordRows||[];
+const row=_d.find(item=>item.recordId===recordId);
+const _28=row&&row.scorerName&&_d.some(_29=>
+_29.scorerKey!==row.scorerKey&&_29.scorerName===row.scorerName);
 const recordDetail={
-...detail,
-scorerRole:showRole?{department:row.departmentText,identity:row.identityText,workGroup:row.workGroupText}:null,
-submittedAtText:formatAuditDetailTime(detail.submittedAt,detail.submittedAtReviewStatus),
-templates:detail.templates.map((template)=>({
-...template,
-allUnknown:template.unknownCount===template.questions.length
-&&template.questions.every(question=>question.isUnknown===true),
-questions:template.questions.map((question)=>({
-...question,
-expandKey:`${template.templateId}_${question.questionIndex}`,
-hasScoreLabel:!!question.scoreLabel,
+..._26,
+scorerRole:_28?{department:row.departmentText,identity:row.identityText,workGroup:row.workGroupText}:null,
+submittedAtText:formatAuditDetailTime(_26.submittedAt,_26.submittedAtReviewStatus),
+templates:_26.templates.map((_27)=>({
+..._27,
+allUnknown:_27.unknownCount===_27.questions.length
+&&_27.questions.every(_2a=>_2a.isUnknown===true),
+questions:_27.questions.map((_2a)=>({
+..._2a,
+expandKey:`${_27.templateId}_${_2a.questionIndex}`,
+hasScoreLabel:!!_2a.scoreLabel,
 scoreLabelExpanded:false
 }))
 }))
@@ -806,28 +806,28 @@ expandedScoreLabelMap:{}
 },
 
 toggleScoreLabel(e){
-const detail=e.detail||{};
-const dataset=e.currentTarget&&e.currentTarget.dataset||{};
-const templateIndex=Number(detail.templateIndex===undefined?dataset.templateIndex:detail.templateIndex);
-const questionIndex=Number(detail.questionIndex===undefined?dataset.questionIndex:detail.questionIndex);
+const _26=e.detail||{};
+const _2b=e.currentTarget&&e.currentTarget.dataset||{};
+const _2c=Number(_26.templateIndex===undefined?_2b.templateIndex:_26.templateIndex);
+const _2d=Number(_26.questionIndex===undefined?_2b.questionIndex:_26.questionIndex);
 const recordDetail=this.data.recordDetail;
-if(!recordDetail|| !recordDetail.templates|| !recordDetail.templates[templateIndex]){
+if(!recordDetail|| !recordDetail.templates|| !recordDetail.templates[_2c]){
 return;
 }
 
-const templates=recordDetail.templates.map((template,currentTemplateIndex)=>{
-if(currentTemplateIndex!==templateIndex){
-return template;
+const templates=recordDetail.templates.map((_27,_2e)=>{
+if(_2e!==_2c){
+return _27;
 }
 return{
-...template,
-questions:(template.questions||[]).map((question,currentQuestionIndex)=>{
-if(currentQuestionIndex!==questionIndex){
-return question;
+..._27,
+questions:(_27.questions||[]).map((_2a,_2f)=>{
+if(_2f!==_2d){
+return _2a;
 }
 return{
-...question,
-scoreLabelExpanded:!question.scoreLabelExpanded
+..._2a,
+scoreLabelExpanded:!_2a.scoreLabelExpanded
 };
 })
 };
@@ -850,24 +850,24 @@ invalidateResultDrill(this);
 this._scoreComparisons=null;
 this._resultDashboardPanels=null;
 this._resultDrillVisit=null;
-const viewMode=this.data.resultFilters.viewMode||'overview';
+const _1c=this.data.resultFilters.viewMode||'overview';
 
-const nextRaw={
+const _2g={
 ...this.data.scoreResultsRaw,
 stats:{}
 };
 
-if(viewMode==='overview'){
-nextRaw.overviewRows=[];
-}else if(viewMode==='calculation'){
-nextRaw.calculationRows=[];
-}else if(viewMode==='detail'){
-nextRaw.detailRows=[];
-}else if(viewMode==='records'){
-nextRaw.recordRows=[];
-}else if(viewMode==='completion'){
-nextRaw.scorerCompletionRows=[];
-nextRaw.completionBoards={
+if(_1c==='overview'){
+_2g.overviewRows=[];
+}else if(_1c==='calculation'){
+_2g.calculationRows=[];
+}else if(_1c==='detail'){
+_2g.detailRows=[];
+}else if(_1c==='records'){
+_2g.recordRows=[];
+}else if(_1c==='completion'){
+_2g.scorerCompletionRows=[];
+_2g.completionBoards={
 departments:[],
 identities:[],
 workGroups:[]
@@ -875,7 +875,7 @@ workGroups:[]
 }
 
 this.setData({
-scoreResultsRaw:nextRaw,
+scoreResultsRaw:_2g,
 resultDashboard:null,
 selectedResultTarget:null,
 targetRecordLoading:false,
@@ -893,7 +893,7 @@ scorerTargetPopupLoading:false,
 scorerTargetPopupRows:[],
 resultPagination:{
 ...this.data.resultPagination,
-[viewMode]:{
+[_1c]:{
 page:0,
 pageSize:0,
 hasMore:true,
@@ -903,156 +903,156 @@ total:0
 });
 },
 
-resultPeopleOptions(result,key){
-const filters=this.data.resultFilters;
-const full=[filters.department,filters.identity,filters.workGroup].every(isAllValue);
+resultPeopleOptions(_u,key){
+const _12=this.data.resultFilters;
+const _1q=[_12.department,_12.identity,_12.workGroup].every(isAllValue);
 
-if(result&&(full|| !this._resultChoices)){
-const rows=(filters.viewMode==='completion'?result.scorerCompletionRows:result.overviewRows)||[];
-const options=result.filterOptions||{};
-const values=(names,field)=>Array.from(new Set((names||[]).concat(rows.map(row=>row[field]))
-.filter(name=>typeof name==='string'&& !isAllValue(name))));
+if(_u&&(_1q|| !this._resultChoices)){
+const _d=(_12.viewMode==='completion'?_u.scorerCompletionRows:_u.overviewRows)||[];
+const options=_u.filterOptions||{};
+const values=(names,field)=>Array.from(new Set((names||[]).concat(_d.map(row=>row[field]))
+.filter(_2h=>typeof _2h==='string'&& !isAllValue(_2h))));
 this._resultChoices={
 key,
 departments:values(options.departments,'department'),
 identities:values(options.identities,'identity'),
-groups:namedGroups(rows.filter(row=> !isAllValue(row.department)&& !isAllValue(row.workGroup)))
+groups:namedGroups(_d.filter(row=> !isAllValue(row.department)&& !isAllValue(row.workGroup)))
 };
 }
-const available=this._resultChoices||{};
-const names=(list,alternate)=>buildResultFilterOptions(list&&list.length?list.map(item=>item.name):alternate);
+const _1l=this._resultChoices||{};
+const names=(_2i,_2j)=>buildResultFilterOptions(_2i&&_2i.length?_2i.map(item=>item.name):_2j);
 return{
-departments:names(this.data.departmentList,available.departments),
-identities:names(this.data.identityList,available.identities),
+departments:names(this.data.departmentList,_1l.departments),
+identities:names(this.data.identityList,_1l.identities),
 workGroups:this.buildWorkGroupFilterOptions()
 };
 },
 
 buildWorkGroupFilterOptions(department=this.data.resultFilters.department){
 
-const departments=this.data.departmentList||[];
-const byId=new Map(departments.map(item=>[item.id||item._id,item.name]));
-const byCode=new Map(departments.map(item=>[item.code,item.name]));
-const names=new Set(departments.map(item=>item.name));
-const rows=[];
-if(!departments.length|| !(this.data.workGroupList||[]).length){
+const _2k=this.data.departmentList||[];
+const _2l=new Map(_2k.map(item=>[item.id||item._id,item.name]));
+const _2m=new Map(_2k.map(item=>[item.code,item.name]));
+const names=new Set(_2k.map(item=>item.name));
+const _d=[];
+if(!_2k.length|| !(this.data.workGroupList||[]).length){
 for(const group of(this._resultChoices||{}).groups||[]){
-if(departments.length&& !names.has(group.departmentName))continue;
+if(_2k.length&& !names.has(group.departmentName))continue;
 if(!isAllValue(department)&&group.departmentName!==department)continue;
-rows.push({department:group.departmentName,workGroup:group.label});
+_d.push({department:group.departmentName,workGroup:group.label});
 }
 }
 for(const item of this.data.workGroupList||[]){
-const name=item.departmentId?byId.get(item.departmentId)
-:item.departmentCode?byCode.get(item.departmentCode):item.departmentName;
-if(!names.has(name)||isAllValue(name)||isAllValue(item.name))continue;
-if(!isAllValue(department)&&name!==department)continue;
-rows.push({department:name,workGroup:item.name});
+const _2h=item.departmentId?_2l.get(item.departmentId)
+:item.departmentCode?_2m.get(item.departmentCode):item.departmentName;
+if(!names.has(_2h)||isAllValue(_2h)||isAllValue(item.name))continue;
+if(!isAllValue(department)&&_2h!==department)continue;
+_d.push({department:_2h,workGroup:item.name});
 }
-return[allWorkGroups(),...namedGroups(rows).map(({label,departmentName})=>({label,departmentName,value:label}))];
+return[allWorkGroups(),...namedGroups(_d).map(({label,departmentName})=>({label,departmentName,value:label}))];
 },
 
 applyScoreResultFilters(){
-const filters=this.data.resultFilters||emptyResultFilters();
-const filterSignature=JSON.stringify([this.data.currentActivityId,filters]);
-if(this._overviewFilterSignature&&this._overviewFilterSignature!==filterSignature){
+const _12=this.data.resultFilters||emptyResultFilters();
+const _2n=JSON.stringify([this.data.currentActivityId,_12]);
+if(this._overviewFilterSignature&&this._overviewFilterSignature!==_2n){
 this._overviewVisibleCount=50;
 }
-this._overviewFilterSignature=filterSignature;
+this._overviewFilterSignature=_2n;
 if(!Number.isInteger(this._overviewVisibleCount)||this._overviewVisibleCount<50){
 this._overviewVisibleCount=50;
 }
 const matches=(row)=>{
-if(this.data.resultTargetKind==='object'&&filters.viewMode!=='completion')return(isAllValue(filters.groupName)||row.groupName===filters.groupName)&&(isAllValue(filters.sourceType)||(row.sourceType||'custom')===filters.sourceType);
-if(!isAllValue(filters.department)&&row.department!==filters.department){
+if(this.data.resultTargetKind==='object'&&_12.viewMode!=='completion')return(isAllValue(_12.groupName)||row.groupName===_12.groupName)&&(isAllValue(_12.sourceType)||(row.sourceType||'custom')===_12.sourceType);
+if(!isAllValue(_12.department)&&row.department!==_12.department){
 return false;
 }
-if(!isAllValue(filters.identity)&&row.identity!==filters.identity){
+if(!isAllValue(_12.identity)&&row.identity!==_12.identity){
 return false;
 }
-if(!isAllValue(filters.workGroup)&&(row.workGroup||'')!==filters.workGroup){
+if(!isAllValue(_12.workGroup)&&(row.workGroup||'')!==_12.workGroup){
 return false;
 }
 return true;
 };
 
-const sortRows=(rows,scoreField)=>{
-const nextRows=[...rows];
-const sortMode=filters.sortMode;
-nextRows.sort((a,b)=>{
-if(sortMode==='name_asc'){
+const sortRows=(_d,_2o)=>{
+const _2p=[..._d];
+const _2q=_12.sortMode;
+_2p.sort((a,b)=>{
+if(_2q==='name_asc'){
 return String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 }
-if(sortMode==='department_asc'){
-const depCompare=String(a.department||'').localeCompare(String(b.department||''),'zh-CN');
-return depCompare||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
+if(_2q==='department_asc'){
+const _2r=String(a.department||'').localeCompare(String(b.department||''),'zh-CN');
+return _2r||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 }
-if(sortMode==='workGroup_asc'){
-const groupCompare=String(a.workGroup||'').localeCompare(String(b.workGroup||''),'zh-CN');
-return groupCompare||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
+if(_2q==='workGroup_asc'){
+const _2s=String(a.workGroup||'').localeCompare(String(b.workGroup||''),'zh-CN');
+return _2s||String(a.name||'').localeCompare(String(b.name||''),'zh-CN');
 }
-return Number(b[scoreField]||0)-Number(a[scoreField]||0);
+return Number(b[_2o]||0)-Number(a[_2o]||0);
 });
-return nextRows;
+return _2p;
 };
 
 const raw=this.data.scoreResultsRaw;
-const rankedRows=rankOverviewRows((raw.overviewRows||[]).filter(matches),filters.sortMode,raw.overviewComplete);
-const groupNames=this.data.resultTargetKind==='object'?[]:resultGroupLabels(this,
-rankedRows.map(row=>({name:row.workGroup,departmentName:row.department})));
-const overviewRows=rankedRows.map((row,index)=>{
-const expected=Math.max(0,Math.floor(toNumber(row.expectedScorerCount,0)));
-const submitted=Math.max(0,Math.floor(toNumber(row.submittedScorerCount,0)));
-const safeSubmitted=expected?Math.min(expected,submitted):submitted;
-const rate=expected?(safeSubmitted/expected)*100:100;
-const percent=clampNumber(rate,0,100);
+const _2t=rankOverviewRows((raw.overviewRows||[]).filter(matches),_12.sortMode,raw.overviewComplete);
+const _h=this.data.resultTargetKind==='object'?[]:resultGroupLabels(this,
+_2t.map(row=>({name:row.workGroup,departmentName:row.department})));
+const overviewRows=_2t.map((row,index)=>{
+const _2u=Math.max(0,Math.floor(toNumber(row.expectedScorerCount,0)));
+const _2v=Math.max(0,Math.floor(toNumber(row.submittedScorerCount,0)));
+const _2w=_2u?Math.min(_2u,_2v):_2v;
+const _2x=_2u?(_2w/_2u)*100:100;
+const _2y=clampNumber(_2x,0,100);
 const{hasFinalScore,displayRank:rank}=row;
 let noFinalScoreReason='';
 if(!hasFinalScore&&(row.objectiveItems||[]).some(item=>item.score==null)){
-noFinalScoreReason=objectiveCopy.missingResult;
+noFinalScoreReason=_3.missingResult;
 }else if(!hasFinalScore&&row.finalScoreStatus==='evaluations_incomplete'){
-noFinalScoreReason=scoringExtension.unknownRatio.results.evaluationsIncomplete({
+noFinalScoreReason=_2.unknownRatio.results.evaluationsIncomplete({
 evaluationCount:Math.max(1,Math.floor(Number(row.missingComponentCount)||1))
 });
 }
 return{
 ...row,
-workGroupLabel:groupNames[index]||'',
+workGroupLabel:_h[index]||'',
 targetKind:row.targetKind||this.data.resultTargetKind,
-sourceTypeLabel:scoringExtension.sourceTypes[row.sourceType]||scoringExtension.customObjects,
+sourceTypeLabel:_2.sourceTypes[row.sourceType]||_2.customObjects,
 hasFinalScore,
 noFinalScoreReason,
 finalScoreDisplay:hasFinalScore
 ?formatScoreFixed3(row.finalScore)
-:scoringExtension.unknownRatio.results.noFinalScore,
+:_2.unknownRatio.results.noFinalScore,
 rankDisplay:rank
-?(rank===1?adminCopy.rankMedalGold:(rank===2?adminCopy.rankMedalSilver:(rank===3?adminCopy.rankMedalBronze:rank)))
+?(rank===1?_5.rankMedalGold:(rank===2?_5.rankMedalSilver:(rank===3?_5.rankMedalBronze:rank)))
 :'—',
 rankTone:rank===1?'gold':(rank===2?'silver':(rank===3?'bronze':'normal')),
-progressText:`${safeSubmitted}/${expected}`,
-progressPercentText:`${Math.round(percent)}%`,
-progressFillStyle:buildProgressFillStyle(percent)
+progressText:`${_2w}/${_2u}`,
+progressPercentText:`${Math.round(_2y)}%`,
+progressFillStyle:buildProgressFillStyle(_2y)
 };
 });
 const calculationRows=sortRows((this.data.scoreResultsRaw.calculationRows||[]).filter(matches),'contributionScore');
 const detailRows=sortRows((this.data.scoreResultsRaw.detailRows||[]).filter(matches),'weightedScore');
 const recordRows=sortRows((this.data.scoreResultsRaw.recordRows||[]).filter(matches),'submittedAt');
-const backendBoards=(this.data.scoreResultsRaw.completionBoards||{}).departments||[];
-const completionBoards=backendBoards.map((item)=>{
-const percent=item.memberCount
+const _2z=(this.data.scoreResultsRaw.completionBoards||{}).departments||[];
+const _30=_2z.map((item)=>{
+const _2y=item.memberCount
 ?clampNumber((item.completedCount/item.memberCount)*100,0,100)
 :100;
 return{
 ...item,
-completionRate:Number(percent.toFixed(2)),
+completionRate:Number(_2y.toFixed(2)),
 completionText:`${item.completedCount}/${item.memberCount}`,
-progressPercentText:`${Math.round(percent)}%`,
-progressFillStyle:buildProgressFillStyle(percent),
+progressPercentText:`${Math.round(_2y)}%`,
+progressFillStyle:buildProgressFillStyle(_2y),
 scorerRows:undefined
 };
 }).sort((a,b)=>{
-const rateDiff=Number(b.completionRate||0)-Number(a.completionRate||0);
-if(rateDiff!==0)return rateDiff;
+const _31=Number(b.completionRate||0)-Number(a.completionRate||0);
+if(_31!==0)return _31;
 return String(a.groupName||'').localeCompare(String(b.groupName||''),'zh-CN');
 });
 const overviewVisibleRows=overviewRows.slice(0,this._overviewVisibleCount);
@@ -1067,20 +1067,20 @@ detailRows,
 recordRows,
 scorerCompletionRows:[],
 completionBoards:{
-departments:completionBoards
+departments:_30
 }
 }
 });
 },
 
 loadMoreOverviewRows(){
-const rows=this.data.scoreResultsView.overviewRows||[];
-const visibleRows=this.data.scoreResultsView.overviewVisibleRows||[];
-if(visibleRows.length>=rows.length)return;
-this._overviewVisibleCount=Math.min(rows.length,visibleRows.length+50);
+const _d=this.data.scoreResultsView.overviewRows||[];
+const _32=this.data.scoreResultsView.overviewVisibleRows||[];
+if(_32.length>=_d.length)return;
+this._overviewVisibleCount=Math.min(_d.length,_32.length+50);
 this.setData({
 resultOverviewRenderedCount:this._overviewVisibleCount,
-'scoreResultsView.overviewVisibleRows':rows.slice(0,this._overviewVisibleCount)
+'scoreResultsView.overviewVisibleRows':_d.slice(0,this._overviewVisibleCount)
 });
 },
 
@@ -1094,19 +1094,19 @@ return;
 }
 
 const activityId=this.data.currentActivityId;
-const request=orgSession.beginRequest(this,'departmentScorers');
+const _33=_7.beginRequest(this,'departmentScorers');
 const current=()=>this.data.selectedCompletionDepartment===groupName
-&&this.data.currentActivityId===activityId&&orgSession.isRequestCurrent(this,request);
+&&this.data.currentActivityId===activityId&&_7.isRequestCurrent(this,_33);
 
 this.setData({
 selectedCompletionDepartment:groupName,
 departmentScorerLoading:true,
 departmentScorerRows:[]
 });
-const visit=revealResultDrill(this);
+const _i=revealResultDrill(this);
 
 try{
-const result=await this.callCloud('getScoreResults',{
+const _u=await this.callCloud('getScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
 dataType:'completion',
@@ -1115,34 +1115,34 @@ filters:{
 department:this.data.resultFilters.department,
 identity:this.data.resultFilters.identity,
 workGroup:this.data.resultFilters.workGroup,
-groupName:this.data.resultFilters.groupName||localeCopy.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||localeCopy.copy_31d4595959
+groupName:this.data.resultFilters.groupName||_4.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||_4.copy_31d4595959
 }
 });
 
 if(!current())return;
 
-if(result.status!=='success'){
-appToast.showToast({title:scoreResultNotice(result)||localeCopy.copy_e52119b17e,icon:'none'});
+if(_u.status!=='success'){
+_1.showToast({title:scoreResultNotice(_u)||_4.copy_e52119b17e,icon:'none'});
 this.setData({departmentScorerLoading:false});
 return;
 }
 
-const rows=departmentScorerRows(this,result.scorerCompletionRows||[],groupName);
+const _d=departmentScorerRows(this,_u.scorerCompletionRows||[],groupName);
 
 this.setData({
-departmentScorerRows:rows,
+departmentScorerRows:_d,
 departmentScorerLoading:false
 });
-if(rows.length)positionResultDrill(this,visit,true);
+if(_d.length)positionResultDrill(this,_i,true);
 }catch(error){
 if(!current())return;
-appToast.showToast({title:scoreResultNotice(error)||localeCopy.copy_5b26233f5a,icon:'none'});
+_1.showToast({title:scoreResultNotice(error)||_4.copy_5b26233f5a,icon:'none'});
 this.setData({departmentScorerLoading:false});
 }
 },
 
 closeDepartmentScorers(){
-orgSession.beginRequest(this,'departmentScorers');
+_7.beginRequest(this,'departmentScorers');
 if(this.data.scorerTargetPopupVisible)this.closeScorerTargetPopup();
 this.setData({
 selectedCompletionDepartment:'',
@@ -1161,28 +1161,28 @@ if(!scorerKey|| !this.data.currentActivityId)return;
 
 const activityId=this.data.currentActivityId;
 this._currentScorerKey=scorerKey;
-const request=orgSession.beginRequest(this,'scorerTargetPopup');
+const _33=_7.beginRequest(this,'scorerTargetPopup');
 const current=()=>this.data.scorerTargetPopupVisible
-&&this.data.currentActivityId===activityId&&orgSession.isRequestCurrent(this,request);
+&&this.data.currentActivityId===activityId&&_7.isRequestCurrent(this,_33);
 
-const scorerRow=(this.data.departmentScorerRows||[]).find((item)=>item.scorerKey===scorerKey);
-const scorerName=scorerRow?scorerRow.scorerName:scorerKey;
-const fail=(error,fallback)=>{
+const _34=(this.data.departmentScorerRows||[]).find((item)=>item.scorerKey===scorerKey);
+const _35=_34?_34.scorerName:scorerKey;
+const fail=(error,_c)=>{
 if(!current())return;
 this.closeScorerTargetPopup();
-if(afterRevoke)showRevokeRefreshError(error,localeCopy.copy_e52119b17e);
-else appToast.showToast({title:scoreResultNotice(error)||fallback,icon:'none'});
+if(afterRevoke)showRevokeRefreshError(error,_4.copy_e52119b17e);
+else _1.showToast({title:scoreResultNotice(error)||_c,icon:'none'});
 };
 
 this.setData({
 scorerTargetPopupVisible:true,
-scorerTargetPopupTitle:localeFormat(localeCopy.copy_abb0a3f46c,[scorerName]),
+scorerTargetPopupTitle:localeFormat(_4.copy_abb0a3f46c,[_35]),
 scorerTargetPopupLoading:true,
 scorerTargetPopupRows:[]
 });
 
 try{
-const result=await this.callCloud('getScoreResults',{
+const _u=await this.callCloud('getScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
 dataType:'scorerTargets',
@@ -1191,38 +1191,38 @@ scorerKey
 
 if(!current())return;
 
-if(!result||result.status!=='success'|| !Array.isArray(result.scorerTargetRows)
-||containsRevokedRecord(this,result.scorerTargetRows)){
-return fail(result,localeCopy.copy_e52119b17e);
+if(!_u||_u.status!=='success'|| !Array.isArray(_u.scorerTargetRows)
+||containsRevokedRecord(this,_u.scorerTargetRows)){
+return fail(_u,_4.copy_e52119b17e);
 }
 
-const targets=result.scorerTargetRows||[];
-const groupNames=this.data.resultTargetKind==='object'?[]:resultGroupLabels(this,
-targets.map(item=>item.targetHistoricalAssignmentUnavailable
+const _36=_u.scorerTargetRows||[];
+const _h=this.data.resultTargetKind==='object'?[]:resultGroupLabels(this,
+_36.map(item=>item.targetHistoricalAssignmentUnavailable
 ?{}:{name:item.targetWorkGroup,departmentName:item.targetDepartment}));
-const rows=targets.map((item,index)=>({
+const _d=_36.map((item,index)=>({
 ...item,
 resultTags:this.data.resultTargetKind==='object'||item.targetHistoricalAssignmentUnavailable?[]:roleTags({
 departmentName:item.targetDepartment,identityCategoryName:item.targetIdentityCategory||item.targetIdentity,
 workGroupName:item.targetWorkGroup
-}).map(tag=>tag.kind==='workGroup'?{...tag,text:groupNames[index]}:tag),
-detailText:this.data.resultTargetKind==='object'?[item.targetGroupName||item.groupName,scoringExtension.sourceTypes[item.targetSourceType||item.sourceType]||scoringExtension.customObjects].filter(Boolean).join(' / '):item.targetHistoricalAssignmentUnavailable
-?localeCopy.historicalAssignmentUnavailable
-:localeCopy.copy_2b4df49497
+}).map(tag=>tag.kind==='workGroup'?{...tag,text:_h[index]}:tag),
+detailText:this.data.resultTargetKind==='object'?[item.targetGroupName||item.groupName,_2.sourceTypes[item.targetSourceType||item.sourceType]||_2.customObjects].filter(Boolean).join(' / '):item.targetHistoricalAssignmentUnavailable
+?_4.historicalAssignmentUnavailable
+:_4.copy_2b4df49497
 }));
 
 this.setData({
-scorerTargetPopupRows:rows,
+scorerTargetPopupRows:_d,
 scorerTargetPopupLoading:false
 });
 return true;
 }catch(error){
-fail(error,localeCopy.copy_f6a9d3621a);
+fail(error,_4.copy_f6a9d3621a);
 }
 },
 
 closeScorerTargetPopup(){
-orgSession.beginRequest(this,'scorerTargetPopup');
+_7.beginRequest(this,'scorerTargetPopup');
 this._currentScorerKey='';
 this.setData({
 scorerTargetPopupVisible:false,
@@ -1242,7 +1242,7 @@ return this.openScoreRecordDetail(e);
 onResultFilterChange(e){
 const{field}=e.currentTarget.dataset;
 const{value}=e.detail;
-const optionsMap={
+const _37={
 groupName:this.data.resultObjectGroupOptions,sourceType:this.data.resultObjectSourceOptions,
 department:this.data.resultFilterOptions.departments,
 identity:this.data.resultFilterOptions.identities,
@@ -1250,58 +1250,58 @@ workGroup:this.data.resultFilterOptions.workGroups,
 viewMode:(this.data.resultViewOptions||[]).map((item)=>item.label),
 sortMode:(this.data.resultSortOptions||[]).map((item)=>item.label)
 };
-const rawOptions=optionsMap[field]||[];
-const pickedLabel=rawOptions[Number(value)]||localeCopy.copy_31d4595959;
+const _38=_37[field]||[];
+const _39=_38[Number(value)]||_4.copy_31d4595959;
 
-let nextValue=pickedLabel;
+let _3a=_39;
 if(field==='workGroup'){
 const department=e.currentTarget.dataset.department;
 if(department!==undefined&&department!==this.data.resultFilters.department)return;
 const current=this.buildWorkGroupFilterOptions()[Number(value)];
-if(!current||current.label!==pickedLabel.label||current.departmentName!==pickedLabel.departmentName){
-return showActionIssue('changed');
+if(!current||current.label!==_39.label||current.departmentName!==_39.departmentName){
+return _0('changed');
 }
-nextValue=pickedLabel.label;
+_3a=_39.label;
 }
 if(field==='viewMode'){
-nextValue=(this.data.resultViewOptions[Number(value)]||{}).value||'overview';
+_3a=(this.data.resultViewOptions[Number(value)]||{}).value||'overview';
 this.setData({
-resultViewLabel:(this.data.resultViewOptions[Number(value)]||{}).label||localeCopy.copy_a6f7e5f124
+resultViewLabel:(this.data.resultViewOptions[Number(value)]||{}).label||_4.copy_a6f7e5f124
 });
 }
 if(field==='sortMode'){
-nextValue=(this.data.resultSortOptions[Number(value)]||{}).value||'score_desc';
+_3a=(this.data.resultSortOptions[Number(value)]||{}).value||'score_desc';
 this.setData({
-resultSortLabel:(this.data.resultSortOptions[Number(value)]||{}).label||localeCopy.copy_60c630a885
+resultSortLabel:(this.data.resultSortOptions[Number(value)]||{}).label||_4.copy_60c630a885
 });
 }
 
-const nextFilters={
+const _3b={
 ...this.data.resultFilters,
-[field]:nextValue
+[field]:_3a
 };
 
 if(field==='viewMode'&&this.data.resultTargetKind==='object'){
 
-if(nextValue==='completion'){
-nextFilters.groupName=nextFilters.sourceType=localeCopy.copy_31d4595959;
+if(_3a==='completion'){
+_3b.groupName=_3b.sourceType=_4.copy_31d4595959;
 }else{
-nextFilters.department=nextFilters.identity=nextFilters.workGroup=localeCopy.copy_31d4595959;
+_3b.department=_3b.identity=_3b.workGroup=_4.copy_31d4595959;
 }
 }
-if(field==='department'&&nextValue!==this.data.resultFilters.department){
-nextFilters.workGroup=localeCopy.copy_31d4595959;
+if(field==='department'&&_3a!==this.data.resultFilters.department){
+_3b.workGroup=_4.copy_31d4595959;
 }
-if(field==='workGroup'&&pickedLabel.departmentName){
-nextFilters.department=pickedLabel.departmentName;
+if(field==='workGroup'&&_39.departmentName){
+_3b.department=_39.departmentName;
 }
 
-const resetOverview=nextFilters.viewMode==='overview'
-&&Object.keys(nextFilters).some(key=>nextFilters[key]!==this.data.resultFilters[key]);
+const _3c=_3b.viewMode==='overview'
+&&Object.keys(_3b).some(key=>_3b[key]!==this.data.resultFilters[key]);
 this.setData({
-...(resetOverview?{resultOverviewScrollTop:this.data.resultOverviewScrollTop?0:0.1}:{}),
-resultFilters:nextFilters,
-'resultFilterOptions.workGroups':this.buildWorkGroupFilterOptions(nextFilters.department)
+...(_3c?{resultOverviewScrollTop:this.data.resultOverviewScrollTop?0:0.1}:{}),
+resultFilters:_3b,
+'resultFilterOptions.workGroups':this.buildWorkGroupFilterOptions(_3b.department)
 });
 if(field==='viewMode')this._resultDashboardKey='';
 this.resetCurrentResultRows();
@@ -1309,73 +1309,73 @@ this.loadScoreResults({append:false});
 },
 
 exportScoreResultsUnified(e){
-const report=e.currentTarget.dataset.report;
+const _3d=e.currentTarget.dataset.report;
 if(!this.data.currentActivityId){
-appToast.showToast({title:localeCopy.copy_4e36c10a9e,icon:'none'});
+_1.showToast({title:_4.copy_4e36c10a9e,icon:'none'});
 return;
 }
 
-const request=orgSession.beginRequest(this,'scoreResultsExportChoice');
+const _33=_7.beginRequest(this,'scoreResultsExportChoice');
 const activityId=this.data.currentActivityId;
-appToast.showActionSheet({
-itemList:[localeCopy.copy_7ffcbc33aa,localeCopy.copy_5503123f4c],
+_1.showActionSheet({
+itemList:[_4.copy_7ffcbc33aa,_4.copy_5503123f4c],
 success:res=>{
-if(!orgSession.isRequestCurrent(this,request)||this.data.currentActivityId!==activityId)return;
+if(!_7.isRequestCurrent(this,_33)||this.data.currentActivityId!==activityId)return;
 const format=res.tapIndex===0?'csv':'excel';
-this._doExportScoreResults(report,format);
+this._doExportScoreResults(_3d,format);
 }
 });
 },
 
-async _doExportScoreResults(report,format){
-if(this.data.authorizationEnforced&& !(report==='completion'?this.data.canExportScoreTasks:this.data.canExportScoreResults))return showActionIssue('forbidden');
-const request=orgSession.beginRequest(this,'scoreResultsExport:'+report);
+async _doExportScoreResults(_3d,format){
+if(this.data.authorizationEnforced&& !(_3d==='completion'?this.data.canExportScoreTasks:this.data.canExportScoreResults))return _0('forbidden');
+const _33=_7.beginRequest(this,'scoreResultsExport:'+_3d);
 const activityId=this.data.currentActivityId;
-const current=()=>orgSession.isRequestCurrent(this,request)&&this.data.currentActivityId===activityId;
-this.setLoading('export_'+report,true);
+const current=()=>_7.isRequestCurrent(this,_33)&&this.data.currentActivityId===activityId;
+this.setLoading('export_'+_3d,true);
 try{
-const result=await this.callCloud('exportScoreResults',{
+const _u=await this.callCloud('exportScoreResults',{
 activityId,
 timezone:this.data.systemConfig.timezone,
-reportType:report,
+reportType:_3d,
 format,
 exportEncoding:format==='csv'?'csv-utf8-bom':'xlsx-numeric',
 filters:{
 department:this.data.resultFilters.department,
 identity:this.data.resultFilters.identity,
 workGroup:this.data.resultFilters.workGroup,
-groupName:this.data.resultFilters.groupName||localeCopy.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||localeCopy.copy_31d4595959
+groupName:this.data.resultFilters.groupName||_4.copy_31d4595959,sourceType:this.data.resultFilters.sourceType||_4.copy_31d4595959
 }
 });
 
 if(!current())return;
-if(result.status==='too_large'){
-appToast.showModal({
-content:scoringExtension.exportTooLarge({
-rowCount:Math.max(0,Math.floor(Number(result.rowCount)||0)),
-maxAllowed:Math.max(0,Math.floor(Number(result.maxAllowed)||0))
+if(_u.status==='too_large'){
+_1.showModal({
+content:_2.exportTooLarge({
+rowCount:Math.max(0,Math.floor(Number(_u.rowCount)||0)),
+maxAllowed:Math.max(0,Math.floor(Number(_u.maxAllowed)||0))
 }),
 showCancel:false
 });
 return;
 }
-if(result.status!=='success'|| !result.fileContent|| !result.fileName){
-appToast.showToast({title:scoreResultNotice(result,true)||localeCopy.copy_2b61466286,icon:'none'});
+if(_u.status!=='success'|| !_u.fileContent|| !_u.fileName){
+_1.showToast({title:scoreResultNotice(_u,true)||_4.copy_2b61466286,icon:'none'});
 return;
 }
 
-saveAndShareFile(result.fileContent,result.fileName,result.extension||'csv');
+saveAndShareFile(_u.fileContent,_u.fileName,_u.extension||'csv');
 }catch(error){
 if(!current()||(error&&error.silent))return;
-appToast.showToast({title:scoreResultNotice(error,true)||localeCopy.copy_2b61466286,icon:'none'});
+_1.showToast({title:scoreResultNotice(error,true)||_4.copy_2b61466286,icon:'none'});
 }finally{
-if(orgSession.isRequestCurrent(this,request))this.setLoading('export_'+report,false);
+if(_7.isRequestCurrent(this,_33))this.setLoading('export_'+_3d,false);
 }
 },
 
 async refreshRevokedScore(id){
-const selected=this.data.selectedResultTarget;
-const targetId=selected&&String(selected.targetId||selected.id);
+const _y=this.data.selectedResultTarget;
+const targetId=_y&&String(_y.targetId||_y.id);
 const department=this.data.selectedCompletionDepartment;
 const scorerKey=this.data.scorerTargetPopupVisible&&this._currentScorerKey;
 if(!this._revokedScoreIds)this._revokedScoreIds=new Set();
@@ -1390,31 +1390,31 @@ targetRecordRows:[],targetRecordCountText:'',targetRecordLoading:!!targetId,
 departmentScorerRows:[],departmentScorerLoading:!!department,
 scorerTargetPopupRows:[],scorerTargetPopupLoading:!!scorerKey
 });
-const result=await this.loadScoreResults({nocache:true,afterRevoke:true});
-if(!result)return;
-const currentTarget=this.data.selectedResultTarget;
-if(targetId&&currentTarget&&String(currentTarget.targetId||currentTarget.id)===targetId){
-const target=this.data.scoreResultsView.overviewRows.find(row=>String(row.targetId||row.id)===targetId);
-if(!target)this.closeTargetScoreRecords();
-else return this.loadTargetScoreRecords(targetId,target,{afterRevoke:true});
+const _u=await this.loadScoreResults({nocache:true,afterRevoke:true});
+if(!_u)return;
+const _3e=this.data.selectedResultTarget;
+if(targetId&&_3e&&String(_3e.targetId||_3e.id)===targetId){
+const _20=this.data.scoreResultsView.overviewRows.find(row=>String(row.targetId||row.id)===targetId);
+if(!_20)this.closeTargetScoreRecords();
+else return this.loadTargetScoreRecords(targetId,_20,{afterRevoke:true});
 }
 if(department&&this.data.selectedCompletionDepartment===department){
 
-const board=this.data.scoreResultsView.completionBoards.departments.find(row=>row.groupName===department);
-const scorers=(result.scorerCompletionRows||[]).filter(row=>String(row.department||'').trim()===department);
-if(!board||scorers.length<board.memberCount){
+const _3f=this.data.scoreResultsView.completionBoards.departments.find(row=>row.groupName===department);
+const _g=(_u.scorerCompletionRows||[]).filter(row=>String(row.department||'').trim()===department);
+if(!_3f||_g.length<_3f.memberCount){
 this.closeDepartmentScorers();
-if(board){
-showRevokeRefreshError(null,localeCopy.copy_5b26233f5a);
+if(_3f){
+showRevokeRefreshError(null,_4.copy_5b26233f5a);
 return;
 }
 return true;
 }
-const rows=departmentScorerRows(this,scorers,department).sort((a,b)=>
+const _d=departmentScorerRows(this,_g,department).sort((a,b)=>
 b.pendingCount-a.pendingCount||String(a.scorerName).localeCompare(String(b.scorerName),'zh-CN'));
-this.setData({departmentScorerRows:rows,departmentScorerLoading:false});
+this.setData({departmentScorerRows:_d,departmentScorerLoading:false});
 if(scorerKey&&this.data.scorerTargetPopupVisible&&this._currentScorerKey===scorerKey){
-if(rows.some(row=>row.scorerKey===scorerKey))return this.loadScorerTargets(scorerKey,true);
+if(_d.some(row=>row.scorerKey===scorerKey))return this.loadScorerTargets(scorerKey,true);
 this.closeScorerTargetPopup();
 }
 }
@@ -1422,49 +1422,49 @@ return true;
 },
 
 async revokeScoreRecord(e){
-const detail=e.detail||{};
-const dataset=e.currentTarget&&e.currentTarget.dataset||{};
-const id=String(detail.id||dataset.id||'').trim();
+const _26=e.detail||{};
+const _2b=e.currentTarget&&e.currentTarget.dataset||{};
+const id=String(_26.id||_2b.id||'').trim();
 const key='revoke_'+id;
 if(!id||(this.data.loadingMap||{})[key])return;
-if(!this.data.canRevokeScoreRecords)return showActionIssue('forbidden');
+if(!this.data.canRevokeScoreRecords)return _0('forbidden');
 const activityId=this.data.currentActivityId;
-const request=orgSession.beginRequest(this,'scoreRecordRevoke');
+const _33=_7.beginRequest(this,'scoreRecordRevoke');
 const current=()=>this._pageVisible!==false&&this.data.activeTab==='results'
-&&this.data.currentActivityId===activityId&&orgSession.isRequestCurrent(this,request);
+&&this.data.currentActivityId===activityId&&_7.isRequestCurrent(this,_33);
 const viewing=()=>this.data.recordDetailPopupVisible&&this.data.recordDetail
 &&this.data.recordDetail.recordId===id;
 if(!current()|| !viewing())return;
 this.setLoading(key,true);
-let revoked=false;
+let _3g=false;
 try{
-const confirm=await new Promise((resolve)=>{
-appToast.showModal({
-title:localeCopy.copy_a000713b84,
-content:localeCopy.copy_7647264e2a,
-confirmText:localeCopy.copy_d6c748ac95,
-cancelText:localeCopy.copy_4b213fd88a,
-success:(res)=>resolve(!!res.confirm),
-fail:()=>resolve(false)
+const _3h=await new Promise((_3i)=>{
+_1.showModal({
+title:_4.copy_a000713b84,
+content:_4.copy_7647264e2a,
+confirmText:_4.copy_d6c748ac95,
+cancelText:_4.copy_4b213fd88a,
+success:(res)=>_3i(!!res.confirm),
+fail:()=>_3i(false)
 });
 });
-if(!confirm|| !current()|| !viewing())return;
-if(!this.data.canRevokeScoreRecords)return showActionIssue('forbidden');
-const result=await this.callCloud('revokeScoreRecord',{recordId:id});
+if(!_3h|| !current()|| !viewing())return;
+if(!this.data.canRevokeScoreRecords)return _0('forbidden');
+const _u=await this.callCloud('revokeScoreRecord',{recordId:id});
 if(!current())return;
-if(result.status!=='success'){
-appToast.showToast({title:result.message||localeCopy.copy_8351ecc192,icon:'none'});
+if(_u.status!=='success'){
+_1.showToast({title:_u.message||_4.copy_8351ecc192,icon:'none'});
 return;
 }
-revoked=true;
-const refreshed=await this.refreshRevokedScore(id);
-if(current()&&refreshed)appToast.showToast({title:localeCopy.copy_d08849e510,icon:'success'});
+_3g=true;
+const _3j=await this.refreshRevokedScore(id);
+if(current()&&_3j)_1.showToast({title:_4.copy_d08849e510,icon:'success'});
 }catch(error){
 if(!current()||error.silent)return;
-if(revoked){
+if(_3g){
 this.clearScoreResultsState(null,{keepFilters:true});
-showRevokeRefreshError(error,localeCopy.copy_c59ab1ce4a);
-}else appToast.showToast({title:localeCopy.copy_8351ecc192,icon:'none'});
+showRevokeRefreshError(error,_4.copy_c59ab1ce4a);
+}else _1.showToast({title:_4.copy_8351ecc192,icon:'none'});
 }finally{
 this.setLoading(key,false);
 }

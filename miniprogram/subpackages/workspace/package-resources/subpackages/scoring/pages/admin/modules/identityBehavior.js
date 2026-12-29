@@ -1,63 +1,63 @@
-const appToast=require('../../../../../../../../utils/appToast');
-const showActionIssue=require('../../../../../utils/actionFeedback');
-const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/identityBehavior');
+const _0=require('../../../../../../../../utils/appToast');
+const _1=require('../../../../../utils/actionFeedback');
+const _2=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/identityBehavior');
 
 
-const utils=require('./adminUtils');
-const{emptyIdentityForm}=utils;
-const orgSession=require('../../../../../../../../utils/orgSession');
-const personnelCopy=require('../../../../../locales/zh-CN/adminPersonnel');
+const _3=require('./adminUtils');
+const{emptyIdentityForm}=_3;
+const _4=require('../../../../../../../../utils/orgSession');
+const _5=require('../../../../../locales/zh-CN/adminPersonnel');
 const{createResultError,getErrorText}=require('../../../../../../../../utils/api');
 const relationCopy=require('../../../../../../../../locales/zh-CN/identityNatureRelations');
 
 module.exports=Behavior({
 data:{relationCopy,identityRelationEnabled:false,identityNatureOptions:[],identityNatureSelection:{},identityNatureFilter:'',identityVisibleList:[],identityActionNotice:'',identityPreview:null,identityDescriptionChoice:'',identityForceStage:false},
 methods:{
-onIdentityManagerAction(event){
-const detail=event.detail||{};
-const allowed=['retryIdentityList','onIdentityNatureFilter','toggleIdentityNature','onIdentityFieldInput','saveIdentity','startCreateIdentity','editIdentity','deleteIdentity','closeIdentityPreview','chooseIdentityDescription','confirmIdentityPreview'];
-if(allowed.indexOf(detail.action)<0)return;
-return this[detail.action]({currentTarget:{dataset:detail.dataset||{}},detail:{value:detail.value}});
+onIdentityManagerAction(_6){
+const _7=_6.detail||{};
+const _8=['retryIdentityList','onIdentityNatureFilter','toggleIdentityNature','onIdentityFieldInput','saveIdentity','startCreateIdentity','editIdentity','deleteIdentity','closeIdentityPreview','chooseIdentityDescription','confirmIdentityPreview'];
+if(_8.indexOf(_7.action)<0)return;
+return this[_7.action]({currentTarget:{dataset:_7.dataset||{}},detail:{value:_7.value}});
 },
-_identityNatureNames(ids){return(ids||[]).map(id=>(this.data.identityNatureOptions||[]).find(item=>item.id===id)).filter(Boolean).map(item=>item.name).join(' · ');},
+_identityNatureNames(ids){return(ids||[]).map(id=>(this.data.identityNatureOptions||[]).find(_9=>_9.id===id)).filter(Boolean).map(_9=>_9.name).join(' · ');},
 _refreshIdentityRows(){
-const filter=this.data.identityNatureFilter;
-const source=this.data.authorizationEnforced?this.data.managedIdentityList:this.data.identityList;
-this.setData({identityVisibleList:(source||[]).map((row,index)=>Object.assign({},row,{sourceIndex:index,natureText:this._identityNatureNames(row.natureIds)||relationCopy.pending})).filter(row=> !filter||(filter==='pending'? !(row.natureIds||[]).length:(row.natureIds||[]).indexOf(filter)>=0))});
+const _a=this.data.identityNatureFilter;
+const _b=this.data.authorizationEnforced?this.data.managedIdentityList:this.data.identityList;
+this.setData({identityVisibleList:(_b||[]).map((row,_c)=>Object.assign({},row,{sourceIndex:_c,natureText:this._identityNatureNames(row.natureIds)||relationCopy.pending})).filter(row=> !_a||(_a==='pending'? !(row.natureIds||[]).length:(row.natureIds||[]).indexOf(_a)>=0))});
 },
 onIdentityNatureFilter(e){this.setData({identityNatureFilter:e.currentTarget.dataset.id||''});this._refreshIdentityRows();},
 toggleIdentityNature(e){
 if(this.data.loadingMap.saveIdentity)return;
 const id=e.currentTarget.dataset.id;
-const selected=(this.data.identityForm.natureIds||[]).slice();
-const index=selected.indexOf(id);
-if(index>=0)selected.splice(index,1);else selected.push(id);
-this.setData({'identityForm.natureIds':selected,identityNatureSelection:selected.reduce((result,value)=>{result[value]=true;return result;},{}),identityActionNotice:''});
+const _d=(this.data.identityForm.natureIds||[]).slice();
+const _c=_d.indexOf(id);
+if(_c>=0)_d.splice(_c,1);else _d.push(id);
+this.setData({'identityForm.natureIds':_d,identityNatureSelection:_d.reduce((_e,_f)=>{_e[_f]=true;return _e;},{}),identityActionNotice:''});
 },
 async loadIdentityList(){
-const management=this.data.authorizationEnforced&&this.data.activeTab==='identities';
-const request=orgSession.beginRequest(this,'identityList');
+const _g=this.data.authorizationEnforced&&this.data.activeTab==='identities';
+const _h=_4.beginRequest(this,'identityList');
 this.setLoading('identities',true);
 try{
-const result=management?await this.callCloud('listAuthorizedDictionary',{kind:'identity'}):await this.callCloud('listIdentities');
-if(!orgSession.isRequestCurrent(this,request))return;
-if(result.status!=='success'){
-throw createResultError(result,personnelCopy.dictionaryLoadFailed.identities.description);
+const _e=_g?await this.callCloud('listAuthorizedDictionary',{kind:'identity'}):await this.callCloud('listIdentities');
+if(!_4.isRequestCurrent(this,_h))return;
+if(_e.status!=='success'){
+throw createResultError(_e,_5.dictionaryLoadFailed.identities.description);
 }
 this.setData({
-[management?'managedIdentityList':'identityList']:management?result.list||[]:result.identities||[]
+[_g?'managedIdentityList':'identityList']:_g?_e.list||[]:_e.identities||[]
 });
-if(this.data.activeTab==='identities')this.setData({identityNatureOptions:result.natureOptions||[],identityRelationEnabled:result.relationEnabled===true,identityNatureFilter:result.relationEnabled===true?this.data.identityNatureFilter:''});
+if(this.data.activeTab==='identities')this.setData({identityNatureOptions:_e.natureOptions||[],identityRelationEnabled:_e.relationEnabled===true,identityNatureFilter:_e.relationEnabled===true?this.data.identityNatureFilter:''});
 this._refreshIdentityRows();
 this.setDictionaryLoadSuccess('identities');
 }catch(error){
-if(!orgSession.isRequestCurrent(this,request)||(error&&error.silent))return;
+if(!_4.isRequestCurrent(this,_h)||(error&&error.silent))return;
 this.setDictionaryLoadFailure(
 'identities',
-personnelCopy.dictionaryLoadFailed.identities.description
+_5.dictionaryLoadFailed.identities.description
 );
 }finally{
-if(orgSession.isRequestCurrent(this,request))this.setLoading('identities',false);
+if(_4.isRequestCurrent(this,_h))this.setLoading('identities',false);
 }
 },
 
@@ -67,12 +67,12 @@ return this.loadIdentityList();
 
 onIdentityFieldInput(e){
 const{field}=e.currentTarget.dataset;
-const rawValue=e.detail.value;
-const value=field==='description'?rawValue:rawValue.trim();
+const _i=e.detail.value;
+const _f=field==='description'?_i:_i.trim();
 this.setData({
 identityForm:{
 ...this.data.identityForm,
-[field]:value
+[field]:_f
 }
 });
 },
@@ -88,93 +88,93 @@ activeTab:'identities'
 
 editIdentity(e){
 if(!this.data.identityRelationEnabled)return;
-const index=Number(e.currentTarget.dataset.index);
-const item=(this.data.authorizationEnforced?this.data.managedIdentityList||[]:this.data.identityList)[index];
-if(this.data.authorizationEnforced&&(!item|| !item.canUpdate))return showActionIssue('changed');
-if(!item){
+const _c=Number(e.currentTarget.dataset.index);
+const _9=(this.data.authorizationEnforced?this.data.managedIdentityList||[]:this.data.identityList)[_c];
+if(this.data.authorizationEnforced&&(!_9|| !_9.canUpdate))return _1('changed');
+if(!_9){
 return;
 }
 
 this.setData({
 identityForm:{
-id:item.id,
-name:item.name,
-description:item.description||'',natureIds:(item.natureIds||[]).slice(),version:item.version
+id:_9.id,
+name:_9.name,
+description:_9.description||'',natureIds:(_9.natureIds||[]).slice(),version:_9.version
 },
-identityNatureSelection:(item.natureIds||[]).reduce((result,id)=>{result[id]=true;return result;},{}),identityActionNotice:'',
+identityNatureSelection:(_9.natureIds||[]).reduce((_e,id)=>{_e[id]=true;return _e;},{}),identityActionNotice:'',
 activeTab:'identities'
 });
 },
 
 async saveIdentity(){
 if(!this.data.identityRelationEnabled){this.setData({identityActionNotice:relationCopy.configurationNotEnabled});return;}
-const form=this.data.identityForm;
+const _j=this.data.identityForm;
 if(this.data.loadingMap.saveIdentity)return;
-if(!form.id&& !(form.natureIds||[]).length){this.setData({identityActionNotice:relationCopy.selectNatureRequired});return;}
-if(!form.name){
-appToast.showToast({
-title:localeCopy.copy_f5b2fb24f1,
+if(!_j.id&& !(_j.natureIds||[]).length){this.setData({identityActionNotice:relationCopy.selectNatureRequired});return;}
+if(!_j.name){
+_0.showToast({
+title:_2.copy_f5b2fb24f1,
 icon:'none'
 });
 return;
 }
 
 this.setLoading('saveIdentity',true);
-const request=orgSession.beginRequest(this,'identitySave');
+const _h=_4.beginRequest(this,'identitySave');
 try{
-const result=await this.callCloud('saveIdentity',{
-id:form.id,
-name:form.name,
-description:form.description,natureIds:form.natureIds,version:form.version,preview:true
+const _e=await this.callCloud('saveIdentity',{
+id:_j.id,
+name:_j.name,
+description:_j.description,natureIds:_j.natureIds,version:_j.version,preview:true
 });
-if(!orgSession.isRequestCurrent(this,request))return;
+if(!_4.isRequestCurrent(this,_h))return;
 
-if(result.status!=='success'){
-appToast.showToast({
-title:getErrorText(createResultError(result,localeCopy.copy_215e3c57da)),
+if(_e.status!=='success'){
+_0.showToast({
+title:getErrorText(createResultError(_e,_2.copy_215e3c57da)),
 icon:'none'
 });
 return;
 }
 
-if(!result.preview)throw new Error();
-this._identityPendingPayload={id:form.id,name:form.name,description:form.description,natureIds:form.natureIds.slice(),version:form.version};
-const preview=result.preview;
-preview.usages=(preview.usages||[]).map(item=>Object.assign({},item,{
-hiddenText:item.hiddenCount>0?relationCopy.hiddenDetailCount(item.hiddenCount):'',
-kind:item.kind==='audit_history'?'approvals':item.kind==='stamp_bindings'?'stamps':item.kind==='copy_drafts'?'copyDrafts':item.kind
+if(!_e.preview)throw new Error();
+this._identityPendingPayload={id:_j.id,name:_j.name,description:_j.description,natureIds:_j.natureIds.slice(),version:_j.version};
+const _k=_e.preview;
+_k.usages=(_k.usages||[]).map(_9=>Object.assign({},_9,{
+hiddenText:_9.hiddenCount>0?relationCopy.hiddenDetailCount(_9.hiddenCount):'',
+kind:_9.kind==='audit_history'?'approvals':_9.kind==='stamp_bindings'?'stamps':_9.kind==='copy_drafts'?'copyDrafts':_9.kind
 }));
-this.setData({identityPreview:Object.assign({},preview,{name:form.name,natureText:this._identityNatureNames(preview.natureIds),addedText:this._identityNatureNames(preview.addedNatureIds),mergeText:relationCopy.mergeHelp(form.name),forceText:relationCopy.forceHelp(this._identityNatureNames(preview.removedNatureIds),form.name),usages:(preview.usages||[]).map(item=>Object.assign({},item,{label:({positions:relationCopy.affectedPositions,assignments:relationCopy.affectedPositions,approvals:relationCopy.affectedApprovals,stamps:relationCopy.affectedStamps,copyDrafts:relationCopy.affectedCopyDrafts})[item.kind]||personnelCopy.dictionaryUsageCategories[item.kind]||relationCopy.affectedRules}))}),identityDescriptionChoice:'',identityForceStage:false,identityActionNotice:''});
+this.setData({identityPreview:Object.assign({},_k,{name:_j.name,natureText:this._identityNatureNames(_k.natureIds),addedText:this._identityNatureNames(_k.addedNatureIds),mergeText:relationCopy.mergeHelp(_j.name),forceText:relationCopy.forceHelp(this._identityNatureNames(_k.removedNatureIds),_j.name),usages:(_k.usages||[]).map(_9=>Object.assign({},_9,{label:({positions:relationCopy.affectedPositions,assignments:relationCopy.affectedPositions,approvals:relationCopy.affectedApprovals,stamps:relationCopy.affectedStamps,copyDrafts:relationCopy.affectedCopyDrafts})[_9.kind]||_5.dictionaryUsageCategories[_9.kind]||relationCopy.affectedRules}))}),identityDescriptionChoice:'',identityForceStage:false,identityActionNotice:''});
 }catch(error){
-if(!orgSession.isRequestCurrent(this,request))return;
-appToast.showToast({
+if(!_4.isRequestCurrent(this,_h))return;
+_0.showToast({
 title:getErrorText(error),
 icon:'none'
 });
 }finally{
-if(orgSession.isRequestCurrent(this,request))this.setLoading('saveIdentity',false);
+if(_4.isRequestCurrent(this,_h))this.setLoading('saveIdentity',false);
 }
 },
 closeIdentityPreview(){if(this.data.loadingMap.saveIdentity)return;this._identityPendingPayload=null;this.setData({identityPreview:null,identityActionNotice:''});},
 chooseIdentityDescription(e){if(!this.data.loadingMap.saveIdentity)this.setData({identityDescriptionChoice:e.currentTarget.dataset.choice});},
 async confirmIdentityPreview(){
-const preview=this.data.identityPreview;
-if(!preview||this.data.loadingMap.saveIdentity)return;
-if(!this._identityPendingPayload)return showActionIssue('changed');
-if(preview.descriptionConflict&& !this.data.identityDescriptionChoice){this.setData({identityActionNotice:relationCopy.chooseDescription});return;}
-if((preview.removedNatureIds||[]).length&&(preview.usages||[]).some(item=>Number(item.count)>0)&& !this.data.identityForceStage){this.setData({identityForceStage:true});return;}
-const request=orgSession.beginRequest(this,'identitySave');
+const _k=this.data.identityPreview;
+if(!_k||this.data.loadingMap.saveIdentity)return;
+if(!this._identityPendingPayload)return _1('changed');
+if(_k.descriptionConflict&& !this.data.identityDescriptionChoice){this.setData({identityActionNotice:relationCopy.chooseDescription});return;}
+if((_k.removedNatureIds||[]).length&&(_k.usages||[]).some(_9=>Number(_9.count)>0)&& !this.data.identityForceStage){this.setData({identityForceStage:true});return;}
+const _h=_4.beginRequest(this,'identitySave');
 this.setLoading('saveIdentity',true);
 try{
-const result=await this.callCloud('saveIdentity',Object.assign({},this._identityPendingPayload,{impactToken:preview.impactToken,mergeVersion:preview.version,descriptionChoice:this.data.identityDescriptionChoice,forceDetach:this.data.identityForceStage}));
-if(!orgSession.isRequestCurrent(this,request))return;
-if(result.status!=='success')throw createResultError(result);
+const _e=await this.callCloud('saveIdentity',Object.assign({},this._identityPendingPayload,{impactToken:_k.impactToken,mergeVersion:_k.version,descriptionChoice:this.data.identityDescriptionChoice,forceDetach:this.data.identityForceStage}));
+if(!_4.isRequestCurrent(this,_h))return;
+if(_e.status!=='success')throw createResultError(_e);
 this._identityPendingPayload=null;
 this.setData({identityForm:emptyIdentityForm(),identityNatureSelection:{},identityPreview:null,identityActionNotice:''});
 await this.loadIdentityList();
-if(orgSession.isRequestCurrent(this,request))appToast.showToast({title:relationCopy.saved,icon:'success'});
-}catch(error){if(orgSession.isRequestCurrent(this,request))this.setData({identityActionNotice:getErrorText(error)});}
-finally{if(orgSession.isRequestCurrent(this,request))this.setLoading('saveIdentity',false);}
+if(_4.isRequestCurrent(this,_h))_0.showToast({title:relationCopy.saved,icon:'success'});
+}catch(error){if(_4.isRequestCurrent(this,_h))this.setData({identityActionNotice:getErrorText(error)});}
+finally{if(_4.isRequestCurrent(this,_h))this.setLoading('saveIdentity',false);}
 },
 
 async deleteIdentity(e){
@@ -182,33 +182,33 @@ const{id}=e.currentTarget.dataset;
 if(!id){
 return;
 }
-const target=((this.data.authorizationEnforced?this.data.managedIdentityList:this.data.identityList)||[]).find((item)=>String(item.id)===String(id));
-if(this.data.authorizationEnforced&&(!target|| !target.canDelete))return showActionIssue('changed');
+const _l=((this.data.authorizationEnforced?this.data.managedIdentityList:this.data.identityList)||[]).find((_9)=>String(_9.id)===String(id));
+if(this.data.authorizationEnforced&&(!_l|| !_l.canDelete))return _1('changed');
 
-const confirm=await new Promise((resolve)=>{
-appToast.showModal({
-title:localeCopy.copy_9167d1395d,
-content:[target&&target.name,localeCopy.copy_30267845ce].filter(Boolean).join('\n\n'),
-confirmText:localeCopy.copy_7f31eec657,
-cancelText:localeCopy.copy_4b213fd88a,
-success:(res)=>resolve(!!res.confirm),
-fail:()=>resolve(false)
+const _m=await new Promise((_n)=>{
+_0.showModal({
+title:_2.copy_9167d1395d,
+content:[_l&&_l.name,_2.copy_30267845ce].filter(Boolean).join('\n\n'),
+confirmText:_2.copy_7f31eec657,
+cancelText:_2.copy_4b213fd88a,
+success:(res)=>_n(!!res.confirm),
+fail:()=>_n(false)
 });
 });
 
-if(!confirm){
+if(!_m){
 return;
 }
 
 try{
-const result=await this.callCloud('deleteIdentity',{id});
-if(result.status!=='success'){
-if(result.status==='in_use'&&this.openDictionaryUsageDialog(
-target&&target.name,
-result.usages
+const _e=await this.callCloud('deleteIdentity',{id});
+if(_e.status!=='success'){
+if(_e.status==='in_use'&&this.openDictionaryUsageDialog(
+_l&&_l.name,
+_e.usages
 ))return;
-appToast.showToast({
-title:getErrorText(createResultError(result,localeCopy.copy_076bb5d383)),
+_0.showToast({
+title:getErrorText(createResultError(_e,_2.copy_076bb5d383)),
 icon:'none'
 });
 return;
@@ -216,12 +216,12 @@ return;
 
 await this.loadIdentityList();
 this.updateHrFormOptions();
-appToast.showToast({
-title:localeCopy.copy_e000ed06dd,
+_0.showToast({
+title:_2.copy_e000ed06dd,
 icon:'success'
 });
 }catch(error){
-appToast.showToast({
+_0.showToast({
 title:getErrorText(error),
 icon:'none'
 });

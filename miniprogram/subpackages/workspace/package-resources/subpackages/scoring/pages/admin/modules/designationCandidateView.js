@@ -1,42 +1,42 @@
 'use strict';
 
-const IDENTITY_REQUIRED_SCOPES=[
+const _0=[
 'identity_only',
 'same_department_identity',
 'same_work_group_identity'
 ];
 
-function filterCandidatesForClause(candidates,clause){
-const rows=Array.isArray(candidates)?candidates:[];
-const source=clause||{};
-const scopeType=source.scopeType||'all_people';
-const granteeDepartmentId=source.granteeDepartmentId||'';
-const granteeIdentityId=source.granteeIdentityId||'';
-const targetIdentityId=source.targetIdentityId||'';
-const granteeWorkGroupIds=new Set();
+function filterCandidatesForClause(_1,_2){
+const _3=Array.isArray(_1)?_1:[];
+const _4=_2||{};
+const _5=_4.scopeType||'all_people';
+const _6=_4.granteeDepartmentId||'';
+const _7=_4.granteeIdentityId||'';
+const _8=_4.targetIdentityId||'';
+const _9=new Set();
 
-if(scopeType==='same_work_group_identity'||scopeType==='same_work_group_all'){
-rows.forEach(function(candidate){
-if(candidate.departmentId===granteeDepartmentId
-&&candidate.identityId===granteeIdentityId
-&&(!source.granteeNatureIds||source.granteeNatureIds.indexOf(candidate.assignmentNature)>=0)
-&&candidate.workGroupId){
-granteeWorkGroupIds.add(candidate.workGroupId);
+if(_5==='same_work_group_identity'||_5==='same_work_group_all'){
+_3.forEach(function(_a){
+if(_a.departmentId===_6
+&&_a.identityId===_7
+&&(!_4.granteeNatureIds||_4.granteeNatureIds.indexOf(_a.assignmentNature)>=0)
+&&_a.workGroupId){
+_9.add(_a.workGroupId);
 }
 });
 }
 
-return rows.filter(function(candidate){
-if(source.natureIds&&source.natureIds.indexOf(candidate.assignmentNature)<0)return false;
-if((targetIdentityId||IDENTITY_REQUIRED_SCOPES.includes(scopeType))
-&&candidate.identityId!==targetIdentityId)return false;
-if(scopeType==='all_people'||scopeType==='identity_only')return true;
-if(scopeType==='same_department_identity'||scopeType==='same_department_all'){
-return candidate.departmentId===granteeDepartmentId;
+return _3.filter(function(_a){
+if(_4.natureIds&&_4.natureIds.indexOf(_a.assignmentNature)<0)return false;
+if((_8||_0.includes(_5))
+&&_a.identityId!==_8)return false;
+if(_5==='all_people'||_5==='identity_only')return true;
+if(_5==='same_department_identity'||_5==='same_department_all'){
+return _a.departmentId===_6;
 }
-if(scopeType==='same_work_group_identity'||scopeType==='same_work_group_all'){
-return candidate.departmentId===granteeDepartmentId
-&&granteeWorkGroupIds.has(candidate.workGroupId);
+if(_5==='same_work_group_identity'||_5==='same_work_group_all'){
+return _a.departmentId===_6
+&&_9.has(_a.workGroupId);
 }
 return false;
 });

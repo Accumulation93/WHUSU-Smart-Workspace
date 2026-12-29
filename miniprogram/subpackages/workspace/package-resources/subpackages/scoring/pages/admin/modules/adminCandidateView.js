@@ -1,75 +1,75 @@
 'use strict';
 
-function safeText(value){
-return String(value||'').trim();
+function safeText(_0){
+return String(_0||'').trim();
 }
 
-function buildAssignmentLabel(assignment){
-const source=assignment||{};
-const explicitLabel=safeText(source.assignmentLabel);
-if(explicitLabel)return explicitLabel;
+function buildAssignmentLabel(_1){
+const _2=_1||{};
+const _3=safeText(_2.assignmentLabel);
+if(_3)return _3;
 return[
-safeText(source.identityCategoryName||source.identity),
-safeText(source.department),
-safeText(source.workGroup)
+safeText(_2.identityCategoryName||_2.identity),
+safeText(_2.department),
+safeText(_2.workGroup)
 ].filter(Boolean).join(' · ');
 }
 
-function normalizeAssignment(assignment,copy){
-const source=assignment||{};
-const assignmentNature=safeText(source.assignmentNature||source.assignmentKind);
-const natureLabels=copy&&copy.assignmentNatureDisplayLabels||{};
+function normalizeAssignment(_1,_4){
+const _2=_1||{};
+const assignmentNature=safeText(_2.assignmentNature||_2.assignmentKind);
+const _5=_4&&_4.assignmentNatureDisplayLabels||{};
 return{
-assignmentId:safeText(source.assignmentId||source.id),
+assignmentId:safeText(_2.assignmentId||_2.id),
 assignmentNature,
-assignmentNatureLabel:natureLabels[assignmentNature]||assignmentNature,
-department:safeText(source.department),
-identityCategoryName:safeText(source.identityCategoryName||source.identity),
-workGroup:safeText(source.workGroup),
-assignmentLabel:buildAssignmentLabel(source)
+assignmentNatureLabel:_5[assignmentNature]||assignmentNature,
+department:safeText(_2.department),
+identityCategoryName:safeText(_2.identityCategoryName||_2.identity),
+workGroup:safeText(_2.workGroup),
+assignmentLabel:buildAssignmentLabel(_2)
 };
 }
 
-function buildAdminCandidate(item,copy){
-const source=item||{};
+function buildAdminCandidate(_6,_4){
+const _2=_6||{};
 return{
-id:source.id,
-name:safeText(source.name),
-studentId:safeText(source.studentId),
-assignments:(Array.isArray(source.assignments)?source.assignments:[])
-.map((assignment)=>normalizeAssignment(assignment,copy))
-.filter((assignment)=>assignment.assignmentId)
+id:_2.id,
+name:safeText(_2.name),
+studentId:safeText(_2.studentId),
+assignments:(Array.isArray(_2.assignments)?_2.assignments:[])
+.map((_1)=>normalizeAssignment(_1,_4))
+.filter((_1)=>_1.assignmentId)
 };
 }
 
-function candidateMatches(candidate,keyword,legacyNatureLabels={}){
-const text=safeText(keyword).toLowerCase();
-if(!text)return true;
-const personFields=[candidate.name,candidate.studentId];
-const assignmentFields=(candidate.assignments||[]).reduce((fields,assignment)=>fields.concat([
-assignment.assignmentNature,
-assignment.assignmentNatureLabel,
-legacyNatureLabels[assignment.assignmentNature],
-assignment.department,
-assignment.identityCategoryName,
-assignment.workGroup,
-assignment.assignmentLabel
+function candidateMatches(_7,_8,legacyNatureLabels={}){
+const _9=safeText(_8).toLowerCase();
+if(!_9)return true;
+const _a=[_7.name,_7.studentId];
+const _b=(_7.assignments||[]).reduce((_c,_1)=>_c.concat([
+_1.assignmentNature,
+_1.assignmentNatureLabel,
+legacyNatureLabels[_1.assignmentNature],
+_1.department,
+_1.identityCategoryName,
+_1.workGroup,
+_1.assignmentLabel
 ]),[]);
-return personFields.concat(assignmentFields).some((value)=>(
-safeText(value).toLowerCase().indexOf(text)!== -1
+return _a.concat(_b).some((_0)=>(
+safeText(_0).toLowerCase().indexOf(_9)!== -1
 ));
 }
 
-function filterAdminCandidates(sourceList,keyword,limit,copy){
-const max=Math.max(0,Number(limit)||0);
-const legacyNatureLabels=copy&&copy.assignmentNatureLabels||{};
-const result=[];
-(Array.isArray(sourceList)?sourceList:[]).some((item)=>{
-const candidate=buildAdminCandidate(item,copy);
-if(candidateMatches(candidate,keyword,legacyNatureLabels))result.push(candidate);
-return max>0&&result.length>=max;
+function filterAdminCandidates(_d,_8,_e,_4){
+const max=Math.max(0,Number(_e)||0);
+const legacyNatureLabels=_4&&_4.assignmentNatureLabels||{};
+const _f=[];
+(Array.isArray(_d)?_d:[]).some((_6)=>{
+const _7=buildAdminCandidate(_6,_4);
+if(candidateMatches(_7,_8,legacyNatureLabels))_f.push(_7);
+return max>0&&_f.length>=max;
 });
-return result;
+return _f;
 }
 
 module.exports={

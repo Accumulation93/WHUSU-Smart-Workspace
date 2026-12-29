@@ -1,140 +1,140 @@
-const appToast=require('../../../../../../../../utils/appToast');
-const localeCopy=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
+const _0=require('../../../../../../../../utils/appToast');
+const _1=require('../../../../../locales/zh-CN/generated/subpackages/scoring/pages/admin/modules/templateBehavior');
 
 
-const utils=require('./adminUtils');
-const extension=require('../../../../../locales/zh-CN/scoringExtension');
-const commonCopy=require('../../../../../../../../locales/zh-CN/common');
+const _2=require('./adminUtils');
+const _3=require('../../../../../locales/zh-CN/scoringExtension');
+const _4=require('../../../../../../../../locales/zh-CN/common');
 const{revealScoringEditor}=require('./editorNavigation');
 const{TEMPLATE_CSV_FIELDS,emptyTemplateForm,createEmptyQuestion,normalizeTemplateQuestionForForm,
-applyTemplateQuestionScoreInput,moveItem}=utils;
+applyTemplateQuestionScoreInput,moveItem}=_2;
 const{chooseTableFile,buildCsv,saveAndShareFile}=require('../../../../../utils/tableFile');
-const orgSession=require('../../../../../../../../utils/orgSession');
+const _5=require('../../../../../../../../utils/orgSession');
 
 module.exports=Behavior({
 methods:{
 async loadTemplateList(){
-const request=orgSession.beginRequest(this,'templateList');
+const _6=_5.beginRequest(this,'templateList');
 this.setLoading('templates',true);
 try{
-const result=await this.callCloud('listScoreTemplates');
-if(!orgSession.isRequestCurrent(this,request))return;
-if(!result||result.status!=='success'|| !Array.isArray(result.list))throw new Error('invalid_template_list');
+const _7=await this.callCloud('listScoreTemplates');
+if(!_5.isRequestCurrent(this,_6))return;
+if(!_7||_7.status!=='success'|| !Array.isArray(_7.list))throw new Error('invalid_template_list');
 this.setData({
-templateList:result.list,
-...(!this.data.authorizationEnforced?{ruleTemplateList:result.list}:{})
+templateList:_7.list,
+...(!this.data.authorizationEnforced?{ruleTemplateList:_7.list}:{})
 });
 }catch(error){
-if(!orgSession.isRequestCurrent(this,request)||(error&&error.silent))return;
-appToast.showToast({
-title:localeCopy.copy_d6b9c2f034,
+if(!_5.isRequestCurrent(this,_6)||(error&&error.silent))return;
+_0.showToast({
+title:_1.copy_d6b9c2f034,
 icon:'none'
 });
 }finally{
-if(orgSession.isRequestCurrent(this,request))this.setLoading('templates',false);
+if(_5.isRequestCurrent(this,_6))this.setLoading('templates',false);
 }
 },
 
 onTemplateFieldInput(e){
 const{field}=e.currentTarget.dataset;
-const rawValue=e.detail.value;
-const value=field==='description'?rawValue:rawValue.trim();
+const _8=e.detail.value;
+const _9=field==='description'?_8:_8.trim();
 this.setData({
 templateForm:{
 ...this.data.templateForm,
-[field]:value
+[field]:_9
 }
 });
 },
 
 onTemplateQuestionInput(e){
 const{index,field}=e.currentTarget.dataset;
-const questionIndex=Number(index);
+const _a=Number(index);
 const questions=this.data.templateForm.questions;
-if(!questions[questionIndex]){
+if(!questions[_a]){
 return;
 }
 
-const rawValue=e.detail.value;
-const value=field==='scoreLabel'?rawValue:rawValue.trim();
+const _8=e.detail.value;
+const _9=field==='scoreLabel'?_8:_8.trim();
 
 
 
 this.setData({
-[`questionInputValues.${questionIndex}.${field}`]:value
+[`questionInputValues.${_a}.${field}`]:_9
 });
 },
 
 onTemplateQuestionBlur(e){
 if(this.onPageFieldBlur)this.onPageFieldBlur(e);
 const{index,field}=e.currentTarget.dataset;
-const questionIndex=Number(index);
-let inputValues=this.data.questionInputValues;
-if(!inputValues[questionIndex]||inputValues[questionIndex][field]===undefined)return;
+const _a=Number(index);
+let _b=this.data.questionInputValues;
+if(!_b[_a]||_b[_a][field]===undefined)return;
 this._flushQuestionInputs();
 },
 
 onTemplateQuestionAllowUnknownChange(e){
-const questionIndex=Number(e.currentTarget.dataset.index);
-if(!this.data.templateForm.questions[questionIndex])return;
+const _a=Number(e.currentTarget.dataset.index);
+if(!this.data.templateForm.questions[_a])return;
 this.setData({
-[`templateForm.questions[${questionIndex}].allowUnknown`]:e.detail.value===true
+[`templateForm.questions[${_a}].allowUnknown`]:e.detail.value===true
 });
 },
 
 addTemplateQuestion(){
 let questions=[...this.data.templateForm.questions,createEmptyQuestion()];
-let newIndex=questions.length-1;
+let _c=questions.length-1;
 this.setData({
 templateForm:{...this.data.templateForm,questions:questions},
-expandedQuestionIndex:newIndex,
-questionFocusIndex:newIndex,
-templateQuestionScrollInto:'question-'+newIndex,
+expandedQuestionIndex:_c,
+questionFocusIndex:_c,
+templateQuestionScrollInto:'question-'+_c,
 questionValidationErrors:{}
 });
 },
 
 _flushQuestionInputs(){
-let inputCache=this.data.questionInputValues;
-if(!inputCache|| !Object.keys(inputCache).length)return;
-let updates={};
+let _d=this.data.questionInputValues;
+if(!_d|| !Object.keys(_d).length)return;
+let _e={};
 const questions=this.data.templateForm.questions||[];
-for(let qi in inputCache){
-let nextQuestion=Object.assign({},questions[Number(qi)]||{},inputCache[qi]);
-for(let f in inputCache[qi]){
-updates['templateForm.questions['+qi+'].'+f]=inputCache[qi][f];
+for(let qi in _d){
+let _f=Object.assign({},questions[Number(qi)]||{},_d[qi]);
+for(let f in _d[qi]){
+_e['templateForm.questions['+qi+'].'+f]=_d[qi][f];
 }
-if(inputCache[qi].scoreInput!==undefined){
-const parsed=applyTemplateQuestionScoreInput(nextQuestion,inputCache[qi].scoreInput);
+if(_d[qi].scoreInput!==undefined){
+const _g=applyTemplateQuestionScoreInput(_f,_d[qi].scoreInput);
 for(const field of['scoreInput','scoreOptions','scoreOptionsText','scoreOptionsPreview','scoreSummaryText','scoreMode']){
-updates['templateForm.questions['+qi+'].'+field]=nextQuestion[field];
+_e['templateForm.questions['+qi+'].'+field]=_f[field];
 }
-if(parsed.ok){
+if(_g.ok){
 for(const field of['minValue','startValue','maxValue','stepValue']){
-updates['templateForm.questions['+qi+'].'+field]=nextQuestion[field];
+_e['templateForm.questions['+qi+'].'+field]=_f[field];
 }
 }
 }
 }
-this.setData(updates);
+this.setData(_e);
 },
 
 removeTemplateQuestion(e){
 const index=Number(e.currentTarget.dataset.index);
 this._flushQuestionInputs();
-const questions=this.data.templateForm.questions.filter((_,questionIndex)=>questionIndex!==index);
-let expandedIndex=this.data.expandedQuestionIndex;
-if(expandedIndex===index){
-expandedIndex= -1;
-}else if(expandedIndex>index){
-expandedIndex-=1;
+const questions=this.data.templateForm.questions.filter((_,_a)=>_a!==index);
+let _h=this.data.expandedQuestionIndex;
+if(_h===index){
+_h= -1;
+}else if(_h>index){
+_h-=1;
 }
 this.setData({
 templateForm:{
 ...this.data.templateForm,
 questions:questions
 },
-expandedQuestionIndex:expandedIndex,
+expandedQuestionIndex:_h,
 questionInputValues:{},
 questionValidationErrors:{}
 });
@@ -157,13 +157,13 @@ let index=Number(e.currentTarget.dataset.index);
 if(Number.isNaN(index)||index<=0)return;
 this._flushQuestionInputs();
 let questions=moveItem(this.data.templateForm.questions,index,index-1);
-let expandedIndex=this.data.expandedQuestionIndex;
-if(expandedIndex===index)expandedIndex=index-1;
-else if(expandedIndex===index-1)expandedIndex=index;
+let _h=this.data.expandedQuestionIndex;
+if(_h===index)_h=index-1;
+else if(_h===index-1)_h=index;
 this.setData({
 templateForm:{...this.data.templateForm,questions:questions},
 templateQuestionScrollInto:'question-'+(index-1),
-expandedQuestionIndex:expandedIndex,
+expandedQuestionIndex:_h,
 questionInputValues:{},
 questionValidationErrors:{}
 });
@@ -175,13 +175,13 @@ let questions=this.data.templateForm.questions;
 if(Number.isNaN(index)||index>=questions.length-1)return;
 this._flushQuestionInputs();
 questions=moveItem(questions,index,index+1);
-let expandedIndex=this.data.expandedQuestionIndex;
-if(expandedIndex===index)expandedIndex=index+1;
-else if(expandedIndex===index+1)expandedIndex=index;
+let _h=this.data.expandedQuestionIndex;
+if(_h===index)_h=index+1;
+else if(_h===index+1)_h=index;
 this.setData({
 templateForm:{...this.data.templateForm,questions:questions},
 templateQuestionScrollInto:'question-'+(index+1),
-expandedQuestionIndex:expandedIndex,
+expandedQuestionIndex:_h,
 questionInputValues:{},
 questionValidationErrors:{}
 });
@@ -189,135 +189,135 @@ questionValidationErrors:{}
 
 startQuestionDrag(e){
 const index=Number(e.currentTarget.dataset.index);
-const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch||Number.isNaN(index))return;
-let touchY=touch.clientY!=null?touch.clientY:touch.pageY;
-this._dragStartY=touchY;
+const _i=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+if(!_i||Number.isNaN(index))return;
+let _j=_i.clientY!=null?_i.clientY:_i.pageY;
+this._dragStartY=_j;
 this._questionDragState={currentIndex:index};
 this._dragLastScrollTime=0;
 this._dragEffectiveScrollTop=this.data.templateQuestionScrollTop||0;
 this.setData({dragActive:true,draggingQuestionIndex:index,dragInsertIndex:index,questionValidationErrors:{}});
-let self=this;
-wx.createSelectorQuery().in(this).selectAll('.question-card').boundingClientRect(function(rects){
-if(rects&&rects.length){
-self._questionCardRects=rects;
-let cardRect=rects[index];
-if(cardRect){
-self._dragCardOriginalTop=cardRect.top;
-self._dragCardLeft=cardRect.left;
-self._dragCardWidth=cardRect.width;
-self._fingerOffsetInCard=touchY-cardRect.top;
-self.setData({
-dragGhostTop:cardRect.top,
-dragGhostLeft:cardRect.left,
-dragGhostWidth:cardRect.width,
+let _k=this;
+wx.createSelectorQuery().in(this).selectAll('.question-card').boundingClientRect(function(_l){
+if(_l&&_l.length){
+_k._questionCardRects=_l;
+let _m=_l[index];
+if(_m){
+_k._dragCardOriginalTop=_m.top;
+_k._dragCardLeft=_m.left;
+_k._dragCardWidth=_m.width;
+_k._fingerOffsetInCard=_j-_m.top;
+_k.setData({
+dragGhostTop:_m.top,
+dragGhostLeft:_m.left,
+dragGhostWidth:_m.width,
 dragGhostVisible:true
 });
 }
 }
 }).exec();
-wx.createSelectorQuery().in(this).select('.large-scroll').boundingClientRect(function(rect){
-if(rect)self._questionDragScrollRect=rect;
+wx.createSelectorQuery().in(this).select('.large-scroll').boundingClientRect(function(_n){
+if(_n)_k._questionDragScrollRect=_n;
 }).exec();
 },
 
 onQuestionDragMove(e){
 if(!this._questionDragState||this.data.draggingQuestionIndex<0)return;
-let touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch)return;
+let _i=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+if(!_i)return;
 
-let touchY=touch.clientY!=null?touch.clientY:touch.pageY;
-this._dragLastY=touchY;
-let self=this;
+let _j=_i.clientY!=null?_i.clientY:_i.pageY;
+this._dragLastY=_j;
+let _k=this;
 let now=Date.now();
 
 
 
 let sr=this._questionDragScrollRect;
 if(sr){
-let viewHeight=sr.bottom-sr.top;
-let edgeSize=Math.min(70,viewHeight*0.22);
-let middleTop=sr.top+edgeSize;
-let middleBottom=sr.bottom-edgeSize;
-let scrollDelta=0;
+let _o=sr.bottom-sr.top;
+let _p=Math.min(70,_o*0.22);
+let _q=sr.top+_p;
+let _r=sr.bottom-_p;
+let _s=0;
 
-if(touchY<middleTop){
-let distIntoEdge=middleTop-touchY;
-let factor=Math.min(distIntoEdge/edgeSize,3);
-scrollDelta= -Math.round(5*factor);
-}else if(touchY>middleBottom){
-let distIntoEdge=touchY-middleBottom;
-let factor=Math.min(distIntoEdge/edgeSize,3);
-scrollDelta=Math.round(5*factor);
+if(_j<_q){
+let _t=_q-_j;
+let _u=Math.min(_t/_p,3);
+_s= -Math.round(5*_u);
+}else if(_j>_r){
+let _t=_j-_r;
+let _u=Math.min(_t/_p,3);
+_s=Math.round(5*_u);
 }
 
-if(scrollDelta!==0){
-self._dragEffectiveScrollTop=Math.max(0,(self._dragEffectiveScrollTop||0)+scrollDelta);
+if(_s!==0){
+_k._dragEffectiveScrollTop=Math.max(0,(_k._dragEffectiveScrollTop||0)+_s);
 }
 }
 
 
 
-if(self._lastUpdateTime&&now-self._lastUpdateTime<33)return;
-self._lastUpdateTime=now;
+if(_k._lastUpdateTime&&now-_k._lastUpdateTime<33)return;
+_k._lastUpdateTime=now;
 
-wx.createSelectorQuery().in(this).selectAll('.question-card').boundingClientRect(function(rects){
-if(!rects|| !rects.length|| !self._questionDragState)return;
-self._questionCardRects=rects;
+wx.createSelectorQuery().in(this).selectAll('.question-card').boundingClientRect(function(_l){
+if(!_l|| !_l.length|| !_k._questionDragState)return;
+_k._questionCardRects=_l;
 
-let y=self._dragLastY;
+let y=_k._dragLastY;
 if(y==null)return;
 
-let newInsertIndex=rects.length;
-for(let i=0;i<rects.length;i++){
-if(y<rects[i].top+rects[i].height/2){
-newInsertIndex=i;
+let _v=_l.length;
+for(let i=0;i<_l.length;i++){
+if(y<_l[i].top+_l[i].height/2){
+_v=i;
 break;
 }
 }
 
-let sr=self._questionDragScrollRect;
-let ghostTop;
-if(self._fingerOffsetInCard!=null){
-ghostTop=y-self._fingerOffsetInCard;
-}else if(self._dragCardOriginalTop!=null&&self._dragStartY!=null){
-ghostTop=self._dragCardOriginalTop+(y-self._dragStartY);
+let sr=_k._questionDragScrollRect;
+let _w;
+if(_k._fingerOffsetInCard!=null){
+_w=y-_k._fingerOffsetInCard;
+}else if(_k._dragCardOriginalTop!=null&&_k._dragStartY!=null){
+_w=_k._dragCardOriginalTop+(y-_k._dragStartY);
 }
 if(sr){
-let draggedRect=rects[self._questionDragState.currentIndex];
-let ghostHeight=draggedRect?draggedRect.height:80;
-ghostTop=Math.max(sr.top,Math.min(sr.bottom-ghostHeight,ghostTop));
+let _x=_l[_k._questionDragState.currentIndex];
+let _y=_x?_x.height:80;
+_w=Math.max(sr.top,Math.min(sr.bottom-_y,_w));
 }
 
 
-let update={};
-if(newInsertIndex!==self.data.dragInsertIndex)update.dragInsertIndex=newInsertIndex;
-if(ghostTop!==self.data.dragGhostTop)update.dragGhostTop=ghostTop;
-if(self._dragEffectiveScrollTop!=null)update.templateQuestionScrollTop=self._dragEffectiveScrollTop;
-if(Object.keys(update).length)self.setData(update);
+let _z={};
+if(_v!==_k.data.dragInsertIndex)_z.dragInsertIndex=_v;
+if(_w!==_k.data.dragGhostTop)_z.dragGhostTop=_w;
+if(_k._dragEffectiveScrollTop!=null)_z.templateQuestionScrollTop=_k._dragEffectiveScrollTop;
+if(Object.keys(_z).length)_k.setData(_z);
 }).exec();
 },
 
 endQuestionDrag(){
-let state=this._questionDragState;
-if(!state)return;
-let fromIndex=state.currentIndex;
-let insertIndex=this.data.dragInsertIndex;
+let _10=this._questionDragState;
+if(!_10)return;
+let _11=_10.currentIndex;
+let _12=this.data.dragInsertIndex;
 
-let toIndex=insertIndex>fromIndex?insertIndex-1:insertIndex;
-if(toIndex!==fromIndex&&toIndex>=0&&toIndex<this.data.templateForm.questions.length){
-let questions=moveItem(this.data.templateForm.questions,fromIndex,toIndex);
-let expandedIndex=this.data.expandedQuestionIndex;
-if(expandedIndex===fromIndex){
-expandedIndex=toIndex;
-}else if(fromIndex<toIndex){
-if(expandedIndex>fromIndex&&expandedIndex<=toIndex)expandedIndex-=1;
+let _13=_12>_11?_12-1:_12;
+if(_13!==_11&&_13>=0&&_13<this.data.templateForm.questions.length){
+let questions=moveItem(this.data.templateForm.questions,_11,_13);
+let _h=this.data.expandedQuestionIndex;
+if(_h===_11){
+_h=_13;
+}else if(_11<_13){
+if(_h>_11&&_h<=_13)_h-=1;
 }else{
-if(expandedIndex>=toIndex&&expandedIndex<fromIndex)expandedIndex+=1;
+if(_h>=_13&&_h<_11)_h+=1;
 }
 this.setData({
 templateForm:{...this.data.templateForm,questions:questions},
-expandedQuestionIndex:expandedIndex
+expandedQuestionIndex:_h
 });
 }
 this._questionDragState=null;
@@ -342,16 +342,16 @@ this.endQuestionDrag();
 toggleQuestionExpand(e){
 const index=Number(e.currentTarget.dataset.index);
 if(Number.isNaN(index))return;
-let isExpanded=this.data.expandedQuestionIndex===index;
-let updates={
-expandedQuestionIndex:isExpanded? -1:index,
+let _14=this.data.expandedQuestionIndex===index;
+let _e={
+expandedQuestionIndex:_14? -1:index,
 questionFocusIndex:-1
 };
 
-if(isExpanded){
+if(_14){
 this._flushQuestionInputs();
 }
-this.setData(updates);
+this.setData(_e);
 },
 
 onQuestionContentFocus(e){
@@ -371,123 +371,123 @@ async saveTemplate(){
 
 this._flushQuestionInputs();
 
-let form=this.data.templateForm||emptyTemplateForm();
-let name=String(form.name||'').trim();
-let description=String(form.description||'');
+let _15=this.data.templateForm||emptyTemplateForm();
+let name=String(_15.name||'').trim();
+let description=String(_15.description||'');
 if(!name){
-appToast.showToast({title:localeCopy.copy_9a51765619,icon:'none'});
+_0.showToast({title:_1.copy_9a51765619,icon:'none'});
 return;
 }
 
-let validationErrors={};
-let firstInvalidIndex= -1;
-let rawQuestions=form.questions||[];
+let _16={};
+let _17= -1;
+let _18=_15.questions||[];
 let questions=[];
-for(let qi=0;qi<rawQuestions.length;qi++){
-let question=rawQuestions[qi];
-let q=normalizeTemplateQuestionForForm(question);
-q.question=String(question.question||'').trim();
-q.weight=String(question.weight==null||question.weight===''?'1':question.weight).trim();
-q.allowUnknown=question.allowUnknown===true;
-q.scoreLabel=String(question.scoreLabel||'');
-q.scoreInput=String(question.scoreInput==null?q.stepValue:question.scoreInput);
-const scoreInput=applyTemplateQuestionScoreInput(q,q.scoreInput);
+for(let qi=0;qi<_18.length;qi++){
+let _19=_18[qi];
+let q=normalizeTemplateQuestionForForm(_19);
+q.question=String(_19.question||'').trim();
+q.weight=String(_19.weight==null||_19.weight===''?'1':_19.weight).trim();
+q.allowUnknown=_19.allowUnknown===true;
+q.scoreLabel=String(_19.scoreLabel||'');
+q.scoreInput=String(_19.scoreInput==null?q.stepValue:_19.scoreInput);
+const _1a=applyTemplateQuestionScoreInput(q,q.scoreInput);
 
 if(!q.question){
-validationErrors[qi]={field:'question',msg:localeCopy.copy_e6653bb300};
-if(firstInvalidIndex=== -1)firstInvalidIndex=qi;
+_16[qi]={field:'question',msg:_1.copy_e6653bb300};
+if(_17=== -1)_17=qi;
 }
-let questionWeight=parseFloat(q.weight);
-if(!scoreInput.ok){
-if(!validationErrors[qi]){
-validationErrors[qi]={field:'scoreInput',msg:extension.scoreOptions.template.invalid};
-if(firstInvalidIndex=== -1)firstInvalidIndex=qi;
+let _1b=parseFloat(q.weight);
+if(!_1a.ok){
+if(!_16[qi]){
+_16[qi]={field:'scoreInput',msg:_3.scoreOptions.template.invalid};
+if(_17=== -1)_17=qi;
 }
-}else if(scoreInput.mode==='continuous'){
+}else if(_1a.mode==='continuous'){
 let min=parseFloat(q.minValue);
 let max=parseFloat(q.maxValue);
 if(isNaN(max)||max<=0){
-if(!validationErrors[qi]){
-validationErrors[qi]={field:'maxValue',msg:localeCopy.copy_17bbfdd98a};
-if(firstInvalidIndex=== -1)firstInvalidIndex=qi;
+if(!_16[qi]){
+_16[qi]={field:'maxValue',msg:_1.copy_17bbfdd98a};
+if(_17=== -1)_17=qi;
 }
 }else if(isNaN(min)||min>=max){
-if(!validationErrors[qi]){
-validationErrors[qi]={field:'minValue',msg:localeCopy.copy_232398a03b};
-if(firstInvalidIndex=== -1)firstInvalidIndex=qi;
+if(!_16[qi]){
+_16[qi]={field:'minValue',msg:_1.copy_232398a03b};
+if(_17=== -1)_17=qi;
 }
 }
 }
-if(isNaN(questionWeight)||questionWeight<=0){
-if(!validationErrors[qi]){
-validationErrors[qi]={field:'weight',msg:extension.unknownRatio.template.questionWeightInvalid};
-if(firstInvalidIndex=== -1)firstInvalidIndex=qi;
+if(isNaN(_1b)||_1b<=0){
+if(!_16[qi]){
+_16[qi]={field:'weight',msg:_3.unknownRatio.template.questionWeightInvalid};
+if(_17=== -1)_17=qi;
 }
 }
 if(q.question)questions.push(q);
 }
 
 if(!questions.length){
-appToast.showToast({title:localeCopy.copy_d976fb44d6,icon:'none'});
+_0.showToast({title:_1.copy_d976fb44d6,icon:'none'});
 return;
 }
 
-if(firstInvalidIndex>=0){
-let err=validationErrors[firstInvalidIndex];
-appToast.showModal({content:localeCopy.questionError(firstInvalidIndex+1,err.msg),showCancel:false});
+if(_17>=0){
+let err=_16[_17];
+_0.showModal({content:_1.questionError(_17+1,err.msg),showCancel:false});
 this.setData({
-questionValidationErrors:validationErrors,
-expandedQuestionIndex:firstInvalidIndex,
-templateQuestionScrollInto:'question-'+firstInvalidIndex
+questionValidationErrors:_16,
+expandedQuestionIndex:_17,
+templateQuestionScrollInto:'question-'+_17
 });
 return;
 }
 
 this.setLoading('saveTemplate',true);
 try{
-const request={
-id:form.id,
+const _6={
+id:_15.id,
 name,
 description,
 questions
 };
-const session=orgSession.beginRequest(this,'templateSave');
-let payload=request;
-let result=null;
+const _1c=_5.beginRequest(this,'templateSave');
+let _1d=_6;
+let _7=null;
 while(true){
-result=await this.callCloud('saveScoreTemplate',payload);
-if(!orgSession.isRequestCurrent(this,session))return;
-if(result.status!=='rescore_required')break;
-const impact=result.impact||{};
-const confirmed=await new Promise((resolve)=>{
-appToast.showModal({
-title:extension.rescoreRequiredTitle,
-content:extension.rescoreRequiredBody(impact),
-confirmText:extension.rescoreRequiredConfirm,
-cancelText:commonCopy.actions.cancel,
-success:(modalResult)=>resolve(!!modalResult.confirm),
-fail:()=>resolve(false)
+_7=await this.callCloud('saveScoreTemplate',_1d);
+if(!_5.isRequestCurrent(this,_1c))return;
+if(_7.status!=='rescore_required')break;
+const _1e=_7.impact||{};
+const _1f=await new Promise((_1g)=>{
+_0.showModal({
+title:_3.rescoreRequiredTitle,
+content:_3.rescoreRequiredBody(_1e),
+confirmText:_3.rescoreRequiredConfirm,
+cancelText:_4.actions.cancel,
+success:(_1h)=>_1g(!!_1h.confirm),
+fail:()=>_1g(false)
 });
 });
-if(!confirmed|| !orgSession.isRequestCurrent(this,session))return;
-payload={
-...request,
+if(!_1f|| !_5.isRequestCurrent(this,_1c))return;
+_1d={
+..._6,
 confirmRescore:true,
-rescoreToken:impact.rescoreToken
+rescoreToken:_1e.rescoreToken
 };
 }
 
-if(result.status!=='success'){
-appToast.showToast({title:result.message||localeCopy.copy_215e3c57da,icon:'none'});
+if(_7.status!=='success'){
+_0.showToast({title:_7.message||_1.copy_215e3c57da,icon:'none'});
 return;
 }
 
 if(typeof this.invalidateScoreResultsCache==='function')this.invalidateScoreResultsCache();
 this.resetTemplateForm();
 await this.loadTemplateList();
-appToast.showToast({title:localeCopy.copy_743b13ea1b,icon:'success'});
+_0.showToast({title:_1.copy_743b13ea1b,icon:'success'});
 }catch(error){
-appToast.showToast({title:localeCopy.copy_215e3c57da,icon:'none'});
+_0.showToast({title:_1.copy_215e3c57da,icon:'none'});
 }finally{
 this.setLoading('saveTemplate',false);
 }
@@ -495,24 +495,24 @@ this.setLoading('saveTemplate',false);
 
 editTemplate(e){
 const index=Number(e.currentTarget.dataset.index);
-const item=this.data.templateList[index];
-if(!item){
+const _1i=this.data.templateList[index];
+if(!_1i){
 return;
 }
 
-if(!Array.isArray(item.questions)){
-appToast.showModal({title:localeCopy.copy_44db0286b0,content:localeCopy.copy_d6b9c2f034,showCancel:false});
+if(!Array.isArray(_1i.questions)){
+_0.showModal({title:_1.copy_44db0286b0,content:_1.copy_d6b9c2f034,showCancel:false});
 return;
 }
 
-const questions=(item.questions||[]).length
-?(item.questions||[]).map((question)=>normalizeTemplateQuestionForForm(question))
+const questions=(_1i.questions||[]).length
+?(_1i.questions||[]).map((_19)=>normalizeTemplateQuestionForForm(_19))
 :[createEmptyQuestion()];
 this.setData({
 templateForm:{
-id:item.id,
-name:item.name,
-description:item.description||'',
+id:_1i.id,
+name:_1i.name,
+description:_1i.description||'',
 questions
 },
 expandedQuestionIndex:-1,
@@ -534,23 +534,23 @@ return;
 
 this.setLoading('duplicateTemplate',true);
 try{
-const result=await this.callCloud('duplicateScoreTemplate',{id});
-if(result.status!=='success'){
-appToast.showToast({
-title:result.message||localeCopy.copy_b433d31323,
+const _7=await this.callCloud('duplicateScoreTemplate',{id});
+if(_7.status!=='success'){
+_0.showToast({
+title:_7.message||_1.copy_b433d31323,
 icon:'none'
 });
 return;
 }
 
 await this.loadTemplateList();
-appToast.showToast({
-title:localeCopy.copy_e1035ed73b,
+_0.showToast({
+title:_1.copy_e1035ed73b,
 icon:'success'
 });
 }catch(error){
-appToast.showToast({
-title:localeCopy.copy_b433d31323,
+_0.showToast({
+title:_1.copy_b433d31323,
 icon:'none'
 });
 }finally{
@@ -561,207 +561,207 @@ this.setLoading('duplicateTemplate',false);
 
 
 importTableTemplate(){
-const _this=this;
-chooseTableFile(_this.callCloud.bind(_this)).then(function(tableData){
-if(!tableData)return;
+const _1j=this;
+chooseTableFile(_1j.callCloud.bind(_1j)).then(function(_1k){
+if(!_1k)return;
 
-const headers=tableData.headers;
-const dataRows=tableData.rows;
-if(dataRows.length===0&&headers.length<=1){
-appToast.showToast({title:localeCopy.copy_d2791c48ce,icon:'none'});
+const _1l=_1k.headers;
+const _1m=_1k.rows;
+if(_1m.length===0&&_1l.length<=1){
+_0.showToast({title:_1.copy_d2791c48ce,icon:'none'});
 return;
 }
 
-const baseName=(tableData.fileName||'').replace(/\.(xlsx?|xls|csv)$/i,'');
-if(baseName){
-const form=_this.data.templateForm;
-const updates={};
-if(!(form.name||'').trim())updates['templateForm.name']=baseName;
-if(!(form.description||'').trim())updates['templateForm.description']=baseName;
-if(Object.keys(updates).length)_this.setData(updates);
+const _1n=(_1k.fileName||'').replace(/\.(xlsx?|xls|csv)$/i,'');
+if(_1n){
+const _15=_1j.data.templateForm;
+const _e={};
+if(!(_15.name||'').trim())_e['templateForm.name']=_1n;
+if(!(_15.description||'').trim())_e['templateForm.description']=_1n;
+if(Object.keys(_e).length)_1j.setData(_e);
 }
 
-const sampleRows=dataRows.slice(0,5);
+const _1o=_1m.slice(0,5);
 
-const mapping=_this._buildTemplateCsvMapping(headers);
+const _1p=_1j._buildTemplateCsvMapping(_1l);
 
-const csvImportRows=headers.map((header,idx)=>{
-const mapped=mapping[idx]||'';
-const fieldDef=TEMPLATE_CSV_FIELDS.find(f=>f.key===mapped);
-const samples=sampleRows.map(r=>(r[idx]||'').substring(0,30)).filter(s=>s);
+const _1q=_1l.map((_1r,idx)=>{
+const _1s=_1p[idx]||'';
+const _1t=TEMPLATE_CSV_FIELDS.find(f=>f.key===_1s);
+const _1u=_1o.map(r=>(r[idx]||'').substring(0,30)).filter(s=>s);
 return{
-header:header,
-fieldTypeLabel:fieldDef?fieldDef.label:'—',
-sampleValue:samples.slice(0,3).join(', ')||'—',
-optionIndex:mapped?TEMPLATE_CSV_FIELDS.findIndex(f=>f.key===mapped)+1:0,
-optionLabel:fieldDef?fieldDef.label:localeCopy.copy_26eba7c49d
+header:_1r,
+fieldTypeLabel:_1t?_1t.label:'—',
+sampleValue:_1u.slice(0,3).join(', ')||'—',
+optionIndex:_1s?TEMPLATE_CSV_FIELDS.findIndex(f=>f.key===_1s)+1:0,
+optionLabel:_1t?_1t.label:_1.copy_26eba7c49d
 };
 });
 
-const mappingLabels=[localeCopy.copy_26eba7c49d].concat(TEMPLATE_CSV_FIELDS.map(f=>f.label));
-_this.setData({
+const _1v=[_1.copy_26eba7c49d].concat(TEMPLATE_CSV_FIELDS.map(f=>f.label));
+_1j.setData({
 showTemplateCsvDialog:true,
-templateCsvHeaders:headers,
-templateCsvSamples:sampleRows,
-templateCsvMapping:mapping,
-templateCsvFullRows:dataRows,
+templateCsvHeaders:_1l,
+templateCsvSamples:_1o,
+templateCsvMapping:_1p,
+templateCsvFullRows:_1m,
 templateCsvReplaceMode:true,
-templateCsvImportRows:csvImportRows,
-templateCsvImportMappingLabels:mappingLabels
+templateCsvImportRows:_1q,
+templateCsvImportMappingLabels:_1v
 });
 }).catch(function(err){
 if(err&&err.errMsg&&err.errMsg.indexOf('cancel')=== -1){
-appToast.showToast({title:localeCopy.copy_03d69a9d28,icon:'none'});
+_0.showToast({title:_1.copy_03d69a9d28,icon:'none'});
 }
 });
 },
 
-_parseTemplateCsvLine(line){
-if(!line&&line!=='')return[];
-const s=String(line);
-const result=[];
-let current='';
-let inQuotes=false;
+_parseTemplateCsvLine(_1w){
+if(!_1w&&_1w!=='')return[];
+const s=String(_1w);
+const _7=[];
+let _1x='';
+let _1y=false;
 for(let i=0;i<s.length;i++){
 const ch=s[i];
-if(inQuotes){
+if(_1y){
 if(ch==='"'){
 if(i+1<s.length&&s[i+1]==='"'){
-current+='"';
+_1x+='"';
 i++;
 }else{
-inQuotes=false;
+_1y=false;
 }
 }else{
-current+=ch;
+_1x+=ch;
 }
 }else{
 if(ch==='"'){
-inQuotes=true;
+_1y=true;
 }else if(ch===','){
-result.push(current);
-current='';
+_7.push(_1x);
+_1x='';
 }else{
-current+=ch;
+_1x+=ch;
 }
 }
 }
-result.push(current);
+_7.push(_1x);
 
-if(result.length===1&&result[0].trim()==='')return[];
-if(result.every(c=>c.trim()===''))return[];
-return result;
+if(_7.length===1&&_7[0].trim()==='')return[];
+if(_7.every(c=>c.trim()===''))return[];
+return _7;
 },
 
-_buildTemplateCsvMapping(headers){
-const mapping={};
-const usedFields=new Set();
+_buildTemplateCsvMapping(_1l){
+const _1p={};
+const _1z=new Set();
 
-for(let ci=0;ci<headers.length;ci++){
-const hdr=headers[ci].toLowerCase().trim();
+for(let ci=0;ci<_1l.length;ci++){
+const hdr=_1l[ci].toLowerCase().trim();
 for(const field of TEMPLATE_CSV_FIELDS){
-if(usedFields.has(field.key))continue;
+if(_1z.has(field.key))continue;
 for(const alias of field.aliases){
 if(hdr===alias.toLowerCase()){
-mapping[ci]=field.key;
-usedFields.add(field.key);
+_1p[ci]=field.key;
+_1z.add(field.key);
 break;
 }
 }
-if(mapping[ci])break;
+if(_1p[ci])break;
 }
-if(!mapping[ci]){
+if(!_1p[ci]){
 
 for(const field of TEMPLATE_CSV_FIELDS){
-if(usedFields.has(field.key))continue;
+if(_1z.has(field.key))continue;
 for(const alias of field.aliases){
 if(hdr.indexOf(alias.toLowerCase())!== -1){
-mapping[ci]=field.key;
-usedFields.add(field.key);
+_1p[ci]=field.key;
+_1z.add(field.key);
 break;
 }
 }
-if(mapping[ci])break;
+if(_1p[ci])break;
 }
 }
 }
 
-for(let ci=0;ci<headers.length;ci++){
-if(mapping[ci])continue;
-const hdr=headers[ci].toLowerCase().trim();
+for(let ci=0;ci<_1l.length;ci++){
+if(_1p[ci])continue;
+const hdr=_1l[ci].toLowerCase().trim();
 if(!hdr)continue;
-let bestScore=0;
-let bestField=null;
+let _20=0;
+let _21=null;
 for(const field of TEMPLATE_CSV_FIELDS){
-if(usedFields.has(field.key))continue;
+if(_1z.has(field.key))continue;
 for(const alias of field.aliases){
-const score=_jaccardSimilarity(hdr,alias.toLowerCase());
-if(score>bestScore&&score>=0.3){
-bestScore=score;
-bestField=field.key;
+const _22=_jaccardSimilarity(hdr,alias.toLowerCase());
+if(_22>_20&&_22>=0.3){
+_20=_22;
+_21=field.key;
 }
 }
 }
-if(bestField){
-mapping[ci]=bestField;
-usedFields.add(bestField);
+if(_21){
+_1p[ci]=_21;
+_1z.add(_21);
 }
 }
-return mapping;
+return _1p;
 
 function _jaccardSimilarity(a,b){
 if(!a|| !b)return 0;
-const setA=new Set(a.split(''));
-const setB=new Set(b.split(''));
-const union=new Set([...setA,...setB]);
-let intersection=0;
-for(const ch of setA){if(setB.has(ch))intersection++;}
-return intersection/union.size;
+const _23=new Set(a.split(''));
+const _24=new Set(b.split(''));
+const _25=new Set([..._23,..._24]);
+let _26=0;
+for(const ch of _23){if(_24.has(ch))_26++;}
+return _26/_25.size;
 }
 },
 
 onTemplateCsvMappingChange(e){
 const idx=Number(e.currentTarget.dataset.index);
-const selectedIndex=Number(e.detail.value);
-const rows=this.data.templateCsvImportRows.slice();
-const mapping=Object.assign({},this.data.templateCsvMapping);
-if(selectedIndex===0){
+const _27=Number(e.detail.value);
+const _28=this.data.templateCsvImportRows.slice();
+const _1p=Object.assign({},this.data.templateCsvMapping);
+if(_27===0){
 
-delete mapping[idx];
-rows[idx].optionIndex=0;
-rows[idx].optionLabel=localeCopy.copy_26eba7c49d;
-rows[idx].fieldTypeLabel='—';
+delete _1p[idx];
+_28[idx].optionIndex=0;
+_28[idx].optionLabel=_1.copy_26eba7c49d;
+_28[idx].fieldTypeLabel='—';
 }else{
-const field=TEMPLATE_CSV_FIELDS[selectedIndex-1];
-mapping[idx]=field.key;
-rows[idx].optionIndex=selectedIndex;
-rows[idx].optionLabel=field.label;
-rows[idx].fieldTypeLabel=field.label;
+const field=TEMPLATE_CSV_FIELDS[_27-1];
+_1p[idx]=field.key;
+_28[idx].optionIndex=_27;
+_28[idx].optionLabel=field.label;
+_28[idx].fieldTypeLabel=field.label;
 }
 this.setData({
-templateCsvMapping:mapping,
-templateCsvImportRows:rows
+templateCsvMapping:_1p,
+templateCsvImportRows:_28
 });
 },
 
 confirmTemplateCsvImport(){
-const mapping=this.data.templateCsvMapping;
-const rows=this.data.templateCsvFullRows;
-const replaceMode=this.data.templateCsvReplaceMode;
+const _1p=this.data.templateCsvMapping;
+const _28=this.data.templateCsvFullRows;
+const _29=this.data.templateCsvReplaceMode;
 
 
-const fieldToCol={};
-for(const ci in mapping){
-fieldToCol[mapping[ci]]=Number(ci);
+const _2a={};
+for(const ci in _1p){
+_2a[_1p[ci]]=Number(ci);
 }
 
-const questionCol=fieldToCol['question'];
-if(questionCol==null){
-appToast.showToast({title:localeCopy.copy_da19b42124,icon:'none'});
+const _2b=_2a['question'];
+if(_2b==null){
+_0.showToast({title:_1.copy_da19b42124,icon:'none'});
 return;
 }
 
-const DEFAULT_VALUES={
+const _2c={
 weight:'1',
 allowUnknown:false,
 scoreLabel:'',
@@ -771,49 +771,49 @@ maxValue:'10',
 stepValue:'1'
 };
 
-const newQuestions=[];
-for(const row of rows){
-const questionText=(row[questionCol]||'').trim();
-if(!questionText)continue;// Skip empty questions
+const _2d=[];
+for(const row of _28){
+const _2e=(row[_2b]||'').trim();
+if(!_2e)continue;// Skip empty questions
 const q=createEmptyQuestion();
-q.question=questionText;
+q.question=_2e;
 for(const fk of['scoreLabel','minValue','startValue','maxValue','stepValue']){
-const col=fieldToCol[fk];
+const col=_2a[fk];
 if(col!=null){
-const rawVal=(row[col]||'').trim();
-if(rawVal){
-q[fk]=rawVal;
+const _2f=(row[col]||'').trim();
+if(_2f){
+q[fk]=_2f;
 }else{
-q[fk]=DEFAULT_VALUES[fk];
+q[fk]=_2c[fk];
 }
 }else{
-q[fk]=DEFAULT_VALUES[fk];
+q[fk]=_2c[fk];
 }
 }
-const weightCol=fieldToCol.weight;
-q.weight=weightCol==null?DEFAULT_VALUES.weight:String(row[weightCol]||'').trim()||DEFAULT_VALUES.weight;
-const allowUnknownCol=fieldToCol.allowUnknown;
-const allowUnknownRaw=allowUnknownCol==null?'':String(row[allowUnknownCol]||'').trim().toLowerCase();
-q.allowUnknown=['1','true','yes',extension.unknownRatio.template.csvYes].includes(allowUnknownRaw);
+const _2g=_2a.weight;
+q.weight=_2g==null?_2c.weight:String(row[_2g]||'').trim()||_2c.weight;
+const _2h=_2a.allowUnknown;
+const _2i=_2h==null?'':String(row[_2h]||'').trim().toLowerCase();
+q.allowUnknown=['1','true','yes',_3.unknownRatio.template.csvYes].includes(_2i);
 q.scoreInput=q.stepValue||'1';
 q.scoreOptions=[];
 applyTemplateQuestionScoreInput(q,q.scoreInput);
-newQuestions.push(q);
+_2d.push(q);
 }
 
-if(!newQuestions.length){
-appToast.showToast({title:localeCopy.copy_d1f2f20702,icon:'none'});
+if(!_2d.length){
+_0.showToast({title:_1.copy_d1f2f20702,icon:'none'});
 return;
 }
 
 
 this._flushQuestionInputs();
 
-let finalQuestions;
-if(replaceMode){
-finalQuestions=newQuestions;
+let _2j;
+if(_29){
+_2j=_2d;
 }else{
-finalQuestions=(this.data.templateForm.questions||[]).concat(newQuestions);
+_2j=(this.data.templateForm.questions||[]).concat(_2d);
 }
 
 this.setData({
@@ -823,13 +823,13 @@ templateCsvSamples:[],
 templateCsvMapping:{},
 templateCsvFullRows:[],
 templateCsvImportRows:[],
-templateForm:Object.assign({},this.data.templateForm,{questions:finalQuestions}),
+templateForm:Object.assign({},this.data.templateForm,{questions:_2j}),
 expandedQuestionIndex:-1,
 questionInputValues:{},
 questionValidationErrors:{}
 });
 
-appToast.showToast({title:localeCopy.copy_4c8603086a+newQuestions.length+localeCopy.copy_9ff661a507,icon:'success'});
+_0.showToast({title:_1.copy_4c8603086a+_2d.length+_1.copy_9ff661a507,icon:'success'});
 },
 
 cancelTemplateCsvImport(){
@@ -851,30 +851,30 @@ exportTemplate(){
 this._flushQuestionInputs();
 const questions=this.data.templateForm.questions||[];
 if(!questions.length){
-appToast.showToast({title:localeCopy.copy_f35362f117,icon:'none'});
+_0.showToast({title:_1.copy_f35362f117,icon:'none'});
 return;
 }
-const _this=this;
-appToast.showActionSheet({
-itemList:[localeCopy.copy_7ffcbc33aa,localeCopy.copy_5503123f4c],
+const _1j=this;
+_0.showActionSheet({
+itemList:[_1.copy_7ffcbc33aa,_1.copy_5503123f4c],
 success:(res)=>{
-const format=res.tapIndex===0?'csv':'excel';
-const headers=[
-{key:'question',label:localeCopy.copy_1af596e2ba},
-{key:'scoreLabel',label:localeCopy.copy_fd0da10351},
-{key:'weight',label:extension.unknownRatio.template.questionWeight},
-{key:'allowUnknown',label:extension.unknownRatio.template.allowUnknown},
-{key:'minValue',label:localeCopy.copy_e24b33ba5f},
-{key:'startValue',label:localeCopy.copy_4366ed3bb6},
-{key:'maxValue',label:localeCopy.copy_8ca6566932},
-{key:'stepValue',label:localeCopy.copy_4b62966880}
+const _2k=res.tapIndex===0?'csv':'excel';
+const _1l=[
+{key:'question',label:_1.copy_1af596e2ba},
+{key:'scoreLabel',label:_1.copy_fd0da10351},
+{key:'weight',label:_3.unknownRatio.template.questionWeight},
+{key:'allowUnknown',label:_3.unknownRatio.template.allowUnknown},
+{key:'minValue',label:_1.copy_e24b33ba5f},
+{key:'startValue',label:_1.copy_4366ed3bb6},
+{key:'maxValue',label:_1.copy_8ca6566932},
+{key:'stepValue',label:_1.copy_4b62966880}
 ];
-const rows=questions.map(function(q){
+const _28=questions.map(function(q){
 return{
 question:q.question||'',
 scoreLabel:q.scoreLabel||'',
 weight:q.weight||'1',
-allowUnknown:q.allowUnknown===true?extension.unknownRatio.template.csvYes:extension.unknownRatio.template.csvNo,
+allowUnknown:q.allowUnknown===true?_3.unknownRatio.template.csvYes:_3.unknownRatio.template.csvNo,
 minValue:q.minValue||'0',
 startValue:q.startValue||'0',
 maxValue:q.maxValue||'10',
@@ -882,18 +882,18 @@ stepValue:q.scoreMode==='invalid'?q.scoreInput
 :(q.scoreOptions&&q.scoreOptions.length?q.scoreOptions.join(','):(q.stepValue||'1'))
 };
 });
-if(format==='excel'){
-_this.callCloud('buildTableFile',{headers:headers,rows:rows,sheetName:localeCopy.copy_fac1711a09}).then(function(result){
-if(result&&result.status==='success'&&result.fileBase64){
-saveAndShareFile(result.fileBase64,localeCopy.copy_44db0286b0,'xlsx');
+if(_2k==='excel'){
+_1j.callCloud('buildTableFile',{headers:_1l,rows:_28,sheetName:_1.copy_fac1711a09}).then(function(_7){
+if(_7&&_7.status==='success'&&_7.fileBase64){
+saveAndShareFile(_7.fileBase64,_1.copy_44db0286b0,'xlsx');
 }else{
-appToast.showToast({title:localeCopy.copy_2b61466286,icon:'none'});
+_0.showToast({title:_1.copy_2b61466286,icon:'none'});
 }
 }).catch(function(){
-appToast.showToast({title:localeCopy.copy_2b61466286,icon:'none'});
+_0.showToast({title:_1.copy_2b61466286,icon:'none'});
 });
 }else{
-saveAndShareFile(buildCsv(headers,rows),localeCopy.copy_44db0286b0,'csv');
+saveAndShareFile(buildCsv(_1l,_28),_1.copy_44db0286b0,'csv');
 }
 }
 });
@@ -901,115 +901,115 @@ saveAndShareFile(buildCsv(headers,rows),localeCopy.copy_44db0286b0,'csv');
 
 startTemplateConfigDrag(e){
 const index=Number(e.currentTarget.dataset.index);
-const touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch||touch.clientY==null|| !this.data.ruleForm.clauseTemplateConfigs[index])return;
-const touchY=touch.clientY;
-this._templateConfigDragStartY=touchY;
-const state=this._templateConfigDragState={currentIndex:index};
+const _i=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+if(!_i||_i.clientY==null|| !this.data.ruleForm.clauseTemplateConfigs[index])return;
+const _j=_i.clientY;
+this._templateConfigDragStartY=_j;
+const _10=this._templateConfigDragState={currentIndex:index};
 this._templateConfigEffectiveScrollTop=this.data.templateConfigScrollTop||0;
 this.setData({dragActive:true,draggingClauseTemplateIndex:index,dragTemplateInsertIndex:index,dragTemplateGhostVisible:false});
-let self=this;
-wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(rects){
-if(self._templateConfigDragState===state&&rects&&rects.length){
-self._templateConfigCardRects=rects;
-let cardRect=rects[index];
-if(cardRect){
-self._templateConfigCardOriginalTop=cardRect.top;
-self._templateConfigCardLeft=cardRect.left;
-self._templateConfigCardWidth=cardRect.width;
-self._templateConfigFingerOffsetInCard=touchY-cardRect.top;
-self.setData({
-dragTemplateGhostTop:cardRect.top,
-dragTemplateGhostLeft:cardRect.left,
-dragTemplateGhostWidth:cardRect.width,
+let _k=this;
+wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(_l){
+if(_k._templateConfigDragState===_10&&_l&&_l.length){
+_k._templateConfigCardRects=_l;
+let _m=_l[index];
+if(_m){
+_k._templateConfigCardOriginalTop=_m.top;
+_k._templateConfigCardLeft=_m.left;
+_k._templateConfigCardWidth=_m.width;
+_k._templateConfigFingerOffsetInCard=_j-_m.top;
+_k.setData({
+dragTemplateGhostTop:_m.top,
+dragTemplateGhostLeft:_m.left,
+dragTemplateGhostWidth:_m.width,
 dragTemplateGhostVisible:true
 });
 }
 }
 }).exec();
-wx.createSelectorQuery().in(this).select('.template-config-scroll').boundingClientRect(function(rect){
-if(self._templateConfigDragState===state&&rect)self._templateConfigDragScrollRect=rect;
+wx.createSelectorQuery().in(this).select('.template-config-scroll').boundingClientRect(function(_n){
+if(_k._templateConfigDragState===_10&&_n)_k._templateConfigDragScrollRect=_n;
 }).exec();
 },
 
 onTemplateConfigDragMove(e){
-const state=this._templateConfigDragState;
-if(!state||this.data.draggingClauseTemplateIndex<0)return;
-let touch=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
-if(!touch||touch.clientY==null)return;
-const touchY=touch.clientY;
-this._templateConfigDragLastY=touchY;
-let self=this;
+const _10=this._templateConfigDragState;
+if(!_10||this.data.draggingClauseTemplateIndex<0)return;
+let _i=(e.touches&&e.touches[0])||(e.changedTouches&&e.changedTouches[0]);
+if(!_i||_i.clientY==null)return;
+const _j=_i.clientY;
+this._templateConfigDragLastY=_j;
+let _k=this;
 let now=Date.now();
 
 let sr=this._templateConfigDragScrollRect;
 if(sr){
-let viewHeight=sr.bottom-sr.top;
-let edgeSize=Math.min(70,viewHeight*0.22);
-let middleTop=sr.top+edgeSize;
-let middleBottom=sr.bottom-edgeSize;
-let scrollDelta=0;
-if(touchY<middleTop){
-let distIntoEdge=middleTop-touchY;
-let factor=Math.min(distIntoEdge/edgeSize,3);
-scrollDelta= -Math.round(5*factor);
-}else if(touchY>middleBottom){
-let distIntoEdge=touchY-middleBottom;
-let factor=Math.min(distIntoEdge/edgeSize,3);
-scrollDelta=Math.round(5*factor);
+let _o=sr.bottom-sr.top;
+let _p=Math.min(70,_o*0.22);
+let _q=sr.top+_p;
+let _r=sr.bottom-_p;
+let _s=0;
+if(_j<_q){
+let _t=_q-_j;
+let _u=Math.min(_t/_p,3);
+_s= -Math.round(5*_u);
+}else if(_j>_r){
+let _t=_j-_r;
+let _u=Math.min(_t/_p,3);
+_s=Math.round(5*_u);
 }
-if(scrollDelta!==0){
-self._templateConfigEffectiveScrollTop=Math.max(0,(self._templateConfigEffectiveScrollTop||0)+scrollDelta);
+if(_s!==0){
+_k._templateConfigEffectiveScrollTop=Math.max(0,(_k._templateConfigEffectiveScrollTop||0)+_s);
 }
 }
 
-if(self._templateConfigLastUpdateTime&&now-self._templateConfigLastUpdateTime<33)return;
-self._templateConfigLastUpdateTime=now;
+if(_k._templateConfigLastUpdateTime&&now-_k._templateConfigLastUpdateTime<33)return;
+_k._templateConfigLastUpdateTime=now;
 
-wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(rects){
-if(!rects|| !rects.length||self._templateConfigDragState!==state)return;
-self._templateConfigCardRects=rects;
-let y=self._templateConfigDragLastY;
+wx.createSelectorQuery().in(this).selectAll('.template-config-card').boundingClientRect(function(_l){
+if(!_l|| !_l.length||_k._templateConfigDragState!==_10)return;
+_k._templateConfigCardRects=_l;
+let y=_k._templateConfigDragLastY;
 if(y==null)return;
 
-let newInsertIndex=rects.length;
-for(let i=0;i<rects.length;i++){
-if(y<rects[i].top+rects[i].height/2){
-newInsertIndex=i;
+let _v=_l.length;
+for(let i=0;i<_l.length;i++){
+if(y<_l[i].top+_l[i].height/2){
+_v=i;
 break;
 }
 }
 
-let sr=self._templateConfigDragScrollRect;
-let ghostTop;
-if(self._templateConfigFingerOffsetInCard!=null){
-ghostTop=y-self._templateConfigFingerOffsetInCard;
-}else if(self._templateConfigCardOriginalTop!=null&&self._templateConfigDragStartY!=null){
-ghostTop=self._templateConfigCardOriginalTop+(y-self._templateConfigDragStartY);
+let sr=_k._templateConfigDragScrollRect;
+let _w;
+if(_k._templateConfigFingerOffsetInCard!=null){
+_w=y-_k._templateConfigFingerOffsetInCard;
+}else if(_k._templateConfigCardOriginalTop!=null&&_k._templateConfigDragStartY!=null){
+_w=_k._templateConfigCardOriginalTop+(y-_k._templateConfigDragStartY);
 }
 if(sr){
-let draggedRect=rects[self._templateConfigDragState.currentIndex];
-let ghostHeight=draggedRect?draggedRect.height:60;
-ghostTop=Math.max(sr.top,Math.min(sr.bottom-ghostHeight,ghostTop));
+let _x=_l[_k._templateConfigDragState.currentIndex];
+let _y=_x?_x.height:60;
+_w=Math.max(sr.top,Math.min(sr.bottom-_y,_w));
 }
 
-let update={};
-if(newInsertIndex!==self.data.dragTemplateInsertIndex)update.dragTemplateInsertIndex=newInsertIndex;
-if(ghostTop!==self.data.dragTemplateGhostTop)update.dragTemplateGhostTop=ghostTop;
-if(self._templateConfigEffectiveScrollTop!=null)update.templateConfigScrollTop=self._templateConfigEffectiveScrollTop;
-if(Object.keys(update).length)self.setData(update);
+let _z={};
+if(_v!==_k.data.dragTemplateInsertIndex)_z.dragTemplateInsertIndex=_v;
+if(_w!==_k.data.dragTemplateGhostTop)_z.dragTemplateGhostTop=_w;
+if(_k._templateConfigEffectiveScrollTop!=null)_z.templateConfigScrollTop=_k._templateConfigEffectiveScrollTop;
+if(Object.keys(_z).length)_k.setData(_z);
 }).exec();
 },
 
 endTemplateConfigDrag(e){
-const state=this._templateConfigDragState;
-if(!state)return;
-const from=state.currentIndex;
-const insert=this.data.dragTemplateInsertIndex;
-const to=insert>from?insert-1:insert;
-const configs=this.data.ruleForm.clauseTemplateConfigs;
-const patch=(!e||e.type!=='touchcancel')&&to!==from&&configs[from]&&configs[to]
-?this.buildClauseTemplateListPatch(moveItem(configs,from,to)):{};
+const _10=this._templateConfigDragState;
+if(!_10)return;
+const _2l=_10.currentIndex;
+const _2m=this.data.dragTemplateInsertIndex;
+const to=_2m>_2l?_2m-1:_2m;
+const _2n=this.data.ruleForm.clauseTemplateConfigs;
+const _2o=(!e||e.type!=='touchcancel')&&to!==_2l&&_2n[_2l]&&_2n[to]
+?this.buildClauseTemplateListPatch(moveItem(_2n,_2l,to)):{};
 this._templateConfigDragState=null;
 this._templateConfigCardRects=null;
 this._templateConfigDragScrollRect=null;
@@ -1021,7 +1021,7 @@ this._templateConfigCardWidth=null;
 this._templateConfigEffectiveScrollTop=null;
 this._templateConfigFingerOffsetInCard=null;
 this._templateConfigLastUpdateTime=null;
-this.setData({...patch,dragActive:false,draggingClauseTemplateIndex:-1,dragTemplateInsertIndex:-1,dragTemplateGhostVisible:false});
+this.setData({..._2o,dragActive:false,draggingClauseTemplateIndex:-1,dragTemplateInsertIndex:-1,dragTemplateGhostVisible:false});
 },
 
 onTemplateConfigDragCancel(){
@@ -1030,32 +1030,32 @@ this.endTemplateConfigDrag({type:'touchcancel'});
 
 deleteTemplate(e){
 const{id}=e.currentTarget.dataset;
-appToast.showModal({
-title:localeCopy.copy_697796da96,
-content:localeCopy.copy_4e5413a807,
+_0.showModal({
+title:_1.copy_697796da96,
+content:_1.copy_4e5413a807,
 success:async(res)=>{
 if(!res.confirm){
 return;
 }
 
 try{
-const result=await this.callCloud('deleteScoreTemplate',{id});
-if(result.status!=='success'){
-appToast.showToast({
-title:result.message||localeCopy.copy_076bb5d383,
+const _7=await this.callCloud('deleteScoreTemplate',{id});
+if(_7.status!=='success'){
+_0.showToast({
+title:_7.message||_1.copy_076bb5d383,
 icon:'none'
 });
 return;
 }
 
 await this.loadTemplateList();
-appToast.showToast({
-title:localeCopy.copy_cf540b4349,
+_0.showToast({
+title:_1.copy_cf540b4349,
 icon:'success'
 });
 }catch(error){
-appToast.showToast({
-title:localeCopy.copy_076bb5d383,
+_0.showToast({
+title:_1.copy_076bb5d383,
 icon:'none'
 });
 }

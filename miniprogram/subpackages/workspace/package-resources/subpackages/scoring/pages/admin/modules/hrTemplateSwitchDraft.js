@@ -1,65 +1,65 @@
 
-const displayCopy=require('../../../../../locales/zh-CN/hrTemplateFieldDisplay');
+const _0=require('../../../../../locales/zh-CN/hrTemplateFieldDisplay');
 
-function buildSwitchSources(sourceFields,targetFields,emptyLabel,formatSuggestion){
-const drafts=sourceFields.map((source)=>{
-const targetOptions=[{id:'',label:emptyLabel,displayLabel:emptyLabel}].concat(targetFields.filter((target)=>
-(source.compatibleTargetIds||[]).indexOf(target.id)>=0).map((target)=>Object.assign({},target,{
-displayLabel:displayCopy.targetLabel(target.label,displayCopy.types[target.type]||displayCopy.unknownType)
+function buildSwitchSources(_1,_2,_3,_4){
+const _5=_1.map((source)=>{
+const targetOptions=[{id:'',label:_3,displayLabel:_3}].concat(_2.filter((_6)=>
+(source.compatibleTargetIds||[]).indexOf(_6.id)>=0).map((_6)=>Object.assign({},_6,{
+displayLabel:_0.targetLabel(_6.label,_0.types[_6.type]||_0.unknownType)
 })));
 const incompatible=targetOptions.length===1;
-const sameNameTargets=targetFields.filter((target)=>String(target.label||'').trim().toLowerCase()
+const _7=_2.filter((_6)=>String(_6.label||'').trim().toLowerCase()
 ===String(source.label||'').trim().toLowerCase());
-const sameNameTarget=sameNameTargets.length===1&&targetOptions.some((target)=>target.id===sameNameTargets[0].id)
-?sameNameTargets[0]:null;
-const suggestedIndex=targetOptions.findIndex((target)=>target.id&&target.id===source.suggestedTargetId);
-const sameNameIndex=sameNameTarget?targetOptions.findIndex((target)=>target.id===sameNameTarget.id):0;
-const recommendedIndex=suggestedIndex>0?suggestedIndex:(sameNameIndex>0?sameNameIndex:0);
+const _8=_7.length===1&&targetOptions.some((_6)=>_6.id===_7[0].id)
+?_7[0]:null;
+const _9=targetOptions.findIndex((_6)=>_6.id&&_6.id===source.suggestedTargetId);
+const _a=_8?targetOptions.findIndex((_6)=>_6.id===_8.id):0;
+const recommendedIndex=_9>0?_9:(_a>0?_a:0);
 return{
 source,
-typeLabel:displayCopy.types[source.type]||displayCopy.unknownType,
+typeLabel:_0.types[source.type]||_0.unknownType,
 incompatible,
-changedTarget:sameNameTarget&&sameNameTarget.type!==source.type?sameNameTarget:null,
+changedTarget:_8&&_8.type!==source.type?_8:null,
 recommendedIndex,
 targetOptions,
 targetTemplateFieldId:''
 };
 });
 
-const claims=new Map();
-drafts.forEach((draft)=>{
-if(draft.recommendedIndex>0){
-const targetId=draft.targetOptions[draft.recommendedIndex].id;
-claims.set(targetId,(claims.get(targetId)||0)+1);
+const _b=new Map();
+_5.forEach((_c)=>{
+if(_c.recommendedIndex>0){
+const _d=_c.targetOptions[_c.recommendedIndex].id;
+_b.set(_d,(_b.get(_d)||0)+1);
 }
 });
 
-return drafts.map((draft)=>{
-const targetId=draft.recommendedIndex>0?draft.targetOptions[draft.recommendedIndex].id:'';
-const defaultMove= !draft.incompatible&&draft.recommendedIndex>0&&claims.get(targetId)===1;
-const targetIndex=defaultMove?draft.recommendedIndex:0;
-const target=targetIndex>0?draft.targetOptions[targetIndex]:null;
-const changedType=draft.changedTarget
-?displayCopy.types[draft.changedTarget.type]||displayCopy.unknownType:'';
-return Object.assign({},draft.source,{
-typeLabel:draft.typeLabel,
-incompatible:draft.incompatible,
-moveToNew:defaultMove,
-moveToNewBeforeDelete:defaultMove,
+return _5.map((_c)=>{
+const _d=_c.recommendedIndex>0?_c.targetOptions[_c.recommendedIndex].id:'';
+const _e= !_c.incompatible&&_c.recommendedIndex>0&&_b.get(_d)===1;
+const targetIndex=_e?_c.recommendedIndex:0;
+const _6=targetIndex>0?_c.targetOptions[targetIndex]:null;
+const _f=_c.changedTarget
+?_0.types[_c.changedTarget.type]||_0.unknownType:'';
+return Object.assign({},_c.source,{
+typeLabel:_c.typeLabel,
+incompatible:_c.incompatible,
+moveToNew:_e,
+moveToNewBeforeDelete:_e,
 markForDelete:false,
-recommendedIndex:draft.recommendedIndex,
-action:defaultMove?'map':'hide',
-actionIndex:defaultMove?1:0,
-targetTemplateFieldId:target?target.id:'',
+recommendedIndex:_c.recommendedIndex,
+action:_e?'map':'hide',
+actionIndex:_e?1:0,
+targetTemplateFieldId:_6?_6.id:'',
 targetIndex,
-targetOptions:draft.targetOptions,
-suggestionText:draft.incompatible
-?displayCopy.noCompatibleTarget
-:(draft.changedTarget
-?(defaultMove
-?displayCopy.typeAutoMapped(draft.changedTarget.label,changedType)
-:displayCopy.typeChanged(draft.changedTarget.label,changedType))
-:(targetIndex>0?formatSuggestion(draft.targetOptions[targetIndex].label):''))
+targetOptions:_c.targetOptions,
+suggestionText:_c.incompatible
+?_0.noCompatibleTarget
+:(_c.changedTarget
+?(_e
+?_0.typeAutoMapped(_c.changedTarget.label,_f)
+:_0.typeChanged(_c.changedTarget.label,_f))
+:(targetIndex>0?_4(_c.targetOptions[targetIndex].label):''))
 });
 });
 }

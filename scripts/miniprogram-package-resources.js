@@ -234,6 +234,72 @@ function compactScript(source) {
   }
   return result;
 }
+// 只处理工作台生成副本中的局部绑定。每个原名一一对应一个全文件未使用的新名字。
+// 不能确认作用域、使用属性简写、依赖函数名或动态查找变量的代码保留原名。
+function shortenLocals(source) {
+  const parse = text => parserExports.parse(text, { ecmaVersion: 'latest' });
+  const tree = parse(source);
+  const used = new Set(), keep = new Set(), positions = new Map();
+  let dynamic = false;
+  function visit(node, parent, locals) {
+    if (!node || typeof node.type !== 'string') return;
+    if (node.type === 'WithStatement' || node.type === 'CallExpression' && node.callee.name === 'eval') dynamic = true;
+    if (node.type === 'BlockStatement' || node.type === 'Program') {
+      locals = new Set(locals);
+      for (const line of node.body) {
+        if (line.type !== 'VariableDeclaration' || line.kind === 'var') continue;
+        for (const item of line.declarations) if (item.id.type === 'Identifier') locals.add(item.id.name);
+      }
+    } else if (node.params) {
+      locals = new Set(locals);
+      for (const param of node.params) if (param.type === 'Identifier') locals.add(param.name);
+    }
+    if (node.type === 'Property' && node.shorthand) keep.add(node.key.name);
+    if (node.type === 'Identifier') {
+      const name = node.name;
+      used.add(name);
+      if (!parent.computed && (parent.key === node || parent.property === node) || parent.label === node) return;
+      if (!locals.has(name) || name.length < 4 || name === 'arguments'
+        || parent.id === node && (parent.type !== 'VariableDeclarator' || /Function|Class/.test(parent.init?.type))
+        || parent.left === node && /Function|Class/.test(parent.right?.type)) keep.add(name);
+      if (!positions.has(name)) positions.set(name, []);
+      positions.get(name).push(node);
+      return;
+    }
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(child => visit(child, node, locals));
+      else if (value && typeof value === 'object') visit(value, node, locals);
+    }
+  }
+  visit(tree, null, new Set());
+  if (dynamic) return source;
+  const edits = [];
+  let index = 0;
+  for (const [name, refs] of positions) {
+    if (keep.has(name) || refs.length < 2) continue;
+    let alias;
+    do { alias = '_' + (index++).toString(36); } while (used.has(alias));
+    for (const ref of refs) edits.push({ start: ref.start, end: ref.end, alias, name });
+  }
+  if (!edits.length) return source;
+  const chunks = [], restore = new Map();
+  let end = 0;
+  for (const { start, end: next, alias, name } of edits.sort((a, b) => a.start - b.start)) {
+    chunks.push(source.slice(end, start), alias);
+    restore.set(alias, name);
+    end = next;
+  }
+  const result = chunks.join('') + source.slice(end);
+  function serialize(ast, original) {
+    return JSON.stringify(ast, function (key, value) {
+      if (key === 'start' || key === 'end') return;
+      if (!original && this.type === 'Identifier' && key === 'name' && restore.has(value)) return restore.get(value);
+      return typeof value === 'bigint' ? String(value) : value;
+    });
+  }
+  if (serialize(tree, true) !== serialize(parse(result), false)) throw new Error('工作台副本局部变量还原后与源文件不一致');
+  return result;
+}
 function shareLayout(expected, source, target, content, packages, state) {
   if (!packages.includes('subpackages/workspace') || !sharedLayouts.has(source.slice(0, -5))) return false;
   const template = source.endsWith('.wxml');
@@ -267,7 +333,8 @@ function sync(root = ROOT, write = false) {
       const rewritten = rewrite(content, source, target, pkg, state);
       if (shareLayout(expected, source, target, rewritten, packages, state)) continue;
       const compact = pkg === 'subpackages/workspace' && source.endsWith('.js') && !source.startsWith('locales/');
-      expected.set(target, compact ? compactScript(rewritten) : rewritten);
+      const script = compact ? compactScript(rewritten) : rewritten;
+      expected.set(target, compact && source.startsWith(SHARED_WORKBENCH_ROOT + 'modules/') ? shortenLocals(script) : script);
     }
   }
   const generated = walk(state.mini).map(file => slash(path.relative(state.mini, file))).filter(file => file.includes(RESOURCE_DIR));

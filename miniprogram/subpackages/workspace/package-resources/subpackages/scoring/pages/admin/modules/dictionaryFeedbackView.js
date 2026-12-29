@@ -1,19 +1,19 @@
 'use strict';
 
-const personnelCopy=require('../../../../../locales/zh-CN/adminPersonnel');
+const _0=require('../../../../../locales/zh-CN/adminPersonnel');
 
-function normalizeUsageItems(usages){
-const labels=personnelCopy.dictionaryUsageCategories;
-return(Array.isArray(usages)?usages:[]).map((usage)=>{
-const category=String(usage&&usage.category||'').trim();
-const count=Math.max(0,Number(usage&&usage.count)||0);
+function normalizeUsageItems(_1){
+const _2=_0.dictionaryUsageCategories;
+return(Array.isArray(_1)?_1:[]).map((_3)=>{
+const category=String(_3&&_3.category||'').trim();
+const count=Math.max(0,Number(_3&&_3.count)||0);
 return{
 category,
-label:labels[category]||labels.unknown,
+label:_2[category]||_2.unknown,
 count,
-countText:personnelCopy.dictionaryUsageCount(count)
+countText:_0.dictionaryUsageCount(count)
 };
-}).filter((usage)=>usage.count>0);
+}).filter((_3)=>_3.count>0);
 }
 
 module.exports={
