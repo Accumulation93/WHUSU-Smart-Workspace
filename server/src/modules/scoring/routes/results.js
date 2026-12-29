@@ -1156,10 +1156,13 @@ function visibleCompletionData(currentTaskData, access) {
   };
 }
 
-async function enrichRecordsWithAnswers(records) {
+async function enrichRecordsWithAnswers(records, completionOrgId) {
   if (!records.length) return records.map((r) => ({ ...r, answers: [] }));
   const ids = records.map((r) => r.id);
-  const answers = await scoreAnswerModel.getByRecordIds(ids);
+  // 完成情况只验证题号、分数与不了解标记，无需按答卷逐题排序。
+  const answers = completionOrgId
+    ? await scoreAnswerModel.getCalculationScores(ids, completionOrgId)
+    : await scoreAnswerModel.getByRecordIds(ids);
   const answersByRecord = new Map();
   answers.forEach((a) => {
     if (!answersByRecord.has(a.record_id)) answersByRecord.set(a.record_id, []);
@@ -1347,6 +1350,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       );
 
       const calculation = await computeActivityScoreMap(activityId, orgId, {
+        incremental: true,
+        inputRevision: access?.inputRevision,
         includeCounts: true,
         diagnosticRecordIds: access?.diagnosticRecordIds,
         activityUnknownRatioPolicy,
@@ -1817,7 +1822,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     const needsAnswers = dataType !== 'targetRecords' && dataType !== 'scorerTargets';
     const visibleRecords = access ? access.records(recordsRaw) : recordsRaw;
     const recordsWithAnswers = needsAnswers
-      ? await enrichRecordsWithAnswers(visibleRecords)
+      ? await enrichRecordsWithAnswers(visibleRecords, dataType === 'completion' ? orgId : null)
       : visibleRecords.map((record) => Object.assign({}, record, { answers: [] }));
     const enrichedRecords = enrichScoreRecords(recordsWithAnswers, members, granularity);
     const inspection = inspectImmutableRecords(enrichedRecords, activityId, { skipAnswerCheck: !needsAnswers });
@@ -1832,7 +1837,11 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
     }
     const records = inspection.records;
     const activityBrief = { id: scopedActivity.id, targetKind: scopedActivity.target_kind || 'person', name: safeString(scopedActivity.name), description: safeString(scopedActivity.description) };
-    const taskRecords = access ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity), activityId, { skipAnswerCheck: true }).records : records;
+    // 只有全部记录可见并逐条通过检查时才可复用。局部授权或坏答卷仍要独立建立全场任务。
+    const taskRecords = access && (dataType !== 'completion' || records.length !== recordsRaw.length)
+      ? inspectImmutableRecords(enrichScoreRecords(recordsRaw.map(record => ({ ...record, answers: [] })), [], granularity),
+        activityId, { skipAnswerCheck: true }).records
+      : records;
     const excludedRecordIds = getHistoricalExclusions(taskRecords);
     const activeRules = await loadActiveRulesForResultCompletion(activityId, orgLookups);
     const scorerDirectoryRaw = scopedActivity.target_kind === 'object'
@@ -2158,6 +2167,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         });
       });
       const calculationOptions = {
+        incremental: true,
+        inputRevision: access?.inputRevision,
         includeCounts: true,
         currentTemplateWeights
       };
@@ -2373,6 +2384,8 @@ router.post('/exportScoreResults', authorizedResultRead('export', async (req, re
     if (reportType === 'overview') {
       // Use unified scoring engine (same as getScoreResults overview)
       const calculation = await computeActivityScoreMap(activityId, orgId, {
+        incremental: true,
+        inputRevision: access?.inputRevision,
         includeCounts: true,
         diagnosticRecordIds: access?.diagnosticRecordIds,
         currentTemplateWeights,

@@ -798,5 +798,30 @@
     "name": "cv_score_activity_objects_d",
     "table": "score_activity_objects",
     "event": "DELETE"
+  },
+  {
+    "name": "cv_projection_score_records_i",
+    "table": "score_records",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_projection_score_records_u",
+    "table": "score_records",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_projection_score_answers_i",
+    "table": "score_answers",
+    "event": "INSERT"
+  },
+  {
+    "name": "cv_projection_score_answers_u",
+    "table": "score_answers",
+    "event": "UPDATE"
+  },
+  {
+    "name": "cv_projection_score_answers_d",
+    "table": "score_answers",
+    "event": "DELETE"
   }
 ]

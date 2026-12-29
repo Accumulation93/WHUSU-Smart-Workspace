@@ -1119,7 +1119,7 @@ router.post('/getPublicResults', async (req, res) => {
     const [participantRows, lookups, prepared, [gradeBands]] = await Promise.all([
       scoringTargets.listTargets(orgId, activity),
       fetchOrgLookups(),
-      publicationSummary.readPrepared(activityId, orgId),
+      publicationSummary.readPrepared(activityId, orgId, true),
       gradeClauseIds.length ? pool.query(
         `SELECT clause_id, min_score, max_score, grade_name FROM pub_grade_bands
           WHERE clause_id IN (?) AND org_id = ? ORDER BY clause_id, sort_order`,

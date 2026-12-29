@@ -1,8 +1,27 @@
 'use strict';
 
 const pool = require('../../../config/db');
+const { getRevision } = require('./scoreProjection');
 const { createAuthorizationSession } = require('../../../core/services/authorizationSession');
 const { authorizationError } = require('../../../core/services/authorizationError');
+
+// 仅首次结果复核冲突时使用。多个管理员共用等待，不持有数据库连接、事务或授权结果。
+const settling = new Map();
+async function waitForWrites(orgId) {
+  if (settling.has(orgId)) return settling.get(orgId);
+  const pending = (async () => {
+    const deadline = Date.now() + 4500;
+    let before = await getRevision(pool, orgId);
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 160));
+      const after = await getRevision(pool, orgId);
+      if (before.org === after.org && before.global === after.global) break;
+      before = after;
+    }
+  })();
+  settling.set(orgId, pending);
+  try { await pending; } finally { settling.delete(orgId); }
+}
 
 function object(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value;
@@ -31,6 +50,7 @@ async function read(reference, activityId, action) {
     const session = await createAuthorizationSession(connection, reference, { lock: true });
     if (session.mode !== 'enforced') throw authorizationError('authorization_forbidden');
     const organizationId = reference.organizationId;
+    const inputs = await getRevision(connection, organizationId);
     const [records] = await connection.query(`SELECT id,revision_number,target_assignment_id,target_person_id,target_context_snapshot,
       scorer_assignment_id,scorer_person_id,scorer_context_snapshot FROM score_records WHERE org_id=? AND activity_id=?`, [organizationId, activityId]);
     const allowedRecords = new Set(), targets = new Map();
@@ -47,6 +67,8 @@ async function read(reference, activityId, action) {
     }
     return {
       revision: session.revision,
+      inputRevision: inputs,
+      waitForWrites: () => waitForWrites(organizationId),
       beginTaskExport() {
         if (action !== 'export' || !session.hasExplicitEntry('scoring.tasks.export')) return false;
         exportTasks = [];
@@ -82,6 +104,9 @@ async function read(reference, activityId, action) {
           const [latest] = await currentConnection.query('SELECT id,revision_number FROM score_records WHERE org_id=? AND activity_id=?', [organizationId, activityId]);
           // 组织级版本也会因无关授权变动而推进。旧结果一律丢弃，用新权限从头计算。
           if (current.revision !== session.revision) return false;
+          // 客观分、模板权重、任职或答案单独修改时，主观记录的 revision_number 可以完全不变。
+          const now = await getRevision(currentConnection, organizationId);
+          if (now.org !== inputs.org || now.global !== inputs.global) return false;
           // 权限复核通过后，再独立判断计算所用的记录是否仍然一致。
           return latest.length === versions.size && latest.every(row => versions.get(row.id) === Number(row.revision_number));
         });

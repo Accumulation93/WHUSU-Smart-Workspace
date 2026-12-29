@@ -41,6 +41,12 @@ const pool={async withTransaction(fn){return fn(pool)},async query(sql,args){
     assert.match(sql,/^\s*SELECT/i);
     const table=/\bFROM\s+([a-z_]+)/i.exec(sql)[1];
     if (table==='system_config') return [[{id:'default',timezone:8}]];
+    if (table==='cache_domain_versions') {
+      assert.deepEqual(args,[org]);
+      assert.match(sql,/org_id IN \('\*',\?\) AND domain IN \('scoring','directory'\)/);
+      return [[{org_id:org,version:db.inputRevision?.() || '1'}]];
+    }
+    if (table==='information_schema' && sql.includes('information_schema.TRIGGERS')) return [[]];
     assert.ok(Object.hasOwn(db,table),'模拟数据缺表 '+table);
     assert.ok(args.includes(org),'缺少组织参数 '+sql);
     assert.match(sql,/\borg_id\s*=\s*\?/);
@@ -199,6 +205,12 @@ test('导出期间版本变化但权限仍有效，提示重新导出且不发�
   revision=x=>x;
   assert.deepEqual(await exportRaw(),{status:'results_changed'});
   assert.equal(reads,2);
+});
+test('只改计算输入也不能导出旧结果，授权版本保持不变',async()=>{
+  let inputReads=0;
+  db.inputRevision=()=>String(++inputReads);
+  assert.deepEqual(await exportRaw(),{status:'results_changed'});
+  assert.equal(inputReads,2);
 });
 test('每页 50 人，覆盖两页与尾页，导出覆盖全部未完成人员和对象',async()=>{
   db.membership_assignments=repeat(101,i=>member('j'+i,'同名'));

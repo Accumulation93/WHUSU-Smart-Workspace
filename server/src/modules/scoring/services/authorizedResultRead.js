@@ -13,7 +13,10 @@ function authorizedResultRead(action, handler) {
       const attempts = action === 'read' ? 2 : 1;
       for (let attempt = 0; attempt < attempts; attempt++) {
         // 只读查询可按新记录重算一次。重新鉴权，且不复用上次请求内的名单、规则或任务。
-        if (attempt) requestWork.getState()?.memo.clear();
+        if (attempt) {
+          await req.scoringAccess.waitForWrites();
+          requestWork.getState()?.memo.clear();
+        }
         req.scoringAccess = await require('../models/resultAuthorization').read(reference, safeString(req.body.activityId), action);
         let payload, status = 200;
         const response = {

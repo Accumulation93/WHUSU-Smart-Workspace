@@ -3416,3 +3416,8 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - CHECK-44-16　取消、退出或保存日程成功后刷新失败仍能操作旧卡。明确成功才移除失效缓存，重读无需重复写入。运行 `server/test/calendarNavigationMini.test.js` 与网页日程测试，核对不同视图、重试、更新后的提醒及新建和编辑标题。
 - CHECK-44-17　本人和管理员局部提交未包含的字段被当成清空，旧版导入会误改未涉及字段的待审状态。保存时区分未传、显式空值和已失效字段，并复核必填、适用范围和审核状态。隔离库运行 `server/test/selfHrProfileApplicabilityIntegration.test.js` 和 `hrTableImport.test.js`，覆盖跨组织、同名不同类型、审核、回滚和重试。
 - CHECK-44-18　每人按规则累计时首交分母漏算待交任务，导致同样的 3 题先交被拒、最后交通过。保留独立百分比，按该规则选定模板的应评可选题计算。已交按有效快照，待交按现行分配，修改扣除原答卷。单份与题组限制保持独立。运行 `server/test/scoringActivityUnknownQuotaIntegration.test.js`、`scoringActivityUnknownRatioPolicy.test.js`、`scoringResultsFiltering.test.js`，覆盖首末顺序、并发最后一题、修改释放、受限范围与四种结果视图。
+
+## 2026-12-29 考核成绩增量计算与并发查询
+
+- CHECK-46-01　查成绩时反复读取全场答卷和逐题答案。按组织、活动保存经过校验的答卷数据和各被评人的成绩。提交事务只标记变更，全评组未齐前保留进度和“不了解”用量，补齐、撤回、改分、客观分覆盖或权重改变后按实际受影响的范围计算。查询检查源记录、汇总和公示内容，缺损时修复，后台定期从原始数据复核。运行 `server/test/scoringProjectionIntegration.test.js`，逐项对照全量结果，覆盖旧计算迟到、并发、损坏与组织边界。不得共享权限筛选后的名单。
+- CHECK-46-02　隔离库 7,200 份答卷，200 人同时改分时，4 个结果请求在两次读取过程中都遇到版本改变，全部返回 results_changed。首次冲突后合并同组织请求的短暂等待，待写入稳定再取最新结果，仍须重新核对会话、授权及版本。连续两次核验冲突仍不发送过期结果。用 `server/test/helpers/scoringResultAuthorizationCases.js` 验证单次变动、持续变化与撤权，另用并发读写对照全量重算。

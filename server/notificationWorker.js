@@ -18,6 +18,8 @@ const POLL_MS = 60 * 1000;
 let running = false;
 let timer = null;
 let publicationWarmup = null;
+let projectionTimer;
+let projectionWork;
 let lastMaintenanceDay = '';
 
 async function enqueueScheduledScoringEvents() {
@@ -93,6 +95,9 @@ async function start() {
     tick();
     warmScoringPublication();
   }, POLL_MS);
+  projectionTimer = setInterval(() => {
+    projectionWork = require('./src/modules/scoring/services/scoreProjection').tick();
+  }, 2000);
   console.log('[notification-worker] started');
 }
 
@@ -105,6 +110,8 @@ function warmScoringPublication() {
 
 async function shutdown() {
   if (timer) clearInterval(timer);
+  if (projectionTimer) clearInterval(projectionTimer);
+  await projectionWork;
   while (running) await new Promise((resolve) => setTimeout(resolve, 100));
   await publicationWarmup;
   await pool.end();
