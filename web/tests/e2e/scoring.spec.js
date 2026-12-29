@@ -233,7 +233,9 @@ test('离散评分题只显示完整可选分数，不接受数字键盘输入',
   await options.filter({ hasText: '3' }).click();
   await page.locator('.score-input').fill('8');
   await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
-  const submit = calls.find(call => call.name === 'submitScoreRecord');
+  const submissions = () => calls.filter(call => call.name === 'submitScoreRecord');
+  await expect.poll(submissions).toHaveLength(1);
+  const [submit] = submissions();
   expect(submit).toBeTruthy();
   expect(submit.body.answers).toEqual([{ questionIndex: 1, score: 3, isUnknown: false }, { questionIndex: 2, score: 8, isUnknown: false }]);
 
@@ -241,7 +243,8 @@ test('离散评分题只显示完整可选分数，不接受数字键盘输入',
   await page.getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).first().click();
   await page.locator('.score-input').fill('8');
   await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
-  expect(calls.filter(call => call.name === 'submitScoreRecord').at(-1).body.answers[0]).toEqual({ questionIndex: 1, score: 0, isUnknown: true });
+  await expect.poll(submissions).toHaveLength(2);
+  expect(submissions().at(-1).body.answers[0]).toEqual({ questionIndex: 1, score: 0, isUnknown: true });
 });
 
 test('离散评分题的“不了解”可以直接切换回可选分数', async ({ page }) => {
@@ -264,7 +267,9 @@ test('离散评分题的“不了解”可以直接切换回可选分数', async
   await expect(options.filter({ hasText: '5' })).toHaveAttribute('aria-pressed', 'true');
   await page.locator('.score-input').fill('8');
   await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
-  const regular = calls.filter(call => call.name === 'submitScoreRecord').at(-1);
+  const submissions = () => calls.filter(call => call.name === 'submitScoreRecord');
+  await expect.poll(submissions).toHaveLength(1);
+  const [regular] = submissions();
   expect(regular.body.answers[0]).toEqual({ questionIndex: 1, score: 5, isUnknown: false });
 
   await page.reload();
@@ -272,7 +277,8 @@ test('离散评分题的“不了解”可以直接切换回可选分数', async
     .getByRole('button', { name: extension.unknownRatio.fill.select, exact: true }).click();
   await page.locator('.score-input').fill('8');
   await page.getByRole('button', { name: scoreCopy.copy_4d39b37cc5 }).first().click();
-  const unknown = calls.filter(call => call.name === 'submitScoreRecord').at(-1);
+  await expect.poll(submissions).toHaveLength(2);
+  const unknown = submissions().at(-1);
   expect(unknown.body.answers[0]).toEqual({ questionIndex: 1, score: 0, isUnknown: true });
 });
 

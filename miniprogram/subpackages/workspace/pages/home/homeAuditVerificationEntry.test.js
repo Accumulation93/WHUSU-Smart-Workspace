@@ -14,9 +14,10 @@ const adminPageWxml = fs.readFileSync(
   'utf8'
 );
 assert.match(adminPageWxml, /<include src="[^"]*adminWorkbenchContent\.wxml"\s*\/>/);
-const adminWxml = adminPageWxml + fs.readFileSync(
-  path.join(root, 'subpackages/scoring/pages/admin/adminWorkbenchContent.wxml'), 'utf8'
-);
+const workbench = path.join(root, 'subpackages/scoring/pages/admin');
+const content = fs.readFileSync(path.join(workbench, 'adminWorkbenchContent.wxml'), 'utf8');
+assert.match(content, /<include src="\.\/adminWorkbenchAudit\.wxml"\s*\/>/);
+const adminWxml = fs.readFileSync(path.join(workbench, 'adminWorkbenchAudit.wxml'), 'utf8');
 
 assert(homeJs.includes("name: 'getAuditVerificationAccess'"),
   '普通用户审核中心必须从服务端读取当前组织验签权限');

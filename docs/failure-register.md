@@ -3424,3 +3424,11 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 
 - CHECK-46-03　集中提交和多次重复计算争用资源。在同机并行验证时，第 64 批 190 人中有 13 次超出提交排队时限。增加按组织、活动、提交时间、记录 ID 排序的索引。只处理新读到的答卷上下文，同进程内同一场活动已经排队时，查分先等待本批提交释放执行名额，最长 8 秒，不占用数据库连接，不改变提交的 8 秒限时、人数上限和权限复核。运行 `server/test/scoringSubmissionQueue.test.js`，并以 760 人、18 轮、每批 190 人复核，分别记录首次失败、重试和并行查分。实际吞吐量受硬件及并发工作影响。
 - CHECK-46-04　通知已读的组织条件写在共用 SQL 片段中，静态检查无法识别。更新和回读均直接列出通知及组织条件，保留接收人、授权和可见性筛选。运行 `node scripts/tenant-sql-audit.js` 和 `server/test/notificationDismissalIntegration.test.js`。
+
+- CHECK-46-05　工作台把审核区域拆到 `adminWorkbenchAudit.wxml` 后，原验签入口测试只读到了外层模板。检查真实页面引用工作台，再检查工作台引用审核区域，最后在审核区域验证验签页签和按钮事件。运行 `node miniprogram/subpackages/workspace/pages/home/homeAuditVerificationEntry.test.js`。
+
+- CHECK-46-06　平板尺寸的离散评分测试在点击提交后立即同步查找请求，偶尔早于浏览器实际发出请求。改为等待捕获第 1 次和第 2 次提交，仍逐一核对分值及“不了解”答案。运行 `web/tests/e2e/scoring.spec.js` 的两条离散评分用例，三种尺寸各重复 4 次。
+
+- CHECK-46-07　首批 190 人提交后，两个查分请求和后台同时首次建立同一份活动汇总。MySQL 记录了 2 次写入死锁，原始答卷不受影响。原因是先对还不存在的汇总加锁，再并发插入。本次改为唯一键插入时核对组织与全局两个版本，只在两个版本均未落后时写入，并在同一事务内回读。运行 `server/test/scoringProjectionIntegration.test.js`，让 16 个新旧版本的保存请求同时创建首份汇总，独立验证每次新版本写入和最终留存的内容。压测同时检查数据库死锁计数与后台警告。
+
+- CHECK-46-08　评分活动旧字段迁移用例没有接入小程序实际的保存完成方法，测试页提交后调用失败。补齐同一个 `finishActivitySave`，每次回读时同时检查列表只刷新一次、提交状态解除。运行 `server/test/scoringGranularityRetirementIntegration.test.js`，覆盖旧字段保留与已删除两种数据库状态。评分结果筛选测试同时核对组织和乱序答案，权重测试覆盖改权重即时重算。

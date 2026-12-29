@@ -38,26 +38,28 @@ async function changed(connection, orgId, activityId, ids) {
 // 只锁派生行，不锁提交用的版本计数器。落后于新提交的结果只作下一次计算的起点。
 // 两个计算进程争用同一行时按两个单调版本比较，禁止旧工作覆盖更新的结果。
 async function save(orgId, activityId, revision, checksum, payload, verified) {
+  // 首份汇总不存在时，先 SELECT FOR UPDATE 会让各读者同时持有间隙锁，随后插入互相等待。
+  // 用唯一键直接争取写入权。先判断内容，最后才更新版本列，旧计算不得更新任何一个字段。
+  const allowed = 'org_revision <= VALUES(org_revision) AND global_revision <= VALUES(global_revision)';
   return pool.withTransaction(async connection => {
     const args = [orgId, activityId, FORMAT];
+    await connection.query(
+      `INSERT INTO scoring_result_projections
+        (org_id,activity_id,format_version,org_revision,global_revision,checksum,payload,verified_at,refreshed_at)
+        VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+        ON DUPLICATE KEY UPDATE
+          checksum=IF(${allowed},VALUES(checksum),checksum),
+          payload=IF(${allowed},VALUES(payload),payload),
+          verified_at=IF(${allowed} AND ?,VALUES(verified_at),verified_at),
+          refreshed_at=IF(${allowed},VALUES(refreshed_at),refreshed_at),
+          org_revision=IF(${allowed},VALUES(org_revision),org_revision),
+          global_revision=IF(${allowed},VALUES(global_revision),global_revision)`,
+      [...args, revision.org, revision.global, checksum, payload, verified]);
+    // 驱动可能把重复键且内容未变也记作一行，直接核对本事务内实际保留的版本。
     const [rows] = await connection.query(
       `SELECT ${columns} FROM scoring_result_projections
-        WHERE org_id=? AND activity_id=? AND format_version=? FOR UPDATE`, args);
-    if (!rows.length) {
-      await connection.query(
-        `INSERT INTO scoring_result_projections
-          (org_id,activity_id,format_version,org_revision,global_revision,checksum,payload,verified_at,refreshed_at)
-          VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
-        [...args, revision.org, revision.global, checksum, payload]);
-    } else {
-      if (BigInt(rows[0].org) > BigInt(revision.org) || BigInt(rows[0].global) > BigInt(revision.global)) return false;
-      await connection.query(
-        `UPDATE scoring_result_projections SET org_revision=?,global_revision=?,checksum=?,payload=?,
-            verified_at=IF(?,UTC_TIMESTAMP(3),verified_at), refreshed_at=UTC_TIMESTAMP(3)
-          WHERE org_id=? AND activity_id=? AND format_version=?`,
-        [revision.org, revision.global, checksum, payload, verified, ...args]);
-    }
-    return true;
+        WHERE org_id=? AND activity_id=? AND format_version=?`, args);
+    return rows[0].org === revision.org && rows[0].global === revision.global;
   });
 }
 

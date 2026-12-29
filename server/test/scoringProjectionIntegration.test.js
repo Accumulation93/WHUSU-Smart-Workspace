@@ -52,6 +52,15 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal(edit.reused, 2);
   assert.equal(edit.result.finalScoreMap.get('job2').finalScore, 90);
   assert.equal(await model.save(org, activityId, all.revision, old.checksum, old.payload, false), false);
+  const latest = (await model.read(pool, org, activityId)).saved;
+  await pool.query('DELETE FROM scoring_result_projections WHERE org_id=? AND activity_id=?', [org, activityId]);
+  // 直接调用保存方法，确保首批并发写入不会由上层捕获异常后表现为成功。
+  const created = await Promise.all(Array.from({ length: 16 }, (_, i) => {
+    const row = i % 2 ? latest : old;
+    return model.save(org, activityId, row, row.checksum, row.payload, true);
+  }));
+  assert.ok(created.every((saved, i) => i % 2 === 0 || saved));
+  assert.deepEqual((await model.read(pool, org, activityId)).saved, latest);
   assert.equal((await model.read(pool, 'elsewhere', activityId)).saved, undefined);
   await pool.query('UPDATE score_answers SET score=1 WHERE org_id=? AND record_id=? AND question_index=2', [org, last.recordId]);
   assert.equal((await check()).result.finalScoreMap.get('job3').finalScore, 55);

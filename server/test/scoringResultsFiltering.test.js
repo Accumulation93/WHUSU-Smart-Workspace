@@ -132,7 +132,13 @@ const mocks = {
     },
     async getByScorerSubject() { return []; }
   },
-  '../models/scoreAnswer': { async getByRecordIds(ids) { return submittedAnswers.filter(a => ids.includes(a.record_id)); } },
+  '../models/scoreAnswer': {
+    async getByRecordIds(ids) { return submittedAnswers.filter(a => ids.includes(a.record_id)); },
+    async getCalculationScores(ids, orgId) {
+      assert.equal(orgId, 'org-a');
+      return submittedAnswers.filter(a => ids.includes(a.record_id)).reverse();
+    }
+  },
   '../models/scoringTargets': {
     isObject() { return false; },
     async listTargets() { return members; }

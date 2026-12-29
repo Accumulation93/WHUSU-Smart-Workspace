@@ -54,8 +54,9 @@ const options = { host: process.env.DEPLOY_TEST_DB_HOST, port: Number(process.en
       }
     }, { filename: source });
     let saved;
-    const page = { data: { activityForm: { id: '', name: '', description: '实际前端参数', startDate: '2026-10-18', endDate: '2026-10-19', participantGranularity: 'person' } },
-      setLoading() {}, resetActivityForm() {}, async loadActivityList() {},
+    let reloads = 0;
+    const page = { finishActivitySave: behavior.methods.finishActivitySave, data: { activityForm: { id: '', name: '', description: '实际前端参数', startDate: '2026-10-18', endDate: '2026-10-19', participantGranularity: 'person' } },
+      setLoading() {}, resetActivityForm() {}, async loadActivityList() { reloads++; },
       async callCloud(name, body) {
         assert.equal(Object.hasOwn(body, 'participantGranularity'), false);
         saved = await call(name, JSON.parse(JSON.stringify(body))); return saved;
@@ -63,7 +64,10 @@ const options = { host: process.env.DEPLOY_TEST_DB_HOST, port: Number(process.en
     for (const schema of ['column-present', 'column-removed']) {
       if (schema === 'column-removed') await pool.query('ALTER TABLE score_activities DROP COLUMN participant_granularity, ALGORITHM=INSTANT');
       page.data.activityForm.id = ''; page.data.activityForm.name = schema;
+      const beforeSave = reloads;
       await behavior.methods.saveActivity.call(page);
+      assert.equal(reloads, beforeSave + 1);
+      assert.equal(page._activitySave, null);
       assert.equal(saved.status, 'success', saved.message);
       let listed = await call('listScoreActivities', {});
       const created = listed.list.find(row => row.name === schema);

@@ -129,7 +129,8 @@ const componentSource = fs.readFileSync(
   'utf8'
 );
 assert(componentSource.includes('getActiveWeightMapByActivity')
-  && componentSource.includes("ruleId + '::' + safeString(template.templateId)"),
+  && componentSource.includes("currentTemplateWeights.get(fact.ruleId + '::' + template.templateId)")
+  && componentSource.includes("weight === undefined ? template : { ...template, weight }"),
   '最终成绩必须按当前活动评分规则中的模板权重重新计算');
 const miniRoot = path.resolve(root, '..', 'miniprogram');
 const ruleSource = fs.readFileSync(
