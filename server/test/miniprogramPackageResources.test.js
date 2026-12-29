@@ -139,9 +139,10 @@ try {
   assert.equal(runModule(small), runModule(example));
   assert.ok(!small.includes('inputValue') && small.includes('localNumber:11') && small.includes('sharedName'));
   assert.equal(read('miniprogram/' + moduleSource), example);
-  put('miniprogram/' + moduleSource, 'function example(inputValue){return eval("inputValue")}');
+  // 同名标识符在其他作用域来自宿主时，整个文件保留这个名称。
+  put('miniprogram/' + moduleSource, 'function example(inputValue){return inputValue} function other(){return inputValue}');
   sync(root, true);
-  assert.ok(read(outputPath).includes('example(inputValue)'));
+  assert.equal(read(outputPath), 'function example(inputValue){return inputValue}function other(){return inputValue}');
   put('miniprogram/subpackages/a/page.js', "require('../b/page'); Page({});");
   assert.throws(() => sync(root, true), /跨分包/);
   console.log('资源分包：真实入口、无效引用、共享副本、单一语言源、篡改拒绝及主包归属变化通过');
