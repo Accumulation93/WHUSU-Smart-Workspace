@@ -17,7 +17,7 @@ const { buildDueAt } = require('./src/modules/scoring/services/scoringTaskServic
 const POLL_MS = 60 * 1000;
 let running = false;
 let timer = null;
-let publicationWarmup = null;
+const scoring = require('./src/modules/scoring/services/scoreProjection');
 let projectionTimer;
 let projectionWork;
 let lastMaintenanceDay = '';
@@ -93,19 +93,12 @@ async function start() {
   // 部署重载不额外处理业务，继续按原周期轮询。
   timer = setInterval(() => {
     tick();
-    warmScoringPublication();
+    projectionWork = scoring.tick(true);
   }, POLL_MS);
   projectionTimer = setInterval(() => {
-    projectionWork = require('./src/modules/scoring/services/scoreProjection').tick();
+    projectionWork = scoring.tick();
   }, 2000);
   console.log('[notification-worker] started');
-}
-
-function warmScoringPublication() {
-  if (publicationWarmup) return;
-  publicationWarmup = require('./src/modules/scoring/services/publicationSummary').warmNextPublishedActivity()
-    .catch(error => console.error('[scoring-publication]', error.code || error.name))
-    .finally(() => { publicationWarmup = null; });
 }
 
 async function shutdown() {
@@ -113,7 +106,6 @@ async function shutdown() {
   if (projectionTimer) clearInterval(projectionTimer);
   await projectionWork;
   while (running) await new Promise((resolve) => setTimeout(resolve, 100));
-  await publicationWarmup;
   await pool.end();
   process.exit(0);
 }

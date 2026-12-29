@@ -3440,3 +3440,5 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - CHECK-46-09　工作台开发包在 CI 中为 1,613,110 字节，超过 1.5 MiB 限制 40,246 字节。生成器仅对工作台内管理模块的 JS 副本缩短局部变量名，保留原始源文件、属性名、事件、语言库、函数名和行数。遇到动态查找或不明确的作用域保留原名。生成时将别名还原后逐个比较语法树。运行 `node server/test/miniprogramPackageResources.test.js`，覆盖别名碰撞、简写、解构、内层参数、动态访问、入口归属与实际体积。主包和各分包都不得调高上限或排除所需文件。
 
 - CHECK-46-10　完整 CI 在依赖检查阶段报告 node-forge 1.4.2 的高风险公告。仅将该依赖及锁文件更新至 1.6.0，保留原有阻断规则。运行 `node scripts/dependency-audit.js`，再用 `pdfSignature`、`signingEvidenceIntegration`、`signingEvidenceProtocol`、`signingRemoteProvider`、`signingTimestampAuthority`、`auditVerificationMultiMatch` 六份测试复核文件签署、身份关联、验签与回滚。升级不修改历史文件或生产密钥。
+
+- CHECK-46-11　通知进程兼做成绩汇总。首次核对历史活动和后续更新后，常驻内存先后达到约 490 MiB、276 MiB，超过 256 MiB，PM2 两次重新启动通知进程。现由独立子进程逐次处理成绩汇总和公示补算，有任务才启动，同一时间最多一个，退出后才允许下一项。失败时保留数据库版本差，通知和提交不等待汇总。运行 `server/test/scoringProjectionIntegration.test.js` 核对独立进程写回、并发触发合并、公示补算、无任务时不创建进程和原始成绩一致性。发布前在隔离库集中提交超过 1 万份答卷，核对并发改分、调度进程内存和计算结果。发布后检查 PM2 重启记录、通知日志及实际汇总版本。

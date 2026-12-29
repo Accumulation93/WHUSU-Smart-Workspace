@@ -6,6 +6,7 @@ const { logger } = require('../../../utils/logger');
 const model = require('../models/scoreProjection');
 const state = require('./scoreProjectionState');
 const expectations = require('./scoreExpectations');
+const child = require('./scoreProjectionChild');
 
 function report(error) {
   logger.warn('Scoring projection unavailable', { code: error.code || error.name });
@@ -49,6 +50,7 @@ async function read(activityId, orgId, options, calculate) {
 }
 
 let active;
+let publicationDue = false;
 const retryAfter = new Map();
 async function step() {
   await versions.ensureReady();
@@ -57,8 +59,7 @@ async function step() {
   if (!row) return;
   const key = JSON.stringify([row.org_id, row.id]);
   try {
-    const output = await run(row.id, row.org_id, { verify: Boolean(row.verify), includeCounts: true },
-      require('../utils/scoreCalc').computeValidScoreMap);
+    const output = await child.launch(row);
     retryAfter.delete(key);
     return output;
   } catch (error) {
@@ -68,8 +69,20 @@ async function step() {
   }
 }
 
-function tick() {
-  if (!active) active = step().catch(report).finally(() => { active = null; });
+async function drain() {
+  const output = await step().catch(report);
+  if (publicationDue) {
+    publicationDue = false;
+    const missing = await require('../models/publicationMaterialization').listMissing(1);
+    if (missing.length) await child.launch({ publication: true });
+  }
+  return output;
+}
+
+// 定期核对和公示补算共用一个执行名额，空闲轮询不创建子进程。
+function tick(warmPublication = false) {
+  if (warmPublication) publicationDue = true;
+  if (!active) active = drain().catch(report).finally(() => { active = null; });
   return active;
 }
 

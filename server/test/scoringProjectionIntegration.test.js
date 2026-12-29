@@ -120,7 +120,39 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal((await published()).finalScoreMap.get('job2').finalScore, 45);
   assert.equal((await check()).reused, 23);
   await pool.query('UPDATE scoring_result_projections SET verified_at=UTC_TIMESTAMP() - INTERVAL 1 HOUR WHERE org_id=?', [org]);
-  assert.equal(Number((await model.next())[0].verify), 1);
+  const [due] = await model.next();
+  assert.equal(Number(due.verify), 1);
+  const child = require('../src/modules/scoring/services/scoreProjectionChild');
+  const finished = await child.launch(due);
+  assert.equal(finished.saved, true);
+  assert.equal(finished.verified, true);
+  assert.equal(finished.readCount, 23);
+  assert.equal((await model.next()).length, 0);
+  assert.equal((await check()).readCount, 0);
   assert.equal((await check({ verify: true })).verified, true);
   assert.equal((await model.next()).length, 0);
+
+  // 只模拟调度来源。真实进程的读取、核算和回写已在上面用独立数据库覆盖。
+  const versions = require('../src/core/models/cacheVersions');
+  const original = [versions.ensureReady, model.next, storedResults.listMissing, child.launch];
+  const jobs = [];
+  try {
+    versions.ensureReady = async () => {};
+    model.next = async () => [due];
+    storedResults.listMissing = async () => [due];
+    child.launch = async job => {
+      jobs.push(job.publication ? 'publication' : 'projection');
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    const firstWork = service.tick();
+    assert.equal(service.tick(true), firstWork);
+    assert.equal(service.tick(), firstWork);
+    await firstWork;
+    assert.deepEqual(jobs, ['projection', 'publication']);
+    model.next = storedResults.listMissing = async () => [];
+    await service.tick(true);
+    assert.equal(jobs.length, 2);
+  } finally {
+    [versions.ensureReady, model.next, storedResults.listMissing, child.launch] = original;
+  }
 }));
