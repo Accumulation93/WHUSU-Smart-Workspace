@@ -37,6 +37,8 @@ async function main() {
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261217120000_scoring_activity_unknown_ratio_policies.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261224150000_scoring_objective_items.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261229205000_scoring_incremental_results.sql'), 'utf8'));
+    await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261230200000_score_target_lookup.sql'), 'utf8'));
+    await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261230200100_score_projection_parts.sql'), 'utf8'));
     await admin.query(fs.readFileSync(path.join(__dirname, '../db/deploy/20261228170800_audit_stamp_image_versions.sql'), 'utf8'));
     const migration = fs.readFileSync(path.join(__dirname,'../db/deploy/20261019200000_notification_person_dismissals.sql'),'utf8');
     await admin.query(fs.readFileSync(path.join(__dirname,'../db/deploy/20261019210000_unified_calendar.sql'),'utf8'));

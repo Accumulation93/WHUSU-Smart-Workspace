@@ -1,36 +1,12 @@
 'use strict';
 
-const { createHash, timingSafeEqual } = require('node:crypto');
-const { promisify } = require('node:util');
-const { deflate, inflate } = require('node:zlib');
+const { createHash } = require('node:crypto');
 const model = require('../models/scoreProjection');
+const codec = require('./scoreProjectionCodec');
 
-const compress = promisify(deflate);
-const decompress = promisify(inflate);
 const digest = bytes => createHash('sha256').update(bytes).digest();
 const keyOf = (target, rule, template) => target + '||' + rule + '||' + template;
 const sameRevision = (a, b) => a && b && a.org === b.org && a.global === b.global;
-
-async function decode(saved, orgId, activityId) {
-  if (!saved) return null;
-  try {
-    if (!timingSafeEqual(digest(saved.payload), saved.checksum)) return null;
-    const bytes = await decompress(saved.payload, { maxOutputLength: 64 * 1024 * 1024 });
-    const data = JSON.parse(bytes.toString());
-    if (data.orgId !== orgId || data.activityId !== activityId || data.format !== model.FORMAT
-      || !sameRevision(data.revision, saved) || !Array.isArray(data.facts) || !Array.isArray(data.targets)) return null;
-    const required = new Map(data.requirements);
-    for (const [, row] of data.facts) {
-      row.fact.required = required.get(row.fact.completionKey);
-      const { target, targetId, templates, signatures, questionCount } = row.fact;
-      if (!Array.isArray(row.fact.required) || !row.target || !target || target.participantId !== targetId
-        || !Array.isArray(templates) || !templates.length || !Array.isArray(signatures)
-        || signatures.length !== templates.length || !Number.isInteger(questionCount)
-        || templates.reduce((n, item) => n + item.questionAnswers.length, 0) !== questionCount) return null;
-    }
-    return data;
-  } catch { return null; }
-}
 
 function completeResult(row) {
   return row && typeof row.hasFinalScore === 'boolean' && Number.isInteger(row.contributorCount)
@@ -40,7 +16,9 @@ function completeResult(row) {
 
 // 每次按源记录的真实顺序重建完成情况和授权范围，永不缓存某位管理员可见的答卷名单。
 class ScoreProjection {
-  constructor(connection, orgId, activityId, source, data) {
+  constructor(connection, orgId, activityId, source, { data, stored }) {
+    this.stored = stored;
+    this.writtenTargets = 0;
     this.connection = connection;
     this.orgId = orgId;
     this.activityId = activityId;
@@ -55,7 +33,8 @@ class ScoreProjection {
     this.reused = new Map();
     this.groups = new Map();
     this.dependencies = new Map();
-    this.dirty = !sameRevision(data?.revision, this.revision) || this.oldFacts.size !== this.manifest.length;
+    this.repair = Boolean(source.saved && sameRevision(source.saved, this.revision));
+    this.dirty = data?.damaged || !sameRevision(data?.revision, this.revision) || this.oldFacts.size !== this.manifest.length;
     this.readCount = 0;
   }
 
@@ -119,8 +98,9 @@ class ScoreProjection {
     }
     if (dependencies.size !== this.previous.size) this.dirty = true;
     for (const [id, dep] of dependencies) {
-      const key = digest(JSON.stringify([dep.inputs, dep.objectives, authoritative, expected.has(id),
-        [...(expected.get(id) || [])]])).toString('hex');
+      // 后台与管理端读取应评模板的顺序不同。只排序权重表副本，保留实际答卷与客观项的次序。
+      const plan = [...(expected.get(id) || [])].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      const key = digest(JSON.stringify([dep.inputs, dep.objectives, authoritative, expected.has(id), plan])).toString('hex');
       this.dependencies.set(id, key);
       const cached = this.previous.get(id);
       if (cached?.key !== key || !completeResult(cached.row) || cached.groups?.length !== dep.groups.size
@@ -141,33 +121,13 @@ class ScoreProjection {
 
   async persist(result) {
     if (!this.dirty) return false;
-    const targets = new Map();
-    for (const [id, row] of result.finalScoreMap) {
-      targets.set(id, { key: this.dependencies.get(id), row, groups: [] });
-    }
-    for (const group of result.calculationGroups) targets.get(group.targetId).groups.push(group);
-    // 相同评分人的整组名单只存一份，避免 N 份答卷各自序列化 N 个必评人。
-    const requirements = new Map();
-    const facts = [];
-    for (const [id, row] of this.facts) {
-      const { required, ...fact } = row.fact;
-      requirements.set(fact.completionKey, required);
-      facts.push([id, { stamp: row.stamp, fact, target: row.target }]);
-    }
-    const encoded = JSON.stringify({
-      orgId: this.orgId, activityId: this.activityId, revision: this.revision,
-      format: model.FORMAT, requirements: [...requirements], facts, targets: [...targets]
-    });
-    const payload = await compress(encoded, { level: 1 });
-    const checksum = digest(payload);
-    this.checksum = checksum.toString('hex');
-    return model.save(this.orgId, this.activityId, this.revision, checksum, payload, this.verified);
+    return codec.persist(this, result);
   }
 }
 
 async function open(connection, orgId, activityId, verify) {
   const source = await model.read(connection, orgId, activityId);
-  const data = verify ? null : await decode(source.saved, orgId, activityId);
+  const data = await codec.decode(source, orgId, activityId, verify);
   return new ScoreProjection(connection, orgId, activityId, source, data);
 }
 

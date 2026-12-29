@@ -29,7 +29,8 @@ async function seed(db) {
     '20261202221000_scoring_object_rules', '20261202222000_scoring_object_publications', '20261225204000_scoring_participant_conditions',
     '20261121200000_scoring_publication_materializations', '20261110190000_assignment_nature_description',
     '20261111010000_assignment_nature_initialization', '20261224150000_scoring_objective_items',
-    '20261229205000_scoring_incremental_results']) await execute('deploy/' + file + '.sql');
+    '20261229205000_scoring_incremental_results', '20261230200000_score_target_lookup',
+    '20261230200100_score_projection_parts']) await execute('deploy/' + file + '.sql');
   const migration = fs.readFileSync(path.join(__dirname, '../../db/deploy/20260907120000_performance_cache_versions.sql'), 'utf8');
   const triggers = migration.split('$').map(v => v.trim()).filter(v => /^CREATE TRIGGER cv_score_(records|answers)_/.test(v));
   assert.equal(triggers.length, 6);

@@ -59,7 +59,13 @@ const pool={async withTransaction(fn){return fn(pool)},async query(sql,args){
     }
     if(table==='rate_rule_clauses') rows=rows.filter(r=>args.includes(r.rule_id));
     if(table==='clause_template_configs') rows=rows.filter(r=>args.includes(r.clause_id));
-    if(table==='score_records' && sql.includes('OR target_id = ?')) rows=rows.filter(r=>args.includes(r.target_id));
+    if(table==='score_records' && sql.includes('STRAIGHT_JOIN score_records sr')){
+      const [organization,activity,target]=args;
+      const branch=[organization,activity,target];
+      assert.deepEqual(args,[...branch,...branch,...branch,organization,activity]);
+      rows=rows.filter(r=>r.org_id===organization&&r.activity_id===activity
+        &&[r.target_assignment_id,r.target_id,r.target_person_id].includes(target));
+    }
     if(table==='departments'&&sql.includes('s.id IN')) rows=rows.filter(r=>args.at(-1).includes(r.id));
     return [rows];
   } catch(e){issues.push(e.message);throw e}

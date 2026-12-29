@@ -2,7 +2,9 @@
 
 const pool = require('../../../config/db');
 
-const FORMAT = 1;
+const { createHash } = require('node:crypto');
+const parts = require('./scoreProjectionParts');
+const { FORMAT } = parts;
 const columns = 'CAST(org_revision AS CHAR) AS org, CAST(global_revision AS CHAR) AS global';
 
 // 任职/身份变化也会改变应评范围和客观项。两个领域都只增不减，并用字符串保留精度。
@@ -23,7 +25,8 @@ async function read(connection, orgId, activityId) {
     `SELECT r.id, HEX(v.stamp) AS stamp FROM score_records r
        LEFT JOIN scoring_input_revisions v ON v.record_id=r.id
       WHERE r.org_id=? AND r.activity_id=? ORDER BY r.submitted_at,r.id`, [orgId, activityId]);
-  return { revision, saved: rows[0], manifest };
+  return { revision, saved: rows[0], manifest,
+    blocks: rows.length ? await parts.readParts(connection, orgId, activityId) : [] };
 }
 
 async function changed(connection, orgId, activityId, ids) {
@@ -35,44 +38,40 @@ async function changed(connection, orgId, activityId, ids) {
   return rows;
 }
 
-// 只锁派生行，不锁提交用的版本计数器。落后于新提交的结果只作下一次计算的起点。
-// 两个计算进程争用同一行时按两个单调版本比较，禁止旧工作覆盖更新的结果。
-async function save(orgId, activityId, revision, checksum, payload, verified) {
-  // 首份汇总不存在时，先 SELECT FOR UPDATE 会让各读者同时持有间隙锁，随后插入互相等待。
-  // 用唯一键直接争取写入权。先判断内容，最后才更新版本列，旧计算不得更新任何一个字段。
-  const allowed = 'org_revision <= VALUES(org_revision) AND global_revision <= VALUES(global_revision)';
-  return pool.withTransaction(async connection => {
-    const args = [orgId, activityId, FORMAT];
-    await connection.query(
-      `INSERT INTO scoring_result_projections
-        (org_id,activity_id,format_version,org_revision,global_revision,checksum,payload,verified_at,refreshed_at)
-        VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
-        ON DUPLICATE KEY UPDATE
-          checksum=IF(${allowed},VALUES(checksum),checksum),
-          payload=IF(${allowed},VALUES(payload),payload),
-          verified_at=IF(${allowed} AND ?,VALUES(verified_at),verified_at),
-          refreshed_at=IF(${allowed},VALUES(refreshed_at),refreshed_at),
-          org_revision=IF(${allowed},VALUES(org_revision),org_revision),
-          global_revision=IF(${allowed},VALUES(global_revision),global_revision)`,
-      [...args, revision.org, revision.global, checksum, payload, verified]);
-    // 驱动可能把重复键且内容未变也记作一行，直接核对本事务内实际保留的版本。
-    const [rows] = await connection.query(
-      `SELECT ${columns} FROM scoring_result_projections
-        WHERE org_id=? AND activity_id=? AND format_version=?`, args);
-    return rows[0].org === revision.org && rows[0].global === revision.global;
-  });
+function directory(saved, orgId, activityId) {
+  if (!saved || !saved.checksum.equals(createHash('sha256').update(saved.payload).digest())) return null;
+  try {
+    const value = JSON.parse(saved.payload.toString());
+    if (value.orgId !== orgId || value.activityId !== activityId || value.format !== FORMAT
+      || value.revision?.org !== saved.org || value.revision?.global !== saved.global
+      || !Array.isArray(value.entries)) return null;
+    const entries = new Map(value.entries);
+    if (entries.size !== value.entries.length || value.entries.some(([key, sum]) =>
+      !/^[a-f0-9]{64}$/.test(key) || !/^[a-f0-9]{64}$/.test(sum))) return null;
+    return entries;
+  } catch { return null; }
 }
 
 async function publicStatus(orgId, activityId) {
-  // 仅读取小型校验结果，不把整份答卷缓存传回服务进程。
-  const [rows] = await pool.query(
-    `SELECT CAST(COALESCE(SUM(IF(v.org_id='*',0,v.version)),0) AS CHAR) AS org,
-            CAST(COALESCE(SUM(IF(v.org_id='*',v.version,0)),0) AS CHAR) AS global,
-            (SELECT LOWER(HEX(checksum)) FROM scoring_result_projections
-              WHERE org_id=? AND activity_id=? AND format_version=? AND checksum=UNHEX(SHA2(payload,256))) AS checksum
-       FROM cache_domain_versions v WHERE v.org_id IN ('*',?) AND v.domain IN ('directory','scoring')`,
-    [orgId, activityId, FORMAT, orgId]);
-  return rows[0];
+  return pool.withTransaction(async connection => {
+    const revision = await getRevision(connection, orgId);
+    const [rows] = await connection.query(
+      `SELECT ${columns}, checksum, payload FROM scoring_result_projections
+        WHERE org_id=? AND activity_id=? AND format_version=?`, [orgId, activityId, FORMAT]);
+    const saved = rows[0];
+    const entries = directory(saved, orgId, activityId);
+    const ready = entries && saved.org === revision.org && saved.global === revision.global
+      && await parts.checkParts(connection, orgId, activityId, entries);
+    return { ...revision, checksum: ready ? saved.checksum.toString('hex') : null };
+  });
+}
+
+// 同版本内容缺损时仅通知后台提前复核，不能把旧请求的修复标记写到新版本。
+async function requestRepair(orgId, activityId, checksum) {
+  await pool.query(
+    `UPDATE scoring_result_projections SET verified_at=UTC_TIMESTAMP() - INTERVAL 31 MINUTE
+       WHERE org_id=? AND activity_id=? AND format_version=? AND checksum=?
+         AND verified_at >= UTC_TIMESTAMP() - INTERVAL 30 MINUTE`, [orgId, activityId, FORMAT, checksum]);
 }
 
 // 源表事务维护的版本差就是持久待办。按最久未处理排序，避免一个繁忙活动饿死其他活动。
@@ -91,4 +90,4 @@ async function next() {
   return rows;
 }
 
-module.exports = { read, changed, save, next, FORMAT, getRevision, publicStatus };
+module.exports = { read, changed, next, FORMAT, getRevision, publicStatus, directory, requestRepair };

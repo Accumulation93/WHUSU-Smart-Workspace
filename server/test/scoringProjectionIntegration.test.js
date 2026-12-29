@@ -51,18 +51,21 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal(edit.readCount, 1);
   assert.equal(edit.reused, 2);
   assert.equal(edit.result.finalScoreMap.get('job2').finalScore, 90);
-  assert.equal(await model.save(org, activityId, all.revision, old.checksum, old.payload, false), false);
+  assert.equal(edit.writtenTargets, 1);
+  const parts = require('../src/modules/scoring/models/scoreProjectionParts');
   const latest = (await model.read(pool, org, activityId)).saved;
-  await pool.query('DELETE FROM scoring_result_projections WHERE org_id=? AND activity_id=?', [org, activityId]);
-  // 直接调用保存方法，确保首批并发写入不会由上层捕获异常后表现为成功。
-  const created = await Promise.all(Array.from({ length: 16 }, (_, i) => {
-    const row = i % 2 ? latest : old;
-    return model.save(org, activityId, row, row.checksum, row.payload, true);
-  }));
-  assert.ok(created.every((saved, i) => i % 2 === 0 || saved));
+  assert.equal(await parts.saveParts(org, activityId, all.revision, old.checksum, old.payload, false,
+    latest.checksum, [], []), false);
   assert.deepEqual((await model.read(pool, org, activityId)).saved, latest);
   assert.equal((await model.read(pool, 'elsewhere', activityId)).saved, undefined);
+  const verified = await check({ verify: true });
+  assert.equal(verified.writtenTargets, 0);
+  const before = (await model.read(pool, org, activityId)).saved;
   await pool.query('UPDATE score_answers SET score=1 WHERE org_id=? AND record_id=? AND question_index=2', [org, last.recordId]);
+  const preview = await service.run(activityId, org, { includeCounts: true, deferWrite: true }, computeValidScoreMap);
+  assert.equal(preview.saved, false);
+  assert.equal(preview.result.finalScoreMap.get('job3').finalScore, 55);
+  assert.deepEqual((await model.read(pool, org, activityId)).saved, before);
   assert.equal((await check()).result.finalScoreMap.get('job3').finalScore, 55);
   await pool.query("UPDATE clause_template_configs SET weight=0.5 WHERE org_id=? AND clause_id='cl0'", [org]);
   assert.equal((await check()).result.finalScoreMap.get('job2').finalScore, 45);
@@ -72,30 +75,50 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal(undone.result.submittedByTarget.size, 2);
   await submit(0, 'job3', 0);
   assert.equal((await check()).result.finalScoreMap.get('job3').finalScore, 0);
-  const stored = (await model.read(pool, org, activityId)).saved;
-  const decoded = JSON.parse(zlib.inflateSync(stored.payload));
-  decoded.targets[0][1].groups = [];
-  decoded.targets.pop();
-  const damaged = zlib.deflateSync(JSON.stringify(decoded));
-  await pool.query('UPDATE scoring_result_projections SET payload=?,checksum=? WHERE org_id=? AND activity_id=?',
-    [damaged, crypto.createHash('sha256').update(damaged).digest(), org, activityId]);
+  const key = id => crypto.createHash('sha256').update('target:' + id).digest('hex');
+  const corrupt = async (id, change) => {
+    const { saved, blocks } = await model.read(pool, org, activityId);
+    const block = blocks.find(item => item.partKey === key(id));
+    const decoded = JSON.parse(zlib.inflateSync(block.payload));
+    assert.doesNotMatch(JSON.stringify(decoded), /"student_?[Ii]d":/);
+    change(decoded);
+    const bytes = zlib.deflateSync(JSON.stringify(decoded));
+    const sum = crypto.createHash('sha256').update(bytes).digest();
+    const header = JSON.parse(saved.payload);
+    header.entries.find(([partKey]) => partKey === block.partKey)[1] = sum.toString('hex');
+    const payload = Buffer.from(JSON.stringify(header));
+    assert.ok(await parts.saveParts(org, activityId, saved, crypto.createHash('sha256').update(payload).digest(),
+      payload, false, saved.checksum, [{ ...block, checksum: sum, payload: bytes }], []));
+  };
+  await corrupt('job1', block => { block.result.groups = []; });
+  await corrupt('job2', block => { delete block.result; });
   assert.equal((await check()).recalculated, 2);
   assert.equal((await check()).reused, 3);
-  const brokenFacts = JSON.parse(zlib.inflateSync((await model.read(pool, org, activityId)).saved.payload));
-  assert.doesNotMatch(JSON.stringify(brokenFacts), /"student_?[Ii]d":/);
-  brokenFacts.facts[0][1].fact.templates[0].questionAnswers.pop();
-  const partial = zlib.deflateSync(JSON.stringify(brokenFacts));
-  await pool.query('UPDATE scoring_result_projections SET payload=?,checksum=? WHERE org_id=? AND activity_id=?',
-    [partial, crypto.createHash('sha256').update(partial).digest(), org, activityId]);
-  assert.equal((await check()).readCount, 3);
-  await pool.query("UPDATE scoring_result_projections SET payload='bad' WHERE org_id=? AND activity_id=?", [org, activityId]);
+  await corrupt('job1', block => { block.records[0][1].fact.templates[0].questionAnswers.pop(); });
+  assert.equal((await check()).readCount, 1);
+  await pool.query('DELETE FROM scoring_result_projection_parts WHERE org_id=? AND activity_id=? AND format_version=? AND part_key=?',
+    [org, activityId, model.FORMAT, key('job2')]);
+  assert.equal((await model.publicStatus(org, activityId)).checksum, null);
+  const patched = await check({ deferWrite: true });
+  assert.equal(patched.readCount, 1);
+  assert.equal(patched.saved, false);
+  assert.equal(patched.checksum, '');
+  for (let i = 0; i < 30 && !(await model.next()).length; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(Number((await model.next())[0].verify), 1);
+  assert.equal((await check()).readCount, 1);
+  await pool.query("UPDATE scoring_result_projections SET payload='bad' WHERE org_id=? AND activity_id=? AND format_version=?",
+    [org, activityId, model.FORMAT]);
   assert.equal((await check()).verified, true);
   const writers = Array.from({ length: 20 }, (_, i) => submit(19 + i, 'job' + (i === 19 ? 39 : 19 + (i + 1) % 19), i % 11));
   await Promise.all([...writers, run(), run()]);
   const after = await check();
   assert.equal(after.result.diagnostics.acceptedRecords, 23);
   assert.equal((await check()).readCount, 0);
-  assert.equal((await check({ verify: true })).readCount, 23);
+  const verifiedAfterMixed = await check({ verify: true });
+  assert.equal(verifiedAfterMixed.readCount, 23);
+  assert.equal(verifiedAfterMixed.writtenTargets, 0);
   const publicResults = require('../src/modules/scoring/services/publicationSummary');
   const storedResults = require('../src/modules/scoring/models/publicationMaterialization');
   const published = async () => publicResults.currentSummary(activityId, org, await storedResults.get(activityId, org));
@@ -107,6 +130,8 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
     VALUES (?,?,'item','job2',60,'job0')`, [org, activityId]);
   assert.equal((await published()).finalScoreMap.get('job2').finalScore, 75);
   const warm = await storedResults.get(activityId, org);
+  await pool.query("INSERT INTO result_publications(id,activity_id,org_id,is_published,published_at) VALUES ('test-ready',?,?,1,UTC_TIMESTAMP())", [activityId, org]);
+  assert.equal((await storedResults.listMissing(1, true)).length, 0);
   assert.equal((await model.publicStatus(org, activityId)).checksum, warm.inputChecksum);
   assert.ok(warm.historicalTargets.length);
   await pool.query("UPDATE scoring_publication_materializations SET payload=JSON_SET(payload,'$.historicalTargets',JSON_ARRAY()) WHERE org_id=? AND activity_id=?", [org, activityId]);
@@ -114,7 +139,13 @@ test('增量成绩与完整计算一致，串联全评、改分、撤回、损�
   assert.equal((await storedResults.get(activityId, org)).historicalTargets.length, warm.historicalTargets.length);
   await pool.query("UPDATE score_objective_values SET score=0 WHERE org_id=? AND item_id='item'", [org]);
   assert.equal((await model.next()).some(row => row.id === activityId), true);
+  const instant = await publicResults.currentSummary(activityId, org, warm, true);
+  assert.equal(instant.finalScoreMap.get('job2').finalScore, 45);
+  assert.equal((await model.next()).some(row => row.id === activityId), true);
+  assert.equal((await check()).writtenTargets, 1);
+  assert.equal((await storedResults.listMissing(1, true)).length, 1);
   assert.equal((await published()).finalScoreMap.get('job2').finalScore, 45);
+  assert.equal((await storedResults.listMissing(1, true)).length, 0);
   assert.equal((await model.next()).length, 0);
   await pool.query('DELETE FROM scoring_result_projections WHERE org_id=? AND activity_id=?', [org, activityId]);
   assert.equal((await published()).finalScoreMap.get('job2').finalScore, 45);

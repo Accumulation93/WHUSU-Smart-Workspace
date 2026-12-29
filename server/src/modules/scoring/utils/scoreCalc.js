@@ -983,9 +983,10 @@ async function calculateScoreMap(activityId, orgId, options = {}) {
     for (const item of current.objectiveItems || []) expected.set('objective:' + item.itemId, item.weight);
     const expectedKeys = expected ? [...expected.keys()] : [];
     const missingKeys = expectedKeys.filter(key => !current.contributedKeys.has(key));
-    const expectedWeightTotal = expectedKeys.length
-      ? roundScore(expectedKeys.reduce((sum, key) => sum + Number(expected.get(key) || 0), 0))
-      : 0;
+    // 应评权重总和与读取顺序无关。保留各权重的四位小数，合计后再统一舍入。
+    const weightSum = scoreArithmetic.createScoreSum();
+    for (const weight of expected.values()) weightSum.add(1, weight || 0);
+    const expectedWeightTotal = weightSum.value();
     const hasAuthoritativeExpectation = options.expectedTemplateWeightsByTarget instanceof Map;
     const hasCurrentTargetExpectation = hasAuthoritativeExpectation && expectedTemplateWeightsByTarget.has(targetKey);
     const hasFinalScore = expectedKeys.length

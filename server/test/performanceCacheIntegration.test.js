@@ -67,7 +67,9 @@ async function run() {
       Buffer.from('\n'),
       fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261228170800_audit_stamp_image_versions.sql')),
       Buffer.from('\n'),
-      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261229205000_scoring_incremental_results.sql'))
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261229205000_scoring_incremental_results.sql')),
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261230200000_score_target_lookup.sql')),
+      fs.readFileSync(path.resolve(__dirname, '../db/deploy/20261230200100_score_projection_parts.sql'))
     ]);
     for (let index = 0; index < 2; index += 1) {
       const applied = spawnSync(process.env.MYSQL_BIN || 'mysql', ['--protocol=TCP', '--host=' + adminOptions.host,

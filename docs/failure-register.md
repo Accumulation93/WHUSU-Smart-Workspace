@@ -3442,3 +3442,9 @@ Excel 继续使用唯一列名“分值间隔”，单个数字保持连续模�
 - CHECK-46-10　完整 CI 在依赖检查阶段报告 node-forge 1.4.2 的高风险公告。仅将该依赖及锁文件更新至 1.6.0，保留原有阻断规则。运行 `node scripts/dependency-audit.js`，再用 `pdfSignature`、`signingEvidenceIntegration`、`signingEvidenceProtocol`、`signingRemoteProvider`、`signingTimestampAuthority`、`auditVerificationMultiMatch` 六份测试复核文件签署、身份关联、验签与回滚。升级不修改历史文件或生产密钥。
 
 - CHECK-46-11　通知进程兼做成绩汇总。首次核对历史活动和后续更新后，常驻内存先后达到约 490 MiB、276 MiB，超过 256 MiB，PM2 两次重新启动通知进程。现由独立子进程逐次处理成绩汇总和公示补算，有任务才启动，同一时间最多一个，退出后才允许下一项。失败时保留数据库版本差，通知和提交不等待汇总。运行 `server/test/scoringProjectionIntegration.test.js` 核对独立进程写回、并发触发合并、公示补算、无任务时不创建进程和原始成绩一致性。发布前在隔离库集中提交超过 1 万份答卷，核对并发改分、调度进程内存和计算结果。发布后检查 PM2 重启记录、通知日志及实际汇总版本。
+
+## 2026-12-30 成绩按被评分人更新
+
+- CHECK-46-12　查询总览之前写回整场汇总，23:34 请求中同期写库耗时 4.300 秒。原应评权重表的插入顺序也影响复用判定。现在仅比较排序后的规则和模板键，保留答案、计分规则和客观项的原始顺序。管理端和个人查分按当前输入计算，不在请求内等待汇总写入。后台共用同一计算方法，保存每位被评分人的答卷事实和结果，另存共享的必评名单。活动目录仅含版本、分块键和校验值。运行 `server/test/scoreProjectionOrder.test.js`、`server/test/scoringProjectionIntegration.test.js` 和 `server/test/scoreProjectionPartsIntegration.test.js`，核对改分、全评联动、客观分、缺损修复、并发旧写与公示。
+- CHECK-46-13　个人明细读取 4 份历史答卷时曾检查 3,645 行，耗时 2.499 秒。现在按任职、旧编号和自然人三种标识分别查索引，合并去重后取记录。权限查询使用同一组条件，单张答卷按主键查询。完整触发器生效时使用事务版本验证输入是否变化，同时复查会话、授权、到期与撤权。触发器不齐时保留逐条复核。运行 `server/test/scoreTargetLookupIntegration.test.js`、`server/test/scoringResultAccessScope.test.js`、`server/test/auditTemplateSaveIntegration.test.js` 和 `server/test/scoringObjectTaskExport.test.js`，覆盖三类历史身份、已离任、不可见记录、待评名单及导出。
+- CHECK-46-14　隔离库混合复用和新读答卷时，两者插入顺序不同，改一份会重写 9 个被评分人的分块。现在统一遵循数据库提交时间和答卷编号顺序，保持相同内容的分块校验值稳定。复跑增量成绩集成测试，检查同一批数据全量验证后重写人数为 0，并在压测中比较改分前后的所有块。

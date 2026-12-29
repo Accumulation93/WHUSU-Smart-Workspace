@@ -29,19 +29,23 @@ async function run(activityId, orgId, options, calculate) {
   });
   let saved = false;
   // 管理端在进入事务前已读取应评计划。中途发生变化时由响应前复核重试，不能写入混合版本。
-  if (projection.dirty && (!options.inputRevision || state.sameRevision(options.inputRevision, projection.revision))) {
+  if (options.deferWrite && projection.dirty) {
+    // 查询直接返回本次计算结果。版本差由后台拾取，同版本损坏另行通知，不排队写大块。
+    if (projection.repair) model.requestRepair(orgId, activityId, projection.stored.baseChecksum).catch(report);
+    projection.checksum = '';
+  } else if (projection.dirty && (!options.inputRevision || state.sameRevision(options.inputRevision, projection.revision))) {
     try { saved = await projection.persist(result); }
     catch (error) { report(error); }
   }
   return { result, revision: projection.revision, checksum: projection.checksum, saved, verified: projection.verified,
-    readCount: projection.readCount, reused: projection.reused.size,
+    writtenTargets: saved ? projection.writtenTargets : 0, readCount: projection.readCount, reused: projection.reused.size,
     recalculated: result.finalScoreMap.size - projection.reused.size };
 }
 
 async function read(activityId, orgId, options, calculate) {
   try {
     await versions.ensureReady();
-    return (await run(activityId, orgId, options, calculate)).result;
+    return (await run(activityId, orgId, { ...options, deferWrite: true }, calculate)).result;
   } catch (error) {
     // 旧库、升级窗口、损坏的派生数据均回到同一原始算法。绝不把读取失败视为空答卷。
     if (error.code !== 'CACHE_VERSION_CONTRACT_INCOMPLETE') report(error);
@@ -73,7 +77,7 @@ async function drain() {
   const output = await step().catch(report);
   if (publicationDue) {
     publicationDue = false;
-    const missing = await require('../models/publicationMaterialization').listMissing(1);
+    const missing = await require('../models/publicationMaterialization').listMissing(1, true);
     if (missing.length) await child.launch({ publication: true });
   }
   return output;

@@ -5,20 +5,23 @@ const { safeString } = require('../../../utils/helpers');
 const requestWork = require('../../../utils/requestWork');
 
 // 暂存一次 JSON 响应，在发送前重新核对会话和授权版本；旧权限路径保持原调用方式。
-function authorizedResultRead(action, handler) {
+function authorizedResultRead(action, handler, { allowDetailScope = false } = {}) {
   return async function read(req, res) {
     const reference = req.unifiedAuthorization?.reference;
     if (!reference || !req.body?.activityId) return handler(req, res);
     try {
       await require('./submissionQueue').waitForSubmissions(reference.organizationId, safeString(req.body.activityId));
       const attempts = action === 'read' ? 2 : 1;
+      const detail = allowDetailScope && action === 'read' && safeString(req.body.dataType);
+      const scope = detail === 'targetRecords' ? { targetId: safeString(req.body.targetId) }
+        : detail === 'recordDetail' ? { recordId: safeString(req.body.recordId) } : null;
       for (let attempt = 0; attempt < attempts; attempt++) {
         // 只读查询可按新记录重算一次。重新鉴权，且不复用上次请求内的名单、规则或任务。
         if (attempt) {
           await req.scoringAccess.waitForWrites();
           requestWork.getState()?.memo.clear();
         }
-        req.scoringAccess = await require('../models/resultAuthorization').read(reference, safeString(req.body.activityId), action);
+        req.scoringAccess = await require('../models/resultAuthorization').read(reference, safeString(req.body.activityId), action, scope);
         let payload, status = 200;
         const response = {
           json(value) { if (payload !== undefined) throw Object.assign(new Error(copy.copy_f048be09ae), { code: 'duplicate_scoring_response' }); payload = value; return value; },

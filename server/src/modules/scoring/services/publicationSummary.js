@@ -24,7 +24,7 @@ function scoreDigest({ scores, historicalTargets, diagnostics }) {
 }
 
 // 查公示与管理员查成绩共用原始计分规则，不复用查询者的授权结果。
-async function currentSummary(activityId, orgId, ready) {
+async function currentSummary(activityId, orgId, ready, deferWrite = false) {
   const version = await projectionModel.publicStatus(orgId, activityId);
   if (ready && version.checksum && ready.inputChecksum === version.checksum && sameRevision(version, ready.inputRevision)
     && Array.isArray(ready.scores) && Array.isArray(ready.historicalTargets)
@@ -32,20 +32,24 @@ async function currentSummary(activityId, orgId, ready) {
     && scoreDigest(ready) === ready.scoreDigest) {
     return { diagnostics: ready.diagnostics, historicalTargets: ready.historicalTargets, finalScoreMap: new Map(ready.scores) };
   }
-  const key = JSON.stringify([orgId, activityId, version.org, version.global]);
+  const key = JSON.stringify([orgId, activityId, version.org, version.global, deferWrite]);
   if (pending.has(key)) return pending.get(key);
   const build = (async () => {
     const revision = await materializations.getRevision(pool, orgId);
     const targets = new Map();
     const output = await projection.run(activityId, orgId, {
+      deferWrite,
       onRecord(record) { rememberTarget(targets, record); }
     }, computeValidScoreMap);
     const payload = presentation(output.result, targets);
     payload.inputRevision = output.revision;
     payload.inputChecksum = output.checksum;
     payload.scoreDigest = scoreDigest(payload);
-    try { await materializations.save(activityId, orgId, revision, payload); }
-    catch (error) { logger.warn('Publication refresh deferred', { code: error.code || error.name }); }
+    // 旧公示表仍供兼容读取，只有已核验的目录与公示摘要才能绑定。后台负责补齐。
+    if (output.checksum && !deferWrite) {
+      try { await materializations.save(activityId, orgId, revision, payload); }
+      catch (error) { logger.warn('Publication refresh deferred', { code: error.code || error.name }); }
+    }
     return { diagnostics: payload.diagnostics, historicalTargets: payload.historicalTargets, finalScoreMap: new Map(payload.scores) };
   })();
   if (pending.size < 8) pending.set(key, build);
@@ -57,7 +61,7 @@ async function readPrepared(activityId, orgId, verify = false) {
   const versioned = await cacheVersions.ensureReady().then(() => true, () => false);
   const ready = versioned ? await materializations.get(activityId, orgId) : null;
   if (versioned && verify) {
-    try { return await currentSummary(activityId, orgId, ready); }
+    try { return await currentSummary(activityId, orgId, ready, true); }
     catch (error) {
       logger.warn('Publication projection bypassed', { code: error.code || error.name });
       const fresh = await pool.withTransaction(conn => calculate(conn, activityId, orgId));
@@ -129,7 +133,7 @@ async function prepare(activityId, orgId) {
 
 async function warmNextPublishedActivity() {
   await cacheVersions.ensureReady();
-  const [next] = await materializations.listMissing(1);
+  const [next] = await materializations.listMissing(1, true);
   if (next) await currentSummary(next.activity_id, next.org_id, null);
 }
 

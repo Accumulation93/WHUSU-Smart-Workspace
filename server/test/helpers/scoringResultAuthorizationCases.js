@@ -43,6 +43,19 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal((await scoringTodos(true)).length, 1);
   await revoke(excludeSecond);
   await pool.query("DELETE FROM membership_assignments WHERE id='todo-second-assignment'");
+  const personRows = async () => {
+    const response = await post('getScoreResults', { activityId: 'rule-activity', dataType: 'targetRecords', targetId: 'audit-assignment' });
+    assert.equal(response.status, 'success', JSON.stringify(response));
+    return response.targetRecordRows;
+  };
+  // 尚未提交时只能从被评人的有效范围和明确获授的任务中生成待评名单。
+  const pendingResults = await grant('查看被评人结果', ['scoring.results.read']);
+  assert.deepEqual(await personRows(), []);
+  const pendingTasks = await grant('查看应评任务', ['scoring.tasks.read'], [{ kind: 'records', ids: ['audit-assignment'] }]);
+  assert.deepEqual((await personRows()).map(row => [row.scorerId, row.status]), [['audit-assignment', 'pending']]);
+  await revoke(pendingResults);
+  assert.deepEqual(await personRows(), []);
+  await revoke(pendingTasks);
   const saved = await post('submitScoreRecord', submission);
   assert.equal(saved.status, 'success', JSON.stringify(saved));
   const stored = (await pool.query('SELECT * FROM score_records WHERE id=?', [saved.recordId]))[0][0];
@@ -62,6 +75,7 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal(overview.status, 'success', JSON.stringify(overview));
   assert.equal(overview.overviewRows.length, 1);
   assert.equal(overview.overviewRows[0].finalScore, 80);
+  assert.deepEqual((await personRows()).map(row => row.recordId), [saved.recordId]);
   // 结果已经算完、尚未确认时提交独立写入。每次照常查库判权，避免依赖定时或模拟确认结果。
   async function readDuringChanges(changes, expectedHttpStatus, expectedAttempts) {
     const access = require('../../src/modules/scoring/models/resultAuthorization');
@@ -142,6 +156,7 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.deepEqual(filtered.overviewRows, []);
   assert(!JSON.stringify(filtered).includes('result-hidden-record'));
   assert.equal((await post('getScoreResults', request)).overviewRows.length, 0);
+  assert.deepEqual((await personRows()).map(row => row.recordId), [saved.recordId]);
   assert.equal((await post('getScoreResults', { ...request, dataType: 'recordDetail', recordId: 'result-hidden-record' })).status, 'not_found');
   assert.equal((await readExport('overview')).rowCount, 1);
   assert.equal((await readExport('detail')).rowCount, 2);
@@ -156,6 +171,7 @@ module.exports = async function scoringResultAuthorizationCases({ pool, post, gr
   assert.equal(taskStatus.scorers.length, 1);
   assert.equal(taskStatus.scorers[0].submittedCount, 1);
   await revoke(selected);
+  assert.deepEqual(await personRows(), []);
   assert.equal((await post('getScoreResults', request)).overviewRows.length, 0);
   assert.equal((await post('getScoreResults', { ...request, dataType: 'recordDetail', recordId: saved.recordId })).status, 'not_found');
   assert.equal((await post('getScorerTaskStatus', { ...request, scorerKey: 'audit-assignment' })).scorers[0].submittedCount, 1);

@@ -1537,8 +1537,8 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       });
     }
 
-    // ── Non-overview dataTypes: load full data ──
-    const currentTemplateWeights = await clauseTemplateConfigModel.getActiveWeightMapByActivity(
+    // 个人评分人名单只展示提交状态，无需另读整场权重和客观分。
+    const currentTemplateWeights = dataType === 'targetRecords' ? null : await clauseTemplateConfigModel.getActiveWeightMapByActivity(
       activityId, orgId, undefined, dataType === 'calculation'
     );
     // 单条评分明细：只查这一条记录和它的答案，不再为了看一条记录全量重扫整个活动。
@@ -1640,8 +1640,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       });
     }
 
-    // 某人评分列表：只查这个被评分人的记录。不加载答案、不计算分数、不扫整个活动，
-    // 所以点开一位同学是毫秒级；每题分数与总分只在点进单条明细时才计算。
+    // 某人评分列表只查匹配这个被评分人的记录。每题分数与总分在点进单条明细时才计算。
     if (dataType === 'targetRecords') {
       if (!targetId) return respondScoringResponse(res, { status: 'invalid_params', message: localeCopy.copy_aa47fc241f });
       const granularity = participantService.normalizeGranularity();
@@ -1731,10 +1730,13 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
             : localeCopy.historicalSnapshotInvalid
         }));
       }
-      const targetDirectory = targetDirectoryRaw.filter(item => item.isAvailable !== false)
+      const targetDirectory = targetDirectoryRaw.filter(item => item.isAvailable !== false && safeString(item.id) === targetId)
         .map((item) => normalizeMember(item, orgLookups));
       const scorerDirectory = (scorerDirectoryRaw || targetDirectoryRaw)
         .map((item) => normalizeMember(item, orgLookups));
+      // 仅能看部分答卷时，不能把被隐藏的提交人当作待评人。无历史记录时按当前被评人范围判权。
+      const canShowPending = !access || (targetRowsRaw.length === allTargetRows.length
+        && targetDirectory.length > 0 && access.target(targetDirectory[0]));
       const currentTaskData = buildTaskData(scorerDirectory, activeRules, [], {
         targetMembers: targetDirectory,
         targetId
@@ -1746,8 +1748,11 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
         if (!recordByScorer.has(key)) recordByScorer.set(key, row);
       });
       const expectedByScorer = new Map();
+      const scorerByKey = new Map(scorerDirectory.map(scorer => [getScorerUniqueKey(scorer), scorer]));
       currentTaskData.expectedPairs.forEach((task) => {
-        if (!expectedByScorer.has(task.scorerKey)) expectedByScorer.set(task.scorerKey, task);
+        if (expectedByScorer.has(task.scorerKey)) return;
+        if (!recordByScorer.has(task.scorerKey) && (!canShowPending || access && !access.task(scorerByKey.get(task.scorerKey)))) return;
+        expectedByScorer.set(task.scorerKey, task);
       });
       const targetRecordRows = [];
       expectedByScorer.forEach((task, scorerKey) => {
@@ -2312,7 +2317,7 @@ router.post('/getScoreResults', authorizedResultRead('read', async (req, res) =>
       message: safeString(e.message) || localeCopy.copy_c59ab1ce4a
     });
   }
-}));
+}, { allowDetailScope: true }));
 
 function buildCompletionBoard(rows, field, lean) {
   const boardMap = new Map();

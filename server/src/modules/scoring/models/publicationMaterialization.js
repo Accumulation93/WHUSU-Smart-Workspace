@@ -39,11 +39,20 @@ async function save(activityId, orgId, revision, payload) {
   });
 }
 
-async function listMissing(limit) {
+async function listMissing(limit, checkDirectory = false) {
+  // 只有后台轮询核对增量目录。发布预检仍按旧版公示表检查，不依赖新版本预热完成。
+  const join = checkDirectory
+    ? 'LEFT JOIN scoring_result_projections d ON d.org_id=p.org_id AND d.activity_id=p.activity_id AND d.format_version=?'
+    : '';
+  const stale = checkDirectory
+    ? " OR (d.checksum IS NOT NULL AND NOT (JSON_UNQUOTE(JSON_EXTRACT(m.payload,'$.inputChecksum')) <=> LOWER(HEX(d.checksum))))"
+    : '';
+  const params = checkDirectory ? [FORMAT_VERSION, require('./scoreProjectionParts').FORMAT, limit] : [FORMAT_VERSION, limit];
   const [rows] = await pool.query(`SELECT p.activity_id, p.org_id FROM result_publications p
     ${revisions('p.org_id')}
     LEFT JOIN scoring_publication_materializations m ON m.org_id = p.org_id AND m.activity_id = p.activity_id AND ${current}
-    WHERE p.is_published = 1 AND m.activity_id IS NULL ORDER BY p.published_at DESC, p.id LIMIT ?`, [FORMAT_VERSION, limit]);
+    ${join}
+    WHERE p.is_published = 1 AND (m.activity_id IS NULL${stale}) ORDER BY p.published_at DESC, p.id LIMIT ?`, params);
   return rows;
 }
 
